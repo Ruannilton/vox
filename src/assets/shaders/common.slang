@@ -21,7 +21,17 @@ static const uint SUBDIVISION_WORDS_PER_CHUNK = 64;
 //   [1026..1090) = 2 bits de subdivisão por brick (caminho B)
 //   [1090..2114) = 1 word de solidez por brick (subset da ocupação)
 //   [2114..3138) = 1 word de opacidade por brick (opaco = !NON_SOLID && !TRANSPARENT)
-static const uint OCCUPANCY_WORDS_PER_CHUNK = 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK;
+// Layout do pool de ocupação (por chunk):
+//   [0..1024)    = 1 word de ocupação por brick
+//   [1024..1026) = 64 bits de coarse cells
+//   [1026..1090) = 2 bits de subdivisão por brick
+//   [1090..2114) = 1 word de solidez por brick
+//   [2114..3138) = 1 word de opacidade por brick
+//   [3138..3170) = 1 bit por brick: contém bloco pesado
+static const uint HEAVY_BRICK_WORDS_PER_CHUNK = 32;
+static const uint HEAVY_BRICK_WORD_BASE       = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK; // 3138
+static const uint OCCUPANCY_WORDS_PER_CHUNK   = 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
+                                              + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK; // 3170
 static const uint SUBDIVISION_WORD_BASE     = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK; // 1026
 static const uint SOLID_WORD_BASE           = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK; // 1090
 static const uint OPAQUE_WORD_BASE          = SOLID_WORD_BASE + BRICKS_PER_CHUNK; // 2114
@@ -45,7 +55,16 @@ static const uint MESH_TRIANGLE_MAXIMUM = 192;
 static const uint MAX_TEMPLATE_VERTICES  = 32; // por voxel; subdivisão x4 => 8*32 = 256
 static const uint MAX_TEMPLATE_TRIANGLES = 24; // pior-caso por voxel; x4 => 8*24 = 192
 static const uint TEMPLATE_FLAG_HAS_FLUSH_FACES = 1;
+static const uint TEMPLATE_FLAG_HEAVY           = 2;
+static const uint TEMPLATE_FLAG_FULL_CUBE       = 4;
+static const uint TEMPLATE_FLAG_VMESH           = 8;
 static const uint CULL_FACE_NEVER = 7; // triângulo nunca culpado (interior/diagonal)
+static const uint CULL_MASK_NEVER_BIT           = 0x40u; // bits 0..5 = faces; bit 6 = nunca cull
+
+// Limites por meshlet pesado
+static const uint HEAVY_MESHLET_MAX_VERTICES  = 64;
+static const uint HEAVY_MESHLET_MAX_TRIANGLES = 126;
+static const uint HEAVY_QUEUE_CAPACITY        = 16384;
 
 static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT = 1;
 
@@ -121,13 +140,13 @@ struct BlockDefinition {
 
 struct MeshTemplate {
     uint vertex_offset;   // no pool template_vertices
-    uint vertex_count;    // <= MAX_TEMPLATE_VERTICES
+    uint vertex_count;    // pesado: 0
     uint triangle_offset; // no pool template_triangles
-    uint triangle_count;
-    uint worst_case_tris; // pré-computado no load
-    uint flags;           // bit 0: HAS_FLUSH_FACES
+    uint triangle_count;  // pesado: 0 (o caminho de brick ignora)
+    uint worst_case_tris; // pesado: 0
+    uint flags;           // HAS_FLUSH_FACES | HEAVY | FULL_CUBE | VMESH
     uint uv_offset;
-    uint padding_1;
+    uint heavy_index;     // índice em heavy_templates (LOD 0), válido se HEAVY
 }
 
 
@@ -198,9 +217,40 @@ struct MeshVertex {
     float4 clip_position  : SV_Position;
     float3 world_position : WORLD_POSITION;
     uint   block_id       : BLENDINDICES;
-    float2 uv             : TEXCOORD0; 
+    float2 uv             : TEXCOORD0;
+    uint   color          : COLOR0;
 };
 
+// 16 B, espelha HeavyTemplate do vox2vmesh v2
+struct HeavyTemplate {
+    uint  meshlet_base;
+    uint  meshlet_count;
+    uint  lod_info;       // lo16 = índice do LOD, hi16 = total de LODs
+    float lod_error;
+};
+
+// 48 B, espelha TemplateMeshlet do vox2vmesh v2
+struct TemplateMeshlet {
+    uint  vertex_offset;
+    uint  vertex_count;
+    uint  triangle_offset;
+    uint  triangle_count;
+    uint  uv_offset;      // NO_TEMPLATE_UV_OFFSET (cor vem de template_colors)
+    uint  cull_mask;      // bits 0..5 = faces; bit 6 = nunca cull
+    float center_x;
+    float center_y;
+    float center_z;
+    float radius;
+    uint  cone_axis_s8;
+    float cone_cutoff;
+};
+
+// 12 B, item da fila de trabalho pesada
+struct HeavyWorkItem {
+    uint chunk_voxel;     // visible_index (16 bits) | dense_index (15 bits) << 16
+    uint meshlet;         // índice global em template_meshlets
+    uint block_id;
+};
 
 
 [[vk::push_constant]] PushConstants push_constants;
@@ -261,6 +311,13 @@ struct LightGlobals {
 [[vk::binding(27, 0)]] RWStructuredBuffer<uint16_t> light_pool;
 // Jobs de relight do frame, reescrito pela CPU por frame (VS-23/T3.1).
 [[vk::binding(28, 0)]] StructuredBuffer<LightJob>    light_jobs;
+
+// Novos bindings para malhas pesadas (.vmesh)
+[[vk::binding(29, 0)]] StructuredBuffer<HeavyTemplate>   heavy_templates;
+[[vk::binding(30, 0)]] StructuredBuffer<TemplateMeshlet> template_meshlets;
+[[vk::binding(31, 0)]] RWStructuredBuffer<uint>          heavy_queue_state;
+[[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem> heavy_queue_items;
+[[vk::binding(33, 0)]] StructuredBuffer<uint>            template_colors;
 
 uint work_queue_base_words() {
     return (push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity) *

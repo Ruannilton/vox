@@ -292,6 +292,7 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         int3 brick_coord = brick_coordinate_from_index(brick_idx);
         uint part_verts[4] = { 0u, 0u, 0u, 0u };
         uint part_tris[4]  = { 0u, 0u, 0u, 0u };
+        bool brick_has_heavy = false;
         for (uint bit_idx = 0u; bit_idx < VOXELS_PER_BRICK; bit_idx++) {
             int3 coord = brick_coord * BRICK_SIZE + local_coordinate_from_bit_index(bit_idx);
             uint palette_index = read_palette_index_at(slot, shared_edit_plane_count, coord);
@@ -300,12 +301,24 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
             if (block_id == 0u) { continue; }
             BlockDefinition def = global_block_registry[block_id];
             MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+            if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u) {
+                brick_has_heavy = true;
+            }
             if (tmpl.triangle_count > 0u) {
                 uint part = bit_idx >> 3u;
                 part_verts[part] += tmpl.vertex_count;
                 part_tris[part]  += tmpl.worst_case_tris;
             }
         }
+
+        uint heavy_addr = occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_idx >> 5u);
+        uint heavy_mask = 1u << (brick_idx & 31u);
+        if (brick_has_heavy) {
+            InterlockedOr(occupancy_pool[heavy_addr], heavy_mask);
+        } else {
+            InterlockedAnd(occupancy_pool[heavy_addr], ~heavy_mask);
+        }
+
         uint half_verts  = max(part_verts[0] + part_verts[1], part_verts[2] + part_verts[3]);
         uint half_tris   = max(part_tris[0] + part_tris[1], part_tris[2] + part_tris[3]);
         uint total_verts = part_verts[0] + part_verts[1] + part_verts[2] + part_verts[3];

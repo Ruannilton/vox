@@ -11,10 +11,12 @@ VOXELS_PER_BRICK :: 32
 COARSE_WORDS_PER_CHUNK :: 2
 SUBDIVISION_WORDS_PER_CHUNK :: 64
 
-OCCUPANCY_WORDS_PER_CHUNK :: 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK
+OCCUPANCY_WORDS_PER_CHUNK :: 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK // 3170
 SUBDIVISION_WORD_BASE :: BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK // 1026
 SOLID_WORD_BASE :: SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK // 1090
 OPAQUE_WORD_BASE :: SOLID_WORD_BASE + BRICKS_PER_CHUNK // 2114
+HEAVY_BRICK_WORDS_PER_CHUNK :: 32
+HEAVY_BRICK_WORD_BASE :: OPAQUE_WORD_BASE + BRICKS_PER_CHUNK // 3138
 
 MATERIAL_PLANE_COUNT_MAXIMUM :: 8
 MATERIAL_WORDS_PER_CHUNK :: MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK
@@ -30,7 +32,18 @@ MESH_TRIANGLE_MAXIMUM :: 192
 MAX_TEMPLATE_VERTICES :: 32
 MAX_TEMPLATE_TRIANGLES :: 24
 TEMPLATE_FLAG_HAS_FLUSH_FACES :: 1
+TEMPLATE_FLAG_HEAVY           :: 2
+TEMPLATE_FLAG_FULL_CUBE       :: 4
+TEMPLATE_FLAG_VMESH           :: 8
 CULL_FACE_NEVER :: 7
+CULL_MASK_NEVER_BIT           :: 0x40
+
+HEAVY_MESHLET_MAX_VERTICES  :: 64
+HEAVY_MESHLET_MAX_TRIANGLES :: 126
+HEAVY_QUEUE_CAPACITY        :: 16384
+
+VMESH_MAGIC   :: "VMSH"
+VMESH_VERSION :: 2
 
 BLOCK_DEFINITION_FLAG_TRANSPARENT :: 1
 BLOCK_DEFINITION_FLAG_NON_SOLID :: 2
@@ -112,7 +125,7 @@ MeshTemplate :: struct {
 	worst_case_tris: u32,
 	flags:           u32,
 	uv_offset:       u32,
-	padding_1:       u32,
+	heavy_index:     u32,
 }
 
 // 48 B — espelha o Slang
@@ -129,6 +142,43 @@ EditChunkJob :: struct {
 	first_edit:         u32, // índice global no ring de voxel_edits/edit_results
 	edit_count:         u32, // <= MAX_EDITS_PER_CHUNK_PER_FLUSH
 	padding:            u32,
+}
+
+VmeshHeader :: struct #packed {
+	magic:          [4]u8,
+	version:        u32,
+	lod_count:      u32,
+	meshlet_count:  u32,
+	vertex_count:   u32,
+	triangle_count: u32,
+	flags:          u32,
+	reserved:       u32,
+}
+
+HeavyTemplate :: struct {
+	meshlet_base:  u32,
+	meshlet_count: u32,
+	lod_info:      u32,
+	lod_error:     f32,
+}
+
+TemplateMeshlet :: struct {
+	vertex_offset:   u32,
+	vertex_count:    u32,
+	triangle_offset: u32,
+	triangle_count:  u32,
+	uv_offset:       u32,
+	cull_mask:       u32,
+	center:          [3]f32,
+	radius:          f32,
+	cone_axis_s8:    u32,
+	cone_cutoff:     f32,
+}
+
+HeavyWorkItem :: struct {
+	chunk_voxel: u32,
+	meshlet:     u32,
+	block_id:    u32,
 }
 
 // 16 B — espelha o Slang (VS-23, binding 28): chunk selecionado para relight.
@@ -213,7 +263,11 @@ VoxelPushConstants :: struct {
 #assert(size_of(EditChunkJob) == 16)
 #assert(size_of(VoxelPushConstants) == 92)
 #assert(OPAQUE_WORD_BASE == 2114)
-#assert(OCCUPANCY_WORDS_PER_CHUNK == 3138)
+#assert(OCCUPANCY_WORDS_PER_CHUNK == 3170)
+#assert(size_of(VmeshHeader) == 32)
+#assert(size_of(HeavyTemplate) == 16)
+#assert(size_of(TemplateMeshlet) == 48)
+#assert(size_of(HeavyWorkItem) == 12)
 
 // Edição packed em u32: voxel_index (15 bits, layout denso x|z<<5|y<<10) | block_id<<16.
 pack_voxel_edit :: proc "contextless" (voxel_index: u32, block_id: u32) -> u32 {

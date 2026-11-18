@@ -9,14 +9,18 @@ import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "core:path/filepath"
+import "core:slice"
 import stbi "vendor:stb/image"
 
 ASSETS_DEFAULT_PATH :: "assets/blocks.json"
 
 
-VERTEX_POOL_CAPACITY   :: 1024
-TRIANGLE_POOL_CAPACITY :: 1024
-UV_POOL_CAPACITY       :: 1024
+VERTEX_POOL_CAPACITY           :: 65536
+TRIANGLE_POOL_CAPACITY         :: 65536
+UV_POOL_CAPACITY               :: 16384
+HEAVY_TEMPLATE_POOL_CAPACITY   :: 256
+TEMPLATE_MESHLET_POOL_CAPACITY :: 4096
 MAX_ASSET_TEXTURE_DIM  :: 256
 
 
@@ -35,18 +39,21 @@ PhysicsDefinition :: struct {
 }
 
 VoxelAssets :: struct {
-	loaded:      bool,
-	templates:   []MeshTemplate,
-	vertices:    [][4]f32,
-	triangles:   []u32, 
-	uvs:         [][2]f32, 
-	registry:    [BLOCK_REGISTRY_CAPACITY]BlockDefinition,
-	block_names: []string, 
-	texture_pixels: []u8,
-	texture_width:  u32,
-	texture_height: u32,
-	texture_layers: u32,
-	layer_of:       map[string]int, 
+	loaded:          bool,
+	templates:       []MeshTemplate,
+	heavy_templates: []HeavyTemplate,
+	meshlets:        []TemplateMeshlet,
+	vertices:        [][4]f32,
+	colors:          []u32,
+	triangles:       []u32, 
+	uvs:             [][2]f32, 
+	registry:        [BLOCK_REGISTRY_CAPACITY]BlockDefinition,
+	block_names:     []string, 
+	texture_pixels:  []u8,
+	texture_width:   u32,
+	texture_height:  u32,
+	texture_layers:  u32,
+	layer_of:        map[string]int, 
 	stats_textures_decoded: u64,
 	stats_texture_bytes:    u64,
 	stats_decode_ms:        f64,
@@ -59,6 +66,7 @@ voxel_assets: VoxelAssets
 
 assets_json_mesh :: struct {
 	name:      string `json:"name"`,
+	path:      string `json:"path"`,
 	vertices:  [][3]f64 `json:"vertices"`,
 	triangles: [][3]i64 `json:"triangles"`,
 	cull_tags: []i64 `json:"cull_tags"`,
@@ -92,6 +100,14 @@ assets_json_doc :: struct {
 	blocks:   []assets_json_block `json:"blocks"`,
 }
 
+Vmesh_Lod0 :: struct {
+	file_flags: u32,
+	meshlets:   []TemplateMeshlet,
+	verts:      [][4]f32,
+	cols:       []u32,
+	tris:       []u32,
+}
+
 
 assets_load :: proc() {
 	path := ASSETS_DEFAULT_PATH
@@ -111,7 +127,7 @@ assets_load :: proc() {
 		assets_fatal("{}: JSON inválido: {}", path, unmarshal_err)
 	}
 
-	assets_build_meshes(&doc)
+	assets_build_meshes(&doc, path)
 	assets_build_textures(&doc, path)
 	assets_build_blocks(&doc)
 
@@ -180,16 +196,188 @@ physics_init_builtin :: proc "contextless" () {
 }
 
 @(private)
-assets_build_meshes :: proc(doc: ^assets_json_doc) {
+vmesh_read :: proc(ctx: string, vmesh_path: string) -> Vmesh_Lod0 {
+	data, file_error := os.read_entire_file_from_path(vmesh_path, context.temp_allocator)
+	if file_error != nil {
+		assets_fatal("{}: arquivo .vmesh não encontrado em '{}'", ctx, vmesh_path)
+	}
+	if len(data) < size_of(VmeshHeader) {
+		assets_fatal("{}: arquivo .vmesh truncado (< 32 bytes)", ctx)
+	}
+
+	header := (^VmeshHeader)(raw_data(data))^
+	if string(header.magic[:]) != VMESH_MAGIC || header.version != VMESH_VERSION {
+		assets_fatal("{}: cabeçalho .vmesh inválido (magic='{}', version={})", ctx, string(header.magic[:]), header.version)
+	}
+	if header.lod_count == 0 || header.meshlet_count == 0 || header.vertex_count == 0 {
+		assets_fatal("{}: arquivo .vmesh vazio (lods={}, meshlets={}, verts={})", ctx, header.lod_count, header.meshlet_count, header.vertex_count)
+	}
+
+	lod_bytes      := int(header.lod_count)      * size_of(HeavyTemplate)
+	meshlet_bytes  := int(header.meshlet_count)  * size_of(TemplateMeshlet)
+	vertex_bytes   := int(header.vertex_count)   * size_of([4]f32)
+	color_bytes    := int(header.vertex_count)   * size_of(u32)
+	triangle_bytes := int(header.triangle_count) * size_of(u32)
+
+	expected := size_of(VmeshHeader) + lod_bytes + meshlet_bytes + vertex_bytes + color_bytes + triangle_bytes
+	if len(data) != expected {
+		assets_fatal("{}: tamanho de .vmesh divergente (lido {}, esperado {})", ctx, len(data), expected)
+	}
+
+	base := raw_data(data)
+	offset := size_of(VmeshHeader)
+	file_lods     := slice.from_ptr((^HeavyTemplate)(mem.ptr_offset(base, offset)), int(header.lod_count));       offset += lod_bytes
+	file_meshlets := slice.from_ptr((^TemplateMeshlet)(mem.ptr_offset(base, offset)), int(header.meshlet_count)); offset += meshlet_bytes
+	file_verts    := slice.from_ptr((^[4]f32)(mem.ptr_offset(base, offset)), int(header.vertex_count));            offset += vertex_bytes
+	file_cols     := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), int(header.vertex_count));               offset += color_bytes
+	file_tris     := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), int(header.triangle_count))
+
+	lod0 := file_lods[0]
+	if lod0.meshlet_count == 0 || u64(lod0.meshlet_base) + u64(lod0.meshlet_count) > u64(header.meshlet_count) {
+		assets_fatal("{}: LOD 0 inválido no .vmesh", ctx)
+	}
+	lod0_meshlets := file_meshlets[lod0.meshlet_base : lod0.meshlet_base + lod0.meshlet_count]
+
+	if lod0.meshlet_base != 0 {
+		assets_fatal("{}: LOD 0 não é o primeiro no .vmesh", ctx)
+	}
+	expect_vertex_count:   u32 = 0
+	expect_triangle_count: u32 = 0
+	for meshlet, meshlet_index in lod0_meshlets {
+		if meshlet.vertex_count == 0 || meshlet.vertex_count > HEAVY_MESHLET_MAX_VERTICES {
+			assets_fatal("{}: meshlet {} com vertex_count inválido ({})", ctx, meshlet_index, meshlet.vertex_count)
+		}
+		if meshlet.triangle_count == 0 || meshlet.triangle_count > HEAVY_MESHLET_MAX_TRIANGLES {
+			assets_fatal("{}: meshlet {} com triangle_count inválido ({})", ctx, meshlet_index, meshlet.triangle_count)
+		}
+		if meshlet.vertex_offset != expect_vertex_count || meshlet.triangle_offset != expect_triangle_count {
+			assets_fatal("{}: meshlets do LOD 0 não são contíguos no .vmesh (meshlet {})", ctx, meshlet_index)
+		}
+		if u64(meshlet.vertex_offset) + u64(meshlet.vertex_count) > u64(header.vertex_count) ||
+		   u64(meshlet.triangle_offset) + u64(meshlet.triangle_count) > u64(header.triangle_count) {
+			assets_fatal("{}: meshlet {} fora dos limites do arquivo .vmesh", ctx, meshlet_index)
+		}
+		for t in 0 ..< meshlet.triangle_count {
+			packed_tri := file_tris[meshlet.triangle_offset + t]
+			if (packed_tri & 0xFF) >= meshlet.vertex_count ||
+			   ((packed_tri >> 8) & 0xFF) >= meshlet.vertex_count ||
+			   ((packed_tri >> 16) & 0xFF) >= meshlet.vertex_count {
+				assets_fatal("{}: meshlet {} com índice de triângulo fora do meshlet", ctx, meshlet_index)
+			}
+		}
+		expect_vertex_count += meshlet.vertex_count
+		expect_triangle_count += meshlet.triangle_count
+	}
+
+	return Vmesh_Lod0{
+		file_flags = header.flags,
+		meshlets   = lod0_meshlets,
+		verts      = file_verts[:expect_vertex_count],
+		cols       = file_cols[:expect_vertex_count],
+		tris       = file_tris[:expect_triangle_count],
+	}
+}
+
+@(private)
+assets_load_vmesh :: proc(
+	ctx: string,
+	vmesh_path: string,
+	templates: ^[dynamic]MeshTemplate,
+	heavy_templates: ^[dynamic]HeavyTemplate,
+	meshlets: ^[dynamic]TemplateMeshlet,
+	vertices: ^[dynamic][4]f32,
+	colors: ^[dynamic]u32,
+	triangles: ^[dynamic]u32,
+) {
+	source := vmesh_read(ctx, vmesh_path)
+	flags := (source.file_flags & ~u32(TEMPLATE_FLAG_HEAVY)) | TEMPLATE_FLAG_VMESH
+
+	if len(vertices^) + len(source.verts) > VERTEX_POOL_CAPACITY ||
+	   len(triangles^) + len(source.tris) > TRIANGLE_POOL_CAPACITY {
+		assets_fatal("{}: capacidade dos pools de geometria excedida", ctx)
+	}
+
+	vertex_base   := u32(len(vertices^))
+	triangle_base := u32(len(triangles^))
+
+	if len(source.meshlets) == 1 {
+		meshlet := source.meshlets[0]
+		worst := compute_worst_case_tris(source.tris)
+		if meshlet.vertex_count <= MAX_TEMPLATE_VERTICES &&
+		   meshlet.triangle_count <= MAX_TEMPLATE_TRIANGLES &&
+		   worst <= MAX_TEMPLATE_TRIANGLES {
+			append(vertices,  ..source.verts)
+			append(colors,    ..source.cols)
+			append(triangles, ..source.tris)
+			append(templates, MeshTemplate{
+				vertex_offset   = vertex_base,
+				vertex_count    = meshlet.vertex_count,
+				triangle_offset = triangle_base,
+				triangle_count  = meshlet.triangle_count,
+				worst_case_tris = worst,
+				flags           = flags,
+				uv_offset       = NO_TEMPLATE_UV_OFFSET,
+				heavy_index     = 0,
+			})
+			return
+		}
+	}
+
+	if len(heavy_templates^) + 1 > HEAVY_TEMPLATE_POOL_CAPACITY ||
+	   len(meshlets^) + len(source.meshlets) > TEMPLATE_MESHLET_POOL_CAPACITY {
+		assets_fatal("{}: capacidade dos pools heavy/meshlets excedida", ctx)
+	}
+
+	heavy_index  := u32(len(heavy_templates^))
+	meshlet_base := u32(len(meshlets^))
+
+	append(vertices,  ..source.verts)
+	append(colors,    ..source.cols)
+	append(triangles, ..source.tris)
+
+	for meshlet in source.meshlets {
+		emitted := meshlet
+		emitted.vertex_offset   += vertex_base
+		emitted.triangle_offset += triangle_base
+		emitted.uv_offset        = NO_TEMPLATE_UV_OFFSET
+		append(meshlets, emitted)
+	}
+
+	append(heavy_templates, HeavyTemplate{
+		meshlet_base  = meshlet_base,
+		meshlet_count = u32(len(source.meshlets)),
+		lod_info      = 1 << 16,
+		lod_error     = 0.0,
+	})
+
+	append(templates, MeshTemplate{
+		vertex_offset   = 0,
+		vertex_count    = 0,
+		triangle_offset = 0,
+		triangle_count  = 0,
+		worst_case_tris = 0,
+		flags           = flags | TEMPLATE_FLAG_HEAVY,
+		uv_offset       = NO_TEMPLATE_UV_OFFSET,
+		heavy_index     = heavy_index,
+	})
+}
+
+@(private)
+assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 	if len(doc.meshes) > MESH_TEMPLATE_CAPACITY {
 		assets_fatal("mais de {} malhas (templates)", MESH_TEMPLATE_CAPACITY)
 	}
 
-	templates := make([dynamic]MeshTemplate, 0, len(doc.meshes) + 1, context.allocator)
+	base_dir := filepath.dir(json_path)
+
+	templates       := make([dynamic]MeshTemplate, 0, len(doc.meshes) + 1, context.allocator)
 	append(&templates, MeshTemplate{uv_offset = NO_TEMPLATE_UV_OFFSET}) // 0 = AR
-	vertices := make([dynamic][4]f32, 0, VERTEX_POOL_CAPACITY, context.allocator)
-	triangles := make([dynamic]u32, 0, TRIANGLE_POOL_CAPACITY, context.allocator)
-	uvs := make([dynamic][2]f32, 0, UV_POOL_CAPACITY, context.allocator)
+	heavy_templates := make([dynamic]HeavyTemplate, 0, HEAVY_TEMPLATE_POOL_CAPACITY, context.allocator)
+	meshlets        := make([dynamic]TemplateMeshlet, 0, TEMPLATE_MESHLET_POOL_CAPACITY, context.allocator)
+	vertices        := make([dynamic][4]f32, 0, VERTEX_POOL_CAPACITY, context.allocator)
+	colors          := make([dynamic]u32, 0, VERTEX_POOL_CAPACITY, context.allocator)
+	triangles       := make([dynamic]u32, 0, TRIANGLE_POOL_CAPACITY, context.allocator)
+	uvs             := make([dynamic][2]f32, 0, UV_POOL_CAPACITY, context.allocator)
 
 	mesh_names := make(map[string]int, len(doc.meshes), context.allocator)
 
@@ -202,6 +390,19 @@ assets_build_meshes :: proc(doc: ^assets_json_doc) {
 			assets_fatal("{}: nome duplicado", ctx)
 		}
 		mesh_names[mesh.name] = i + 1
+
+		if mesh.path != "" {
+			if len(mesh.vertices) > 0 || len(mesh.triangles) > 0 || len(mesh.cull_tags) > 0 || len(mesh.uvs) > 0 {
+				assets_fatal("{}: 'path' não pode ser combinado com 'vertices', 'triangles', 'cull_tags' ou 'uvs'", ctx)
+			}
+			if !strings.has_suffix(mesh.path, ".vmesh") {
+				assets_fatal("{}: extensão não suportada em '{}' (esperado .vmesh)", ctx, mesh.path)
+			}
+			full, _ := filepath.join({base_dir, mesh.path}, context.temp_allocator)
+			assets_load_vmesh(ctx, full, &templates, &heavy_templates, &meshlets, &vertices, &colors, &triangles)
+			continue
+		}
+
 		if len(mesh.vertices) == 0 {
 			assets_fatal("{}: campo 'vertices' ausente ou vazio", ctx)
 		}
@@ -292,12 +493,21 @@ assets_build_meshes :: proc(doc: ^assets_json_doc) {
 		)
 		for v in mesh.vertices do append(&vertices, [4]f32{f32(v.x), f32(v.y), f32(v.z), 0})
 		for t in packed do append(&triangles, t)
+
+		for len(colors) < len(vertices) {
+			append(&colors, 0)
+		}
 	}
 
-	voxel_assets.templates = templates[:]
-	voxel_assets.vertices = vertices[:]
-	voxel_assets.triangles = triangles[:]
-	voxel_assets.uvs = uvs[:]
+	assert(len(colors) == len(vertices), "colors deve estar alinhado a vertices")
+
+	voxel_assets.templates       = templates[:]
+	voxel_assets.heavy_templates = heavy_templates[:]
+	voxel_assets.meshlets        = meshlets[:]
+	voxel_assets.vertices        = vertices[:]
+	voxel_assets.colors          = colors[:]
+	voxel_assets.triangles       = triangles[:]
+	voxel_assets.uvs             = uvs[:]
 }
 
 @(private)
@@ -426,6 +636,12 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 		albedo_faces := assets_parse_texture_faces(ctx, block.texture, voxel_assets.layer_of)
 		flags: u32 = block.transparent ? BLOCK_DEFINITION_FLAG_TRANSPARENT : 0
 		if block.solid != nil && block.solid.? == false {
+			flags |= BLOCK_DEFINITION_FLAG_NON_SOLID
+		}
+		tmpl := voxel_assets.templates[mesh_index_value]
+		is_vmesh     := (tmpl.flags & TEMPLATE_FLAG_VMESH) != 0
+		is_full_cube := (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) != 0
+		if is_vmesh && !is_full_cube && block.solid == nil {
 			flags |= BLOCK_DEFINITION_FLAG_NON_SOLID
 		}
 		voxel_assets.registry[block.id] = BlockDefinition {

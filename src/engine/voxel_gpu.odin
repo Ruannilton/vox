@@ -56,6 +56,11 @@ VoxelGpu :: struct {
 	template_vertices:      GpuBuffer,
 	template_triangles:     GpuBuffer,
 	template_uvs:           GpuBuffer,
+	template_colors:        GpuBuffer,
+	heavy_templates:        GpuBuffer,
+	template_meshlets:      GpuBuffer,
+	heavy_queue_state:      GpuBuffer,
+	heavy_queue_items:      GpuBuffer,
 	work_queue:             GpuBuffer,
 	edit_jobs:              GpuBuffer,
 	edit_jobs_mapped:       [^]EditChunkJob,
@@ -107,6 +112,11 @@ VoxelGpu :: struct {
 	mesh_pipeline:          vk.Pipeline,
 	mesh_prepass_pipeline:  vk.Pipeline, 
 	light_shader_module:    vk.ShaderModule,
+	heavy_shader_module:           vk.ShaderModule,
+	build_heavy_queue_pipeline:    vk.Pipeline,
+	finalize_heavy_queue_pipeline: vk.Pipeline,
+	heavy_mesh_pipeline:           vk.Pipeline,
+	heavy_mesh_prepass_pipeline:   vk.Pipeline,
 	light_seed_pipeline:     vk.Pipeline,
 	light_propagate_pipeline: vk.Pipeline,
 
@@ -189,17 +199,37 @@ voxel_gpu_init :: proc() {
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 	)
 	voxel_gpu.template_vertices = gpu_buffer_create(
-		vk.DeviceSize(1024 * 4 * size_of(f32)), // stride 16 B (std430 float4)
+		vk.DeviceSize(VERTEX_POOL_CAPACITY * 4 * size_of(f32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
 	)
 	voxel_gpu.template_triangles = gpu_buffer_create(
-		vk.DeviceSize(1024 * size_of(u32)),
+		vk.DeviceSize(TRIANGLE_POOL_CAPACITY * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 	)
 	
 	voxel_gpu.template_uvs = gpu_buffer_create(
-		vk.DeviceSize(1024 * 2 * size_of(f32)),
+		vk.DeviceSize(UV_POOL_CAPACITY * 2 * size_of(f32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
+	)
+	voxel_gpu.template_colors = gpu_buffer_create(
+		vk.DeviceSize(VERTEX_POOL_CAPACITY * size_of(u32)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	voxel_gpu.heavy_templates = gpu_buffer_create(
+		vk.DeviceSize(HEAVY_TEMPLATE_POOL_CAPACITY * size_of(HeavyTemplate)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	voxel_gpu.template_meshlets = gpu_buffer_create(
+		vk.DeviceSize(TEMPLATE_MESHLET_POOL_CAPACITY * size_of(TemplateMeshlet)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	voxel_gpu.heavy_queue_state = gpu_buffer_create(
+		vk.DeviceSize(u64(config.frames_in_flight) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)),
+		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
+	)
+	voxel_gpu.heavy_queue_items = gpu_buffer_create(
+		vk.DeviceSize(u64(config.frames_in_flight) * u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem)),
+		{.STORAGE_BUFFER},
 	)
 
 	voxel_gpu.work_queue = gpu_buffer_create(
@@ -330,6 +360,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.edit_shader_module = load_shader_module("./edit.spv")
 	voxel_gpu.render_shader_module = load_shader_module("./render.spv")
 	voxel_gpu.light_shader_module = load_shader_module("./light.spv")
+	voxel_gpu.heavy_shader_module = load_shader_module("./heavy.spv")
 
 	generation_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -433,6 +464,26 @@ voxel_gpu_init :: proc() {
 			&voxel_gpu.edit_pipeline,
 		),
 	)
+
+	build_heavy_stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = voxel_gpu.heavy_shader_module,
+		pName  = "build_heavy_queue",
+	}
+	finalize_heavy_stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = voxel_gpu.heavy_shader_module,
+		pName  = "finalize_heavy_queue",
+	}
+	vk_check(vk.CreateComputePipelines(app.vkDevice, {}, 1, &vk.ComputePipelineCreateInfo{
+		sType = .COMPUTE_PIPELINE_CREATE_INFO, stage = build_heavy_stage, layout = app.computePipelineLayout,
+	}, nil, &voxel_gpu.build_heavy_queue_pipeline))
+	vk_check(vk.CreateComputePipelines(app.vkDevice, {}, 1, &vk.ComputePipelineCreateInfo{
+		sType = .COMPUTE_PIPELINE_CREATE_INFO, stage = finalize_heavy_stage, layout = app.computePipelineLayout,
+	}, nil, &voxel_gpu.finalize_heavy_queue_pipeline))
+
 	voxel_render_pipeline_create()
 
 	// VS-23/T3.2-3.3: pipelines de luz (seed + propagate) — compartilham o
@@ -539,6 +590,11 @@ voxel_gpu_init :: proc() {
 		26 = voxel_gpu.chunk_grid.handle,
 		27 = voxel_gpu.light_pool.handle,
 		28 = voxel_gpu.light_jobs.handle,
+		29 = voxel_gpu.heavy_templates.handle,
+		30 = voxel_gpu.template_meshlets.handle,
+		31 = voxel_gpu.heavy_queue_state.handle,
+		32 = voxel_gpu.heavy_queue_items.handle,
+		33 = voxel_gpu.template_colors.handle,
 	}
 	buffer_infos: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorBufferInfo
 	writes: [DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
@@ -637,6 +693,10 @@ voxel_gpu_init :: proc() {
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.build_work_queue_pipeline, .PIPELINE, "pipeline_build_work_queue")
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.finalize_work_queue_pipeline, .PIPELINE, "pipeline_finalize_work_queue")
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.mesh_pipeline, .PIPELINE, "pipeline_mesh_draw")
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.build_heavy_queue_pipeline, .PIPELINE, "pipeline_build_heavy_queue")
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.finalize_heavy_queue_pipeline, .PIPELINE, "pipeline_finalize_heavy_queue")
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_pipeline, .PIPELINE, "pipeline_heavy_mesh_draw")
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_prepass_pipeline, .PIPELINE, "pipeline_heavy_mesh_prepass")
 
 	debug_texture_parity()
 	log.info("Recursos GPU do voxel engine inicializados")
@@ -647,9 +707,14 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyDescriptorPool(app.vkDevice, voxel_gpu.descriptor_pool, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_prepass_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_heavy_queue_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_heavy_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.light_propagate_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.light_seed_pipeline, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.light_shader_module, nil)
+	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.heavy_shader_module, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.edit_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_work_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_pipeline, nil)
@@ -689,6 +754,11 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.voxel_edits)
 	gpu_buffer_destroy(&voxel_gpu.edit_jobs)
 	gpu_buffer_destroy(&voxel_gpu.work_queue)
+	gpu_buffer_destroy(&voxel_gpu.heavy_queue_items)
+	gpu_buffer_destroy(&voxel_gpu.heavy_queue_state)
+	gpu_buffer_destroy(&voxel_gpu.template_meshlets)
+	gpu_buffer_destroy(&voxel_gpu.heavy_templates)
+	gpu_buffer_destroy(&voxel_gpu.template_colors)
 	gpu_buffer_destroy(&voxel_gpu.template_uvs)
 	gpu_buffer_destroy(&voxel_gpu.template_triangles)
 	gpu_buffer_destroy(&voxel_gpu.template_vertices)
@@ -1213,6 +1283,27 @@ upload_asset_templates :: proc() {
 		vk.DeviceSize(len(voxel_assets.uvs) * size_of([2]f32)),
 		voxel_gpu.template_uvs.handle,
 	)
+	if len(voxel_assets.heavy_templates) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.heavy_templates),
+			vk.DeviceSize(len(voxel_assets.heavy_templates) * size_of(HeavyTemplate)),
+			voxel_gpu.heavy_templates.handle,
+		)
+	}
+	if len(voxel_assets.meshlets) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.meshlets),
+			vk.DeviceSize(len(voxel_assets.meshlets) * size_of(TemplateMeshlet)),
+			voxel_gpu.template_meshlets.handle,
+		)
+	}
+	if len(voxel_assets.colors) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.colors),
+			vk.DeviceSize(len(voxel_assets.colors) * size_of(u32)),
+			voxel_gpu.template_colors.handle,
+		)
+	}
 }
 
 @(private)

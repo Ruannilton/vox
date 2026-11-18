@@ -211,6 +211,7 @@ void build_brick_mesh(
         v.clip_position = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
         v.block_id = block_id;
         v.uv = has_uvs ? template_uvs[tmpl.uv_offset + i] : float2(-1.0, -1.0);
+        v.color = template_colors[tmpl.vertex_offset + i];
         verts[first_v + i] = v;
     }
 
@@ -250,18 +251,28 @@ float4 fetch_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
         : sample_triplanar_albedo(input.world_position, normal, albedo_layer);
 }
 
+float4 unpack_rgba8(uint c) {
+    return float4(
+        float(c & 0xFFu),
+        float((c >> 8u) & 0xFFu),
+        float((c >> 16u) & 0xFFu),
+        float((c >> 24u) & 0xFFu)
+    ) / 255.0;
+}
+
+float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
+    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal);
+}
+
 [shader("fragment")]
 float4 shade_voxel(MeshVertex input) : SV_Target {
     BlockDefinition def = global_block_registry[input.block_id];
     float3 normal = face_normal_from_derivatives(input);
-    // Amostras de textura antes de ramos divergentes (UV/triplanar).
-    float4 albedo = fetch_albedo(input, def, normal);
-
+    float4 albedo = resolve_albedo(input, def, normal);
 
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
         discard;
     }
-
 
     float3 final_color = shade_surface(input.world_position, normal, albedo.rgb, input.block_id);
 
@@ -280,5 +291,5 @@ void depth_prepass(MeshVertex input) {
     BlockDefinition def = global_block_registry[input.block_id];
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return; // opaco: nada a testar
     float3 normal = face_normal_from_derivatives(input);
-    if (fetch_albedo(input, def, normal).a < 0.5) discard;
+    if (resolve_albedo(input, def, normal).a < 0.5) discard;
 }

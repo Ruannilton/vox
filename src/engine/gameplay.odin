@@ -28,7 +28,7 @@ GameplayManager :: struct {
 	stats_jumps_logged:  u64,
 }
 
-selected_block :u32= 12
+selected_block :u32= 14
 
 gameplay_init :: proc(ve: ^VoxelEngine) {
 	ve.gameplay = GameplayManager{}
@@ -56,7 +56,8 @@ gameplay_update_target :: proc(ve: ^VoxelEngine, frame_index: u32, origin, direc
 }
 
 gameplay_upate :: proc(){
-	if events_is_pressed(glfw.KEY_TAB) do selected_block = (selected_block + 1) % 13
+	if events_is_pressed(glfw.KEY_TAB) do selected_block = (selected_block + 1) % 14
+	log.infof("Selected block: {}", selected_block)
 }
 
 gameplay_clear_target :: proc(ve: ^VoxelEngine) {

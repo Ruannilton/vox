@@ -9,7 +9,7 @@ import vma "shared:vma"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-DESCRIPTOR_SET_BINDING_COUNT :: 29
+DESCRIPTOR_SET_BINDING_COUNT :: 34
 PUSH_CONSTANTS_SIZE :: 92
 
 REQUIRED_DEVICE_EXTENSIONS :: []cstring {

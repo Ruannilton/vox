@@ -200,7 +200,10 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
     for (uint i = thread; i < COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK; i += PACK_THREADS) {
         occupancy_pool[occupancy_base + BRICKS_PER_CHUNK + i] = 0u;
     }
-    GroupMemoryBarrierWithGroupSync();
+    for (uint i = thread; i < HEAVY_BRICK_WORDS_PER_CHUNK; i += PACK_THREADS) {
+        occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + i] = 0u;
+    }
+    DeviceMemoryBarrierWithGroupSync();
 
     uint step_count = BRICKS_PER_CHUNK / PACK_THREADS;
     for (uint step = 0; step < step_count; step++) {
@@ -210,6 +213,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
         uint occupancy = 0;
         uint solidity = 0;
         uint opacity = 0; // VS-23/T0.1: máscara de opacidade por brick
+        bool brick_has_heavy = false;
         uint part_verts[4] = { 0u, 0u, 0u, 0u };
         uint part_tris[4]  = { 0u, 0u, 0u, 0u };
 
@@ -226,6 +230,9 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u) solidity |= 1u << bit_idx;
                 if ((def.flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_TRANSPARENT)) == 0u) opacity |= 1u << bit_idx;
                 MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u) {
+                    brick_has_heavy = true;
+                }
                 if (tmpl.triangle_count > 0u) {
                     uint part = bit_idx >> 3u;
                     part_verts[part] += tmpl.vertex_count;
@@ -237,6 +244,13 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
         occupancy_pool[occupancy_base + brick_idx] = occupancy;
         occupancy_pool[occupancy_base + SOLID_WORD_BASE + brick_idx] = solidity;
         occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_idx] = opacity;
+
+        if (brick_has_heavy) {
+            InterlockedOr(
+                occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_idx >> 5u)],
+                1u << (brick_idx & 31u)
+            );
+        }
 
         uint half_verts  = max(part_verts[0] + part_verts[1], part_verts[2] + part_verts[3]);
         uint half_tris   = max(part_tris[0] + part_tris[1], part_tris[2] + part_tris[3]);

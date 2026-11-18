@@ -116,7 +116,66 @@ voxel_render_pipeline_create :: proc() {
 			&voxel_gpu.mesh_pipeline,
 		),
 	)
+
+	heavy_stages := [2]vk.PipelineShaderStageCreateInfo {
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.heavy_shader_module, pName = "build_heavy_meshlet"},
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "shade_voxel"},
+	}
+	heavy_prepass_stages := [2]vk.PipelineShaderStageCreateInfo {
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.heavy_shader_module, pName = "build_heavy_meshlet"},
+		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
+	}
+
+	vk_check(
+		vk.CreateGraphicsPipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.GraphicsPipelineCreateInfo {
+				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+				pNext               = &prepass_rendering_info,
+				stageCount          = len(heavy_prepass_stages),
+				pStages             = &heavy_prepass_stages[0],
+				pViewportState      = &viewport_state,
+				pRasterizationState = &rasterization,
+				pMultisampleState   = &multisample,
+				pDepthStencilState  = &prepass_depth_stencil,
+				pDynamicState       = &dynamic_state,
+				layout              = app.graphicsPipelineLayout,
+			},
+			nil,
+			&voxel_gpu.heavy_mesh_prepass_pipeline,
+		),
+	)
+
+	vk_check(
+		vk.CreateGraphicsPipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.GraphicsPipelineCreateInfo {
+				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+				pNext               = &rendering_info,
+				stageCount          = len(heavy_stages),
+				pStages             = &heavy_stages[0],
+				pViewportState      = &viewport_state,
+				pRasterizationState = &rasterization,
+				pMultisampleState   = &multisample,
+				pDepthStencilState  = &depth_stencil,
+				pColorBlendState    = &color_blend,
+				pDynamicState       = &dynamic_state,
+				layout              = app.graphicsPipelineLayout,
+			},
+			nil,
+			&voxel_gpu.heavy_mesh_pipeline,
+		),
+	)
 	log.info("Pipelines mesh criadas (depth pre-pass + pass principal)")
+}
+
+@(private)
+heavy_state_offset_for :: proc(frame_index: u32) -> vk.DeviceSize {
+	return vk.DeviceSize(u64(frame_index) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32))
 }
 
 voxel_render_prepare :: proc(
@@ -304,6 +363,86 @@ voxel_render_prepare :: proc(
 			pBufferMemoryBarriers    = &draw_barrier,
 		},
 	)
+
+	heavy_state_offset := heavy_state_offset_for(frame_index)
+	heavy_state_bytes  := vk.DeviceSize(WORK_QUEUE_STATE_WORDS * size_of(u32))
+
+	vk.CmdFillBuffer(cmd, voxel_gpu.heavy_queue_state.handle, heavy_state_offset, heavy_state_bytes, 0)
+
+	heavy_fill_barrier := vk.BufferMemoryBarrier2 {
+		sType         = .BUFFER_MEMORY_BARRIER_2,
+		srcStageMask  = {.ALL_TRANSFER},
+		srcAccessMask = {.TRANSFER_WRITE},
+		dstStageMask  = {.COMPUTE_SHADER},
+		dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+		buffer        = voxel_gpu.heavy_queue_state.handle,
+		offset        = heavy_state_offset,
+		size          = heavy_state_bytes,
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                    = .DEPENDENCY_INFO,
+			bufferMemoryBarrierCount = 1,
+			pBufferMemoryBarriers    = &heavy_fill_barrier,
+		},
+	)
+
+	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.build_heavy_queue_pipeline)
+	vk.CmdDispatch(cmd, visible_count, 1, 1)
+
+	heavy_build_barrier := vk.BufferMemoryBarrier2 {
+		sType         = .BUFFER_MEMORY_BARRIER_2,
+		srcStageMask  = {.COMPUTE_SHADER},
+		srcAccessMask = {.SHADER_WRITE},
+		dstStageMask  = {.COMPUTE_SHADER},
+		dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+		buffer        = voxel_gpu.heavy_queue_state.handle,
+		offset        = heavy_state_offset,
+		size          = heavy_state_bytes,
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                    = .DEPENDENCY_INFO,
+			bufferMemoryBarrierCount = 1,
+			pBufferMemoryBarriers    = &heavy_build_barrier,
+		},
+	)
+
+	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.finalize_heavy_queue_pipeline)
+	vk.CmdDispatch(cmd, 1, 1, 1)
+
+	heavy_draw_barriers := [2]vk.BufferMemoryBarrier2 {
+		{
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.COMPUTE_SHADER},
+			srcAccessMask = {.SHADER_WRITE},
+			dstStageMask  = {.DRAW_INDIRECT},
+			dstAccessMask = {.INDIRECT_COMMAND_READ},
+			buffer        = voxel_gpu.heavy_queue_state.handle,
+			offset        = heavy_state_offset,
+			size          = heavy_state_bytes,
+		},
+		{
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.COMPUTE_SHADER},
+			srcAccessMask = {.SHADER_WRITE},
+			dstStageMask  = {.MESH_SHADER_EXT},
+			dstAccessMask = {.SHADER_READ},
+			buffer        = voxel_gpu.heavy_queue_items.handle,
+			offset        = 0,
+			size          = vk.DeviceSize(vk.WHOLE_SIZE),
+		},
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                    = .DEPENDENCY_INFO,
+			bufferMemoryBarrierCount = 2,
+			pBufferMemoryBarriers    = &heavy_draw_barriers[0],
+		},
+	)
 }
 
 
@@ -376,6 +515,15 @@ voxel_render_record :: proc(
 		1,
 		12,
 	)
+	heavy_state_offset := heavy_state_offset_for(frame_index)
+	vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_prepass_pipeline)
+	vk.CmdDrawMeshTasksIndirectEXT(
+		cmd,
+		voxel_gpu.heavy_queue_state.handle,
+		heavy_state_offset + vk.DeviceSize(WORK_QUEUE_INDIRECT_X_WORD * 4),
+		1,
+		12,
+	)
 	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, prepass_query)
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
@@ -414,6 +562,14 @@ voxel_render_record :: proc(
 		cmd,
 		voxel_gpu.work_queue.handle,
 		state_offset + WORK_QUEUE_INDIRECT_X_WORD * 4,
+		1,
+		12,
+	)
+	vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_pipeline)
+	vk.CmdDrawMeshTasksIndirectEXT(
+		cmd,
+		voxel_gpu.heavy_queue_state.handle,
+		heavy_state_offset + vk.DeviceSize(WORK_QUEUE_INDIRECT_X_WORD * 4),
 		1,
 		12,
 	)

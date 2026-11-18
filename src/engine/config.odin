@@ -157,20 +157,27 @@ config_device_bytes_required :: proc() -> u64 {
 		u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord)
 	)
 	work_queue := u64(config.frames_in_flight) * (u64(WORK_QUEUE_STATE_WORDS) + visible * BRICKS_PER_CHUNK) * size_of(u32)
+	heavy_work_queue := u64(config.frames_in_flight) * (
+		u64(WORK_QUEUE_STATE_WORDS) * size_of(u32) +
+		u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem)
+	)
 	scratch_bytes := scratch * u64(CHUNK_VOXEL_COUNT) * size_of(u32)
 	visible_chunks := u64(config.frames_in_flight) * visible * size_of(VisibleChunk)
 	generation_jobs := scratch * size_of(ChunkGenerationJob)
 
 	fixed := u64(BLOCK_REGISTRY_CAPACITY) * size_of(BlockDefinition) +
 		u64(MESH_TEMPLATE_CAPACITY) * size_of(MeshTemplate) +
-		1024 * 4 * size_of(f32) + // template_vertices
-		1024 * size_of(u32) + // template_triangles
-		1024 * 2 * size_of(f32) + // template_uvs (VS-11, binding 19)
+		u64(HEAVY_TEMPLATE_POOL_CAPACITY) * size_of(HeavyTemplate) +
+		u64(TEMPLATE_MESHLET_POOL_CAPACITY) * size_of(TemplateMeshlet) +
+		u64(VERTEX_POOL_CAPACITY) * 4 * size_of(f32) + // template_vertices
+		u64(VERTEX_POOL_CAPACITY) * size_of(u32) +     // template_colors
+		u64(TRIANGLE_POOL_CAPACITY) * size_of(u32) +   // template_triangles
+		u64(UV_POOL_CAPACITY) * 2 * size_of(f32) +     // template_uvs
 		16 // dummy_buffer
 
 	result_flags := slots * size_of(u32)
 
-	return pools + work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed + result_flags
+	return pools + work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed + result_flags
 }
 
 @(private)
