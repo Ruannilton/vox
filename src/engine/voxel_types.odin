@@ -10,13 +10,13 @@ VOXELS_PER_BRICK :: 32
 
 COARSE_WORDS_PER_CHUNK :: 2
 SUBDIVISION_WORDS_PER_CHUNK :: 64
-
-OCCUPANCY_WORDS_PER_CHUNK :: 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK // 3170
-SUBDIVISION_WORD_BASE :: BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK // 1026
-SOLID_WORD_BASE :: SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK // 1090
-OPAQUE_WORD_BASE :: SOLID_WORD_BASE + BRICKS_PER_CHUNK // 2114
 HEAVY_BRICK_WORDS_PER_CHUNK :: 32
-HEAVY_BRICK_WORD_BASE :: OPAQUE_WORD_BASE + BRICKS_PER_CHUNK // 3138
+
+SUBDIVISION_WORD_BASE :: BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
+SOLID_WORD_BASE :: SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK
+OPAQUE_WORD_BASE :: SOLID_WORD_BASE + BRICKS_PER_CHUNK
+HEAVY_BRICK_WORD_BASE :: OPAQUE_WORD_BASE + BRICKS_PER_CHUNK
+OCCUPANCY_WORDS_PER_CHUNK :: 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK
 
 MATERIAL_PLANE_COUNT_MAXIMUM :: 8
 MATERIAL_WORDS_PER_CHUNK :: MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK
@@ -54,19 +54,14 @@ WORK_QUEUE_APPEND_COUNT_WORD :: 0
 WORK_QUEUE_OVERFLOW_WORD :: 1
 WORK_QUEUE_INDIRECT_X_WORD :: 2
 
-
 NEIGHBOR_OFFSETS :: [6]ChunkCoordinate{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
-
-// VS-10 (REQ-VRT-01): registro EMPTY não possui slot de GPU.
 SLOT_INDEX_INVALID :: max(u32)
 
 ALBEDO_PALETTE_LAYERS :: 256
-
 ALBEDO_PALETTE_LAYER_SIZE :: 16
-
 NO_TEMPLATE_UV_OFFSET :: 0xFFFFFFFF
 
-EDIT_FLUSH_INTERVAL_MS :: 100.0 // intervalo entre flushes (0 = todo frame)
+EDIT_FLUSH_INTERVAL_MS :: 100.0
 MAX_EDITS_PER_FLUSH :: 4096
 MAX_EDIT_JOBS_PER_FLUSH :: 256
 MAX_EDITS_PER_CHUNK_PER_FLUSH :: 1024
@@ -76,14 +71,20 @@ EDIT_RESULT_NOOP :: 1
 EDIT_RESULT_REJECTED_PALETTE_FULL :: 2
 EDIT_RESULT_REJECTED_OVERFLOW :: 3
 
+LIGHT_GRID_DIM_X :: 64
+LIGHT_GRID_DIM_Y :: 16
+LIGHT_GRID_DIM_Z :: 64
+LIGHT_GRID_CELL_COUNT :: LIGHT_GRID_DIM_X * LIGHT_GRID_DIM_Y * LIGHT_GRID_DIM_Z
+MAX_LIGHT_JOBS_PER_FLUSH :: 1024
+LIGHT_PROPAGATION_PASSES :: 15
+
 ChunkCoordinate :: [3]i32
 
-// 32 B (múltiplo de 16) — espelha o Slang.
 ChunkGenerationJob :: struct {
 	chunk_world_origin: [3]i32,
 	storage_slot_index: u32,
 	mirror_ring_slot:   i32,
-	padding:            [3]u32,
+	padding:            [3]u32, // Padding de 12 bytes para alinhamento GPU em 32 bytes
 }
 
 ChunkHeader :: struct {
@@ -102,19 +103,19 @@ SpecialVoxelRecord :: struct {
 }
 
 BlockDefinition :: struct {
-	mesh_template_index: u32,   // 0
-	pbr_texture_index:   u32,   // 4
-	flags:               u32,   // 8
-	albedo_faces:        [6]u32, // 12..36 (FACE_NORMALS: +X,-X,+Y,-Y,+Z,-Z)
-	rotation:            u32,   // 36
-	padding_2:           u32,   // 40
-	padding_3:           u32,   // 44
-	emission_color:      [3]f32, // 48..60 (offset múltiplo de 16)
-	base_roughness:      f32,   // 60
-	base_metallic:       f32,   // 64
-	padding_4:           u32,   // 68
-	padding_5:           u32,   // 72
-	padding_6:           u32,   // 76
+	mesh_template_index: u32,
+	pbr_texture_index:   u32,
+	flags:               u32,
+	albedo_faces:        [6]u32,
+	rotation:            u32,
+	padding_2:           u32, // Padding para alinhamento de 16 bytes em emission_color
+	padding_3:           u32, // Padding para alinhamento de 16 bytes em emission_color
+	emission_color:      [3]f32,
+	base_roughness:      f32,
+	base_metallic:       f32,
+	padding_4:           u32, // Padding final de struct
+	padding_5:           u32, // Padding final de struct
+	padding_6:           u32, // Padding final de struct
 }
 
 MeshTemplate :: struct {
@@ -128,20 +129,18 @@ MeshTemplate :: struct {
 	heavy_index:     u32,
 }
 
-// 48 B — espelha o Slang
 VisibleChunk :: struct {
 	chunk_world_origin: [3]i32,
 	storage_slot_index: u32,
-	neighbor_slots:     [6]u32, // NEIGHBOR_SLOT_INVALID se ausente ou GENERATING
-	padding:            [2]u32,
+	neighbor_slots:     [6]u32,
+	padding:            [2]u32, // Padding para alinhamento GPU em 48 bytes
 }
 
-// 16 B — espelha o Slang (ring de jobs de edição, binding 13).
 EditChunkJob :: struct {
 	storage_slot_index: u32,
-	first_edit:         u32, // índice global no ring de voxel_edits/edit_results
-	edit_count:         u32, // <= MAX_EDITS_PER_CHUNK_PER_FLUSH
-	padding:            u32,
+	first_edit:         u32,
+	edit_count:         u32,
+	padding:            u32, // Padding para alinhamento GPU em 16 bytes
 }
 
 VmeshHeader :: struct #packed {
@@ -181,13 +180,11 @@ HeavyWorkItem :: struct {
 	block_id:    u32,
 }
 
-// 16 B — espelha o Slang (VS-23, binding 28): chunk selecionado para relight.
 LightJob :: struct {
 	chunk_world_origin: [3]i32,
 	storage_slot_index: u32,
 }
 
-// 208 B — espelha o LightGlobals do common.slang (std140; só tipos 16 B).
 LightGlobals :: struct {
 	sun_direction:                 [4]f32,
 	sun_color:                     [4]f32,
@@ -195,33 +192,20 @@ LightGlobals :: struct {
 	sky_horizon:                   [4]f32,
 	grid_min_chunk:                [4]i32,
 	grid_dim_chunks:               [4]i32,
-	params:                        [4]f32, // x: shadow_max_distance, y: ao_strength, z: block_light_strength
+	params:                        [4]f32,
 	dynamic_light_position_radius: [2][4]f32,
 	dynamic_light_color:           [2][4]f32,
-	counts:                        [4]u32, // x: dynamic_light_count, y: debug_mode
+	counts:                        [4]u32,
 }
-
-#assert(size_of(LightGlobals) == 192)
-
-// VS-23: dimensões do chunk_grid (64×16×64 ≈ 256 KB de u32).
-LIGHT_GRID_DIM_X :: 64
-LIGHT_GRID_DIM_Y :: 16
-LIGHT_GRID_DIM_Z :: 64
-LIGHT_GRID_CELL_COUNT :: LIGHT_GRID_DIM_X * LIGHT_GRID_DIM_Y * LIGHT_GRID_DIM_Z
-
-
-MAX_LIGHT_JOBS_PER_FLUSH :: 1024
-LIGHT_PROPAGATION_PASSES :: 15
 
 MirrorPageState :: enum u8 {
 	PENDING_READBACK,
 	MATERIALIZED,
 }
 
-
 VoxelSample :: struct {
 	block_id: u16,
-	solid:    bool, // VS-14 emenda: derivado do registry (bit NON_SOLID)
+	solid:    bool,
 }
 
 MirrorChunkPage :: struct {
@@ -268,30 +252,30 @@ VoxelPushConstants :: struct {
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)
+#assert(size_of(LightGlobals) == 192)
 
-// Edição packed em u32: voxel_index (15 bits, layout denso x|z<<5|y<<10) | block_id<<16.
+// Packed em u32: bits [0..15) voxel_index (layout denso x|z<<5|y<<10) | bits [16..32) block_id
 pack_voxel_edit :: proc "contextless" (voxel_index: u32, block_id: u32) -> u32 {
 	return (voxel_index & 0x7FFF) | (block_id << 16)
 }
 
-// Triângulo packed em u32: bits [0..8) v0 | [8..16) v1 | [16..24) v2 | [24..27) face de culling.
-pack_template_triangle :: proc "contextless" (v0, v1, v2, cull_face: u32) -> u32 {
+// Packed em u32: bits [0..8) v0 | bits [8..16) v1 | bits [16..24) v2 | bits [24..27) cull_face
+pack_template_triangle :: proc "contextless" (v0: u32, v1: u32, v2: u32, cull_face: u32) -> u32 {
 	return (v0 & 0xFF) | ((v1 & 0xFF) << 8) | ((v2 & 0xFF) << 16) | ((cull_face & 7) << 24)
 }
 
-
 compute_worst_case_tris :: proc(packed_triangles: []u32) -> u32 {
-	never_culled: u32
+	never_culled_count: u32
 	face_count: [6]u32
-	for tri in packed_triangles {
-		face := (tri >> 24) & 7
+	for triangle in packed_triangles {
+		face := (triangle >> 24) & 7
 		if face == CULL_FACE_NEVER {
-			never_culled += 1
+			never_culled_count += 1
 		} else {
 			face_count[face] += 1
 		}
 	}
-	return never_culled +
+	return never_culled_count +
 		max(face_count[0], face_count[1]) +
 		max(face_count[2], face_count[3]) +
 		max(face_count[4], face_count[5])
@@ -300,19 +284,18 @@ compute_worst_case_tris :: proc(packed_triangles: []u32) -> u32 {
 validate_template :: proc(vertices: [][3]f32, packed_triangles: []u32) -> bool {
 	if len(vertices) > MAX_TEMPLATE_VERTICES do return false
 	if compute_worst_case_tris(packed_triangles) > MAX_TEMPLATE_TRIANGLES do return false
-	for v in vertices {
-		if v.x < 0 || v.x > 1 || v.y < 0 || v.y > 1 || v.z < 0 || v.z > 1 do return false
+	for vertex in vertices {
+		if vertex.x < 0 || vertex.x > 1 || vertex.y < 0 || vertex.y > 1 || vertex.z < 0 || vertex.z > 1 do return false
 	}
 	return true
 }
 
-
 validate_template_uvs :: proc(template_index: int, uvs: [][2]f32) -> bool {
-	for uv, i in uvs {
-		if uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1 {
+	for uv_coordinate, vertex_index in uvs {
+		if uv_coordinate.x < 0 || uv_coordinate.x > 1 || uv_coordinate.y < 0 || uv_coordinate.y > 1 {
 			log.errorf(
 				"template {}: UV do vértice {} fora de [0,1]²: ({}, {})",
-				template_index, i, uv.x, uv.y,
+				template_index, vertex_index, uv_coordinate.x, uv_coordinate.y,
 			)
 			return false
 		}

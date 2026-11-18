@@ -1,41 +1,53 @@
-
 package engine
 
 import "core:sync"
-
 import tracy "../../vendor/tracy"
-
-
 
 TRACY_ENABLE :: #config(TRACY_ENABLE, false)
 
 when TRACY_ENABLE {
 	ZoneCtx :: tracy.ZoneCtx
+	TracingLock :: struct {
+		ctx:       ^tracy.LockCtx,
+		announced: bool,
+	}
 } else {
 	ZoneCtx :: struct {}
+	TracingLock :: struct {}
 }
 
-zone_end :: #force_inline proc(ctx: ZoneCtx) {
-	when TRACY_ENABLE {
-		
-		if !tracy.ProfilerStarted() do return
-		tracy.ZoneEnd(ctx)
-	}
-}
+tracing_queue_lock: TracingLock
+tracing_results_lock: TracingLock
 
 when TRACY_ENABLE {
+	@(private)
+	queue_lock_source_location := tracy.SourceLocationData {
+		name     = "queue_mutex",
+		function = "queue_mutex",
+		file     = "src/engine/voxel_engine.odin",
+		line     = 0,
+		color    = 0,
+	}
 
-	@(deferred_out=zone_end)
-	ZoneN :: #force_inline proc(name: string, active := true, loc := #caller_location) -> (ctx: ZoneCtx) {
-
-		if !tracy.ProfilerStarted() do return
-		return tracy.ZoneBegin(active, tracy.TRACY_CALLSTACK, name, 0, loc)
+	@(private)
+	results_lock_source_location := tracy.SourceLocationData {
+		name     = "results_mutex",
+		function = "results_mutex",
+		file     = "src/engine/telemetry.odin",
+		line     = 0,
+		color    = 0,
 	}
 
 	@(deferred_out=zone_end)
-	Zone :: #force_inline proc(name: string = "", active := true, loc := #caller_location) -> (ctx: ZoneCtx) {
+	ZoneN :: #force_inline proc(name: string, active := true, location := #caller_location) -> (ctx: ZoneCtx) {
 		if !tracy.ProfilerStarted() do return
-		return tracy.ZoneBegin(active, tracy.TRACY_CALLSTACK, name, 0, loc)
+		return tracy.ZoneBegin(active, tracy.TRACY_CALLSTACK, name, 0, location)
+	}
+
+	@(deferred_out=zone_end)
+	Zone :: #force_inline proc(name: string = "", active := true, location := #caller_location) -> (ctx: ZoneCtx) {
+		if !tracy.ProfilerStarted() do return
+		return tracy.ZoneBegin(active, tracy.TRACY_CALLSTACK, name, 0, location)
 	}
 } else {
 	@(deferred_out=zone_end)
@@ -87,8 +99,6 @@ TracingIsConnected :: #force_inline proc() -> bool {
 	}
 }
 
-
-// restantes antes de descer o profiler.
 TracingStartup :: #force_inline proc() {
 	when TRACY_ENABLE {
 		tracy.StartupProfiler()
@@ -104,59 +114,36 @@ TracingShutdown :: #force_inline proc(full_teardown := true) {
 	}
 }
 
-
-when TRACY_ENABLE {
-	TracingLock :: struct {
-		ctx:       ^tracy.LockCtx,
-		announced: bool,
-	}
-
-	@(private)
-	queue_lock_srcloc := tracy.SourceLocationData {
-		name     = "queue_mutex",
-		function = "queue_mutex",
-		file     = "src/engine/voxel_engine.odin",
-		line     = 0,
-		color    = 0,
-	}
-
-	@(private)
-	results_lock_srcloc := tracy.SourceLocationData {
-		name     = "results_mutex",
-		function = "results_mutex",
-		file     = "src/engine/telemetry.odin",
-		line     = 0,
-		color    = 0,
-	}
-} else {
-	TracingLock :: struct {}
-}
-
-tracing_queue_lock: TracingLock
-tracing_results_lock: TracingLock
-
 tracing_locks_init :: proc() {
 	when TRACY_ENABLE {
-		tracing_queue_lock.ctx = tracy.LockAnnounce(&queue_lock_srcloc)
-		tracing_results_lock.ctx = tracy.LockAnnounce(&results_lock_srcloc)
+		tracing_queue_lock.ctx = tracy.LockAnnounce(&queue_lock_source_location)
+		tracing_results_lock.ctx = tracy.LockAnnounce(&results_lock_source_location)
 		tracing_queue_lock.announced = true
 		tracing_results_lock.announced = true
 	}
 }
 
-tracing_mutex_lock :: proc(m: ^sync.Mutex, lock: ^TracingLock) {
+tracing_mutex_lock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {
 	when TRACY_ENABLE {
 		if lock.announced && tracy.ProfilerStarted() do tracy.LockBefore(lock.ctx)
 	}
-	sync.mutex_lock(m)
+	sync.mutex_lock(mutex)
 	when TRACY_ENABLE {
 		if lock.announced && tracy.ProfilerStarted() do tracy.LockAfter(lock.ctx)
 	}
 }
 
-tracing_mutex_unlock :: proc(m: ^sync.Mutex, lock: ^TracingLock) {
-	sync.mutex_unlock(m)
+tracing_mutex_unlock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {
+	sync.mutex_unlock(mutex)
 	when TRACY_ENABLE {
 		if lock.announced && tracy.ProfilerStarted() do tracy.LockAfterUnlock(lock.ctx)
+	}
+}
+
+@(private)
+zone_end :: #force_inline proc(ctx: ZoneCtx) {
+	when TRACY_ENABLE {
+		if !tracy.ProfilerStarted() do return
+		tracy.ZoneEnd(ctx)
 	}
 }

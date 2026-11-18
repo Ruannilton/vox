@@ -42,14 +42,14 @@ create_vulkan_instance :: proc() {
 	available_layers := make([]vk.LayerProperties, available_layer_count, context.temp_allocator)
 	vk_check(vk.EnumerateInstanceLayerProperties(&available_layer_count, raw_data(available_layers)))
 	for requested in requested_layers {
-		found := false
+		layer_found := false
 		for &available in available_layers {
 			if string(cstring(&available.layerName[0])) == string(requested) {
-				found = true
+				layer_found = true
 				break
 			}
 		}
-		if found {
+		if layer_found {
 			append(&layers, requested)
 		} else {
 			log.warnf("Validation layer {} ausente; continuando sem validation", requested)
@@ -68,9 +68,9 @@ create_vulkan_instance :: proc() {
 	}
 
 	debug_messenger_info := vk.DebugUtilsMessengerCreateInfoEXT {
-		sType = .DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+		sType           = .DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
 		messageSeverity = {.WARNING, .ERROR},
-		messageType = {.VALIDATION, .PERFORMANCE},
+		messageType     = {.VALIDATION, .PERFORMANCE},
 		pfnUserCallback = proc "system" (
 			messageSeverity: vk.DebugUtilsMessageSeverityFlagsEXT,
 			messageTypes: vk.DebugUtilsMessageTypeFlagsEXT,
@@ -78,27 +78,27 @@ create_vulkan_instance :: proc() {
 			pUserData: rawptr,
 		) -> b32 {
 			context = app.runtimeContext
-			level: log.Level
-			if .ERROR in messageSeverity do level = .Error
-			else if .WARNING in messageSeverity do level = .Warning
-			else if .INFO in messageSeverity do level = .Info
-			else do level = .Debug
-			log.log(level, pCallbackData.pMessage)
+			log_level: log.Level
+			if .ERROR in messageSeverity do log_level = .Error
+			else if .WARNING in messageSeverity do log_level = .Warning
+			else if .INFO in messageSeverity do log_level = .Info
+			else do log_level = .Debug
+			log.log(log_level, pCallbackData.pMessage)
 			return false
 		},
 	}
 
 	enabled_features := []vk.ValidationFeatureEnableEXT{.SYNCHRONIZATION_VALIDATION}
 	validation_features := vk.ValidationFeaturesEXT {
-		sType                          = .VALIDATION_FEATURES_EXT,
-		pNext                          = &debug_messenger_info,
-		enabledValidationFeatureCount  = u32(len(enabled_features)),
-		pEnabledValidationFeatures     = raw_data(enabled_features),
+		sType                         = .VALIDATION_FEATURES_EXT,
+		pNext                         = &debug_messenger_info,
+		enabledValidationFeatureCount = u32(len(enabled_features)),
+		pEnabledValidationFeatures    = raw_data(enabled_features),
 	}
 
-	pNextExtension: rawptr = &debug_messenger_info
+	next_extension_pointer: rawptr = &debug_messenger_info
 	if app.validationLayersEnabled {
-		pNextExtension = &validation_features
+		next_extension_pointer = &validation_features
 	}
 
 	instance_info := vk.InstanceCreateInfo {
@@ -108,7 +108,7 @@ create_vulkan_instance :: proc() {
 		ppEnabledLayerNames     = raw_data(layers),
 		enabledExtensionCount   = u32(len(extensions)),
 		ppEnabledExtensionNames = raw_data(extensions),
-		pNext                   = pNextExtension,
+		pNext                   = next_extension_pointer,
 	}
 
 	vk_check(vk.CreateInstance(&instance_info, nil, &app.vkInstance))
@@ -150,18 +150,18 @@ destroy_vulkan_surface :: proc() {
 @(private)
 init_device_feature_chain :: proc(chain: ^DeviceFeatureChain) {
 	chain.base = {
-		shaderInt16 = true,
+		shaderInt16              = true,
 		fragmentStoresAndAtomics = true,
 	}
 	chain.v11 = {
-		sType                 = .PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-		shaderDrawParameters  = true,
-		storageBuffer16BitAccess = true,
+		sType                              = .PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+		shaderDrawParameters               = true,
+		storageBuffer16BitAccess            = true,
 		uniformAndStorageBuffer16BitAccess = true,
 	}
 	chain.v12 = {
-		sType            = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-		pNext            = &chain.v11,
+		sType             = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+		pNext             = &chain.v11,
 		timelineSemaphore = true,
 		scalarBlockLayout = true,
 	}
@@ -189,23 +189,23 @@ init_device_feature_chain :: proc(chain: ^DeviceFeatureChain) {
 }
 
 @(private)
-collect_missing_features :: proc(chain: ^DeviceFeatureChain, missing: ^[dynamic]string) {
-	if !chain.base.shaderInt16 do append(missing, "shaderInt16")
-	if !chain.base.fragmentStoresAndAtomics do append(missing, "fragmentStoresAndAtomics")
-	if !chain.v11.shaderDrawParameters do append(missing, "shaderDrawParameters")
-	if !chain.v11.storageBuffer16BitAccess do append(missing, "storageBuffer16BitAccess")
-	if !chain.v11.uniformAndStorageBuffer16BitAccess do append(missing, "uniformAndStorageBuffer16BitAccess")
-	if !chain.v12.timelineSemaphore do append(missing, "timelineSemaphore")
-	if !chain.v12.scalarBlockLayout do append(missing, "scalarBlockLayout")
-	if !chain.v13.dynamicRendering do append(missing, "dynamicRendering")
-	if !chain.v13.synchronization2 do append(missing, "synchronization2")
-	if !chain.shader_object.shaderObject do append(missing, "shaderObject")
-	if !chain.mesh_shader.meshShader do append(missing, "meshShader")
-	if !chain.mesh_shader.taskShader do append(missing, "taskShader")
+collect_missing_features :: proc(chain: ^DeviceFeatureChain, missing_features: ^[dynamic]string) {
+	if !chain.base.shaderInt16 do append(missing_features, "shaderInt16")
+	if !chain.base.fragmentStoresAndAtomics do append(missing_features, "fragmentStoresAndAtomics")
+	if !chain.v11.shaderDrawParameters do append(missing_features, "shaderDrawParameters")
+	if !chain.v11.storageBuffer16BitAccess do append(missing_features, "storageBuffer16BitAccess")
+	if !chain.v11.uniformAndStorageBuffer16BitAccess do append(missing_features, "uniformAndStorageBuffer16BitAccess")
+	if !chain.v12.timelineSemaphore do append(missing_features, "timelineSemaphore")
+	if !chain.v12.scalarBlockLayout do append(missing_features, "scalarBlockLayout")
+	if !chain.v13.dynamicRendering do append(missing_features, "dynamicRendering")
+	if !chain.v13.synchronization2 do append(missing_features, "synchronization2")
+	if !chain.shader_object.shaderObject do append(missing_features, "shaderObject")
+	if !chain.mesh_shader.meshShader do append(missing_features, "meshShader")
+	if !chain.mesh_shader.taskShader do append(missing_features, "taskShader")
 }
 
 @(private)
-query_device_features :: proc(device: vk.PhysicalDevice) -> DeviceFeatureChain {
+query_device_features :: proc(physical_device: vk.PhysicalDevice) -> DeviceFeatureChain {
 	chain: DeviceFeatureChain
 	chain.v11.sType = .PHYSICAL_DEVICE_VULKAN_1_1_FEATURES
 	chain.v12 = {sType = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, pNext = &chain.v11}
@@ -213,31 +213,31 @@ query_device_features :: proc(device: vk.PhysicalDevice) -> DeviceFeatureChain {
 	chain.v14 = {sType = .PHYSICAL_DEVICE_VULKAN_1_4_FEATURES, pNext = &chain.v13}
 	chain.shader_object = {sType = .PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT, pNext = &chain.v14}
 	chain.mesh_shader = {sType = .PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT, pNext = &chain.shader_object}
-	features2 := vk.PhysicalDeviceFeatures2 {
+	features_extended := vk.PhysicalDeviceFeatures2 {
 		sType = .PHYSICAL_DEVICE_FEATURES_2,
 		pNext = &chain.mesh_shader,
 	}
-	vk.GetPhysicalDeviceFeatures2(device, &features2)
-	chain.base = features2.features
+	vk.GetPhysicalDeviceFeatures2(physical_device, &features_extended)
+	chain.base = features_extended.features
 	return chain
 }
 
 @(private)
-collect_missing_extensions :: proc(device: vk.PhysicalDevice, missing: ^[dynamic]string) {
-	count: u32
-	vk_check(vk.EnumerateDeviceExtensionProperties(device, nil, &count, nil))
-	available := make([]vk.ExtensionProperties, count, context.temp_allocator)
-	vk_check(vk.EnumerateDeviceExtensionProperties(device, nil, &count, raw_data(available)))
+collect_missing_extensions :: proc(physical_device: vk.PhysicalDevice, missing_extensions: ^[dynamic]string) {
+	extension_count: u32
+	vk_check(vk.EnumerateDeviceExtensionProperties(physical_device, nil, &extension_count, nil))
+	available_extensions := make([]vk.ExtensionProperties, extension_count, context.temp_allocator)
+	vk_check(vk.EnumerateDeviceExtensionProperties(physical_device, nil, &extension_count, raw_data(available_extensions)))
 
 	for required in REQUIRED_DEVICE_EXTENSIONS {
-		found := false
-		for &ext in available {
-			if string(cstring(&ext.extensionName[0])) == string(required) {
-				found = true
+		extension_found := false
+		for &extension in available_extensions {
+			if string(cstring(&extension.extensionName[0])) == string(required) {
+				extension_found = true
 				break
 			}
 		}
-		if !found do append(missing, string(required))
+		if !extension_found do append(missing_extensions, string(required))
 	}
 }
 
@@ -319,17 +319,17 @@ destroy_vulkan_device :: proc() {
 @(private)
 create_swap_chain :: proc() {
 	log.info("Creating swap chain")
-	width, height := glfw.GetFramebufferSize(app.glfwWindow)
-	app.windowWidth = u32(width)
-	app.windowHeight = u32(height)
+	framebuffer_width, framebuffer_height := glfw.GetFramebufferSize(app.glfwWindow)
+	app.windowWidth = u32(framebuffer_width)
+	app.windowHeight = u32(framebuffer_height)
 
 	surface_capabilities, image_count := get_swap_chain_capabilities()
 	surface_format := select_surface_format()
 	present_mode := select_present_mode()
 
 	app.presentation = {
-		width  = u32(width),
-		height = u32(height),
+		width  = u32(framebuffer_width),
+		height = u32(framebuffer_height),
 		format = surface_format.format,
 	}
 
@@ -339,7 +339,7 @@ create_swap_chain :: proc() {
 		minImageCount    = image_count,
 		imageFormat      = surface_format.format,
 		imageColorSpace  = surface_format.colorSpace,
-		imageExtent      = {u32(width), u32(height)},
+		imageExtent      = {u32(framebuffer_width), u32(framebuffer_height)},
 		imageArrayLayers = 1,
 		imageUsage       = {.COLOR_ATTACHMENT},
 		preTransform     = surface_capabilities.currentTransform,
@@ -399,19 +399,19 @@ destroy_vma_allocator :: proc() {
 create_depth_buffer :: proc() {
 	log.info("Creating depth buffer")
 	depth_buffer_create_info := vk.ImageCreateInfo {
-		sType = .IMAGE_CREATE_INFO,
-		imageType = .D2,
-		format = .D32_SFLOAT,
-		extent = vk.Extent3D {
-			width = app.presentation.width,
+		sType         = .IMAGE_CREATE_INFO,
+		imageType     = .D2,
+		format        = .D32_SFLOAT,
+		extent        = vk.Extent3D {
+			width  = app.presentation.width,
 			height = app.presentation.height,
-			depth = 1,
+			depth  = 1,
 		},
-		mipLevels = 1,
-		arrayLayers = 1,
-		samples = {._1},
-		tiling = .OPTIMAL,
-		usage = {.DEPTH_STENCIL_ATTACHMENT},
+		mipLevels     = 1,
+		arrayLayers   = 1,
+		samples       = {._1},
+		tiling        = .OPTIMAL,
+		usage         = {.DEPTH_STENCIL_ATTACHMENT},
 		initialLayout = .UNDEFINED,
 	}
 
@@ -432,10 +432,10 @@ create_depth_buffer :: proc() {
 	)
 
 	depth_buffer_view_create_info := vk.ImageViewCreateInfo {
-		sType = .IMAGE_VIEW_CREATE_INFO,
-		image = app.depthBuffer.vkImage,
-		viewType = .D2,
-		format = depth_buffer_create_info.format,
+		sType            = .IMAGE_VIEW_CREATE_INFO,
+		image            = app.depthBuffer.vkImage,
+		viewType         = .D2,
+		format           = depth_buffer_create_info.format,
 		subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, layerCount = 1},
 	}
 	vk_check(
@@ -461,17 +461,17 @@ destroy_depth_buffer :: proc() {
 @(private)
 create_sync_objects :: proc() {
 	log.info("Creating sync objects")
-	create_timeline :: proc(device: vk.Device, initial: u64, semaphore: ^vk.Semaphore) {
+	create_timeline := proc(device: vk.Device, initial_value: u64, semaphore: ^vk.Semaphore) {
 		type_info := vk.SemaphoreTypeCreateInfo {
 			sType         = .SEMAPHORE_TYPE_CREATE_INFO,
 			semaphoreType = .TIMELINE,
-			initialValue  = initial,
+			initialValue  = initial_value,
 		}
-		info := vk.SemaphoreCreateInfo {
+		create_info := vk.SemaphoreCreateInfo {
 			sType = .SEMAPHORE_CREATE_INFO,
 			pNext = &type_info,
 		}
-		vk_check(vk.CreateSemaphore(device, &info, nil, semaphore))
+		vk_check(vk.CreateSemaphore(device, &create_info, nil, semaphore))
 	}
 	create_timeline(app.vkDevice, u64(config.frames_in_flight), &app.timelineSemaphore)
 	create_timeline(app.vkDevice, 0, &app.computeTimelineSemaphore)
@@ -490,28 +490,28 @@ destroy_sync_objects :: proc() {
 create_descriptor_layouts :: proc() {
 	log.info("Creating descriptor set and pipeline layouts")
 
-	properties: vk.PhysicalDeviceProperties
-	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &properties)
-	if properties.limits.maxDescriptorSetStorageBuffers < DESCRIPTOR_SET_BINDING_COUNT {
+	device_properties: vk.PhysicalDeviceProperties
+	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &device_properties)
+	if device_properties.limits.maxDescriptorSetStorageBuffers < DESCRIPTOR_SET_BINDING_COUNT {
 		log.panicf(
 			"Dispositivo suporta apenas {} storage buffers por descriptor set (necessários {})",
-			properties.limits.maxDescriptorSetStorageBuffers,
+			device_properties.limits.maxDescriptorSetStorageBuffers,
 			DESCRIPTOR_SET_BINDING_COUNT,
 		)
 	}
-	if properties.limits.maxPushConstantsSize < PUSH_CONSTANTS_SIZE {
+	if device_properties.limits.maxPushConstantsSize < PUSH_CONSTANTS_SIZE {
 		log.panicf(
 			"Dispositivo suporta apenas {} B de push constants (necessários {} B)",
-			properties.limits.maxPushConstantsSize,
+			device_properties.limits.maxPushConstantsSize,
 			PUSH_CONSTANTS_SIZE,
 		)
 	}
 
 	shader_stages := vk.ShaderStageFlags{.COMPUTE, .MESH_EXT, .FRAGMENT}
 	bindings: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
-	for &binding, i in bindings {
+	for &binding, binding_index in bindings {
 		binding = {
-			binding         = u32(i),
+			binding         = u32(binding_index),
 			descriptorType  = .STORAGE_BUFFER,
 			descriptorCount = 1,
 			stageFlags      = shader_stages,
@@ -590,7 +590,6 @@ destroy_descriptor_layouts :: proc() {
 create_frame_data :: proc() {
 	log.info("Creating frame data")
 	for &frame in app.frameData {
-
 		command_pool_create_info := vk.CommandPoolCreateInfo {
 			sType            = .COMMAND_POOL_CREATE_INFO,
 			queueFamilyIndex = app.queues[QueueType.Graphics].familyIndex,
@@ -657,29 +656,29 @@ select_physical_device :: proc() -> bool {
 	vk_check(vk.EnumeratePhysicalDevices(app.vkInstance, &device_count, raw_data(devices)))
 
 	for candidate in devices {
-		properties: vk.PhysicalDeviceProperties
-		vk.GetPhysicalDeviceProperties(candidate, &properties)
-		name := string(cstring(&properties.deviceName[0]))
+		device_properties: vk.PhysicalDeviceProperties
+		vk.GetPhysicalDeviceProperties(candidate, &device_properties)
+		device_name := string(cstring(&device_properties.deviceName[0]))
 
-		missing := make([dynamic]string, context.temp_allocator)
-		collect_missing_extensions(candidate, &missing)
+		missing_features_and_extensions := make([dynamic]string, context.temp_allocator)
+		collect_missing_extensions(candidate, &missing_features_and_extensions)
 		features := query_device_features(candidate)
-		collect_missing_features(&features, &missing)
+		collect_missing_features(&features, &missing_features_and_extensions)
 
 		graphics_family, compute_family, queues_ok := find_queue_families(candidate)
 		if !queues_ok {
-			append(&missing, "fila gráfica com suporte a present")
+			append(&missing_features_and_extensions, "fila gráfica com suporte a present")
 		}
 
-		if len(missing) > 0 {
-			log.errorf("Dispositivo rejeitado: {} — faltando: {}", name, missing[:])
+		if len(missing_features_and_extensions) > 0 {
+			log.errorf("Dispositivo rejeitado: {} — faltando: {}", device_name, missing_features_and_extensions[:])
 			continue
 		}
 
 		app.vkPhysicalDevice = candidate
 		app.queues[.Graphics] = QueueTuple{familyIndex = u32(graphics_family)}
 		app.queues[.Compute] = QueueTuple{familyIndex = u32(compute_family)}
-		log.infof("Dispositivo selecionado: {} (todas as capabilities obrigatórias presentes)", name)
+		log.infof("Dispositivo selecionado: {} (todas as capabilities obrigatórias presentes)", device_name)
 
 		if compute_family == graphics_family {
 			log.warn("Sem família de compute dedicada; fila de compute compartilha a família gráfica")
@@ -693,41 +692,41 @@ select_physical_device :: proc() -> bool {
 }
 
 @(private)
-find_queue_families :: proc(device: vk.PhysicalDevice) -> (graphics, compute: int, ok: bool) {
-	graphics = -1
-	compute = -1
-	queue_families := list_queue_families(device)
-	for family, i in queue_families {
+find_queue_families :: proc(physical_device: vk.PhysicalDevice) -> (graphics_family_index: int, compute_family_index: int, ok: bool) {
+	graphics_family_index = -1
+	compute_family_index = -1
+	queue_families := list_queue_families(physical_device)
+	for family, index in queue_families {
 		support_present: b32
 		vk_check(
-			vk.GetPhysicalDeviceSurfaceSupportKHR(device, u32(i), app.vkSurface, &support_present),
+			vk.GetPhysicalDeviceSurfaceSupportKHR(physical_device, u32(index), app.vkSurface, &support_present),
 		)
-		if graphics == -1 &&
+		if graphics_family_index == -1 &&
 		   .GRAPHICS in family.queueFlags &&
 		   .COMPUTE in family.queueFlags &&
 		   support_present {
-			graphics = i
+			graphics_family_index = index
 		}
-		if compute == -1 && .COMPUTE in family.queueFlags && .GRAPHICS not_in family.queueFlags {
-			compute = i
+		if compute_family_index == -1 && .COMPUTE in family.queueFlags && .GRAPHICS not_in family.queueFlags {
+			compute_family_index = index
 		}
 	}
-	if graphics == -1 {
+	if graphics_family_index == -1 {
 		return -1, -1, false
 	}
-	if compute == -1 {
-		compute = graphics
+	if compute_family_index == -1 {
+		compute_family_index = graphics_family_index
 	}
-	return graphics, compute, true
+	return graphics_family_index, compute_family_index, true
 }
 
 @(private)
-list_queue_families :: proc(device: vk.PhysicalDevice) -> []vk.QueueFamilyProperties {
+list_queue_families :: proc(physical_device: vk.PhysicalDevice) -> []vk.QueueFamilyProperties {
 	queue_family_count: u32
-	vk.GetPhysicalDeviceQueueFamilyProperties(device, &queue_family_count, nil)
+	vk.GetPhysicalDeviceQueueFamilyProperties(physical_device, &queue_family_count, nil)
 	queue_families := make([]vk.QueueFamilyProperties, queue_family_count, context.temp_allocator)
 	vk.GetPhysicalDeviceQueueFamilyProperties(
-		device,
+		physical_device,
 		&queue_family_count,
 		raw_data(queue_families),
 	)
@@ -831,14 +830,13 @@ setup_swap_chain_frames :: proc() {
 
 	app.presentation.swapChainImageCount = images_count
 
-	for image, i in images {
-
+	for image, index in images {
 		image_view: vk.ImageView
 		image_view_create_info := vk.ImageViewCreateInfo {
-			sType = .IMAGE_VIEW_CREATE_INFO,
-			image = image,
-			viewType = .D2,
-			format = app.presentation.format,
+			sType            = .IMAGE_VIEW_CREATE_INFO,
+			image            = image,
+			viewType         = .D2,
+			format           = app.presentation.format,
 			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
 		}
 
@@ -850,7 +848,7 @@ setup_swap_chain_frames :: proc() {
 		}
 		vk_check(vk.CreateSemaphore(app.vkDevice, &semaphore_create_info, nil, &semaphore))
 
-		app.presentation.frames[i] = SwapChainFrameData {
+		app.presentation.frames[index] = SwapChainFrameData {
 			image              = image,
 			image_view         = image_view,
 			vkPresentSemaphore = semaphore,

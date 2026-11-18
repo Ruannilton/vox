@@ -1,9 +1,9 @@
 package main
 	constants
-		VERSION_BUILD :: 39
+		VERSION_BUILD :: 40
 		VERSION_MAJOR :: 0
 		VERSION_MINOR :: 1
-		VERSION_STRING :: "0.1.39"
+		VERSION_STRING :: "0.1.40"
 
 	variables
 		debug_light_mode: u32 = 0

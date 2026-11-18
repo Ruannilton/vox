@@ -2,7 +2,6 @@ package engine
 
 import "core:log"
 import vk "vendor:vulkan"
-
 import tracy "../../vendor/tracy"
 
 TRACING_GPU_CONTEXT_GRAPHICS :: 0
@@ -15,280 +14,276 @@ TRACING_GPU_ZONE_SLOT_LIMIT :: TRACING_GPU_RING_SIZE - 1
 TRACING_GPU_RING_MARGIN     :: 64
 TRACING_GPU_SYNC_INTERVAL   :: 60
 
-TRACING_GPU_CALIB_SLOT :: 0
-TRACING_GPU_SYNC_SLOT  :: TRACING_GPU_RING_SIZE - 1
+TRACING_GPU_CALIBRATION_SLOT :: 0
+TRACING_GPU_SYNC_SLOT        :: TRACING_GPU_RING_SIZE - 1
 
 GpuTracingContext :: struct {
-	query_pool:        vk.QueryPool,
-	period_ns:         f32, 
-	record_pos:        u64, 
-	collect_pos:       u64, 
-	reset_pos:         u64, 
-	frames_since_sync: u32,
-	sync_pending:      bool,
-	omitted_logged:    bool,
+	query_pool:                  vk.QueryPool,
+	period_nanoseconds:          f32,
+	record_position:             u64,
+	collect_position:            u64,
+	reset_position:              u64,
+	frames_since_synchronization: u32,
+	sync_pending:                bool,
+	omitted_logged:              bool,
 }
 
 @(private)
-gpu_tracing: struct {
-	active:   bool,
-	contexts: [TRACING_GPU_CONTEXT_COUNT]GpuTracingContext,
+gpu_tracing_state: struct {
+	is_active: bool,
+	contexts:  [TRACING_GPU_CONTEXT_COUNT]GpuTracingContext,
 }
-
 
 tracing_gpu_init :: proc() {
 	when TRACY_ENABLE {
-		create_context :: proc(ctx_index: int, queue: vk.Queue, family: u32) {
-			ctx := &gpu_tracing.contexts[ctx_index]
+		create_context :: proc(context_index: int, queue: vk.Queue, queue_family: u32) {
+			context_pointer := &gpu_tracing_state.contexts[context_index]
 			vk_check(
 				vk.CreateQueryPool(
 					app.vkDevice,
 					&vk.QueryPoolCreateInfo {
-						sType = .QUERY_POOL_CREATE_INFO,
-						queryType = .TIMESTAMP,
+						sType      = .QUERY_POOL_CREATE_INFO,
+						queryType  = .TIMESTAMP,
 						queryCount = TRACING_GPU_RING_SIZE,
 					},
 					nil,
-					&ctx.query_pool,
+					&context_pointer.query_pool,
 				),
 			)
 
-			props: vk.PhysicalDeviceProperties
-			vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &props)
-			ctx.period_ns = props.limits.timestampPeriod
+			device_properties: vk.PhysicalDeviceProperties
+			vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &device_properties)
+			context_pointer.period_nanoseconds = device_properties.limits.timestampPeriod
 
-			cmd_pool: vk.CommandPool
+			command_pool: vk.CommandPool
 			vk_check(
 				vk.CreateCommandPool(
 					app.vkDevice,
 					&vk.CommandPoolCreateInfo {
-						sType = .COMMAND_POOL_CREATE_INFO,
-						queueFamilyIndex = family,
-						flags = {.TRANSIENT},
+						sType            = .COMMAND_POOL_CREATE_INFO,
+						queueFamilyIndex = queue_family,
+						flags            = {.TRANSIENT},
 					},
 					nil,
-					&cmd_pool,
+					&command_pool,
 				),
 			)
-			defer vk.DestroyCommandPool(app.vkDevice, cmd_pool, nil)
+			defer vk.DestroyCommandPool(app.vkDevice, command_pool, nil)
 
-			cmd := alloc_setup_command_buffer(cmd_pool)
-			begin_setup_command_buffer(cmd)
-			vk.CmdResetQueryPool(cmd, ctx.query_pool, 0, TRACING_GPU_RING_SIZE)
-			vk.CmdWriteTimestamp2(cmd, {.TOP_OF_PIPE}, ctx.query_pool, TRACING_GPU_CALIB_SLOT)
-			vk_check(vk.EndCommandBuffer(cmd))
+			command_buffer := allocate_setup_command_buffer(command_pool)
+			begin_setup_command_buffer(command_buffer)
+			vk.CmdResetQueryPool(command_buffer, context_pointer.query_pool, 0, TRACING_GPU_RING_SIZE)
+			vk.CmdWriteTimestamp2(command_buffer, {.TOP_OF_PIPE}, context_pointer.query_pool, TRACING_GPU_CALIBRATION_SLOT)
+			vk_check(vk.EndCommandBuffer(command_buffer))
 
 			fence := create_setup_fence()
 			defer vk.DestroyFence(app.vkDevice, fence, nil)
-			submit_and_wait(queue, cmd, fence)
+			submit_and_wait(queue, command_buffer, fence)
 
-			calibration_value := read_calibration_value(ctx.query_pool)
-			context_id := u8(ctx_index)
-			tracy.GpuNewContext(calibration_value, ctx.period_ns, context_id)
+			calibration_value := read_calibration_value(context_pointer.query_pool)
+			context_identifier := u8(context_index)
+			tracy.GpuNewContext(calibration_value, context_pointer.period_nanoseconds, context_identifier)
 			tracy.GpuContextName(
-				context_id == TRACING_GPU_CONTEXT_GRAPHICS ? "graphics" : "compute",
-				context_id,
+				context_identifier == TRACING_GPU_CONTEXT_GRAPHICS ? "graphics" : "compute",
+				context_identifier,
 			)
 
-			ctx.record_pos = TRACING_GPU_ZONE_SLOT_FIRST
-			ctx.collect_pos = TRACING_GPU_ZONE_SLOT_FIRST
-			ctx.reset_pos = TRACING_GPU_ZONE_SLOT_FIRST
+			context_pointer.record_position = TRACING_GPU_ZONE_SLOT_FIRST
+			context_pointer.collect_position = TRACING_GPU_ZONE_SLOT_FIRST
+			context_pointer.reset_position = TRACING_GPU_ZONE_SLOT_FIRST
 		}
 
 		create_context(TRACING_GPU_CONTEXT_GRAPHICS, app.queues[.Graphics].queue, app.queues[.Graphics].familyIndex)
 		create_context(TRACING_GPU_CONTEXT_COMPUTE, app.queues[.Compute].queue, app.queues[.Compute].familyIndex)
-
-		gpu_tracing.active = true
+		gpu_tracing_state.is_active = true
 	}
 }
 
 tracing_gpu_shutdown :: proc() {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active do return
-	
+		if !gpu_tracing_state.is_active do return
+
 		vk_check(vk.DeviceWaitIdle(app.vkDevice))
-		for i in 0 ..< TRACING_GPU_CONTEXT_COUNT {
-			collect_range(u8(i), true)
+		for context_index in 0 ..< TRACING_GPU_CONTEXT_COUNT {
+			collect_range(u8(context_index), true)
 		}
-		gpu_tracing.active = false
-		for &ctx in gpu_tracing.contexts {
-			vk.DestroyQueryPool(app.vkDevice, ctx.query_pool, nil)
-			ctx.query_pool = {}
+		gpu_tracing_state.is_active = false
+		for &context_pointer in gpu_tracing_state.contexts {
+			vk.DestroyQueryPool(app.vkDevice, context_pointer.query_pool, nil)
+			context_pointer.query_pool = {}
 		}
 	}
 }
 
-
-tracing_gpu_record_context :: proc(cmd: vk.CommandBuffer, context_index: u8) {
+tracing_gpu_record_context :: proc(command_buffer: vk.CommandBuffer, context_index: u8) {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active do return
-		ctx := &gpu_tracing.contexts[context_index]
+		if !gpu_tracing_state.is_active do return
+		context_pointer := &gpu_tracing_state.contexts[context_index]
 
-		reset_from := ctx.reset_pos
-		for reset_from < ctx.collect_pos {
-			slot := u32(reset_from % TRACING_GPU_RING_SIZE)
-			count := u32(min(ctx.collect_pos - reset_from, u64(TRACING_GPU_RING_SIZE) - u64(slot)))
-			vk.CmdResetQueryPool(cmd, ctx.query_pool, slot, count)
-			reset_from += u64(count)
+		reset_start_position := context_pointer.reset_position
+		for reset_start_position < context_pointer.collect_position {
+			slot := u32(reset_start_position % TRACING_GPU_RING_SIZE)
+			count := u32(min(context_pointer.collect_position - reset_start_position, u64(TRACING_GPU_RING_SIZE) - u64(slot)))
+			vk.CmdResetQueryPool(command_buffer, context_pointer.query_pool, slot, count)
+			reset_start_position += u64(count)
 		}
-		ctx.reset_pos = reset_from
+		context_pointer.reset_position = reset_start_position
 
-		if ctx.frames_since_sync >= TRACING_GPU_SYNC_INTERVAL && !ctx.sync_pending {
-			vk.CmdResetQueryPool(cmd, ctx.query_pool, TRACING_GPU_SYNC_SLOT, 1)
-			vk.CmdWriteTimestamp2(cmd, {.TOP_OF_PIPE}, ctx.query_pool, TRACING_GPU_SYNC_SLOT)
-			ctx.sync_pending = true
-			ctx.frames_since_sync = 0
+		if context_pointer.frames_since_synchronization >= TRACING_GPU_SYNC_INTERVAL && !context_pointer.sync_pending {
+			vk.CmdResetQueryPool(command_buffer, context_pointer.query_pool, TRACING_GPU_SYNC_SLOT, 1)
+			vk.CmdWriteTimestamp2(command_buffer, {.TOP_OF_PIPE}, context_pointer.query_pool, TRACING_GPU_SYNC_SLOT)
+			context_pointer.sync_pending = true
+			context_pointer.frames_since_synchronization = 0
 		}
 	}
 }
 
 tracing_gpu_zone_begin :: proc(
-	cmd: vk.CommandBuffer,
+	command_buffer: vk.CommandBuffer,
 	context_index: u8,
 	name: string,
-	loc := #caller_location,
+	location := #caller_location,
 ) -> u16 {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active do return max(u16)
-		ctx := &gpu_tracing.contexts[context_index]
+		if !gpu_tracing_state.is_active do return max(u16)
+		context_pointer := &gpu_tracing_state.contexts[context_index]
 
-		if ctx.record_pos - ctx.collect_pos >= u64(TRACING_GPU_ZONE_SLOT_LIMIT - TRACING_GPU_RING_MARGIN) {
-			if !ctx.omitted_logged {
+		if context_pointer.record_position - context_pointer.collect_position >= u64(TRACING_GPU_ZONE_SLOT_LIMIT - TRACING_GPU_RING_MARGIN) {
+			if !context_pointer.omitted_logged {
 				log.warnf(
 					"VS-16: zonas GPU omitidas no contexto {} (ring sob pressão)",
 					context_index,
 				)
-				ctx.omitted_logged = true
+				context_pointer.omitted_logged = true
 			}
 			return max(u16)
 		}
 
-		slot := ctx.record_pos
-		// o par nunca cruza o fim do ring nem toca o slot de sync
+		slot := context_pointer.record_position
 		if slot % TRACING_GPU_RING_SIZE >= TRACING_GPU_ZONE_SLOT_LIMIT - 1 {
 			slot = (slot / TRACING_GPU_RING_SIZE + 1) * TRACING_GPU_RING_SIZE + TRACING_GPU_ZONE_SLOT_FIRST
 		}
-		ctx.record_pos = slot + 2
+		context_pointer.record_position = slot + 2
 
 		query_id := u16(slot % TRACING_GPU_RING_SIZE)
-		vk.CmdWriteTimestamp2(cmd, {.TOP_OF_PIPE}, ctx.query_pool, u32(query_id))
-		srcloc := tracy.AllocSrclocName(u32(loc.line), loc.file_path, loc.procedure, name)
-		tracy.GpuZoneBegin(srcloc, query_id, context_index)
+		vk.CmdWriteTimestamp2(command_buffer, {.TOP_OF_PIPE}, context_pointer.query_pool, u32(query_id))
+		source_location := tracy.AllocSrclocName(u32(location.line), location.file_path, location.procedure, name)
+		tracy.GpuZoneBegin(source_location, query_id, context_index)
 		return query_id
 	} else {
 		return max(u16)
 	}
 }
 
-tracing_gpu_zone_end :: proc(cmd: vk.CommandBuffer, context_index: u8, query_id: u16) {
+tracing_gpu_zone_end :: proc(command_buffer: vk.CommandBuffer, context_index: u8, query_id: u16) {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active || query_id == max(u16) do return
-		ctx := &gpu_tracing.contexts[context_index]
-		vk.CmdWriteTimestamp2(cmd, {.BOTTOM_OF_PIPE}, ctx.query_pool, u32(query_id) + 1)
+		if !gpu_tracing_state.is_active || query_id == max(u16) do return
+		context_pointer := &gpu_tracing_state.contexts[context_index]
+		vk.CmdWriteTimestamp2(command_buffer, {.BOTTOM_OF_PIPE}, context_pointer.query_pool, u32(query_id) + 1)
 		tracy.GpuZoneEnd(query_id + 1, context_index)
 	}
 }
 
 tracing_gpu_collect_graphics :: proc() {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active do return
-		gpu_tracing.contexts[TRACING_GPU_CONTEXT_GRAPHICS].frames_since_sync += 1
+		if !gpu_tracing_state.is_active do return
+		gpu_tracing_state.contexts[TRACING_GPU_CONTEXT_GRAPHICS].frames_since_synchronization += 1
 		collect_range(TRACING_GPU_CONTEXT_GRAPHICS, false)
 	}
 }
 
 tracing_gpu_collect_compute :: proc() {
 	when TRACY_ENABLE {
-		if !gpu_tracing.active do return
-		gpu_tracing.contexts[TRACING_GPU_CONTEXT_COMPUTE].frames_since_sync += 1
+		if !gpu_tracing_state.is_active do return
+		gpu_tracing_state.contexts[TRACING_GPU_CONTEXT_COMPUTE].frames_since_synchronization += 1
 		collect_range(TRACING_GPU_CONTEXT_COMPUTE, false)
 	}
 }
 
 @(private)
-collect_range :: proc(context_index: u8, drain: bool) {
+collect_range :: proc(context_index: u8, drain_all: bool) {
 	when TRACY_ENABLE {
-	ctx := &gpu_tracing.contexts[context_index]
+		context_pointer := &gpu_tracing_state.contexts[context_index]
 
+		for context_pointer.collect_position + 1 < context_pointer.record_position {
+			slot := u32(context_pointer.collect_position % TRACING_GPU_RING_SIZE)
+			pairs_here := min(
+				(context_pointer.record_position - context_pointer.collect_position) / 2,
+				u64(TRACING_GPU_RING_SIZE - slot) / 2,
+			)
+			if pairs_here == 0 do break
+			query_count := u32(min(pairs_here * 2, 256))
 
-	for ctx.collect_pos + 1 < ctx.record_pos {
-		slot := u32(ctx.collect_pos % TRACING_GPU_RING_SIZE)
-		pairs_here := min(
-			(ctx.record_pos - ctx.collect_pos) / 2,
-			u64(TRACING_GPU_RING_SIZE-slot) / 2,
-		)
-		if pairs_here == 0 do break
-		queries := u32(min(pairs_here * 2, 256))
+			result_values: [512]u64
+			query_result := vk.GetQueryPoolResults(
+				app.vkDevice,
+				context_pointer.query_pool,
+				slot,
+				query_count,
+				size_of(result_values),
+				raw_data(&result_values),
+				16,
+				{._64, .WITH_AVAILABILITY},
+			)
+			if query_result != .SUCCESS do return
 
-		values: [512]u64
-		res := vk.GetQueryPoolResults(
-			app.vkDevice,
-			ctx.query_pool,
-			slot,
-			queries,
-			size_of(values),
-			raw_data(&values),
-			16,
-			{._64, .WITH_AVAILABILITY},
-		)
-		if res != .SUCCESS do return
-
-		completed: u32 = 0
-		for i := u32(0); i + 1 < queries; i += 2 {
-			if values[i * 2 + 1] == 0 || values[(i + 1) * 2 + 1] == 0 do break
-			query_id := u16((slot + i) % TRACING_GPU_RING_SIZE)
-			tracy.GpuTime(i64(values[i * 2]), query_id, context_index)
-			tracy.GpuTime(i64(values[(i + 1) * 2]), query_id + 1, context_index)
-			completed += 2
+			completed_count: u32 = 0
+			for query_offset := u32(0); query_offset + 1 < query_count; query_offset += 2 {
+				if result_values[query_offset * 2 + 1] == 0 || result_values[(query_offset + 1) * 2 + 1] == 0 {
+					break
+				}
+				query_id := u16((slot + query_offset) % TRACING_GPU_RING_SIZE)
+				tracy.GpuTime(i64(result_values[query_offset * 2]), query_id, context_index)
+				tracy.GpuTime(i64(result_values[(query_offset + 1) * 2]), query_id + 1, context_index)
+				completed_count += 2
+			}
+			context_pointer.collect_position += u64(completed_count)
+			if completed_count < query_count do break
 		}
-		ctx.collect_pos += u64(completed)
-		if completed < queries do break // restante ainda em voo
-	}
 
-	// Slot de re-sync: quando disponível, emite gpu_time_sync.
-	if ctx.sync_pending {
-		value: [2]u64
-		res := vk.GetQueryPoolResults(
-			app.vkDevice,
-			ctx.query_pool,
-			TRACING_GPU_SYNC_SLOT,
-			1,
-			size_of(value),
-			raw_data(&value),
-			16,
-			{._64, .WITH_AVAILABILITY},
-		)
-		if res == .SUCCESS && value[1] != 0 {
-			tracy.GpuTimeSync(i64(value[0]), context_index)
-			ctx.sync_pending = false
+		if context_pointer.sync_pending {
+			sync_values: [2]u64
+			query_result := vk.GetQueryPoolResults(
+				app.vkDevice,
+				context_pointer.query_pool,
+				TRACING_GPU_SYNC_SLOT,
+				1,
+				size_of(sync_values),
+				raw_data(&sync_values),
+				16,
+				{._64, .WITH_AVAILABILITY},
+			)
+			if query_result == .SUCCESS && sync_values[1] != 0 {
+				tracy.GpuTimeSync(i64(sync_values[0]), context_index)
+				context_pointer.sync_pending = false
+			}
 		}
-	}
 	}
 }
 
 @(private)
-alloc_setup_command_buffer :: proc(cmd_pool: vk.CommandPool) -> vk.CommandBuffer {
-	cmd: vk.CommandBuffer
+allocate_setup_command_buffer :: proc(command_pool: vk.CommandPool) -> vk.CommandBuffer {
+	command_buffer: vk.CommandBuffer
 	vk_check(
 		vk.AllocateCommandBuffers(
 			app.vkDevice,
 			&vk.CommandBufferAllocateInfo {
-				sType = .COMMAND_BUFFER_ALLOCATE_INFO,
-				commandPool = cmd_pool,
-				level = .PRIMARY,
+				sType              = .COMMAND_BUFFER_ALLOCATE_INFO,
+				commandPool        = command_pool,
+				level              = .PRIMARY,
 				commandBufferCount = 1,
 			},
-			&cmd,
+			&command_buffer,
 		),
 	)
-	return cmd
+	return command_buffer
 }
 
 @(private)
-begin_setup_command_buffer :: proc(cmd: vk.CommandBuffer) {
+begin_setup_command_buffer :: proc(command_buffer: vk.CommandBuffer) {
 	vk_check(
 		vk.BeginCommandBuffer(
-			cmd,
+			command_buffer,
 			&vk.CommandBufferBeginInfo {
 				sType = .COMMAND_BUFFER_BEGIN_INFO,
 				flags = {.ONE_TIME_SUBMIT},
@@ -312,18 +307,18 @@ create_setup_fence :: proc() -> vk.Fence {
 }
 
 @(private)
-submit_and_wait :: proc(queue: vk.Queue, cmd: vk.CommandBuffer, fence: vk.Fence) {
+submit_and_wait :: proc(queue: vk.Queue, command_buffer: vk.CommandBuffer, fence: vk.Fence) {
 	fence_handle := fence
 	vk_check(
 		vk.QueueSubmit2(
 			queue,
 			1,
 			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
+				sType                  = .SUBMIT_INFO_2,
 				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
+				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+					commandBuffer = command_buffer,
 				},
 			},
 			fence_handle,
@@ -334,18 +329,18 @@ submit_and_wait :: proc(queue: vk.Queue, cmd: vk.CommandBuffer, fence: vk.Fence)
 
 @(private)
 read_calibration_value :: proc(pool: vk.QueryPool) -> i64 {
-	value: [2]u64
+	values: [2]u64
 	vk_check(
 		vk.GetQueryPoolResults(
 			app.vkDevice,
 			pool,
-			TRACING_GPU_CALIB_SLOT,
+			TRACING_GPU_CALIBRATION_SLOT,
 			1,
-			size_of(value),
-			raw_data(&value),
+			size_of(values),
+			raw_data(&values),
 			16,
 			{._64},
 		),
 	)
-	return i64(value[0])
+	return i64(values[0])
 }

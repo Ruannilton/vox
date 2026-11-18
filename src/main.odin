@@ -86,7 +86,7 @@ main :: proc() {
 	engine.events_reset_clock()
 	engine.voxel_engine_set_view_camera(voxel_engine, &player.camera)
 	engine.SetThreadName("main")
-	engine.AppInfo(fmt.tprintf("version={} | {}", VERSION_STRING, engine.ConfigSummary()))
+	engine.AppInfo(fmt.tprintf("version={} | {}", VERSION_STRING, engine.config_summary()))
 	log.infof("Tracy IsConnected()={}", engine.TracingIsConnected())
 
 	log.info("Starting main loop")
@@ -116,7 +116,7 @@ main :: proc() {
 				engine.player_track_jump_apex(&player, voxel_engine)
 				engine.player_sync_camera(&player)
 
-				engine.gameplay_upate()
+				engine.gameplay_update()
 				engine.gameplay_update_target(voxel_engine, engine.app.frameIndex, player.camera.position, player.camera.direction)
 				engine.light_update_globals(voxel_engine, engine.app.frameIndex, player.camera.position, debug_light_mode, torch_enabled)
 

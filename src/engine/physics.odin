@@ -1,28 +1,18 @@
 package engine
 
-
 import "core:log"
 import "core:math"
 import "core:sync"
 
-PHYSICS_FIXED_DT :: 1.0 / 60.0
-PHYSICS_MAX_STEPS_PER_FRAME :: 5 
-PHYSICS_MAX_FRAME_DT :: f32(0.25)    
+PHYSICS_FIXED_DELTA_TIME :: 1.0 / 60.0
+PHYSICS_MAX_STEPS_PER_FRAME :: 5
+PHYSICS_MAX_FRAME_DELTA_TIME :: f32(0.25)
 PHYSICS_GRAVITY :: f32(-24.0)
 PHYSICS_TERMINAL_VELOCITY :: f32(-60.0)
-PHYSICS_MAX_SUBSTEP :: f32(0.4) 
+PHYSICS_MAX_SUBSTEP :: f32(0.4)
 PHYSICS_STEP_UP_HEIGHT :: f32(1.0)
-PHYSICS_GROUND_EPS :: f32(0.0001)
-PHYSICS_FRICTION_DAMPING :: f32(10.0) 
-
-PhysicsBody :: struct {
-	position:    [3]f32, 
-	size:        [3]f32,
-	velocity:    [3]f32,
-	grounded:    bool,
-	frozen:      bool, 
-	allow_step_up: bool,
-}
+PHYSICS_GROUND_EPSILON :: f32(0.0001)
+PHYSICS_FRICTION_DAMPING :: f32(10.0)
 
 PhysicsHandle :: distinct u32
 PHYSICS_HANDLE_INVALID :: PhysicsHandle(max(u32))
@@ -33,12 +23,21 @@ PhysicsRayResult :: enum u8 {
 	UNKNOWN,
 }
 
+PhysicsBody :: struct {
+	position:      [3]f32,
+	size:          [3]f32,
+	velocity:      [3]f32,
+	grounded:      bool,
+	frozen:        bool,
+	allow_step_up: bool,
+}
+
 PhysicsRayHit :: struct {
-	result:       PhysicsRayResult,
-	voxel:        [3]i32,
-	block_id:     u16,
-	distance:     f32,
-	normal:       [3]i32, 
+	result:        PhysicsRayResult,
+	voxel:         [3]i32,
+	block_id:      u16,
+	distance:      f32,
+	normal:        [3]i32,
 	unknown_chunk: ChunkCoordinate,
 }
 
@@ -55,403 +54,396 @@ PhysicsManager :: struct {
 	unknown_hits:        u64,
 }
 
-physics_init :: proc(ve: ^VoxelEngine) {
-	ve.physics.bodies = make([dynamic]PhysicsBody, 0, 16)
-	ve.physics.free_handles = make([dynamic]PhysicsHandle, 0, 16)
-	ve.physics.pending_requests = make(map[ChunkCoordinate]struct {})
+physics_init :: proc(voxel_engine: ^VoxelEngine) {
+	voxel_engine.physics.bodies = make([dynamic]PhysicsBody, 0, 16)
+	voxel_engine.physics.free_handles = make([dynamic]PhysicsHandle, 0, 16)
+	voxel_engine.physics.pending_requests = make(map[ChunkCoordinate]struct {})
 }
 
-physics_destroy :: proc(ve: ^VoxelEngine) {
-	delete(ve.physics.bodies)
-	delete(ve.physics.free_handles)
-	delete(ve.physics.pending_requests)
+physics_destroy :: proc(voxel_engine: ^VoxelEngine) {
+	delete(voxel_engine.physics.bodies)
+	delete(voxel_engine.physics.free_handles)
+	delete(voxel_engine.physics.pending_requests)
 }
 
-physics_body_create :: proc(ve: ^VoxelEngine, position, size: [3]f32, allow_step_up := true) -> PhysicsHandle {
+physics_body_create :: proc(voxel_engine: ^VoxelEngine, position: [3]f32, size: [3]f32, allow_step_up := true) -> PhysicsHandle {
 	body := PhysicsBody {
 		position      = position,
 		size          = size,
 		allow_step_up = allow_step_up,
 	}
-	if len(ve.physics.free_handles) > 0 {
-		handle := pop(&ve.physics.free_handles)
-		ve.physics.bodies[int(handle)] = body
+	if len(voxel_engine.physics.free_handles) > 0 {
+		handle := pop(&voxel_engine.physics.free_handles)
+		voxel_engine.physics.bodies[int(handle)] = body
 		return handle
 	}
-	append(&ve.physics.bodies, body)
-	return PhysicsHandle(len(ve.physics.bodies) - 1)
+	append(&voxel_engine.physics.bodies, body)
+	return PhysicsHandle(len(voxel_engine.physics.bodies) - 1)
 }
 
-physics_body_remove :: proc(ve: ^VoxelEngine, handle: PhysicsHandle) {
-	index := int(handle)
-	if index < 0 || index >= len(ve.physics.bodies) do return
-	ve.physics.bodies[index] = {}
-	append(&ve.physics.free_handles, handle)
+physics_body_remove :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
+	body_index := int(handle)
+	if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do return
+	voxel_engine.physics.bodies[body_index] = {}
+	append(&voxel_engine.physics.free_handles, handle)
 }
 
-physics_body_get :: proc(ve: ^VoxelEngine, handle: PhysicsHandle) -> ^PhysicsBody {
-	index := int(handle)
-	if index < 0 || index >= len(ve.physics.bodies) do return nil
-	return &ve.physics.bodies[index]
+physics_body_get :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) -> ^PhysicsBody {
+	body_index := int(handle)
+	if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do return nil
+	return &voxel_engine.physics.bodies[body_index]
 }
 
-
-physics_tick :: proc(ve: ^VoxelEngine, frame_dt: f32) {
+physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 	ZoneN("physics_tick")
-	ve.physics.accumulator += min(frame_dt, PHYSICS_MAX_FRAME_DT)
-	steps := 0
-	for ve.physics.accumulator >= PHYSICS_FIXED_DT && steps < PHYSICS_MAX_STEPS_PER_FRAME {
-		for &body in ve.physics.bodies {
-			if body.size.x <= 0 do continue 
+	voxel_engine.physics.accumulator += min(frame_delta_time, PHYSICS_MAX_FRAME_DELTA_TIME)
+	step_count := 0
+	for voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME && step_count < PHYSICS_MAX_STEPS_PER_FRAME {
+		for &body in voxel_engine.physics.bodies {
+			if body.size.x <= 0 do continue
 			ZoneN("physics_body_step")
-			physics_step(ve, &body)
+			physics_step(voxel_engine, &body)
 		}
-		ve.physics.accumulator -= PHYSICS_FIXED_DT
-		steps += 1
+		voxel_engine.physics.accumulator -= PHYSICS_FIXED_DELTA_TIME
+		step_count += 1
 	}
-	if ve.physics.accumulator >= PHYSICS_FIXED_DT {
-		ve.physics.dropped_steps += u64(math.floor(ve.physics.accumulator / PHYSICS_FIXED_DT))
-		ve.physics.accumulator = 0
+	if voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME {
+		voxel_engine.physics.dropped_steps += u64(math.floor(voxel_engine.physics.accumulator / PHYSICS_FIXED_DELTA_TIME))
+		voxel_engine.physics.accumulator = 0
 	}
-	ve.physics.stats_steps += u64(steps)
+	voxel_engine.physics.stats_steps += u64(step_count)
 	if TracingIsConnected() {
-		PlotInt("physics_steps", i64(steps))
-		PlotInt("physics_bodies", i64(len(ve.physics.bodies) - len(ve.physics.free_handles)))
-		PlotInt("physics_contacts", i64(ve.physics.stats_contacts))
-		PlotInt("physics_voxels", i64(ve.physics.stats_voxels))
+		PlotInt("physics_steps", i64(step_count))
+		PlotInt("physics_bodies", i64(len(voxel_engine.physics.bodies) - len(voxel_engine.physics.free_handles)))
+		PlotInt("physics_contacts", i64(voxel_engine.physics.stats_contacts))
+		PlotInt("physics_voxels", i64(voxel_engine.physics.stats_voxels))
 	}
 }
 
-physics_drain_requests :: proc(ve: ^VoxelEngine) {
-	for coord in ve.physics.pending_requests {
-		if record, active := ve.active_chunks[coord]; active {
-			mirror_request_page(ve, coord, record)
+physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
+	for coordinate in voxel_engine.physics.pending_requests {
+		if record, is_active := voxel_engine.active_chunks[coordinate]; is_active {
+			mirror_request_page(voxel_engine, coordinate, record)
 		}
 	}
-	clear(&ve.physics.pending_requests)
+	clear(&voxel_engine.physics.pending_requests)
 }
 
-
-physics_request_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	ve.physics.pending_requests[coord] = {}
-	sync.mutex_unlock(&ve.mirror.mutex)
+physics_request_chunk :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
+	sync.mutex_lock(&voxel_engine.mirror.mutex)
+	voxel_engine.physics.pending_requests[coordinate] = {}
+	sync.mutex_unlock(&voxel_engine.mirror.mutex)
 }
 
-physics_voxel_query :: proc(ve: ^VoxelEngine, voxel: [3]i32) -> (blocking: bool, known: bool, block_id: u16) {
-	sample, ok := voxel_get(ve, voxel)
+physics_voxel_query :: proc(voxel_engine: ^VoxelEngine, voxel_position: [3]i32) -> (is_blocking: bool, is_known: bool, block_id: u16) {
+	sample, ok := voxel_get(voxel_engine, voxel_position)
 	if !ok do return false, false, 0
 	return block_is_blocking(u32(sample.block_id)), true, sample.block_id
 }
 
-@(private)
-physics_aabb_voxels :: proc "contextless" (pos, size: [3]f32) -> ([3]i32, [3]i32) {
-	epsilon: f32 = PHYSICS_GROUND_EPS
-	lo := [3]i32 {
-		i32(math.floor(pos.x)),
-		i32(math.floor(pos.y)),
-		i32(math.floor(pos.z)),
-	}
-	hi := [3]i32 {
-		i32(math.floor(pos.x + size.x - epsilon)),
-		i32(math.floor(pos.y + size.y - epsilon)),
-		i32(math.floor(pos.z + size.z - epsilon)),
-	}
-	return lo, hi
-}
-
-@(private)
-physics_unknown :: proc(ve: ^VoxelEngine, voxel: [3]i32) {
-	chunk, _ := mirror_chunk_and_local(voxel)
-	ve.physics.unknown_hits += 1
-	physics_request_chunk(ve, chunk)
-}
-
-@(private)
-physics_aabb_free :: proc(ve: ^VoxelEngine, body: ^PhysicsBody, pos: [3]f32) -> bool {
-	lo, hi := physics_aabb_voxels(pos, body.size)
-	for x in lo.x ..= hi.x {
-		for y in lo.y ..= hi.y {
-			for z in lo.z ..= hi.z {
-				ve.physics.stats_voxels += 1
-				blocking, known, _ := physics_voxel_query(ve, {x, y, z})
-				if !known {
-					physics_unknown(ve, {x, y, z})
-					return false
-				}
-				if blocking do return false
-			}
-		}
-	}
-	return true
-}
-
-@(private)
-physics_sweep_axis :: proc(ve: ^VoxelEngine, body: ^PhysicsBody, axis: int, delta: f32, contacts: ^[dynamic][3]i32) -> (moved: f32, blocked: bool) {
-	remaining := delta
-	pos := &body.position
-	for math.abs(remaining) > 1e-9 {
-		step := math.clamp(remaining, -PHYSICS_MAX_SUBSTEP, PHYSICS_MAX_SUBSTEP)
-		candidate := pos[axis] + step
-		clamped: f32 = 0
-		has_clamp := false
-		contact: [3]i32
-		test := pos^
-		test[axis] = candidate
-		lo, hi := physics_aabb_voxels(test, body.size)
-		scan: for x in lo.x ..= hi.x {
-			for y in lo.y ..= hi.y {
-				for z in lo.z ..= hi.z {
-					ve.physics.stats_voxels += 1
-					voxel := [3]i32{x, y, z}
-					blocking, known, _ := physics_voxel_query(ve, voxel)
-					if !known {
-						physics_unknown(ve, voxel)
-						// desconhecido: aborta o passo inteiro (freeze)
-						return moved, true
-					}
-					if !blocking do continue
-					c: f32
-					if step > 0 {
-						c = f32(voxel[axis]) - body.size[axis]
-						if c < pos[axis] do c = pos[axis]
-					} else {
-						c = f32(voxel[axis]) + 1.0
-						if c > pos[axis] do c = pos[axis]
-					}
-					if !has_clamp ||
-					   (step > 0 && c < clamped) ||
-					   (step < 0 && c > clamped) {
-						clamped = c
-						contact = voxel
-						has_clamp = true
-					}
-				}
-			}
-		}
-		if has_clamp {
-			moved += clamped - pos[axis]
-			pos[axis] = clamped
-			if contacts != nil do append(contacts, contact)
-			ve.physics.stats_contacts += 1
-			return moved, true
-		}
-		pos[axis] = candidate
-		moved += step
-		remaining -= step
-	}
-	return moved, false
-}
-
-@(private)
-physics_support_probe :: proc(ve: ^VoxelEngine, body: ^PhysicsBody) -> bool {
-	test := body.position
-	test.y -= PHYSICS_GROUND_EPS * 2
-	lo, hi := physics_aabb_voxels(test, body.size)
-	for x in lo.x ..= hi.x {
-		for y in lo.y ..= hi.y {
-			for z in lo.z ..= hi.z {
-				ve.physics.stats_voxels += 1
-				blocking, known, _ := physics_voxel_query(ve, {x, y, z})
-				if !known {
-					physics_unknown(ve, {x, y, z})
-					return false
-				}
-				if blocking do return true
-			}
-		}
-	}
-	return false
-}
-
-
-@(private)
-physics_ground_probe :: proc(ve: ^VoxelEngine, body: ^PhysicsBody) -> bool {
-	ZoneN("physics_ground_probe")
-	if body.velocity.y > 0 do return physics_support_probe(ve, body)
-	epsilon := f32(PHYSICS_GROUND_EPS)
-	x0 := i32(math.floor(body.position.x))
-	z0 := i32(math.floor(body.position.z))
-	x1 := i32(math.floor(body.position.x + body.size.x - epsilon))
-	z1 := i32(math.floor(body.position.z + body.size.z - epsilon))
-	chunk_y := floor_div_i32(i32(math.floor(body.position.y)), CHUNK_SIZE)
-	chunk_x0 := floor_div_i32(x0, CHUNK_SIZE)
-	chunk_x1 := floor_div_i32(x1, CHUNK_SIZE)
-	chunk_z0 := floor_div_i32(z0, CHUNK_SIZE)
-	chunk_z1 := floor_div_i32(z1, CHUNK_SIZE)
-	// travessia de chunk no plano XZ: fallback
-	if chunk_x0 != chunk_x1 || chunk_z0 != chunk_z1 do return physics_support_probe(ve, body)
-	top_max := f32(min(i32) / 2)
-	usable := true
-	ZoneN("physics_fastpath_scan")
-	for x in x0 ..= x1 {
-		for z in z0 ..= z1 {
-			local_x := u32(x - chunk_x0 * CHUNK_SIZE)
-			local_z := u32(z - chunk_z0 * CHUNK_SIZE)
-			ve.physics.stats_voxels += 1
-			ok, height := mirror_height_get(ve, {chunk_x0, chunk_y, chunk_z0}, local_x, local_z)
-			if !ok || height == 0xFFFF {
-				usable = false // desconhecido ou coluna vazia (apoio pode estar
-				break           // no chunk de baixo): sweep decide
-			}
-			world_top := f32(chunk_y * CHUNK_SIZE + i32(height) + 1)
-			top_max = max(top_max, world_top)
-		}
-	}
-	if !usable do return physics_support_probe(ve, body)
-	// corpo abaixo do topo mais alto: interior/caverna/sobreposição → sweep
-	if body.position.y + epsilon < top_max do return physics_support_probe(ve, body)
-	if math.abs(body.position.y - top_max) <= epsilon * 2 {
-		return true // pousado: mesmo apoio que o sweep mediria
-	}
-	// acima da superfície (caindo): o contato real é do sweep
-	return physics_support_probe(ve, body)
-}
-
-
-@(private)
-physics_step_up :: proc(ve: ^VoxelEngine, body: ^PhysicsBody, axis: int, delta: f32) -> bool {
-	start := body.position
-	elevated := body.position
-	elevated.y += PHYSICS_STEP_UP_HEIGHT
-	if !physics_aabb_free(ve, body, elevated) do return false
-	body.position = elevated
-	moved, blocked := physics_sweep_axis(ve, body, axis, delta, nil)
-	if blocked || math.abs(moved) < math.abs(delta) * 0.5 {
-		body.position = start
-		return false
-	}
-	// assentamento: desce até o apoio (no máximo 1 voxel)
-	_, down_blocked := physics_sweep_axis(ve, body, 1, -PHYSICS_STEP_UP_HEIGHT, nil)
-	if !down_blocked {
-		body.position = start // sem apoio no destino: reverte
-		return false
-	}
-	return true
-}
-
-@(private)
-physics_step :: proc(ve: ^VoxelEngine, body: ^PhysicsBody) {
-	dt := f32(PHYSICS_FIXED_DT)
-	start_pos := body.position
-	start_vel := body.velocity
-	start_grounded := body.grounded
-
-	unknown_before := ve.physics.unknown_hits
-
-	body.velocity.y = max(body.velocity.y + PHYSICS_GRAVITY * dt, PHYSICS_TERMINAL_VELOCITY)
-	grounded := physics_ground_probe(ve, body)
-	if grounded && body.velocity.y < 0 do body.velocity.y = 0
-	if grounded {
-
-		friction := f32(PHYSICS_DEFAULT_FRICTION)
-		damp := max(0.0, 1.0 - friction * PHYSICS_FRICTION_DAMPING * dt)
-		body.velocity.x *= damp
-		body.velocity.z *= damp
-	}
-	contacts: [dynamic][3]i32
-	defer delete(contacts)
-	for axis in 0 ..= 2 {
-		delta := body.velocity[axis] * dt
-		if math.abs(delta) < 1e-9 do continue
-		contacts_before := len(contacts)
-		moved, blocked := physics_sweep_axis(ve, body, axis, delta, &contacts)
-		if !blocked do continue
-		if len(contacts) == contacts_before {
-			continue // abortado por página desconhecida: o freeze ao fim do passo reverte tudo
-		}
-		// material de contato: definição física do voxel bloqueante
-		contact := contacts[len(contacts) - 1]
-		_, _, block_id := physics_voxel_query(ve, contact)
-		restitution := voxel_physics[u32(block_id)].restitution
-		if restitution > 0 && math.abs(body.velocity[axis]) > 1.0 {
-			body.velocity[axis] = -body.velocity[axis] * restitution
-		} else {
-			body.velocity[axis] = 0
-		}
-		// step-up só nos eixos horizontais, com progresso parcial e apoio
-		if body.allow_step_up && axis != 1 && math.abs(moved) < math.abs(delta) && grounded {
-			body.position[axis] = start_pos[axis] + moved
-			if physics_step_up(ve, body, axis, delta - moved) {
-				unordered_remove(&contacts, len(contacts) - 1)
-				continue
-			}
-			body.position[axis] = start_pos[axis] + moved
-		}
-	}
-	body.grounded = physics_ground_probe(ve, body)
-	if body.grounded && body.velocity.y < 0 do body.velocity.y = 0
-
-	if ve.physics.unknown_hits > unknown_before {
-		// mundo desconhecido: descarta o passo INTEIRO e congela
-		ZoneN("physics_freeze")
-		body.position = start_pos
-		body.velocity = start_vel
-		body.grounded = start_grounded
-		body.frozen = true
-		ve.physics.stats_frozen_frames += 1
-		return
-	}
-	body.frozen = false
-}
-
-physics_raycast :: proc(ve: ^VoxelEngine, origin, direction: [3]f32, max_distance: f32) -> PhysicsRayHit {
+physics_raycast :: proc(voxel_engine: ^VoxelEngine, origin: [3]f32, direction: [3]f32, max_distance: f32) -> PhysicsRayHit {
 	ZoneN("physics_raycast")
 	if max_distance <= 0 do return PhysicsRayHit{result = .MISS}
 	length := math.sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
 	if length < 1e-9 do return PhysicsRayHit{result = .MISS}
-	dir := direction / length
+	normalized_direction := direction / length
 
 	cell := [3]i32 {
 		i32(math.floor(origin.x)),
 		i32(math.floor(origin.y)),
 		i32(math.floor(origin.z)),
 	}
-	step := [3]i32{1, 1, 1}
+	step_direction := [3]i32{1, 1, 1}
 	t_max: [3]f32
 	t_delta: [3]f32
 	for axis in 0 ..= 2 {
-		if dir[axis] < 0 do step[axis] = -1
-		if dir[axis] != 0 {
-			boundary := f32(cell[axis]) + (step[axis] > 0 ? 1.0 : 0.0)
-			t_max[axis] = (boundary - origin[axis]) / dir[axis]
-			t_delta[axis] = math.abs(1.0 / dir[axis])
+		if normalized_direction[axis] < 0 do step_direction[axis] = -1
+		if normalized_direction[axis] != 0 {
+			boundary := f32(cell[axis]) + (step_direction[axis] > 0 ? 1.0 : 0.0)
+			t_max[axis] = (boundary - origin[axis]) / normalized_direction[axis]
+			t_delta[axis] = math.abs(1.0 / normalized_direction[axis])
 		} else {
 			t_max[axis] = max(f32) / 4
 			t_delta[axis] = max(f32) / 4
 		}
 	}
 
-	distance: f32 = 0
-	normal := [3]i32{0, 0, 0}
+	traveled_distance: f32 = 0
+	hit_normal := [3]i32{0, 0, 0}
 	for {
-		ve.physics.stats_voxels += 1
-		sample, ok := voxel_get(ve, cell)
+		voxel_engine.physics.stats_voxels += 1
+		sample, ok := voxel_get(voxel_engine, cell)
 		if !ok {
-			// página ausente/em readback ANTES do limite: unknown (nunca miss)
-			chunk, _ := mirror_chunk_and_local(cell)
-			physics_request_chunk(ve, chunk)
-			return PhysicsRayHit{result = .UNKNOWN, unknown_chunk = chunk, distance = distance}
+			chunk_coordinate, _ := mirror_chunk_and_local(cell)
+			physics_request_chunk(voxel_engine, chunk_coordinate)
+			return PhysicsRayHit{result = .UNKNOWN, unknown_chunk = chunk_coordinate, distance = traveled_distance}
 		}
 		if block_is_hittable(u32(sample.block_id)) {
 			return PhysicsRayHit {
-				result = .HIT,
-				voxel = cell,
+				result   = .HIT,
+				voxel    = cell,
 				block_id = sample.block_id,
-				distance = distance,
-				normal = normal,
+				distance = traveled_distance,
+				normal   = hit_normal,
 			}
 		}
 
-		axis := 0
-		if t_max.y < t_max.x do axis = 1
-		if t_max[axis] > t_max.z do axis = 2
-		distance = t_max[axis]
-		if distance > max_distance do break
-		t_max[axis] += t_delta[axis]
-		cell[axis] += step[axis]
-		normal = {0, 0, 0}
-		normal[axis] = -step[axis]
+		stepping_axis := 0
+		if t_max.y < t_max.x do stepping_axis = 1
+		if t_max[stepping_axis] > t_max.z do stepping_axis = 2
+		traveled_distance = t_max[stepping_axis]
+		if traveled_distance > max_distance do break
+		t_max[stepping_axis] += t_delta[stepping_axis]
+		cell[stepping_axis] += step_direction[stepping_axis]
+		hit_normal = {0, 0, 0}
+		hit_normal[stepping_axis] = -step_direction[stepping_axis]
 	}
 	return PhysicsRayHit{result = .MISS}
+}
+
+@(private)
+physics_aabb_voxels :: proc "contextless" (position: [3]f32, size: [3]f32) -> ([3]i32, [3]i32) {
+	epsilon: f32 = PHYSICS_GROUND_EPSILON
+	lower_bounds := [3]i32 {
+		i32(math.floor(position.x)),
+		i32(math.floor(position.y)),
+		i32(math.floor(position.z)),
+	}
+	upper_bounds := [3]i32 {
+		i32(math.floor(position.x + size.x - epsilon)),
+		i32(math.floor(position.y + size.y - epsilon)),
+		i32(math.floor(position.z + size.z - epsilon)),
+	}
+	return lower_bounds, upper_bounds
+}
+
+@(private)
+physics_unknown :: proc(voxel_engine: ^VoxelEngine, voxel_position: [3]i32) {
+	chunk_coordinate, _ := mirror_chunk_and_local(voxel_position)
+	voxel_engine.physics.unknown_hits += 1
+	physics_request_chunk(voxel_engine, chunk_coordinate)
+}
+
+@(private)
+physics_aabb_free :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody, test_position: [3]f32) -> bool {
+	lower_bounds, upper_bounds := physics_aabb_voxels(test_position, body.size)
+	for x in lower_bounds.x ..= upper_bounds.x {
+		for y in lower_bounds.y ..= upper_bounds.y {
+			for z in lower_bounds.z ..= upper_bounds.z {
+				voxel_engine.physics.stats_voxels += 1
+				is_blocking, is_known, _ := physics_voxel_query(voxel_engine, {x, y, z})
+				if !is_known {
+					physics_unknown(voxel_engine, {x, y, z})
+					return false
+				}
+				if is_blocking do return false
+			}
+		}
+	}
+	return true
+}
+
+@(private)
+physics_sweep_axis :: proc(
+	voxel_engine: ^VoxelEngine,
+	body: ^PhysicsBody,
+	axis: int,
+	delta: f32,
+	contact_list: ^[dynamic][3]i32,
+) -> (moved_distance: f32, is_blocked: bool) {
+	remaining_distance := delta
+	current_position := &body.position
+	for math.abs(remaining_distance) > 1e-9 {
+		substep := math.clamp(remaining_distance, -PHYSICS_MAX_SUBSTEP, PHYSICS_MAX_SUBSTEP)
+		candidate_coordinate := current_position[axis] + substep
+		clamped_position: f32 = 0
+		has_clamping := false
+		contact_voxel: [3]i32
+		test_position := current_position^
+		test_position[axis] = candidate_coordinate
+		lower_bounds, upper_bounds := physics_aabb_voxels(test_position, body.size)
+		for x in lower_bounds.x ..= upper_bounds.x {
+			for y in lower_bounds.y ..= upper_bounds.y {
+				for z in lower_bounds.z ..= upper_bounds.z {
+					voxel_engine.physics.stats_voxels += 1
+					voxel_coordinate := [3]i32{x, y, z}
+					is_blocking, is_known, _ := physics_voxel_query(voxel_engine, voxel_coordinate)
+					if !is_known {
+						physics_unknown(voxel_engine, voxel_coordinate)
+						return moved_distance, true
+					}
+					if !is_blocking do continue
+					clamped_candidate: f32
+					if substep > 0 {
+						clamped_candidate = f32(voxel_coordinate[axis]) - body.size[axis]
+						if clamped_candidate < current_position[axis] do clamped_candidate = current_position[axis]
+					} else {
+						clamped_candidate = f32(voxel_coordinate[axis]) + 1.0
+						if clamped_candidate > current_position[axis] do clamped_candidate = current_position[axis]
+					}
+					if !has_clamping ||
+					   (substep > 0 && clamped_candidate < clamped_position) ||
+					   (substep < 0 && clamped_candidate > clamped_position) {
+						clamped_position = clamped_candidate
+						contact_voxel = voxel_coordinate
+						has_clamping = true
+					}
+				}
+			}
+		}
+		if has_clamping {
+			moved_distance += clamped_position - current_position[axis]
+			current_position[axis] = clamped_position
+			if contact_list != nil do append(contact_list, contact_voxel)
+			voxel_engine.physics.stats_contacts += 1
+			return moved_distance, true
+		}
+		current_position[axis] = candidate_coordinate
+		moved_distance += substep
+		remaining_distance -= substep
+	}
+	return moved_distance, false
+}
+
+@(private)
+physics_support_probe :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) -> bool {
+	probe_position := body.position
+	probe_position.y -= PHYSICS_GROUND_EPSILON * 2
+	lower_bounds, upper_bounds := physics_aabb_voxels(probe_position, body.size)
+	for x in lower_bounds.x ..= upper_bounds.x {
+		for y in lower_bounds.y ..= upper_bounds.y {
+			for z in lower_bounds.z ..= upper_bounds.z {
+				voxel_engine.physics.stats_voxels += 1
+				is_blocking, is_known, _ := physics_voxel_query(voxel_engine, {x, y, z})
+				if !is_known {
+					physics_unknown(voxel_engine, {x, y, z})
+					return false
+				}
+				if is_blocking do return true
+			}
+		}
+	}
+	return false
+}
+
+@(private)
+physics_ground_probe :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) -> bool {
+	ZoneN("physics_ground_probe")
+	if body.velocity.y > 0 do return physics_support_probe(voxel_engine, body)
+	epsilon := f32(PHYSICS_GROUND_EPSILON)
+	min_x := i32(math.floor(body.position.x))
+	min_z := i32(math.floor(body.position.z))
+	max_x := i32(math.floor(body.position.x + body.size.x - epsilon))
+	max_z := i32(math.floor(body.position.z + body.size.z - epsilon))
+	chunk_y := floor_div_i32(i32(math.floor(body.position.y)), CHUNK_SIZE)
+	chunk_x0 := floor_div_i32(min_x, CHUNK_SIZE)
+	chunk_x1 := floor_div_i32(max_x, CHUNK_SIZE)
+	chunk_z0 := floor_div_i32(min_z, CHUNK_SIZE)
+	chunk_z1 := floor_div_i32(max_z, CHUNK_SIZE)
+
+	if chunk_x0 != chunk_x1 || chunk_z0 != chunk_z1 do return physics_support_probe(voxel_engine, body)
+	topmost_height := f32(min(i32) / 2)
+	is_usable := true
+	ZoneN("physics_fastpath_scan")
+	for x in min_x ..= max_x {
+		for z in min_z ..= max_z {
+			local_x := u32(x - chunk_x0 * CHUNK_SIZE)
+			local_z := u32(z - chunk_z0 * CHUNK_SIZE)
+			voxel_engine.physics.stats_voxels += 1
+			ok, height := mirror_height_get(voxel_engine, {chunk_x0, chunk_y, chunk_z0}, local_x, local_z)
+			if !ok || height == 0xFFFF {
+				is_usable = false
+				break
+			}
+			world_top := f32(chunk_y * CHUNK_SIZE + i32(height) + 1)
+			topmost_height = max(topmost_height, world_top)
+		}
+	}
+	if !is_usable do return physics_support_probe(voxel_engine, body)
+	if body.position.y + epsilon < topmost_height do return physics_support_probe(voxel_engine, body)
+	if math.abs(body.position.y - topmost_height) <= epsilon * 2 {
+		return true
+	}
+	return physics_support_probe(voxel_engine, body)
+}
+
+@(private)
+physics_step_up :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody, axis: int, delta: f32) -> bool {
+	initial_position := body.position
+	elevated_position := body.position
+	elevated_position.y += PHYSICS_STEP_UP_HEIGHT
+	if !physics_aabb_free(voxel_engine, body, elevated_position) do return false
+	body.position = elevated_position
+	moved_distance, is_blocked := physics_sweep_axis(voxel_engine, body, axis, delta, nil)
+	if is_blocked || math.abs(moved_distance) < math.abs(delta) * 0.5 {
+		body.position = initial_position
+		return false
+	}
+	_, down_blocked := physics_sweep_axis(voxel_engine, body, 1, -PHYSICS_STEP_UP_HEIGHT, nil)
+	if !down_blocked {
+		body.position = initial_position
+		return false
+	}
+	return true
+}
+
+@(private)
+physics_step :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) {
+	delta_seconds := f32(PHYSICS_FIXED_DELTA_TIME)
+	initial_position := body.position
+	initial_velocity := body.velocity
+	initial_grounded := body.grounded
+
+	unknown_hits_before := voxel_engine.physics.unknown_hits
+
+	body.velocity.y = max(body.velocity.y + PHYSICS_GRAVITY * delta_seconds, PHYSICS_TERMINAL_VELOCITY)
+	grounded := physics_ground_probe(voxel_engine, body)
+	if grounded && body.velocity.y < 0 do body.velocity.y = 0
+	if grounded {
+		friction := f32(PHYSICS_DEFAULT_FRICTION)
+		damping := max(0.0, 1.0 - friction * PHYSICS_FRICTION_DAMPING * delta_seconds)
+		body.velocity.x *= damping
+		body.velocity.z *= damping
+	}
+	contacts: [dynamic][3]i32
+	defer delete(contacts)
+	for axis in 0 ..= 2 {
+		delta := body.velocity[axis] * delta_seconds
+		if math.abs(delta) < 1e-9 do continue
+		contacts_count_before := len(contacts)
+		moved_distance, is_blocked := physics_sweep_axis(voxel_engine, body, axis, delta, &contacts)
+		if !is_blocked do continue
+		if len(contacts) == contacts_count_before {
+			continue
+		}
+		contact_voxel := contacts[len(contacts) - 1]
+		_, _, block_id := physics_voxel_query(voxel_engine, contact_voxel)
+		restitution := voxel_physics[u32(block_id)].restitution
+		if restitution > 0 && math.abs(body.velocity[axis]) > 1.0 {
+			body.velocity[axis] = -body.velocity[axis] * restitution
+		} else {
+			body.velocity[axis] = 0
+		}
+		if body.allow_step_up && axis != 1 && math.abs(moved_distance) < math.abs(delta) && grounded {
+			body.position[axis] = initial_position[axis] + moved_distance
+			if physics_step_up(voxel_engine, body, axis, delta - moved_distance) {
+				unordered_remove(&contacts, len(contacts) - 1)
+				continue
+			}
+			body.position[axis] = initial_position[axis] + moved_distance
+		}
+	}
+	body.grounded = physics_ground_probe(voxel_engine, body)
+	if body.grounded && body.velocity.y < 0 do body.velocity.y = 0
+
+	if voxel_engine.physics.unknown_hits > unknown_hits_before {
+		ZoneN("physics_freeze")
+		body.position = initial_position
+		body.velocity = initial_velocity
+		body.grounded = initial_grounded
+		body.frozen = true
+		voxel_engine.physics.stats_frozen_frames += 1
+		return
+	}
+	body.frozen = false
 }

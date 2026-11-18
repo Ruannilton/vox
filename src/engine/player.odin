@@ -21,45 +21,42 @@ Player :: struct {
 	jump_apex_y:        f32,
 }
 
-player_create :: proc(ve: ^VoxelEngine, position: glm.vec3) -> Player {
-	camera := camera_create(position, glm.vec3{-50, -90, 0}, 45.0)
+player_create :: proc(voxel_engine: ^VoxelEngine, position: glm.vec3) -> Player {
+	created_camera := camera_create(position, glm.vec3{-50, -90, 0}, 45.0)
 	body_handle := physics_body_create(
-		ve,
-		camera.position - glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH},
+		voxel_engine,
+		created_camera.position - glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH},
 		PLAYER_SIZE,
 	)
 	return Player {
-		camera             = camera,
+		camera             = created_camera,
 		physic_body_handle = body_handle,
-		physics_body       = physics_body_get(ve, body_handle),
+		physics_body       = physics_body_get(voxel_engine, body_handle),
 	}
 }
 
-player_destroy :: proc(ve: ^VoxelEngine, p: ^Player) {
-	if p.physic_body_handle != PHYSICS_HANDLE_INVALID {
-		physics_body_remove(ve, p.physic_body_handle)
-		p.physic_body_handle = PHYSICS_HANDLE_INVALID
-		p.physics_body       = nil
+player_destroy :: proc(voxel_engine: ^VoxelEngine, player_pointer: ^Player) {
+	if player_pointer.physic_body_handle != PHYSICS_HANDLE_INVALID {
+		physics_body_remove(voxel_engine, player_pointer.physic_body_handle)
+		player_pointer.physic_body_handle = PHYSICS_HANDLE_INVALID
+		player_pointer.physics_body       = nil
 	}
 }
 
-// Teleporte: reposiciona o corpo (com guarda de handle) e ressincroniza a câmera.
-player_set_position :: proc(p: ^Player, position: glm.vec3) {
-	if p.physics_body != nil {
-		p.physics_body.position = position - glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
-		p.physics_body.velocity = {}
-		player_sync_camera(p)
+player_set_position :: proc(player_pointer: ^Player, position: glm.vec3) {
+	if player_pointer.physics_body != nil {
+		player_pointer.physics_body.position = position - glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
+		player_pointer.physics_body.velocity = {}
+		player_sync_camera(player_pointer)
 	}
 }
 
-player_get_position :: proc(p: ^Player) -> glm.vec3 {
-	return p.physics_body.position + glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
+player_get_position :: proc(player_pointer: ^Player) -> glm.vec3 {
+	return player_pointer.physics_body.position + glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
 }
 
-// Movimento WASD + sprint: converte o input do bus de eventos em velocidade
-// horizontal do corpo físico. Deve rodar antes de physics_tick no frame.
-player_update :: proc(p: ^Player, delta_time: f32) {
-	body := p.physics_body
+player_update :: proc(player_pointer: ^Player, delta_time: f32) {
+	body := player_pointer.physics_body
 	if body == nil do return
 	speed: f32 = PLAYER_WALK_SPEED
 	if events_is_pressed(glfw.KEY_LEFT_SHIFT) do speed *= PLAYER_SPRINT_FACTOR
@@ -70,72 +67,67 @@ player_update :: proc(p: ^Player, delta_time: f32) {
 	if events_is_pressed(glfw.KEY_D) do right_input += 1
 	if events_is_pressed(glfw.KEY_A) do right_input -= 1
 
-	// evita andar mais rápido na diagonal
 	if forward_input != 0 && right_input != 0 {
 		forward_input *= 0.70710678
 		right_input *= 0.70710678
 	}
 
-	rad_yaw := glm.radians(p.camera.rotation.y)
-	forward := glm.vec3{glm.cos(rad_yaw), 0, glm.sin(rad_yaw)}
-	right := glm.vec3{-glm.sin(rad_yaw), 0, glm.cos(rad_yaw)}
-	wish := forward * forward_input + right * right_input
+	radians_yaw := glm.radians(player_pointer.camera.rotation.y)
+	forward_vector := glm.vec3{glm.cos(radians_yaw), 0, glm.sin(radians_yaw)}
+	right_vector := glm.vec3{-glm.sin(radians_yaw), 0, glm.cos(radians_yaw)}
+	wish_direction := forward_vector * forward_input + right_vector * right_input
 
-	body.velocity.x = wish.x * speed
-	body.velocity.z = wish.z * speed
+	body.velocity.x = wish_direction.x * speed
+	body.velocity.z = wish_direction.z * speed
 }
 
-// A câmera acompanha o corpo: posição do olho = topo do AABB (olho na altura EYE).
-player_sync_camera :: proc(p: ^Player) {
-	body := p.physics_body
+player_sync_camera :: proc(player_pointer: ^Player) {
+	body := player_pointer.physics_body
 	if body == nil do return
 
-	p.camera.position = body.position + glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
-	p.camera.target = p.camera.position + p.camera.direction
+	player_pointer.camera.position = body.position + glm.vec3{PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH}
+	player_pointer.camera.target = player_pointer.camera.position + player_pointer.camera.direction
 }
 
-
-player_track_jump_apex :: proc(p: ^Player, ve: ^VoxelEngine) {
-	body := p.physics_body
+player_track_jump_apex :: proc(player_pointer: ^Player, voxel_engine: ^VoxelEngine) {
+	body := player_pointer.physics_body
 	if body == nil do return
-	if !p.jump_tracking {
-		if ve.gameplay.stats_jumps > 0 &&
-		   ve.gameplay.stats_jumps != ve.gameplay.stats_jumps_logged &&
+
+	if !player_pointer.jump_tracking {
+		if voxel_engine.gameplay.stats_jumps > 0 &&
+		   voxel_engine.gameplay.stats_jumps != voxel_engine.gameplay.stats_jumps_logged &&
 		   !body.grounded {
-			p.jump_tracking = true
-			p.jump_base_y = body.position.y
-			p.jump_apex_y = body.position.y
-			ve.gameplay.stats_jumps_logged = ve.gameplay.stats_jumps
+			player_pointer.jump_tracking = true
+			player_pointer.jump_base_y = body.position.y
+			player_pointer.jump_apex_y = body.position.y
+			voxel_engine.gameplay.stats_jumps_logged = voxel_engine.gameplay.stats_jumps
 		}
 		return
 	}
-	p.jump_apex_y = max(p.jump_apex_y, body.position.y)
+	player_pointer.jump_apex_y = max(player_pointer.jump_apex_y, body.position.y)
 	if body.grounded {
 		log.infof(
 			"VS-20 PULO ápice: base={:.3f} apex={:.3f} delta={:.3f} voxels",
-			p.jump_base_y, p.jump_apex_y, p.jump_apex_y - p.jump_base_y,
+			player_pointer.jump_base_y, player_pointer.jump_apex_y, player_pointer.jump_apex_y - player_pointer.jump_base_y,
 		)
-		p.jump_tracking = false
+		player_pointer.jump_tracking = false
 	}
 }
 
-// Input de teclado do jogador: borda do SPACE dispara o pulo (com edge guard).
-player_on_space :: proc(p: ^Player, ve: ^VoxelEngine, pressed: bool) {
-	if pressed == p.space_pressed do return
-	p.space_pressed = pressed
+player_on_space :: proc(player_pointer: ^Player, voxel_engine: ^VoxelEngine, pressed: bool) {
+	if pressed == player_pointer.space_pressed do return
+	player_pointer.space_pressed = pressed
 	if pressed {
-		gameplay_jump(ve, p.physics_body)
+		gameplay_jump(voxel_engine, player_pointer.physics_body)
 	}
 }
 
-// Input de mouse: rotação da câmera (payload já traz deltas em pixels).
-player_on_mouse_move :: proc(p: ^Player, dx, dy: f32) {
-	camera_rotate(&p.camera, glm.vec3{dy * PLAYER_MOUSE_SENSITIVITY, dx * PLAYER_MOUSE_SENSITIVITY, 0})
+player_on_mouse_move :: proc(player_pointer: ^Player, delta_x, delta_y: f32) {
+	camera_rotate(&player_pointer.camera, glm.vec3{delta_y * PLAYER_MOUSE_SENSITIVITY, delta_x * PLAYER_MOUSE_SENSITIVITY, 0})
 }
 
-// Input de mouse: construção/remoção de blocos no alvo atual (VS-20).
-player_on_mouse_button :: proc(p: ^Player, ve: ^VoxelEngine, button: i32, pressed: bool) {
+player_on_mouse_button :: proc(player_pointer: ^Player, voxel_engine: ^VoxelEngine, button: i32, pressed: bool) {
 	if pressed {
-		gameplay_mouse_press(ve, button, p.physics_body)
+		gameplay_mouse_press(voxel_engine, button, player_pointer.physics_body)
 	}
 }

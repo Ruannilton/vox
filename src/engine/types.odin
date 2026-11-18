@@ -29,7 +29,8 @@ SwapChainFrameData :: struct {
 PresentationInfo :: struct {
 	vkSwapChain:         vk.SwapchainKHR,
 	swapChainImageCount: u32,
-	width, height:       u32,
+	width:               u32,
+	height:              u32,
 	frames:              []SwapChainFrameData,
 	format:              vk.Format,
 	imageIndex:          u32,

@@ -1,6 +1,5 @@
 package engine
 
-
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
@@ -10,8 +9,6 @@ import "core:time"
 import "vendor:glfw"
 
 EVENT_QUEUE_CAPACITY :: 4096
-
-full_teardown: bool
 
 EventType :: enum {
 	KeyPress,
@@ -31,11 +28,12 @@ EventType :: enum {
 KeyPayload :: struct {
 	key:      i32,
 	scancode: i32,
-	duration: f64, 
+	duration: f64,
 }
 
 MouseMovePayload :: struct {
-	dx, dy: f32,
+	dx: f32,
+	dy: f32,
 }
 
 MouseButtonPayload :: struct {
@@ -44,11 +42,11 @@ MouseButtonPayload :: struct {
 }
 
 Vec3fPayload :: struct {
-	v: [3]f32, 
+	v: [3]f32,
 }
 
 Vec3iPayload :: struct {
-	v:        [3]i32, 
+	v:        [3]i32,
 	block_id: u32,
 }
 
@@ -73,7 +71,7 @@ Event :: struct {
 }
 
 @(private)
-json_event :: struct {
+JsonEvent :: struct {
 	t:        f64           `json:"t"`,
 	type:     string        `json:"type"`,
 	key:      Maybe(i32)    `json:"key"`,
@@ -89,73 +87,70 @@ json_event :: struct {
 	seconds:  Maybe(f64)    `json:"seconds"`,
 }
 
-events: struct {
-	t0: f64,
+full_teardown: bool
 
-	queue:           [EVENT_QUEUE_CAPACITY]Event,
-	head, tail:      int,
-	overflow_count:  u64,
-	overflow_warned: bool,
-
-	pressed:           map[i32]bool,
-	scheduled_release: map[i32]f64,
-
-	handlers: map[EventType]proc(Event),
-
-	// gravação
-	record_enabled: bool,
-	record_path:    string,
-	record_file:    ^os.File,
-
-	// replay
-	replay_path:        string,
-	replay_events:      []Event, // ordenado por t
-	replay_cursor:      int,
-	replay_hold_until:  f64, // nenhum evento com t < hold é despachado
-	replay_dispatched:  u64,
-	replay_skipped:     u64, // linhas inválidas + tipos desconhecidos
-	replay_finished:    bool,
-	replay_finish_time: f64,
-	exit_after_replay:  bool,
+@(private)
+events_state: struct {
+	start_time_seconds:    f64,
+	queue:                 [EVENT_QUEUE_CAPACITY]Event,
+	head_index:            int,
+	tail_index:            int,
+	overflow_count:        u64,
+	overflow_warned:       bool,
+	pressed_keys:          map[i32]bool,
+	scheduled_releases:    map[i32]f64,
+	handlers:              map[EventType]proc(Event),
+	record_enabled:        bool,
+	record_path:           string,
+	record_file:           ^os.File,
+	replay_path:           string,
+	replay_events:         []Event,
+	replay_cursor:         int,
+	replay_hold_until:     f64,
+	replay_dispatched:     u64,
+	replay_skipped:        u64,
+	replay_finished:       bool,
+	replay_finish_time:    f64,
+	exit_after_replay:     bool,
 }
 
 events_init :: proc() {
-	events.record_enabled = true
-	events.pressed = make(map[i32]bool)
-	events.scheduled_release = make(map[i32]f64)
-	events.handlers = make(map[EventType]proc(Event))
+	events_state.record_enabled = true
+	events_state.pressed_keys = make(map[i32]bool)
+	events_state.scheduled_releases = make(map[i32]f64)
+	events_state.handlers = make(map[EventType]proc(Event))
 
-	args := os.args
+	arguments := os.args
 	record_explicit := false
-	for i := 1; i < len(args); i += 1 {
-		switch args[i] {
+	for argument_index := 1; argument_index < len(arguments); argument_index += 1 {
+		switch arguments[argument_index] {
 		case "--record":
-			if i + 1 < len(args) {
-				events.record_path = args[i + 1]
+			if argument_index + 1 < len(arguments) {
+				events_state.record_path = arguments[argument_index + 1]
 				record_explicit = true
-				i += 1
+				argument_index += 1
 			} else {
 				log.error("Flag --record exige um caminho")
 				os.exit(1)
 			}
 		case "--no-record":
-			events.record_enabled = false
+			events_state.record_enabled = false
 		case "--replay":
-			if i + 1 < len(args) {
-				events.replay_path = args[i + 1]
-				i += 1
+			if argument_index + 1 < len(arguments) {
+				events_state.replay_path = arguments[argument_index + 1]
+				argument_index += 1
 			} else {
 				log.error("Flag --replay exige um caminho")
 				os.exit(1)
 			}
 		case "--exit-after-replay":
-			events.exit_after_replay = true
+			events_state.exit_after_replay = true
 		case "--full-teardown":
 			full_teardown = true
 		case "--config":
-			if i + 1 < len(args) {
-				config_path = args[i + 1]
-				i += 1
+			if argument_index + 1 < len(arguments) {
+				config_path = arguments[argument_index + 1]
+				argument_index += 1
 			} else {
 				log.error("Flag --config exige um caminho")
 				os.exit(1)
@@ -163,36 +158,34 @@ events_init :: proc() {
 		}
 	}
 	if record_explicit {
-		if !events.record_enabled {
+		if !events_state.record_enabled {
 			log.warn("Flags conflitantes --no-record + --record; --record vence")
 		}
-		events.record_enabled = true
+		events_state.record_enabled = true
 	}
 
-	if events.replay_path != "" {
-		events_load_replay(events.replay_path)
-	}
-}
-
-
-events_reset_clock :: proc() {
-	events.t0 = glfw.GetTime()
-	if events.record_enabled {
-		events_recorder_open()
+	if events_state.replay_path != "" {
+		events_load_replay(events_state.replay_path)
 	}
 }
 
 events_destroy :: proc() {
-	if events.record_file != nil {
-		os.flush(events.record_file)
-		os.close(events.record_file)
+	if events_state.record_file != nil {
+		os.flush(events_state.record_file)
+		os.close(events_state.record_file)
 	}
-	delete(events.pressed)
-	delete(events.scheduled_release)
-	delete(events.handlers)
-	delete(events.replay_events)
+	delete(events_state.pressed_keys)
+	delete(events_state.scheduled_releases)
+	delete(events_state.handlers)
+	delete(events_state.replay_events)
 }
 
+events_reset_clock :: proc() {
+	events_state.start_time_seconds = glfw.GetTime()
+	if events_state.record_enabled {
+		events_recorder_open()
+	}
+}
 
 events_push_now :: proc "contextless" (type: EventType, payload: EventPayload) {
 	events_push(Event{t = events_now(), type = type, payload = payload})
@@ -202,204 +195,218 @@ events_time_now :: proc() -> f64 {
 	return events_now()
 }
 
-
 events_emit :: proc(type: EventType, payload: EventPayload) {
 	events_push(Event{t = events_now(), type = type, payload = payload})
 }
 
-
 events_register :: proc(types: []EventType, handler: proc(Event)) {
-	for t in types do events.handlers[t] = handler
+	for event_type in types {
+		events_state.handlers[event_type] = handler
+	}
 }
 
 events_is_pressed :: proc(key: i32) -> bool {
-	return events.pressed[key]
+	return events_state.pressed_keys[key]
 }
 
-
 events_drain :: proc() {
-	t_drain := events_now()
+	drain_time := events_now()
 
-	for key, until in events.scheduled_release {
-		if until <= t_drain {
-			events_push(Event{t = t_drain, type = .KeyRelease, payload = KeyPayload{key = key, duration = -1}})
-			delete_key(&events.scheduled_release, key)
+	for key, until_time in events_state.scheduled_releases {
+		if until_time <= drain_time {
+			events_push(Event{t = drain_time, type = .KeyRelease, payload = KeyPayload{key = key, duration = -1}})
+			delete_key(&events_state.scheduled_releases, key)
 		}
 	}
 
-	if events.overflow_count > 0 && !events.overflow_warned {
-		log.warnf("Fila de eventos em overflow; {} eventos descartados", events.overflow_count)
-		events.overflow_warned = true
+	if events_state.overflow_count > 0 && !events_state.overflow_warned {
+		log.warnf("Fila de eventos em overflow; {} eventos descartados", events_state.overflow_count)
+		events_state.overflow_warned = true
 	}
 
 	ZoneN("drain")
-	for events.head != events.tail {
-		e := events.queue[events.head]
-		events.head = (events.head + 1) % EVENT_QUEUE_CAPACITY
+	for events_state.head_index != events_state.tail_index {
+		event := events_state.queue[events_state.head_index]
+		events_state.head_index = (events_state.head_index + 1) % EVENT_QUEUE_CAPACITY
 
-		events_record_line(e)
-		events_apply_key_state(e, t_drain)
+		events_record_line(event)
+		events_apply_key_state(event, drain_time)
 
-		if handler, ok := events.handlers[e.type]; ok {
-			handler(e)
+		if handler, ok := events_state.handlers[event.type]; ok {
+			handler(event)
 		}
 	}
 }
 
-events_replay_feed :: proc(now: f64) {
-	if events.replay_path == "" || events.replay_finished do return
+events_replay_feed :: proc(current_time_seconds: f64) {
+	if events_state.replay_path == "" || events_state.replay_finished {
+		return
+	}
 
 	ZoneN("replay_cursor")
-	for events.replay_cursor < len(events.replay_events) {
-		e := events.replay_events[events.replay_cursor]
-		if e.t > now do break
-		if e.t < events.replay_hold_until && now < events.replay_hold_until do break
+	for events_state.replay_cursor < len(events_state.replay_events) {
+		event := events_state.replay_events[events_state.replay_cursor]
+		if event.t > current_time_seconds {
+			break
+		}
+		if event.t < events_state.replay_hold_until && current_time_seconds < events_state.replay_hold_until {
+			break
+		}
 
-		events.replay_cursor += 1
-		events.replay_dispatched += 1
-		events_push(Event{t = events_now(), type = e.type, payload = e.payload})
-		if w, is_wait := e.payload.(WaitPayload); is_wait {
-			events.replay_hold_until = e.t + w.seconds
+		events_state.replay_cursor += 1
+		events_state.replay_dispatched += 1
+		events_push(Event{t = events_now(), type = event.type, payload = event.payload})
+		if wait_payload, is_wait := event.payload.(WaitPayload); is_wait {
+			events_state.replay_hold_until = event.t + wait_payload.seconds
 		}
 	}
 
-	if events.replay_cursor >= len(events.replay_events) {
-		events.replay_finished = true
-		events.replay_finish_time = now
-		ignored := len(events.replay_events) - events.replay_cursor
+	if events_state.replay_cursor >= len(events_state.replay_events) {
+		events_state.replay_finished = true
+		events_state.replay_finish_time = current_time_seconds
+		ignored_count := len(events_state.replay_events) - events_state.replay_cursor
 		log.infof(
 			"REPLAY SUMMARY: despachados={}, pulados(linhas)={}, ignorados(aguardando)={}, duração={}s",
-			events.replay_dispatched, events.replay_skipped, ignored, fmt.tprintf("%.3f", now),
+			events_state.replay_dispatched,
+			events_state.replay_skipped,
+			ignored_count,
+			fmt.tprintf("%.3f", current_time_seconds),
 		)
 	}
 }
 
 events_replay_is_finished :: proc() -> bool {
-	return events.replay_finished
+	return events_state.replay_finished
 }
 
 events_should_exit_after_replay :: proc() -> bool {
-	return events.exit_after_replay && events.replay_finished
+	return events_state.exit_after_replay && events_state.replay_finished
 }
 
 @(private)
-events_apply_key_state :: proc(e: Event, t_drain: f64) {
-	p, is_key := e.payload.(KeyPayload)
+events_apply_key_state :: proc(event: Event, drain_time: f64) {
+	key_payload, is_key := event.payload.(KeyPayload)
 	if !is_key do return
-	#partial switch e.type {
+	#partial switch event.type {
 	case .KeyPress:
-		events.pressed[p.key] = true
-		if p.duration >= 0 {
-			events.scheduled_release[p.key] = t_drain + p.duration
+		events_state.pressed_keys[key_payload.key] = true
+		if key_payload.duration >= 0 {
+			events_state.scheduled_releases[key_payload.key] = drain_time + key_payload.duration
 		}
 	case .KeyRelease:
-		events.pressed[p.key] = false
-		delete_key(&events.scheduled_release, p.key)
+		events_state.pressed_keys[key_payload.key] = false
+		delete_key(&events_state.scheduled_releases, key_payload.key)
 	case:
 	}
 }
 
 @(private)
 events_parse_line :: proc(line: string) -> (Event, bool) {
-	ev := json_event{}
-	err := json.unmarshal(transmute([]byte)line, &ev)
-	if err != nil do return {}, false
+	json_item := JsonEvent{}
+	unmarshal_error := json.unmarshal(transmute([]byte)line, &json_item)
+	if unmarshal_error != nil do return {}, false
 
-	type, known := event_type_from_name(ev.type)
+	event_type, known := event_type_from_name(json_item.type)
 	if !known do return {}, false
 
-	e := Event{t = ev.t, type = type}
-	switch type {
+	parsed_event := Event{t = json_item.t, type = event_type}
+	switch event_type {
 	case .KeyPress, .KeyRelease:
-		key, ok := ev.key.(i32)
+		key_code, ok := json_item.key.(i32)
 		if !ok do return {}, false
-		duration := f64(-1)
-		if d, has := ev.duration.(f64); has do duration = d
-		e.payload = KeyPayload{key = key, duration = duration}
-	case .MouseMove:
-		dx, ok_x := ev.dx.(f64)
-		dy, ok_y := ev.dy.(f64)
-		if !ok_x || !ok_y do return {}, false
-		e.payload = MouseMovePayload{dx = f32(dx), dy = f32(dy)}
-	case .MouseButton:
-		button, ok_b := ev.button.(i32)
-		action, ok_a := ev.action.(string)
-		if !ok_b || !ok_a do return {}, false
-		if action != "press" && action != "release" do return {}, false
-		e.payload = MouseButtonPayload{button = button, press = action == "press"}
-	case .TeleportTo, .LookAt:
-		field := ev.position
-		if type == .LookAt do field = ev.target
-		vec, ok := field.([]f64)
-		if !ok || len(vec) != 3 do return {}, false
-		e.payload = Vec3fPayload{v = {f32(vec[0]), f32(vec[1]), f32(vec[2])}}
-	case .AddBlock, .RemoveBlock:
-		vec, ok := ev.position.([]f64)
-		if !ok || len(vec) != 3 do return {}, false
-		block_id := u32(0)
-		if type == .AddBlock {
-			id, has_id := ev.block_id.(u32)
-			if !has_id || id == 0 || id > 65535 do return {}, false
-			block_id = u32(id)
+		duration_value := f64(-1)
+		if duration_override, has_duration := json_item.duration.(f64); has_duration {
+			duration_value = duration_override
 		}
-		e.payload = Vec3iPayload{v = {i32(vec[0]), i32(vec[1]), i32(vec[2])}, block_id = block_id}
+		parsed_event.payload = KeyPayload{key = key_code, duration = duration_value}
+	case .MouseMove:
+		delta_x, ok_x := json_item.dx.(f64)
+		delta_y, ok_y := json_item.dy.(f64)
+		if !ok_x || !ok_y do return {}, false
+		parsed_event.payload = MouseMovePayload{dx = f32(delta_x), dy = f32(delta_y)}
+	case .MouseButton:
+		button_code, ok_button := json_item.button.(i32)
+		action_name, ok_action := json_item.action.(string)
+		if !ok_button || !ok_action do return {}, false
+		if action_name != "press" && action_name != "release" do return {}, false
+		parsed_event.payload = MouseButtonPayload{button = button_code, press = action_name == "press"}
+	case .TeleportTo, .LookAt:
+		target_field := json_item.position
+		if event_type == .LookAt do target_field = json_item.target
+		vector_values, ok_vector := target_field.([]f64)
+		if !ok_vector || len(vector_values) != 3 do return {}, false
+		parsed_event.payload = Vec3fPayload{v = {f32(vector_values[0]), f32(vector_values[1]), f32(vector_values[2])}}
+	case .AddBlock, .RemoveBlock:
+		position_values, ok_position := json_item.position.([]f64)
+		if !ok_position || len(position_values) != 3 do return {}, false
+		resolved_block_id := u32(0)
+		if event_type == .AddBlock {
+			block_id_raw, has_block_id := json_item.block_id.(u32)
+			if !has_block_id || block_id_raw == 0 || block_id_raw > 65535 do return {}, false
+			resolved_block_id = u32(block_id_raw)
+		}
+		parsed_event.payload = Vec3iPayload{
+			v        = {i32(position_values[0]), i32(position_values[1]), i32(position_values[2])},
+			block_id = resolved_block_id,
+		}
 	case .Wait:
-		seconds, ok := ev.seconds.(f64)
-		if !ok || seconds < 0 do return {}, false
-		e.payload = WaitPayload{seconds = seconds}
+		wait_seconds, ok_seconds := json_item.seconds.(f64)
+		if !ok_seconds || wait_seconds < 0 do return {}, false
+		parsed_event.payload = WaitPayload{seconds = wait_seconds}
 	case .CloseRequested, .ToggleTelemetry, .TelemetrySnapshot:
-		e.payload = struct {}{}
+		parsed_event.payload = struct {}{}
 	}
-	return e, true
+	return parsed_event, true
 }
 
-
 @(private)
-events_load_replay :: proc(path: string) {
-	data, ferr := os.read_entire_file_from_path(path, context.allocator)
-	if ferr != nil {
-		log.errorf("Arquivo de replay não encontrado ou ilegível: {}", path)
+events_load_replay :: proc(replay_file_path: string) {
+	file_data, read_error := os.read_entire_file_from_path(replay_file_path, context.allocator)
+	if read_error != nil {
+		log.errorf("Arquivo de replay não encontrado ou ilegível: {}", replay_file_path)
 		os.exit(1)
 	}
 
-	lines := strings.split(string(data), "\n")
-	parsed := make([dynamic]Event, 0, 512, context.temp_allocator)
+	lines := strings.split(string(file_data), "\n")
+	parsed_list := make([dynamic]Event, 0, 512, context.temp_allocator)
 	first_content_line := true
-	for line_raw in lines {
-		line := strings.trim_right(strings.trim_space(line_raw), "\r")
+	for raw_line in lines {
+		line := strings.trim_right(strings.trim_space(raw_line), "\r")
 		if line == "" do continue
 
-		e, valid := events_parse_line(line)
+		parsed_event, valid := events_parse_line(line)
 		if !valid {
 			if first_content_line {
-				log.errorf("Replay {}: JSON inválido na primeira linha; abortando", path)
+				log.errorf("Replay {}: JSON inválido na primeira linha; abortando", replay_file_path)
 				os.exit(1)
 			}
-			events.replay_skipped += 1
+			events_state.replay_skipped += 1
 			log.warnf("Replay: linha inválida ou tipo desconhecido, pulando: {}", line)
 			continue
 		}
 		first_content_line = false
-		append(&parsed, e)
+		append(&parsed_list, parsed_event)
 	}
 	delete(lines)
 
-	events.replay_events = make([]Event, len(parsed), context.allocator)
-	copy(events.replay_events, parsed[:])
-	for i := 1; i < len(events.replay_events); i += 1 {
-		for j := i; j > 0 && events.replay_events[j].t < events.replay_events[j - 1].t; j -= 1 {
-			events.replay_events[j], events.replay_events[j - 1] = events.replay_events[j - 1], events.replay_events[j]
+	events_state.replay_events = make([]Event, len(parsed_list), context.allocator)
+	copy(events_state.replay_events, parsed_list[:])
+	for i := 1; i < len(events_state.replay_events); i += 1 {
+		for j := i; j > 0 && events_state.replay_events[j].t < events_state.replay_events[j - 1].t; j -= 1 {
+			events_state.replay_events[j], events_state.replay_events[j - 1] = events_state.replay_events[j - 1], events_state.replay_events[j]
 		}
 	}
 
 	log.infof(
 		"Replay carregado: {} eventos, {} linhas puladas ({})",
-		len(events.replay_events), events.replay_skipped, path,
+		len(events_state.replay_events),
+		events_state.replay_skipped,
+		replay_file_path,
 	)
 }
 
 @(private)
-events_key_name :: proc(key, scancode: i32) -> string {
+events_key_name :: proc(key: i32, scancode: i32) -> string {
 	name := glfw.GetKeyName(key, scancode)
 	if name == "" do return "?"
 	return string(name)
@@ -407,158 +414,204 @@ events_key_name :: proc(key, scancode: i32) -> string {
 
 @(private)
 events_now :: proc "contextless" () -> f64 {
-	return glfw.GetTime() - events.t0
+	return glfw.GetTime() - events_state.start_time_seconds
 }
 
 @(private)
-events_push :: proc "contextless" (e: Event) {
-	next := (events.tail + 1) % EVENT_QUEUE_CAPACITY
-	if next == events.head {
-		events.overflow_count += 1
+events_push :: proc "contextless" (event: Event) {
+	next_tail_index := (events_state.tail_index + 1) % EVENT_QUEUE_CAPACITY
+	if next_tail_index == events_state.head_index {
+		events_state.overflow_count += 1
 		return
 	}
-	events.queue[events.tail] = e
-	events.tail = next
+	events_state.queue[events_state.tail_index] = event
+	events_state.tail_index = next_tail_index
 }
 
-// --- Gravação ---
-
 @(private)
-events_record_line :: proc(e: Event) {
-	if events.record_file == nil do return
-	line: string
-	switch p in e.payload {
+events_record_line :: proc(event: Event) {
+	if events_state.record_file == nil do return
+	output_line: string
+	switch payload in event.payload {
 	case KeyPayload:
-		key_name := events_key_name(p.key, p.scancode)
-		if p.duration >= 0 {
-			line = fmt.tprintf(
+		key_name := events_key_name(payload.key, payload.scancode)
+		if payload.duration >= 0 {
+			output_line = fmt.tprintf(
 				`{{"t": {}, "type": "KeyPress", "key": {}, "key_name": "{}", "duration": {}}}` + "\n",
-				fmt.tprintf("%.6f", e.t), p.key, key_name, fmt.tprintf("%.3f", p.duration),
+				fmt.tprintf("%.6f", event.t),
+				payload.key,
+				key_name,
+				fmt.tprintf("%.3f", payload.duration),
 			)
 		} else {
-			line = fmt.tprintf(
+			output_line = fmt.tprintf(
 				`{{"t": {}, "type": "{}", "key": {}, "key_name": "{}"}}` + "\n",
-				fmt.tprintf("%.6f", e.t), event_type_name(e.type), p.key, key_name,
+				fmt.tprintf("%.6f", event.t),
+				event_type_name(event.type),
+				payload.key,
+				key_name,
 			)
 		}
 	case MouseMovePayload:
-		line = fmt.tprintf(
+		output_line = fmt.tprintf(
 			`{{"t": {}, "type": "MouseMove", "dx": {}, "dy": {}}}` + "\n",
-			fmt.tprintf("%.6f", e.t), fmt.tprintf("%.4f", p.dx), fmt.tprintf("%.4f", p.dy),
+			fmt.tprintf("%.6f", event.t),
+			fmt.tprintf("%.4f", payload.dx),
+			fmt.tprintf("%.4f", payload.dy),
 		)
 	case MouseButtonPayload:
-		action := p.press ? "press" : "release"
-		line = fmt.tprintf(
+		action_name := payload.press ? "press" : "release"
+		output_line = fmt.tprintf(
 			`{{"t": {}, "type": "MouseButton", "button": {}, "action": "{}"}}` + "\n",
-			fmt.tprintf("%.6f", e.t), p.button, action,
+			fmt.tprintf("%.6f", event.t),
+			payload.button,
+			action_name,
 		)
 	case Vec3fPayload:
-		field := e.type == .TeleportTo ? "position" : "target"
-		line = fmt.tprintf(
+		field_name := event.type == .TeleportTo ? "position" : "target"
+		output_line = fmt.tprintf(
 			`{{"t": {}, "type": "{}", "{}": [{}, {}, {}]}}` + "\n",
-			fmt.tprintf("%.6f", e.t), event_type_name(e.type), field,
-			fmt.tprintf("%.4f", p.v.x), fmt.tprintf("%.4f", p.v.y), fmt.tprintf("%.4f", p.v.z),
+			fmt.tprintf("%.6f", event.t),
+			event_type_name(event.type),
+			field_name,
+			fmt.tprintf("%.4f", payload.v.x),
+			fmt.tprintf("%.4f", payload.v.y),
+			fmt.tprintf("%.4f", payload.v.z),
 		)
 	case Vec3iPayload:
-		if e.type == .AddBlock {
-			line = fmt.tprintf(
+		if event.type == .AddBlock {
+			output_line = fmt.tprintf(
 				`{{"t": {}, "type": "AddBlock", "position": [{}, {}, {}], "block_id": {}}}` + "\n",
-				fmt.tprintf("%.6f", e.t), p.v.x, p.v.y, p.v.z, p.block_id,
+				fmt.tprintf("%.6f", event.t),
+				payload.v.x,
+				payload.v.y,
+				payload.v.z,
+				payload.block_id,
 			)
 		} else {
-			line = fmt.tprintf(
+			output_line = fmt.tprintf(
 				`{{"t": {}, "type": "RemoveBlock", "position": [{}, {}, {}]}}` + "\n",
-				fmt.tprintf("%.6f", e.t), p.v.x, p.v.y, p.v.z,
+				fmt.tprintf("%.6f", event.t),
+				payload.v.x,
+				payload.v.y,
+				payload.v.z,
 			)
 		}
 	case WaitPayload:
-		line = fmt.tprintf(
+		output_line = fmt.tprintf(
 			`{{"t": {}, "type": "Wait", "seconds": {}}}` + "\n",
-			fmt.tprintf("%.6f", e.t), fmt.tprintf("%.3f", p.seconds),
+			fmt.tprintf("%.6f", event.t),
+			fmt.tprintf("%.3f", payload.seconds),
 		)
 	case struct {}:
-		line = fmt.tprintf(
+		output_line = fmt.tprintf(
 			`{{"t": {}, "type": "{}"}}` + "\n",
-			fmt.tprintf("%.6f", e.t), event_type_name(e.type),
+			fmt.tprintf("%.6f", event.t),
+			event_type_name(event.type),
 		)
 	}
-	os.write_string(events.record_file, line)
-	os.flush(events.record_file)
+	os.write_string(events_state.record_file, output_line)
+	os.flush(events_state.record_file)
 }
 
 @(private)
 events_recorder_open :: proc() {
-	path := events.record_path
-	if path == "" {
+	target_path := events_state.record_path
+	if target_path == "" {
 		if !os.is_dir(events_output_directory) {
 			os.make_directory(events_output_directory)
 		}
-		path = fmt.tprintf("%s/events_%s.jsonl", events_output_directory, events_timestamp_string())
+		target_path = fmt.tprintf("%s/events_%s.jsonl", events_output_directory, events_timestamp_string())
 	}
-	f := events_try_open(path)
-	if f == nil {
-		log.errorf("Falha ao abrir arquivo de eventos {}", path)
-		events.record_enabled = false
+	opened_file := events_try_open(target_path)
+	if opened_file == nil {
+		log.errorf("Falha ao abrir arquivo de eventos {}", target_path)
+		events_state.record_enabled = false
 		return
 	}
-	events.record_file = f
-	events.record_path = path
-	log.infof("Gravação de eventos em {}", path)
+	events_state.record_file = opened_file
+	events_state.record_path = target_path
+	log.infof("Gravação de eventos em {}", target_path)
 }
 
 @(private)
 events_timestamp_string :: proc() -> string {
 	now := time.now()
 	year, month, day := time.date(now)
-	hour, min, sec := time.clock(now)
-	return fmt.tprintf("%04d%02d%02d_%02d%02d%02d", year, int(month), day, hour, min, sec)
+	hour, minute, second := time.clock(now)
+	return fmt.tprintf("%04d%02d%02d_%02d%02d%02d", year, int(month), day, hour, minute, second)
 }
 
-
 @(private)
-events_try_open :: proc(path: string) -> ^os.File {
-	for i := 0; i < len(path); i += 1 {
-		if path[i] == '/' do os.make_directory(path[:i]) 
+events_try_open :: proc(file_path: string) -> ^os.File {
+	for character_index := 0; character_index < len(file_path); character_index += 1 {
+		if file_path[character_index] == '/' {
+			os.make_directory(file_path[:character_index])
+		}
 	}
-	f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
-	if err == nil do return f
+	opened_file, open_error := os.open(file_path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
+	if open_error == nil do return opened_file
 	return nil
 }
 
 @(private)
-event_type_from_name :: proc(name: string) -> (EventType, bool) {
-	switch name {
-	case "KeyPress":          return .KeyPress, true
-	case "KeyRelease":        return .KeyRelease, true
-	case "MouseMove":         return .MouseMove, true
-	case "MouseButton":       return .MouseButton, true
-	case "CloseRequested":    return .CloseRequested, true
-	case "TeleportTo":        return .TeleportTo, true
-	case "LookAt":            return .LookAt, true
-	case "AddBlock":          return .AddBlock, true
-	case "RemoveBlock":       return .RemoveBlock, true
-	case "Wait":              return .Wait, true
-	case "ToggleTelemetry":   return .ToggleTelemetry, true
-	case "TelemetrySnapshot": return .TelemetrySnapshot, true
+event_type_from_name :: proc(type_name: string) -> (EventType, bool) {
+	switch type_name {
+	case "KeyPress":
+		return .KeyPress, true
+	case "KeyRelease":
+		return .KeyRelease, true
+	case "MouseMove":
+		return .MouseMove, true
+	case "MouseButton":
+		return .MouseButton, true
+	case "CloseRequested":
+		return .CloseRequested, true
+	case "TeleportTo":
+		return .TeleportTo, true
+	case "LookAt":
+		return .LookAt, true
+	case "AddBlock":
+		return .AddBlock, true
+	case "RemoveBlock":
+		return .RemoveBlock, true
+	case "Wait":
+		return .Wait, true
+	case "ToggleTelemetry":
+		return .ToggleTelemetry, true
+	case "TelemetrySnapshot":
+		return .TelemetrySnapshot, true
 	}
 	return {}, false
 }
 
 @(private)
-event_type_name :: proc(type: EventType) -> string {
-	switch type {
-	case .KeyPress:            return "KeyPress"
-	case .KeyRelease:          return "KeyRelease"
-	case .MouseMove:           return "MouseMove"
-	case .MouseButton:         return "MouseButton"
-	case .CloseRequested:      return "CloseRequested"
-	case .TeleportTo:          return "TeleportTo"
-	case .LookAt:              return "LookAt"
-	case .AddBlock:            return "AddBlock"
-	case .RemoveBlock:         return "RemoveBlock"
-	case .Wait:                return "Wait"
-	case .ToggleTelemetry:     return "ToggleTelemetry"
-	case .TelemetrySnapshot:   return "TelemetrySnapshot"
+event_type_name :: proc(event_type: EventType) -> string {
+	switch event_type {
+	case .KeyPress:
+		return "KeyPress"
+	case .KeyRelease:
+		return "KeyRelease"
+	case .MouseMove:
+		return "MouseMove"
+	case .MouseButton:
+		return "MouseButton"
+	case .CloseRequested:
+		return "CloseRequested"
+	case .TeleportTo:
+		return "TeleportTo"
+	case .LookAt:
+		return "LookAt"
+	case .AddBlock:
+		return "AddBlock"
+	case .RemoveBlock:
+		return "RemoveBlock"
+	case .Wait:
+		return "Wait"
+	case .ToggleTelemetry:
+		return "ToggleTelemetry"
+	case .TelemetrySnapshot:
+		return "TelemetrySnapshot"
 	}
 	return "?"
 }

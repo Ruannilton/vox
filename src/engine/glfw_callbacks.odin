@@ -2,16 +2,20 @@ package engine
 
 import "vendor:glfw"
 
-last_x, last_y: f64
-first_cursor_event: bool
+@(private)
+last_cursor_position_x: f64
+@(private)
+last_cursor_position_y: f64
+@(private)
+is_first_cursor_event: bool
 
 setup_glfw_callbacks :: proc() {
-    last_x, last_y = glfw.GetCursorPos(app.glfwWindow)
-	first_cursor_event = true
- 
+	last_cursor_position_x, last_cursor_position_y = glfw.GetCursorPos(app.glfwWindow)
+	is_first_cursor_event = true
+
 	glfw.SetKeyCallback(
 		app.glfwWindow,
-		proc "c" (window: glfw.WindowHandle, key, scancode, action, mods: i32) {
+		proc "c" (window: glfw.WindowHandle, key: i32, scancode: i32, action: i32, modifier_keys: i32) {
 			switch action {
 			case glfw.PRESS:
 				events_push_now(.KeyPress, KeyPayload{key = key, scancode = scancode, duration = -1})
@@ -23,24 +27,25 @@ setup_glfw_callbacks :: proc() {
 
 	glfw.SetCursorPosCallback(
 		app.glfwWindow,
-		proc "c" (window: glfw.WindowHandle, xpos, ypos: f64) {
-			if first_cursor_event {
-				first_cursor_event = false
-				last_x, last_y = xpos, ypos
+		proc "c" (window: glfw.WindowHandle, cursor_x: f64, cursor_y: f64) {
+			if is_first_cursor_event {
+				is_first_cursor_event = false
+				last_cursor_position_x = cursor_x
+				last_cursor_position_y = cursor_y
 				return
 			}
 
-			xoffset := f32(xpos - last_x)
-			yoffset := f32(last_y - ypos) // Invertido, pois o eixo Y cresce para baixo
-			last_x = xpos
-			last_y = ypos
-			events_push_now(.MouseMove, MouseMovePayload{dx = xoffset, dy = yoffset})
+			delta_x := f32(cursor_x - last_cursor_position_x)
+			delta_y := f32(last_cursor_position_y - cursor_y)
+			last_cursor_position_x = cursor_x
+			last_cursor_position_y = cursor_y
+			events_push_now(.MouseMove, MouseMovePayload{dx = delta_x, dy = delta_y})
 		},
 	)
 
 	glfw.SetMouseButtonCallback(
 		app.glfwWindow,
-		proc "c" (window: glfw.WindowHandle, button, action, mods: i32) {
+		proc "c" (window: glfw.WindowHandle, button: i32, action: i32, modifier_keys: i32) {
 			switch action {
 			case glfw.PRESS:
 				events_push_now(.MouseButton, MouseButtonPayload{button = button, press = true})

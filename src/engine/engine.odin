@@ -10,16 +10,13 @@ import "vendor:glfw"
 import vk "vendor:vulkan"
 
 MAX_FRAMES_IN_FLIGHT :: 4
-ACQUIRE_TIMEOUT_NS :: 100_000_000 // 100 ms
+ACQUIRE_TIMEOUT_NANOSECONDS :: 100_000_000
 
 VoxEngine :: struct {
-	runtimeContext: runtime.Context,
-
-	// glfw
-	glfwWindow:                glfw.WindowHandle,
-	windowWidth, windowHeight: u32,
-
-	// vulkan
+	runtimeContext:           runtime.Context,
+	glfwWindow:               glfw.WindowHandle,
+	windowWidth:              u32,
+	windowHeight:             u32,
 	vkInstance:               vk.Instance,
 	vkDebugMessenger:         vk.DebugUtilsMessengerEXT,
 	vkSurface:                vk.SurfaceKHR,
@@ -30,23 +27,15 @@ VoxEngine :: struct {
 	vmaAllocator:             vma.Allocator,
 	depthBuffer:              DepthBuffer,
 	frameData:                [MAX_FRAMES_IN_FLIGHT]FrameResource,
-
-	// sync
 	timelineSemaphore:        vk.Semaphore,
 	computeTimelineSemaphore: vk.Semaphore,
 	currentTimelineValue:     u64,
 	nextTimelineValue:        u64,
-
-	// descriptors
 	descriptorSetLayout:      vk.DescriptorSetLayout,
 	graphicsPipelineLayout:   vk.PipelineLayout,
 	computePipelineLayout:    vk.PipelineLayout,
-
-	// estado
 	validationLayersEnabled:  bool,
 	swapchainNeedsRecreate:   bool,
-
-	// time
 	deltaTime:                f64,
 	lastFrameTime:            f64,
 	currentTime:              f64,
@@ -100,10 +89,10 @@ DestroyEngine :: proc() {
 }
 
 Update :: proc() {
-	current_time := glfw.GetTime()
-	app.deltaTime = current_time - app.lastFrameTime
+	current_time_value := glfw.GetTime()
+	app.deltaTime = current_time_value - app.lastFrameTime
 	app.lastFrameTime = app.currentTime
-	app.currentTime = current_time
+	app.currentTime = current_time_value
 	app.tick += 1
 	app.frameIndex = (app.frameIndex + 1) % config.frames_in_flight
 	app.currentTimelineValue = app.nextTimelineValue
@@ -117,25 +106,25 @@ AcquireNextImage :: proc() -> (frame: SwapChainFrameData, ok: bool) {
 		}
 	}
 
-	image_index: u32
-	result := vk.AcquireNextImageKHR(
+	acquired_image_index: u32
+	acquire_result := vk.AcquireNextImageKHR(
 		app.vkDevice,
 		app.presentation.vkSwapChain,
-		ACQUIRE_TIMEOUT_NS,
+		ACQUIRE_TIMEOUT_NANOSECONDS,
 		app.frameData[app.frameIndex].vkAcquireSemaphore,
 		0,
-		&image_index,
+		&acquired_image_index,
 	)
-	if result == .TIMEOUT || result == .NOT_READY {
+	if acquire_result == .TIMEOUT || acquire_result == .NOT_READY {
 		return {}, false
 	}
-	if result == .ERROR_OUT_OF_DATE_KHR || result == .SUBOPTIMAL_KHR {
+	if acquire_result == .ERROR_OUT_OF_DATE_KHR || acquire_result == .SUBOPTIMAL_KHR {
 		app.swapchainNeedsRecreate = true
 		return {}, false
 	}
-	vk_check(result)
-	app.presentation.imageIndex = image_index
-	return app.presentation.frames[image_index], true
+	vk_check(acquire_result)
+	app.presentation.imageIndex = acquired_image_index
+	return app.presentation.frames[acquired_image_index], true
 }
 
 AcquireFrameResource :: proc() -> ^FrameResource {
@@ -143,22 +132,22 @@ AcquireFrameResource :: proc() -> ^FrameResource {
 }
 
 Present :: proc() {
-	image_index := app.presentation.imageIndex
-	swapchain_frame := &app.presentation.frames[image_index]
+	current_image_index := app.presentation.imageIndex
+	swapchain_frame := &app.presentation.frames[current_image_index]
 	present_queue := app.queues[QueueType.Graphics].queue
 	present_info := vk.PresentInfoKHR {
 		sType              = .PRESENT_INFO_KHR,
 		waitSemaphoreCount = 1,
 		pWaitSemaphores    = &swapchain_frame.vkPresentSemaphore,
 		pSwapchains        = &app.presentation.vkSwapChain,
-		pImageIndices      = &image_index,
+		pImageIndices      = &current_image_index,
 		swapchainCount     = 1,
 	}
-	result := vk.QueuePresentKHR(present_queue, &present_info)
-	if result == .ERROR_OUT_OF_DATE_KHR || result == .SUBOPTIMAL_KHR {
+	present_result := vk.QueuePresentKHR(present_queue, &present_info)
+	if present_result == .ERROR_OUT_OF_DATE_KHR || present_result == .SUBOPTIMAL_KHR {
 		app.swapchainNeedsRecreate = true
 	} else {
-		vk_check(result)
+		vk_check(present_result)
 	}
 }
 
@@ -184,9 +173,9 @@ WaitTimelineSemaphore :: proc() -> u64 {
 
 @(private)
 init_glfw :: proc() {
-	glfw.SetErrorCallback(proc "c" (error: i32, description: cstring) {
+	glfw.SetErrorCallback(proc "c" (error_code: i32, description: cstring) {
 		context = app.runtimeContext
-		log.errorf("GLFW Error {}: {}", error, description)
+		log.errorf("GLFW Error {}: {}", error_code, description)
 	})
 
 	if !glfw.Init() do log.panic("Failed to initialize GLFW")
@@ -206,10 +195,10 @@ init_glfw :: proc() {
 
 	glfw.SetFramebufferSizeCallback(
 		app.glfwWindow,
-		proc "c" (window: glfw.WindowHandle, width, height: i32) {
+		proc "c" (window: glfw.WindowHandle, new_width: i32, new_height: i32) {
 			context = app.runtimeContext
-			app.windowWidth = u32(width)
-			app.windowHeight = u32(height)
+			app.windowWidth = u32(new_width)
+			app.windowHeight = u32(new_height)
 			app.swapchainNeedsRecreate = true
 		},
 	)
@@ -233,19 +222,19 @@ recreate_swapchain :: proc() -> bool {
 }
 
 @(private)
-vk_check :: proc(result: vk.Result, exp := #caller_expression, location := #caller_location) {
+vk_check :: proc(result: vk.Result, caller_expression := #caller_expression, caller_location := #caller_location) {
 	if result != .SUCCESS {
-		log.panicf("Vulkan failure: {} ({})", result, exp, location = location)
+		log.panicf("Vulkan failure: {} ({})", result, caller_expression, location = caller_location)
 	}
 }
 
 @(private)
 load_file :: proc(
-	path: string,
+	file_path: string,
 	allocator: runtime.Allocator,
-	location := #caller_location,
+	caller_location := #caller_location,
 ) -> []byte {
-	data, ok := os.read_entire_file_from_path(path, allocator, location)
-	if ok != nil do log.panicf("Failed to load file: {}", path, location = location)
-	return data
+	file_data, read_error := os.read_entire_file_from_path(file_path, allocator, caller_location)
+	if read_error != nil do log.panicf("Failed to load file: {}", file_path, location = caller_location)
+	return file_data
 }
