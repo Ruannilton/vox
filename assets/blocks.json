@@ -510,7 +510,7 @@
       "name": "bush",
       "mesh": "planta",
       "texture": "bush",
-      "transparent": true,
+      "transparent": false,
       "solid": false,
       "physics": {
         "blocking": false,
@@ -657,7 +657,7 @@
         "right": "cactus_side"
       },
       "transparent": true,
-      "solid": true,
+      "solid": false,
       "physics": {
         "blocking": true,
         "hittable": true,
@@ -678,7 +678,7 @@
         "right": "cactus_side"
       },
       "transparent": true,
-      "solid": true,
+      "solid": false,
       "physics": {
         "blocking": true,
         "hittable": true,
@@ -699,7 +699,7 @@
         "right": "dark_oak_log"
       },
       "transparent": false,
-      "solid": true,
+      "solid": false,
       "physics": {
         "blocking": true,
         "hittable": true,
