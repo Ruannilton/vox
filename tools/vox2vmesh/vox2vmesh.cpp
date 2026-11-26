@@ -42,11 +42,17 @@ static constexpr uint32_t NO_TEMPLATE_UV_OFFSET         = 0xFFFFFFFFu;
 static constexpr uint32_t TEMPLATE_FLAG_HAS_FLUSH_FACES = 1u;
 static constexpr uint32_t TEMPLATE_FLAG_HEAVY           = 2u;
 static constexpr uint32_t TEMPLATE_FLAG_FULL_CUBE       = 4u; // NOVO: geometria preenche a célula
+static constexpr uint32_t TEMPLATE_FLAG_SPARSE_PRESENT  = 16u; // v3: seção sparse voxel 32³ presente
 
 static constexpr size_t   MESHLET_MAX_VERTICES  = 64;
 static constexpr size_t   MESHLET_MAX_TRIANGLES = 124; // múltiplo de 4 (exigido pelo meshopt); HW aceita 126
 static constexpr int      LOD_MAX               = 4;
-static constexpr uint32_t VMESH_VERSION         = 2;
+static constexpr uint32_t VMESH_VERSION         = 3;
+
+static constexpr int      SPARSE_GRID_SIZE      = 32;
+static constexpr size_t   SPARSE_BITMASK_WORDS  = 1024;   // 32³ / 32
+static constexpr size_t   SPARSE_PALETTE_MAX    = 256;
+static constexpr size_t   SPARSE_CELL_COUNT     = 32768;  // 32³
 
 // Ordem de faces da engine: +X=0, -X=1, +Y=2, -Y=3, +Z=4, -Z=5
 static constexpr int FACE_NORMALS[6][3] = {
@@ -91,9 +97,21 @@ struct TemplateMeshlet {          // 48 B (binding 30)
     float    cone_cutoff;         // >= 1.0 desativa o teste de cone
 };
 
+struct SparseVoxelHeader {      // 32 B (v3, após os triângulos)
+    uint32_t grid_dimension;    // 32
+    uint32_t source_size_x;     // dimensões Y-up do modelo antes do downsample
+    uint32_t source_size_y;
+    uint32_t source_size_z;
+    uint32_t palette_count;     // 1..256 cores efetivamente usadas
+    uint32_t occupied_count;    // 1..32768 células ocupadas
+    uint32_t reserved_0;        // 0
+    uint32_t reserved_1;        // 0
+};
+
 static_assert(sizeof(VmeshHeader)   == 32, "VmeshHeader deve ter 32 bytes");
 static_assert(sizeof(HeavyTemplate) == 16, "HeavyTemplate deve ter 16 bytes");
 static_assert(sizeof(TemplateMeshlet) == 48, "TemplateMeshlet deve ter 48 bytes");
+static_assert(sizeof(SparseVoxelHeader) == 32, "SparseVoxelHeader deve ter 32 bytes");
 static_assert(sizeof(unsigned int) == 4, "meshopt usa unsigned int de 32 bits");
 
 // Vértice intermediário (só CPU). Stride 16 B: a posição é lida pelo meshopt via &v.x.
@@ -578,6 +596,108 @@ static uint32_t pack_s8x3(const signed char a[3]) {
 }
 
 // ============================================================================
+// 5.5 Seção sparse voxel 32³ (VS-26/ADR-PT2)
+// Índice linear x-contíguo: x + 32*(z + 32*y). Célula de destino g cobre o
+// intervalo fonte [floor(g*D/32), floor((g+1)*D/32)); quando o intervalo é
+// vazio (D < 32), a célula replica a fonte floor(g*D/32) — mesma regra da
+// conversão contínua do shader (multiplicar por 32/source_size).
+// ============================================================================
+struct SparseSection {
+    SparseVoxelHeader     header{};
+    std::vector<uint32_t> bitmask;   // 1.024 words
+    std::vector<uint32_t> palette;   // 256 entradas RGBA8 (A = 255)
+    std::vector<uint8_t>  color;     // 32.768 índices de cor
+};
+
+static SparseSection build_sparse_section(const VoxModel& m, std::string& err) {
+    SparseSection out;
+    out.bitmask.assign(SPARSE_BITMASK_WORDS, 0u);
+    out.palette.assign(SPARSE_PALETTE_MAX, 0u);
+    out.color.assign(SPARSE_CELL_COUNT, 0u);
+
+    const int d[3] = { m.size[0], m.size[1], m.size[2] };
+
+    auto source_range = [&](int axis, int g, int& begin, int& end) {
+        begin = int((int64_t(g)     * d[axis]) / SPARSE_GRID_SIZE);
+        end   = int((int64_t(g + 1) * d[axis]) / SPARSE_GRID_SIZE);
+        if (end <= begin) { begin = std::min(begin, d[axis] - 1); end = begin + 1; }
+    };
+
+    std::vector<uint8_t>  cell_source_color(SPARSE_CELL_COUNT, 0u);
+    std::vector<uint32_t> frequency(256, 0u);
+    uint32_t occupied = 0;
+
+    for (int gy = 0; gy < SPARSE_GRID_SIZE; ++gy) {
+        int y0, y1; source_range(1, gy, y0, y1);
+        for (int gz = 0; gz < SPARSE_GRID_SIZE; ++gz) {
+            int z0, z1; source_range(2, gz, z0, z1);
+            for (int gx = 0; gx < SPARSE_GRID_SIZE; ++gx) {
+                int x0, x1; source_range(0, gx, x0, x1);
+
+                std::fill(frequency.begin(), frequency.end(), 0u);
+                uint32_t total = 0;
+                for (int sy = y0; sy < y1; ++sy)
+                    for (int sz = z0; sz < z1; ++sz)
+                        for (int sx = x0; sx < x1; ++sx) {
+                            const uint8_t c = m.get(sx, sy, sz);
+                            if (c != 0) { ++frequency[c]; ++total; }
+                        }
+                if (total == 0) continue;
+
+                uint8_t  best       = 0;
+                uint32_t best_count = 0;
+                for (uint32_t c = 1; c < 256; ++c) {
+                    if (frequency[c] > best_count) { best = uint8_t(c); best_count = frequency[c]; }
+                }
+
+                const uint32_t linear = uint32_t(gx) + 32u * (uint32_t(gz) + 32u * uint32_t(gy));
+                out.bitmask[linear >> 5] |= 1u << (linear & 31u);
+                cell_source_color[linear] = best;
+                ++occupied;
+            }
+        }
+    }
+
+    if (occupied == 0) {
+        err = "grade sparse vazia";
+        return out;
+    }
+
+    std::vector<uint8_t> remap(256, 0u);
+    uint32_t palette_count = 0;
+    for (uint32_t linear = 0; linear < SPARSE_CELL_COUNT; ++linear) {
+        const uint8_t c = cell_source_color[linear];
+        if (c != 0 && remap[c] == 0u) remap[c] = 0xFFu;
+    }
+    for (uint32_t c = 1; c < 256; ++c) {
+        if (remap[c] == 0xFFu) {
+            if (palette_count >= SPARSE_PALETTE_MAX) {
+                err = "mais de 256 cores usadas após o downsample";
+                return out;
+            }
+            remap[c] = uint8_t(palette_count);
+            out.palette[palette_count] = palette_rgba(m, uint8_t(c));
+            ++palette_count;
+        }
+    }
+
+    for (uint32_t linear = 0; linear < SPARSE_CELL_COUNT; ++linear) {
+        const uint8_t c = cell_source_color[linear];
+        if (c != 0) out.color[linear] = remap[c];
+    }
+
+    out.header.grid_dimension = SPARSE_GRID_SIZE;
+    out.header.source_size_x  = uint32_t(d[0]);
+    out.header.source_size_y  = uint32_t(d[1]);
+    out.header.source_size_z  = uint32_t(d[2]);
+    out.header.palette_count  = palette_count;
+    out.header.occupied_count = occupied;
+    out.header.reserved_0     = 0;
+    out.header.reserved_1     = 0;
+    return out;
+}
+
+// ============================================================================
 // 6. Main: parsing -> greedy -> welding -> LODs -> meshlets -> .vmesh
 // ============================================================================
 struct LodBuild {
@@ -651,6 +771,13 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 5.5 Seção sparse voxel 32³ (v3)
+    SparseSection sparse = build_sparse_section(model, err);
+    if (!err.empty()) {
+        std::fprintf(stderr, "[ERRO] '%s': %s\n", vox_path.c_str(), err.c_str());
+        return 1;
+    }
+
     // 6. Empacota os pools
     std::vector<HeavyTemplate>   out_lods;
     std::vector<TemplateMeshlet> out_meshlets;
@@ -658,7 +785,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t>        out_col;   // RGBA8 por vértice (mesmo índice de out_pos)
     std::vector<uint32_t>        out_tri;   // empacotado
 
-    uint32_t flags = TEMPLATE_FLAG_HEAVY;
+    uint32_t flags = TEMPLATE_FLAG_HEAVY | TEMPLATE_FLAG_SPARSE_PRESENT;
     if (full_cube) flags |= TEMPLATE_FLAG_FULL_CUBE;
 
     const uint32_t lod_total = uint32_t(lods.size());
@@ -729,6 +856,13 @@ int main(int argc, char** argv) {
               out_col.size() * sizeof(uint32_t));
     out.write(reinterpret_cast<const char*>(out_tri.data()),
               out_tri.size() * sizeof(uint32_t));
+    out.write(reinterpret_cast<const char*>(&sparse.header), sizeof(sparse.header));
+    out.write(reinterpret_cast<const char*>(sparse.bitmask.data()),
+              sparse.bitmask.size() * sizeof(uint32_t));
+    out.write(reinterpret_cast<const char*>(sparse.palette.data()),
+              sparse.palette.size() * sizeof(uint32_t));
+    out.write(reinterpret_cast<const char*>(sparse.color.data()),
+              sparse.color.size() * sizeof(uint8_t));
     out.close();
     if (!out) {
         std::fprintf(stderr, "[ERRO] falha ao escrever '%s'\n", vmesh_path.c_str());
@@ -743,6 +877,11 @@ int main(int argc, char** argv) {
                 vox_path.c_str(), model.size[0], model.size[1], model.size[2],
                 full_cube ? " [cubo cheio]" : "",
                 header.lod_count, header.meshlet_count, header.vertex_count, header.triangle_count);
+    std::printf("     Sparse 32³: %u ocupados | %u cores | fonte %ux%ux%u | %u B\n",
+                sparse.header.occupied_count, sparse.header.palette_count,
+                sparse.header.source_size_x, sparse.header.source_size_y, sparse.header.source_size_z,
+                unsigned(sizeof(sparse.header) + sparse.bitmask.size() * 4 +
+                         sparse.palette.size() * 4 + sparse.color.size()));
     std::printf("     Binário: %s\n", vmesh_path.c_str());
     return 0;
 }

@@ -723,6 +723,30 @@ rt_descriptor_set_write :: proc() {
 		descriptorCount = 1,
 		pBufferInfo     = &buffer_info,
 	}
+
+	sparse_buffers := [4]vk.Buffer {
+		voxel_gpu.sparse_template_descriptors.handle,
+		voxel_gpu.sparse_bitmasks.handle,
+		voxel_gpu.sparse_palettes.handle,
+		voxel_gpu.sparse_color_indices.handle,
+	}
+	sparse_buffer_infos: [4]vk.DescriptorBufferInfo
+	for buffer, index in sparse_buffers {
+		sparse_buffer_infos[index] = {
+			buffer = buffer,
+			offset = 0,
+			range  = vk.DeviceSize(vk.WHOLE_SIZE),
+		}
+		writes[RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS + index] = {
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstSet          = voxel_gpu.descriptor_set_rt,
+			dstBinding      = u32(RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS + index),
+			dstArrayElement = 0,
+			descriptorType  = .STORAGE_BUFFER,
+			descriptorCount = 1,
+			pBufferInfo     = &sparse_buffer_infos[index],
+		}
+	}
 	vk.UpdateDescriptorSets(
 		app.vkDevice,
 		RT_DESCRIPTOR_SET_BINDING_COUNT,

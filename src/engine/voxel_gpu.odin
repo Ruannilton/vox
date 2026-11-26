@@ -114,6 +114,10 @@ VoxelGpu :: struct {
 	target_highlight_alignment:    vk.DeviceSize,
 	chunk_grid:                    GpuBuffer,
 	chunk_grid_mapped:             [^]u32,
+	sparse_template_descriptors:   GpuBuffer,
+	sparse_bitmasks:               GpuBuffer,
+	sparse_palettes:               GpuBuffer,
+	sparse_color_indices:          GpuBuffer,
 	light_globals_ubo:             GpuBuffer,
 	light_globals_ubo_mapped:      [^]u8,
 	light_globals_alignment:       vk.DeviceSize,
@@ -402,6 +406,8 @@ voxel_gpu_init :: proc() {
 		upload_palette_textures()
 	}
 
+	upload_sparse_template_pools()
+
 	upload_biome_tables()
 
 	// --- pipelines de compute (generate + pack) ---
@@ -602,7 +608,7 @@ voxel_gpu_init :: proc() {
 	)
 
 	pool_sizes := [4]vk.DescriptorPoolSize {
-		{type = .STORAGE_BUFFER, descriptorCount = DESCRIPTOR_SET_BINDING_COUNT},
+		{type = .STORAGE_BUFFER, descriptorCount = DESCRIPTOR_SET_BINDING_COUNT + 4},
 		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 2},
 		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 3},
 		{type = .STORAGE_IMAGE, descriptorCount = RT_DESCRIPTOR_BINDING_RT_GLOBALS},
@@ -947,6 +953,10 @@ voxel_gpu_destroy :: proc() {
 
 	gpu_buffer_destroy(&voxel_gpu.light_jobs)
 	gpu_buffer_destroy(&voxel_gpu.light_pool)
+	gpu_buffer_destroy(&voxel_gpu.sparse_color_indices)
+	gpu_buffer_destroy(&voxel_gpu.sparse_palettes)
+	gpu_buffer_destroy(&voxel_gpu.sparse_bitmasks)
+	gpu_buffer_destroy(&voxel_gpu.sparse_template_descriptors)
 	gpu_buffer_destroy(&voxel_gpu.light_globals_ubo)
 	gpu_buffer_destroy(&voxel_gpu.chunk_grid)
 	gpu_buffer_destroy(&voxel_gpu.target_highlight_ubo)
@@ -1640,6 +1650,57 @@ upload_asset_registry :: proc() {
 		&voxel_assets.registry,
 		size_of(voxel_assets.registry),
 		voxel_gpu.block_registry.handle,
+	)
+}
+
+@(private)
+upload_sparse_template_pools :: proc() {
+	descriptors_size := vk.DeviceSize(MESH_TEMPLATE_CAPACITY * size_of(SparseTemplateDescriptor))
+	voxel_gpu.sparse_template_descriptors = gpu_buffer_create(descriptors_size, {.STORAGE_BUFFER, .TRANSFER_DST})
+	upload_to_device_buffer(&voxel_assets.sparse_descriptors, descriptors_size, voxel_gpu.sparse_template_descriptors.handle)
+
+	voxel_gpu.sparse_bitmasks = gpu_buffer_create(
+		vk.DeviceSize(max(len(voxel_assets.sparse_bitmasks) * size_of(u32), 16)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	if len(voxel_assets.sparse_bitmasks) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.sparse_bitmasks),
+			vk.DeviceSize(len(voxel_assets.sparse_bitmasks) * size_of(u32)),
+			voxel_gpu.sparse_bitmasks.handle,
+		)
+	}
+
+	voxel_gpu.sparse_palettes = gpu_buffer_create(
+		vk.DeviceSize(max(len(voxel_assets.sparse_palettes) * size_of(u32), 16)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	if len(voxel_assets.sparse_palettes) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.sparse_palettes),
+			vk.DeviceSize(len(voxel_assets.sparse_palettes) * size_of(u32)),
+			voxel_gpu.sparse_palettes.handle,
+		)
+	}
+
+	voxel_gpu.sparse_color_indices = gpu_buffer_create(
+		vk.DeviceSize(max(len(voxel_assets.sparse_colors) * size_of(u8), 16)),
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+	)
+	if len(voxel_assets.sparse_colors) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.sparse_colors),
+			vk.DeviceSize(len(voxel_assets.sparse_colors) * size_of(u8)),
+			voxel_gpu.sparse_color_indices.handle,
+		)
+	}
+
+	log.infof(
+		"VS-26: pools sparse publicados — {} descritores | {} words bitmask | {} cores | {} índices",
+		MESH_TEMPLATE_CAPACITY,
+		len(voxel_assets.sparse_bitmasks),
+		len(voxel_assets.sparse_palettes),
+		len(voxel_assets.sparse_colors),
 	)
 }
 

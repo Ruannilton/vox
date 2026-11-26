@@ -13,12 +13,17 @@ DESCRIPTOR_SET_BINDING_COUNT :: 34
 PUSH_CONSTANTS_SIZE :: 92
 
 // VS-24/T0.3: set 1 de RT/GI — 7 imagens de tela + UBO RtGlobals por frame em voo.
-RT_DESCRIPTOR_SET_BINDING_COUNT :: 8
+// VS-26/T2.2: + bindings 8..11 = pools sparse de templates (somente-leitura).
+RT_DESCRIPTOR_SET_BINDING_COUNT :: 12
 RT_DESCRIPTOR_BINDING_RADIANCE     :: 3
 RT_DESCRIPTOR_BINDING_HISTORY_A    :: 4
 RT_DESCRIPTOR_BINDING_HISTORY_B    :: 5
 RT_DESCRIPTOR_BINDING_FILTERED_OUT :: 6
 RT_DESCRIPTOR_BINDING_RT_GLOBALS   :: 7
+RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS    :: 8
+RT_DESCRIPTOR_BINDING_SPARSE_BITMASKS       :: 9
+RT_DESCRIPTOR_BINDING_SPARSE_PALETTES       :: 10
+RT_DESCRIPTOR_BINDING_SPARSE_COLOR_INDICES  :: 11
 
 REQUIRED_DEVICE_EXTENSIONS :: []cstring {
 	vk.KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -552,7 +557,7 @@ create_descriptor_layouts :: proc() {
 
 	rt_shader_stages := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
 	rt_bindings: [RT_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
-	for &binding, binding_index in rt_bindings {
+	for &binding, binding_index in rt_bindings[0:RT_DESCRIPTOR_BINDING_RT_GLOBALS] {
 		binding = {
 			binding         = u32(binding_index),
 			descriptorType  = .STORAGE_IMAGE,
@@ -565,6 +570,14 @@ create_descriptor_layouts :: proc() {
 		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
 		descriptorCount = 1,
 		stageFlags      = rt_shader_stages,
+	}
+	for binding_index in RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS ..< RT_DESCRIPTOR_SET_BINDING_COUNT {
+		rt_bindings[binding_index] = {
+			binding         = u32(binding_index),
+			descriptorType  = .STORAGE_BUFFER,
+			descriptorCount = 1,
+			stageFlags      = rt_shader_stages,
+		}
 	}
 	rt_layout_info := vk.DescriptorSetLayoutCreateInfo {
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,

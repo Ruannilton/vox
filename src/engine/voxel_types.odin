@@ -35,6 +35,7 @@ TEMPLATE_FLAG_HAS_FLUSH_FACES :: 1
 TEMPLATE_FLAG_HEAVY           :: 2
 TEMPLATE_FLAG_FULL_CUBE       :: 4
 TEMPLATE_FLAG_VMESH           :: 8
+TEMPLATE_FLAG_SPARSE_PRESENT  :: 16
 CULL_FACE_NEVER :: 7
 CULL_MASK_NEVER_BIT           :: 0x40
 
@@ -43,7 +44,12 @@ HEAVY_MESHLET_MAX_TRIANGLES :: 126
 HEAVY_QUEUE_CAPACITY        :: 16384
 
 VMESH_MAGIC   :: "VMSH"
-VMESH_VERSION :: 2
+VMESH_VERSION :: 3
+
+SPARSE_GRID_SIZE     :: 32
+SPARSE_BITMASK_WORDS :: 1024
+SPARSE_PALETTE_MAX   :: 256
+SPARSE_CELL_COUNT    :: 32768
 
 BLOCK_DEFINITION_FLAG_TRANSPARENT :: 1
 BLOCK_DEFINITION_FLAG_NON_SOLID :: 2
@@ -154,6 +160,30 @@ VmeshHeader :: struct #packed {
 	reserved:       u32,
 }
 
+// VS-26: espelha SparseVoxelHeader do .vmesh v3 e de common.slang.
+SparseVoxelHeader :: struct #packed {
+	grid_dimension: u32,
+	source_size_x:  u32,
+	source_size_y:  u32,
+	source_size_z:  u32,
+	palette_count:  u32,
+	occupied_count: u32,
+	reserved_0:     u32,
+	reserved_1:     u32,
+}
+
+// VS-26: descritor GPU std430 (32 B, stride 32), um por entrada de mesh_templates.
+SparseTemplateDescriptor :: struct {
+	bitmask_word_offset: u32,
+	palette_offset:      u32,
+	color_offset:        u32,
+	palette_count:       u32,
+	source_size_x:       u32,
+	source_size_y:       u32,
+	source_size_z:       u32,
+	reserved:            u32,
+}
+
 HeavyTemplate :: struct {
 	meshlet_base:  u32,
 	meshlet_count: u32,
@@ -259,6 +289,8 @@ VoxelPushConstants :: struct {
 #assert(OPAQUE_WORD_BASE == 2114)
 #assert(OCCUPANCY_WORDS_PER_CHUNK == 3170)
 #assert(size_of(VmeshHeader) == 32)
+#assert(size_of(SparseVoxelHeader) == 32)
+#assert(size_of(SparseTemplateDescriptor) == 32)
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)

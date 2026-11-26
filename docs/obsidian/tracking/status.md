@@ -1,6 +1,6 @@
 # Painel de status
 
-Última revisão geral: 2026-11-25.
+Última revisão geral: 2026-11-26.
 
 Este é o registro central. Ao alterar uma spec ou ADR, atualize esta tabela e o frontmatter correspondente no mesmo trabalho.
 
@@ -8,15 +8,15 @@ Este é o registro central. Ao alterar uma spec ou ADR, atualize esta tabela e o
 
 | Indicador | Quantidade |
 | --- | ---: |
-| Specs registradas | 26 |
-| Specs aprovadas | 24 |
+| Specs registradas | 27 |
+| Specs aprovadas | 25 |
 | Specs em elaboração ou revisão | 2 |
 | Implementações em andamento | 1 |
 | Implementações concluídas | 24 |
 | Validações verificadas | 20 |
 | Validações em andamento | 4 |
 
-Vinte e seis especificações registradas, sendo 24 aprovadas e duas em revisão; 24 implementadas, uma em andamento e 20 integralmente verificadas (VS-15 e VS-16 aguardam os ACs manuais da UI Tracy). VS-22 (biomas procedurais data-driven, ADR-B12 Opção A) implementada em 2026-11-12 — config padrão de 5 biomas sem vegetação; sims verdes (biomes 1.271 / render 2.982 / pack 1.077) e `spirv-val` limpo; **validação manual com o mantenedor pendente** (screenshots de ecótono, telemetria de geração, regeneração bit a bit). VS-23 (iluminação híbrida por ray casting, ADR-L1) aprovada em 2026-11-14; Fases 0–3 implementadas em 2026-11-14 (sims opacity/trace/AO/light verdes, build default/Tracy limpo, smoke de validação Vulkan sem VUIDs) — ACs manuais de validação visual e captura Tracy pendentes com o mantenedor. VS-24 (path tracing/GI software por DDA hierárquico) registrada em revisão em 2026-11-25; Fases T0.3–T5.1 implementadas em código no mesmo dia (G-buffer MRT, composite, rt_trace/rt_accumulate/rt_denoise, invalidações, Tracy) — **sem build, captura ou validação executados**; dependente da VS-23 e com o aceite da ADR-PT1 e as etapas T5.2/T5.3 (validação integrada, performance, commit) pendentes do mantenedor. VS-25 (UI GPU-driven e HUD de estatísticas, ADR-UI1) aprovada em 2026-11-25 e implementada no mesmo dia — sim `ui_sim.py` 33/33, `ui.slang` com `spirv-val` limpo, pacote `src/ui/` + adapter `src/engine/ui_hud.odin`, HUD com as seis estatísticas, F1/captura de input, zones Tracy CPU/GPU e captura `bin/debug/0.1.40/tracy/VS-25_ui_sistema_hud.tracy`; builds default/Tracy e smoke com validation limpos; validação manual (ACs 04/06/07, casos dirigidos, teardown) e comparação de performance T5.2 pendentes do mantenedor. Ver a lista consolidada de itens futuros em [[backlog|Backlog]].
+Vinte e sete especificações registradas, sendo 25 aprovadas e duas em revisão; 24 implementadas, uma em andamento e 20 integralmente verificadas (VS-15 e VS-16 aguardam os ACs manuais da UI Tracy). VS-22 (biomas procedurais data-driven, ADR-B12 Opção A) implementada em 2026-11-12 — config padrão de 5 biomas sem vegetação; sims verdes (biomes 1.271 / render 2.982 / pack 1.077) e `spirv-val` limpo; **validação manual com o mantenedor pendente** (screenshots de ecótono, telemetria de geração, regeneração bit a bit). VS-23 (iluminação híbrida por ray casting, ADR-L1) aprovada em 2026-11-14; Fases 0–3 implementadas em 2026-11-14 (sims opacity/trace/AO/light verdes, build default/Tracy limpo, smoke de validação Vulkan sem VUIDs) — ACs manuais de validação visual e captura Tracy pendentes com o mantenedor. VS-24 (path tracing/GI software por DDA hierárquico) registrada em revisão em 2026-11-25; Fases T0.3–T5.1 implementadas em código no mesmo dia (G-buffer MRT, composite, rt_trace/rt_accumulate/rt_denoise, invalidações, Tracy) — **sem build, captura ou validação executados**; dependente da VS-23 e com o aceite da ADR-PT1 e as etapas T5.2/T5.3 (validação integrada, performance, commit) pendentes do mantenedor. VS-25 (UI GPU-driven e HUD de estatísticas, ADR-UI1) aprovada em 2026-11-25 e implementada no mesmo dia — sim `ui_sim.py` 33/33, `ui.slang` com `spirv-val` limpo, pacote `src/ui/` + adapter `src/engine/ui_hud.odin`, HUD com as seis estatísticas, F1/captura de input, zones Tracy CPU/GPU e captura `bin/debug/0.1.40/tracy/VS-25_ui_sistema_hud.tracy`; builds default/Tracy e smoke com validation limpos; validação manual (ACs 04/06/07, casos dirigidos, teardown) e comparação de performance T5.2 pendentes do mantenedor. VS-26 (representação sparse voxel 32³ de templates para ray casting, ADR-PT2) foi criada e aprovada pelo mantenedor em 2026-11-26, com TASKS F0–F4; implementação e validação não iniciadas e implementação condicionada à conclusão verificada de VS-23/VS-24. Ver a lista consolidada de itens futuros em [[backlog|Backlog]].
 
 ## Tracking das especificações
 
@@ -48,6 +48,7 @@ Vinte e seis especificações registradas, sendo 24 aprovadas e duas em revisão
 | VS-23 | [[VS-23-iluminacao-gpu-raycast|Iluminação híbrida por ray casting na GPU]] | `aprovada` | `em-andamento` | `nao-iniciada` | VS-02, VS-03, VS-04 | — |
 | VS-24 | [[VS-24-path-tracing-gi|Path tracing e iluminação global por ray casting software]] | `em-revisao` | `concluida` | `em-validacao` | VS-23 | ADR-PT1 pendente de aceite; T0.3–T5.1 em código, validação manual (T5.2/T5.3) pendente |
 | VS-25 | [[VS-25-ui-sistema-hud|Sistema de UI GPU-driven e HUD de estatísticas]] | `aprovada` | `concluida` | `em-validacao` | VS-00, VS-05, VS-07, VS-16, VS-20 | ACs 04/06/07, casos dirigidos AC-08, teardown e comparação de performance (T5.2) pendentes do mantenedor |
+| VS-26 | [[VS-26-sparse-voxel-templates-rt|Representação sparse voxel 32³ de templates para ray casting]] | `aprovada` | `nao-iniciada` | `nao-iniciada` | VS-23, VS-24 | Implementação aguarda predecessoras concluídas e verificadas |
 
 ## Decisões
 
@@ -87,6 +88,7 @@ O índice completo e suas justificativas estão em [[00-indice|Índice de ADRs]]
 | ADR-L1 | [[ADR-L1-iluminacao-gpu-raycast|Iluminação híbrida por ray casting na GPU]] | `aceita` | VS-23 |
 | ADR-PT1 | [[ADR-PT1-path-tracing-dda-compute|Path tracing software em compute com DDA hierárquico]] | `pendente` | VS-24 |
 | ADR-UI1 | [[ADR-UI1-ui-gpu-driven-mesh|UI GPU-driven com microui e mesh shader em pacote desacoplado]] | `aceita` | VS-25 |
+| ADR-PT2 | [[ADR-PT2-sparse-voxel-templates-rt|Templates sparse voxel 32³ para raios de sombra e GI]] | `aceita` | VS-23, VS-24, VS-26 |
 
 ## Vocabulário de status
 

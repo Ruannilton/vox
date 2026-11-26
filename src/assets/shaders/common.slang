@@ -27,7 +27,10 @@ static const uint SUBDIVISION_WORDS_PER_CHUNK = 64;
 //   [1026..1090) = 2 bits de subdivisão por brick
 //   [1090..2114) = 1 word de solidez por brick
 //   [2114..3138) = 1 word de opacidade por brick
-//   [3138..3170) = 1 bit por brick: contém bloco pesado
+//   [3138..3170) = 1 bit por brick: candidato a interseção de raio
+//                  (heavy, ou template leve VMESH && !FULL_CUBE && triangle_count > 0)
+//                  — consumido por heavy.slang (fila heavy do primário filtra por HEAVY)
+//                  e pelo DDA de lighting.slang/rt.slang (VS-24)
 static const uint HEAVY_BRICK_WORDS_PER_CHUNK = 32;
 static const uint HEAVY_BRICK_WORD_BASE       = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK; // 3138
 static const uint OCCUPANCY_WORDS_PER_CHUNK   = 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
@@ -58,8 +61,16 @@ static const uint TEMPLATE_FLAG_HAS_FLUSH_FACES = 1;
 static const uint TEMPLATE_FLAG_HEAVY           = 2;
 static const uint TEMPLATE_FLAG_FULL_CUBE       = 4;
 static const uint TEMPLATE_FLAG_VMESH           = 8;
+static const uint TEMPLATE_FLAG_SPARSE_PRESENT  = 16; // v3: seção sparse voxel 32³ (VS-26/ADR-PT2)
 static const uint CULL_FACE_NEVER = 7; // triângulo nunca culpado (interior/diagonal)
 static const uint CULL_MASK_NEVER_BIT           = 0x40u; // bits 0..5 = faces; bit 6 = nunca cull
+
+// VS-26: grade sparse 32³ por template — bitmask 1.024 words, paleta 256 RGBA8,
+// índices de cor u8 por célula; índice linear x-contíguo x + 32*(z + 32*y).
+static const uint SPARSE_GRID_SIZE      = 32;
+static const uint SPARSE_BITMASK_WORDS  = 1024;  // 32³ / 32
+static const uint SPARSE_PALETTE_MAX    = 256;
+static const uint SPARSE_CELL_COUNT     = 32768; // 32³
 
 // Limites por meshlet pesado
 static const uint HEAVY_MESHLET_MAX_VERTICES  = 64;
@@ -120,6 +131,30 @@ struct SpecialVoxelRecord {
     uint voxel_index;
     uint shape_and_orientation;
     uint block_identifier;
+}
+
+// 32 B, espelha SparseVoxelHeader do .vmesh v3 (VS-26)
+struct SparseVoxelHeader {
+    uint grid_dimension; // 32
+    uint source_size_x;  // dimensões Y-up do modelo antes do downsample
+    uint source_size_y;
+    uint source_size_z;
+    uint palette_count;  // 1..256
+    uint occupied_count; // 1..32768
+    uint reserved_0;
+    uint reserved_1;
+}
+
+// 32 B std430, espelha SparseTemplateDescriptor do Odin (VS-26) — um por mesh_template.
+struct SparseTemplateDescriptor {
+    uint bitmask_word_offset;
+    uint palette_offset;
+    uint color_offset;   // em bytes no pool de índices (4 índices u8 por word)
+    uint palette_count;
+    uint source_size_x;
+    uint source_size_y;
+    uint source_size_z;
+    uint reserved;
 };
 
 struct BlockDefinition {
@@ -318,6 +353,13 @@ struct LightGlobals {
 [[vk::binding(31, 0)]] RWStructuredBuffer<uint>          heavy_queue_state;
 [[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem> heavy_queue_items;
 [[vk::binding(33, 0)]] StructuredBuffer<uint>            template_colors;
+
+// VS-26/T3.1: pools sparse de templates (set 1, somente-leitura; escritos só no upload).
+// sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).
+[[vk::binding(8, 1)]] StructuredBuffer<SparseTemplateDescriptor> sparse_template_descriptors;
+[[vk::binding(9, 1)]] StructuredBuffer<uint>                     sparse_bitmasks;
+[[vk::binding(10, 1)]] StructuredBuffer<uint>                    sparse_palettes;
+[[vk::binding(11, 1)]] StructuredBuffer<uint>                    sparse_color_indices;
 
 uint work_queue_base_words() {
     return (push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity) *

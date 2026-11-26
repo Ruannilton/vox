@@ -230,7 +230,10 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u) solidity |= 1u << bit_idx;
                 if ((def.flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_TRANSPARENT)) == 0u) opacity |= 1u << bit_idx;
                 MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
-                if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u) {
+                if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+                    ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
+                     (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
+                     tmpl.triangle_count > 0u)) {
                     brick_has_heavy = true;
                 }
                 if (tmpl.triangle_count > 0u) {

@@ -11,6 +11,8 @@ struct RayHit {
     float  t;
     uint   block_id;
     bool   hit;
+    float3 template_color;
+    bool   has_template_color;
 };
 
 // UBO por frame em voo (binding 7 do set 1). Push constants permanecem em 92 B.
@@ -48,6 +50,8 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
     miss.t = t_max;
     miss.block_id = 0u;
     miss.hit = false;
+    miss.template_color = float3(0.0);
+    miss.has_template_color = false;
 
     float3 ray_direction = float3(
         abs(ray_direction_in.x) < 1e-6 ? 1e-6 : ray_direction_in.x,
@@ -78,14 +82,16 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
             } else {
                 uint brick_index = brick_index_from_coordinate(local / BRICK_SIZE);
                 uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
-                bool any_present = opaque_word != 0u;
-                if (!any_present) {
-                    any_present = occupancy_pool[occupancy_base + brick_index] != 0u;
+                bool descend_to_voxels = opaque_word != 0u;
+                if (!descend_to_voxels) {
+                    uint ray_candidate_bits = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
+                    descend_to_voxels = ((ray_candidate_bits >> (brick_index & 31u)) & 1u) != 0u;
                 }
-                if (!any_present) {
+                if (!descend_to_voxels) {
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
+                    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
                     uint bit = bit_index_from_local_coordinate(local % BRICK_SIZE);
                     if (all(world_voxel == ignore_voxel)) {
                         cell_min = world_voxel;
@@ -114,44 +120,90 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                             result.t = min(entry_t, t_max);
                             result.block_id = block_id;
                             result.hit = true;
+                            result.template_color = float3(0.0);
+                            result.has_template_color = false;
                             return result;
                         }
 
-                        float mesh_t = t_max;
-                        float3 mesh_normal;
-                        if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
-                                                 t + RT_RAY_EPSILON, mesh_t, mesh_normal)) {
-                            RayHit result;
-                            result.voxel = world_voxel;
-                            result.face_normal = mesh_normal;
-                            result.t = mesh_t;
-                            result.block_id = block_id;
-                            result.hit = true;
-                            return result;
+                        if ((tmpl.flags & TEMPLATE_FLAG_SPARSE_PRESENT) != 0u) {
+                            float sparse_t = t_max;
+                            float3 sparse_normal;
+                            float3 sparse_color;
+                            if (sparse_intersect_voxel(world_voxel, def, ray_origin, ray_direction,
+                                                       t + RT_RAY_EPSILON, sparse_t,
+                                                       sparse_normal, sparse_color, false)) {
+                                RayHit result;
+                                result.voxel = world_voxel;
+                                result.face_normal = sparse_normal;
+                                result.t = sparse_t;
+                                result.block_id = block_id;
+                                result.hit = true;
+                                result.template_color = sparse_color;
+                                result.has_template_color = true;
+                                return result;
+                            }
+                        } else {
+                            float mesh_t = t_max;
+                            float3 mesh_normal;
+                            if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
+                                                     t + RT_RAY_EPSILON, mesh_t, mesh_normal, false)) {
+                                RayHit result;
+                                result.voxel = world_voxel;
+                                result.face_normal = mesh_normal;
+                                result.t = mesh_t;
+                                result.block_id = block_id;
+                                result.hit = true;
+                                result.template_color = float3(0.0);
+                                result.has_template_color = false;
+                                return result;
+                            }
                         }
                         cell_min = world_voxel;
                         cell_size = int3(1);
                     } else {
-                        uint block_id = read_block_identifier_fast(slot, local);
-                        if (block_id != 0u) {
-                            BlockDefinition def = global_block_registry[block_id];
-                            MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
-                            bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
-                                ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
-                                 (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
-                                 tmpl.triangle_count > 0u);
-                            if (rt_candidate) {
-                                float mesh_t = t_max;
-                                float3 mesh_normal;
-                                if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
-                                                         t + RT_RAY_EPSILON, mesh_t, mesh_normal)) {
-                                    RayHit result;
-                                    result.voxel = world_voxel;
-                                    result.face_normal = mesh_normal;
-                                    result.t = mesh_t;
-                                    result.block_id = block_id;
-                                    result.hit = true;
-                                    return result;
+                        if (((occupancy_word >> bit) & 1u) != 0u) {
+                            uint block_id = read_block_identifier_fast(slot, local);
+                            if (block_id != 0u) {
+                                BlockDefinition def = global_block_registry[block_id];
+                                MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                                bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+                                    ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
+                                     (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
+                                     tmpl.triangle_count > 0u);
+                                if (rt_candidate) {
+                                    if ((tmpl.flags & TEMPLATE_FLAG_SPARSE_PRESENT) != 0u) {
+                                        float sparse_t = t_max;
+                                        float3 sparse_normal;
+                                        float3 sparse_color;
+                                        if (sparse_intersect_voxel(world_voxel, def, ray_origin, ray_direction,
+                                                                   t + RT_RAY_EPSILON, sparse_t,
+                                                                   sparse_normal, sparse_color, false)) {
+                                            RayHit result;
+                                            result.voxel = world_voxel;
+                                            result.face_normal = sparse_normal;
+                                            result.t = sparse_t;
+                                            result.block_id = block_id;
+                                            result.hit = true;
+                                            result.template_color = sparse_color;
+                                            result.has_template_color = true;
+                                            return result;
+                                        }
+                                    } else {
+                                        float mesh_t = t_max;
+                                        float3 mesh_normal;
+                                        if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
+                                                                 t + RT_RAY_EPSILON, mesh_t, mesh_normal, false)) {
+                                            RayHit result;
+                                            result.voxel = world_voxel;
+                                            result.face_normal = mesh_normal;
+                                            result.t = mesh_t;
+                                            result.block_id = block_id;
+                                            result.hit = true;
+                                            result.template_color = float3(0.0);
+                                            result.has_template_color = false;
+                                            return result;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -409,9 +461,14 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     } else {
         float3 hit_point = bounce_origin + bounce_direction * bounce_hit.t;
         BlockDefinition hit_definition = global_block_registry[bounce_hit.block_id];
-        uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
-        float3 hit_albedo = rt_sample_triplanar_albedo(
-            hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index]);
+        float3 hit_albedo;
+        if (bounce_hit.has_template_color) {
+            hit_albedo = bounce_hit.template_color;
+        } else {
+            uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
+            hit_albedo = rt_sample_triplanar_albedo(
+                hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index]);
+        }
 
         float3 bounce_radiance = hit_definition.emission_color;
         float3 sun_direction = light_globals.sun_direction.xyz;

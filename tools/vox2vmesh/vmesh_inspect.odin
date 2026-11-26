@@ -2,6 +2,7 @@ package main
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:math/bits"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -10,11 +11,17 @@ import "core:strings"
 // Estruturas binárias idênticas ao vox2vmesh.cpp (v2) e ao layout std430 da GPU
 // ============================================================================
 VMESH_MAGIC   :: "VMSH"
-VMESH_VERSION :: 2
+VMESH_VERSION :: 3
 
 TEMPLATE_FLAG_HAS_FLUSH_FACES :: u32(1)
 TEMPLATE_FLAG_HEAVY           :: u32(2)
 TEMPLATE_FLAG_FULL_CUBE       :: u32(4)
+TEMPLATE_FLAG_SPARSE_PRESENT  :: u32(16)
+
+SPARSE_GRID_SIZE     :: 32
+SPARSE_BITMASK_WORDS :: 1024
+SPARSE_PALETTE_MAX   :: 256
+SPARSE_CELL_COUNT    :: 32768
 
 VmeshHeader :: struct #packed {
 	magic:          [4]u8,
@@ -25,6 +32,17 @@ VmeshHeader :: struct #packed {
 	triangle_count: u32,
 	flags:          u32,
 	reserved:       u32,
+}
+
+SparseVoxelHeader :: struct #packed {
+	grid_dimension: u32,
+	source_size_x:  u32,
+	source_size_y:  u32,
+	source_size_z:  u32,
+	palette_count:  u32,
+	occupied_count: u32,
+	reserved_0:     u32,
+	reserved_1:     u32,
 }
 
 HeavyTemplate :: struct #packed {
@@ -50,6 +68,7 @@ TemplateMeshlet :: struct #packed {
 #assert(size_of(VmeshHeader) == 32)
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
+#assert(size_of(SparseVoxelHeader) == 32)
 
 // ============================================================================
 // Estruturas para serialização JSON / Inspeção
@@ -90,6 +109,27 @@ JsonLod :: struct {
 	meshlets:      []JsonMeshlet,
 }
 
+JsonSparsePaletteEntry :: struct {
+	index:      u32,
+	rgba:       [4]u8,
+	cell_count: u32,
+}
+
+JsonSparse :: struct {
+	present:         bool,
+	source_size:     [3]u32,
+	grid_dimension:  u32,
+	occupied_count:  u32,
+	palette_count:   u32,
+	bitmask_offset:  int,
+	palette_offset:  int,
+	color_offset:    int,
+	section_bytes:   int,
+	bbox_min:        [3]u32,
+	bbox_max:        [3]u32,
+	palette:         []JsonSparsePaletteEntry,
+}
+
 JsonVmeshReport :: struct {
 	file:           string,
 	file_size:      int,
@@ -101,6 +141,7 @@ JsonVmeshReport :: struct {
 	vertex_count:   u32,
 	triangle_count: u32,
 	lods:           []JsonLod,
+	sparse:         JsonSparse,
 }
 
 // ============================================================================
@@ -111,6 +152,7 @@ decode_flags :: proc(flags: u32, allocator := context.allocator) -> []string {
 	if (flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0 do append(&list, "HAS_FLUSH_FACES")
 	if (flags & TEMPLATE_FLAG_HEAVY) != 0           do append(&list, "HEAVY")
 	if (flags & TEMPLATE_FLAG_FULL_CUBE) != 0       do append(&list, "FULL_CUBE")
+	if (flags & TEMPLATE_FLAG_SPARSE_PRESENT) != 0  do append(&list, "SPARSE_PRESENT")
 	return list[:]
 }
 
@@ -196,8 +238,8 @@ main :: proc() {
 		fmt.eprintf("[ERRO] Magic inválido: '%s' (esperado 'VMSH')\n", string(hdr.magic[:]))
 		os.exit(1)
 	}
-	if hdr.version != VMESH_VERSION {
-		fmt.eprintf("[ERRO] Versão não suportada: %d (esperado %d)\n", hdr.version, VMESH_VERSION)
+	if hdr.version < 2 || hdr.version > VMESH_VERSION {
+		fmt.eprintf("[ERRO] Versão não suportada: %d (esperado 2..%d)\n", hdr.version, VMESH_VERSION)
 		os.exit(1)
 	}
 
@@ -213,6 +255,95 @@ main :: proc() {
 		os.exit(1)
 	}
 
+	sparse := JsonSparse{}
+	if hdr.version == 3 {
+		if (hdr.flags & TEMPLATE_FLAG_SPARSE_PRESENT) == 0 {
+			fmt.eprintln("[ERRO] v3 sem flag SPARSE_PRESENT")
+			os.exit(1)
+		}
+		sparse_bitmask_offset := offset
+		sparse_header, okh := read_slice(SparseVoxelHeader, data, &offset, 1)
+		raw_bitmask, okb   := read_slice(u32,     data, &offset, SPARSE_BITMASK_WORDS)
+		raw_palette, okp   := read_slice(u32,     data, &offset, SPARSE_PALETTE_MAX)
+		raw_color, okc     := read_slice(u8,      data, &offset, SPARSE_CELL_COUNT)
+		if !(okh && okb && okp && okc) {
+			fmt.eprintln("[ERRO] Seção sparse truncada ou corrompida")
+			os.exit(1)
+		}
+		sh := sparse_header[0]
+		if sh.grid_dimension != SPARSE_GRID_SIZE {
+			fmt.eprintf("[ERRO] grid_dimension = %d (esperado %d)\n", sh.grid_dimension, SPARSE_GRID_SIZE)
+			os.exit(1)
+		}
+		if sh.palette_count < 1 || sh.palette_count > SPARSE_PALETTE_MAX {
+			fmt.eprintf("[ERRO] palette_count = %d fora de 1..%d\n", sh.palette_count, SPARSE_PALETTE_MAX)
+			os.exit(1)
+		}
+		if sh.occupied_count < 1 || sh.occupied_count > SPARSE_CELL_COUNT {
+			fmt.eprintf("[ERRO] occupied_count = %d fora de 1..%d\n", sh.occupied_count, SPARSE_CELL_COUNT)
+			os.exit(1)
+		}
+		popcount := 0
+		for word in raw_bitmask {
+			popcount += int(bits.count_ones(word))
+		}
+		if popcount != int(sh.occupied_count) {
+			fmt.eprintf("[ERRO] popcount(bitmask) = %d difere de occupied_count = %d\n", popcount, sh.occupied_count)
+			os.exit(1)
+		}
+
+		bbox_min := [3]u32{SPARSE_GRID_SIZE, SPARSE_GRID_SIZE, SPARSE_GRID_SIZE}
+		bbox_max := [3]u32{0, 0, 0}
+		color_counts := make([]u32, SPARSE_PALETTE_MAX)
+		occupied_seen := 0
+		for linear in 0..<SPARSE_CELL_COUNT {
+			if ((raw_bitmask[linear >> 5] >> (uint(linear) & 31)) & 1) == 0 do continue
+			occupied_seen += 1
+			color_index := raw_color[linear]
+			if u32(color_index) >= sh.palette_count {
+				fmt.eprintf("[ERRO] célula %d com índice de cor %d >= palette_count %d\n",
+					linear, color_index, sh.palette_count)
+				os.exit(1)
+			}
+			color_counts[color_index] += 1
+			gx := u32(linear % 32)
+			gy := u32(linear / 1024)
+			gz := u32((linear / 32) % 32)
+			bbox_min.x = min(bbox_min.x, gx); bbox_max.x = max(bbox_max.x, gx)
+			bbox_min.y = min(bbox_min.y, gy); bbox_max.y = max(bbox_max.y, gy)
+			bbox_min.z = min(bbox_min.z, gz); bbox_max.z = max(bbox_max.z, gz)
+		}
+
+		entries := make([dynamic]JsonSparsePaletteEntry)
+		for i in 0..<sh.palette_count {
+			if color_counts[i] == 0 do continue
+			append(&entries, JsonSparsePaletteEntry{
+				index      = u32(i),
+				rgba       = unpack_rgba(raw_palette[i]),
+				cell_count = color_counts[i],
+			})
+		}
+
+		sparse = JsonSparse{
+			present        = true,
+			source_size    = {sh.source_size_x, sh.source_size_y, sh.source_size_z},
+			grid_dimension = sh.grid_dimension,
+			occupied_count = sh.occupied_count,
+			palette_count  = sh.palette_count,
+			bitmask_offset = sparse_bitmask_offset + size_of(SparseVoxelHeader),
+			palette_offset = sparse_bitmask_offset + size_of(SparseVoxelHeader) + SPARSE_BITMASK_WORDS * 4,
+			color_offset   = sparse_bitmask_offset + size_of(SparseVoxelHeader) + SPARSE_BITMASK_WORDS * 4 + SPARSE_PALETTE_MAX * 4,
+			section_bytes  = offset - sparse_bitmask_offset,
+			bbox_min       = bbox_min,
+			bbox_max       = bbox_max,
+			palette        = entries[:],
+		}
+	}
+	if offset != len(data) {
+		fmt.eprintf("[ERRO] Tamanho divergente: %d bytes lidos de %d (trailing ou truncamento)\n", offset, len(data))
+		os.exit(1)
+	}
+
 	// Monta a estrutura unificada do relatório
 	report := JsonVmeshReport{
 		file           = file_path,
@@ -225,6 +356,7 @@ main :: proc() {
 		vertex_count   = hdr.vertex_count,
 		triangle_count = hdr.triangle_count,
 		lods           = make([]JsonLod, hdr.lod_count),
+		sparse         = sparse,
 	}
 
 	for l in 0..<hdr.lod_count {
@@ -307,6 +439,26 @@ main :: proc() {
 	fmt.printf("Totais:     %d LODs | %d Meshlets | %d Vértices | %d Triângulos\n",
 		report.lod_count, report.meshlet_count, report.vertex_count, report.triangle_count)
 	fmt.printf("Bytes lidos: %d / %d\n\n", offset, len(data))
+
+	if report.sparse.present {
+		s := report.sparse
+		occupancy_percent := 100.0 * f64(s.occupied_count) / f64(SPARSE_CELL_COUNT)
+		fmt.printf("--- Seção sparse 32³ (VS-26) ---\n")
+		fmt.printf("Fonte:      %d x %d x %d (Y-up) | grade: %d³\n",
+			s.source_size[0], s.source_size[1], s.source_size[2], s.grid_dimension)
+		fmt.printf("Ocupados:   %d células (%.1f%%) | cores usadas: %d\n",
+			s.occupied_count, occupancy_percent, len(s.palette))
+		fmt.printf("BBox:       (%d, %d, %d) .. (%d, %d, %d)\n",
+			s.bbox_min[0], s.bbox_min[1], s.bbox_min[2],
+			s.bbox_max[0], s.bbox_max[1], s.bbox_max[2])
+		fmt.printf("Offsets:    bitmask %d | paleta %d | índices %d | seção %d B\n",
+			s.bitmask_offset, s.palette_offset, s.color_offset, s.section_bytes)
+		for entry in s.palette {
+			fmt.printf("  cor[%3d]: rgba=(%3d, %3d, %3d, %3d) | %d células\n",
+				entry.index, entry.rgba[0], entry.rgba[1], entry.rgba[2], entry.rgba[3], entry.cell_count)
+		}
+		fmt.println()
+	}
 
 	for lod in report.lods {
 		fmt.printf("--- LOD %d/%d (erro: %.6f | meshlets: %d..%d) ---\n",

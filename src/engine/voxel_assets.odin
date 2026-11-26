@@ -5,6 +5,7 @@ import "core:c"
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
+import "core:math/bits"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -54,6 +55,10 @@ VoxelAssets :: struct {
 	texture_height:  u32,
 	texture_layers:  u32,
 	layer_of:        map[string]int, 
+	sparse_descriptors: [MESH_TEMPLATE_CAPACITY]SparseTemplateDescriptor,
+	sparse_bitmasks:    []u32,
+	sparse_palettes:    []u32,
+	sparse_colors:      []u8,
 	stats_textures_decoded: u64,
 	stats_texture_bytes:    u64,
 	stats_decode_ms:        f64,
@@ -101,11 +106,16 @@ assets_json_doc :: struct {
 }
 
 Vmesh_Lod0 :: struct {
-	file_flags: u32,
-	meshlets:   []TemplateMeshlet,
-	verts:      [][4]f32,
-	cols:       []u32,
-	tris:       []u32,
+	file_flags:     u32,
+	meshlets:       []TemplateMeshlet,
+	verts:          [][4]f32,
+	cols:           []u32,
+	tris:           []u32,
+	sparse_present: bool,
+	sparse_header:  SparseVoxelHeader,
+	sparse_bitmask: []u32,
+	sparse_palette: []u32,
+	sparse_color:   []u8,
 }
 
 
@@ -206,8 +216,11 @@ vmesh_read :: proc(ctx: string, vmesh_path: string) -> Vmesh_Lod0 {
 	}
 
 	header := (^VmeshHeader)(raw_data(data))^
-	if string(header.magic[:]) != VMESH_MAGIC || header.version != VMESH_VERSION {
+	if string(header.magic[:]) != VMESH_MAGIC || header.version < 2 || header.version > VMESH_VERSION {
 		assets_fatal("{}: cabeçalho .vmesh inválido (magic='{}', version={})", ctx, string(header.magic[:]), header.version)
+	}
+	if header.version == 3 && (header.flags & TEMPLATE_FLAG_SPARSE_PRESENT) == 0 {
+		assets_fatal("{}: .vmesh v3 sem flag SPARSE_PRESENT — regenere com o vox2vmesh v3", ctx)
 	}
 	if header.lod_count == 0 || header.meshlet_count == 0 || header.vertex_count == 0 {
 		assets_fatal("{}: arquivo .vmesh vazio (lods={}, meshlets={}, verts={})", ctx, header.lod_count, header.meshlet_count, header.vertex_count)
@@ -219,7 +232,15 @@ vmesh_read :: proc(ctx: string, vmesh_path: string) -> Vmesh_Lod0 {
 	color_bytes    := int(header.vertex_count)   * size_of(u32)
 	triangle_bytes := int(header.triangle_count) * size_of(u32)
 
-	expected := size_of(VmeshHeader) + lod_bytes + meshlet_bytes + vertex_bytes + color_bytes + triangle_bytes
+	sparse_bytes := 0
+	if header.version == 3 {
+		sparse_bytes = size_of(SparseVoxelHeader) +
+			SPARSE_BITMASK_WORDS * size_of(u32) +
+			SPARSE_PALETTE_MAX * size_of(u32) +
+			SPARSE_CELL_COUNT * size_of(u8)
+	}
+
+	expected := size_of(VmeshHeader) + lod_bytes + meshlet_bytes + vertex_bytes + color_bytes + triangle_bytes + sparse_bytes
 	if len(data) != expected {
 		assets_fatal("{}: tamanho de .vmesh divergente (lido {}, esperado {})", ctx, len(data), expected)
 	}
@@ -230,7 +251,48 @@ vmesh_read :: proc(ctx: string, vmesh_path: string) -> Vmesh_Lod0 {
 	file_meshlets := slice.from_ptr((^TemplateMeshlet)(mem.ptr_offset(base, offset)), int(header.meshlet_count)); offset += meshlet_bytes
 	file_verts    := slice.from_ptr((^[4]f32)(mem.ptr_offset(base, offset)), int(header.vertex_count));            offset += vertex_bytes
 	file_cols     := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), int(header.vertex_count));               offset += color_bytes
-	file_tris     := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), int(header.triangle_count))
+	file_tris     := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), int(header.triangle_count));             offset += triangle_bytes
+
+	result := Vmesh_Lod0{
+		file_flags = header.flags,
+	}
+
+	if header.version == 3 {
+		sparse_header := (^SparseVoxelHeader)(mem.ptr_offset(base, offset))^
+		offset += size_of(SparseVoxelHeader)
+		sparse_bitmask := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), SPARSE_BITMASK_WORDS); offset += SPARSE_BITMASK_WORDS * size_of(u32)
+		sparse_palette := slice.from_ptr((^u32)(mem.ptr_offset(base, offset)), SPARSE_PALETTE_MAX);   offset += SPARSE_PALETTE_MAX * size_of(u32)
+		sparse_color   := slice.from_ptr((^u8)(mem.ptr_offset(base, offset)), SPARSE_CELL_COUNT)
+
+		if sparse_header.grid_dimension != SPARSE_GRID_SIZE {
+			assets_fatal("{}: sparse grid_dimension = {} (esperado {})", ctx, sparse_header.grid_dimension, SPARSE_GRID_SIZE)
+		}
+		if sparse_header.palette_count < 1 || sparse_header.palette_count > SPARSE_PALETTE_MAX {
+			assets_fatal("{}: sparse palette_count = {} fora de 1..{}", ctx, sparse_header.palette_count, SPARSE_PALETTE_MAX)
+		}
+		if sparse_header.occupied_count < 1 || sparse_header.occupied_count > SPARSE_CELL_COUNT {
+			assets_fatal("{}: sparse occupied_count = {} fora de 1..{}", ctx, sparse_header.occupied_count, SPARSE_CELL_COUNT)
+		}
+		popcount := 0
+		for word in sparse_bitmask {
+			popcount += int(bits.count_ones(word))
+		}
+		if popcount != int(sparse_header.occupied_count) {
+			assets_fatal("{}: sparse popcount(bitmask) = {} difere de occupied_count = {}", ctx, popcount, sparse_header.occupied_count)
+		}
+		for linear in 0 ..< SPARSE_CELL_COUNT {
+			if ((sparse_bitmask[linear >> 5] >> (uint(linear) & 31)) & 1) == 0 do continue
+			if u32(sparse_color[linear]) >= sparse_header.palette_count {
+				assets_fatal("{}: sparse célula {} com índice de cor {} >= palette_count {}", ctx, linear, sparse_color[linear], sparse_header.palette_count)
+			}
+		}
+
+		result.sparse_present = true
+		result.sparse_header  = sparse_header
+		result.sparse_bitmask = sparse_bitmask
+		result.sparse_palette = sparse_palette
+		result.sparse_color   = sparse_color
+	}
 
 	lod0 := file_lods[0]
 	if lod0.meshlet_count == 0 || u64(lod0.meshlet_base) + u64(lod0.meshlet_count) > u64(header.meshlet_count) {
@@ -269,13 +331,11 @@ vmesh_read :: proc(ctx: string, vmesh_path: string) -> Vmesh_Lod0 {
 		expect_triangle_count += meshlet.triangle_count
 	}
 
-	return Vmesh_Lod0{
-		file_flags = header.flags,
-		meshlets   = lod0_meshlets,
-		verts      = file_verts[:expect_vertex_count],
-		cols       = file_cols[:expect_vertex_count],
-		tris       = file_tris[:expect_triangle_count],
-	}
+	result.meshlets = lod0_meshlets
+	result.verts    = file_verts[:expect_vertex_count]
+	result.cols     = file_cols[:expect_vertex_count]
+	result.tris     = file_tris[:expect_triangle_count]
+	return result
 }
 
 @(private)
@@ -288,13 +348,35 @@ assets_load_vmesh :: proc(
 	vertices: ^[dynamic][4]f32,
 	colors: ^[dynamic]u32,
 	triangles: ^[dynamic]u32,
+	sparse_bitmasks: ^[dynamic]u32,
+	sparse_palettes: ^[dynamic]u32,
+	sparse_colors: ^[dynamic]u8,
 ) {
 	source := vmesh_read(ctx, vmesh_path)
 	flags := (source.file_flags & ~u32(TEMPLATE_FLAG_HEAVY)) | TEMPLATE_FLAG_VMESH
+	if !source.sparse_present {
+		flags &= ~u32(TEMPLATE_FLAG_SPARSE_PRESENT)
+	}
 
 	if len(vertices^) + len(source.verts) > VERTEX_POOL_CAPACITY ||
 	   len(triangles^) + len(source.tris) > TRIANGLE_POOL_CAPACITY {
 		assets_fatal("{}: capacidade dos pools de geometria excedida", ctx)
+	}
+
+	if source.sparse_present {
+		template_index := len(templates^)
+		voxel_assets.sparse_descriptors[template_index] = SparseTemplateDescriptor{
+			bitmask_word_offset = u32(len(sparse_bitmasks^)),
+			palette_offset      = u32(len(sparse_palettes^)),
+			color_offset        = u32(len(sparse_colors^)),
+			palette_count       = source.sparse_header.palette_count,
+			source_size_x       = source.sparse_header.source_size_x,
+			source_size_y       = source.sparse_header.source_size_y,
+			source_size_z       = source.sparse_header.source_size_z,
+		}
+		append(sparse_bitmasks, ..source.sparse_bitmask)
+		append(sparse_palettes, ..source.sparse_palette)
+		append(sparse_colors,   ..source.sparse_color)
 	}
 
 	vertex_base   := u32(len(vertices^))
@@ -378,6 +460,9 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 	colors          := make([dynamic]u32, 0, VERTEX_POOL_CAPACITY, context.allocator)
 	triangles       := make([dynamic]u32, 0, TRIANGLE_POOL_CAPACITY, context.allocator)
 	uvs             := make([dynamic][2]f32, 0, UV_POOL_CAPACITY, context.allocator)
+	sparse_bitmasks := make([dynamic]u32, 0, SPARSE_BITMASK_WORDS, context.allocator)
+	sparse_palettes := make([dynamic]u32, 0, SPARSE_PALETTE_MAX, context.allocator)
+	sparse_colors   := make([dynamic]u8, 0, SPARSE_CELL_COUNT, context.allocator)
 
 	mesh_names := make(map[string]int, len(doc.meshes), context.allocator)
 
@@ -399,7 +484,7 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 				assets_fatal("{}: extensão não suportada em '{}' (esperado .vmesh)", ctx, mesh.path)
 			}
 			full, _ := filepath.join({base_dir, mesh.path}, context.temp_allocator)
-			assets_load_vmesh(ctx, full, &templates, &heavy_templates, &meshlets, &vertices, &colors, &triangles)
+			assets_load_vmesh(ctx, full, &templates, &heavy_templates, &meshlets, &vertices, &colors, &triangles, &sparse_bitmasks, &sparse_palettes, &sparse_colors)
 			continue
 		}
 
@@ -508,6 +593,9 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 	voxel_assets.colors          = colors[:]
 	voxel_assets.triangles       = triangles[:]
 	voxel_assets.uvs             = uvs[:]
+	voxel_assets.sparse_bitmasks = sparse_bitmasks[:]
+	voxel_assets.sparse_palettes = sparse_palettes[:]
+	voxel_assets.sparse_colors   = sparse_colors[:]
 }
 
 @(private)
