@@ -15,10 +15,12 @@ voxel_render_pipeline_create :: proc() {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
 	}
 
+	// VS-24/T2.1: pass principal escreve o G-buffer (3 targets); composite vai à swapchain.
+	gbuffer_formats := [3]vk.Format{RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT}
 	rendering_info := vk.PipelineRenderingCreateInfo {
 		sType                   = .PIPELINE_RENDERING_CREATE_INFO,
-		colorAttachmentCount    = 1,
-		pColorAttachmentFormats = &app.presentation.format,
+		colorAttachmentCount    = 3,
+		pColorAttachmentFormats = &gbuffer_formats[0],
 		depthAttachmentFormat   = app.depthBuffer.format,
 	}
 	// VS-23/T1.3: pre-pass de profundidade sem color attachment.
@@ -63,13 +65,15 @@ voxel_render_pipeline_create :: proc() {
 		depthWriteEnable = false,
 		depthCompareOp   = .LESS_OR_EQUAL,
 	}
-	blend_attachment := vk.PipelineColorBlendAttachmentState {
-		colorWriteMask = {.R, .G, .B, .A},
+	blend_attachments := [3]vk.PipelineColorBlendAttachmentState {
+		{colorWriteMask = {.R, .G, .B, .A}},
+		{colorWriteMask = {.R, .G, .B, .A}},
+		{colorWriteMask = {.R, .G, .B, .A}},
 	}
 	color_blend := vk.PipelineColorBlendStateCreateInfo {
 		sType           = .PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-		attachmentCount = 1,
-		pAttachments    = &blend_attachment,
+		attachmentCount = len(blend_attachments),
+		pAttachments    = &blend_attachments[0],
 	}
 
 	vk_check(
@@ -464,11 +468,13 @@ voxel_render_record :: proc(
 	scissor := vk.Rect2D{extent = {app.presentation.width, app.presentation.height}}
 	vk.CmdSetScissor(cmd, 0, 1, &scissor)
 
-	// VS-20/VS-23: offsets dinâmicos dos UBOs (21 realce, 25 luz) do frame.
+	// VS-20/VS-23/VS-24: offsets dinâmicos dos UBOs (21 realce, 25 luz, RtGlobals do set 1).
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
-	dynamic_offsets := [2]u32{highlight_offset, light_offset}
-	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 1, &voxel_gpu.descriptor_set, 2, &dynamic_offsets[0])
+	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
+	dynamic_offsets := [3]u32{highlight_offset, light_offset, rt_offset}
+	bound_sets := [2]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt}
+	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 2, &bound_sets[0], 3, &dynamic_offsets[0])
 
 	push_constants := VoxelPushConstants {
 		view_projection_matrix = vp,
@@ -528,29 +534,93 @@ voxel_render_record :: proc(
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
 
-	// ---- pass principal: cor + profundidade do pre-pass (load, <=) ----
-	color_attachment := vk.RenderingAttachmentInfo {
-		sType              = .RENDERING_ATTACHMENT_INFO,
-		imageView          = swapchain_frame.image_view,
-		imageLayout        = .COLOR_ATTACHMENT_OPTIMAL,
-		loadOp             = .CLEAR,
-		storeOp              = .STORE,
-		clearValue         = {color = {float32 = {0, 0.2, 0.8, 1}}},
+	// ---- pass principal: G-buffer MRT + profundidade do pre-pass (load, <=) ----
+	// VS-24/T2.1: transição das imagens do G-buffer para attachment de cor.
+	gbuffer_transition_barriers := [3]vk.ImageMemoryBarrier2 {
+		{
+			sType = .IMAGE_MEMORY_BARRIER_2,
+			image = voxel_rt.gbuffer0.image,
+			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+			oldLayout = .UNDEFINED,
+			newLayout = .COLOR_ATTACHMENT_OPTIMAL,
+			srcStageMask = {.ALL_COMMANDS},
+			srcAccessMask = {.MEMORY_READ},
+			dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+			dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+		},
+		{
+			sType = .IMAGE_MEMORY_BARRIER_2,
+			image = voxel_rt.gbuffer1.image,
+			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+			oldLayout = .UNDEFINED,
+			newLayout = .COLOR_ATTACHMENT_OPTIMAL,
+			srcStageMask = {.ALL_COMMANDS},
+			srcAccessMask = {.MEMORY_READ},
+			dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+			dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+		},
+		{
+			sType = .IMAGE_MEMORY_BARRIER_2,
+			image = voxel_rt.gbuffer2.image,
+			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+			oldLayout = .UNDEFINED,
+			newLayout = .COLOR_ATTACHMENT_OPTIMAL,
+			srcStageMask = {.ALL_COMMANDS},
+			srcAccessMask = {.MEMORY_READ},
+			dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
+			dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
+		},
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = len(gbuffer_transition_barriers),
+			pImageMemoryBarriers = &gbuffer_transition_barriers[0],
+		},
+	)
+
+	clear_zero := vk.ClearValue{color = {float32 = {0, 0, 0, 0}}}
+	gbuffer_attachments := [3]vk.RenderingAttachmentInfo {
+		{
+			sType              = .RENDERING_ATTACHMENT_INFO,
+			imageView          = voxel_rt.gbuffer0.view,
+			imageLayout        = .COLOR_ATTACHMENT_OPTIMAL,
+			loadOp             = .CLEAR,
+			storeOp            = .STORE,
+			clearValue         = clear_zero,
+		},
+		{
+			sType              = .RENDERING_ATTACHMENT_INFO,
+			imageView          = voxel_rt.gbuffer1.view,
+			imageLayout        = .COLOR_ATTACHMENT_OPTIMAL,
+			loadOp             = .CLEAR,
+			storeOp            = .STORE,
+			clearValue         = clear_zero,
+		},
+		{
+			sType              = .RENDERING_ATTACHMENT_INFO,
+			imageView          = voxel_rt.gbuffer2.view,
+			imageLayout        = .COLOR_ATTACHMENT_OPTIMAL,
+			loadOp             = .CLEAR,
+			storeOp            = .STORE,
+			clearValue         = clear_zero,
+		},
 	}
 	depth_attachment := vk.RenderingAttachmentInfo {
 		sType              = .RENDERING_ATTACHMENT_INFO,
 		imageView          = app.depthBuffer.vkImageView,
 		imageLayout        = .DEPTH_ATTACHMENT_OPTIMAL,
 		loadOp             = .LOAD,
-		storeOp              = .DONT_CARE,
+		storeOp            = .DONT_CARE,
 	}
 	rendering_info := vk.RenderingInfo {
-		sType              = .RENDERING_INFO,
-		renderArea         = {offset = {0, 0}, extent = {app.presentation.width, app.presentation.height}},
-		layerCount         = 1,
-		colorAttachmentCount = 1,
-		pColorAttachments  = &color_attachment,
-		pDepthAttachment   = &depth_attachment,
+		sType                = .RENDERING_INFO,
+		renderArea           = {offset = {0, 0}, extent = {app.presentation.width, app.presentation.height}},
+		layerCount           = 1,
+		colorAttachmentCount = 3,
+		pColorAttachments    = &gbuffer_attachments[0],
+		pDepthAttachment     = &depth_attachment,
 	}
 
 	vk.CmdBeginRendering(cmd, &rendering_info)
@@ -577,4 +647,7 @@ voxel_render_record :: proc(
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
 	telemetry_timestamp_end(cmd, telemetry.gfx_pools[frame_index], 9)
+
+	// ---- VS-24/T2.2: composite deferred na swapchain (direto + GI × albedo) ----
+	voxel_rt_record_composite(cmd, swapchain_frame, frame_index, vp, camera_position)
 }

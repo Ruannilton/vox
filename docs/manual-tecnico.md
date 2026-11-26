@@ -331,7 +331,7 @@ O export (Seção 3.3) é condicionado à bolha de simulação — chunks fora d
 
 ## 10. Configuração e provisionamento runtime (VS-08)
 
-Os parâmetros de streaming/compute deixaram de ser constantes de compilação. `src/engine/config.odin` carrega `vox.ini` (seções `[streaming]`/`[compute]`; `--config <caminho>` sobrescreve o caminho; arquivo ausente → defaults 8/9/10/5, 16, 3 + warning) **antes** de `CreateEngine` — erros de coerência/formato/parse encerram a inicialização com mensagem explicativa, sem criar a janela. As capacidades são sempre **derivadas**: `visible_capacity = |esfera(vision)|` (visíveis publicados por frame e capacidade da fila de trabalho), `resident_slots = ⌈|esfera(unload)| × 1,05⌉` (emenda 2026-11-06, era `|esfera(generation)|` — o conjunto vivo inclui CACHED até unload + transitório de aposentadoria B1; margem de 5% para o transitório, arredondamento `(n×105+99)/100` em u64), `scratch_chunks = batches_in_flight × chunks_per_batch`, `mirror_pages = ⌈|esfera(simulation)| × 1,5⌉`, `mirror_ring_slots = max(64, próxima potência de 2 ≥ scratch_chunks)`. Após o VMA, a soma dos bytes device é confrontada com o budget da heap device-local (VS-05) × 0,9 antes de qualquer buffer do motor ser criado (REQ-CFG-04). O shader conhece a capacidade de visíveis pelo push constant `visible_chunk_capacity` (92 B). O backlog B5 (raio de geração > slots) está absorvido: a bolha de geração cabe nos slots (esfera de unload × 1,05) por construção.
+Os parâmetros de streaming/compute deixaram de ser constantes de compilação. `src/engine/config.odin` carrega `vox.ini` (seções `[streaming]`/`[compute]`; `--config <caminho>` sobrescreve o caminho; arquivo ausente → defaults 8/9/10/5, 16, 3 + warning) **antes** de `CreateEngine` — erros de coerência/formato/parse encerram a inicialização com mensagem explicativa, sem criar a janela. `[streaming] shadow_distance` (chunks, default 4 = 128 u) limita o alcance das sombras: a validação exige `1 ≤ shadow_distance ≤ vision` e o valor convertido (`× 32`) alimenta `LightGlobals.params.x`, o `t_max` dos shadow rays do sol, das luzes dinâmicas e do bounce da GI (corte duro, sem penumbra). As capacidades são sempre **derivadas**: `visible_capacity = |esfera(vision)|` (visíveis publicados por frame e capacidade da fila de trabalho), `resident_slots = ⌈|esfera(unload)| × 1,05⌉` (emenda 2026-11-06, era `|esfera(generation)|` — o conjunto vivo inclui CACHED até unload + transitório de aposentadoria B1; margem de 5% para o transitório, arredondamento `(n×105+99)/100` em u64), `scratch_chunks = batches_in_flight × chunks_per_batch`, `mirror_pages = ⌈|esfera(simulation)| × 1,5⌉`, `mirror_ring_slots = max(64, próxima potência de 2 ≥ scratch_chunks)`. Após o VMA, a soma dos bytes device é confrontada com o budget da heap device-local (VS-05) × 0,9 antes de qualquer buffer do motor ser criado (REQ-CFG-04). O shader conhece a capacidade de visíveis pelo push constant `visible_chunk_capacity` (92 B). O backlog B5 (raio de geração > slots) está absorvido: a bolha de geração cabe nos slots (esfera de unload × 1,05) por construção.
 
 ## 10. Bus de eventos de input, gravação e replay (VS-07, novo na v3.0)
 
@@ -444,6 +444,41 @@ O sampler único (caminhos asset e built-in): `magFilter`/`minFilter`/`mipmapMod
 ### 15.3 Multi-face (REQ-TEX-04..07)
 
 `texture` no `blocks.json` aceita **string** (todas as faces iguais — o loader normaliza para o objeto de 6 faces; internamente só existe a representação de objeto) ou **objeto completo** `{"top","bottom","front","back","left","right"}` (front=+Z, back=−Z, right=+X, left=−X); incompleto/extra/tipo errado/refs ausentes são fatais citando o bloco (loader e `assets_check.py` compartilham a semântica). `BlockDefinition` cresceu 48→**72 B** com `albedo_faces[6]` em ordem `FACE_NORMALS` (+X,−X,+Y,−Y,+Z,−Z) + `padding_4` (revisão VS-00/VS-02, `#assert` espelhado Odin↔Slang). O fragment seleciona a camada pelo **eixo dominante da normal mundial** (maior |componente|, empate determinístico Y→X→Z, sinal escolhe ±) — a face segue +Y mundial mesmo em bloco rotacionado — e a camada alimenta UV e triplanar. Grama id 1 usa `top: grama` + demais `terra`; planta segue string (6 faces iguais); fallback built-in reproduz a mesma combinação.
+
+## 16. Deferred G-buffer e iluminação global por path tracing (VS-24, ADR-PT1)
+
+A saída do fragment deixou de ser a cor final: o pass principal escreve um **G-buffer MRT** de três targets e a iluminação é montada num **composite** fullscreen na swapchain. A GI de um rebatimento (céu, sol e emissivos) é calculada por **path tracing software em compute** sobre a hierarquia de ocupação da VS-23, com jitter temporal, acumulação temporal e denoise antes do composite. Spec: VS-24; ADR-PT1.
+
+### 16.1 G-buffer MRT e céu
+
+| Target | Formato | Conteúdo |
+|---|---|---|
+| G-buffer 0 | `R32G32B32A32_SFLOAT` | posição mundo RGB + `block_id` em A |
+| G-buffer 1 | `R16G16B16A16_SFLOAT` | normal mundo RGB + metallic em A |
+| G-buffer 2 | `R8G8B8A8_UNORM` | albedo RGB + roughness em A |
+
+Alpha-test, UVs, fallback triplanar, `template_colors`, normais por derivadas, depth pre-pass e comparação `LESS_OR_EQUAL` são preservados; metallic/roughness vêm de `base_metallic`/`base_roughness` (textura PBR real fica para a evolução B7). O céu é marcado por `block_id == 0` no G-buffer 0 (slot AR nunca é renderizado nem reciclado) — o composite o pinta com a cor de clear da baseline. Highlight da mira aplicado no composite por `floor(world_position)`.
+
+### 16.2 Descriptor set 1 e RtGlobals
+
+Sem nenhum binding novo no set 0 (0..33 ocupados). O set 1 é dedicado ao RT/GI, stages COMPUTE|FRAGMENT, com imagens de tela como STORAGE_IMAGE em layout GENERAL: bindings 0..2 = G-buffer 0/1/2, 3 = radiância, 4/5 = histórico A/B (ping-pong RGBA16F), 6 = saída filtrada, 7 = UBO `RtGlobals` dinâmico por frame em voo. `RtGlobals` (112 B) carrega: VP anterior, `previous_camera_position`, viewport+flags (bit 0 = GI, bits 1..2 = debug composite, bit 4 = histórico válido) e parâmetros (alpha 0,05, `t_max` secundário 64 u, reset de histórico). Push constants permanecem em 92 B.
+
+### 16.3 Passes RT (todos dispatch 8×8 no command buffer gráfico)
+
+1. `rt_trace` — 1 spp por pixel de superfície: PCG stateless por (pixel, frame_index), direção cosseno no hemisfério da normal, `trace_ray` closest-hit hierárquico (chunk 32³ → coarse 8³ → brick 4×2×4 → voxel, ausente/vazio = aberto, `ignore_voxel` evita auto-hit, `t_max = 64 u`). Voxels com malha customizada intersectam os triângulos reais do template transformados como no caminho primário (Möller–Trumbore; leves por `template_triangles`, pesados pelos meshlets LOD 0) — a decisão é por registry (`VMESH && !FULL_CUBE` com triângulos, ou `HEAVY`), independente do bit opaco do occupancy, que permanece `NON_SOLID`; `FULL_CUBE` usa o caminho rápido de face DDA; voxel sem triângulo atingido é atravessado, e o skip hierárquico só poda bricks de occupancy vazio. Miss → gradiente `sky_horizon`/`sky_zenith` pela direção; hit → sol (`N·L` × albedo por `albedo_faces` na normal do hit, visibilidade por `trace_occluded`) + `emission_color` aditiva, sem block light no transporte. Escreve `radiance_image` (A = 1 superfície / 0 céu).
+2. `rt_accumulate` — reprojeção pela VP anterior; validação alpha>0, profundidade relativa 5% (via `previous_camera_position`), `block_id` e normal contra o G-buffer no texel reprojetado. Válido: `lerp(history, current, 0.05)`; inválido: amostra corrente. Escreve no histórico oposto (ping-pong por paridade, duas entry points).
+3. `rt_denoise` — atrous SVGF-lite, 3 passes com passos 1/2/4, pesos de posição (`exp(−σ·dist²)`) e normal (`pow(max(dot,0), 32)`), sem misturar céu nem blocos distintos; escreve `filtered_output_image` (scratch: `radiance_image` + histórico de entrada já livre).
+4. `composite` — triângulo fullscreen na swapchain: `shade_surface` da VS-23 (sol/ambiente/AO/block light/dinâmicas + emissão uma única vez) + `indirect_radiance × albedo` da saída filtrada.
+
+Barreiras `vkCmdPipelineBarrier2` entre cada produtor/consumidor; recriado tudo em resize com os guards existentes (`voxel_rt_resize` após `DeviceWaitIdle`).
+
+### 16.4 Invalidações e controles
+
+Histórico global zerado por: edição E1 **efetivamente aplicada** (feedback `applied > 0` de `edit_collect_feedback` — no-ops e rejeições não invalidam), corte de câmera (deslocamento > 16 u entre frames) e resize. VP anterior, câmera anterior e alternância do ping-pong atualizam uma vez por frame, após a gravação. **F10** liga/desliga GI; **F11** cicla o debug do composite (0 normal, 1 direto isolado, 2 indireto isolado). F5 (modos de luz VS-23) e F6 (tocha) inalterados.
+
+### 16.5 Instrumentação
+
+Zones CPU `rt_trace_record`/`rt_accumulate_record`/`rt_denoise_record`/`composite_record` na gravação e zones GPU `rt_trace`/`rt_accumulate`/`rt_denoise`/`composite` por query pool (contexto gráfico VS-16, mesmo invariante de resets da VS-23); plot `gi_history_valid`. Capturas em `bin/debug/<version>/tracy/VS-24_*.tracy`.
 
 ## 12. Versionamento e saídas de debug
 

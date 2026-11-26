@@ -32,6 +32,7 @@ VoxEngine :: struct {
 	currentTimelineValue:     u64,
 	nextTimelineValue:        u64,
 	descriptorSetLayout:      vk.DescriptorSetLayout,
+	rtDescriptorSetLayout:    vk.DescriptorSetLayout,
 	graphicsPipelineLayout:   vk.PipelineLayout,
 	computePipelineLayout:    vk.PipelineLayout,
 	validationLayersEnabled:  bool,
@@ -218,6 +219,7 @@ recreate_swapchain :: proc() -> bool {
 	destroy_swap_chain()
 	create_swap_chain()
 	create_depth_buffer()
+	voxel_rt_resize()
 	return true
 }
 

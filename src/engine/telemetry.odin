@@ -124,6 +124,14 @@ telemetry_toggle :: proc() {
 	telemetry.enabled = !telemetry.enabled
 }
 
+telemetry_last_frame_total_ms :: proc() -> (f64, bool) {
+	if !telemetry.enabled || !telemetry.times_available do return 0, false
+	tracing_mutex_lock(&telemetry.results_mutex, &tracing_results_lock)
+	frame_total_microseconds := telemetry.last_times_us[TelemetryOperation.FrameTotal]
+	tracing_mutex_unlock(&telemetry.results_mutex, &tracing_results_lock)
+	return frame_total_microseconds / 1000.0, true
+}
+
 telemetry_begin_label :: proc(command_buffer: vk.CommandBuffer, label_name: cstring) {
 	if !telemetry.enabled do return
 	vk.CmdBeginDebugUtilsLabelEXT(

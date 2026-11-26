@@ -205,6 +205,9 @@ edit_collect_feedback :: proc(ve: ^VoxelEngine, frame_idx: int) {
 	ve.edit.stats_applied += u64(applied)
 	ve.edit.stats_noop += u64(noop)
 	ve.edit.stats_rejected += u64(rejected)
+	if applied > 0 {
+		voxel_rt.history_valid = false
+	}
 }
 
 edit_update :: proc(ve: ^VoxelEngine, frame_index: u32) {

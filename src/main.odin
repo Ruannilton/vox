@@ -50,6 +50,9 @@ main :: proc() {
 	voxel_engine = engine.voxel_engine_init()
 	player = engine.player_create(voxel_engine, glm.vec3{32, 75, 60})
 
+	engine.ui_hud_init()
+	defer engine.ui_hud_destroy()
+
 	
 	
 
@@ -158,6 +161,10 @@ main :: proc() {
 					compute_wait_value = voxel_engine.published_compute_value
 				}
 				{
+					engine.ZoneN("ui_hud")
+					engine.ui_hud_frame_build(visible_count, voxel_engine.published_loaded_count)
+				}
+				{
 					engine.ZoneN("edit_flush")
 					edit_job_count = engine.edit_ring_write(voxel_engine, engine.app.frameIndex)
 				}
@@ -227,6 +234,8 @@ main :: proc() {
 			)
 
 			engine.voxel_render_record(cmd,  player.camera.position, visible_count, engine.app.frameIndex, swapchain_frame)
+
+			engine.ui_hud_render(cmd, engine.app.frameIndex, swapchain_frame, visible_count)
 
 			transition_present_barrier := vk.ImageMemoryBarrier2 {
 				sType = .IMAGE_MEMORY_BARRIER_2,
@@ -326,12 +335,20 @@ key_handler :: proc(e: engine.Event) {
 	#partial switch e.type {
 	case .KeyPress:
 		switch p.key {
+		case glfw.KEY_F1:
+			engine.ui_hud_toggle_mode()
 		case glfw.KEY_ESCAPE:
 			engine.events_emit(.CloseRequested, struct {}{})
 		case glfw.KEY_F8:
 			engine.telemetry_toggle()
 		case glfw.KEY_F9:
 			engine.telemetry_snapshot()
+		case glfw.KEY_F10:
+			engine.voxel_rt.gi_enabled = !engine.voxel_rt.gi_enabled
+			log.infof("VS-24 GI {}", "ON" if engine.voxel_rt.gi_enabled else "OFF")
+		case glfw.KEY_F11:
+			engine.voxel_rt.gi_debug_view = (engine.voxel_rt.gi_debug_view + 1) % 3
+			log.infof("VS-24 debug composite {}", engine.voxel_rt.gi_debug_view)
 		case glfw.KEY_F7:
 			
 			engine.debug_validate_run(voxel_engine)
@@ -344,7 +361,9 @@ key_handler :: proc(e: engine.Event) {
 			torch_enabled = !torch_enabled
 			log.infof("VS-23 tocha dinâmica {}", "ON" if torch_enabled else "OFF")
 		case glfw.KEY_SPACE:
-			engine.player_on_space(&player, voxel_engine, true)
+			if !engine.ui_hud_capture_keyboard() {
+				engine.player_on_space(&player, voxel_engine, true)
+			}
 		}
 	case .KeyRelease:
 		if p.key == glfw.KEY_SPACE {
@@ -357,9 +376,13 @@ key_handler :: proc(e: engine.Event) {
 mouse_handler :: proc(e: engine.Event) {
 	#partial switch p in e.payload {
 	case engine.MouseMovePayload:
-		engine.player_on_mouse_move(&player, p.dx, p.dy)
+		if !engine.ui_hud_capture_mouse() {
+			engine.player_on_mouse_move(&player, p.dx, p.dy)
+		}
 	case engine.MouseButtonPayload:
-		engine.player_on_mouse_button(&player, voxel_engine, p.button, p.press)
+		if !engine.ui_hud_capture_mouse() {
+			engine.player_on_mouse_button(&player, voxel_engine, p.button, p.press)
+		}
 	}
 }
 

@@ -1,5 +1,15 @@
 import common;
 
+static const float INTERSECT_TRIANGLE_EPSILON = 1e-8;
+static const float SHADOW_RAY_MESH_EPSILON    = 1e-3;
+
+// Curva suavizada do AO por nível de oclusão (0..3 lados/canto vizinhos opacos)
+static const float AO_CURVE_OPEN     = 1.0;
+static const float AO_CURVE_ONE_SIDE = 0.82;
+static const float AO_CURVE_CORNER   = 0.58;
+static const float AO_CURVE_PINCH    = 0.30;
+// Espalha a interpolação bilinear por ~2 voxels (frações u/w comprimidas)
+static const float AO_FRACTION_SOFTEN = 0.5;
 
 float exit_t(float3 ro, float3 inv_rd, float3 rd, int3 cell_min, int3 cell_size) {
     float3 bound = float3(cell_min) + float3(rd.x > 0 ? float(cell_size.x) : 0.0,
@@ -9,6 +19,100 @@ float exit_t(float3 ro, float3 inv_rd, float3 rd, int3 cell_min, int3 cell_size)
     return min(t.x, min(t.y, t.z));
 }
 
+// Möller–Trumbore sem backface culling; aceita hits t_min < t < t_best.
+bool intersect_triangle(
+    float3 ray_origin,
+    float3 ray_direction,
+    float3 vertex0,
+    float3 vertex1,
+    float3 vertex2,
+    float t_min,
+    float t_best,
+    out float hit_t,
+    out float3 hit_normal
+) {
+    float3 edge1 = vertex1 - vertex0;
+    float3 edge2 = vertex2 - vertex0;
+    hit_t = 0.0;
+    hit_normal = float3(0.0, 1.0, 0.0);
+    float3 pvec = cross(ray_direction, edge2);
+    float determinant = dot(edge1, pvec);
+    if (abs(determinant) < INTERSECT_TRIANGLE_EPSILON) return false;
+    float inverse_determinant = 1.0 / determinant;
+    float3 tvec = ray_origin - vertex0;
+    float u = dot(tvec, pvec) * inverse_determinant;
+    if (u < 0.0 || u > 1.0) return false;
+    float3 qvec = cross(tvec, edge1);
+    float v = dot(ray_direction, qvec) * inverse_determinant;
+    if (v < 0.0 || u + v > 1.0) return false;
+    float t = dot(edge2, qvec) * inverse_determinant;
+    if (t <= t_min || t >= t_best) return false;
+    hit_t = t;
+    hit_normal = normalize(cross(edge1, edge2));
+    return true;
+}
+
+// Interseção do raio contra os triângulos reais do template do voxel, transformados
+// para o espaço mundo exatamente como o caminho primário (rotação yaw por bloco).
+// Retorna true se algum triângulo foi atingido antes de t_best (atualizado in-place).
+bool intersect_voxel_mesh(
+    int3 world_voxel,
+    BlockDefinition def,
+    MeshTemplate tmpl,
+    float3 ray_origin,
+    float3 ray_direction,
+    float t_min,
+    inout float t_best,
+    out float3 hit_normal
+) {
+    float3 voxel_min_world = float3(world_voxel);
+    bool found = false;
+    float3 candidate_normal = float3(0.0, 1.0, 0.0);
+
+    if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u) {
+        HeavyTemplate heavy = heavy_templates[tmpl.heavy_index];
+        for (uint meshlet_index = heavy.meshlet_base;
+             meshlet_index < heavy.meshlet_base + heavy.meshlet_count;
+             meshlet_index++) {
+            TemplateMeshlet meshlet = template_meshlets[meshlet_index];
+            for (uint tri = 0; tri < meshlet.triangle_count; tri++) {
+                uint packed_tri = template_triangles[meshlet.triangle_offset + tri];
+                uint3 indices = uint3(packed_tri & 0xFFu, (packed_tri >> 8u) & 0xFFu, (packed_tri >> 16u) & 0xFFu);
+                float3 vertex0 = voxel_min_world + rotate_vertex_yaw(template_vertices[meshlet.vertex_offset + indices.x].xyz, def.rotation);
+                float3 vertex1 = voxel_min_world + rotate_vertex_yaw(template_vertices[meshlet.vertex_offset + indices.y].xyz, def.rotation);
+                float3 vertex2 = voxel_min_world + rotate_vertex_yaw(template_vertices[meshlet.vertex_offset + indices.z].xyz, def.rotation);
+                float triangle_t;
+                float3 triangle_normal;
+                if (intersect_triangle(ray_origin, ray_direction, vertex0, vertex1, vertex2,
+                                       t_min, t_best, triangle_t, triangle_normal)) {
+                    t_best = triangle_t;
+                    candidate_normal = triangle_normal;
+                    found = true;
+                }
+            }
+        }
+    } else {
+        for (uint tri = 0; tri < tmpl.triangle_count; tri++) {
+            uint packed_tri = template_triangles[tmpl.triangle_offset + tri];
+            uint3 indices = uint3(packed_tri & 0xFFu, (packed_tri >> 8u) & 0xFFu, (packed_tri >> 16u) & 0xFFu);
+            float3 vertex0 = voxel_min_world + rotate_vertex_yaw(template_vertices[tmpl.vertex_offset + indices.x].xyz, def.rotation);
+            float3 vertex1 = voxel_min_world + rotate_vertex_yaw(template_vertices[tmpl.vertex_offset + indices.y].xyz, def.rotation);
+            float3 vertex2 = voxel_min_world + rotate_vertex_yaw(template_vertices[tmpl.vertex_offset + indices.z].xyz, def.rotation);
+            float triangle_t;
+            float3 triangle_normal;
+            if (intersect_triangle(ray_origin, ray_direction, vertex0, vertex1, vertex2,
+                                   t_min, t_best, triangle_t, triangle_normal)) {
+                t_best = triangle_t;
+                candidate_normal = triangle_normal;
+                found = true;
+            }
+        }
+    }
+
+    if (found && dot(candidate_normal, ray_direction) > 0.0) candidate_normal = -candidate_normal;
+    hit_normal = candidate_normal;
+    return found;
+}
 
 bool trace_occluded(float3 ro, float3 rd_in, float t_max, int3 ignore_voxel) {
     float3 rd = float3(abs(rd_in.x) < 1e-6 ? 1e-6 : rd_in.x,
@@ -36,16 +140,43 @@ bool trace_occluded(float3 ro, float3 rd_in, float t_max, int3 ignore_voxel) {
                 cell_min = (w >> 3) << 3;
                 cell_size = int3(8); // célula grossa vazia
             } else {
-                uint brick = brick_index_from_coordinate(l / BRICK_SIZE);
-                uint word  = occupancy_pool[base + OPAQUE_WORD_BASE + brick];
-                if (word == 0u) {
+                uint brick_index = brick_index_from_coordinate(l / BRICK_SIZE);
+                uint opaque_word = occupancy_pool[base + OPAQUE_WORD_BASE + brick_index];
+                bool any_present = opaque_word != 0u;
+                if (!any_present) {
+                    any_present = occupancy_pool[base + brick_index] != 0u;
+                }
+                if (!any_present) {
                     cell_min  = int3((w.x >> 2) << 2, (w.y >> 1) << 1, (w.z >> 2) << 2);
-                    cell_size = BRICK_SIZE; // brick sem opaco
+                    cell_size = BRICK_SIZE;
                 } else {
                     uint bit = bit_index_from_local_coordinate(l % BRICK_SIZE);
-                    if (((word >> bit) & 1u) != 0u && any(w != ignore_voxel)) return true;
-                    cell_min = w;
-                    cell_size = int3(1);
+                    if (all(w == ignore_voxel)) {
+                        cell_min = w;
+                        cell_size = int3(1);
+                    } else if (((opaque_word >> bit) & 1u) != 0u) {
+                        return true;
+                    } else {
+                        uint block_id = read_block_identifier_fast(slot, l);
+                        if (block_id != 0u) {
+                            BlockDefinition def = global_block_registry[block_id];
+                            MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                            bool shadow_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+                                ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
+                                 (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
+                                 tmpl.triangle_count > 0u);
+                            if (shadow_candidate) {
+                                float mesh_t = t_max;
+                                float3 mesh_normal;
+                                if (intersect_voxel_mesh(w, def, tmpl, ro, rd,
+                                                         t + SHADOW_RAY_MESH_EPSILON, mesh_t, mesh_normal)) {
+                                    return true;
+                                }
+                            }
+                        }
+                        cell_min = w;
+                        cell_size = int3(1);
+                    }
                 }
             }
         }
@@ -55,8 +186,11 @@ bool trace_occluded(float3 ro, float3 rd_in, float t_max, int3 ignore_voxel) {
 }
 
 float corner_ao(bool side1, bool side2, bool corner) {
-    if (side1 && side2) return 0.0;
-    return (3.0 - float(side1) - float(side2) - float(corner)) / 3.0;
+    if (side1 && side2) return AO_CURVE_PINCH;
+    uint occlusion_level = uint(side1) + uint(side2) + uint(corner);
+    if (occlusion_level == 0u) return AO_CURVE_OPEN;
+    if (occlusion_level == 1u) return AO_CURVE_ONE_SIDE;
+    return AO_CURVE_CORNER;
 }
 
 
@@ -72,8 +206,8 @@ float voxel_ao(float3 world_pos, float3 normal) {
     int3   own = int3(floor(world_pos - normal * 0.01));
     int3   v   = own + n; // voxel à frente da face
     float3 fr  = world_pos - float3(own);
-    float  u   = saturate(dot(fr, float3(t1)));
-    float  w   = saturate(dot(fr, float3(t2)));
+    float  u   = saturate(dot(fr, float3(t1)) * AO_FRACTION_SOFTEN);
+    float  w   = saturate(dot(fr, float3(t2)) * AO_FRACTION_SOFTEN);
 
     bool e1 = opaque_at_world(v + t1), e2 = opaque_at_world(v - t1);
     bool f1 = opaque_at_world(v + t2), f2 = opaque_at_world(v - t2);

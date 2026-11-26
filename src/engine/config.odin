@@ -19,6 +19,7 @@ Config :: struct {
 	radius_generation:        u32,
 	radius_unload:            u32,
 	radius_simulation:        u32,
+	shadow_distance:          u32,
 	chunks_per_batch:         u32,
 	batches_in_flight:        u32,
 	frames_in_flight:         u32,
@@ -62,6 +63,7 @@ config_load :: proc() {
 		radius_generation = 9,
 		radius_unload     = 10,
 		radius_simulation = 5,
+		shadow_distance   = 4,
 		chunks_per_batch  = 16,
 		batches_in_flight = 3,
 		frames_in_flight  = 2,
@@ -183,6 +185,16 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 	if configuration.radius_simulation < 1 {
 		config_fatal("streaming.simulation = {} deve ser ≥ 1", configuration.radius_simulation)
 	}
+	if configuration.shadow_distance < 1 {
+		config_fatal("streaming.shadow_distance = {} deve ser ≥ 1 (chunk)", configuration.shadow_distance)
+	}
+	if configuration.shadow_distance > configuration.radius_vision {
+		config_fatal(
+			"streaming.shadow_distance ({}) deve ser ≤ streaming.vision ({}) — a sombra não pode exceder a distância de render",
+			configuration.shadow_distance,
+			configuration.radius_vision,
+		)
+	}
 	if configuration.radius_generation < configuration.radius_vision {
 		config_fatal(
 			"streaming.generation ({}) deve ser ≥ streaming.vision ({})",
@@ -266,11 +278,12 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} simulação={} lote={} lotes_em_voo={} frames_em_voo={} → visíveis={} slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={}",
+		"Config efetiva: visão={} geração={} descarga={} simulação={} sombra={} lote={} lotes_em_voo={} frames_em_voo={} → visíveis={} slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
 		config.radius_simulation,
+		config.shadow_distance,
 		config.chunks_per_batch,
 		config.batches_in_flight,
 		config.frames_in_flight,
@@ -327,6 +340,8 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			destination_field = &configuration.radius_unload
 		case "streaming.simulation":
 			destination_field = &configuration.radius_simulation
+		case "streaming.shadow_distance":
+			destination_field = &configuration.shadow_distance
 		case "compute.chunks_per_batch":
 			destination_field = &configuration.chunks_per_batch
 		case "compute.batches_in_flight":

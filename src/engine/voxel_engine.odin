@@ -104,6 +104,7 @@ VoxelEngine :: struct {
 	requested_camera_chunk:  ChunkCoordinate,
 	published_frame_index:   u32,
 	published_visible_count: u32,
+	published_loaded_count:  u32,
 	published_compute_value: u64,
 	published_camera_chunk: ChunkCoordinate,
 	world_revision:         u64,

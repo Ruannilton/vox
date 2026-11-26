@@ -55,8 +55,7 @@ gameplay_update_target :: proc(voxel_engine: ^VoxelEngine, frame_index: u32, ori
 }
 
 gameplay_update :: proc() {
-	if events_is_pressed(glfw.KEY_TAB) do selected_block = (selected_block + 1) % 14
-	log.infof("Selected block: {}", selected_block)
+	if events_is_pressed(glfw.KEY_TAB) && !ui_hud_capture_keyboard() do selected_block = (selected_block + 1) % 14
 }
 
 gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {

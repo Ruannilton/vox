@@ -233,10 +233,10 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 	light_service_grid(ve, camera_chunk)
 
 	publish_required := !ve.has_published || ve.published_camera_chunk != camera_chunk || ve.published_revision != ve.world_revision || ve.consumed_publish_bump != ve.publish_bump
-	if publish_required && frame_value >= 3 {
+	if publish_required && frame_value >= 1 + u64(config.frames_in_flight) {
 		completed: u64
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed))
-		if completed < frame_value - 2 {
+		if completed + u64(config.frames_in_flight) < frame_value - 1 {
 			sync.mutex_unlock(&ve.mirror.mutex)
 			return
 		}
@@ -249,6 +249,7 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 		ve.published_frame = frame_value
 		ve.published_frame_index = frame_index
 		ve.published_visible_count = visible_count
+		ve.published_loaded_count = u32(len(ve.active_chunks))
 		ve.published_compute_value = ve.highest_completed_compute_value
 		ve.published_camera_chunk = camera_chunk
 		ve.published_revision = ve.world_revision

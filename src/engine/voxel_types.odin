@@ -198,6 +198,16 @@ LightGlobals :: struct {
 	counts:                        [4]u32,
 }
 
+// VS-24/T0.3: espelha RtGlobals de rt.slang (UBO do set 1, por frame em voo).
+RtGlobals :: struct {
+	previous_view_projection_matrix: matrix[4, 4]f32,
+	// xy: dimensões da viewport; z: frame_index; w: flags (bit 0 GI, bits 1..2 debug, bit 4 histórico válido)
+	viewport_and_flags:              [4]f32,
+	// x: alpha de acumulação; y: t_max secundário; z: histórico inválido; w: reservado
+	gi_parameters:                   [4]f32,
+	previous_camera_position:        [4]f32,
+}
+
 MirrorPageState :: enum u8 {
 	PENDING_READBACK,
 	MATERIALIZED,
@@ -253,6 +263,7 @@ VoxelPushConstants :: struct {
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)
 #assert(size_of(LightGlobals) == 192)
+#assert(size_of(RtGlobals) == 112)
 
 // Packed em u32: bits [0..15) voxel_index (layout denso x|z<<5|y<<10) | bits [16..32) block_id
 pack_voxel_edit :: proc "contextless" (voxel_index: u32, block_id: u32) -> u32 {

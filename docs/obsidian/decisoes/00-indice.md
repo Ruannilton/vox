@@ -38,15 +38,17 @@ As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` signif
 | ADR-T5 | [[ADR-T5-texturas-stb-face|Texturas — stb_image, flip Y, nearest e topo por face]] | `pendente` | VS-02, VS-12, VS-21 |
 | ADR-B12 | [[ADR-B12-biomas-data-driven|Biomas procedurais data-driven no kernel de geração]] | `aceita` | VS-22 |
 | ADR-L1 | [[ADR-L1-iluminacao-gpu-raycast|Iluminação híbrida por ray casting na GPU]] | `aceita` | VS-23 |
+| ADR-PT1 | [[ADR-PT1-path-tracing-dda-compute|Path tracing software em compute com DDA hierárquico]] | `pendente` | VS-24 |
+| ADR-UI1 | [[ADR-UI1-ui-gpu-driven-mesh|UI GPU-driven com microui e mesh shader em pacote desacoplado]] | `aceita` | VS-25 |
 
 ## Resumo
 
-- 32 decisões registradas: 31 aceitas e 1 pendente.
-- ADR-T5 aguarda ratificação do mantenedor.
+- 34 decisões registradas: 31 aceitas e 3 pendentes.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios
 
-ADR-T5 bloqueia a aprovação da VS-21. As demais escolhas foram incorporadas às suas specs.
+ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. As demais escolhas foram incorporadas às suas specs.
 
 Novas decisões devem usar [[modelo-decisao|o modelo de ADR]], receber um ID único e ser adicionadas a este índice, ao painel de status e ao grafo quando bloquearem uma spec.

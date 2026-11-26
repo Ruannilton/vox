@@ -110,7 +110,7 @@ light_update_globals :: proc(
 		sky_horizon = LIGHT_SKY_HORIZON,
 		grid_min_chunk = {ve.light_grid_min.x, ve.light_grid_min.y, ve.light_grid_min.z, 0},
 		grid_dim_chunks = {LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0},
-		params = {LIGHT_SHADOW_MAX_DISTANCE, LIGHT_AO_STRENGTH, LIGHT_BLOCK_LIGHT_STRENGTH, 0},
+		params = {f32(config.shadow_distance) * f32(CHUNK_SIZE), LIGHT_AO_STRENGTH, LIGHT_BLOCK_LIGHT_STRENGTH, 0},
 		counts = {0, debug_mode, 0, 0},
 	}
 	if torch_enabled {
@@ -129,7 +129,6 @@ LIGHT_SUN_DIRECTION :: [4]f32{0.5016, 0.8025, 0.3010, 0} // normalize(0.5, 0.8, 
 LIGHT_SUN_COLOR :: [4]f32{1.0, 0.98, 0.92, 0}
 LIGHT_SKY_ZENITH :: [4]f32{0.35, 0.5, 0.8, 0}
 LIGHT_SKY_HORIZON :: [4]f32{0.22, 0.22, 0.24, 0}
-LIGHT_SHADOW_MAX_DISTANCE :: f32(128)
 LIGHT_AO_STRENGTH :: f32(1.0)
 LIGHT_BLOCK_LIGHT_STRENGTH :: f32(1.0)
 LIGHT_TORCH_RADIUS :: f32(14)

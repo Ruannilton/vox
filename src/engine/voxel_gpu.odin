@@ -11,117 +11,147 @@ MESH_TEMPLATE_CAPACITY :: 256
 
 BUILTIN_CUBE_VERTICES :: [24][3]f32 {
 	// -X (x=0), projeção (z,y)
-	{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0},
+	{0, 0, 0},
+	{0, 0, 1},
+	{0, 1, 1},
+	{0, 1, 0},
 	// +X (x=1), projeção (z,y)
-	{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0},
+	{1, 0, 0},
+	{1, 0, 1},
+	{1, 1, 1},
+	{1, 1, 0},
 	// +Y (y=1), CCW vista de fora (up = -z): winding outward como as demais
-	{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0},
+	{0, 1, 1},
+	{1, 1, 1},
+	{1, 1, 0},
+	{0, 1, 0},
 	// -Y (y=0), projeção (x,z)
-	{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1},
+	{0, 0, 0},
+	{1, 0, 0},
+	{1, 0, 1},
+	{0, 0, 1},
 	// +Z (z=1), projeção (x,y)
-	{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1},
+	{0, 0, 1},
+	{1, 0, 1},
+	{1, 1, 1},
+	{0, 1, 1},
 	// -Z (z=0), projeção (x,y)
-	{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {1, 1, 0},
+	{0, 0, 0},
+	{0, 1, 0},
+	{1, 0, 0},
+	{1, 1, 0},
 }
 BUILTIN_CUBE_TRIANGLES :: [12][4]u32 {
-	{0, 1, 2, 1}, {0, 2, 3, 1}, // -X
-	{4, 6, 5, 0}, {4, 7, 6, 0}, // +X (VS-21: winding outward)
-	{8, 9, 10, 2}, {8, 10, 11, 2}, // +Y
-	{12, 13, 14, 3}, {12, 14, 15, 3}, // -Y
-	{16, 17, 18, 4}, {16, 18, 19, 4}, // +Z
-	{20, 21, 23, 5}, {20, 23, 22, 5}, // -Z (VS-21: winding outward)
+	{0, 1, 2, 1},
+	{0, 2, 3, 1}, // -X
+	{4, 6, 5, 0},
+	{4, 7, 6, 0}, // +X (VS-21: winding outward)
+	{8, 9, 10, 2},
+	{8, 10, 11, 2}, // +Y
+	{12, 13, 14, 3},
+	{12, 14, 15, 3}, // -Y
+	{16, 17, 18, 4},
+	{16, 18, 19, 4}, // +Z
+	{20, 21, 23, 5},
+	{20, 23, 22, 5}, // -Z (VS-21: winding outward)
 }
 BUILTIN_PLANT_VERTICES :: [8][3]f32 {
-	{0, 0, 0}, {1, 0, 1}, {1, 1, 1}, {0, 1, 0}, // quad diagonal 1
-	{1, 0, 0}, {0, 0, 1}, {0, 1, 1}, {1, 1, 0}, // quad diagonal 2
+	{0, 0, 0},
+	{1, 0, 1},
+	{1, 1, 1},
+	{0, 1, 0}, // quad diagonal 1
+	{1, 0, 0},
+	{0, 0, 1},
+	{0, 1, 1},
+	{1, 1, 0}, // quad diagonal 2
 }
 
 BUILTIN_PLANT_TRIANGLES :: [4][4]u32 {
-	{0, 1, 2, CULL_FACE_NEVER}, {0, 2, 3, CULL_FACE_NEVER},
-	{4, 5, 6, CULL_FACE_NEVER}, {4, 6, 7, CULL_FACE_NEVER},
+	{0, 1, 2, CULL_FACE_NEVER},
+	{0, 2, 3, CULL_FACE_NEVER},
+	{4, 5, 6, CULL_FACE_NEVER},
+	{4, 6, 7, CULL_FACE_NEVER},
 }
 
 VoxelGpu :: struct {
-	scratch:                GpuBuffer,
-	generation_jobs:        GpuBuffer,
-	generation_jobs_mapped: [^]ChunkGenerationJob,
-	occupancy_pool:         GpuBuffer,
-	material_plane_pool:    GpuBuffer,
-	chunk_headers:          GpuBuffer,
-	special_voxel_records:  GpuBuffer,
-	block_registry:         GpuBuffer,
-	visible_chunks:         GpuBuffer,
-	visible_chunks_mapped:  [^]VisibleChunk,
-	mesh_templates:         GpuBuffer,
-	template_vertices:      GpuBuffer,
-	template_triangles:     GpuBuffer,
-	template_uvs:           GpuBuffer,
-	template_colors:        GpuBuffer,
-	heavy_templates:        GpuBuffer,
-	template_meshlets:      GpuBuffer,
-	heavy_queue_state:      GpuBuffer,
-	heavy_queue_items:      GpuBuffer,
-	work_queue:             GpuBuffer,
-	edit_jobs:              GpuBuffer,
-	edit_jobs_mapped:       [^]EditChunkJob,
-	voxel_edits:            GpuBuffer,
-	voxel_edits_mapped:     [^]u32,
-	edit_results:           GpuBuffer,
-	edit_results_mapped:    [^]u32,
-	mirror_export_ring:        GpuBuffer,
-	mirror_export_ring_mapped: [^]u16,
-	mirror_heightmap_ring:        GpuBuffer,
-	mirror_heightmap_ring_mapped: [^]u16,
-	chunk_result_flags:        GpuBuffer,
-	chunk_result_flags_mapped: [^]u32,
-	biome_definitions:  GpuBuffer,
-	biome_noise_layers: GpuBuffer,
-	biome_globals:      GpuBuffer,
-	target_highlight_ubo:        GpuBuffer,
-	target_highlight_ubo_mapped: [^]u8,
-	target_highlight_alignment:  vk.DeviceSize,
-	chunk_grid:         GpuBuffer,
-	chunk_grid_mapped:  [^]u32,
-	light_globals_ubo:        GpuBuffer,
-	light_globals_ubo_mapped: [^]u8,
-	light_globals_alignment:  vk.DeviceSize,
-	light_pool:         GpuBuffer,
-	light_jobs:         GpuBuffer,
-	light_jobs_mapped:  [^]LightJob,
-	dummy_buffer:           GpuBuffer,
-	albedo_palette_image:      vk.Image,
-	albedo_palette_allocation: vma.Allocation,
-	albedo_palette_view:       vk.ImageView,
-	pbr_dummy_image:           vk.Image,
-	pbr_dummy_allocation:      vma.Allocation,
-	pbr_dummy_view:            vk.ImageView,
-	texture_sampler:           vk.Sampler,
-
-	descriptor_pool:        vk.DescriptorPool,
-	descriptor_set:         vk.DescriptorSet,
-
-	shader_module:          vk.ShaderModule,
-	edit_shader_module:     vk.ShaderModule,
-	render_shader_module:   vk.ShaderModule,
-	generation_pipeline:    vk.Pipeline,
-	packing_pipeline:       vk.Pipeline,
-
-	build_work_queue_pipeline:    vk.Pipeline,
-	finalize_work_queue_pipeline: vk.Pipeline,
-	edit_pipeline:                vk.Pipeline,
-	mesh_pipeline:          vk.Pipeline,
-	mesh_prepass_pipeline:  vk.Pipeline, 
-	light_shader_module:    vk.ShaderModule,
+	scratch:                       GpuBuffer,
+	generation_jobs:               GpuBuffer,
+	generation_jobs_mapped:        [^]ChunkGenerationJob,
+	occupancy_pool:                GpuBuffer,
+	material_plane_pool:           GpuBuffer,
+	chunk_headers:                 GpuBuffer,
+	special_voxel_records:         GpuBuffer,
+	block_registry:                GpuBuffer,
+	visible_chunks:                GpuBuffer,
+	visible_chunks_mapped:         [^]VisibleChunk,
+	mesh_templates:                GpuBuffer,
+	template_vertices:             GpuBuffer,
+	template_triangles:            GpuBuffer,
+	template_uvs:                  GpuBuffer,
+	template_colors:               GpuBuffer,
+	heavy_templates:               GpuBuffer,
+	template_meshlets:             GpuBuffer,
+	heavy_queue_state:             GpuBuffer,
+	heavy_queue_items:             GpuBuffer,
+	work_queue:                    GpuBuffer,
+	edit_jobs:                     GpuBuffer,
+	edit_jobs_mapped:              [^]EditChunkJob,
+	voxel_edits:                   GpuBuffer,
+	voxel_edits_mapped:            [^]u32,
+	edit_results:                  GpuBuffer,
+	edit_results_mapped:           [^]u32,
+	mirror_export_ring:            GpuBuffer,
+	mirror_export_ring_mapped:     [^]u16,
+	mirror_heightmap_ring:         GpuBuffer,
+	mirror_heightmap_ring_mapped:  [^]u16,
+	chunk_result_flags:            GpuBuffer,
+	chunk_result_flags_mapped:     [^]u32,
+	biome_definitions:             GpuBuffer,
+	biome_noise_layers:            GpuBuffer,
+	biome_globals:                 GpuBuffer,
+	target_highlight_ubo:          GpuBuffer,
+	target_highlight_ubo_mapped:   [^]u8,
+	target_highlight_alignment:    vk.DeviceSize,
+	chunk_grid:                    GpuBuffer,
+	chunk_grid_mapped:             [^]u32,
+	light_globals_ubo:             GpuBuffer,
+	light_globals_ubo_mapped:      [^]u8,
+	light_globals_alignment:       vk.DeviceSize,
+	light_pool:                    GpuBuffer,
+	light_jobs:                    GpuBuffer,
+	light_jobs_mapped:             [^]LightJob,
+	dummy_buffer:                  GpuBuffer,
+	albedo_palette_image:          vk.Image,
+	albedo_palette_allocation:     vma.Allocation,
+	albedo_palette_view:           vk.ImageView,
+	pbr_dummy_image:               vk.Image,
+	pbr_dummy_allocation:          vma.Allocation,
+	pbr_dummy_view:                vk.ImageView,
+	texture_sampler:               vk.Sampler,
+	descriptor_pool:               vk.DescriptorPool,
+	descriptor_set:                vk.DescriptorSet,
+	descriptor_set_rt:             vk.DescriptorSet,
+	shader_module:                 vk.ShaderModule,
+	edit_shader_module:            vk.ShaderModule,
+	render_shader_module:          vk.ShaderModule,
+	rt_shader_module:            vk.ShaderModule,
+	generation_pipeline:           vk.Pipeline,
+	packing_pipeline:              vk.Pipeline,
+	build_work_queue_pipeline:     vk.Pipeline,
+	finalize_work_queue_pipeline:  vk.Pipeline,
+	edit_pipeline:                 vk.Pipeline,
+	mesh_pipeline:                 vk.Pipeline,
+	mesh_prepass_pipeline:         vk.Pipeline,
+	light_shader_module:           vk.ShaderModule,
 	heavy_shader_module:           vk.ShaderModule,
 	build_heavy_queue_pipeline:    vk.Pipeline,
 	finalize_heavy_queue_pipeline: vk.Pipeline,
 	heavy_mesh_pipeline:           vk.Pipeline,
 	heavy_mesh_prepass_pipeline:   vk.Pipeline,
-	light_seed_pipeline:     vk.Pipeline,
-	light_propagate_pipeline: vk.Pipeline,
-
-	compute_command_pool:    vk.CommandPool,
-	compute_command_buffers: []vk.CommandBuffer,
+	light_seed_pipeline:           vk.Pipeline,
+	light_propagate_pipeline:      vk.Pipeline,
+	compute_command_pool:          vk.CommandPool,
+	compute_command_buffers:       []vk.CommandBuffer,
 }
 
 voxel_gpu: VoxelGpu
@@ -135,9 +165,9 @@ voxel_gpu_init :: proc() {
 		vk.CreateCommandPool(
 			app.vkDevice,
 			&vk.CommandPoolCreateInfo {
-				sType            = .COMMAND_POOL_CREATE_INFO,
+				sType = .COMMAND_POOL_CREATE_INFO,
 				queueFamilyIndex = app.queues[.Compute].familyIndex,
-				flags            = {.TRANSIENT, .RESET_COMMAND_BUFFER},
+				flags = {.TRANSIENT, .RESET_COMMAND_BUFFER},
 			},
 			nil,
 			&voxel_gpu.compute_command_pool,
@@ -147,9 +177,9 @@ voxel_gpu_init :: proc() {
 		vk.AllocateCommandBuffers(
 			app.vkDevice,
 			&vk.CommandBufferAllocateInfo {
-				sType              = .COMMAND_BUFFER_ALLOCATE_INFO,
-				commandPool        = voxel_gpu.compute_command_pool,
-				level              = .PRIMARY,
+				sType = .COMMAND_BUFFER_ALLOCATE_INFO,
+				commandPool = voxel_gpu.compute_command_pool,
+				level = .PRIMARY,
 				commandBufferCount = u32(len(voxel_gpu.compute_command_buffers)),
 			},
 			&voxel_gpu.compute_command_buffers[0],
@@ -180,7 +210,9 @@ voxel_gpu_init :: proc() {
 		{.STORAGE_BUFFER, .TRANSFER_SRC},
 	)
 	voxel_gpu.special_voxel_records = gpu_buffer_create(
-		vk.DeviceSize(config.resident_slots * SPECIAL_RECORDS_PER_CHUNK * size_of(SpecialVoxelRecord)),
+		vk.DeviceSize(
+			config.resident_slots * SPECIAL_RECORDS_PER_CHUNK * size_of(SpecialVoxelRecord),
+		),
 		{.STORAGE_BUFFER},
 	)
 	voxel_gpu.block_registry = gpu_buffer_create(
@@ -190,7 +222,9 @@ voxel_gpu_init :: proc() {
 
 	visible_mapped: rawptr
 	voxel_gpu.visible_chunks, visible_mapped = gpu_buffer_create_host(
-		vk.DeviceSize(u64(config.frames_in_flight) * u64(config.visible_capacity) * size_of(VisibleChunk)),
+		vk.DeviceSize(
+			u64(config.frames_in_flight) * u64(config.visible_capacity) * size_of(VisibleChunk),
+		),
 		{.STORAGE_BUFFER},
 	)
 	voxel_gpu.visible_chunks_mapped = cast([^]VisibleChunk)visible_mapped
@@ -206,7 +240,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(TRIANGLE_POOL_CAPACITY * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 	)
-	
+
 	voxel_gpu.template_uvs = gpu_buffer_create(
 		vk.DeviceSize(UV_POOL_CAPACITY * 2 * size_of(f32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
@@ -228,18 +262,24 @@ voxel_gpu_init :: proc() {
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
 	)
 	voxel_gpu.heavy_queue_items = gpu_buffer_create(
-		vk.DeviceSize(u64(config.frames_in_flight) * u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem)),
+		vk.DeviceSize(
+			u64(config.frames_in_flight) * u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem),
+		),
 		{.STORAGE_BUFFER},
 	)
 
 	voxel_gpu.work_queue = gpu_buffer_create(
-		vk.DeviceSize(u64(config.frames_in_flight) * u64(config.work_queue_slot_words) * size_of(u32)),
+		vk.DeviceSize(
+			u64(config.frames_in_flight) * u64(config.work_queue_slot_words) * size_of(u32),
+		),
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
 	)
 
 	mapped_edit_jobs: rawptr
 	voxel_gpu.edit_jobs, mapped_edit_jobs = gpu_buffer_create_host(
-		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(MAX_EDIT_JOBS_PER_FLUSH) * size_of(EditChunkJob),
+		vk.DeviceSize(config.frames_in_flight) *
+		vk.DeviceSize(MAX_EDIT_JOBS_PER_FLUSH) *
+		size_of(EditChunkJob),
 		{.STORAGE_BUFFER},
 	)
 	voxel_gpu.edit_jobs_mapped = cast([^]EditChunkJob)mapped_edit_jobs
@@ -264,6 +304,7 @@ voxel_gpu_init :: proc() {
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 	)
 	voxel_gpu.mirror_export_ring_mapped = cast([^]u16)mapped_mirror_ring
+	
 	mapped_heightmap_ring: rawptr
 	voxel_gpu.mirror_heightmap_ring, mapped_heightmap_ring = gpu_buffer_create_host_flags(
 		vk.DeviceSize(config.mirror_ring_slots * CHUNK_SIZE * CHUNK_SIZE * size_of(u16)),
@@ -271,6 +312,7 @@ voxel_gpu_init :: proc() {
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 	)
 	voxel_gpu.mirror_heightmap_ring_mapped = cast([^]u16)mapped_heightmap_ring
+	
 	mapped_result_flags: rawptr
 	voxel_gpu.chunk_result_flags, mapped_result_flags = gpu_buffer_create_host_flags(
 		vk.DeviceSize(config.resident_slots * size_of(u32)),
@@ -278,12 +320,14 @@ voxel_gpu_init :: proc() {
 		{.HOST_ACCESS_RANDOM, .MAPPED}, // CPU lê após a timeline do lote (B1)
 	)
 	voxel_gpu.chunk_result_flags_mapped = cast([^]u32)mapped_result_flags
+	
 	mapped_chunk_grid: rawptr
 	voxel_gpu.chunk_grid, mapped_chunk_grid = gpu_buffer_create_host_flags(
 		vk.DeviceSize(LIGHT_GRID_CELL_COUNT * size_of(u32)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 	)
+	
 	voxel_gpu.chunk_grid_mapped = cast([^]u32)mapped_chunk_grid
 	for i in 0 ..< LIGHT_GRID_CELL_COUNT {
 		voxel_gpu.chunk_grid_mapped[i] = NEIGHBOR_SLOT_INVALID
@@ -293,10 +337,12 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.resident_slots * CHUNK_VOXEL_COUNT * size_of(u16)),
 		{.STORAGE_BUFFER},
 	)
-	
+
 	mapped_light_jobs: rawptr
 	voxel_gpu.light_jobs, mapped_light_jobs = gpu_buffer_create_host_flags(
-		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(MAX_LIGHT_JOBS_PER_FLUSH) * size_of(LightJob),
+		vk.DeviceSize(config.frames_in_flight) *
+		vk.DeviceSize(MAX_LIGHT_JOBS_PER_FLUSH) *
+		size_of(LightJob),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
 	)
@@ -307,6 +353,7 @@ voxel_gpu_init :: proc() {
 	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &properties)
 	alignment = max(alignment, vk.DeviceSize(properties.limits.minUniformBufferOffsetAlignment))
 	voxel_gpu.target_highlight_alignment = alignment
+	
 	mapped_target: rawptr
 	voxel_gpu.target_highlight_ubo, mapped_target = gpu_buffer_create_host_flags(
 		vk.DeviceSize(config.frames_in_flight) * alignment,
@@ -314,6 +361,7 @@ voxel_gpu_init :: proc() {
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 	)
 	voxel_gpu.target_highlight_ubo_mapped = cast([^]u8)mapped_target
+	
 	mapped_light_globals: rawptr
 	voxel_gpu.light_globals_alignment = alignment
 	voxel_gpu.light_globals_ubo, mapped_light_globals = gpu_buffer_create_host_flags(
@@ -325,7 +373,8 @@ voxel_gpu_init :: proc() {
 	for i in 0 ..< config.frames_in_flight {
 		globals: LightGlobals
 		globals.grid_dim_chunks = {LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0}
-		slot := voxel_gpu.light_globals_ubo_mapped[int(i) * int(voxel_gpu.light_globals_alignment):]
+		slot := voxel_gpu.light_globals_ubo_mapped[int(i) *
+		int(voxel_gpu.light_globals_alignment):]
 		(cast(^LightGlobals)&slot[0])^ = globals
 	}
 	voxel_gpu.dummy_buffer = gpu_buffer_create(vk.DeviceSize(16), {.STORAGE_BUFFER})
@@ -359,6 +408,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.shader_module = load_shader_module("./voxel.spv")
 	voxel_gpu.edit_shader_module = load_shader_module("./edit.spv")
 	voxel_gpu.render_shader_module = load_shader_module("./render.spv")
+	voxel_gpu.rt_shader_module = load_shader_module("./rt.spv")
 	voxel_gpu.light_shader_module = load_shader_module("./light.spv")
 	voxel_gpu.heavy_shader_module = load_shader_module("./heavy.spv")
 
@@ -380,8 +430,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = generation_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = generation_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -394,8 +444,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = packing_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = packing_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -421,8 +471,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = build_queue_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = build_queue_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -435,8 +485,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = finalize_queue_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = finalize_queue_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -456,8 +506,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = edit_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = edit_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -477,12 +527,34 @@ voxel_gpu_init :: proc() {
 		module = voxel_gpu.heavy_shader_module,
 		pName  = "finalize_heavy_queue",
 	}
-	vk_check(vk.CreateComputePipelines(app.vkDevice, {}, 1, &vk.ComputePipelineCreateInfo{
-		sType = .COMPUTE_PIPELINE_CREATE_INFO, stage = build_heavy_stage, layout = app.computePipelineLayout,
-	}, nil, &voxel_gpu.build_heavy_queue_pipeline))
-	vk_check(vk.CreateComputePipelines(app.vkDevice, {}, 1, &vk.ComputePipelineCreateInfo{
-		sType = .COMPUTE_PIPELINE_CREATE_INFO, stage = finalize_heavy_stage, layout = app.computePipelineLayout,
-	}, nil, &voxel_gpu.finalize_heavy_queue_pipeline))
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = build_heavy_stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&voxel_gpu.build_heavy_queue_pipeline,
+		),
+	)
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = finalize_heavy_stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&voxel_gpu.finalize_heavy_queue_pipeline,
+		),
+	)
 
 	voxel_render_pipeline_create()
 
@@ -506,8 +578,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = light_seed_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = light_seed_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -520,8 +592,8 @@ voxel_gpu_init :: proc() {
 			{},
 			1,
 			&vk.ComputePipelineCreateInfo {
-				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
-				stage  = light_propagate_stage,
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = light_propagate_stage,
 				layout = app.computePipelineLayout,
 			},
 			nil,
@@ -529,37 +601,41 @@ voxel_gpu_init :: proc() {
 		),
 	)
 
-	pool_sizes := [3]vk.DescriptorPoolSize {
+	pool_sizes := [4]vk.DescriptorPoolSize {
 		{type = .STORAGE_BUFFER, descriptorCount = DESCRIPTOR_SET_BINDING_COUNT},
 		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 2},
-		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 2},
+		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 3},
+		{type = .STORAGE_IMAGE, descriptorCount = RT_DESCRIPTOR_BINDING_RT_GLOBALS},
 	}
 	vk_check(
 		vk.CreateDescriptorPool(
 			app.vkDevice,
 			&vk.DescriptorPoolCreateInfo {
-				sType         = .DESCRIPTOR_POOL_CREATE_INFO,
+				sType = .DESCRIPTOR_POOL_CREATE_INFO,
 				poolSizeCount = len(pool_sizes),
-				pPoolSizes    = &pool_sizes[0],
-				maxSets       = 1,
+				pPoolSizes = &pool_sizes[0],
+				maxSets = 2,
 			},
 			nil,
 			&voxel_gpu.descriptor_pool,
 		),
 	)
-	layout := app.descriptorSetLayout
+	set_layouts := [2]vk.DescriptorSetLayout{app.descriptorSetLayout, app.rtDescriptorSetLayout}
+	descriptor_sets: [2]vk.DescriptorSet
 	vk_check(
 		vk.AllocateDescriptorSets(
 			app.vkDevice,
 			&vk.DescriptorSetAllocateInfo {
-				sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
-				descriptorPool     = voxel_gpu.descriptor_pool,
-				descriptorSetCount = 1,
-				pSetLayouts        = &layout,
+				sType = .DESCRIPTOR_SET_ALLOCATE_INFO,
+				descriptorPool = voxel_gpu.descriptor_pool,
+				descriptorSetCount = 2,
+				pSetLayouts = &set_layouts[0],
 			},
-			&voxel_gpu.descriptor_set,
+			&descriptor_sets[0],
 		),
 	)
+	voxel_gpu.descriptor_set = descriptor_sets[0]
+	voxel_gpu.descriptor_set_rt = descriptor_sets[1]
 
 	binding_buffers := [DESCRIPTOR_SET_BINDING_COUNT]vk.Buffer {
 		0  = voxel_gpu.scratch.handle,
@@ -602,7 +678,11 @@ voxel_gpu_init :: proc() {
 	for buffer, i in binding_buffers {
 		if i == 8 || i == 9 do continue // texturas, abaixo
 		if i == 21 || i == 25 do continue // UBOs dinâmicos, writes especiais abaixo
-		buffer_infos[i] = {buffer = buffer, offset = 0, range = vk.DeviceSize(vk.WHOLE_SIZE)}
+		buffer_infos[i] = {
+			buffer = buffer,
+			offset = 0,
+			range  = vk.DeviceSize(vk.WHOLE_SIZE),
+		}
 		writes[write_count] = {
 			sType           = .WRITE_DESCRIPTOR_SET,
 			dstSet          = voxel_gpu.descriptor_set,
@@ -616,8 +696,16 @@ voxel_gpu_init :: proc() {
 	}
 
 	image_infos := [2]vk.DescriptorImageInfo {
-		{sampler = voxel_gpu.texture_sampler, imageView = voxel_gpu.albedo_palette_view, imageLayout = .SHADER_READ_ONLY_OPTIMAL},
-		{sampler = voxel_gpu.texture_sampler, imageView = voxel_gpu.pbr_dummy_view, imageLayout = .SHADER_READ_ONLY_OPTIMAL},
+		{
+			sampler = voxel_gpu.texture_sampler,
+			imageView = voxel_gpu.albedo_palette_view,
+			imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+		},
+		{
+			sampler = voxel_gpu.texture_sampler,
+			imageView = voxel_gpu.pbr_dummy_view,
+			imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+		},
 	}
 	buffer_infos[21] = {
 		buffer = voxel_gpu.target_highlight_ubo.handle,
@@ -634,7 +722,7 @@ voxel_gpu_init :: proc() {
 		pBufferInfo     = &buffer_infos[21],
 	}
 	write_count += 1
-	
+
 	buffer_infos[25] = {
 		buffer = voxel_gpu.light_globals_ubo.handle,
 		offset = 0,
@@ -664,39 +752,149 @@ voxel_gpu_init :: proc() {
 	}
 	vk.UpdateDescriptorSets(app.vkDevice, u32(write_count), raw_data(&writes), 0, nil)
 
+	voxel_rt_init()
+
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.scratch.handle, .BUFFER, "scratch_dense")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.occupancy_pool.handle, .BUFFER, "occupancy_pool")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.material_plane_pool.handle, .BUFFER, "material_plane_pool")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.chunk_headers.handle, .BUFFER, "chunk_headers")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.visible_chunks.handle, .BUFFER, "visible_chunks")
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.occupancy_pool.handle,
+		.BUFFER,
+		"occupancy_pool",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.material_plane_pool.handle,
+		.BUFFER,
+		"material_plane_pool",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.chunk_headers.handle,
+		.BUFFER,
+		"chunk_headers",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.visible_chunks.handle,
+		.BUFFER,
+		"visible_chunks",
+	)
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.work_queue.handle, .BUFFER, "work_queue")
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.edit_jobs.handle, .BUFFER, "edit_jobs")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.voxel_edits.handle, .BUFFER, "voxel_edits")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.edit_results.handle, .BUFFER, "edit_results")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.mirror_export_ring.handle, .BUFFER, "mirror_export_ring")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.mirror_heightmap_ring.handle, .BUFFER, "mirror_heightmap_ring")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.chunk_result_flags.handle, .BUFFER, "chunk_result_flags")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.template_uvs.handle, .BUFFER, "template_uvs")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.target_highlight_ubo.handle, .BUFFER, "target_highlight_ubo")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.biome_definitions.handle, .BUFFER, "biome_definitions")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.biome_noise_layers.handle, .BUFFER, "biome_noise_layers")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.biome_globals.handle, .BUFFER, "biome_globals")
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.voxel_edits.handle,
+		.BUFFER,
+		"voxel_edits",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.edit_results.handle,
+		.BUFFER,
+		"edit_results",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.mirror_export_ring.handle,
+		.BUFFER,
+		"mirror_export_ring",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.mirror_heightmap_ring.handle,
+		.BUFFER,
+		"mirror_heightmap_ring",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.chunk_result_flags.handle,
+		.BUFFER,
+		"chunk_result_flags",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.template_uvs.handle,
+		.BUFFER,
+		"template_uvs",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.target_highlight_ubo.handle,
+		.BUFFER,
+		"target_highlight_ubo",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.biome_definitions.handle,
+		.BUFFER,
+		"biome_definitions",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.biome_noise_layers.handle,
+		.BUFFER,
+		"biome_noise_layers",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.biome_globals.handle,
+		.BUFFER,
+		"biome_globals",
+	)
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.chunk_grid.handle, .BUFFER, "chunk_grid")
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_pool.handle, .BUFFER, "light_pool")
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_jobs.handle, .BUFFER, "light_jobs")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_globals_ubo.handle, .BUFFER, "light_globals_ubo")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_seed_pipeline, .PIPELINE, "pipeline_light_seed")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_propagate_pipeline, .PIPELINE, "pipeline_light_propagate")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.generation_pipeline, .PIPELINE, "pipeline_generate")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.packing_pipeline, .PIPELINE, "pipeline_pack")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.edit_pipeline, .PIPELINE, "pipeline_apply_voxel_edits")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.build_work_queue_pipeline, .PIPELINE, "pipeline_build_work_queue")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.finalize_work_queue_pipeline, .PIPELINE, "pipeline_finalize_work_queue")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.mesh_pipeline, .PIPELINE, "pipeline_mesh_draw")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.build_heavy_queue_pipeline, .PIPELINE, "pipeline_build_heavy_queue")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.finalize_heavy_queue_pipeline, .PIPELINE, "pipeline_finalize_heavy_queue")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_pipeline, .PIPELINE, "pipeline_heavy_mesh_draw")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_prepass_pipeline, .PIPELINE, "pipeline_heavy_mesh_prepass")
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.light_globals_ubo.handle,
+		.BUFFER,
+		"light_globals_ubo",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.light_seed_pipeline,
+		.PIPELINE,
+		"pipeline_light_seed",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.light_propagate_pipeline,
+		.PIPELINE,
+		"pipeline_light_propagate",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.generation_pipeline,
+		.PIPELINE,
+		"pipeline_generate",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.packing_pipeline,
+		.PIPELINE,
+		"pipeline_pack",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.edit_pipeline,
+		.PIPELINE,
+		"pipeline_apply_voxel_edits",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.build_work_queue_pipeline,
+		.PIPELINE,
+		"pipeline_build_work_queue",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.finalize_work_queue_pipeline,
+		.PIPELINE,
+		"pipeline_finalize_work_queue",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.mesh_pipeline,
+		.PIPELINE,
+		"pipeline_mesh_draw",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.build_heavy_queue_pipeline,
+		.PIPELINE,
+		"pipeline_build_heavy_queue",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.finalize_heavy_queue_pipeline,
+		.PIPELINE,
+		"pipeline_finalize_heavy_queue",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_pipeline,
+		.PIPELINE,
+		"pipeline_heavy_mesh_draw",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.heavy_mesh_prepass_pipeline,
+		.PIPELINE,
+		"pipeline_heavy_mesh_prepass",
+	)
 
 	debug_texture_parity()
 	log.info("Recursos GPU do voxel engine inicializados")
@@ -704,6 +902,7 @@ voxel_gpu_init :: proc() {
 
 voxel_gpu_destroy :: proc() {
 	log.info("Destruindo recursos GPU do voxel engine")
+	voxel_rt_destroy()
 	vk.DestroyDescriptorPool(app.vkDevice, voxel_gpu.descriptor_pool, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_pipeline, nil)
@@ -720,6 +919,7 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.packing_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.generation_pipeline, nil)
+	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.rt_shader_module, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.render_shader_module, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.edit_shader_module, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.shader_module, nil)
@@ -739,7 +939,11 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.pbr_dummy_view, nil)
 	vma.DestroyImage(app.vmaAllocator, voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation)
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.albedo_palette_view, nil)
-	vma.DestroyImage(app.vmaAllocator, voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation)
+	vma.DestroyImage(
+		app.vmaAllocator,
+		voxel_gpu.albedo_palette_image,
+		voxel_gpu.albedo_palette_allocation,
+	)
 
 	gpu_buffer_destroy(&voxel_gpu.light_jobs)
 	gpu_buffer_destroy(&voxel_gpu.light_pool)
@@ -781,10 +985,14 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 	record: ChunkRecord
 	page: ^MirrorChunkPage
 	found := false
-	
+
 	for c, r in ve.active_chunks {
 		p, ok := ve.mirror.pages[c]
-		if r.state != .GENERATING && ok && p.state == .MATERIALIZED && c.y * CHUNK_SIZE <= 1 && (c.y + 1) * CHUNK_SIZE > 0 {
+		if r.state != .GENERATING &&
+		   ok &&
+		   p.state == .MATERIALIZED &&
+		   c.y * CHUNK_SIZE <= 1 &&
+		   (c.y + 1) * CHUNK_SIZE > 0 {
 			coord, record, page, found = c, r, p, true
 			break
 		}
@@ -830,13 +1038,25 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		vk_check(
 			vk.BeginCommandBuffer(
 				cmd,
-				&vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}},
+				&vk.CommandBufferBeginInfo {
+					sType = .COMMAND_BUFFER_BEGIN_INFO,
+					flags = {.ONE_TIME_SUBMIT},
+				},
 			),
 		)
-		vk.CmdCopyBuffer(cmd, voxel_gpu.template_vertices.handle, vtx_rb.handle, 1, &vk.BufferCopy{size = vtx_size})
-		
+		vk.CmdCopyBuffer(
+			cmd,
+			voxel_gpu.template_vertices.handle,
+			vtx_rb.handle,
+			1,
+			&vk.BufferCopy{size = vtx_size},
+		)
+
 		if uv_size > 0 {
-			uv_copy := vk.BufferCopy{dstOffset = vtx_size, size = uv_size}
+			uv_copy := vk.BufferCopy {
+				dstOffset = vtx_size,
+				size      = uv_size,
+			}
 			vk.CmdCopyBuffer(cmd, voxel_gpu.template_uvs.handle, vtx_rb.handle, 1, &uv_copy)
 		}
 		vk_check(vk.EndCommandBuffer(cmd))
@@ -845,10 +1065,10 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 				app.queues[.Compute].queue,
 				1,
 				&vk.SubmitInfo2 {
-					sType                  = .SUBMIT_INFO_2,
+					sType = .SUBMIT_INFO_2,
 					commandBufferInfoCount = 1,
-					pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+					pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+						sType = .COMMAND_BUFFER_SUBMIT_INFO,
 						commandBuffer = cmd,
 					},
 				},
@@ -861,34 +1081,45 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		vtx_errors := 0
 		if voxel_assets.loaded {
 			for v, i in voxel_assets.vertices {
-				if gpu_vertices[i] != v { vtx_errors += 1 }
+				if gpu_vertices[i] != v {vtx_errors += 1}
 			}
 		} else {
 			for v, i in BUILTIN_CUBE_VERTICES {
-				if gpu_vertices[i].xyz != v { vtx_errors += 1 }
+				if gpu_vertices[i].xyz != v {vtx_errors += 1}
 			}
 			for v, i in BUILTIN_PLANT_VERTICES {
-				if gpu_vertices[24 + i].xyz != v { vtx_errors += 1 }
+				if gpu_vertices[24 + i].xyz != v {vtx_errors += 1}
 			}
 		}
 		if vtx_errors == 0 {
 			if voxel_assets.loaded {
-				log.infof("DEBUG READBACK OK: template_vertices ({} vértices, stride 16) == assets JSON", vertex_count)
+				log.infof(
+					"DEBUG READBACK OK: template_vertices ({} vértices, stride 16) == assets JSON",
+					vertex_count,
+				)
 			} else {
-				log.info("DEBUG READBACK OK: template_vertices (32 vértices, stride 16) == built-ins (cubo 24 + planta 8)")
+				log.info(
+					"DEBUG READBACK OK: template_vertices (32 vértices, stride 16) == built-ins (cubo 24 + planta 8)",
+				)
 			}
 		} else {
-			log.errorf("DEBUG READBACK FALHOU: template_vertices — {} vértices divergentes", vtx_errors)
+			log.errorf(
+				"DEBUG READBACK FALHOU: template_vertices — {} vértices divergentes",
+				vtx_errors,
+			)
 		}
 
 		if uv_size > 0 {
 			gpu_uvs := cast([^][2]f32)mem.ptr_offset(cast(^u8)vtx_mapped, int(vtx_size))
 			uv_errors := 0
 			for uv, i in voxel_assets.uvs {
-				if gpu_uvs[i] != uv { uv_errors += 1 }
+				if gpu_uvs[i] != uv {uv_errors += 1}
 			}
 			if uv_errors == 0 {
-				log.infof("DEBUG READBACK OK: template_uvs ({} UVs, stride 8) == assets JSON", uv_count)
+				log.infof(
+					"DEBUG READBACK OK: template_uvs ({} UVs, stride 8) == assets JSON",
+					uv_count,
+				)
 			} else {
 				log.errorf("DEBUG READBACK FALHOU: template_uvs — {} UVs divergentes", uv_errors)
 			}
@@ -910,21 +1141,24 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 	vk_check(
 		vk.BeginCommandBuffer(
 			cmd,
-			&vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}},
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
 		),
 	)
 	copies := [3]vk.BufferCopy {
-		{ // header
+		{ 	// header
 			srcOffset = vk.DeviceSize(slot) * header_size,
 			dstOffset = 0,
 			size      = header_size,
 		},
-		{ // ocupação
+		{ 	// ocupação
 			srcOffset = vk.DeviceSize(slot) * occupancy_size,
 			dstOffset = header_size,
 			size      = occupancy_size,
 		},
-		{ // planos
+		{ 	// planos
 			srcOffset = vk.DeviceSize(slot) * planes_size,
 			dstOffset = header_size + occupancy_size,
 			size      = planes_size,
@@ -948,9 +1182,9 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 			app.queues[.Compute].queue,
 			1,
 			&vk.SubmitInfo2 {
-				sType                  = .SUBMIT_INFO_2,
+				sType = .SUBMIT_INFO_2,
 				commandBufferInfoCount = 1,
-				pCommandBufferInfos    = &cmd_info,
+				pCommandBufferInfos = &cmd_info,
 			},
 			{},
 		),
@@ -959,7 +1193,10 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 
 	header := cast(^ChunkHeader)readback_mapped
 	occupancy := cast([^]u32)mem.ptr_offset(cast(^u8)readback_mapped, int(header_size))
-	planes := cast([^]u32)mem.ptr_offset(cast(^u8)readback_mapped, int(header_size + occupancy_size))
+	planes := cast([^]u32)mem.ptr_offset(
+		cast(^u8)readback_mapped,
+		int(header_size + occupancy_size),
+	)
 
 	errors := 0
 	solid := 0
@@ -995,7 +1232,9 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 			}
 		}
 	} else {
-		log.info("DEBUG READBACK: chunk sem página MATERIALIZED no mirror — checagem denso pulada (invariantes estruturais mantidas)")
+		log.info(
+			"DEBUG READBACK: chunk sem página MATERIALIZED no mirror — checagem denso pulada (invariantes estruturais mantidas)",
+		)
 	}
 
 	if header.palette[0] != 0 {
@@ -1006,18 +1245,38 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		if errors == 0 {
 			log.infof(
 				"DEBUG READBACK OK: chunk {} slot {} — packed == mirror denso ({} voxels, {} sólidos, paleta {}, planos {}, flags {})",
-				coord, slot, CHUNK_VOXEL_COUNT, solid, header.palette_size, header.plane_count, header.flags,
+				coord,
+				slot,
+				CHUNK_VOXEL_COUNT,
+				solid,
+				header.palette_size,
+				header.plane_count,
+				header.flags,
 			)
 		} else {
-			log.errorf("DEBUG READBACK FALHOU: chunk {} slot {} — {} divergências packed×denso", coord, slot, errors)
+			log.errorf(
+				"DEBUG READBACK FALHOU: chunk {} slot {} — {} divergências packed×denso",
+				coord,
+				slot,
+				errors,
+			)
 		}
 	} else if errors == 0 {
 		log.infof(
 			"DEBUG READBACK OK: chunk {} slot {} — invariantes estruturais (paleta {}, planos {}, flags {})",
-			coord, slot, header.palette_size, header.plane_count, header.flags,
+			coord,
+			slot,
+			header.palette_size,
+			header.plane_count,
+			header.flags,
 		)
 	} else {
-		log.errorf("DEBUG READBACK FALHOU: chunk {} slot {} — {} divergências estruturais", coord, slot, errors)
+		log.errorf(
+			"DEBUG READBACK FALHOU: chunk {} slot {} — {} divergências estruturais",
+			coord,
+			slot,
+			errors,
+		)
 	}
 }
 
@@ -1058,20 +1317,64 @@ debug_texture_parity :: proc() {
 	}
 	cmd := voxel_gpu.compute_command_buffers[0]
 	vk_check(vk.ResetCommandBuffer(cmd, {}))
-	vk_check(vk.BeginCommandBuffer(cmd, &vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}}))
-	vk.CmdPipelineBarrier2(cmd, &vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_src})
+	vk_check(
+		vk.BeginCommandBuffer(
+			cmd,
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
+		),
+	)
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = 1,
+			pImageMemoryBarriers = &to_src,
+		},
+	)
 	region := vk.BufferImageCopy {
-		imageSubresource = {aspectMask = {.COLOR}, mipLevel = 0, baseArrayLayer = 0, layerCount = layers},
+		imageSubresource = {
+			aspectMask = {.COLOR},
+			mipLevel = 0,
+			baseArrayLayer = 0,
+			layerCount = layers,
+		},
 		imageExtent = {width = w, height = h, depth = 1},
 	}
-	vk.CmdCopyImageToBuffer(cmd, voxel_gpu.albedo_palette_image, .TRANSFER_SRC_OPTIMAL, readback.handle, 1, &region)
-	vk.CmdPipelineBarrier2(cmd, &vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &back_to_read})
+	vk.CmdCopyImageToBuffer(
+		cmd,
+		voxel_gpu.albedo_palette_image,
+		.TRANSFER_SRC_OPTIMAL,
+		readback.handle,
+		1,
+		&region,
+	)
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = 1,
+			pImageMemoryBarriers = &back_to_read,
+		},
+	)
 	vk_check(vk.EndCommandBuffer(cmd))
-	vk_check(vk.QueueSubmit2(app.queues[.Compute].queue, 1, &vk.SubmitInfo2 {
-		sType = .SUBMIT_INFO_2,
-		commandBufferInfoCount = 1,
-		pCommandBufferInfos = &vk.CommandBufferSubmitInfo{sType = .COMMAND_BUFFER_SUBMIT_INFO, commandBuffer = cmd},
-	}, {}))
+	vk_check(
+		vk.QueueSubmit2(
+			app.queues[.Compute].queue,
+			1,
+			&vk.SubmitInfo2 {
+				sType = .SUBMIT_INFO_2,
+				commandBufferInfoCount = 1,
+				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+					sType = .COMMAND_BUFFER_SUBMIT_INFO,
+					commandBuffer = cmd,
+				},
+			},
+			{},
+		),
+	)
 	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
 
 	gpu_pixels := cast([^]u8)mapped
@@ -1082,7 +1385,10 @@ debug_texture_parity :: proc() {
 	if errors == 0 {
 		log.infof(
 			"DEBUG TEXTURE PARITY OK: albedo readback == texture_pixels ({}x{}x{} camadas, {} bytes, flip incluído)",
-			w, h, layers, size,
+			w,
+			h,
+			layers,
+			size,
 		)
 	} else {
 		log.errorf("DEBUG TEXTURE PARITY FALHOU: {} bytes divergentes de {}", errors, size)
@@ -1100,7 +1406,12 @@ debug_validate_run :: proc(ve: ^VoxelEngine) {
 }
 
 @(private)
-debug_readback_decode_voxels :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate, local_voxels: [][3]i32, tag: string) {
+debug_readback_decode_voxels :: proc(
+	ve: ^VoxelEngine,
+	chunk_coord: ChunkCoordinate,
+	local_voxels: [][3]i32,
+	tag: string,
+) {
 	record, found := ve.active_chunks[chunk_coord]
 	if !found || record.state == .GENERATING || record.state == .EMPTY {
 		log.infof("DEBUG VOXEL {}: chunk {} ausente/gerando/vazio", tag, chunk_coord)
@@ -1120,12 +1431,19 @@ debug_readback_decode_voxels :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordin
 	vk_check(
 		vk.BeginCommandBuffer(
 			cmd,
-			&vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}},
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
 		),
 	)
 	copies := [2]vk.BufferCopy {
 		{srcOffset = vk.DeviceSize(slot) * header_size, dstOffset = 0, size = header_size},
-		{srcOffset = vk.DeviceSize(slot) * planes_size, dstOffset = header_size, size = planes_size},
+		{
+			srcOffset = vk.DeviceSize(slot) * planes_size,
+			dstOffset = header_size,
+			size = planes_size,
+		},
 	}
 	vk.CmdCopyBuffer(cmd, voxel_gpu.chunk_headers.handle, readback.handle, 1, &copies[0])
 	vk.CmdCopyBuffer(cmd, voxel_gpu.material_plane_pool.handle, readback.handle, 1, &copies[1])
@@ -1135,10 +1453,10 @@ debug_readback_decode_voxels :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordin
 			app.queues[.Compute].queue,
 			1,
 			&vk.SubmitInfo2 {
-				sType                  = .SUBMIT_INFO_2,
+				sType = .SUBMIT_INFO_2,
 				commandBufferInfoCount = 1,
-				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+					sType = .COMMAND_BUFFER_SUBMIT_INFO,
 					commandBuffer = cmd,
 				},
 			},
@@ -1198,12 +1516,19 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 	vk_check(
 		vk.BeginCommandBuffer(
 			cmd,
-			&vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}},
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
 		),
 	)
 	copies := [2]vk.BufferCopy {
 		{srcOffset = vk.DeviceSize(slot) * header_size, dstOffset = 0, size = header_size},
-		{srcOffset = vk.DeviceSize(slot) * planes_size, dstOffset = header_size, size = planes_size},
+		{
+			srcOffset = vk.DeviceSize(slot) * planes_size,
+			dstOffset = header_size,
+			size = planes_size,
+		},
 	}
 	vk.CmdCopyBuffer(cmd, voxel_gpu.chunk_headers.handle, readback.handle, 1, &copies[0])
 	vk.CmdCopyBuffer(cmd, voxel_gpu.material_plane_pool.handle, readback.handle, 1, &copies[1])
@@ -1213,10 +1538,10 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 			app.queues[.Compute].queue,
 			1,
 			&vk.SubmitInfo2 {
-				sType                  = .SUBMIT_INFO_2,
+				sType = .SUBMIT_INFO_2,
 				commandBufferInfoCount = 1,
-				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+					sType = .COMMAND_BUFFER_SUBMIT_INFO,
 					commandBuffer = cmd,
 				},
 			},
@@ -1255,10 +1580,13 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 			page.edit_seq,
 		)
 	} else {
-		log.errorf("DEBUG MIRROR PARITY FALHOU: chunk {} — {} divergências", chunk_coord, divergences)
+		log.errorf(
+			"DEBUG MIRROR PARITY FALHOU: chunk {} — {} divergências",
+			chunk_coord,
+			divergences,
+		)
 	}
 }
-
 
 
 @(private)
@@ -1345,7 +1673,10 @@ upload_asset_textures :: proc() {
 
 	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
 		gpu_image_2d_array_create(w, h, layers)
-	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(voxel_gpu.albedo_palette_image, layers)
+	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
+		voxel_gpu.albedo_palette_image,
+		layers,
+	)
 
 	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1)
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
@@ -1372,7 +1703,9 @@ upload_asset_textures :: proc() {
 		raw_data(voxel_assets.texture_pixels),
 		vk.DeviceSize(len(voxel_assets.texture_pixels)),
 		voxel_gpu.albedo_palette_image,
-		w, h, layers,
+		w,
+		h,
+		layers,
 	)
 
 	black := [4]u8{0, 0, 0, 255}
@@ -1393,12 +1726,30 @@ upload_builtin_templates :: proc() {
 	plant_verts := BUILTIN_PLANT_VERTICES
 
 	cube_uvs: [24][2]f32 = {
-		{0, 0}, {1, 0}, {1, 1}, {0, 1}, // -X (z,y)
-		{0, 0}, {1, 0}, {1, 1}, {0, 1}, // +X (z,y)
-		{0, 0}, {1, 0}, {1, 1}, {0, 1}, // +Y
-		{0, 0}, {1, 0}, {1, 1}, {0, 1}, // -Y (x,z)
-		{0, 0}, {1, 0}, {1, 1}, {0, 1}, // +Z (x,y)
-		{0, 0}, {0, 1}, {1, 0}, {1, 1}, // -Z (x,y)
+		{0, 0},
+		{1, 0},
+		{1, 1},
+		{0, 1}, // -X (z,y)
+		{0, 0},
+		{1, 0},
+		{1, 1},
+		{0, 1}, // +X (z,y)
+		{0, 0},
+		{1, 0},
+		{1, 1},
+		{0, 1}, // +Y
+		{0, 0},
+		{1, 0},
+		{1, 1},
+		{0, 1}, // -Y (x,z)
+		{0, 0},
+		{1, 0},
+		{1, 1},
+		{0, 1}, // +Z (x,y)
+		{0, 0},
+		{0, 1},
+		{1, 0},
+		{1, 1}, // -Z (x,y)
 	}
 	plant_uvs := [8][2]f32{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}
 	log.assert(validate_template(cube_verts[:], cube_tris[:]), "template cubo inválido")
@@ -1407,24 +1758,24 @@ upload_builtin_templates :: proc() {
 	log.assert(validate_template_uvs(2, plant_uvs[:]), "UVs do template planta fora de [0,1]²")
 
 	templates := [3]MeshTemplate {
-		{uv_offset = NO_TEMPLATE_UV_OFFSET}, 
+		{uv_offset = NO_TEMPLATE_UV_OFFSET},
 		{
-			vertex_offset   = 0,
-			vertex_count    = 24,
+			vertex_offset = 0,
+			vertex_count = 24,
 			triangle_offset = 0,
-			triangle_count  = 12,
+			triangle_count = 12,
 			worst_case_tris = compute_worst_case_tris(cube_tris[:]),
-			flags           = TEMPLATE_FLAG_HAS_FLUSH_FACES,
-			uv_offset       = 0,
+			flags = TEMPLATE_FLAG_HAS_FLUSH_FACES | TEMPLATE_FLAG_FULL_CUBE,
+			uv_offset = 0,
 		},
-		{ 
-			vertex_offset   = 24,
-			vertex_count    = 8,
+		{
+			vertex_offset = 24,
+			vertex_count = 8,
 			triangle_offset = 12,
-			triangle_count  = 4,
+			triangle_count = 4,
 			worst_case_tris = compute_worst_case_tris(plant_tris[:4]),
-			flags           = 0,
-			uv_offset       = 24,
+			flags = 0,
+			uv_offset = 24,
 		},
 	}
 
@@ -1449,30 +1800,39 @@ upload_builtin_templates :: proc() {
 upload_block_registry :: proc() {
 	registry: [BLOCK_REGISTRY_CAPACITY]BlockDefinition
 
-	registry[1] = BlockDefinition{
+	registry[1] = BlockDefinition {
 		mesh_template_index = 1,
-		albedo_faces = {2, 2, 1, 2, 2, 2},
+		albedo_faces        = {2, 2, 1, 2, 2, 2},
 	}
-	registry[2] = BlockDefinition{
+	registry[2] = BlockDefinition {
 		mesh_template_index = 1,
-		albedo_faces = {2, 2, 2, 2, 2, 2},
+		albedo_faces        = {2, 2, 2, 2, 2, 2},
 	}
-	registry[3] = BlockDefinition{
+	registry[3] = BlockDefinition {
 		mesh_template_index = 1,
-		albedo_faces = {3, 3, 3, 3, 3, 3},
+		albedo_faces        = {3, 3, 3, 3, 3, 3},
 	}
 
-	registry[4] = BlockDefinition{
+	registry[4] = BlockDefinition {
 		mesh_template_index = 2,
-		flags = BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_NON_SOLID,
-		albedo_faces = {4, 4, 4, 4, 4, 4},
+		flags               = BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_NON_SOLID,
+		albedo_faces        = {4, 4, 4, 4, 4, 4},
 	}
 	upload_to_device_buffer(&registry, size_of(registry), voxel_gpu.block_registry.handle)
-	log.infof("VS-21 fallback grama albedo_faces FACE_NORMALS(+X,-X,+Y,-Y,+Z,-Z) = {} (camadas: 1=grama, 2=terra)", registry[1].albedo_faces)
+	log.infof(
+		"VS-21 fallback grama albedo_faces FACE_NORMALS(+X,-X,+Y,-Y,+Z,-Z) = {} (camadas: 1=grama, 2=terra)",
+		registry[1].albedo_faces,
+	)
 }
 
 @(private)
-gpu_buffer_create_host :: proc(size: vk.DeviceSize, usage: vk.BufferUsageFlags) -> (buffer: GpuBuffer, mapped: rawptr) {
+gpu_buffer_create_host :: proc(
+	size: vk.DeviceSize,
+	usage: vk.BufferUsageFlags,
+) -> (
+	buffer: GpuBuffer,
+	mapped: rawptr,
+) {
 	return gpu_buffer_create_host_flags(size, usage, {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED})
 }
 
@@ -1483,9 +1843,9 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 		vk.CreateShaderModule(
 			app.vkDevice,
 			&vk.ShaderModuleCreateInfo {
-				sType    = .SHADER_MODULE_CREATE_INFO,
+				sType = .SHADER_MODULE_CREATE_INFO,
 				codeSize = len(shader_code),
-				pCode    = cast(^u32)raw_data(shader_code),
+				pCode = cast(^u32)raw_data(shader_code),
 			},
 			nil,
 			&module,
@@ -1494,12 +1854,14 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 	return
 }
 
-@(private)
-gpu_buffer_create_host_flags :: proc(
+	gpu_buffer_create_host_flags :: proc(
 	size: vk.DeviceSize,
 	usage: vk.BufferUsageFlags,
 	flags: vma.AllocationCreateFlags,
-) -> (buffer: GpuBuffer, mapped: rawptr) {
+) -> (
+	buffer: GpuBuffer,
+	mapped: rawptr,
+) {
 	buffer.size = size
 	buffer_info := vk.BufferCreateInfo {
 		sType       = .BUFFER_CREATE_INFO,
@@ -1513,7 +1875,14 @@ gpu_buffer_create_host_flags :: proc(
 	}
 	info: vma.AllocationInfo
 	vk_check(
-		vma.CreateBuffer(app.vmaAllocator, buffer_info, allocation_info, &buffer.handle, &buffer.allocation, &info),
+		vma.CreateBuffer(
+			app.vmaAllocator,
+			buffer_info,
+			allocation_info,
+			&buffer.handle,
+			&buffer.allocation,
+			&info,
+		),
 	)
 	mapped = info.pMappedData
 	return
@@ -1557,16 +1926,16 @@ gpu_image_2d_array_create :: proc(
 ) {
 	families := [2]u32{app.queues[.Graphics].familyIndex, app.queues[.Compute].familyIndex}
 	image_info := vk.ImageCreateInfo {
-		sType       = .IMAGE_CREATE_INFO,
-		imageType   = .D2,
-		format      = .R8G8B8A8_UNORM,
-		extent      = {width = width, height = height, depth = 1},
-		mipLevels   = 1,
+		sType = .IMAGE_CREATE_INFO,
+		imageType = .D2,
+		format = .R8G8B8A8_UNORM,
+		extent = {width = width, height = height, depth = 1},
+		mipLevels = 1,
 		arrayLayers = layers,
-		samples     = {._1},
-		tiling      = .OPTIMAL,
+		samples = {._1},
+		tiling = .OPTIMAL,
 		// VS-21 (AC-01): TRANSFER_SRC para o readback de paridade de textura.
-		usage       = {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
+		usage = {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
 	}
 	if families[0] != families[1] {
 		image_info.sharingMode = .CONCURRENT
@@ -1576,7 +1945,9 @@ gpu_image_2d_array_create :: proc(
 	allocation_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
 	}
-	vk_check(vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image, &allocation, nil))
+	vk_check(
+		vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image, &allocation, nil),
+	)
 	return
 }
 
@@ -1600,7 +1971,12 @@ gpu_image_2d_array_view_create :: proc(image: vk.Image, layers: u32) -> (view: v
 }
 
 @(private)
-upload_to_device_image :: proc(pixels: rawptr, size: vk.DeviceSize, dst: vk.Image, width, height, layers: u32) {
+upload_to_device_image :: proc(
+	pixels: rawptr,
+	size: vk.DeviceSize,
+	dst: vk.Image,
+	width, height, layers: u32,
+) {
 	staging, staging_mapped := gpu_buffer_create_host(size, {.TRANSFER_SRC})
 	mem.copy(staging_mapped, pixels, int(size))
 	defer gpu_buffer_destroy(&staging)
@@ -1610,7 +1986,10 @@ upload_to_device_image :: proc(pixels: rawptr, size: vk.DeviceSize, dst: vk.Imag
 	vk_check(
 		vk.BeginCommandBuffer(
 			cmd,
-			&vk.CommandBufferBeginInfo{sType = .COMMAND_BUFFER_BEGIN_INFO, flags = {.ONE_TIME_SUBMIT}},
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
 		),
 	)
 
@@ -1626,12 +2005,16 @@ upload_to_device_image :: proc(pixels: rawptr, size: vk.DeviceSize, dst: vk.Imag
 	}
 	vk.CmdPipelineBarrier2(
 		cmd,
-		&vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_transfer},
+		&vk.DependencyInfo {
+			sType = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = 1,
+			pImageMemoryBarriers = &to_transfer,
+		},
 	)
 
 	region := vk.BufferImageCopy {
 		imageSubresource = {aspectMask = {.COLOR}, layerCount = layers},
-		imageExtent      = {width = width, height = height, depth = 1},
+		imageExtent = {width = width, height = height, depth = 1},
 	}
 	vk.CmdCopyBufferToImage(cmd, staging.handle, dst, .TRANSFER_DST_OPTIMAL, 1, &region)
 
@@ -1647,7 +2030,11 @@ upload_to_device_image :: proc(pixels: rawptr, size: vk.DeviceSize, dst: vk.Imag
 	}
 	vk.CmdPipelineBarrier2(
 		cmd,
-		&vk.DependencyInfo{sType = .DEPENDENCY_INFO, imageMemoryBarrierCount = 1, pImageMemoryBarriers = &to_read},
+		&vk.DependencyInfo {
+			sType = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = 1,
+			pImageMemoryBarriers = &to_read,
+		},
 	)
 	vk_check(vk.EndCommandBuffer(cmd))
 
@@ -1676,7 +2063,10 @@ upload_palette_textures :: proc() {
 
 	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
 		gpu_image_2d_array_create(LAYER, LAYER, LAYERS)
-	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(voxel_gpu.albedo_palette_image, LAYERS)
+	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
+		voxel_gpu.albedo_palette_image,
+		LAYERS,
+	)
 
 	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1)
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
@@ -1685,16 +2075,16 @@ upload_palette_textures :: proc() {
 		vk.CreateSampler(
 			app.vkDevice,
 			&vk.SamplerCreateInfo {
-				sType = .SAMPLER_CREATE_INFO,
+				sType        = .SAMPLER_CREATE_INFO,
 				// VS-21 (REQ-TEX-03): NEAREST sem mipmaps — texel nítido,
 				// sem blur; REPEAT preservado, um mip, maxLod = 0.
-				magFilter = .NEAREST,
-				minFilter = .NEAREST,
-				mipmapMode = .NEAREST,
+				magFilter    = .NEAREST,
+				minFilter    = .NEAREST,
+				mipmapMode   = .NEAREST,
 				addressModeU = .REPEAT,
 				addressModeV = .REPEAT,
 				addressModeW = .REPEAT,
-				maxLod = 0.0,
+				maxLod       = 0.0,
 			},
 			nil,
 			&voxel_gpu.texture_sampler,
@@ -1720,10 +2110,11 @@ upload_palette_textures :: proc() {
 		&pixels[0],
 		vk.DeviceSize(size_of(pixels)),
 		voxel_gpu.albedo_palette_image,
-		LAYER, LAYER, LAYERS,
+		LAYER,
+		LAYER,
+		LAYERS,
 	)
 
 	black := [4]u8{0, 0, 0, 255}
 	upload_to_device_image(&black, vk.DeviceSize(4), voxel_gpu.pbr_dummy_image, 1, 1, 1)
 }
-

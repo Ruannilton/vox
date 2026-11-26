@@ -1,5 +1,6 @@
 import common;
 import lighting;
+import rt;
 
 groupshared uint shared_item_offsets[BRICKS_PER_CHUNK]; // scan: offset do brick no lote do chunk
 groupshared uint shared_chunk_item_total;
@@ -264,8 +265,17 @@ float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
     return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal);
 }
 
+// ----------------------------------------------------------------------------
+// VS-24/T2.1: G-buffer MRT — posição/block_id, normal/metallic, albedo/roughness
+// ----------------------------------------------------------------------------
+struct GBufferOutput {
+    float4 gbuffer0 : SV_Target0; // posição mundo RGB + block_id A
+    float4 gbuffer1 : SV_Target1; // normal mundo RGB + metallic A
+    float4 gbuffer2 : SV_Target2; // albedo RGB + roughness A
+};
+
 [shader("fragment")]
-float4 shade_voxel(MeshVertex input) : SV_Target {
+GBufferOutput shade_voxel(MeshVertex input) {
     BlockDefinition def = global_block_registry[input.block_id];
     float3 normal = face_normal_from_derivatives(input);
     float4 albedo = resolve_albedo(input, def, normal);
@@ -274,15 +284,13 @@ float4 shade_voxel(MeshVertex input) : SV_Target {
         discard;
     }
 
-    float3 final_color = shade_surface(input.world_position, normal, albedo.rgb, input.block_id);
-
-    // VS-20 (REQ-GPL-02): realce do voxel-alvo da mira central.
-    if (target_highlight.target_valid != 0u
-        && all(int3(floor(input.world_position)) == target_highlight.target_voxel)) {
-        final_color *= 1.4;
-    }
-
-    return float4(final_color, 1.0);
+    // TODO(B): amostrar block_pbr_textures (binding 9) quando existir textura PBR real;
+    // por ora metallic/roughness vêm de base_metallic/base_roughness do registro.
+    GBufferOutput output;
+    output.gbuffer0 = float4(input.world_position, float(input.block_id));
+    output.gbuffer1 = float4(normal, def.base_metallic);
+    output.gbuffer2 = float4(albedo.rgb, def.base_roughness);
+    return output;
 }
 
 
@@ -292,4 +300,61 @@ void depth_prepass(MeshVertex input) {
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return; // opaco: nada a testar
     float3 normal = face_normal_from_derivatives(input);
     if (resolve_albedo(input, def, normal).a < 0.5) discard;
+}
+
+
+// ----------------------------------------------------------------------------
+// VS-24/T2.2: composite deferred na swapchain — direto (VS-23) + indireto × albedo
+// ----------------------------------------------------------------------------
+struct CompositeVertexOutput {
+    float4 clip_position : SV_Position;
+};
+
+[shader("vertex")]
+CompositeVertexOutput composite_vertex(uint vertex_index : SV_VertexID) {
+    float2 corner = float2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    CompositeVertexOutput output;
+    output.clip_position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    return output;
+}
+
+[shader("fragment")]
+float4 composite_image(CompositeVertexOutput input) : SV_Target {
+    int2 pixel = int2(input.clip_position.xy);
+
+    float4 gbuffer0 = gbuffer0_image[pixel];
+    uint block_id = uint(gbuffer0.w);
+    // VS-24/T2.1: céu marcado por block_id 0 (slot AR nunca renderizado nem reciclado).
+    if (block_id == 0u) {
+        return float4(0.0, 0.2, 0.8, 1.0);
+    }
+
+    float3 world_position = gbuffer0.xyz;
+    float4 gbuffer1 = gbuffer1_image[pixel];
+    float3 normal = normalize(gbuffer1.xyz);
+    float4 gbuffer2 = gbuffer2_image[pixel];
+    float3 albedo = gbuffer2.rgb;
+
+    float3 final_color = shade_surface(world_position, normal, albedo, block_id);
+
+    uint flags = uint(rt_globals.viewport_and_flags.w);
+    bool gi_enabled = (flags & 1u) != 0u;
+    uint debug_view = (flags >> 1u) & 3u;
+
+	// O composite consome a saída filtrada do atrous (VS-24/T4.2).
+    float3 indirect_radiance = filtered_output_image[pixel].rgb;
+    if (gi_enabled && debug_view != 1u) {
+        final_color += indirect_radiance * albedo;
+    }
+    if (debug_view == 2u) {
+        final_color = indirect_radiance * albedo;
+    }
+
+    // VS-20 (REQ-GPL-02): realce do voxel-alvo da mira central.
+    if (target_highlight.target_valid != 0u
+        && all(int3(floor(world_position)) == target_highlight.target_voxel)) {
+        final_color *= 1.4;
+    }
+
+    return float4(final_color, 1.0);
 }

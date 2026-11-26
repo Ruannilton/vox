@@ -55,6 +55,14 @@ setup_glfw_callbacks :: proc() {
 		},
 	)
 
+	glfw.SetScrollCallback(
+		app.glfwWindow,
+		proc "c" (window: glfw.WindowHandle, offset_x: f64, offset_y: f64) {
+			context = app.runtimeContext
+			ui_hud_on_scroll(offset_x, offset_y)
+		},
+	)
+
 	glfw.SetWindowCloseCallback(
 		app.glfwWindow,
 		proc "c" (window: glfw.WindowHandle) {

@@ -1,0 +1,430 @@
+import common;
+import lighting;
+
+// ----------------------------------------------------------------------------
+// VS-24 (ADR-PT1): path tracing / GI — contratos compartilhados (T0.3)
+// ----------------------------------------------------------------------------
+
+struct RayHit {
+    int3   voxel;
+    float3 face_normal;
+    float  t;
+    uint   block_id;
+    bool   hit;
+};
+
+// UBO por frame em voo (binding 7 do set 1). Push constants permanecem em 92 B.
+struct RtGlobals {
+    column_major float4x4 previous_view_projection_matrix;
+    // xyzw = width, height, frame_index, flags
+    // flags (máscara de bits): bit 0 = GI ativa; bits 1..2 = debug_view (0 normal, 1 direto, 2 indireto); bit 4 = histórico válido
+    float4 viewport_and_flags;
+    // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: reservado
+    float4 gi_parameters;
+    float4 previous_camera_position;
+};
+
+[[vk::binding(0, 1)]] RWTexture2D<float4> gbuffer0_image;        // R32G32B32A32_SFLOAT: posição mundo + block_id
+[[vk::binding(1, 1)]] RWTexture2D<float4> gbuffer1_image;        // R16G16B16A16_SFLOAT: normal + metallic
+[[vk::binding(2, 1)]] RWTexture2D<float4> gbuffer2_image;        // R8G8B8A8_UNORM: albedo + roughness
+[[vk::binding(3, 1)]] RWTexture2D<float4> radiance_image;        // R16G16B16A16_SFLOAT: radiância indireta da amostra atual
+[[vk::binding(4, 1)]] RWTexture2D<float4> history_a_image;       // R16G16B16A16_SFLOAT: histórico ping-pong A
+[[vk::binding(5, 1)]] RWTexture2D<float4> history_b_image;       // R16G16B16A16_SFLOAT: histórico ping-pong B
+[[vk::binding(6, 1)]] RWTexture2D<float4> filtered_output_image; // R16G16B16A16_SFLOAT: saída filtrada consumida pelo composite
+[[vk::binding(7, 1)]] ConstantBuffer<RtGlobals> rt_globals;
+
+static const uint RT_TRACE_ITERATION_LIMIT = 192;
+static const float RT_RAY_EPSILON          = 1e-3;
+static const float RT_STEP_EPSILON         = 1e-4;
+
+// ----------------------------------------------------------------------------
+// VS-24/T1.1: travessia closest-hit (chunk 32³ → coarse 8³ → brick 4×2×4 → voxel)
+// ----------------------------------------------------------------------------
+
+RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 ignore_voxel) {
+    RayHit miss;
+    miss.voxel = int3(0);
+    miss.face_normal = float3(0.0, 1.0, 0.0);
+    miss.t = t_max;
+    miss.block_id = 0u;
+    miss.hit = false;
+
+    float3 ray_direction = float3(
+        abs(ray_direction_in.x) < 1e-6 ? 1e-6 : ray_direction_in.x,
+        abs(ray_direction_in.y) < 1e-6 ? 1e-6 : ray_direction_in.y,
+        abs(ray_direction_in.z) < 1e-6 ? 1e-6 : ray_direction_in.z);
+    float3 inverse_direction = 1.0 / ray_direction;
+    float t = 0.0;
+
+    [loop] for (uint iteration = 0; iteration < RT_TRACE_ITERATION_LIMIT && t < t_max; iteration++) {
+        float3 position = ray_origin + ray_direction * (t + RT_RAY_EPSILON);
+        int3   world_voxel = int3(floor(position));
+        int3   chunk_coordinate = world_voxel >> 5;
+        uint   slot = chunk_slot_at(chunk_coordinate);
+
+        int3 cell_min;
+        int3 cell_size;
+        if (slot == NEIGHBOR_SLOT_INVALID ||
+            (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
+            cell_min = chunk_coordinate << 5;
+            cell_size = int3(32);
+        } else {
+            int3   local = world_voxel - (chunk_coordinate << 5);
+            uint   occupancy_base = slot * OCCUPANCY_WORDS_PER_CHUNK;
+            uint   coarse_cell = uint(local.x >> 3) + 4u * (uint(local.z >> 3) + 4u * uint(local.y >> 3));
+            if (((occupancy_pool[occupancy_base + BRICKS_PER_CHUNK + (coarse_cell >> 5)] >> (coarse_cell & 31u)) & 1u) == 0u) {
+                cell_min = (world_voxel >> 3) << 3;
+                cell_size = int3(8);
+            } else {
+                uint brick_index = brick_index_from_coordinate(local / BRICK_SIZE);
+                uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
+                bool any_present = opaque_word != 0u;
+                if (!any_present) {
+                    any_present = occupancy_pool[occupancy_base + brick_index] != 0u;
+                }
+                if (!any_present) {
+                    cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
+                    cell_size = BRICK_SIZE;
+                } else {
+                    uint bit = bit_index_from_local_coordinate(local % BRICK_SIZE);
+                    if (all(world_voxel == ignore_voxel)) {
+                        cell_min = world_voxel;
+                        cell_size = int3(1);
+                    } else if (((opaque_word >> bit) & 1u) != 0u) {
+                        uint block_id = read_block_identifier_fast(slot, local);
+                        BlockDefinition def = global_block_registry[block_id];
+                        MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                        if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) == 0u &&
+                            ((tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) != 0u || tmpl.triangle_count == 0u)) {
+                            float3 entry_boundary = float3(
+                                ray_direction.x > 0.0 ? float(world_voxel.x) : float(world_voxel.x + 1),
+                                ray_direction.y > 0.0 ? float(world_voxel.y) : float(world_voxel.y + 1),
+                                ray_direction.z > 0.0 ? float(world_voxel.z) : float(world_voxel.z + 1));
+                            float3 entry_t_per_axis = (entry_boundary - ray_origin) * inverse_direction;
+                            float  entry_t = max(entry_t_per_axis.x, max(entry_t_per_axis.y, entry_t_per_axis.z));
+                            uint   face_axis = entry_t_per_axis.x > entry_t_per_axis.y
+                                ? (entry_t_per_axis.x > entry_t_per_axis.z ? 0u : 2u)
+                                : (entry_t_per_axis.y > entry_t_per_axis.z ? 1u : 2u);
+                            float3 face_normal = float3(0.0);
+                            face_normal[face_axis] = ray_direction[face_axis] > 0.0 ? -1.0 : 1.0;
+
+                            RayHit result;
+                            result.voxel = world_voxel;
+                            result.face_normal = face_normal;
+                            result.t = min(entry_t, t_max);
+                            result.block_id = block_id;
+                            result.hit = true;
+                            return result;
+                        }
+
+                        float mesh_t = t_max;
+                        float3 mesh_normal;
+                        if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
+                                                 t + RT_RAY_EPSILON, mesh_t, mesh_normal)) {
+                            RayHit result;
+                            result.voxel = world_voxel;
+                            result.face_normal = mesh_normal;
+                            result.t = mesh_t;
+                            result.block_id = block_id;
+                            result.hit = true;
+                            return result;
+                        }
+                        cell_min = world_voxel;
+                        cell_size = int3(1);
+                    } else {
+                        uint block_id = read_block_identifier_fast(slot, local);
+                        if (block_id != 0u) {
+                            BlockDefinition def = global_block_registry[block_id];
+                            MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                            bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+                                ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
+                                 (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
+                                 tmpl.triangle_count > 0u);
+                            if (rt_candidate) {
+                                float mesh_t = t_max;
+                                float3 mesh_normal;
+                                if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
+                                                         t + RT_RAY_EPSILON, mesh_t, mesh_normal)) {
+                                    RayHit result;
+                                    result.voxel = world_voxel;
+                                    result.face_normal = mesh_normal;
+                                    result.t = mesh_t;
+                                    result.block_id = block_id;
+                                    result.hit = true;
+                                    return result;
+                                }
+                            }
+                        }
+                        cell_min = world_voxel;
+                        cell_size = int3(1);
+                    }
+                }
+            }
+        }
+        t = max(exit_t(ray_origin, inverse_direction, ray_direction, cell_min, cell_size), t + RT_STEP_EPSILON);
+    }
+    return miss;
+}
+
+// ----------------------------------------------------------------------------
+// VS-24/T4.1: acumulação temporal com reprojeção pela VP anterior
+// ----------------------------------------------------------------------------
+static const float RT_ACCUM_RELATIVE_DEPTH_TOLERANCE = 0.05;
+static const float RT_ACCUM_NORMAL_MIN_DOT           = 0.9;
+
+void rt_accumulate_impl(
+    RWTexture2D<float4> history_in,
+    RWTexture2D<float4> history_out,
+    int2 pixel
+) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
+
+    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & 16u) != 0u;
+
+    float4 gbuffer0 = gbuffer0_image[pixel];
+    uint block_id = uint(gbuffer0.w);
+    if (block_id == 0u) {
+        history_out[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float3 current = radiance_image[pixel].rgb;
+    float3 accumulated = current;
+    float history_alpha = 1.0;
+
+    if (history_valid) {
+        float4 clip = mul(rt_globals.previous_view_projection_matrix, float4(gbuffer0.xyz, 1.0));
+        if (clip.w > 0.0) {
+            float2 uv = clip.xy / clip.w * 0.5 + 0.5;
+            if (all(uv >= 0.0) && all(uv <= 1.0)) {
+                int2 history_pixel = int2(uv * float2(float(viewport_width), float(viewport_height)));
+                history_pixel = min(history_pixel, int2(int(viewport_width) - 1, int(viewport_height) - 1));
+                float4 history_sample = history_in[history_pixel];
+                if (history_sample.a > 0.0) {
+                    float4 history_gbuffer0 = gbuffer0_image[history_pixel];
+                    float3 history_normal = normalize(gbuffer1_image[history_pixel].xyz);
+                    float3 normal = normalize(gbuffer1_image[pixel].xyz);
+                    float self_depth = length(gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
+                    float history_depth = length(history_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
+                    bool same_surface = uint(history_gbuffer0.w) == block_id
+                        && dot(history_normal, normal) > RT_ACCUM_NORMAL_MIN_DOT
+                        && abs(self_depth - history_depth) <= RT_ACCUM_RELATIVE_DEPTH_TOLERANCE * max(self_depth, 1e-3);
+                    if (same_surface) {
+                        float alpha = rt_globals.gi_parameters.x;
+                        accumulated = lerp(history_sample.rgb, current, alpha);
+                        history_alpha = alpha;
+                    }
+                }
+            }
+        }
+    }
+    history_out[pixel] = float4(accumulated, history_alpha);
+}
+
+// ----------------------------------------------------------------------------
+// VS-24/T4.2: denoise atrous SVGF-lite (3 passes, espaçamento 1/2/4)
+// ----------------------------------------------------------------------------
+static const float RT_DENOISE_POSITION_SIGMA = 0.25;
+static const float RT_DENOISE_NORMAL_POWER   = 32.0;
+
+void rt_denoise_impl(
+    RWTexture2D<float4> source,
+    RWTexture2D<float4> destination,
+    int2 pixel,
+    int step
+) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
+
+    float4 center_gbuffer0 = gbuffer0_image[pixel];
+    if (uint(center_gbuffer0.w) == 0u) {
+        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float4 center = source[pixel];
+    float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
+
+    float3 weighted_sum = center.rgb;
+    float weight_sum = 1.0;
+    [unroll]
+    for (int axis = 0; axis < 2; axis++) {
+        [unroll]
+        for (int direction = -1; direction <= 1; direction += 2) {
+            int2 tap = pixel;
+            tap[axis] += direction * step;
+            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+            float4 tap_sample = source[tap];
+            if (tap_sample.a <= 0.0) continue;
+            float4 tap_gbuffer0 = gbuffer0_image[tap];
+            if (uint(tap_gbuffer0.w) != uint(center_gbuffer0.w)) continue;
+            float3 delta = tap_gbuffer0.xyz - center_gbuffer0.xyz;
+            float position_weight = exp(-dot(delta, delta) * RT_DENOISE_POSITION_SIGMA);
+            float3 tap_normal = normalize(gbuffer1_image[tap].xyz);
+            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float weight = position_weight * normal_weight;
+            weighted_sum += tap_sample.rgb * weight;
+            weight_sum += weight;
+        }
+    }
+    destination[pixel] = float4(weighted_sum / weight_sum, center.a);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_accumulate_a(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_accumulate_impl(history_a_image, history_b_image, int2(dispatch_thread_id.xy));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_accumulate_b(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_accumulate_impl(history_b_image, history_a_image, int2(dispatch_thread_id.xy));
+}
+
+// Cadeia usada quando rt_accumulate escreveu em history_a: a1 A→radiância, a2 radiância→A, a3 A→saída.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_a1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(history_a_image, radiance_image, int2(dispatch_thread_id.xy), 1);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_a2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(radiance_image, history_a_image, int2(dispatch_thread_id.xy), 2);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_a3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
+}
+
+// Cadeia usada quando rt_accumulate escreveu em history_b: b1 B→radiância, b2 radiância→B, b3 B→saída.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_b1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(history_b_image, radiance_image, int2(dispatch_thread_id.xy), 1);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_b2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(radiance_image, history_b_image, int2(dispatch_thread_id.xy), 2);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_b3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_impl(history_b_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
+}
+
+// ----------------------------------------------------------------------------
+// VS-24/T3.1: jitter temporal PCG stateless por (pixel, frame_index)
+// ----------------------------------------------------------------------------
+uint rt_pcg_hash(uint value) {
+    uint state = value * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
+    float radius = sqrt(random_values.x);
+    float angle = 6.28318530718 * random_values.y;
+    float3 local_direction = float3(
+        radius * cos(angle),
+        radius * sin(angle),
+        sqrt(max(0.0, 1.0 - random_values.x)));
+    float3 tangent_reference = abs(normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(tangent_reference, normal));
+    float3 bitangent = cross(normal, tangent);
+    return tangent * local_direction.x + bitangent * local_direction.y + normal * local_direction.z;
+}
+
+uint rt_face_index_from_normal(float3 normal) {
+    float3 an = abs(normal);
+    if (an.y >= an.x && an.y >= an.z) return normal.y > 0.0 ? 2u : 3u;
+    if (an.x >= an.z) return normal.x > 0.0 ? 0u : 1u;
+    return normal.z > 0.0 ? 4u : 5u;
+}
+
+// Fallback de mundo coerente com albedo_faces: triplanar pela posição mundial.
+float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer) {
+    float3 blend_weights = abs(world_normal);
+    blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
+    float4 x_projection = block_albedo_textures.Sample(float3(world_position.zy, float(texture_layer)));
+    float4 y_projection = block_albedo_textures.Sample(float3(world_position.xz, float(texture_layer)));
+    float4 z_projection = block_albedo_textures.Sample(float3(world_position.xy, float(texture_layer)));
+    return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
+}
+
+// ----------------------------------------------------------------------------
+// VS-24/T3.1+T3.2: path tracing de um bounce — 1 spp, 1 bounce difuso
+// ----------------------------------------------------------------------------
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    int2 pixel = int2(dispatch_thread_id.xy);
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
+
+    bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & 1u) != 0u;
+
+    float4 gbuffer0 = gbuffer0_image[pixel];
+    uint block_id = uint(gbuffer0.w);
+    if (block_id == 0u) {
+        radiance_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    if (!gi_enabled) {
+        radiance_image[pixel] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    float3 world_position = gbuffer0.xyz;
+    float3 normal = normalize(gbuffer1_image[pixel].xyz);
+
+    uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
+    float u1 = float(rt_pcg_hash(seed)) * (1.0 / 4294967296.0);
+    float u2 = float(rt_pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
+
+    float3 bounce_direction = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
+    float3 bounce_origin = world_position + normal * 0.01;
+    int3   own_voxel = int3(floor(world_position - normal * 0.01));
+    float  secondary_t_max = rt_globals.gi_parameters.y;
+
+    RayHit bounce_hit = trace_ray(bounce_origin, bounce_direction, secondary_t_max, own_voxel);
+
+    float3 indirect_radiance;
+    if (!bounce_hit.hit) {
+        indirect_radiance = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb,
+                                 bounce_direction.y * 0.5 + 0.5);
+    } else {
+        float3 hit_point = bounce_origin + bounce_direction * bounce_hit.t;
+        BlockDefinition hit_definition = global_block_registry[bounce_hit.block_id];
+        uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
+        float3 hit_albedo = rt_sample_triplanar_albedo(
+            hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index]);
+
+        float3 bounce_radiance = hit_definition.emission_color;
+        float3 sun_direction = light_globals.sun_direction.xyz;
+        float ndl = max(dot(bounce_hit.face_normal, sun_direction), 0.0);
+        if (ndl > 0.0) {
+            float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
+            if (!trace_occluded(shadow_origin, sun_direction, light_globals.params.x, bounce_hit.voxel)) {
+                bounce_radiance += light_globals.sun_color.rgb * ndl * hit_albedo;
+            }
+        }
+        indirect_radiance = bounce_radiance;
+    }
+
+    radiance_image[pixel] = float4(indirect_radiance, 1.0);
+}
+

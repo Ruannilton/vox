@@ -5,6 +5,7 @@ Motor GPU-driven/data-driven. Leia docs/arquitetura.md antes de alterar pipeline
 Constantes e layouts: src/assets/shaders/common.slang é a fonte única de verdade.
 
 ## Regras inegociáveis
+0. Não escrever comentários no código (apenas documentar mascara de bit)
 1. Voxel = 1 unidade³ sempre. Objetos maiores = múltiplos voxels-parte.
 2. Slot 0 da paleta é AR. Nunca reciclar.
 3. 1 claim = 1 lote = 1 valor de timeline (B1). Anti-ABA por coord+geração.
@@ -12,10 +13,9 @@ Constantes e layouts: src/assets/shaders/common.slang é a fonte única de verda
 5. Orçamento mesh shader 256v/192t garantido por subdivisão — não assumir culling direcional.
 6. Chunk com CHUNK_FLAG_PALETTE_OVERFLOW é somente-leitura.
 7. Layout do mirror é y-contíguo (y|z<<5|x<<10); o scratch GPU é x-contíguo. Não misturar.
-8. Comentários no código devem ser curtos, descritiveis e apenas quando necessário
-9. Ordem de organização do código: imports primeiros, depois constantes, depois structs, depois funções públicas e por ultimo funções privadas
-10. Funções que não são utilizada em outros móudos devem ser privdas, funções que não serão utilizadas em outro arquivo devem ser privadas ao nível de arquivo
-12. Nomes de variáveis sempre legíveis, nada de abreviações
+8. Ordem de organização do código: imports primeiros, depois constantes, depois structs, depois funções públicas e por ultimo funções privadas
+9. Funções que não são utilizada em outros móudos devem ser privdas, funções que não serão utilizadas em outro arquivo devem ser privadas ao nível de arquivo
+10. Nomes de variáveis sempre legíveis, nada de abreviações
 
 ## Workflow
 - Criação de ADR e spec: subagente com **K3.1 (thinking low)**; a partir da spec criada, gerar também um **arquivo de TASKS** (`docs/obsidian/especificacoes/VS-XX-<slug>-tasks.md`) com todas as etapas de alteração necessárias para implementar a spec e as validações de cada etapa. O agente principal mantém a orquestração, a aprovação pelo mantenedor e o tracking.

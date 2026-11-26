@@ -12,6 +12,14 @@ import vk "vendor:vulkan"
 DESCRIPTOR_SET_BINDING_COUNT :: 34
 PUSH_CONSTANTS_SIZE :: 92
 
+// VS-24/T0.3: set 1 de RT/GI — 7 imagens de tela + UBO RtGlobals por frame em voo.
+RT_DESCRIPTOR_SET_BINDING_COUNT :: 8
+RT_DESCRIPTOR_BINDING_RADIANCE     :: 3
+RT_DESCRIPTOR_BINDING_HISTORY_A    :: 4
+RT_DESCRIPTOR_BINDING_HISTORY_B    :: 5
+RT_DESCRIPTOR_BINDING_FILTERED_OUT :: 6
+RT_DESCRIPTOR_BINDING_RT_GLOBALS   :: 7
+
 REQUIRED_DEVICE_EXTENSIONS :: []cstring {
 	vk.KHR_SWAPCHAIN_EXTENSION_NAME,
 	vk.EXT_MESH_SHADER_EXTENSION_NAME,
@@ -542,7 +550,32 @@ create_descriptor_layouts :: proc() {
 		vk.CreateDescriptorSetLayout(app.vkDevice, &set_layout_info, nil, &app.descriptorSetLayout),
 	)
 
-	set_layouts := []vk.DescriptorSetLayout{app.descriptorSetLayout}
+	rt_shader_stages := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
+	rt_bindings: [RT_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
+	for &binding, binding_index in rt_bindings {
+		binding = {
+			binding         = u32(binding_index),
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			stageFlags      = rt_shader_stages,
+		}
+	}
+	rt_bindings[RT_DESCRIPTOR_BINDING_RT_GLOBALS] = {
+		binding         = RT_DESCRIPTOR_BINDING_RT_GLOBALS,
+		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
+		descriptorCount = 1,
+		stageFlags      = rt_shader_stages,
+	}
+	rt_layout_info := vk.DescriptorSetLayoutCreateInfo {
+		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		bindingCount = len(rt_bindings),
+		pBindings    = raw_data(&rt_bindings),
+	}
+	vk_check(
+		vk.CreateDescriptorSetLayout(app.vkDevice, &rt_layout_info, nil, &app.rtDescriptorSetLayout),
+	)
+
+	set_layouts := [2]vk.DescriptorSetLayout{app.descriptorSetLayout, app.rtDescriptorSetLayout}
 	graphics_push_range := vk.PushConstantRange {
 		stageFlags = {.MESH_EXT, .FRAGMENT},
 		offset     = 0,
@@ -551,7 +584,7 @@ create_descriptor_layouts :: proc() {
 	graphics_layout_info := vk.PipelineLayoutCreateInfo {
 		sType                  = .PIPELINE_LAYOUT_CREATE_INFO,
 		setLayoutCount         = u32(len(set_layouts)),
-		pSetLayouts            = raw_data(set_layouts),
+		pSetLayouts            = &set_layouts[0],
 		pushConstantRangeCount = 1,
 		pPushConstantRanges    = &graphics_push_range,
 	}
@@ -567,7 +600,7 @@ create_descriptor_layouts :: proc() {
 	compute_layout_info := vk.PipelineLayoutCreateInfo {
 		sType                  = .PIPELINE_LAYOUT_CREATE_INFO,
 		setLayoutCount         = u32(len(set_layouts)),
-		pSetLayouts            = raw_data(set_layouts),
+		pSetLayouts            = &set_layouts[0],
 		pushConstantRangeCount = 1,
 		pPushConstantRanges    = &compute_push_range,
 	}
@@ -582,6 +615,7 @@ destroy_descriptor_layouts :: proc() {
 	log.info("Destroying descriptor set and pipeline layouts")
 	vk.DestroyPipelineLayout(app.vkDevice, app.computePipelineLayout, nil)
 	vk.DestroyPipelineLayout(app.vkDevice, app.graphicsPipelineLayout, nil)
+	vk.DestroyDescriptorSetLayout(app.vkDevice, app.rtDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.descriptorSetLayout, nil)
 	log.info("Descriptor set and pipeline layouts destroyed successfully")
 }
