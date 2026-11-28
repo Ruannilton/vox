@@ -207,6 +207,29 @@ edit_collect_feedback :: proc(ve: ^VoxelEngine, frame_idx: int) {
 	ve.edit.stats_rejected += u64(rejected)
 	if applied > 0 {
 		voxel_rt.history_valid = false
+		// VS-27/T3.2: marca dirty o coarse dos chunks com edição efetivamente
+		// aplicada — regeneração agrega do slot full (journal já materializado).
+		edit_base := int(frame_idx) * MAX_EDITS_PER_FLUSH
+		jobs_base := int(frame_idx) * MAX_EDIT_JOBS_PER_FLUSH
+		for j in 0 ..< previous.job_count {
+			job := voxel_gpu.edit_jobs_mapped[jobs_base + int(j)]
+			job_applied := false
+			for k in 0 ..< job.edit_count {
+				local := int(job.first_edit) - edit_base + int(k)
+				if local >= 0 && local < MAX_EDITS_PER_FLUSH &&
+				   voxel_gpu.edit_results_mapped[edit_base + local] == EDIT_RESULT_APPLIED {
+					job_applied = true
+					break
+				}
+			}
+			if !job_applied do continue
+			for coord, chunk_record in ve.active_chunks {
+				if chunk_record.storage_slot_index == job.storage_slot_index {
+					coarse_lod_mark_dirty(coord, job.storage_slot_index)
+					break
+				}
+			}
+		}
 	}
 }
 
@@ -267,9 +290,11 @@ ve_try_materialize_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> bo
 	} else {
 		sim_radius2 := i64(config.radius_simulation) * i64(config.radius_simulation)
 		if calculate_squared_distance(ve.last_camera_chunk, coord) <= sim_radius2 {
+			sync.mutex_lock(&ve.mirror.mutex)
 			if page := mirror_page_acquire(ve, coord); page != nil {
 				mirror_page_fill_empty(ve, coord, page)
 			}
+			sync.mutex_unlock(&ve.mirror.mutex)
 		}
 	}
 

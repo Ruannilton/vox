@@ -362,6 +362,31 @@ Profiling de CPU **opt-in por define de compilação**, via bindings Odin do [os
 | Locks | `queue_mutex` e `results_mutex`, anunciados no startup e instrumentados por `tracing_mutex_lock/unlock` |
 | Extras | `FrameMark` por frame; threads `main`/`voxel_worker`; `AppInfo` com a config efetiva; plots `visible_chunks`, `work_items`, `empty_chunks` (só quando conectado) |
 
+### Instrumentação contínua (2026-11-27) — cobertura GPU, plots de espera e memória
+
+**Cobertura GPU completa:** todo `CmdDispatch`/`CmdDraw` do projeto tem zone GPU + label — inclusive `build_heavy_queue`/`finalize_heavy_queue` (que não tinham). Inventário: gráfica `apply_edits`, `light_relight` (zone única seed+15 propagates — a versão por dispatch, `light.seed`/`light.propagate` ×15, pressionava o query pool e sumia após ~2 s), `build_work_queue`, `finalize_work_queue`, `build_heavy_queue`, `finalize_heavy_queue`, `depth_prepass`, `draw_mesh`, `lod_build_work_queue`, `lod_finalize_work_queue`, `lod_draw_mesh`, `rt_trace`, `rt_accumulate`, `rt_denoise`, `composite`; compute `generate`, `pack`, `lod_generate`. A política VS-16 de omissão sob pressão de query pool é mantida.
+
+**Plots de explicabilidade do `wait_timeline` (main, guardados por `TracingIsConnected`):** `wait_timeline_us` (duração real da espera do slot de frame), `in_flight_frames` (timeline gráfica submetida − completada), `vram_total_mb`, `vram_block_mb`, `vram_device_local_mb`, `vram_blocks`, `vram_allocations` (`vma.CalculateStatistics` 1×/frame — chamada lenta, só com profiler conectado). Na worker (seção do `queue_mutex`): `full_pending_tasks`, `full_export_pending`, `full_batches_in_flight`, `full_queue_depth` (lotes submetidos − concluídos) e `ram_mirror_pages_live`. No manager coarse: `lod_queue_depth`, `lod_transitions_active`, `lod_stale_edits` (além dos plots VS-27 existentes).
+
+**Memory profiling (BLK-34 atendido parcialmente):** helpers `tracing_memory_alloc`/`tracing_memory_free` em `tracing.odin` pareiam `AllocN`/`Free` com o lifetime manual do profiler (BLK-37): alocações anteriores ao `TracingStartup` são descartadas pelo client, então o free correspondente é suprimido por flag `traced` no recurso — sem isso o capture reporta "Memory free event without a matching allocation". Rastreados: **todos os buffers VMA** (`GpuBuffer.traced`, nome por recurso `vram/<nome>` — occupancy_pool, work_queue, coarse_*, sparse_*, etc.; default `vram/buffer`), **imagens RT** (`vram/rt_gbuffer0..2`, `vram/rt_radiance`, `vram/rt_history_a/b`, `vram/rt_filtered_output`), depth (`vram/depth_buffer`), texturas (`vram/albedo_palette`, `vram/pbr_dummy`) e **RAM estrutural**: pool de páginas do mirror (`ram/mirror_pool`, ~35 MiB) e texturas decodificadas (`ram/texture_pixels` — alocada antes do Startup, portanto não aparece na sessão; limitação registrada). Resize do RT free+alloc pareado. Swapchain não é VMA — não rastreada. Anexar o capture a um processo já em execução pode reportar um free órfão de fronteira (alloc pré-conexão evictado do ring do client) — benigno, some quando a captura começa junto com o app.
+
+### Relight com orçamento e prioridade por distância (VS-23, ajuste 2026-11-27)
+
+O relight (seed + 15 passes de propagação) roda na fila gráfica. Causa raiz do stall de streaming investigada em 2026-11-27: o dirty set de luz ficava pinado no teto de 1024 jobs todo frame; os 16 dispatches de até 1024×512 threads saturavam a GPU, preemptavam a fila de compute e inflavam o `generate` de ~0,7 ms para 50+ ms. Mitigação aprovada pelo mantenedor:
+
+- **Prioridade por distância:** `light_build_jobs` processa os dirty mais próximos da câmera primeiro (seleção linear por `distance²` em chunk; a expansão 27× por dirty permanece atômica — um dirty só sai do set quando sua vizinhança coube no orçamento).
+- **Orçamento por frame:** `[lighting] max_jobs_per_frame` (default **128**, válido 1..1024; `MAX_LIGHT_JOBS_PER_FLUSH` segue como teto de segurança do ring). Dirtys não selecionados persistem no set e convergem nos frames seguintes ou quando a câmera se aproxima; `publish_required` é forçado enquanto houver backlog, então a convergência não depende de movimento de câmera. A matemática seed/propagate e os 15 passes por job não mudam — o orçamento é por JOB, nunca por passe.
+- **Observabilidade:** plots `light_jobs_pending` (backlog — crescimento sustentado indica saturação) e `light_jobs_selected` (jobs do frame); zone GPU única `light_relight` cobrindo seed+propagates.
+
+### Como ler um stall de `wait_timeline`
+
+1. `wait_timeline_us` alto + `in_flight_frames` no teto (= `frames_in_flight`) → a GPU é o gargalo; veja a timeline GPU da fila gráfica.
+2. Na fila **compute**, compare `generate`/`pack`/`lod_generate`: `generate` dominante com `full_queue_depth`/`lod_queue_depth` altos → worldgen saturado, a main espera o publish (`frame_wait`); é o caso conhecido da geração bimodal (VS-23).
+3. `full_pending_tasks`/`lod_pending_tasks` crescentes com `full_batches_in_flight` no teto (`batches_in_flight`) → throughput de geração insuficiente; considere reduzir `chunks_per_batch` para granularidade de pico.
+4. GPU gráfica dominada por `draw_mesh`/`rt_trace` → custo de raster/GI, não de streaming; correlacione com `visible_chunks`/`lod_chunks_cached`.
+5. Pico isolado de `wait_timeline_us` junto de `apply_edits`/`light_relight` longos → flush E1/relight no frame. Se `light_relight` aparece TODO frame com duração alta e `light_jobs_pending` pinado, o backlog de relight está saturando a GPU (caso da mitigação VS-23 2026-11-27): confira `light_jobs_selected` (≤ `lighting.max_jobs_per_frame`) e a convergência de `light_jobs_pending`.
+6. Memória: `vram_device_local_mb` perto do budget (log de config) explica lentidão de alocação; `ram_mirror_pages_live` no teto indica pressão da bolha de simulação.
+
 ### Como rodar com a UI Tracy (AC-02, manual)
 
 1. O pacote da UI Tracy (**v0.14.1**) já fica em `tools\tracy\` (`tracy-profiler.exe` + utilitários; não versionado, `*.exe` ignorado pelo git). Se precisar reobter: release oficial em https://github.com/wolfpld/tracy/releases/tag/v0.14.1.
@@ -369,7 +394,7 @@ Profiling de CPU **opt-in por define de compilação**, via bindings Odin do [os
 3. Na UI Tracy, clique em **Connect** (ou aguarde o app aparecer no listen). O profiler sobe logo após o init Vulkan (`TRACY_MANUAL_LIFETIME`), então a janela do app pode aparecer alguns segundos antes da conexão ser possível.
 4. Confira: frames no marcador `FrameMark`; sub-zones CPU e call stacks; locks `queue_mutex`/`results_mutex`; timeline GPU com `generate`/`pack` no compute e as quatro passagens na gráfica; plots atualizando por frame.
 
-Sem a UI aberta o client roda desconectado com custo mínimo e o log mostra `Tracy IsConnected()=false`; os plots são pulados (`TracingIsConnected()` guarda a coleta). Memory profiling permanece em BLK-34.
+Sem a UI aberta o client roda desconectado com custo mínimo e o log mostra `Tracy IsConnected()=false`; os plots são pulados (`TracingIsConnected()` guarda a coleta). Memory profiling de buffers/imagens VMA e RAM estrutural foi adicionado na instrumentação contínua (seção acima); o restante de BLK-34 (heap geral) permanece no backlog.
 
 `src/engine/tracing_gpu.odin` mantém uma query pool dedicada por fila, com ring de 4.096 timestamps. Cada zona consome dois IDs distintos (begin/end); coleta gráfica ocorre após `WaitTimelineSemaphore` e compute após a espera do lote. Apenas faixas coletadas são resetadas; pressão no ring omite zonas com warning único, sem overflow. Calibração inicial usa timestamp GPU + `GpuNewContext(period=timestampPeriod)`; re-sync ocorre a cada 60 coletas sem sobrescrever sync pendente. Os emits seguem `TracyVulkan.hpp` e usam a fila serial com lock interno. As pools da telemetria VS-05 são independentes e permanecem inalteradas.
 
@@ -409,7 +434,11 @@ O jogador é um corpo AABB (0,6 × 1,8 × 0,6) criado na main; `update_camera_mo
 
 ### 13.7 Instrumentação Tracy
 
-Zones: `physics_tick`, `physics_body_step`, `physics_ground_probe` (com subzone `physics_fastpath_scan`), `physics_freeze`, `physics_raycast`. Plots por frame: `physics_steps`, `physics_bodies`, `physics_contacts`, `physics_voxels`. Hook F7 (debug): `debug_validate_run` (packed×denso) + `debug_heights_parity` (heights × bitmask em todas as páginas) — atenção: esses debugs usam `vkDeviceWaitIdle` com a worker ativa e emitem THREADING warnings conhecidos (padrão pré-existente VS-04/VS-12); não usar em smokes de contagem de VUIDs.
+Zones: `physics_tick`, `physics_body_step`, `physics_ground_probe` (com subzone `physics_fastpath_scan`), `physics_freeze`, `physics_raycast`. Plots por frame: `physics_steps`, `physics_bodies`, `physics_contacts`, `physics_voxel_queries` (consultas do tick, delta — substituiu o cumulativo `physics_voxels`).
+
+**Thread dedicada de física (ETAPA 2, 2026-11-28):** a física roda em thread própria (`physics`, 60 Hz com clock e accumulator próprios — sleep longo até ~3 ms do alvo e spin com yield no trecho final; catch-up de até 5 steps por wake). A main NÃO chama mais `physics_tick`. Modelo de dados: a thread detém `PhysicsBody`; a main interage por **comandos** (`SET_VELOCITY_XZ` do input de movimento, `SET_POSITION` de teleporte, `JUMP` — aplicados no início do tick, com revalidação de grounded/frozen na thread) e lê **snapshots** publicados por step (`PhysicsBodySnapshot{position, previous_position, velocity, size, grounded, frozen, last_step_tick}`), tudo sob `command_mutex` (create/remove de corpos idem). A câmera interpola entre `previous_position` e `position` pelo tempo real desde o último step (alpha = t/16,7 ms saturado em 1) — suavidade acima de 60 Hz sem tocar a simulação; teleporte atualiza os dois lados do snapshot (sem interpolação do lugar antigo). O gate do pulo na main usa o snapshot (defasagem ≤ 1 step) e a thread revalida ao aplicar. Ordem de locks: `command_mutex` → `mirror.mutex` na thread de física; a main pega cada um isolado (comandos/snapshot ou voxel_get/raycast); a worker idem (ETAPA 1) — sem inversão. Shutdown: `stop_requested` + join em `physics_destroy` (teardown completo validado com `--full-teardown`). Tracy: a thread aparece como `physics` com `physics_tick`/`physics_body_step`/plots próprios; a main não tem mais zones de física.
+
+**Modelo de locks da física (otimização 2026-11-27, ETAPA 1):** a causa raiz do `physics_tick` de 8,7 ms era contenção — cada consulta de voxel travava o `mirror.mutex` por voxel enquanto a worker o segurava durante todo o `worker_service_frame`. Agora: (1) o tick trava o `mirror.mutex` UMA vez (variantes `voxel_get_locked`/`mirror_height_get_locked` sem lock interno) e usa cache de página por chunk (`physics_page_for`) — sem hash de map por voxel; (2) a worker não segura mais o mutex no frame inteiro: os pontos que tocam `pages` se auto-travam (`mirror_update_bubble`, `mirror_service_retries`, `mirror_materialize_from_ring`, `mirror_forget_chunk`, `mirror_request_page`, `mirror_journal_apply`, `mirror_reconcile_rejection`, bloco de materialize-empty do E1 e `physics_drain_requests`), com variantes `_locked` privadas para composição; publish/streaming/light rodam fora do mutex (não tocam páginas). Ordem de locks preservada (mirror→queue na worker; edit→mirror no flush; a main nunca segura queue/edit junto com mirror); (3) redundâncias: o segundo ground probe só roda com movimento vertical no step (andar para fora de um platô desgrounda no step seguinte, via gravidade — 1/60 s de atraso aceito), e o `block_id` do contato do sweep é reutilizado (struct `PhysicsContact`); (4) corpo congelado pula o step enquanto nenhuma página materializou (`stats_materialized_total` vs snapshot por corpo). Medição na cena de streaming: `physics_tick` média 36,8 µs (era 8,7 ms). A ETAPA 2 (thread dedicada de física) permanece futura. Hook F7 (debug): `debug_validate_run` (packed×denso) + `debug_heights_parity` (heights × bitmask em todas as páginas) — atenção: esses debugs usam `vkDeviceWaitIdle` com a worker ativa e emitem THREADING warnings conhecidos (padrão pré-existente VS-04/VS-12); não usar em smokes de contagem de VUIDs.
 
 ## 14. Gameplay — seleção, construção e pulo (VS-20, ADR-G2)
 
@@ -479,6 +508,32 @@ Histórico global zerado por: edição E1 **efetivamente aplicada** (feedback `a
 ### 16.5 Instrumentação
 
 Zones CPU `rt_trace_record`/`rt_accumulate_record`/`rt_denoise_record`/`composite_record` na gravação e zones GPU `rt_trace`/`rt_accumulate`/`rt_denoise`/`composite` por query pool (contexto gráfico VS-16, mesmo invariante de resets da VS-23); plot `gi_history_valid`. Capturas em `bin/debug/<version>/tracy/VS-24_*.tracy`.
+
+## 17. LOD do raster por mesh coarse (VS-27, ADR-LOD1)
+
+### 17.1 Configuração `[lod]`
+
+| Chave | Default | Regra |
+|---|---|---|
+| `radius_full` | 8 | `1 ≤ radius_full < streaming.vision` — até aqui o raster é full |
+| `radius_coarse` | 24 | `streaming.generation ≤ radius_coarse ≤ 25` (visible_index coarse tem 16 bits) |
+| `radius_coarse_unload` | 26 | `> radius_coarse` (histerese estrita); define o pool: `⌈esfera(unload)×1,05⌉` slots de 1.104 B |
+| `transition_ms` | 250 | duração do dither FULL↔COARSE (0..1000; 0 = troca seca) |
+| `hysteresis_half_chunks` | 1 | banda sticky em MEIOS chunks (1..4 = 0,5..2,0) |
+
+Capacidades derivadas (log de config efetiva): `coarse_visible_capacity = esfera(radius_coarse)` (55.668 no anel com defaults 8/24), `coarse_resident_slots = ⌈esfera(radius_coarse_unload)×1,05⌉` (77.202), fila = `8 + visíveis×64` words por frame em voo, ring de visíveis = `frames × visíveis × 48 B`. Tudo entra em `config_device_bytes_required` e na validação de heap com margem de 10% (REQ-CFG-04); violações de regra são erro fatal antes da janela.
+
+### 17.2 Pipeline e recursos
+
+Bindings 34–39 do set 0 (jobs, occupancy, materiais u16, headers, ring de visíveis, fila). Geração `lod_generate` (compute, timeline de semaphore própria do coarse, lotes/`chunks_per_batch` compartilhados na worker); fila `build_coarse_work_queue`/`finalize_coarse_work_queue` e mesh `build_coarse_region_mesh` no `lod.slang`, com fragment full compartilhado. Convenção de push constants do coarse: `batch_job_offset` = base do ring de visíveis (entradas), `edit_job_offset` = base da fatia da fila do frame (words), nos passes compute e gráfico. Greedy por região 2³ com teto por construção (48 quads = 192v/96t ≤ 256/192); posições múltiplas de 4 u, `uv=(-1,-1)` (triplanar), `block_id` real.
+
+### 17.3 Transição, E1 e fallback
+
+Transição: máquina na worker (`coarse_lod_update_transitions` antes dos dois publishes); início só com full RENDERABLE + coarse CACHED; peso 0..255 recomputado por frame (republish forçado durante a janela) e gravado nos rings por `frame_index`; Bayer 4×4 complementar idêntico no pre-pass e no principal; reversão na banda reinicia o sentido oposto mantendo o progresso; teleporte/recenter (salto > `radius_full`) cancela todas. E1: feedback `applied>0` marca dirty por job; regen em **slot novo** agregando do slot full (edições materializadas), swap atômico + aposentadoria gráfica; se o full some durante a regen, fallback worldgen (edição pode se perder nessa janela — registrado); edição coarse-only fica pendente no E1 com contador/log stale, sem escrita direta nas células.
+
+### 17.4 Instrumentação e debug
+
+Zones CPU: `lod_streaming`, `lod_claim_batch`, `lod_completion`, `lod_publish`, `lod_wait_batch_slot`, `lod_barriers_record`/`lod_builder_record`/`lod_finalize_record`/`lod_draw_record`. Zones GPU: `lod_generate` (contexto compute) e `lod_build_work_queue`/`lod_finalize_work_queue`/`lod_draw_mesh` (contexto gráfico). Plots: `lod_chunks_cached`, `lod_chunks_generating`, `lod_pending_tasks`, `lod_slots_free`, `lod_stale_completions`. Log periódico (5 s): `VS-27: coarse cached=… gerando=… pendentes=… slots_livres=… lotes=… stale=… visíveis_publicados=…`. Fallbacks observáveis: chunk sem coarse pronto continua full (retenção); vizinho coarse ausente = ar (faces temporárias na borda, somem quando o vizinho conclui); pool seco loga warning e adia o horizonte distante; overflow de fila é explícito (word de overflow), sem clamp silencioso. Em debug: alternar `lod.radius_coarse` para 16 reduz o horizonte sem recompilar; `lod.transition_ms=0` isola a seleção seca do dither.
 
 ## 12. Versionamento e saídas de debug
 

@@ -104,6 +104,7 @@ VoxelEngine :: struct {
 	requested_camera_chunk:  ChunkCoordinate,
 	published_frame_index:   u32,
 	published_visible_count: u32,
+	published_coarse_visible_count: u32,
 	published_loaded_count:  u32,
 	published_compute_value: u64,
 	published_camera_chunk: ChunkCoordinate,
@@ -158,6 +159,7 @@ voxel_engine_init :: proc() -> ^VoxelEngine {
 	gameplay_init(ve)
 	light_manager_init(ve)
 	streaming_cursor_init(ve)
+	coarse_lod_init()
 
 	voxel_gpu_init()
 
@@ -199,6 +201,7 @@ voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
 	physics_destroy(ve)
 	gameplay_destroy(ve)
 	light_manager_destroy(ve)
+	coarse_lod_destroy()
 	active_ve = nil
 	free(ve)
 }
@@ -334,9 +337,25 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 
 		if !found || record.state != .RENDERABLE do continue
 		if count >= config.visible_capacity do break
 
+		// VS-27/T2.1+T3.1: chunks no anel coarse saem da fila full quando o coarse
+		// está pronto — exceto durante a transição dither, em que ambos desenham
+		// com modos complementares (full: 1 = saindo, 2 = entrando).
+		transition_mode: u32 = 0
+		transition_weight: u32 = 0
+		if coarse_lod.initialized {
+			chunk_distance2 := calculate_squared_distance(ve.last_camera_chunk, coord)
+			mode, weight, in_transition := coarse_lod_full_transition(coord)
+			if coarse_lod_is_coarse_level(coord, chunk_distance2) && coarse_lod_ready(coord) && !in_transition do continue
+			if in_transition {
+				transition_mode = mode
+				transition_weight = weight
+			}
+		}
+
 		entry := VisibleChunk {
 			chunk_world_origin = {coord.x * CHUNK_SIZE, coord.y * CHUNK_SIZE, coord.z * CHUNK_SIZE},
 			storage_slot_index = record.storage_slot_index,
+			padding            = {transition_mode, transition_weight},
 		}
 		for neighbor_offset, i in NEIGHBOR_OFFSETS {
 			entry.neighbor_slots[i] = NEIGHBOR_SLOT_INVALID

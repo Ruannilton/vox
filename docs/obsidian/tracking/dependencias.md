@@ -33,6 +33,7 @@ graph TD
     VS24[VS-24 — Path tracing e GI por ray casting software]
     VS25[VS-25 — UI GPU-driven e HUD de estatísticas]
     VS26[VS-26 — Templates sparse voxel 32³ para ray casting]
+    VS27[VS-27 — LOD para renderização de voxels]
 
     VS00 --> VS01
     VS01 --> VS02
@@ -70,6 +71,14 @@ graph TD
     VS20 --> VS25
     VS23 --> VS26
     VS24 --> VS26
+    VS02 --> VS27
+    VS03 --> VS27
+    VS08 --> VS27
+    VS15 --> VS27
+    VS16 --> VS27
+    VS18 --> VS27
+    VS23 --> VS27
+    VS24 --> VS27
 ```
 
 ## Registro normativo
@@ -103,6 +112,7 @@ graph TD
 | [[VS-24-path-tracing-gi|VS-24]] | VS-23 (concluída e verificada) | ADR-PT1 (pendente de aceite) | VS-26 |
 | [[VS-25-ui-sistema-hud|VS-25]] | VS-00, VS-05, VS-07, VS-16, VS-20 (concluídas e verificadas) | ADR-UI1 (aceita em 2026-11-25) | — |
 | [[VS-26-sparse-voxel-templates-rt|VS-26]] | VS-23, VS-24 (concluídas e verificadas) | ADR-PT2 (aceita em 2026-11-26) | — |
+| [[VS-27-lod-renderizacao-voxels|VS-27]] | VS-02, VS-03, VS-08, VS-15, VS-16, VS-18, VS-23, VS-24 (concluídas e verificadas) | ADR-LOD1 (aceita em 2026-11-26) | — |
 
 ## Decisões incorporadas
 
@@ -130,6 +140,7 @@ graph TD
 - ADR-PT1 (pendente, 2026-11-25): VS-24 propõe path tracing software em compute com DDA hierárquico closest-hit sobre os dados da VS-23, G-buffer, temporal e denoise. Hardware RT com BLAS de AABBs, fallback distante e ReSTIR ficam como evoluções futuras; a ADR bloqueia a aprovação da spec.
 - ADR-UI1 (pendente, 2026-11-25): VS-25 propõe pacote `ui` desacoplado com microui, elementos de 64 B em SSBO por frame em voo, mesh shader e draw único em passe próprio. Entrada de texto, bindless, `perprimitive` e fusão com o passe do voxel ficam fora do MVP; a ADR bloqueia a aprovação da spec.
 - ADR-PT2 (aceita, 2026-11-26): VS-26 mantém o primário por meshlets e migra sombras/GI de templates `SPARSE_PRESENT` para DDA local sparse 32³, com `.vmesh` v3, bitmask/paleta/índices e bindings 8–11 do set 1. AO/block light, DDA mundial, E1 e bit de brick candidato permanecem inalterados; templates sem sparse usam fallback de triângulos.
+- ADR-LOD1 (aceita em 2026-11-26): VS-27 implementa mesh coarse visual 4× com grade 8³ por chunk, greedy particionado em regiões 2³, full até 8 e horizonte 24. Filas/slots próprios seguem B1 com timeline própria; E1 regenera a view por slot novo+swap; VS-23/VS-24 continuam no streaming full. Implementação F1–F3 concluída em 2026-11-27; validação (ACs, captura, commit) pendente do mantenedor.
 
 ## Dependências transversais a registrar nas specs
 

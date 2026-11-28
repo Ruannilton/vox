@@ -62,7 +62,7 @@ gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {
 	voxel_engine.gameplay.target = {}
 }
 
-gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body: ^PhysicsBody) {
+gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body_handle: PhysicsHandle) {
 	if button_index == 0 {
 		ZoneN("gameplay_place_block")
 		hit := voxel_engine.gameplay.target
@@ -84,7 +84,8 @@ gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, play
 			return
 		}
 
-		if player_body != nil && gameplay_aabb_intersects_voxel(player_body.position, player_body.size, destination_coordinate) {
+		player_snapshot := physics_body_snapshot(voxel_engine, player_body_handle)
+		if player_snapshot.size.x > 0 && gameplay_aabb_intersects_voxel(player_snapshot.position, player_snapshot.size, destination_coordinate) {
 			voxel_engine.gameplay.stats_noop += 1
 			return
 		}
@@ -104,16 +105,18 @@ gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, play
 	}
 }
 
-gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body: ^PhysicsBody) {
+// VS-19 ETAPA 2: o gate usa o último snapshot publicado; o impulso em si é
+// comando aplicado pela thread de física (que revalida grounded/frozen).
+gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {
 	ZoneN("gameplay_jump")
-	if player_body == nil || !player_body.grounded || player_body.frozen {
+	snapshot := physics_body_snapshot(voxel_engine, player_body_handle)
+	if snapshot.size.x <= 0 || !snapshot.grounded || snapshot.frozen {
 		voxel_engine.gameplay.stats_jumps_rejected += 1
 		log.info("VS-20 PULO rejeitado (no ar/congelado)")
 		return
 	}
-	player_body.velocity.y = math.sqrt_f32(2.0 * math.abs(PHYSICS_GRAVITY) * JUMP_HEIGHT_VOXELS)
 	voxel_engine.gameplay.stats_jumps += 1
-	log.infof("VS-20 PULO: impulso v0={:.3f} u/s em y={:.2f}", player_body.velocity.y, player_body.position.y)
+	physics_command_jump(voxel_engine, player_body_handle)
 }
 
 gameplay_aabb_intersects_voxel :: proc "contextless" (body_minimum: [3]f32, body_size: [3]f32, voxel_coordinate: [3]i32) -> bool {

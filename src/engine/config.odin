@@ -20,6 +20,12 @@ Config :: struct {
 	radius_unload:            u32,
 	radius_simulation:        u32,
 	shadow_distance:          u32,
+	light_max_jobs_per_frame: u32,
+	lod_radius_full:          u32,
+	lod_radius_coarse:        u32,
+	lod_radius_coarse_unload: u32,
+	lod_transition_ms:        u32,
+	lod_hysteresis_half_chunks: u32,
 	chunks_per_batch:         u32,
 	batches_in_flight:        u32,
 	frames_in_flight:         u32,
@@ -30,6 +36,9 @@ Config :: struct {
 	mirror_ring_slots:        u32,
 	work_item_capacity:       u32,
 	work_queue_slot_words:    u32,
+	coarse_visible_capacity:  u32,
+	coarse_resident_slots:    u32,
+	coarse_work_queue_slot_words: u32,
 	provisioned_device_bytes: u64,
 }
 
@@ -64,6 +73,12 @@ config_load :: proc() {
 		radius_unload     = 10,
 		radius_simulation = 5,
 		shadow_distance   = 4,
+		light_max_jobs_per_frame = 128,
+		lod_radius_full   = 8,
+		lod_radius_coarse = 24,
+		lod_radius_coarse_unload = 26,
+		lod_transition_ms = 250,
+		lod_hysteresis_half_chunks = 1,
 		chunks_per_batch  = 16,
 		batches_in_flight = 3,
 		frames_in_flight  = 2,
@@ -170,7 +185,18 @@ config_device_bytes_required :: proc() -> u64 {
 
 	result_flags := slots * size_of(u32)
 
-	return pools + work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed + result_flags
+	coarse_slots := u64(config.coarse_resident_slots)
+	coarse_pools := coarse_slots * (
+		u64(COARSE_OCCUPANCY_WORDS_PER_SLOT) * size_of(u32) +
+		u64(COARSE_CELL_COUNT) * size_of(u16) +
+		size_of(CoarseChunkHeader)
+	)
+	coarse_work_queue := u64(config.frames_in_flight) * u64(config.coarse_work_queue_slot_words) * size_of(u32)
+	coarse_visible_ring := u64(config.frames_in_flight) * u64(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk)
+	coarse_jobs := u64(config.batches_in_flight) * u64(config.chunks_per_batch) * size_of(CoarseGenerationJob)
+
+	return pools + work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed + result_flags +
+		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs
 }
 
 @(private)
@@ -187,6 +213,13 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 	}
 	if configuration.shadow_distance < 1 {
 		config_fatal("streaming.shadow_distance = {} deve ser ≥ 1 (chunk)", configuration.shadow_distance)
+	}
+	if configuration.light_max_jobs_per_frame < 1 || configuration.light_max_jobs_per_frame > MAX_LIGHT_JOBS_PER_FLUSH {
+		config_fatal(
+			"lighting.max_jobs_per_frame = {} fora do intervalo válido 1..{} (teto do ring de jobs)",
+			configuration.light_max_jobs_per_frame,
+			MAX_LIGHT_JOBS_PER_FLUSH,
+		)
 	}
 	if configuration.shadow_distance > configuration.radius_vision {
 		config_fatal(
@@ -220,6 +253,44 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 			"sync.frames_in_flight = {} fora do intervalo válido 2..{}",
 			configuration.frames_in_flight,
 			MAX_FRAMES_IN_FLIGHT,
+		)
+	}
+
+	if configuration.lod_radius_full < 1 || configuration.lod_radius_full >= configuration.radius_vision {
+		config_fatal(
+			"lod.radius_full ({}) deve ser ≥ 1 e < streaming.vision ({})",
+			configuration.lod_radius_full,
+			configuration.radius_vision,
+		)
+	}
+	if configuration.lod_radius_coarse < configuration.radius_generation {
+		config_fatal(
+			"lod.radius_coarse ({}) deve ser ≥ streaming.generation ({})",
+			configuration.lod_radius_coarse,
+			configuration.radius_generation,
+		)
+	}
+	if configuration.lod_radius_coarse > 25 {
+		config_fatal(
+			"lod.radius_coarse = {} excede o limite de formato 25 (visible_index coarse tem 16 bits; esfera(26) = {} > 65.535)",
+			configuration.lod_radius_coarse,
+			sphere_count(26),
+		)
+	}
+	if configuration.lod_radius_coarse_unload <= configuration.lod_radius_coarse {
+		config_fatal(
+			"lod.radius_coarse_unload ({}) deve ser > lod.radius_coarse ({}) (histerese estrita)",
+			configuration.lod_radius_coarse_unload,
+			configuration.lod_radius_coarse,
+		)
+	}
+	if configuration.lod_transition_ms > 1000 {
+		config_fatal("lod.transition_ms = {} fora do intervalo válido 0..1000", configuration.lod_transition_ms)
+	}
+	if configuration.lod_hysteresis_half_chunks < 1 || configuration.lod_hysteresis_half_chunks > 4 {
+		config_fatal(
+			"lod.hysteresis_half_chunks = {} fora do intervalo válido 1..4 (0,5..2,0 chunks)",
+			configuration.lod_hysteresis_half_chunks,
 		)
 	}
 
@@ -267,6 +338,22 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 	configuration.mirror_ring_slots = u32(ring)
 	configuration.work_item_capacity = u32(work_items)
 	configuration.work_queue_slot_words = u32(WORK_QUEUE_STATE_WORDS) + configuration.work_item_capacity
+
+	coarse_visible := sphere_count(configuration.lod_radius_coarse)
+	coarse_resident := (sphere_count(configuration.lod_radius_coarse_unload) * 105 + 99) / 100
+	if coarse_visible == 0 || coarse_visible > 65535 {
+		config_fatal("lod.radius_coarse = {} produz {} visíveis coarse, acima do limite de 65.535", configuration.lod_radius_coarse, coarse_visible)
+	}
+	if coarse_resident > u64(max(u32)) {
+		config_fatal("slots coarse derivados excedem u32; reduza lod.radius_coarse_unload")
+	}
+	coarse_items := coarse_visible * COARSE_REGIONS_PER_CHUNK
+	if coarse_items > u64(max(u32)) {
+		config_fatal("itens da fila coarse excedem u32; reduza lod.radius_coarse")
+	}
+	configuration.coarse_visible_capacity = u32(coarse_visible)
+	configuration.coarse_resident_slots = u32(coarse_resident)
+	configuration.coarse_work_queue_slot_words = u32(COARSE_WORK_QUEUE_STATE_WORDS) + u32(coarse_items)
 }
 
 @(private)
@@ -278,12 +365,13 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} simulação={} sombra={} lote={} lotes_em_voo={} frames_em_voo={} → visíveis={} slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={}",
+		"Config efetiva: visão={} geração={} descarga={} simulação={} sombra={} luz_lote={} lote={} lotes_em_voo={} frames_em_voo={} → visíveis={} slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
 		config.radius_simulation,
 		config.shadow_distance,
+		config.light_max_jobs_per_frame,
 		config.chunks_per_batch,
 		config.batches_in_flight,
 		config.frames_in_flight,
@@ -293,6 +381,13 @@ config_log_effective :: proc() {
 		config.mirror_pages,
 		config.mirror_ring_slots,
 		config.work_item_capacity,
+		config.lod_radius_full,
+		config.lod_radius_coarse,
+		config.lod_radius_coarse_unload,
+		config.lod_transition_ms,
+		config.lod_hysteresis_half_chunks,
+		config.coarse_visible_capacity,
+		config.coarse_resident_slots,
 	)
 }
 
@@ -312,7 +407,7 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 				config_fatal("{}:{}: seção malformada '{}' (esperado [nome])", path, line_index + 1, line)
 			}
 			section = line[1:len(line) - 1]
-			if section != "streaming" && section != "compute" && section != "sync" {
+			if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" {
 				log.warnf("{}:{}: seção desconhecida '[{}]'; chaves nela serão ignoradas", path, line_index + 1, section)
 			}
 			continue
@@ -325,7 +420,7 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 		key := strings.trim_space(line[:equals_index])
 		value_raw := strings.trim_space(line[equals_index + 1:])
 
-		if section != "streaming" && section != "compute" && section != "sync" {
+		if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" {
 			continue
 		}
 
@@ -342,6 +437,18 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			destination_field = &configuration.radius_simulation
 		case "streaming.shadow_distance":
 			destination_field = &configuration.shadow_distance
+		case "lighting.max_jobs_per_frame":
+			destination_field = &configuration.light_max_jobs_per_frame
+		case "lod.radius_full":
+			destination_field = &configuration.lod_radius_full
+		case "lod.radius_coarse":
+			destination_field = &configuration.lod_radius_coarse
+		case "lod.radius_coarse_unload":
+			destination_field = &configuration.lod_radius_coarse_unload
+		case "lod.transition_ms":
+			destination_field = &configuration.lod_transition_ms
+		case "lod.hysteresis_half_chunks":
+			destination_field = &configuration.lod_hysteresis_half_chunks
 		case "compute.chunks_per_batch":
 			destination_field = &configuration.chunks_per_batch
 		case "compute.batches_in_flight":

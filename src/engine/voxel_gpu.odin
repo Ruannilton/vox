@@ -1,8 +1,10 @@
 package engine
 
 
+import "core:c"
 import "core:log"
 import "core:mem"
+import tracy "../../vendor/tracy"
 import vma "shared:vma"
 import vk "vendor:vulkan"
 
@@ -118,6 +120,22 @@ VoxelGpu :: struct {
 	sparse_bitmasks:               GpuBuffer,
 	sparse_palettes:               GpuBuffer,
 	sparse_color_indices:          GpuBuffer,
+	coarse_generation_jobs:        GpuBuffer,
+	coarse_generation_jobs_mapped: [^]CoarseGenerationJob,
+	coarse_occupancy_pool:         GpuBuffer,
+	coarse_material_pool:          GpuBuffer,
+	coarse_chunk_headers:          GpuBuffer,
+	coarse_visible_chunks:         GpuBuffer,
+	coarse_visible_chunks_mapped:  [^]VisibleCoarseChunk,
+	coarse_work_queue:             GpuBuffer,
+	coarse_timeline_semaphore:     vk.Semaphore,
+	coarse_command_buffers:        []vk.CommandBuffer,
+	lod_shader_module:             vk.ShaderModule,
+	lod_generate_pipeline:         vk.Pipeline,
+	coarse_build_queue_pipeline:   vk.Pipeline,
+	coarse_finalize_queue_pipeline: vk.Pipeline,
+	coarse_mesh_pipeline:          vk.Pipeline,
+	coarse_mesh_prepass_pipeline:  vk.Pipeline,
 	light_globals_ubo:             GpuBuffer,
 	light_globals_ubo_mapped:      [^]u8,
 	light_globals_alignment:       vk.DeviceSize,
@@ -127,6 +145,8 @@ VoxelGpu :: struct {
 	dummy_buffer:                  GpuBuffer,
 	albedo_palette_image:          vk.Image,
 	albedo_palette_allocation:     vma.Allocation,
+	albedo_palette_traced:         bool,
+	pbr_dummy_traced:              bool,
 	albedo_palette_view:           vk.ImageView,
 	pbr_dummy_image:               vk.Image,
 	pbr_dummy_allocation:          vma.Allocation,
@@ -193,35 +213,42 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.scratch = gpu_buffer_create(
 		vk.DeviceSize(config.scratch_chunks * CHUNK_VOXEL_COUNT * size_of(u32)),
 		{.STORAGE_BUFFER},
+		"vram/scratch_dense",
 	)
 	mapped_jobs: rawptr
 	voxel_gpu.generation_jobs, mapped_jobs = gpu_buffer_create_host(
 		vk.DeviceSize(config.scratch_chunks * size_of(ChunkGenerationJob)),
 		{.STORAGE_BUFFER},
+		"vram/generation_jobs",
 	)
 	voxel_gpu.generation_jobs_mapped = cast([^]ChunkGenerationJob)mapped_jobs
 
 	voxel_gpu.occupancy_pool = gpu_buffer_create(
 		vk.DeviceSize(config.resident_slots * OCCUPANCY_WORDS_PER_CHUNK * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
+		"vram/occupancy_pool",
 	)
 	voxel_gpu.material_plane_pool = gpu_buffer_create(
 		vk.DeviceSize(config.resident_slots * MATERIAL_WORDS_PER_CHUNK * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC},
+		"vram/material_plane_pool",
 	)
 	voxel_gpu.chunk_headers = gpu_buffer_create(
 		vk.DeviceSize(config.resident_slots * size_of(ChunkHeader)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC},
+		"vram/chunk_headers",
 	)
 	voxel_gpu.special_voxel_records = gpu_buffer_create(
 		vk.DeviceSize(
 			config.resident_slots * SPECIAL_RECORDS_PER_CHUNK * size_of(SpecialVoxelRecord),
 		),
 		{.STORAGE_BUFFER},
+		"vram/special_voxel_records",
 	)
 	voxel_gpu.block_registry = gpu_buffer_create(
 		vk.DeviceSize(BLOCK_REGISTRY_CAPACITY * size_of(BlockDefinition)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/block_registry",
 	)
 
 	visible_mapped: rawptr
@@ -230,46 +257,56 @@ voxel_gpu_init :: proc() {
 			u64(config.frames_in_flight) * u64(config.visible_capacity) * size_of(VisibleChunk),
 		),
 		{.STORAGE_BUFFER},
+		"vram/visible_chunks",
 	)
 	voxel_gpu.visible_chunks_mapped = cast([^]VisibleChunk)visible_mapped
 	voxel_gpu.mesh_templates = gpu_buffer_create(
 		vk.DeviceSize(MESH_TEMPLATE_CAPACITY * size_of(MeshTemplate)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/mesh_templates",
 	)
 	voxel_gpu.template_vertices = gpu_buffer_create(
 		vk.DeviceSize(VERTEX_POOL_CAPACITY * 4 * size_of(f32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
+		"vram/template_vertices",
 	)
 	voxel_gpu.template_triangles = gpu_buffer_create(
 		vk.DeviceSize(TRIANGLE_POOL_CAPACITY * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/template_triangles",
 	)
 
 	voxel_gpu.template_uvs = gpu_buffer_create(
 		vk.DeviceSize(UV_POOL_CAPACITY * 2 * size_of(f32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
+		"vram/template_uvs",
 	)
 	voxel_gpu.template_colors = gpu_buffer_create(
 		vk.DeviceSize(VERTEX_POOL_CAPACITY * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/template_colors",
 	)
 	voxel_gpu.heavy_templates = gpu_buffer_create(
 		vk.DeviceSize(HEAVY_TEMPLATE_POOL_CAPACITY * size_of(HeavyTemplate)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/heavy_templates",
 	)
 	voxel_gpu.template_meshlets = gpu_buffer_create(
 		vk.DeviceSize(TEMPLATE_MESHLET_POOL_CAPACITY * size_of(TemplateMeshlet)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/template_meshlets",
 	)
 	voxel_gpu.heavy_queue_state = gpu_buffer_create(
 		vk.DeviceSize(u64(config.frames_in_flight) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)),
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
+		"vram/heavy_queue_state",
 	)
 	voxel_gpu.heavy_queue_items = gpu_buffer_create(
 		vk.DeviceSize(
 			u64(config.frames_in_flight) * u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem),
 		),
 		{.STORAGE_BUFFER},
+		"vram/heavy_queue_items",
 	)
 
 	voxel_gpu.work_queue = gpu_buffer_create(
@@ -277,6 +314,7 @@ voxel_gpu_init :: proc() {
 			u64(config.frames_in_flight) * u64(config.work_queue_slot_words) * size_of(u32),
 		),
 		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
+		"vram/work_queue",
 	)
 
 	mapped_edit_jobs: rawptr
@@ -285,12 +323,14 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(MAX_EDIT_JOBS_PER_FLUSH) *
 		size_of(EditChunkJob),
 		{.STORAGE_BUFFER},
+		"vram/edit_jobs",
 	)
 	voxel_gpu.edit_jobs_mapped = cast([^]EditChunkJob)mapped_edit_jobs
 	mapped_voxel_edits: rawptr
 	voxel_gpu.voxel_edits, mapped_voxel_edits = gpu_buffer_create_host(
 		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(MAX_EDITS_PER_FLUSH) * size_of(u32),
 		{.STORAGE_BUFFER},
+		"vram/voxel_edits",
 	)
 	voxel_gpu.voxel_edits_mapped = cast([^]u32)mapped_voxel_edits
 	mapped_edit_results: rawptr
@@ -298,6 +338,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(MAX_EDITS_PER_FLUSH) * size_of(u32),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED}, // CPU lê o feedback 2 frames depois
+		"vram/edit_results",
 	)
 	voxel_gpu.edit_results_mapped = cast([^]u32)mapped_edit_results
 
@@ -306,6 +347,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.mirror_ring_slots * CHUNK_VOXEL_COUNT * size_of(u16)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
+		"vram/mirror_export_ring",
 	)
 	voxel_gpu.mirror_export_ring_mapped = cast([^]u16)mapped_mirror_ring
 	
@@ -314,6 +356,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.mirror_ring_slots * CHUNK_SIZE * CHUNK_SIZE * size_of(u16)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
+		"vram/mirror_heightmap_ring",
 	)
 	voxel_gpu.mirror_heightmap_ring_mapped = cast([^]u16)mapped_heightmap_ring
 	
@@ -322,6 +365,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.resident_slots * size_of(u32)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED}, // CPU lê após a timeline do lote (B1)
+		"vram/chunk_result_flags",
 	)
 	voxel_gpu.chunk_result_flags_mapped = cast([^]u32)mapped_result_flags
 	
@@ -330,6 +374,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(LIGHT_GRID_CELL_COUNT * size_of(u32)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
+		"vram/chunk_grid",
 	)
 	
 	voxel_gpu.chunk_grid_mapped = cast([^]u32)mapped_chunk_grid
@@ -340,6 +385,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.light_pool = gpu_buffer_create(
 		vk.DeviceSize(config.resident_slots * CHUNK_VOXEL_COUNT * size_of(u16)),
 		{.STORAGE_BUFFER},
+		"vram/light_pool",
 	)
 
 	mapped_light_jobs: rawptr
@@ -349,6 +395,7 @@ voxel_gpu_init :: proc() {
 		size_of(LightJob),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
+		"vram/light_jobs",
 	)
 	voxel_gpu.light_jobs_mapped = cast([^]LightJob)mapped_light_jobs
 
@@ -363,6 +410,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.frames_in_flight) * alignment,
 		{.UNIFORM_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
+		"vram/target_highlight_ubo",
 	)
 	voxel_gpu.target_highlight_ubo_mapped = cast([^]u8)mapped_target
 	
@@ -372,6 +420,7 @@ voxel_gpu_init :: proc() {
 		vk.DeviceSize(config.frames_in_flight) * alignment,
 		{.UNIFORM_BUFFER},
 		{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
+		"vram/light_globals_ubo",
 	)
 	voxel_gpu.light_globals_ubo_mapped = cast([^]u8)mapped_light_globals
 	for i in 0 ..< config.frames_in_flight {
@@ -381,19 +430,22 @@ voxel_gpu_init :: proc() {
 		int(voxel_gpu.light_globals_alignment):]
 		(cast(^LightGlobals)&slot[0])^ = globals
 	}
-	voxel_gpu.dummy_buffer = gpu_buffer_create(vk.DeviceSize(16), {.STORAGE_BUFFER})
+	voxel_gpu.dummy_buffer = gpu_buffer_create(vk.DeviceSize(16), {.STORAGE_BUFFER}, "vram/dummy_buffer")
 
 	voxel_gpu.biome_definitions = gpu_buffer_create(
 		vk.DeviceSize(MAX_BIOMES * size_of(BiomeDefinition)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/biome_definitions",
 	)
 	voxel_gpu.biome_noise_layers = gpu_buffer_create(
 		vk.DeviceSize(MAX_BIOME_LAYERS_TOTAL * size_of(BiomeNoiseLayer)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/biome_noise_layers",
 	)
 	voxel_gpu.biome_globals = gpu_buffer_create(
 		vk.DeviceSize(size_of(BiomeGlobals)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/biome_globals",
 	)
 
 	if voxel_assets.loaded {
@@ -410,6 +462,65 @@ voxel_gpu_init :: proc() {
 
 	upload_biome_tables()
 
+	voxel_gpu.coarse_occupancy_pool = gpu_buffer_create(
+		vk.DeviceSize(config.coarse_resident_slots) * COARSE_OCCUPANCY_WORDS_PER_SLOT * size_of(u32),
+		{.STORAGE_BUFFER},
+		"vram/coarse_occupancy_pool",
+	)
+	voxel_gpu.coarse_material_pool = gpu_buffer_create(
+		vk.DeviceSize(config.coarse_resident_slots) * COARSE_CELL_COUNT * size_of(u16),
+		{.STORAGE_BUFFER},
+		"vram/coarse_material_pool",
+	)
+	voxel_gpu.coarse_chunk_headers = gpu_buffer_create(
+		vk.DeviceSize(config.coarse_resident_slots) * size_of(CoarseChunkHeader),
+		{.STORAGE_BUFFER},
+		"vram/coarse_chunk_headers",
+	)
+	mapped_coarse_jobs: rawptr
+	voxel_gpu.coarse_generation_jobs, mapped_coarse_jobs = gpu_buffer_create_host(
+		vk.DeviceSize(config.batches_in_flight) * vk.DeviceSize(config.chunks_per_batch) * size_of(CoarseGenerationJob),
+		{.STORAGE_BUFFER},
+		"vram/coarse_generation_jobs",
+	)
+	voxel_gpu.coarse_generation_jobs_mapped = cast([^]CoarseGenerationJob)mapped_coarse_jobs
+	mapped_coarse_visible: rawptr
+	voxel_gpu.coarse_visible_chunks, mapped_coarse_visible = gpu_buffer_create_host(
+		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk),
+		{.STORAGE_BUFFER},
+		"vram/coarse_visible_chunks",
+	)
+	voxel_gpu.coarse_visible_chunks_mapped = cast([^]VisibleCoarseChunk)mapped_coarse_visible
+	voxel_gpu.coarse_work_queue = gpu_buffer_create(
+		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(config.coarse_work_queue_slot_words) * size_of(u32),
+		{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC},
+		"vram/coarse_work_queue",
+	)
+
+	timeline_create_info := vk.SemaphoreCreateInfo {
+		sType = .SEMAPHORE_CREATE_INFO,
+		pNext = &vk.SemaphoreTypeCreateInfo {
+			sType         = .SEMAPHORE_TYPE_CREATE_INFO,
+			semaphoreType = .TIMELINE,
+			initialValue  = 0,
+		},
+	}
+	vk_check(vk.CreateSemaphore(app.vkDevice, &timeline_create_info, nil, &voxel_gpu.coarse_timeline_semaphore))
+
+	voxel_gpu.coarse_command_buffers = make([]vk.CommandBuffer, config.batches_in_flight)
+	vk_check(
+		vk.AllocateCommandBuffers(
+			app.vkDevice,
+			&vk.CommandBufferAllocateInfo {
+				sType              = .COMMAND_BUFFER_ALLOCATE_INFO,
+				commandPool        = voxel_gpu.compute_command_pool,
+				level              = .PRIMARY,
+				commandBufferCount = u32(len(voxel_gpu.coarse_command_buffers)),
+			},
+			&voxel_gpu.coarse_command_buffers[0],
+		),
+	)
+
 	// --- pipelines de compute (generate + pack) ---
 	voxel_gpu.shader_module = load_shader_module("./voxel.spv")
 	voxel_gpu.edit_shader_module = load_shader_module("./edit.spv")
@@ -417,6 +528,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.rt_shader_module = load_shader_module("./rt.spv")
 	voxel_gpu.light_shader_module = load_shader_module("./light.spv")
 	voxel_gpu.heavy_shader_module = load_shader_module("./heavy.spv")
+	voxel_gpu.lod_shader_module = load_shader_module("./lod.spv")
 
 	generation_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -564,6 +676,67 @@ voxel_gpu_init :: proc() {
 
 	voxel_render_pipeline_create()
 
+	lod_generate_stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = voxel_gpu.lod_shader_module,
+		pName  = "lod_generate",
+	}
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = lod_generate_stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&voxel_gpu.lod_generate_pipeline,
+		),
+	)
+	coarse_build_queue_stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = voxel_gpu.lod_shader_module,
+		pName  = "build_coarse_work_queue",
+	}
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = coarse_build_queue_stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&voxel_gpu.coarse_build_queue_pipeline,
+		),
+	)
+	coarse_finalize_queue_stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = voxel_gpu.lod_shader_module,
+		pName  = "finalize_coarse_work_queue",
+	}
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage = coarse_finalize_queue_stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&voxel_gpu.coarse_finalize_queue_pipeline,
+		),
+	)
+
 	// VS-23/T3.2-3.3: pipelines de luz (seed + propagate) — compartilham o
 	// layout de compute; o offset dos jobs vem do push constant batch_job_offset.
 	light_seed_stage := vk.PipelineShaderStageCreateInfo {
@@ -677,6 +850,13 @@ voxel_gpu_init :: proc() {
 		31 = voxel_gpu.heavy_queue_state.handle,
 		32 = voxel_gpu.heavy_queue_items.handle,
 		33 = voxel_gpu.template_colors.handle,
+		// VS-27 (ADR-LOD1): LOD coarse (bindings novos após 33).
+		34 = voxel_gpu.coarse_generation_jobs.handle,
+		35 = voxel_gpu.coarse_occupancy_pool.handle,
+		36 = voxel_gpu.coarse_material_pool.handle,
+		37 = voxel_gpu.coarse_chunk_headers.handle,
+		38 = voxel_gpu.coarse_visible_chunks.handle,
+		39 = voxel_gpu.coarse_work_queue.handle,
 	}
 	buffer_infos: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorBufferInfo
 	writes: [DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
@@ -910,6 +1090,13 @@ voxel_gpu_destroy :: proc() {
 	log.info("Destruindo recursos GPU do voxel engine")
 	voxel_rt_destroy()
 	vk.DestroyDescriptorPool(app.vkDevice, voxel_gpu.descriptor_pool, nil)
+	vk.DestroySemaphore(app.vkDevice, voxel_gpu.coarse_timeline_semaphore, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_mesh_prepass_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_finalize_queue_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.lod_generate_pipeline, nil)
+	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.lod_shader_module, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_prepass_pipeline, nil)
@@ -943,8 +1130,10 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.biome_noise_layers)
 	gpu_buffer_destroy(&voxel_gpu.biome_definitions)
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.pbr_dummy_view, nil)
+	tracing_memory_free(rawptr(voxel_gpu.pbr_dummy_allocation), voxel_gpu.pbr_dummy_traced)
 	vma.DestroyImage(app.vmaAllocator, voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation)
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.albedo_palette_view, nil)
+	tracing_memory_free(rawptr(voxel_gpu.albedo_palette_allocation), voxel_gpu.albedo_palette_traced)
 	vma.DestroyImage(
 		app.vmaAllocator,
 		voxel_gpu.albedo_palette_image,
@@ -953,6 +1142,12 @@ voxel_gpu_destroy :: proc() {
 
 	gpu_buffer_destroy(&voxel_gpu.light_jobs)
 	gpu_buffer_destroy(&voxel_gpu.light_pool)
+	gpu_buffer_destroy(&voxel_gpu.coarse_work_queue)
+	gpu_buffer_destroy(&voxel_gpu.coarse_visible_chunks)
+	gpu_buffer_destroy(&voxel_gpu.coarse_chunk_headers)
+	gpu_buffer_destroy(&voxel_gpu.coarse_material_pool)
+	gpu_buffer_destroy(&voxel_gpu.coarse_occupancy_pool)
+	gpu_buffer_destroy(&voxel_gpu.coarse_generation_jobs)
 	gpu_buffer_destroy(&voxel_gpu.sparse_color_indices)
 	gpu_buffer_destroy(&voxel_gpu.sparse_palettes)
 	gpu_buffer_destroy(&voxel_gpu.sparse_bitmasks)
@@ -1656,12 +1851,13 @@ upload_asset_registry :: proc() {
 @(private)
 upload_sparse_template_pools :: proc() {
 	descriptors_size := vk.DeviceSize(MESH_TEMPLATE_CAPACITY * size_of(SparseTemplateDescriptor))
-	voxel_gpu.sparse_template_descriptors = gpu_buffer_create(descriptors_size, {.STORAGE_BUFFER, .TRANSFER_DST})
+	voxel_gpu.sparse_template_descriptors = gpu_buffer_create(descriptors_size, {.STORAGE_BUFFER, .TRANSFER_DST}, "vram/sparse_template_descriptors")
 	upload_to_device_buffer(&voxel_assets.sparse_descriptors, descriptors_size, voxel_gpu.sparse_template_descriptors.handle)
 
 	voxel_gpu.sparse_bitmasks = gpu_buffer_create(
 		vk.DeviceSize(max(len(voxel_assets.sparse_bitmasks) * size_of(u32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/sparse_bitmasks",
 	)
 	if len(voxel_assets.sparse_bitmasks) > 0 {
 		upload_to_device_buffer(
@@ -1674,6 +1870,7 @@ upload_sparse_template_pools :: proc() {
 	voxel_gpu.sparse_palettes = gpu_buffer_create(
 		vk.DeviceSize(max(len(voxel_assets.sparse_palettes) * size_of(u32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/sparse_palettes",
 	)
 	if len(voxel_assets.sparse_palettes) > 0 {
 		upload_to_device_buffer(
@@ -1686,6 +1883,7 @@ upload_sparse_template_pools :: proc() {
 	voxel_gpu.sparse_color_indices = gpu_buffer_create(
 		vk.DeviceSize(max(len(voxel_assets.sparse_colors) * size_of(u8), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/sparse_color_indices",
 	)
 	if len(voxel_assets.sparse_colors) > 0 {
 		upload_to_device_buffer(
@@ -1732,14 +1930,14 @@ upload_asset_textures :: proc() {
 	h := voxel_assets.texture_height
 	layers := voxel_assets.texture_layers
 
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
-		gpu_image_2d_array_create(w, h, layers)
+	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation, voxel_gpu.albedo_palette_traced =
+		gpu_image_2d_array_create(w, h, layers, "vram/albedo_palette")
 	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
 		voxel_gpu.albedo_palette_image,
 		layers,
 	)
 
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1)
+	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation, voxel_gpu.pbr_dummy_traced = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
 
 	vk_check(
@@ -1890,11 +2088,12 @@ upload_block_registry :: proc() {
 gpu_buffer_create_host :: proc(
 	size: vk.DeviceSize,
 	usage: vk.BufferUsageFlags,
+	name: cstring = "vram/buffer_host",
 ) -> (
 	buffer: GpuBuffer,
 	mapped: rawptr,
 ) {
-	return gpu_buffer_create_host_flags(size, usage, {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED})
+	return gpu_buffer_create_host_flags(size, usage, {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED}, name)
 }
 
 @(private)
@@ -1919,6 +2118,7 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 	size: vk.DeviceSize,
 	usage: vk.BufferUsageFlags,
 	flags: vma.AllocationCreateFlags,
+	name: cstring = "vram/buffer_host",
 ) -> (
 	buffer: GpuBuffer,
 	mapped: rawptr,
@@ -1945,6 +2145,7 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 			&info,
 		),
 	)
+	buffer.traced = tracing_memory_alloc(rawptr(buffer.allocation), c.size_t(size), name)
 	mapped = info.pMappedData
 	return
 }
@@ -1981,9 +2182,11 @@ upload_to_device_buffer :: proc(data: rawptr, size: vk.DeviceSize, dst: vk.Buffe
 @(private)
 gpu_image_2d_array_create :: proc(
 	width, height, layers: u32,
+	name: cstring,
 ) -> (
 	image: vk.Image,
 	allocation: vma.Allocation,
+	image_traced: bool,
 ) {
 	families := [2]u32{app.queues[.Graphics].familyIndex, app.queues[.Compute].familyIndex}
 	image_info := vk.ImageCreateInfo {
@@ -2009,6 +2212,7 @@ gpu_image_2d_array_create :: proc(
 	vk_check(
 		vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image, &allocation, nil),
 	)
+	image_traced = tracing_memory_alloc(rawptr(allocation), c.size_t(width) * c.size_t(height) * c.size_t(layers) * 4, name)
 	return
 }
 
@@ -2122,14 +2326,14 @@ upload_palette_textures :: proc() {
 	LAYER :: ALBEDO_PALETTE_LAYER_SIZE
 	LAYERS :: ALBEDO_PALETTE_LAYERS
 
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
-		gpu_image_2d_array_create(LAYER, LAYER, LAYERS)
+	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation, voxel_gpu.albedo_palette_traced =
+		gpu_image_2d_array_create(LAYER, LAYER, LAYERS, "vram/albedo_palette")
 	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
 		voxel_gpu.albedo_palette_image,
 		LAYERS,
 	)
 
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1)
+	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation, voxel_gpu.pbr_dummy_traced = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
 
 	vk_check(

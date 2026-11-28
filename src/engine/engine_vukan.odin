@@ -5,11 +5,12 @@ import "core:c"
 import "core:log"
 import glm "core:math/linalg/glsl"
 import "core:slice"
+import tracy "../../vendor/tracy"
 import vma "shared:vma"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-DESCRIPTOR_SET_BINDING_COUNT :: 34
+DESCRIPTOR_SET_BINDING_COUNT :: 40
 PUSH_CONSTANTS_SIZE :: 92
 
 // VS-24/T0.3: set 1 de RT/GI — 7 imagens de tela + UBO RtGlobals por frame em voo.
@@ -30,6 +31,7 @@ REQUIRED_DEVICE_EXTENSIONS :: []cstring {
 	vk.EXT_MESH_SHADER_EXTENSION_NAME,
 	vk.EXT_SHADER_OBJECT_EXTENSION_NAME,
 	vk.EXT_MEMORY_BUDGET_EXTENSION_NAME,
+	vk.KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME,
 }
 
 DeviceFeatureChain :: struct {
@@ -38,6 +40,7 @@ DeviceFeatureChain :: struct {
 	v12:           vk.PhysicalDeviceVulkan12Features,
 	v13:           vk.PhysicalDeviceVulkan13Features,
 	v14:           vk.PhysicalDeviceVulkan14Features,
+	compute_derivatives: vk.PhysicalDeviceComputeShaderDerivativesFeaturesKHR,
 	shader_object: vk.PhysicalDeviceShaderObjectFeaturesEXT,
 	mesh_shader:   vk.PhysicalDeviceMeshShaderFeaturesEXT,
 }
@@ -179,18 +182,24 @@ init_device_feature_chain :: proc(chain: ^DeviceFeatureChain) {
 		scalarBlockLayout = true,
 	}
 	chain.v13 = {
-		sType            = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-		pNext            = &chain.v12,
-		dynamicRendering = true,
-		synchronization2 = true,
+		sType                          = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+		pNext                          = &chain.v12,
+		dynamicRendering               = true,
+		synchronization2               = true,
+		shaderDemoteToHelperInvocation = true,
 	}
 	chain.v14 = {
 		sType = .PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
 		pNext = &chain.v13,
 	}
+	chain.compute_derivatives = {
+		sType                       = .PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
+		pNext                       = &chain.v14,
+		computeDerivativeGroupQuads = true,
+	}
 	chain.shader_object = {
 		sType        = .PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT,
-		pNext        = &chain.v14,
+		pNext        = &chain.compute_derivatives,
 		shaderObject = true,
 	}
 	chain.mesh_shader = {
@@ -212,6 +221,8 @@ collect_missing_features :: proc(chain: ^DeviceFeatureChain, missing_features: ^
 	if !chain.v12.scalarBlockLayout do append(missing_features, "scalarBlockLayout")
 	if !chain.v13.dynamicRendering do append(missing_features, "dynamicRendering")
 	if !chain.v13.synchronization2 do append(missing_features, "synchronization2")
+	if !chain.v13.shaderDemoteToHelperInvocation do append(missing_features, "shaderDemoteToHelperInvocation")
+	if !chain.compute_derivatives.computeDerivativeGroupQuads do append(missing_features, "computeDerivativeGroupQuads")
 	if !chain.shader_object.shaderObject do append(missing_features, "shaderObject")
 	if !chain.mesh_shader.meshShader do append(missing_features, "meshShader")
 	if !chain.mesh_shader.taskShader do append(missing_features, "taskShader")
@@ -224,7 +235,11 @@ query_device_features :: proc(physical_device: vk.PhysicalDevice) -> DeviceFeatu
 	chain.v12 = {sType = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, pNext = &chain.v11}
 	chain.v13 = {sType = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, pNext = &chain.v12}
 	chain.v14 = {sType = .PHYSICAL_DEVICE_VULKAN_1_4_FEATURES, pNext = &chain.v13}
-	chain.shader_object = {sType = .PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT, pNext = &chain.v14}
+	chain.compute_derivatives = {
+		sType = .PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
+		pNext = &chain.v14,
+	}
+	chain.shader_object = {sType = .PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT, pNext = &chain.compute_derivatives}
 	chain.mesh_shader = {sType = .PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT, pNext = &chain.shader_object}
 	features_extended := vk.PhysicalDeviceFeatures2 {
 		sType = .PHYSICAL_DEVICE_FEATURES_2,
@@ -262,13 +277,14 @@ create_vulkan_device :: proc() {
 	}
 	log.info("Selected physical device successfully")
 
-	queue_priorities: f32 = 1.0
+	graphic_priorities: f32 = 1.0
+	compute_priorities: f32 = 0.8
 	queue_create_infos := make([dynamic]vk.DeviceQueueCreateInfo, 0, 2, context.temp_allocator)
 	append(&queue_create_infos, vk.DeviceQueueCreateInfo {
 		sType            = .DEVICE_QUEUE_CREATE_INFO,
 		queueFamilyIndex = app.queues[.Graphics].familyIndex,
 		queueCount       = 1,
-		pQueuePriorities = &queue_priorities,
+		pQueuePriorities = &graphic_priorities,
 	})
 	compute_family := app.queues[.Compute].familyIndex
 	if compute_family != app.queues[.Graphics].familyIndex {
@@ -276,7 +292,7 @@ create_vulkan_device :: proc() {
 			sType            = .DEVICE_QUEUE_CREATE_INFO,
 			queueFamilyIndex = compute_family,
 			queueCount       = 1,
-			pQueuePriorities = &queue_priorities,
+			pQueuePriorities = &compute_priorities,
 		})
 	}
 
@@ -288,6 +304,7 @@ create_vulkan_device :: proc() {
 		vk.KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
 		vk.KHR_SPIRV_1_4_EXTENSION_NAME,
 		vk.EXT_MEMORY_BUDGET_EXTENSION_NAME,
+		vk.KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME,
 	}
 
 	enabled_features: DeviceFeatureChain
@@ -441,8 +458,9 @@ create_depth_buffer :: proc() {
 			&app.depthBuffer.vkImage,
 			&app.depthBuffer.vmaAllocation,
 			nil,
-		),
+		)
 	)
+	app.depthBuffer.traced = tracing_memory_alloc(rawptr(app.depthBuffer.vmaAllocation), c.size_t(u64(app.presentation.width) * u64(app.presentation.height) * 4), "vram/depth_buffer")
 
 	depth_buffer_view_create_info := vk.ImageViewCreateInfo {
 		sType            = .IMAGE_VIEW_CREATE_INFO,
@@ -465,6 +483,7 @@ create_depth_buffer :: proc() {
 
 @(private)
 destroy_depth_buffer :: proc() {
+	tracing_memory_free(rawptr(app.depthBuffer.vmaAllocation), app.depthBuffer.traced)
 	log.info("Destroying depth buffer")
 	vk.DestroyImageView(app.vkDevice, app.depthBuffer.vkImageView, nil)
 	vma.DestroyImage(app.vmaAllocator, app.depthBuffer.vkImage, app.depthBuffer.vmaAllocation)

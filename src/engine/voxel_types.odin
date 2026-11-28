@@ -84,6 +84,39 @@ LIGHT_GRID_CELL_COUNT :: LIGHT_GRID_DIM_X * LIGHT_GRID_DIM_Y * LIGHT_GRID_DIM_Z
 MAX_LIGHT_JOBS_PER_FLUSH :: 1024
 LIGHT_PROPAGATION_PASSES :: 15
 
+// VS-27 (ADR-LOD1): LOD coarse 8³ — índice x-contíguo x|z<<3|y<<6.
+COARSE_GRID_SIZE                :: 8
+COARSE_CELL_COUNT               :: 512
+COARSE_OCCUPANCY_WORDS_PER_SLOT :: 16
+COARSE_VOXEL_SCALE              :: 4
+COARSE_REGION_SIZE              :: 2
+COARSE_REGIONS_PER_CHUNK        :: 64
+COARSE_WORK_QUEUE_STATE_WORDS   :: 8
+
+CoarseChunkHeader :: struct {
+	flags:          u32,
+	occupied_count: u32,
+	revision:       u32,
+	reserved:       u32,
+}
+
+VisibleCoarseChunk :: struct {
+	chunk_world_origin: [3]i32,
+	storage_slot_index: u32,
+	neighbor_slots:     [6]u32,
+	transition_flags:   u32,
+	transition_param:   u32,
+}
+
+CoarseGenerationJob :: struct {
+	chunk_world_origin: [3]i32,
+	storage_slot_index: u32,
+	revision:           u32,
+	generation:         u32,
+	source_full_slot:   u32, // slot full de origem (regeneração E1) ou SLOT_INDEX_INVALID = worldgen
+	reserved:           u32,
+}
+
 ChunkCoordinate :: [3]i32
 
 ChunkGenerationJob :: struct {
@@ -291,6 +324,9 @@ VoxelPushConstants :: struct {
 #assert(size_of(VmeshHeader) == 32)
 #assert(size_of(SparseVoxelHeader) == 32)
 #assert(size_of(SparseTemplateDescriptor) == 32)
+#assert(size_of(CoarseChunkHeader) == 16)
+#assert(size_of(VisibleCoarseChunk) == 48)
+#assert(size_of(CoarseGenerationJob) == 32)
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)

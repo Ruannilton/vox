@@ -41,15 +41,16 @@ As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` signif
 | ADR-PT1 | [[ADR-PT1-path-tracing-dda-compute|Path tracing software em compute com DDA hierárquico]] | `pendente` | VS-24 |
 | ADR-UI1 | [[ADR-UI1-ui-gpu-driven-mesh|UI GPU-driven com microui e mesh shader em pacote desacoplado]] | `aceita` | VS-25 |
 | ADR-PT2 | [[ADR-PT2-sparse-voxel-templates-rt|Templates sparse voxel 32³ para raios de sombra e GI]] | `aceita` | VS-23, VS-24, VS-26 |
+| ADR-LOD1 | [[ADR-LOD1-mesh-coarse-raster|LOD do raster primário por mesh coarse 4× por chunk]] | `aceita` | VS-27 |
 
 ## Resumo
 
-- 35 decisões registradas: 33 aceitas e 2 pendentes.
-- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26.
+- 36 decisões registradas: 33 aceitas, 2 pendentes e 1 proposta.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26 e ADR-LOD1 foi aceita em 2026-11-26.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios
 
-ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. As demais escolhas foram incorporadas às suas specs.
+ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. ADR-LOD1 foi aceita em 2026-11-26 e não bloqueia mais a VS-27. As demais escolhas foram incorporadas às suas specs.
 
 Novas decisões devem usar [[modelo-decisao|o modelo de ADR]], receber um ID único e ser adicionadas a este índice, ao painel de status e ao grafo quando bloquearem uma spec.

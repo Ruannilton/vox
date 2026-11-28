@@ -1,6 +1,8 @@
 package engine
 
+import "core:c"
 import "core:log"
+import tracy "../../vendor/tracy"
 import vma "shared:vma"
 import vk "vendor:vulkan"
 
@@ -26,6 +28,7 @@ RtScreenImage :: struct {
 	allocation: vma.Allocation,
 	view:       vk.ImageView,
 	format:     vk.Format,
+	traced:     bool,
 }
 
 VoxelRt :: struct {
@@ -72,6 +75,7 @@ voxel_rt_init :: proc() {
 		vk.DeviceSize(config.frames_in_flight) * alignment,
 		{.UNIFORM_BUFFER},
 		{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
+		"ram/rt_globals_ubo",
 	)
 	voxel_rt.rt_globals_ubo_mapped = cast([^]u8)mapped_globals
 
@@ -362,13 +366,13 @@ voxel_rt_record_composite :: proc(
 
 @(private)
 rt_screen_images_create :: proc(width, height: u32) {
-	voxel_rt.gbuffer0 = rt_image_create(width, height, RT_GBUFFER0_FORMAT, RT_IMAGE_USAGE_GBUFFER)
-	voxel_rt.gbuffer1 = rt_image_create(width, height, RT_GBUFFER1_FORMAT, RT_IMAGE_USAGE_GBUFFER)
-	voxel_rt.gbuffer2 = rt_image_create(width, height, RT_GBUFFER2_FORMAT, RT_IMAGE_USAGE_GBUFFER)
-	voxel_rt.radiance = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT)
-	voxel_rt.history_a = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT)
-	voxel_rt.history_b = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT)
-	voxel_rt.filtered_output = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT)
+	voxel_rt.gbuffer0 = rt_image_create(width, height, RT_GBUFFER0_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer0")
+	voxel_rt.gbuffer1 = rt_image_create(width, height, RT_GBUFFER1_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer1")
+	voxel_rt.gbuffer2 = rt_image_create(width, height, RT_GBUFFER2_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer2")
+	voxel_rt.radiance = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_radiance")
+	voxel_rt.history_a = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_history_a")
+	voxel_rt.history_b = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_history_b")
+	voxel_rt.filtered_output = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_filtered_output")
 	rt_clear_hdr_images()
 }
 
@@ -388,6 +392,7 @@ rt_image_create :: proc(
 	width, height: u32,
 	format: vk.Format,
 	usage: vk.ImageUsageFlags,
+	name: cstring,
 ) -> RtScreenImage {
 	image: RtScreenImage
 	image.format = format
@@ -411,7 +416,8 @@ rt_image_create :: proc(
 	allocation_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
 	}
-	vk_check(
+		image.traced = tracing_memory_alloc(rawptr(image.allocation), c.size_t(width) * c.size_t(height) * 8, name)
+vk_check(
 		vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image.image, &image.allocation, nil),
 	)
 	vk_check(
@@ -434,6 +440,7 @@ rt_image_create :: proc(
 @(private)
 rt_image_destroy :: proc(image: ^RtScreenImage) {
 	if image.image == 0 do return
+	tracing_memory_free(rawptr(image.allocation), image.traced)
 	vk.DestroyImageView(app.vkDevice, image.view, nil)
 	vma.DestroyImage(app.vmaAllocator, image.image, image.allocation)
 	image^ = {}

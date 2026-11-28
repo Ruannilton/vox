@@ -1,7 +1,10 @@
 package engine
 
+import "core:c"
 import "core:sync"
 import tracy "../../vendor/tracy"
+import vma "shared:vma"
+import vk "vendor:vulkan"
 
 TRACY_ENABLE :: #config(TRACY_ENABLE, false)
 
@@ -98,6 +101,111 @@ TracingIsConnected :: #force_inline proc() -> bool {
 		return false
 	}
 }
+
+// VS-16 (instrumentação contínua): memory profiling por alocação (AllocN/FreeN)
+// DESATIVADO por padrão — frees sem alloc correspondente na sessão terminam a
+// captura no profiler ("Memory free event without a matching allocation").
+// Reative com -define:TRACY_MEMORY_ENABLE=true para investigar; os plots
+// vram_* (estatísticas VMA por frame) não são afetados por esta chave.
+TRACY_MEMORY_ENABLE :: #config(TRACY_MEMORY_ENABLE, false)
+
+when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
+	@(private)
+	TracedAllocation :: struct {
+		ptr:  rawptr,
+		size: c.size_t,
+		name: cstring,
+	}
+
+	@(private)
+	traced_allocations: [dynamic]TracedAllocation
+
+	@(private)
+	traced_allocations_mutex: sync.Mutex
+
+	@(private)
+	tracing_was_connected: bool
+}
+
+tracing_memory_alloc :: proc(ptr: rawptr, size: c.size_t, name: cstring) -> bool {
+	when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
+		if !tracy.ProfilerStarted() || !tracy.IsConnected() do return false
+		tracy.AllocN(ptr, size, name)
+		sync.mutex_lock(&traced_allocations_mutex)
+		append(&traced_allocations, TracedAllocation{ptr = ptr, size = size, name = name})
+		sync.mutex_unlock(&traced_allocations_mutex)
+		return true
+	} else {
+		return false
+	}
+}
+
+tracing_memory_free :: proc(ptr: rawptr, traced: bool) {
+	when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
+		if !traced do return
+		found := false
+		sync.mutex_lock(&traced_allocations_mutex)
+		for allocation, index in traced_allocations {
+			if allocation.ptr == ptr {
+				unordered_remove(&traced_allocations, index)
+				found = true
+				break
+			}
+		}
+		sync.mutex_unlock(&traced_allocations_mutex)
+		if !found {
+			tracy.MessageS("tracing: free suprimido sem alloc registrada (par alloc/free inconsistente)")
+			return
+		}
+		if !tracy.ProfilerStarted() || !tracy.IsConnected() do return
+		tracy.Free(ptr)
+	}
+}
+
+// Re-emite as allocs vivas a cada transição desconectado→conectado, para que a
+// nova sessão de captura tenha o par alloc/free completo dos recursos existentes.
+tracing_memory_sync_connection :: proc() {
+	when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
+		if !tracy.ProfilerStarted() do return
+		connected := tracy.IsConnected()
+		if connected && !tracing_was_connected {
+			sync.mutex_lock(&traced_allocations_mutex)
+			for allocation in traced_allocations {
+				tracy.AllocN(allocation.ptr, allocation.size, allocation.name)
+			}
+			sync.mutex_unlock(&traced_allocations_mutex)
+		}
+		tracing_was_connected = connected
+	}
+}
+
+// VS-16 (instrumentação contínua): estatísticas VMA 1×/frame — 1 chamada
+// CalculateStatistics (lenta, ~µs) somente com o profiler conectado.
+tracing_vram_plot_frame :: proc() {
+	if !TracingIsConnected() do return
+	statistics: vma.TotalStatistics
+	vma.CalculateStatistics(app.vmaAllocator, &statistics)
+	tracy.PlotI("vram_total_mb", i64(statistics.total.statistics.allocationBytes >> 20))
+	tracy.PlotI("vram_block_mb", i64(statistics.total.statistics.blockBytes >> 20))
+	tracy.PlotI("vram_blocks", i64(statistics.total.statistics.blockCount))
+	tracy.PlotI("vram_allocations", i64(statistics.total.statistics.allocationCount))
+	if tracing_device_local_heap_index < 0 {
+		memory_properties: vk.PhysicalDeviceMemoryProperties
+		vk.GetPhysicalDeviceMemoryProperties(app.vkPhysicalDevice, &memory_properties)
+		tracing_device_local_heap_index = 0
+		for heap_index in 0 ..< memory_properties.memoryHeapCount {
+			if .DEVICE_LOCAL in memory_properties.memoryHeaps[heap_index].flags {
+				tracing_device_local_heap_index = int(heap_index)
+				break
+			}
+		}
+	}
+	device_local := statistics.memoryHeap[tracing_device_local_heap_index]
+	tracy.PlotI("vram_device_local_mb", i64(device_local.statistics.allocationBytes >> 20))
+}
+
+@(private)
+tracing_device_local_heap_index: int = -1
 
 TracingStartup :: #force_inline proc() {
 	when TRACY_ENABLE {

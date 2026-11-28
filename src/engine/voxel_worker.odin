@@ -78,6 +78,12 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 
 				assigned_timeline = claimed_batch.compute_timeline_value
 				append(&ve.submitted_batches, claimed_batch)
+				if TracingIsConnected() {
+					PlotInt("full_pending_tasks", i64(len(ve.pending_tasks)))
+					PlotInt("full_export_pending", i64(len(ve.pending_export_tasks)))
+					PlotInt("full_batches_in_flight", i64(len(ve.submitted_batches)))
+					PlotInt("full_queue_depth", i64(submitted_batch_count) - i64(ve.highest_completed_compute_value))
+				}
 				tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 			}
 
@@ -226,29 +232,33 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 	sync.mutex_unlock(&ve.frame_mutex)
 	if frame_value == 0 do return
 
-	sync.mutex_lock(&ve.mirror.mutex)
 	voxel_engine_update(ve, {f32(camera_chunk.x * CHUNK_SIZE), f32(camera_chunk.y * CHUNK_SIZE), f32(camera_chunk.z * CHUNK_SIZE)})
 	edit_update(ve, frame_index)
 	// VS-23/T0.2: recentralização do chunk_grid acompanha a câmera.
 	light_service_grid(ve, camera_chunk)
+	if TracingIsConnected() {
+		PlotInt("ram_mirror_pages_live", i64(ve.mirror.stats_pages_live))
+	}
 
-	publish_required := !ve.has_published || ve.published_camera_chunk != camera_chunk || ve.published_revision != ve.world_revision || ve.consumed_publish_bump != ve.publish_bump
+	publish_required := !ve.has_published || ve.published_camera_chunk != camera_chunk || ve.published_revision != ve.world_revision || ve.consumed_publish_bump != ve.publish_bump || len(coarse_lod.transitions) > 0 || len(ve.light_dirty) > 0
 	if publish_required && frame_value >= 1 + u64(config.frames_in_flight) {
 		completed: u64
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed))
 		if completed + u64(config.frames_in_flight) < frame_value - 1 {
-			sync.mutex_unlock(&ve.mirror.mutex)
 			return
 		}
 	}
 	if publish_required {
 		sync.mutex_lock(&ve.frame_mutex)
 		ZoneN("publish_world")
+		coarse_lod_update_transitions(ve, camera_chunk)
 		visible_count := voxel_engine_publish_visible(ve, frame_index)
+		coarse_visible_count := coarse_lod_publish_visible(ve, frame_index, camera_chunk)
 		light_build_jobs(ve, frame_index)
 		ve.published_frame = frame_value
 		ve.published_frame_index = frame_index
 		ve.published_visible_count = visible_count
+		ve.published_coarse_visible_count = coarse_visible_count
 		ve.published_loaded_count = u32(len(ve.active_chunks))
 		ve.published_compute_value = ve.highest_completed_compute_value
 		ve.published_camera_chunk = camera_chunk
@@ -260,7 +270,8 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 	} else {
 		ve.light_job_counts[int(frame_index % config.frames_in_flight)] = 0
 	}
-	sync.mutex_unlock(&ve.mirror.mutex)
+
+	coarse_lod_worker_service(ve, camera_chunk)
 }
 
 @(private)

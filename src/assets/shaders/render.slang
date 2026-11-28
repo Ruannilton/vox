@@ -213,6 +213,7 @@ void build_brick_mesh(
         v.block_id = block_id;
         v.uv = has_uvs ? template_uvs[tmpl.uv_offset + i] : float2(-1.0, -1.0);
         v.color = template_colors[tmpl.vertex_offset + i];
+        v.transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
         verts[first_v + i] = v;
     }
 
@@ -261,6 +262,30 @@ float4 unpack_rgba8(uint c) {
     ) / 255.0;
 }
 
+// VS-27/T3.1: Bayer 4×4 linha-major (índice y*4+x), valores 0..15.
+static const uint LOD_BAYER4X4[16] = {
+    0u, 8u, 2u, 10u,
+    12u, 4u, 14u, 6u,
+    3u, 11u, 1u, 9u,
+    15u, 7u, 13u, 5u,
+};
+
+// Descarte complementar full×coarse: modo 1 = nível saindo (desenha onde
+// threshold >= peso), modo 2 = entrando (desenha onde threshold < peso).
+// Executado antes de qualquer shading/sombra (custo).
+void lod_transition_discard(MeshVertex input) {
+    uint mode = input.transition & 3u;
+    if (mode == 0u) return;
+    uint weight = (input.transition >> 8u) & 0xFFu;
+    uint2 pixel = uint2(uint(input.clip_position.x), uint(input.clip_position.y)) & 3u;
+    uint threshold = LOD_BAYER4X4[pixel.y * 4u + pixel.x] * 16u + 8u;
+    if (mode == 1u) {
+        if (threshold < weight) discard;
+    } else {
+        if (threshold >= weight) discard;
+    }
+}
+
 float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
     return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal);
 }
@@ -276,6 +301,7 @@ struct GBufferOutput {
 
 [shader("fragment")]
 GBufferOutput shade_voxel(MeshVertex input) {
+    lod_transition_discard(input);
     BlockDefinition def = global_block_registry[input.block_id];
     float3 normal = face_normal_from_derivatives(input);
     float4 albedo = resolve_albedo(input, def, normal);
@@ -296,6 +322,7 @@ GBufferOutput shade_voxel(MeshVertex input) {
 
 [shader("fragment")]
 void depth_prepass(MeshVertex input) {
+    lod_transition_discard(input);
     BlockDefinition def = global_block_registry[input.block_id];
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return; // opaco: nada a testar
     float3 normal = face_normal_from_derivatives(input);

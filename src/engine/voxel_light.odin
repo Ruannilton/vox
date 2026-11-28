@@ -66,15 +66,39 @@ light_mark_dirty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 	ve.light_dirty[coord] = {}
 }
 
+// VS-23 (mitigação de relight, ajuste aprovado pelo mantenedor): seleção por
+// distância — os dirty mais próximos da câmera são processados primeiro, com
+// orçamento de jobs por frame (lighting.max_jobs_per_frame). Dirtys não
+// selecionados PERMANECEM no set e convergem nos frames seguintes (a expansão
+// 27× por dirty é atômica: um dirty só sai do set quando sua vizinhança coube
+// no orçamento). MAX_LIGHT_JOBS_PER_FLUSH segue como teto de segurança do ring.
 light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 	ZoneN("light.jobs_build")
 	frame_idx := int(frame_index % config.frames_in_flight)
+	budget := min(config.light_max_jobs_per_frame, MAX_LIGHT_JOBS_PER_FLUSH)
+
+	dirty_list := make([dynamic]ChunkCoordinate, 0, len(ve.light_dirty), context.temp_allocator)
+	for coord in ve.light_dirty {
+		append(&dirty_list, coord)
+	}
+
 	count: u32 = 0
 	selected := make(map[ChunkCoordinate]struct{}, context.temp_allocator)
-	for dirty in ve.light_dirty {
-		if count >= MAX_LIGHT_JOBS_PER_FLUSH do break
+	for len(dirty_list) > 0 {
+		nearest_index := 0
+		nearest_distance := max(i64)
+		for coord, i in dirty_list {
+			distance := calculate_squared_distance(coord, ve.last_camera_chunk)
+			if distance < nearest_distance {
+				nearest_distance = distance
+				nearest_index = i
+			}
+		}
+		if count > 0 && count + u32(len(LIGHT_RELIGHT_NEIGHBORS)) > budget do break
+		dirty := dirty_list[nearest_index]
+		unordered_remove(&dirty_list, nearest_index)
 		for offset in LIGHT_RELIGHT_NEIGHBORS {
-			if count >= MAX_LIGHT_JOBS_PER_FLUSH do break
+			if count >= budget do break
 			coord := dirty + offset
 			if coord in selected do continue
 			record, found := ve.active_chunks[coord]
@@ -90,6 +114,10 @@ light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 		delete_key(&ve.light_dirty, dirty)
 	}
 	ve.light_job_counts[frame_idx] = count
+	if TracingIsConnected() {
+		PlotInt("light_jobs_pending", i64(len(ve.light_dirty)))
+		PlotInt("light_jobs_selected", i64(count))
+	}
 	return count
 }
 

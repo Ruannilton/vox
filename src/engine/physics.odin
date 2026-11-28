@@ -3,6 +3,8 @@ package engine
 import "core:log"
 import "core:math"
 import "core:sync"
+import "core:thread"
+import "core:time"
 
 PHYSICS_FIXED_DELTA_TIME :: 1.0 / 60.0
 PHYSICS_MAX_STEPS_PER_FRAME :: 5
@@ -30,6 +32,36 @@ PhysicsBody :: struct {
 	grounded:      bool,
 	frozen:        bool,
 	allow_step_up: bool,
+	frozen_materialized_snapshot: u64,
+}
+
+// VS-19 ETAPA 2: snapshot publicado pela thread de física (60 Hz); a main lê
+// cópias sob command_mutex e nunca toca PhysicsBody diretamente.
+PhysicsBodySnapshot :: struct {
+	position:          [3]f32,
+	previous_position: [3]f32,
+	velocity:          [3]f32,
+	size:              [3]f32,
+	grounded:          bool,
+	frozen:            bool,
+	last_step_tick:    time.Tick,
+}
+
+PhysicsCommandType :: enum u8 {
+	SET_VELOCITY_XZ,
+	SET_POSITION,
+	JUMP,
+}
+
+PhysicsCommand :: struct {
+	type:   PhysicsCommandType,
+	handle: PhysicsHandle,
+	vector: [3]f32,
+}
+
+PhysicsContact :: struct {
+	voxel:    [3]i32,
+	block_id: u16,
 }
 
 PhysicsRayHit :: struct {
@@ -52,78 +84,221 @@ PhysicsManager :: struct {
 	stats_voxels:        u64,
 	stats_frozen_frames: u64,
 	unknown_hits:        u64,
+	cached_chunk:        ChunkCoordinate,
+	cached_page:         ^MirrorChunkPage,
+	cache_valid:         bool,
+	worker_thread:       ^thread.Thread,
+	stop_requested:      u32,
+	command_mutex:       sync.Mutex,
+	commands:            [dynamic]PhysicsCommand,
+	published:           [dynamic]PhysicsBodySnapshot,
+	last_step_tick:      time.Tick,
 }
 
 physics_init :: proc(voxel_engine: ^VoxelEngine) {
 	voxel_engine.physics.bodies = make([dynamic]PhysicsBody, 0, 16)
 	voxel_engine.physics.free_handles = make([dynamic]PhysicsHandle, 0, 16)
 	voxel_engine.physics.pending_requests = make(map[ChunkCoordinate]struct {})
+	voxel_engine.physics.commands = make([dynamic]PhysicsCommand, 0, 16)
+	voxel_engine.physics.published = make([dynamic]PhysicsBodySnapshot, 0, 16)
+	voxel_engine.physics.last_step_tick = time.tick_now()
+	voxel_engine.physics.worker_thread = thread.create(physics_thread_process)
+	voxel_engine.physics.worker_thread.data = voxel_engine
+	thread.start(voxel_engine.physics.worker_thread)
 }
 
 physics_destroy :: proc(voxel_engine: ^VoxelEngine) {
+	sync.atomic_store(&voxel_engine.physics.stop_requested, 1)
+	if voxel_engine.physics.worker_thread != nil {
+		thread.join(voxel_engine.physics.worker_thread)
+		thread.destroy(voxel_engine.physics.worker_thread)
+	}
 	delete(voxel_engine.physics.bodies)
 	delete(voxel_engine.physics.free_handles)
 	delete(voxel_engine.physics.pending_requests)
+	delete(voxel_engine.physics.commands)
+	delete(voxel_engine.physics.published)
 }
 
 physics_body_create :: proc(voxel_engine: ^VoxelEngine, position: [3]f32, size: [3]f32, allow_step_up := true) -> PhysicsHandle {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
 	body := PhysicsBody {
 		position      = position,
 		size          = size,
 		allow_step_up = allow_step_up,
 	}
+	snapshot := PhysicsBodySnapshot{position = position, previous_position = position, size = size}
+	handle: PhysicsHandle
 	if len(voxel_engine.physics.free_handles) > 0 {
-		handle := pop(&voxel_engine.physics.free_handles)
+		handle = pop(&voxel_engine.physics.free_handles)
 		voxel_engine.physics.bodies[int(handle)] = body
+		voxel_engine.physics.published[int(handle)] = snapshot
 		return handle
 	}
 	append(&voxel_engine.physics.bodies, body)
-	return PhysicsHandle(len(voxel_engine.physics.bodies) - 1)
+	append(&voxel_engine.physics.published, snapshot)
+	handle = PhysicsHandle(len(voxel_engine.physics.bodies) - 1)
+	return handle
 }
 
 physics_body_remove :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
 	body_index := int(handle)
 	if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do return
 	voxel_engine.physics.bodies[body_index] = {}
+	voxel_engine.physics.published[body_index] = {}
 	append(&voxel_engine.physics.free_handles, handle)
 }
 
-physics_body_get :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) -> ^PhysicsBody {
+physics_body_snapshot :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) -> PhysicsBodySnapshot {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
 	body_index := int(handle)
-	if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do return nil
-	return &voxel_engine.physics.bodies[body_index]
+	if body_index < 0 || body_index >= len(voxel_engine.physics.published) do return {}
+	snapshot := voxel_engine.physics.published[body_index]
+	snapshot.last_step_tick = voxel_engine.physics.last_step_tick
+	return snapshot
+}
+
+physics_command_set_velocity_xz :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle, velocity_x, velocity_z: f32) {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	append(&voxel_engine.physics.commands, PhysicsCommand{.SET_VELOCITY_XZ, handle, {velocity_x, 0, velocity_z}})
+	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+}
+
+physics_command_set_position :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle, position: [3]f32) {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	append(&voxel_engine.physics.commands, PhysicsCommand{.SET_POSITION, handle, position})
+	body_index := int(handle)
+	if body_index >= 0 && body_index < len(voxel_engine.physics.published) {
+		voxel_engine.physics.published[body_index].position = position
+		voxel_engine.physics.published[body_index].previous_position = position
+		voxel_engine.physics.published[body_index].velocity = {}
+	}
+	voxel_engine.physics.last_step_tick = time.tick_now()
+	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+}
+
+physics_command_jump :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	append(&voxel_engine.physics.commands, PhysicsCommand{.JUMP, handle, {}})
+	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+}
+
+PHYSICS_THREAD_TICK_SECONDS :: f64(1.0 / 60.0)
+
+// VS-19 ETAPA 2: thread dedicada a 60 Hz com clock próprio. Ordem de locks:
+// command_mutex (comandos/bodies/snapshots) → mirror.mutex (tick); a main pega
+// cada um isolado — sem inversão.
+@(private)
+physics_thread_process :: proc(worker_thread: ^thread.Thread) {
+	context = app.runtimeContext
+	SetThreadName("physics")
+	voxel_engine := cast(^VoxelEngine)worker_thread.data
+	last_tick := time.tick_now()
+	for sync.atomic_load(&voxel_engine.physics.stop_requested) == 0 {
+		elapsed := time.duration_seconds(time.tick_since(last_tick))
+		if elapsed < PHYSICS_THREAD_TICK_SECONDS {
+			remaining := PHYSICS_THREAD_TICK_SECONDS - elapsed
+			if remaining > 0.004 {
+				time.sleep(time.Duration((remaining - 0.003) * f64(time.Second)))
+			} else {
+				time.sleep(0)
+			}
+			continue
+		}
+		last_tick = time.tick_now()
+		physics_tick(voxel_engine, f32(min(elapsed, f64(PHYSICS_MAX_FRAME_DELTA_TIME))))
+	}
+}
+
+@(private)
+physics_apply_commands :: proc(voxel_engine: ^VoxelEngine) {
+	for command in voxel_engine.physics.commands {
+		body_index := int(command.handle)
+		if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do continue
+		body := &voxel_engine.physics.bodies[body_index]
+		if body.size.x <= 0 do continue
+		#partial switch command.type {
+		case .SET_VELOCITY_XZ:
+			body.velocity.x = command.vector.x
+			body.velocity.z = command.vector.z
+		case .SET_POSITION:
+			body.position = command.vector
+			body.velocity = {}
+		case .JUMP:
+			if body.grounded && !body.frozen {
+				body.velocity.y = math.sqrt_f32(2.0 * math.abs(PHYSICS_GRAVITY) * JUMP_HEIGHT_VOXELS)
+				log.infof("VS-20 PULO: impulso v0={:.3f} u/s em y={:.2f}", body.velocity.y, body.position.y)
+			}
+		}
+	}
+	clear(&voxel_engine.physics.commands)
+}
+
+@(private)
+physics_publish_snapshots :: proc(voxel_engine: ^VoxelEngine) {
+	voxel_engine.physics.last_step_tick = time.tick_now()
+	for body, index in voxel_engine.physics.bodies {
+		snapshot := &voxel_engine.physics.published[index]
+		snapshot.previous_position = snapshot.position
+		snapshot.position = body.position
+		snapshot.velocity = body.velocity
+		snapshot.size = body.size
+		snapshot.grounded = body.grounded
+		snapshot.frozen = body.frozen
+	}
 }
 
 physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 	ZoneN("physics_tick")
+	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	physics_apply_commands(voxel_engine)
 	voxel_engine.physics.accumulator += min(frame_delta_time, PHYSICS_MAX_FRAME_DELTA_TIME)
 	step_count := 0
+	queries_before := voxel_engine.physics.stats_voxels
+	if voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME {
+		sync.mutex_lock(&voxel_engine.mirror.mutex)
+		voxel_engine.physics.cache_valid = false
+	}
 	for voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME && step_count < PHYSICS_MAX_STEPS_PER_FRAME {
 		for &body in voxel_engine.physics.bodies {
 			if body.size.x <= 0 do continue
+			if body.frozen && body.frozen_materialized_snapshot == voxel_engine.mirror.stats_materialized_total do continue
 			ZoneN("physics_body_step")
 			physics_step(voxel_engine, &body)
 		}
 		voxel_engine.physics.accumulator -= PHYSICS_FIXED_DELTA_TIME
 		step_count += 1
 	}
+	if step_count > 0 {
+		sync.mutex_unlock(&voxel_engine.mirror.mutex)
+	}
 	if voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME {
 		voxel_engine.physics.dropped_steps += u64(math.floor(voxel_engine.physics.accumulator / PHYSICS_FIXED_DELTA_TIME))
 		voxel_engine.physics.accumulator = 0
+	}
+	if step_count > 0 {
+		physics_publish_snapshots(voxel_engine)
 	}
 	voxel_engine.physics.stats_steps += u64(step_count)
 	if TracingIsConnected() {
 		PlotInt("physics_steps", i64(step_count))
 		PlotInt("physics_bodies", i64(len(voxel_engine.physics.bodies) - len(voxel_engine.physics.free_handles)))
 		PlotInt("physics_contacts", i64(voxel_engine.physics.stats_contacts))
-		PlotInt("physics_voxels", i64(voxel_engine.physics.stats_voxels))
+		PlotInt("physics_voxel_queries", i64(voxel_engine.physics.stats_voxels - queries_before))
 	}
 }
 
 physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
+	sync.mutex_lock(&voxel_engine.mirror.mutex)
+	defer sync.mutex_unlock(&voxel_engine.mirror.mutex)
 	for coordinate in voxel_engine.physics.pending_requests {
 		if record, is_active := voxel_engine.active_chunks[coordinate]; is_active {
-			mirror_request_page(voxel_engine, coordinate, record)
+			mirror_request_page_locked(voxel_engine, coordinate, record)
 		}
 	}
 	clear(&voxel_engine.physics.pending_requests)
@@ -131,14 +306,34 @@ physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
 
 physics_request_chunk :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
 	sync.mutex_lock(&voxel_engine.mirror.mutex)
-	voxel_engine.physics.pending_requests[coordinate] = {}
+	physics_request_chunk_locked(voxel_engine, coordinate)
 	sync.mutex_unlock(&voxel_engine.mirror.mutex)
 }
 
-physics_voxel_query :: proc(voxel_engine: ^VoxelEngine, voxel_position: [3]i32) -> (is_blocking: bool, is_known: bool, block_id: u16) {
-	sample, ok := voxel_get(voxel_engine, voxel_position)
-	if !ok do return false, false, 0
-	return block_is_blocking(u32(sample.block_id)), true, sample.block_id
+@(private)
+physics_request_chunk_locked :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
+	voxel_engine.physics.pending_requests[coordinate] = {}
+}
+
+@(private)
+physics_page_for :: proc(voxel_engine: ^VoxelEngine, chunk_coordinate: ChunkCoordinate) -> ^MirrorChunkPage {
+	if voxel_engine.physics.cache_valid && voxel_engine.physics.cached_chunk == chunk_coordinate {
+		return voxel_engine.physics.cached_page
+	}
+	page, found := voxel_engine.mirror.pages[chunk_coordinate]
+	voxel_engine.physics.cached_chunk = chunk_coordinate
+	voxel_engine.physics.cached_page = found ? page : nil
+	voxel_engine.physics.cache_valid = true
+	return voxel_engine.physics.cached_page
+}
+
+@(private)
+physics_voxel_query_locked :: proc(voxel_engine: ^VoxelEngine, voxel_position: [3]i32) -> (is_blocking: bool, is_known: bool, block_id: u16) {
+	chunk_coordinate, local := mirror_chunk_and_local(voxel_position)
+	page := physics_page_for(voxel_engine, chunk_coordinate)
+	if page == nil || page.state != .MATERIALIZED do return false, false, 0
+	index := mirror_index_from_local(local)
+	return block_is_blocking(u32(page.ids[index])), true, page.ids[index]
 }
 
 physics_raycast :: proc(voxel_engine: ^VoxelEngine, origin: [3]f32, direction: [3]f32, max_distance: f32) -> PhysicsRayHit {
@@ -221,7 +416,7 @@ physics_aabb_voxels :: proc "contextless" (position: [3]f32, size: [3]f32) -> ([
 physics_unknown :: proc(voxel_engine: ^VoxelEngine, voxel_position: [3]i32) {
 	chunk_coordinate, _ := mirror_chunk_and_local(voxel_position)
 	voxel_engine.physics.unknown_hits += 1
-	physics_request_chunk(voxel_engine, chunk_coordinate)
+	physics_request_chunk_locked(voxel_engine, chunk_coordinate)
 }
 
 @(private)
@@ -231,7 +426,7 @@ physics_aabb_free :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody, test_p
 		for y in lower_bounds.y ..= upper_bounds.y {
 			for z in lower_bounds.z ..= upper_bounds.z {
 				voxel_engine.physics.stats_voxels += 1
-				is_blocking, is_known, _ := physics_voxel_query(voxel_engine, {x, y, z})
+				is_blocking, is_known, _ := physics_voxel_query_locked(voxel_engine, {x, y, z})
 				if !is_known {
 					physics_unknown(voxel_engine, {x, y, z})
 					return false
@@ -249,7 +444,7 @@ physics_sweep_axis :: proc(
 	body: ^PhysicsBody,
 	axis: int,
 	delta: f32,
-	contact_list: ^[dynamic][3]i32,
+	contact_list: ^[dynamic]PhysicsContact,
 ) -> (moved_distance: f32, is_blocked: bool) {
 	remaining_distance := delta
 	current_position := &body.position
@@ -258,7 +453,7 @@ physics_sweep_axis :: proc(
 		candidate_coordinate := current_position[axis] + substep
 		clamped_position: f32 = 0
 		has_clamping := false
-		contact_voxel: [3]i32
+		contact: PhysicsContact
 		test_position := current_position^
 		test_position[axis] = candidate_coordinate
 		lower_bounds, upper_bounds := physics_aabb_voxels(test_position, body.size)
@@ -267,7 +462,7 @@ physics_sweep_axis :: proc(
 				for z in lower_bounds.z ..= upper_bounds.z {
 					voxel_engine.physics.stats_voxels += 1
 					voxel_coordinate := [3]i32{x, y, z}
-					is_blocking, is_known, _ := physics_voxel_query(voxel_engine, voxel_coordinate)
+					is_blocking, is_known, block_id := physics_voxel_query_locked(voxel_engine, voxel_coordinate)
 					if !is_known {
 						physics_unknown(voxel_engine, voxel_coordinate)
 						return moved_distance, true
@@ -285,7 +480,7 @@ physics_sweep_axis :: proc(
 					   (substep > 0 && clamped_candidate < clamped_position) ||
 					   (substep < 0 && clamped_candidate > clamped_position) {
 						clamped_position = clamped_candidate
-						contact_voxel = voxel_coordinate
+						contact = PhysicsContact{voxel = voxel_coordinate, block_id = block_id}
 						has_clamping = true
 					}
 				}
@@ -294,7 +489,7 @@ physics_sweep_axis :: proc(
 		if has_clamping {
 			moved_distance += clamped_position - current_position[axis]
 			current_position[axis] = clamped_position
-			if contact_list != nil do append(contact_list, contact_voxel)
+			if contact_list != nil do append(contact_list, contact)
 			voxel_engine.physics.stats_contacts += 1
 			return moved_distance, true
 		}
@@ -314,7 +509,7 @@ physics_support_probe :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) ->
 		for y in lower_bounds.y ..= upper_bounds.y {
 			for z in lower_bounds.z ..= upper_bounds.z {
 				voxel_engine.physics.stats_voxels += 1
-				is_blocking, is_known, _ := physics_voxel_query(voxel_engine, {x, y, z})
+				is_blocking, is_known, _ := physics_voxel_query_locked(voxel_engine, {x, y, z})
 				if !is_known {
 					physics_unknown(voxel_engine, {x, y, z})
 					return false
@@ -350,8 +545,13 @@ physics_ground_probe :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) -> 
 			local_x := u32(x - chunk_x0 * CHUNK_SIZE)
 			local_z := u32(z - chunk_z0 * CHUNK_SIZE)
 			voxel_engine.physics.stats_voxels += 1
-			ok, height := mirror_height_get(voxel_engine, {chunk_x0, chunk_y, chunk_z0}, local_x, local_z)
-			if !ok || height == 0xFFFF {
+			page := physics_page_for(voxel_engine, {chunk_x0, chunk_y, chunk_z0})
+			if page == nil || page.state != .MATERIALIZED {
+				is_usable = false
+				break
+			}
+			height := page.heights[local_x | (local_z << 5)]
+			if height == 0xFFFF {
 				is_usable = false
 				break
 			}
@@ -405,20 +605,21 @@ physics_step :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) {
 		body.velocity.x *= damping
 		body.velocity.z *= damping
 	}
-	contacts: [dynamic][3]i32
+	contacts: [dynamic]PhysicsContact
 	defer delete(contacts)
+	vertical_moved := false
 	for axis in 0 ..= 2 {
 		delta := body.velocity[axis] * delta_seconds
 		if math.abs(delta) < 1e-9 do continue
+		if axis == 1 do vertical_moved = true
 		contacts_count_before := len(contacts)
 		moved_distance, is_blocked := physics_sweep_axis(voxel_engine, body, axis, delta, &contacts)
 		if !is_blocked do continue
 		if len(contacts) == contacts_count_before {
 			continue
 		}
-		contact_voxel := contacts[len(contacts) - 1]
-		_, _, block_id := physics_voxel_query(voxel_engine, contact_voxel)
-		restitution := voxel_physics[u32(block_id)].restitution
+		contact := contacts[len(contacts) - 1]
+		restitution := voxel_physics[u32(contact.block_id)].restitution
 		if restitution > 0 && math.abs(body.velocity[axis]) > 1.0 {
 			body.velocity[axis] = -body.velocity[axis] * restitution
 		} else {
@@ -428,13 +629,18 @@ physics_step :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) {
 			body.position[axis] = initial_position[axis] + moved_distance
 			if physics_step_up(voxel_engine, body, axis, delta - moved_distance) {
 				unordered_remove(&contacts, len(contacts) - 1)
+				vertical_moved = true
 				continue
 			}
 			body.position[axis] = initial_position[axis] + moved_distance
 		}
 	}
-	body.grounded = physics_ground_probe(voxel_engine, body)
-	if body.grounded && body.velocity.y < 0 do body.velocity.y = 0
+	if vertical_moved {
+		body.grounded = physics_ground_probe(voxel_engine, body)
+		if body.grounded && body.velocity.y < 0 do body.velocity.y = 0
+	} else {
+		body.grounded = grounded
+	}
 
 	if voxel_engine.physics.unknown_hits > unknown_hits_before {
 		ZoneN("physics_freeze")
@@ -442,6 +648,7 @@ physics_step :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) {
 		body.velocity = initial_velocity
 		body.grounded = initial_grounded
 		body.frozen = true
+		body.frozen_materialized_snapshot = voxel_engine.mirror.stats_materialized_total
 		voxel_engine.physics.stats_frozen_frames += 1
 		return
 	}

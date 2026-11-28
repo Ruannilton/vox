@@ -51,6 +51,25 @@ static const uint SPECIAL_RECORDS_PER_CHUNK    = 256;
 static const uint CHUNK_FLAG_EMPTY            = 1;
 static const uint CHUNK_FLAG_PALETTE_OVERFLOW = 2;
 
+// ----------------------------------------------------------------------------
+// VS-27 (ADR-LOD1): LOD coarse 8³ por chunk — grade x-contígua x|z<<3|y<<6,
+// separada do mirror y-contíguo e do scratch full. Célula = 4³ voxels.
+// ----------------------------------------------------------------------------
+static const int  COARSE_GRID_SIZE               = 8;
+static const uint COARSE_CELL_COUNT              = 512;  // 8³
+static const uint COARSE_OCCUPANCY_WORDS_PER_SLOT = 16;  // 512 bits
+static const uint COARSE_VOXEL_SCALE             = 4;    // voxels full por célula
+static const int  COARSE_REGION_SIZE             = 2;    // região 2³ para o greedy (F2)
+static const uint COARSE_REGIONS_PER_CHUNK       = 64;   // 4³ regiões
+static const uint COARSE_WORK_QUEUE_STATE_WORDS  = 8;
+// Item coarse (u32): bits 0..15 = visible_index | bits 16..21 = região 2³ (0..63)
+//                    | bits 22..23 = flags de transição | bits 24..31 = 0
+static const uint COARSE_ITEM_VISIBLE_MASK  = 0xFFFFu;
+static const uint COARSE_ITEM_REGION_SHIFT  = 16u;
+static const uint COARSE_ITEM_REGION_MASK   = 0x3Fu;
+static const uint COARSE_ITEM_TRANSITION_SHIFT = 22u;
+static const uint COARSE_ITEM_TRANSITION_MASK  = 0x3u;
+
 static const uint MESH_VERTEX_MAXIMUM   = 256;
 static const uint MESH_TRIANGLE_MAXIMUM = 192;
 
@@ -232,7 +251,35 @@ struct VisibleChunk {
     int3 chunk_world_origin;
     uint storage_slot_index;
     uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z (mesma de FACE_NORMALS)
-    uint _padding[2];
+    uint transition_flags;  // VS-27/T3.1: bits 0..1 = modo dither (0 inativo, 1 saindo, 2 entrando); demais = 0
+    uint transition_param;  // peso do dither 0..255; 0 fora de transição
+}
+
+// VS-27: header coarse por slot (16 B) — sem paleta B3/planos/mirror.
+struct CoarseChunkHeader {
+    uint flags;           // CHUNK_FLAG_EMPTY quando nenhuma célula ocupada
+    uint occupied_count;  // células ocupadas (0..512)
+    uint revision;        // revisão E1 agregada (F3); 0 = worldgen puro
+    uint reserved;
+}
+
+// VS-27: espelha VisibleChunk (48 B); flags/transição nos 2 words finais.
+struct VisibleCoarseChunk {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z; ausente = NEIGHBOR_SLOT_INVALID
+    uint transition_flags;  // bits 0..1 = estado de transição (F3); demais = 0
+    uint transition_param;  // peso/parâmetro do dither (F3); 0 fora de transição
+}
+
+// VS-27: job de geração coarse (32 B).
+struct CoarseGenerationJob {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    uint revision;
+    uint generation;
+    uint source_full_slot; // slot full de origem (regeneração E1) ou 0xFFFFFFFF = worldgen
+    uint reserved;
 };
 
 struct EditChunkJob {
@@ -254,6 +301,7 @@ struct MeshVertex {
     uint   block_id       : BLENDINDICES;
     float2 uv             : TEXCOORD0;
     uint   color          : COLOR0;
+    uint   transition     : TEXCOORD1; // VS-27/T3.1: bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255
 };
 
 // 16 B, espelha HeavyTemplate do vox2vmesh v2
@@ -353,6 +401,15 @@ struct LightGlobals {
 [[vk::binding(31, 0)]] RWStructuredBuffer<uint>          heavy_queue_state;
 [[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem> heavy_queue_items;
 [[vk::binding(33, 0)]] StructuredBuffer<uint>            template_colors;
+
+// VS-27 (ADR-LOD1): LOD coarse — bindings novos após 33, sem renumerar 0..33
+// e sem exposição ao set 1 de RT.
+[[vk::binding(34, 0)]] StructuredBuffer<CoarseGenerationJob> coarse_generation_jobs;
+[[vk::binding(35, 0)]] RWStructuredBuffer<uint>              coarse_occupancy_pool;
+[[vk::binding(36, 0)]] RWStructuredBuffer<uint16_t>          coarse_material_pool;
+[[vk::binding(37, 0)]] RWStructuredBuffer<CoarseChunkHeader> coarse_chunk_headers;
+[[vk::binding(38, 0)]] StructuredBuffer<VisibleCoarseChunk>  coarse_visible_chunks;
+[[vk::binding(39, 0)]] RWStructuredBuffer<uint>              coarse_work_queue;
 
 // VS-26/T3.1: pools sparse de templates (set 1, somente-leitura; escritos só no upload).
 // sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).

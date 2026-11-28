@@ -107,6 +107,7 @@ void build_heavy_meshlet(
     int3 coord = coordinate_from_dense_index(item.chunk_voxel >> 16u);
 
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
+    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
     TemplateMeshlet meshlet = template_meshlets[item.meshlet];
     BlockDefinition def = global_block_registry[item.block_id];
 
@@ -126,6 +127,7 @@ void build_heavy_meshlet(
         v.block_id       = item.block_id;
         v.uv             = float2(-1.0, -1.0);          // heavy usa cor por vértice, sem UV (evita leitura fora do pool)
         v.color          = template_colors[src];
+        v.transition     = chunk_transition;
         verts[i] = v;
     }
     for (uint t = local_id.x; t < triangle_count; t += 32u) {

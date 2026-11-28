@@ -1,5 +1,6 @@
 package engine
 
+import "core:c"
 import vma "shared:vma"
 import vk "vendor:vulkan"
 
@@ -7,9 +8,14 @@ GpuBuffer :: struct {
 	handle:     vk.Buffer,
 	allocation: vma.Allocation,
 	size:       vk.DeviceSize,
+	traced:     bool,
 }
 
-gpu_buffer_create :: proc(size: vk.DeviceSize, usage: vk.BufferUsageFlags) -> (buffer: GpuBuffer) {
+gpu_buffer_create :: proc(
+	size: vk.DeviceSize,
+	usage: vk.BufferUsageFlags,
+	name: cstring = "vram/buffer",
+) -> (buffer: GpuBuffer) {
 	buffer.size = size
 
 	buffer_info := vk.BufferCreateInfo {
@@ -33,11 +39,13 @@ gpu_buffer_create :: proc(size: vk.DeviceSize, usage: vk.BufferUsageFlags) -> (b
 			nil,
 		),
 	)
+	buffer.traced = tracing_memory_alloc(rawptr(buffer.allocation), c.size_t(size), name)
 	return
 }
 
 gpu_buffer_destroy :: proc(buffer: ^GpuBuffer) {
 	if buffer.handle == {} do return
+	tracing_memory_free(rawptr(buffer.allocation), buffer.traced)
 	vma.DestroyBuffer(app.vmaAllocator, buffer.handle, buffer.allocation)
 	buffer^ = {}
 }

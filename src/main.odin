@@ -115,7 +115,6 @@ main :: proc() {
 				frame_dt := min(f32(engine.app.deltaTime), 0.1)
 				engine.player_update(&player, frame_dt)
 
-				engine.physics_tick(voxel_engine, frame_dt)
 				engine.player_track_jump_apex(&player, voxel_engine)
 				engine.player_sync_camera(&player)
 
@@ -128,6 +127,7 @@ main :: proc() {
 
 			signal_value: u64
 			visible_count: u32
+			coarse_visible_count: u32
 			edit_job_count: u32
 			compute_wait_value: u64
 			frame_resource: ^engine.FrameResource
@@ -138,9 +138,19 @@ main :: proc() {
 				engine.ZoneN("frame_wait")
 				{
 					engine.ZoneN("wait_timeline")
+					wait_start := glfw.GetTime()
 					signal_value = engine.WaitTimelineSemaphore()
 					engine.telemetry_collect_graphics(engine.app.frameIndex)
 					engine.tracing_gpu_collect_graphics()
+					engine.tracing_memory_sync_connection()
+					if engine.TracingIsConnected() {
+						wait_end := glfw.GetTime()
+						engine.PlotInt("wait_timeline_us", i64((wait_end - wait_start) * 1_000_000))
+						completed_graphics: u64
+						vk.GetSemaphoreCounterValue(engine.app.vkDevice, engine.app.timelineSemaphore, &completed_graphics)
+						engine.PlotInt("in_flight_frames", i64(engine.app.currentTimelineValue) - i64(completed_graphics))
+						engine.tracing_vram_plot_frame()
+					}
 				}
 
 				{
@@ -158,6 +168,7 @@ main :: proc() {
 				{
 					engine.ZoneN("publish_visible")
 					visible_count = engine.voxel_engine_wait_published(voxel_engine, signal_value, engine.chunk_coordinate_from_world(player.camera.position))
+					coarse_visible_count = voxel_engine.published_coarse_visible_count
 					compute_wait_value = voxel_engine.published_compute_value
 				}
 				{
@@ -229,11 +240,12 @@ main :: proc() {
 				cmd,
 				player.camera.position,
 				visible_count,
+				coarse_visible_count,
 				engine.app.frameIndex,
 				edit_job_count,
 			)
 
-			engine.voxel_render_record(cmd,  player.camera.position, visible_count, engine.app.frameIndex, swapchain_frame)
+			engine.voxel_render_record(cmd,  player.camera.position, visible_count, coarse_visible_count, engine.app.frameIndex, swapchain_frame)
 
 			engine.ui_hud_render(cmd, engine.app.frameIndex, swapchain_frame, visible_count)
 
