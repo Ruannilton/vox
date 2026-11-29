@@ -5,6 +5,7 @@ import "core:c"
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
+import "core:math"
 import "core:math/bits"
 import "core:mem"
 import "core:os"
@@ -121,7 +122,7 @@ Vmesh_Lod0 :: struct {
 
 assets_load :: proc() {
 	path := ASSETS_DEFAULT_PATH
-	data, ferr := os.read_entire_file_from_path(path, context.allocator)
+	data, ferr := os.read_entire_file_from_path(path, context.temp_allocator)
 	if ferr != nil {
 		log.warnf(
 			"{} não encontrado; usando built-ins (templates cubo/planta, registry ids 1..3, paleta procedural)",
@@ -132,7 +133,7 @@ assets_load :: proc() {
 	}
 
 	doc: assets_json_doc
-	unmarshal_err := json.unmarshal(data, &doc, allocator = context.allocator)
+	unmarshal_err := json.unmarshal(data, &doc, allocator = context.temp_allocator)
 	if unmarshal_err != nil {
 		assets_fatal("{}: JSON inválido: {}", path, unmarshal_err)
 	}
@@ -140,6 +141,7 @@ assets_load :: proc() {
 	assets_build_meshes(&doc, path)
 	assets_build_textures(&doc, path)
 	assets_build_blocks(&doc)
+	voxel_assets.layer_of = nil
 
 	voxel_assets.loaded = true
 
@@ -157,6 +159,19 @@ assets_load :: proc() {
 	)
 	log.infof("VS-21: decode/flip de texturas em {:.2f} ms (zone assets_texture_decode no upload)", voxel_assets.stats_decode_ms)
 	biomes_load()
+}
+
+assets_destroy :: proc() {
+	assets_release_upload_staging()
+	delete(voxel_assets.templates)
+	delete(voxel_assets.vertices)
+	delete(voxel_assets.uvs)
+	for name in voxel_assets.block_names {
+		if name != "" do delete(name)
+	}
+	delete(voxel_assets.block_names)
+	delete(voxel_assets.texture_pixels)
+	voxel_assets = {}
 }
 
 
@@ -452,19 +467,19 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 
 	base_dir := filepath.dir(json_path)
 
-	templates       := make([dynamic]MeshTemplate, 0, len(doc.meshes) + 1, context.allocator)
+	templates       := make([dynamic]MeshTemplate, 0, len(doc.meshes) + 1, context.temp_allocator)
 	append(&templates, MeshTemplate{uv_offset = NO_TEMPLATE_UV_OFFSET})
-	heavy_templates := make([dynamic]HeavyTemplate, 0, HEAVY_TEMPLATE_POOL_CAPACITY, context.allocator)
-	meshlets        := make([dynamic]TemplateMeshlet, 0, TEMPLATE_MESHLET_POOL_CAPACITY, context.allocator)
-	vertices        := make([dynamic][4]f32, 0, VERTEX_POOL_CAPACITY, context.allocator)
-	colors          := make([dynamic]u32, 0, VERTEX_POOL_CAPACITY, context.allocator)
-	triangles       := make([dynamic]u32, 0, TRIANGLE_POOL_CAPACITY, context.allocator)
-	uvs             := make([dynamic][2]f32, 0, UV_POOL_CAPACITY, context.allocator)
-	sparse_bitmasks := make([dynamic]u32, 0, SPARSE_BITMASK_WORDS, context.allocator)
-	sparse_palettes := make([dynamic]u32, 0, SPARSE_PALETTE_MAX, context.allocator)
-	sparse_colors   := make([dynamic]u8, 0, SPARSE_CELL_COUNT, context.allocator)
+	heavy_templates := make([dynamic]HeavyTemplate, 0, HEAVY_TEMPLATE_POOL_CAPACITY, context.temp_allocator)
+	meshlets        := make([dynamic]TemplateMeshlet, 0, TEMPLATE_MESHLET_POOL_CAPACITY, context.temp_allocator)
+	vertices        := make([dynamic][4]f32, 0, 1024, context.temp_allocator)
+	colors          := make([dynamic]u32, 0, 1024, context.temp_allocator)
+	triangles       := make([dynamic]u32, 0, 1024, context.temp_allocator)
+	uvs             := make([dynamic][2]f32, 0, 256, context.temp_allocator)
+	sparse_bitmasks := make([dynamic]u32, 0, SPARSE_BITMASK_WORDS, context.temp_allocator)
+	sparse_palettes := make([dynamic]u32, 0, SPARSE_PALETTE_MAX, context.temp_allocator)
+	sparse_colors   := make([dynamic]u8, 0, SPARSE_CELL_COUNT, context.temp_allocator)
 
-	mesh_names := make(map[string]int, len(doc.meshes), context.allocator)
+	mesh_names := make(map[string]int, len(doc.meshes), context.temp_allocator)
 
 	for mesh, i in doc.meshes {
 		ctx := fmt_mesh_where(mesh.name, i)
@@ -561,6 +576,9 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 		}
 		flags := u32(0)
 		if has_flush_faces do flags = TEMPLATE_FLAG_HAS_FLUSH_FACES
+		if mesh_is_unit_full_cube(mesh.vertices, mesh.triangles, mesh.cull_tags) {
+			flags |= TEMPLATE_FLAG_FULL_CUBE
+		}
 		append(
 			&templates,
 			MeshTemplate {
@@ -583,16 +601,16 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 
 	assert(len(colors) == len(vertices), "colors deve estar alinhado a vertices")
 
-	voxel_assets.templates       = templates[:]
-	voxel_assets.heavy_templates = heavy_templates[:]
-	voxel_assets.meshlets        = meshlets[:]
-	voxel_assets.vertices        = vertices[:]
-	voxel_assets.colors          = colors[:]
-	voxel_assets.triangles       = triangles[:]
-	voxel_assets.uvs             = uvs[:]
-	voxel_assets.sparse_bitmasks = sparse_bitmasks[:]
-	voxel_assets.sparse_palettes = sparse_palettes[:]
-	voxel_assets.sparse_colors   = sparse_colors[:]
+	voxel_assets.templates       = slice.clone(templates[:], context.allocator)
+	voxel_assets.heavy_templates = slice.clone(heavy_templates[:], context.allocator)
+	voxel_assets.meshlets        = slice.clone(meshlets[:], context.allocator)
+	voxel_assets.vertices        = slice.clone(vertices[:], context.allocator)
+	voxel_assets.colors          = slice.clone(colors[:], context.allocator)
+	voxel_assets.triangles       = slice.clone(triangles[:], context.allocator)
+	voxel_assets.uvs             = slice.clone(uvs[:], context.allocator)
+	voxel_assets.sparse_bitmasks = slice.clone(sparse_bitmasks[:], context.allocator)
+	voxel_assets.sparse_palettes = slice.clone(sparse_palettes[:], context.allocator)
+	voxel_assets.sparse_colors   = slice.clone(sparse_colors[:], context.allocator)
 }
 
 @(private)
@@ -892,6 +910,60 @@ fmt_mesh_where :: proc(name: string, i: int) -> string {
 		return fmt.tprintf("malha[{}]", i)
 	}
 	return fmt.tprintf("malha '{}'", name)
+}
+
+@(private)
+assets_release_upload_staging :: proc() {
+	delete(voxel_assets.heavy_templates)
+	voxel_assets.heavy_templates = nil
+	delete(voxel_assets.meshlets)
+	voxel_assets.meshlets = nil
+	delete(voxel_assets.colors)
+	voxel_assets.colors = nil
+	delete(voxel_assets.triangles)
+	voxel_assets.triangles = nil
+	delete(voxel_assets.sparse_bitmasks)
+	voxel_assets.sparse_bitmasks = nil
+	delete(voxel_assets.sparse_palettes)
+	voxel_assets.sparse_palettes = nil
+	delete(voxel_assets.sparse_colors)
+	voxel_assets.sparse_colors = nil
+}
+
+@(private="file")
+mesh_is_unit_full_cube :: proc(mesh_vertices: [][3]f64, mesh_triangles: [][3]i64, cull_tags: []i64) -> bool {
+	if cull_tags == nil || len(cull_tags) != len(mesh_triangles) {
+		return false
+	}
+	face_areas: [6]f64
+	for triangle, triangle_index in mesh_triangles {
+		raw_tag := cull_tags[triangle_index]
+		if raw_tag < 0 || raw_tag > 5 {
+			return false
+		}
+		axis := int(raw_tag >> 1)
+		expected_plane := 1.0 if (raw_tag & 1) == 0 else 0.0
+		vertex0 := mesh_vertices[triangle.x]
+		vertex1 := mesh_vertices[triangle.y]
+		vertex2 := mesh_vertices[triangle.z]
+		if abs(vertex0[axis] - expected_plane) > 1e-5 ||
+		   abs(vertex1[axis] - expected_plane) > 1e-5 ||
+		   abs(vertex2[axis] - expected_plane) > 1e-5 {
+			return false
+		}
+		edge1 := vertex1 - vertex0
+		edge2 := vertex2 - vertex0
+		cross_x := edge1.y * edge2.z - edge1.z * edge2.y
+		cross_y := edge1.z * edge2.x - edge1.x * edge2.z
+		cross_z := edge1.x * edge2.y - edge1.y * edge2.x
+		face_areas[raw_tag] += 0.5 * math.sqrt(cross_x * cross_x + cross_y * cross_y + cross_z * cross_z)
+	}
+	for area in face_areas {
+		if abs(area - 1.0) > 1e-4 {
+			return false
+		}
+	}
+	return true
 }
 
 @(private)

@@ -107,6 +107,38 @@ bool coarse_cell_occupied_local(uint slot, int3 cell) {
     return ((coarse_occupancy_pool[slot * COARSE_OCCUPANCY_WORDS_PER_SLOT + (linear >> 5u)] >> (linear & 31u)) & 1u) != 0u;
 }
 
+bool coarse_cell_occupied(uint slot, int3 cell, uint neighbor_slots[6]) {
+    uint use_slot = slot;
+    int3 local = cell;
+    if (any(cell < 0) || any(cell >= COARSE_GRID_SIZE)) {
+        uint neighbor_slot = NEIGHBOR_SLOT_INVALID;
+        if (cell.x < 0)                         { neighbor_slot = neighbor_slots[1]; local.x += COARSE_GRID_SIZE; }
+        else if (cell.x >= COARSE_GRID_SIZE)    { neighbor_slot = neighbor_slots[0]; local.x -= COARSE_GRID_SIZE; }
+        else if (cell.y < 0)                    { neighbor_slot = neighbor_slots[3]; local.y += COARSE_GRID_SIZE; }
+        else if (cell.y >= COARSE_GRID_SIZE)    { neighbor_slot = neighbor_slots[2]; local.y -= COARSE_GRID_SIZE; }
+        else if (cell.z < 0)                    { neighbor_slot = neighbor_slots[5]; local.z += COARSE_GRID_SIZE; }
+        else                                    { neighbor_slot = neighbor_slots[4]; local.z -= COARSE_GRID_SIZE; }
+        if (neighbor_slot == NEIGHBOR_SLOT_INVALID) return false;
+        if (any(local < 0) || any(local >= COARSE_GRID_SIZE)) return false;
+        use_slot = neighbor_slot;
+    }
+    return coarse_cell_occupied_local(use_slot, local);
+}
+
+bool coarse_region_has_exposed_face(uint slot, int3 region_base, uint neighbor_slots[6]) {
+    for (uint i = 0u; i < 8u; i++) {
+        int3 cell = region_base + int3(int(i & 1u), int((i >> 1u) & 1u), int(i >> 2u));
+        if (!coarse_cell_occupied_local(slot, cell)) continue;
+        [unroll]
+        for (uint direction = 0u; direction < 6u; direction++) {
+            if (!coarse_cell_occupied(slot, cell + FACE_NORMALS[direction], neighbor_slots)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool coarse_grid_cell(uint slot, int3 cell, uint neighbor_slots[6], out uint material) {
     uint use_slot = slot;
     int3 local = cell;
@@ -131,41 +163,75 @@ bool coarse_grid_cell(uint slot, int3 cell, uint neighbor_slots[6], out uint mat
     return true;
 }
 
+groupshared uint shared_coarse_region_offsets[COARSE_REGIONS_PER_CHUNK];
+groupshared uint shared_coarse_item_total;
+groupshared uint shared_coarse_item_base;
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
     uint visible_index = group_id.x;
     VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
-    CoarseChunkHeader header = coarse_chunk_headers[chunk.storage_slot_index];
-    if ((header.flags & CHUNK_FLAG_EMPTY) != 0u) return;
-
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
     if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), frustum_planes)) return;
 
+    CoarseChunkHeader header = coarse_chunk_headers[chunk.storage_slot_index];
+    if ((header.flags & CHUNK_FLAG_EMPTY) != 0u) return;
+
+    if (header.occupied_count == COARSE_CELL_COUNT) {
+        bool all_neighbors_solid = true;
+        [unroll]
+        for (uint direction = 0u; direction < 6u; direction++) {
+            uint neighbor_slot = chunk.neighbor_slots[direction];
+            if (neighbor_slot == NEIGHBOR_SLOT_INVALID ||
+                coarse_chunk_headers[neighbor_slot].occupied_count != COARSE_CELL_COUNT) {
+                all_neighbors_solid = false;
+                break;
+            }
+        }
+        if (all_neighbors_solid) return;
+    }
+
     uint region = local_id.x;
     int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
-
-    bool any_occupied = false;
-    for (uint i = 0u; i < 8u; i++) {
-        int3 cell = region_base + int3(int(i & 1u), int((i >> 1u) & 1u), int(i >> 2u));
-        if (coarse_cell_occupied_local(chunk.storage_slot_index, cell)) { any_occupied = true; break; }
-    }
-    if (!any_occupied) return;
-
     float3 region_min = chunk_min + float3(region_base * COARSE_VOXEL_SCALE);
-    if (aabb_outside_frustum(region_min, region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE), frustum_planes)) return;
+    bool emit_region =
+        !aabb_outside_frustum(region_min, region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE), frustum_planes) &&
+        coarse_region_has_exposed_face(chunk.storage_slot_index, region_base, chunk.neighbor_slots);
+
+    shared_coarse_region_offsets[region] = emit_region ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
 
     uint queue_base = push_constants.edit_job_offset;
     uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
-    uint position;
-    InterlockedAdd(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], 1u, position);
-    if (position < capacity_items) {
-        coarse_work_queue[queue_base + COARSE_WORK_QUEUE_STATE_WORDS + position] =
-            (visible_index & COARSE_ITEM_VISIBLE_MASK) |
-            ((region & COARSE_ITEM_REGION_MASK) << COARSE_ITEM_REGION_SHIFT);
-    } else {
-        InterlockedOr(coarse_work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+
+    if (region == 0u) {
+        uint running_total = 0u;
+        for (uint i = 0u; i < COARSE_REGIONS_PER_CHUNK; i++) {
+            uint count = shared_coarse_region_offsets[i];
+            shared_coarse_region_offsets[i] = running_total;
+            running_total += count;
+        }
+        shared_coarse_item_total = running_total;
+        if (running_total > 0u) {
+            uint chunk_base;
+            InterlockedAdd(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], running_total, chunk_base);
+            shared_coarse_item_base = chunk_base;
+            if (chunk_base + running_total > capacity_items) {
+                InterlockedOr(coarse_work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (emit_region) {
+        uint position = shared_coarse_item_base + shared_coarse_region_offsets[region];
+        if (position < capacity_items) {
+            coarse_work_queue[queue_base + COARSE_WORK_QUEUE_STATE_WORDS + position] =
+                (visible_index & COARSE_ITEM_VISIBLE_MASK) |
+                ((region & COARSE_ITEM_REGION_MASK) << COARSE_ITEM_REGION_SHIFT);
+        }
     }
 }
 

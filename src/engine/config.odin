@@ -15,31 +15,38 @@ CONFIG_BUDGET_MARGIN_NUMERATOR :: 9
 CONFIG_BUDGET_MARGIN_DENOMINATOR :: 10
 
 Config :: struct {
-	radius_vision:            u32,
-	radius_generation:        u32,
-	radius_unload:            u32,
-	radius_simulation:        u32,
-	shadow_distance:          u32,
-	light_max_jobs_per_frame: u32,
-	lod_radius_full:          u32,
-	lod_radius_coarse:        u32,
-	lod_radius_coarse_unload: u32,
-	lod_transition_ms:        u32,
+	radius_vision:              u32,
+	radius_generation:          u32,
+	radius_unload:              u32,
+	radius_simulation:          u32,
+	shadow_distance:            u32,
+	path_tracing_radius:        u32,
+	light_max_jobs_per_frame:   u32,
+	lod_radius_full:            u32,
+	lod_radius_coarse:          u32,
+	lod_radius_coarse_unload:   u32,
+	lod_transition_ms:          u32,
 	lod_hysteresis_half_chunks: u32,
-	chunks_per_batch:         u32,
-	batches_in_flight:        u32,
-	frames_in_flight:         u32,
-	visible_capacity:         u32,
-	resident_slots:           u32,
-	scratch_chunks:           u32,
-	mirror_pages:             u32,
-	mirror_ring_slots:        u32,
-	work_item_capacity:       u32,
-	work_queue_slot_words:    u32,
-	coarse_visible_capacity:  u32,
-	coarse_resident_slots:    u32,
+	chunks_per_batch:           u32,
+	batches_in_flight:          u32,
+	frames_in_flight:           u32,
+	full_radius_vision:         u32,
+	full_radius_generation:     u32,
+	full_radius_unload:         u32,
+	light_radius:               u32,
+	light_unload_radius:        u32,
+	light_resident_slots:       u32,
+	visible_capacity:           u32,
+	resident_slots:             u32,
+	scratch_chunks:             u32,
+	mirror_pages:               u32,
+	mirror_ring_slots:          u32,
+	work_item_capacity:         u32,
+	work_queue_slot_words:      u32,
+	coarse_visible_capacity:    u32,
+	coarse_resident_slots:      u32,
 	coarse_work_queue_slot_words: u32,
-	provisioned_device_bytes: u64,
+	provisioned_device_bytes:   u64,
 }
 
 config: Config
@@ -47,15 +54,20 @@ config_path: string
 
 config_summary :: proc() -> string {
 	return fmt.tprintf(
-		"cfg: visao={} geracao={} descarga={} simulacao={} lote={} lotes_em_voo={} vis_cap={} slots={} scratch={} paginas_mirror={}",
+		"cfg: visao={} full={}/{}/{} luz={}/{} pt={} simulacao={} lote={}x{} vis_cap={} slots={} light_slots={} scratch={} mirror={}",
 		config.radius_vision,
-		config.radius_generation,
-		config.radius_unload,
+		config.full_radius_vision,
+		config.full_radius_generation,
+		config.full_radius_unload,
+		config.light_radius,
+		config.light_unload_radius,
+		config.path_tracing_radius,
 		config.radius_simulation,
 		config.chunks_per_batch,
 		config.batches_in_flight,
 		config.visible_capacity,
 		config.resident_slots,
+		config.light_resident_slots,
 		config.scratch_chunks,
 		config.mirror_pages,
 	)
@@ -68,20 +80,21 @@ config_load :: proc() {
 	}
 
 	configuration := Config {
-		radius_vision     = 8,
-		radius_generation = 9,
-		radius_unload     = 10,
-		radius_simulation = 5,
-		shadow_distance   = 4,
-		light_max_jobs_per_frame = 128,
-		lod_radius_full   = 8,
-		lod_radius_coarse = 24,
-		lod_radius_coarse_unload = 26,
-		lod_transition_ms = 250,
+		radius_vision              = 8,
+		radius_generation          = 9,
+		radius_unload              = 10,
+		radius_simulation          = 5,
+		shadow_distance            = 4,
+		path_tracing_radius        = 4,
+		light_max_jobs_per_frame   = 128,
+		lod_radius_full            = 8,
+		lod_radius_coarse          = 24,
+		lod_radius_coarse_unload   = 26,
+		lod_transition_ms          = 250,
 		lod_hysteresis_half_chunks = 1,
-		chunks_per_batch  = 16,
-		batches_in_flight = 3,
-		frames_in_flight  = 2,
+		chunks_per_batch           = 16,
+		batches_in_flight          = 3,
+		frames_in_flight           = 2,
 	}
 
 	file_data, read_error := os.read_entire_file_from_path(target_config_path, context.temp_allocator)
@@ -108,23 +121,28 @@ config_validate_machine :: proc() {
 	vk.GetPhysicalDeviceMemoryProperties(app.vkPhysicalDevice, &memory_properties)
 
 	device_budget: u64 = 0
+	counted_heaps: u32 = 0
 	for type_index in 0 ..< memory_properties.memoryTypeCount {
 		if .DEVICE_LOCAL in memory_properties.memoryTypes[type_index].propertyFlags {
 			heap_index := memory_properties.memoryTypes[type_index].heapIndex
-			device_budget += u64(budgets[heap_index].budget)
+			if (counted_heaps & (u32(1) << heap_index)) == 0 {
+				counted_heaps |= u32(1) << heap_index
+				device_budget += u64(budgets[heap_index].budget)
+			}
 		}
 	}
 	device_budget = (device_budget * CONFIG_BUDGET_MARGIN_NUMERATOR) / CONFIG_BUDGET_MARGIN_DENOMINATOR
 
 	if config.provisioned_device_bytes > device_budget {
-		suggested_unload_radius := config.radius_unload
-		for suggested_unload_radius > config.radius_generation + 1 {
+		suggested_unload_radius := config.full_radius_unload
+		for suggested_unload_radius > config.full_radius_generation + 1 {
 			slots := (sphere_count(suggested_unload_radius - 1) * 105 + 99) / 100
 			saved_bytes := (u64(config.resident_slots) - slots) * (
 				u64(OCCUPANCY_WORDS_PER_CHUNK) * size_of(u32) +
 				u64(MATERIAL_WORDS_PER_CHUNK) * size_of(u32) +
 				size_of(ChunkHeader) +
-				u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord)
+				u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord) +
+				size_of(u32)
 			)
 			if config.provisioned_device_bytes - saved_bytes <= device_budget {
 				suggested_unload_radius -= 1
@@ -133,11 +151,11 @@ config_validate_machine :: proc() {
 			suggested_unload_radius -= 1
 		}
 		floor_message := ""
-		if suggested_unload_radius <= config.radius_generation + 1 {
-			floor_message = " (piso atingido: é preciso reduzir vision/generation manualmente)"
+		if suggested_unload_radius <= config.full_radius_generation + 1 {
+			floor_message = " (piso atingido: é preciso reduzir lod.radius_full / lighting.path_tracing_radius / streaming.vision / lod.radius_coarse_unload)"
 		}
 		config_fatal(
-			"Limite de máquina excedido (REQ-CFG-04): os recursos derivados da configuração requerem {} bytes na heap device-local, mas o budget disponível com margem de 10% é {} bytes. Sugestão: reduza streaming.unload para ≤ {}{} (ou diminua streaming.vision)",
+			"Limite de máquina excedido (REQ-CFG-04): os recursos derivados da configuração requerem {} bytes na heap device-local, mas o budget disponível com margem de 10% é {} bytes. Sugestão: reduza streaming.unload / lod.radius_full para ≤ {}{} (ou diminua lod.radius_coarse_unload)",
 			config.provisioned_device_bytes,
 			device_budget,
 			suggested_unload_radius,
@@ -155,8 +173,10 @@ config_validate_machine :: proc() {
 @(private)
 config_device_bytes_required :: proc() -> u64 {
 	slots := u64(config.resident_slots)
+	light_slots := u64(config.light_resident_slots)
 	visible := u64(config.visible_capacity)
 	scratch := u64(config.scratch_chunks)
+	frames := u64(config.frames_in_flight)
 
 	pools := slots * (
 		u64(OCCUPANCY_WORDS_PER_CHUNK) * size_of(u32) +
@@ -164,13 +184,25 @@ config_device_bytes_required :: proc() -> u64 {
 		size_of(ChunkHeader) +
 		u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord)
 	)
-	work_queue := u64(config.frames_in_flight) * (u64(WORK_QUEUE_STATE_WORDS) + visible * BRICKS_PER_CHUNK) * size_of(u32)
-	heavy_work_queue := u64(config.frames_in_flight) * (
+	light_pool := light_slots * u64(CHUNK_VOXEL_COUNT) * size_of(u16)
+	chunk_grid := u64(LIGHT_GRID_CELL_COUNT) * size_of(u32)
+	light_jobs := frames * u64(MAX_LIGHT_JOBS_PER_FLUSH) * size_of(LightJob)
+	edit_rings := frames * (
+		u64(MAX_EDIT_JOBS_PER_FLUSH) * size_of(EditChunkJob) +
+		2 * u64(MAX_EDITS_PER_FLUSH) * size_of(u32)
+	)
+	mirror_rings := u64(config.mirror_ring_slots) * (
+		u64(CHUNK_VOXEL_COUNT) * size_of(u16) +
+		u64(CHUNK_SIZE * CHUNK_SIZE) * size_of(u16)
+	)
+	dynamic_ubos := frames * 3 * 256
+	work_queue := frames * (u64(WORK_QUEUE_STATE_WORDS) + visible * BRICKS_PER_CHUNK) * size_of(u32)
+	heavy_work_queue := frames * (
 		u64(WORK_QUEUE_STATE_WORDS) * size_of(u32) +
 		u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem)
 	)
 	scratch_bytes := scratch * u64(CHUNK_VOXEL_COUNT) * size_of(u32)
-	visible_chunks := u64(config.frames_in_flight) * visible * size_of(VisibleChunk)
+	visible_chunks := frames * visible * size_of(VisibleChunk)
 	generation_jobs := scratch * size_of(ChunkGenerationJob)
 
 	fixed := u64(BLOCK_REGISTRY_CAPACITY) * size_of(BlockDefinition) +
@@ -181,7 +213,22 @@ config_device_bytes_required :: proc() -> u64 {
 		u64(VERTEX_POOL_CAPACITY) * size_of(u32) +
 		u64(TRIANGLE_POOL_CAPACITY) * size_of(u32) +
 		u64(UV_POOL_CAPACITY) * 2 * size_of(f32) +
+		u64(MAX_BIOMES) * size_of(BiomeDefinition) +
+		u64(MAX_BIOME_LAYERS_TOTAL) * size_of(BiomeNoiseLayer) +
+		size_of(BiomeGlobals) +
 		16
+
+	sparse_pools := u64(MESH_TEMPLATE_CAPACITY) * size_of(SparseTemplateDescriptor) +
+		max(u64(len(voxel_assets.sparse_bitmasks)) * size_of(u32), 16) +
+		max(u64(len(voxel_assets.sparse_palettes)) * size_of(u32), 16) +
+		max(u64(len(voxel_assets.sparse_colors)) * size_of(u8), 16)
+
+	albedo_bytes := u64(ALBEDO_PALETTE_LAYERS) * u64(ALBEDO_PALETTE_LAYER_SIZE) * u64(ALBEDO_PALETTE_LAYER_SIZE) * 4
+	if voxel_assets.loaded {
+		albedo_bytes = u64(voxel_assets.texture_width) * u64(voxel_assets.texture_height) * u64(voxel_assets.texture_layers) * 4
+	}
+	rt_screen_images := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1) * 64
+	ui_ssbo := frames * 1024 * 1024 + 16384
 
 	result_flags := slots * size_of(u32)
 
@@ -191,11 +238,13 @@ config_device_bytes_required :: proc() -> u64 {
 		u64(COARSE_CELL_COUNT) * size_of(u16) +
 		size_of(CoarseChunkHeader)
 	)
-	coarse_work_queue := u64(config.frames_in_flight) * u64(config.coarse_work_queue_slot_words) * size_of(u32)
-	coarse_visible_ring := u64(config.frames_in_flight) * u64(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk)
-	coarse_jobs := u64(config.batches_in_flight) * u64(config.chunks_per_batch) * size_of(CoarseGenerationJob)
+	coarse_work_queue := frames * u64(config.coarse_work_queue_slot_words) * size_of(u32)
+	coarse_visible_ring := frames * u64(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk)
+	coarse_jobs := u64(COARSE_BATCHES_IN_FLIGHT) * u64(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseGenerationJob)
 
-	return pools + work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed + result_flags +
+	return pools + light_pool + chunk_grid + light_jobs + edit_rings + mirror_rings + dynamic_ubos +
+		work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed +
+		sparse_pools + albedo_bytes + rt_screen_images + ui_ssbo + result_flags +
 		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs
 }
 
@@ -228,6 +277,16 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 			configuration.radius_vision,
 		)
 	}
+	if configuration.path_tracing_radius > 25 {
+		config_fatal("lighting.path_tracing_radius = {} fora do intervalo válido 0..25", configuration.path_tracing_radius)
+	}
+	if configuration.path_tracing_radius > configuration.radius_vision {
+		config_fatal(
+			"lighting.path_tracing_radius ({}) deve ser ≤ streaming.vision ({})",
+			configuration.path_tracing_radius,
+			configuration.radius_vision,
+		)
+	}
 	if configuration.radius_generation < configuration.radius_vision {
 		config_fatal(
 			"streaming.generation ({}) deve ser ≥ streaming.vision ({})",
@@ -256,18 +315,18 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 		)
 	}
 
-	if configuration.lod_radius_full < 1 || configuration.lod_radius_full >= configuration.radius_vision {
+	if configuration.lod_radius_full < 1 || configuration.lod_radius_full > configuration.radius_vision {
 		config_fatal(
-			"lod.radius_full ({}) deve ser ≥ 1 e < streaming.vision ({})",
+			"lod.radius_full ({}) deve ser ≥ 1 e ≤ streaming.vision ({})",
 			configuration.lod_radius_full,
 			configuration.radius_vision,
 		)
 	}
-	if configuration.lod_radius_coarse < configuration.radius_generation {
+	if configuration.lod_radius_coarse <= configuration.lod_radius_full {
 		config_fatal(
-			"lod.radius_coarse ({}) deve ser ≥ streaming.generation ({})",
+			"lod.radius_coarse ({}) deve ser > lod.radius_full ({})",
 			configuration.lod_radius_coarse,
-			configuration.radius_generation,
+			configuration.lod_radius_full,
 		)
 	}
 	if configuration.lod_radius_coarse > 25 {
@@ -294,9 +353,38 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 		)
 	}
 
-	visible := sphere_count(configuration.radius_vision)
-	generation := sphere_count(configuration.radius_generation)
-	resident := (sphere_count(configuration.radius_unload) * 105 + 99) / 100
+	hysteresis_margin := (configuration.lod_hysteresis_half_chunks + 1) / 2 + 1
+	desired_full_vision := max(
+		configuration.lod_radius_full + hysteresis_margin,
+		max(configuration.radius_simulation, configuration.path_tracing_radius),
+	)
+	configuration.full_radius_vision = min(configuration.radius_vision, desired_full_vision)
+
+	desired_full_generation := max(configuration.full_radius_vision + 1, configuration.path_tracing_radius + 2)
+	configuration.full_radius_generation = min(configuration.radius_generation, desired_full_generation)
+	if configuration.full_radius_generation < configuration.full_radius_vision {
+		configuration.full_radius_generation = configuration.full_radius_vision
+	}
+
+	unload_delta := clamp(configuration.radius_unload - configuration.radius_generation, 1, 2)
+	configuration.full_radius_unload = min(configuration.radius_unload, configuration.full_radius_generation + unload_delta)
+	if configuration.full_radius_unload <= configuration.full_radius_generation {
+		configuration.full_radius_unload = configuration.full_radius_generation + 1
+	}
+
+	configuration.light_radius = min(
+		configuration.full_radius_vision,
+		max(configuration.lod_radius_full + 1, configuration.path_tracing_radius + 1),
+	)
+	configuration.light_unload_radius = min(configuration.full_radius_unload, configuration.light_radius + 1)
+	if configuration.light_unload_radius <= configuration.light_radius {
+		configuration.light_unload_radius = configuration.light_radius + 1
+	}
+
+	visible := sphere_count(configuration.full_radius_vision)
+	generation := sphere_count(configuration.full_radius_generation)
+	resident := (sphere_count(configuration.full_radius_unload) * 105 + 99) / 100
+	light_resident := (sphere_count(configuration.light_unload_radius) * 105 + 99) / 100
 	simulation := sphere_count(configuration.radius_simulation)
 	scratch := u64(configuration.batches_in_flight) * u64(configuration.chunks_per_batch)
 
@@ -306,11 +394,18 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 	   scratch == 0 || scratch > u64(max(u32)) {
 		config_fatal("capacidade derivada excede u32 (overflow); reduza os parâmetros de streaming/compute")
 	}
-	if resident > 65535 {
+	if resident >= 65535 {
 		config_fatal(
-			"streaming.unload = {} produz {} slots residentes, acima do limite de 65535",
-			configuration.radius_unload,
+			"full_radius_unload = {} produz {} slots residentes, acima do limite de 65534 (0xFFFF reservado para sentinela)",
+			configuration.full_radius_unload,
 			resident,
+		)
+	}
+	if light_resident >= 65535 {
+		config_fatal(
+			"light_unload_radius = {} produz {} slots de luz, acima do limite de 65534 (0xFFFF reservado para sentinela)",
+			configuration.light_unload_radius,
+			light_resident,
 		)
 	}
 	if scratch > 256 {
@@ -333,6 +428,7 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 
 	configuration.visible_capacity = u32(visible)
 	configuration.resident_slots = u32(resident)
+	configuration.light_resident_slots = u32(light_resident)
 	configuration.scratch_chunks = u32(scratch)
 	configuration.mirror_pages = u32(pages)
 	configuration.mirror_ring_slots = u32(ring)
@@ -365,10 +461,16 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} simulação={} sombra={} luz_lote={} lote={} lotes_em_voo={} frames_em_voo={} → visíveis={} slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={}",
+		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
+		config.full_radius_vision,
+		config.full_radius_generation,
+		config.full_radius_unload,
+		config.light_radius,
+		config.light_unload_radius,
+		config.path_tracing_radius,
 		config.radius_simulation,
 		config.shadow_distance,
 		config.light_max_jobs_per_frame,
@@ -377,6 +479,7 @@ config_log_effective :: proc() {
 		config.frames_in_flight,
 		config.visible_capacity,
 		config.resident_slots,
+		config.light_resident_slots,
 		config.scratch_chunks,
 		config.mirror_pages,
 		config.mirror_ring_slots,
@@ -439,6 +542,8 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			destination_field = &configuration.shadow_distance
 		case "lighting.max_jobs_per_frame":
 			destination_field = &configuration.light_max_jobs_per_frame
+		case "lighting.path_tracing_radius":
+			destination_field = &configuration.path_tracing_radius
 		case "lod.radius_full":
 			destination_field = &configuration.lod_radius_full
 		case "lod.radius_coarse":

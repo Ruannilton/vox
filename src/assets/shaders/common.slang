@@ -83,6 +83,7 @@ static const uint BLOCK_DEFINITION_FLAG_NON_SOLID = 2;
 static const uint NO_TEMPLATE_UV_OFFSET = 0xFFFFFFFFu;
 
 static const uint NEIGHBOR_SLOT_INVALID       = 0xFFFFFFFFu;
+static const uint GRID_SLOT_INVALID           = 0xFFFFu;
 
 
 static const uint WORK_QUEUE_STATE_WORDS       = 8;
@@ -262,7 +263,7 @@ struct EditChunkJob {
 
 struct LightJob {
     int3 chunk_world_origin;
-    uint storage_slot_index;
+    uint packed_slots; // bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index
 };
 
 struct MeshVertex {
@@ -351,6 +352,7 @@ struct LightGlobals {
     uint4  counts;          // x: dynamic_light_count, y: debug_mode (0 normal, 1 sombra, 2 AO, 3 block light)
 };
 [[vk::binding(25, 0)]] ConstantBuffer<LightGlobals>  light_globals;
+// bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index (0xFFFF = inválido)
 [[vk::binding(26, 0)]] StructuredBuffer<uint>        chunk_grid;
 // Volume RGB de block light: uint16 por voxel, 4 bits por canal.
 [[vk::binding(27, 0)]] RWStructuredBuffer<uint16_t> light_pool;
@@ -586,11 +588,21 @@ bool block_is_opaque(uint block_id) {
          (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_TRANSPARENT)) == 0u;
 }
 
-uint chunk_slot_at(int3 chunk_coord) {
+uint chunk_grid_packed_at(int3 chunk_coord) {
     int3 rel = chunk_coord - light_globals.grid_min_chunk.xyz;
     int3 dim = light_globals.grid_dim_chunks.xyz;
     if (any(rel < 0) || any(rel >= dim)) return NEIGHBOR_SLOT_INVALID;
     return chunk_grid[uint(rel.x) + uint(dim.x) * (uint(rel.z) + uint(dim.z) * uint(rel.y))];
+}
+
+uint chunk_slot_at(int3 chunk_coord) {
+    uint slot = chunk_grid_packed_at(chunk_coord) & GRID_SLOT_INVALID;
+    return slot == GRID_SLOT_INVALID ? NEIGHBOR_SLOT_INVALID : slot;
+}
+
+uint light_slot_at(int3 chunk_coord) {
+    uint slot = (chunk_grid_packed_at(chunk_coord) >> 16u) & GRID_SLOT_INVALID;
+    return slot == GRID_SLOT_INVALID ? NEIGHBOR_SLOT_INVALID : slot;
 }
 
 bool opaque_at_world(int3 w) {
@@ -608,7 +620,7 @@ uint3 unpack_block_light(uint v)       { return uint3(v & 15u, (v >> 4u) & 15u, 
 uint  pack_block_light(uint3 c)        { return c.x | (c.y << 4u) | (c.z << 8u); }
 
 uint3 block_light_at_world(int3 w) {
-    uint slot = chunk_slot_at(w >> 5);
+    uint slot = light_slot_at(w >> 5);
     if (slot == NEIGHBOR_SLOT_INVALID) return uint3(0);
     return unpack_block_light(uint(light_pool[light_index(slot, w & 31)]));
 }

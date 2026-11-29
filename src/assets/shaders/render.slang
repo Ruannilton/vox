@@ -350,7 +350,18 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     bool gi_enabled = (flags & 1u) != 0u;
     uint debug_view = (flags >> 1u) & 3u;
 
-    float3 indirect_radiance = filtered_output_image[pixel].rgb;
+    float maximum_distance = rt_globals.gi_parameters.w;
+    float rt_weight = 0.0;
+    if (gi_enabled && maximum_distance > 0.0) {
+        float camera_distance = length(world_position - push_constants.camera_position);
+        float fade_width = min(16.0, maximum_distance * 0.25);
+        rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
+    }
+
+    float3 indirect_radiance = float3(0.0);
+    if (rt_weight > 0.0 || debug_view == 2u) {
+        indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
+    }
     if (gi_enabled && debug_view != 1u) {
         final_color += indirect_radiance * albedo;
     }

@@ -22,6 +22,7 @@ tracing_frame_lock: TracingLock
 tracing_command_lock: TracingLock
 tracing_mirror_lock: TracingLock
 tracing_edit_lock: TracingLock
+tracing_light_lock: TracingLock
 
 when TRACY_ENABLE {
 	@(private)
@@ -74,6 +75,15 @@ when TRACY_ENABLE {
 		name     = "edit_mutex",
 		function = "edit_mutex",
 		file     = "src/engine/voxel_edit.odin",
+		line     = 0,
+		color    = 0,
+	}
+
+	@(private)
+	light_lock_source_location := tracy.SourceLocationData {
+		name     = "light_stage_mutex",
+		function = "light_stage_mutex",
+		file     = "src/engine/voxel_light.odin",
 		line     = 0,
 		color    = 0,
 	}
@@ -170,12 +180,14 @@ tracing_locks_init :: proc() {
 		tracing_command_lock.ctx = tracy.LockAnnounce(&command_lock_source_location)
 		tracing_mirror_lock.ctx = tracy.LockAnnounce(&mirror_lock_source_location)
 		tracing_edit_lock.ctx = tracy.LockAnnounce(&edit_lock_source_location)
+		tracing_light_lock.ctx = tracy.LockAnnounce(&light_lock_source_location)
 		tracing_queue_lock.announced = true
 		tracing_results_lock.announced = true
 		tracing_frame_lock.announced = true
 		tracing_command_lock.announced = true
 		tracing_mirror_lock.announced = true
 		tracing_edit_lock.announced = true
+		tracing_light_lock.announced = true
 	}
 }
 

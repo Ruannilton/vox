@@ -240,9 +240,9 @@ voxel_render_prepare :: proc(
 	coarse_visible_count: u32,
 	frame_index: u32,
 	edit_job_count: u32,
+	light_job_count: u32,
 ) {
 	vp: matrix[4, 4]f32 = camera_get_view_projection(active_ve.view_camera)
-	light_job_count := active_ve.light_job_counts[int(frame_index % config.frames_in_flight)]
 	if visible_count == 0 && coarse_visible_count == 0 && edit_job_count == 0 && light_job_count == 0 do return
 
 	push_constants := VoxelPushConstants {

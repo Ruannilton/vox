@@ -22,11 +22,13 @@ Camera :: struct {
 }
 
 camera_create :: proc(position: glm.vec3, rotation: glm.vec3, field_of_view: f32) -> Camera {
+	max_render_chunks := max(config.radius_vision, config.lod_radius_coarse)
+	far_plane := max(f32(500.0), f32(max_render_chunks + 3) * f32(CHUNK_SIZE))
 	projection := glm.mat4Perspective(
 		glm.radians(field_of_view),
 		f32(app.presentation.width) / f32(app.presentation.height),
 		0.5,
-		500.0,
+		far_plane,
 	)
 	log.infof("Camera projection matrix: {},{}", app.presentation.width, app.presentation.height)
 	created_camera := Camera {

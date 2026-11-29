@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Simulação offline do culling e geração coarse 8³ (VS-27 / Etapa 2-3).
+
+Espelha src/assets/shaders/lod.slang:
+- lod_generate (4³ -> 1 com TEMPLATE_FLAG_FULL_CUBE e desempate pelo menor ID)
+- coarse_cell_occupied / coarse_grid_cell (fronteira via neighbor_slots[6])
+- build_coarse_work_queue (chunk frustum, early-out soterrado, coarse_region_has_exposed_face,
+  prefix sum em groupshared)
+- build_coarse_region_mesh (12 planos × até 4 faces, greedy 2×2 por plano)
+"""
+
+import random
+
+CHUNK_SIZE = 32
+COARSE_GRID_SIZE = 8
+COARSE_CELL_COUNT = 512
+COARSE_VOXEL_SCALE = 4
+COARSE_REGION_SIZE = 2
+COARSE_REGIONS_PER_CHUNK = 64
+
+NEIGHBOR_SLOT_INVALID = 0xFFFFFFFF
+CHUNK_FLAG_EMPTY = 1
+TEMPLATE_FLAG_FULL_CUBE = 4
+BLOCK_DEFINITION_FLAG_TRANSPARENT = 1
+BLOCK_DEFINITION_FLAG_NON_SOLID = 2
+
+FACE_NORMALS = (
+    (1, 0, 0),
+    (-1, 0, 0),
+    (0, 1, 0),
+    (0, -1, 0),
+    (0, 0, 1),
+    (0, 0, -1),
+)
+
+
+class BlockRegistryEntry:
+    def __init__(self, opaque: bool, full_cube: bool):
+        self.opaque = opaque
+        self.full_cube = full_cube
+
+
+class CoarseSlotStorage:
+    def __init__(self):
+        self.occupancy_words = [0] * 16
+        self.materials = [0] * COARSE_CELL_COUNT
+        self.flags = CHUNK_FLAG_EMPTY
+        self.occupied_count = 0
+
+
+def cell_linear(cell):
+    x, y, z = cell
+    return x | (z << 3) | (y << 6)
+
+
+def cell_from_linear(index):
+    return (index & 7, index >> 6, (index >> 3) & 7)
+
+
+def lod_generate_slot(voxels_32, registry):
+    slot = CoarseSlotStorage()
+    occupied_count = 0
+    for index in range(COARSE_CELL_COUNT):
+        cx, cy, cz = cell_from_linear(index)
+        samples = []
+        for sx in range(COARSE_VOXEL_SCALE):
+            for sy in range(COARSE_VOXEL_SCALE):
+                for sz in range(COARSE_VOXEL_SCALE):
+                    wx = cx * COARSE_VOXEL_SCALE + sx
+                    wy = cy * COARSE_VOXEL_SCALE + sy
+                    wz = cz * COARSE_VOXEL_SCALE + sz
+                    block_id = voxels_32.get((wx, wy, wz), 0)
+                    if block_id == 0:
+                        continue
+                    entry = registry[block_id]
+                    if not entry.opaque or not entry.full_cube:
+                        continue
+                    samples.append(block_id)
+        if not samples:
+            slot.materials[index] = 0
+            continue
+        counts = {}
+        for bid in samples:
+            counts[bid] = counts.get(bid, 0) + 1
+        best_id = 0
+        best_count = 0
+        for bid, count in counts.items():
+            if count > best_count or (count == best_count and bid < best_id):
+                best_id = bid
+                best_count = count
+        slot.materials[index] = best_id
+        slot.occupancy_words[index >> 5] |= 1 << (index & 31)
+        occupied_count += 1
+    slot.occupied_count = occupied_count
+    slot.flags = CHUNK_FLAG_EMPTY if occupied_count == 0 else 0
+    return slot
+
+
+def make_coarse_slot_from_fn(predicate_fn):
+    slot = CoarseSlotStorage()
+    occupied_count = 0
+    for index in range(COARSE_CELL_COUNT):
+        coord = cell_from_linear(index)
+        material = predicate_fn(coord)
+        if material > 0:
+            slot.materials[index] = material
+            slot.occupancy_words[index >> 5] |= 1 << (index & 31)
+            occupied_count += 1
+    slot.occupied_count = occupied_count
+    slot.flags = CHUNK_FLAG_EMPTY if occupied_count == 0 else 0
+    return slot
+
+
+def coarse_cell_occupied_local(pool, slot_index, cell):
+    linear = cell_linear(cell)
+    word = pool[slot_index].occupancy_words[linear >> 5]
+    return ((word >> (linear & 31)) & 1) != 0
+
+
+def coarse_cell_occupied(pool, slot_index, cell, neighbor_slots):
+    x, y, z = cell
+    use_slot = slot_index
+    lx, ly, lz = x, y, z
+    if x < 0 or y < 0 or z < 0 or x >= COARSE_GRID_SIZE or y >= COARSE_GRID_SIZE or z >= COARSE_GRID_SIZE:
+        if x < 0:
+            neighbor_slot = neighbor_slots[1]
+            lx += COARSE_GRID_SIZE
+        elif x >= COARSE_GRID_SIZE:
+            neighbor_slot = neighbor_slots[0]
+            lx -= COARSE_GRID_SIZE
+        elif y < 0:
+            neighbor_slot = neighbor_slots[3]
+            ly += COARSE_GRID_SIZE
+        elif y >= COARSE_GRID_SIZE:
+            neighbor_slot = neighbor_slots[2]
+            ly -= COARSE_GRID_SIZE
+        elif z < 0:
+            neighbor_slot = neighbor_slots[5]
+            lz += COARSE_GRID_SIZE
+        else:
+            neighbor_slot = neighbor_slots[4]
+            lz -= COARSE_GRID_SIZE
+        if neighbor_slot == NEIGHBOR_SLOT_INVALID:
+            return False
+        if lx < 0 or ly < 0 or lz < 0 or lx >= COARSE_GRID_SIZE or ly >= COARSE_GRID_SIZE or lz >= COARSE_GRID_SIZE:
+            return False
+        use_slot = neighbor_slot
+    return coarse_cell_occupied_local(pool, use_slot, (lx, ly, lz))
+
+
+def coarse_grid_cell(pool, slot_index, cell, neighbor_slots):
+    if not coarse_cell_occupied(pool, slot_index, cell, neighbor_slots):
+        return False, 0
+    x, y, z = cell
+    use_slot = slot_index
+    lx, ly, lz = x, y, z
+    if x < 0:
+        use_slot = neighbor_slots[1]
+        lx += COARSE_GRID_SIZE
+    elif x >= COARSE_GRID_SIZE:
+        use_slot = neighbor_slots[0]
+        lx -= COARSE_GRID_SIZE
+    elif y < 0:
+        use_slot = neighbor_slots[3]
+        ly += COARSE_GRID_SIZE
+    elif y >= COARSE_GRID_SIZE:
+        use_slot = neighbor_slots[2]
+        ly -= COARSE_GRID_SIZE
+    elif z < 0:
+        use_slot = neighbor_slots[5]
+        lz += COARSE_GRID_SIZE
+    elif z >= COARSE_GRID_SIZE:
+        use_slot = neighbor_slots[4]
+        lz -= COARSE_GRID_SIZE
+    return True, pool[use_slot].materials[cell_linear((lx, ly, lz))]
+
+
+def coarse_region_has_exposed_face(pool, slot_index, region_base, neighbor_slots):
+    for i in range(8):
+        cell = (
+            region_base[0] + (i & 1),
+            region_base[1] + ((i >> 1) & 1),
+            region_base[2] + (i >> 2),
+        )
+        if not coarse_cell_occupied_local(pool, slot_index, cell):
+            continue
+        for dx, dy, dz in FACE_NORMALS:
+            if not coarse_cell_occupied(pool, slot_index, (cell[0] + dx, cell[1] + dy, cell[2] + dz), neighbor_slots):
+                return True
+    return False
+
+
+def is_chunk_buried_solid(pool, slot_index, neighbor_slots):
+    header = pool[slot_index]
+    if header.occupied_count != COARSE_CELL_COUNT:
+        return False
+    for neighbor_slot in neighbor_slots:
+        if neighbor_slot == NEIGHBOR_SLOT_INVALID:
+            return False
+        if pool[neighbor_slot].occupied_count != COARSE_CELL_COUNT:
+            return False
+    return True
+
+
+def build_coarse_work_queue_chunk(pool, slot_index, neighbor_slots):
+    header = pool[slot_index]
+    if (header.flags & CHUNK_FLAG_EMPTY) != 0:
+        return []
+    if is_chunk_buried_solid(pool, slot_index, neighbor_slots):
+        return []
+
+    emitted = []
+    offsets = [0] * COARSE_REGIONS_PER_CHUNK
+    active_regions = [False] * COARSE_REGIONS_PER_CHUNK
+    for region in range(COARSE_REGIONS_PER_CHUNK):
+        region_base = (
+            (region & 3) * COARSE_REGION_SIZE,
+            (region >> 4) * COARSE_REGION_SIZE,
+            ((region >> 2) & 3) * COARSE_REGION_SIZE,
+        )
+        emit = coarse_region_has_exposed_face(pool, slot_index, region_base, neighbor_slots)
+        active_regions[region] = emit
+        offsets[region] = 1 if emit else 0
+
+    running = 0
+    for region in range(COARSE_REGIONS_PER_CHUNK):
+        count = offsets[region]
+        offsets[region] = running
+        running += count
+
+    out = [None] * running
+    for region in range(COARSE_REGIONS_PER_CHUNK):
+        if active_regions[region]:
+            out[offsets[region]] = region
+    emitted.extend(out)
+    return emitted
+
+
+def build_coarse_region_mesh_counts(pool, slot_index, region, neighbor_slots):
+    region_base = (
+        (region & 3) * COARSE_REGION_SIZE,
+        (region >> 4) * COARSE_REGION_SIZE,
+        ((region >> 2) & 3) * COARSE_REGION_SIZE,
+    )
+    total_vertices = 0
+    total_triangles = 0
+    for plane in range(12):
+        plane_direction = plane >> 1
+        layer = plane & 1
+        plane_axis = plane_direction >> 1
+        axis_u = (plane_axis + 1) % 3
+        axis_v = (plane_axis + 2) % 3
+        plane_cell_base = [region_base[0], region_base[1], region_base[2]]
+        plane_cell_base[plane_axis] += layer
+        face_offset = FACE_NORMALS[plane_direction]
+
+        exposed_mask = 0
+        materials = [0, 0, 0, 0]
+        for i in range(4):
+            cell = list(plane_cell_base)
+            cell[axis_u] += i & 1
+            cell[axis_v] += i >> 1
+            ok, material = coarse_grid_cell(pool, slot_index, tuple(cell), neighbor_slots)
+            if not ok:
+                continue
+            neighbor_coord = (cell[0] + face_offset[0], cell[1] + face_offset[1], cell[2] + face_offset[2])
+            neighbor_ok, _ = coarse_grid_cell(pool, slot_index, neighbor_coord, neighbor_slots)
+            if neighbor_ok:
+                continue
+            exposed_mask |= 1 << i
+            materials[i] = material
+
+        if exposed_mask == 0xF and materials[0] == materials[1] == materials[2] == materials[3]:
+            quad_count = 1
+        else:
+            quad_count = bin(exposed_mask).count("1")
+        total_vertices += quad_count * 4
+        total_triangles += quad_count * 2
+    assert total_vertices <= 256 and total_triangles <= 192
+    return total_vertices, total_triangles
+
+
+def test_full_cube_aggregation():
+    registry = {
+        1: BlockRegistryEntry(opaque=True, full_cube=True),
+        2: BlockRegistryEntry(opaque=True, full_cube=True),
+        3: BlockRegistryEntry(opaque=True, full_cube=False),
+        4: BlockRegistryEntry(opaque=False, full_cube=True),
+    }
+    voxels = {}
+    voxels[(0, 0, 0)] = 3
+    voxels[(1, 0, 0)] = 4
+    voxels[(4, 0, 0)] = 2
+    voxels[(5, 0, 0)] = 1
+    slot = lod_generate_slot(voxels, registry)
+    assert slot.occupied_count == 1
+    assert slot.materials[cell_linear((0, 0, 0))] == 0
+    assert slot.materials[cell_linear((1, 0, 0))] == 1
+
+
+def test_buried_solid_and_neighbors():
+    solid = make_coarse_slot_from_fn(lambda _: 3)
+    partial = make_coarse_slot_from_fn(lambda c: 0 if c == (0, 0, 0) else 3)
+    pool = [solid, partial]
+
+    assert build_coarse_work_queue_chunk(pool, 0, [0, 0, 0, 0, 0, 0]) == []
+
+    missing_top_queue = build_coarse_work_queue_chunk(pool, 0, [0, 0, NEIGHBOR_SLOT_INVALID, 0, 0, 0])
+    assert len(missing_top_queue) == 16
+    for region in range(COARSE_REGIONS_PER_CHUNK):
+        _, tris = build_coarse_region_mesh_counts(pool, 0, region, [0, 0, NEIGHBOR_SLOT_INVALID, 0, 0, 0])
+        assert (region in missing_top_queue) == (tris > 0)
+
+    hole_neighbors = [1, 0, 0, 0, 0, 0]
+    hole_queue = build_coarse_work_queue_chunk(pool, 0, hole_neighbors)
+    assert len(hole_queue) == 1
+    for region in range(COARSE_REGIONS_PER_CHUNK):
+        _, tris = build_coarse_region_mesh_counts(pool, 0, region, hole_neighbors)
+        assert (region in hole_queue) == (tris > 0)
+
+
+def test_random_equivalence_and_terrain_reduction():
+    rng = random.Random(20261129)
+    for trial in range(40):
+        pool = []
+        for s in range(7):
+            mode = (trial + s) % 4
+            if mode == 0:
+                slot = make_coarse_slot_from_fn(lambda _: 3)
+            elif mode == 1:
+                slot = make_coarse_slot_from_fn(lambda c: 2 if c[1] < 4 else 0)
+            elif mode == 2:
+                slot = make_coarse_slot_from_fn(lambda c: 1 if ((c[0] ^ c[1] ^ c[2]) & 1) == 0 else 0)
+            else:
+                slot = make_coarse_slot_from_fn(lambda _: 1 if rng.random() < 0.35 else 0)
+            pool.append(slot)
+        neighbors = [1, 2, 3, 4, 5, 6]
+        if trial % 5 == 0:
+            neighbors[trial % 6] = NEIGHBOR_SLOT_INVALID
+        queued = build_coarse_work_queue_chunk(pool, 0, neighbors)
+        for region in range(COARSE_REGIONS_PER_CHUNK):
+            _, tris = build_coarse_region_mesh_counts(pool, 0, region, neighbors)
+            in_queue = region in queued
+            assert in_queue == (tris > 0), f"mismatch trial={trial} region={region} in_queue={in_queue} tris={tris}"
+
+    full_solid = make_coarse_slot_from_fn(lambda _: 3)
+    surface = make_coarse_slot_from_fn(lambda c: 1 if c[1] == 3 else (2 if c[1] < 3 else 0))
+    air = make_coarse_slot_from_fn(lambda _: 0)
+    pool = [full_solid, surface, air]
+
+    chunks_dispatched_old = 0
+    chunks_dispatched_new = 0
+    for cy in range(-6, 4):
+        slot_id = 0 if cy < 0 else (1 if cy == 0 else 2)
+        neighbors = [
+            0 if cy < 0 else (1 if cy == 0 else 2),
+            0 if cy < 0 else (1 if cy == 0 else 2),
+            0 if cy + 1 < 0 else (1 if cy + 1 == 0 else 2),
+            0 if cy - 1 < 0 else (1 if cy - 1 == 0 else 2),
+            0 if cy < 0 else (1 if cy == 0 else 2),
+            0 if cy < 0 else (1 if cy == 0 else 2),
+        ]
+        if (pool[slot_id].flags & CHUNK_FLAG_EMPTY) == 0:
+            for region in range(COARSE_REGIONS_PER_CHUNK):
+                region_base = (
+                    (region & 3) * COARSE_REGION_SIZE,
+                    (region >> 4) * COARSE_REGION_SIZE,
+                    ((region >> 2) & 3) * COARSE_REGION_SIZE,
+                )
+                any_occ = any(
+                    coarse_cell_occupied_local(pool, slot_id, (region_base[0] + (i & 1), region_base[1] + ((i >> 1) & 1), region_base[2] + (i >> 2)))
+                    for i in range(8)
+                )
+                if any_occ:
+                    chunks_dispatched_old += 1
+        chunks_dispatched_new += len(build_coarse_work_queue_chunk(pool, slot_id, neighbors))
+    assert chunks_dispatched_old > 0
+    assert chunks_dispatched_new < chunks_dispatched_old * 0.1, (
+        f"esperada reducao >90%: old={chunks_dispatched_old}, new={chunks_dispatched_new}"
+    )
+    print(f"lod_coarse_sim.py OK: 0 falsos negativos, coluna old={chunks_dispatched_old} -> new={chunks_dispatched_new}")
+
+
+if __name__ == "__main__":
+    test_full_cube_aggregation()
+    test_buried_solid_and_neighbors()
+    test_random_equivalence_and_terrain_reduction()

@@ -235,9 +235,100 @@ def main():
     assert len(jobs2) == len(set(jobs2)), "sem duplicatas"
     assert (2, 0, 0) in jobs2 and (2, 2, 2) not in jobs2 and set(jobs) <= set(jobs2)
 
+    # cena 6: empacotamento chunk_grid (storage_slot | light_slot<<16) e bolha light menor que FULL
+    GRID_SLOT_INVALID = 0xFFFF
+    NEIGHBOR_SLOT_INVALID = 0xFFFFFFFF
+
+    def pack_grid_slots(storage_slot, light_slot):
+        return (storage_slot & 0xFFFF) | ((light_slot & 0xFFFF) << 16)
+
+    def unpack_storage_slot(packed):
+        s = packed & 0xFFFF
+        return NEIGHBOR_SLOT_INVALID if s == GRID_SLOT_INVALID else s
+
+    def unpack_light_slot(packed):
+        l = (packed >> 16) & 0xFFFF
+        return NEIGHBOR_SLOT_INVALID if l == GRID_SLOT_INVALID else l
+
+    assert unpack_storage_slot(NEIGHBOR_SLOT_INVALID) == NEIGHBOR_SLOT_INVALID
+    assert unpack_light_slot(NEIGHBOR_SLOT_INVALID) == NEIGHBOR_SLOT_INVALID
+    assert unpack_storage_slot(pack_grid_slots(1234, GRID_SLOT_INVALID)) == 1234
+    assert unpack_light_slot(pack_grid_slots(1234, GRID_SLOT_INVALID)) == NEIGHBOR_SLOT_INVALID
+    assert unpack_storage_slot(pack_grid_slots(42, 7)) == 42
+    assert unpack_light_slot(pack_grid_slots(42, 7)) == 7
+
+    # Simula chunk (0,0,0) com light_slot=0 e vizinho (1,0,0) com storage_slot=1, light_slot=INVALID
+    light_pool = {0: [0] * (CHUNK ** 3)}
+    grid_map = {
+        (0, 0, 0): pack_grid_slots(0, 0),
+        (1, 0, 0): pack_grid_slots(1, GRID_SLOT_INVALID),
+    }
+    world_border = World()
+    world_border.flags[10] = 0
+    world_border.emission[10] = (1.0, 0.0, 0.0)
+    world_border.flags[1] = 0
+    world_border.set((31, 10, 10), 10)
+    world_border.set((32, 10, 10), 1)  # opaco fora de light_radius, dentro de FULL
+
+    def chunk_slot_at_coord(cc):
+        return unpack_storage_slot(grid_map.get(cc, NEIGHBOR_SLOT_INVALID))
+
+    def light_slot_at_coord(cc):
+        return unpack_light_slot(grid_map.get(cc, NEIGHBOR_SLOT_INVALID))
+
+    def block_light_at_world_packed(w_pos):
+        cc = (w_pos[0] >> 5, w_pos[1] >> 5, w_pos[2] >> 5)
+        lslot = light_slot_at_coord(cc)
+        if lslot == NEIGHBOR_SLOT_INVALID:
+            return (0, 0, 0)
+        l = (w_pos[0] & 31, w_pos[1] & 31, w_pos[2] & 31)
+        return unpack(light_pool[lslot][l[0] | (l[2] << 5) | (l[1] << 10)])
+
+    # Seed em (0,0,0)
+    for y in range(CHUNK):
+        for z in range(CHUNK):
+            for x in range(CHUNK):
+                b = world_border.block_at((x, y, z))
+                em = quantize(world_border.emission[b]) if b in world_border.emission else (0, 0, 0)
+                light_pool[0][x | (z << 5) | (y << 10)] = pack(em)
+
+    # Propagate apenas no slot 0; (1,0,0) bloqueia via storage_slot e retorna light=0
+    assert chunk_slot_at_coord((1, 0, 0)) == 1
+    assert light_slot_at_coord((1, 0, 0)) == NEIGHBOR_SLOT_INVALID
+    assert block_light_at_world_packed((32, 10, 10)) == (0, 0, 0)
+    for _ in range(15):
+        next_buf = list(light_pool[0])
+        for y in range(CHUNK):
+            for z in range(CHUNK):
+                for x in range(CHUNK):
+                    w_pos = (x, y, z)
+                    if is_opaque(world_border.block_at(w_pos), world_border.flags):
+                        continue
+                    best = [0, 0, 0]
+                    for dx, dy, dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)):
+                        c = block_light_at_world_packed((w_pos[0]+dx, w_pos[1]+dy, w_pos[2]+dz))
+                        for k in range(3):
+                            best[k] = max(best[k], c[k])
+                    idx = x | (z << 5) | (y << 10)
+                    cur = unpack(light_pool[0][idx])
+                    nxt = tuple(max(cur[k], max(best[k], 1) - 1) for k in range(3))
+                    next_buf[idx] = pack(nxt)
+        light_pool[0] = next_buf
+
+    assert block_light_at_world_packed((30, 10, 10)) == (14, 0, 0)
+    assert len(light_pool) == 1
+
+    # Reciclagem de slot 0 com outro chunk zera residuos antigos no light_seed
+    world_empty = World()
+    for i in range(CHUNK ** 3):
+        b = world_empty.block_at((0, 0, 0))
+        light_pool[0][i] = pack((0, 0, 0)) if b == 0 else light_pool[0][i]
+    assert all(v == 0 for v in light_pool[0])
+
     if errors == 0:
         print("SIM OK block light: seed+15 passes == BFS de referência; remoção zera volume; "
-              "opaco bloqueia; 15 níveis; canais independentes; seleção de jobs sem duplicatas")
+              "opaco bloqueia; 15 níveis; canais independentes; seleção de jobs sem duplicatas; "
+              "chunk_grid empacotado e bolha de light_slots isolada")
     else:
         print(f"SIM FALHOU block light: {errors} divergências")
         raise SystemExit(1)

@@ -181,6 +181,15 @@ voxel_rt_record_composite :: proc(
 	telemetry_begin_label(cmd, "rt_trace")
 	ZoneN("rt_trace_record")
 	trace_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_trace")
+	rt_push_constants := VoxelPushConstants {
+		view_projection_matrix = view_projection,
+		camera_position        = camera_position,
+		visible_chunk_offset   = frame_index * config.visible_capacity,
+		batch_job_offset       = frame_index * config.coarse_visible_capacity,
+		edit_job_offset        = frame_index * config.coarse_work_queue_slot_words,
+		visible_chunk_capacity = config.visible_capacity,
+	}
+	vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &rt_push_constants)
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.rt_trace_pipeline)
 	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 2, &bound_sets[0], 3, &dynamic_offsets[0])
 	group_count_x := (app.presentation.width + 7) / 8
@@ -776,6 +785,7 @@ rt_update_globals :: proc(frame_index: u32) {
 	if voxel_rt.history_valid do flags |= RT_FLAG_HISTORY_VALID
 	history_invalid: f32 = 1.0
 	if voxel_rt.history_valid do history_invalid = 0.0
+	path_tracing_max_distance := f32(config.path_tracing_radius * CHUNK_SIZE)
 	globals := RtGlobals {
 		previous_view_projection_matrix = voxel_rt.previous_view_projection,
 		viewport_and_flags = {
@@ -784,7 +794,7 @@ rt_update_globals :: proc(frame_index: u32) {
 			f32(u32(app.tick) % (1 << 24)),
 			f32(flags),
 		},
-		gi_parameters = {RT_ACCUMULATION_ALPHA, RT_SECONDARY_T_MAX, history_invalid, 0},
+		gi_parameters = {RT_ACCUMULATION_ALPHA, RT_SECONDARY_T_MAX, history_invalid, path_tracing_max_distance},
 		previous_camera_position = {
 			voxel_rt.previous_camera_position.x,
 			voxel_rt.previous_camera_position.y,

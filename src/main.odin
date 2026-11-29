@@ -44,6 +44,7 @@ main :: proc() {
 
 	engine.config_load()
 	engine.assets_load()
+	free_all(context.temp_allocator)
 	
 	engine.CreateEngine()
 	defer engine.DestroyEngine()
@@ -54,8 +55,8 @@ main :: proc() {
 	voxel_engine = engine.voxel_engine_init()
 	player = engine.player_create(voxel_engine, glm.vec3{32, 75, 60})
 
-	engine.ui_hud_init()
-	defer engine.ui_hud_destroy()
+	//engine.ui_hud_init()
+	//defer engine.ui_hud_destroy()
 
 	
 	
@@ -132,7 +133,9 @@ main :: proc() {
 			visible_count: u32
 			coarse_visible_count: u32
 			edit_job_count: u32
+			light_job_count: u32
 			compute_wait_value: u64
+			coarse_compute_wait_value: u64
 			frame_resource: ^engine.FrameResource
 			swapchain_frame: engine.SwapChainFrameData
 			
@@ -166,26 +169,39 @@ main :: proc() {
 					}
 				}
 
-		
+				camera_chunk := engine.chunk_coordinate_from_world(player.camera.position)
+				snapshot: engine.WorldSnapshotMeta
 				{
 					engine.ZoneN("publish_visible")
-					visible_count = engine.voxel_engine_wait_published(voxel_engine, signal_value, engine.chunk_coordinate_from_world(player.camera.position))
-					coarse_visible_count = voxel_engine.published_coarse_visible_count
-					compute_wait_value = voxel_engine.published_compute_value
-					engine.light_update_globals(voxel_engine, engine.app.frameIndex, player.camera.position, debug_light_mode, torch_enabled)
+					snapshot = engine.voxel_engine_consume_snapshot(voxel_engine, signal_value, engine.app.frameIndex, camera_chunk)
+					visible_count = snapshot.visible_count
+					coarse_visible_count = snapshot.coarse_visible_count
+					compute_wait_value = snapshot.compute_value
+					coarse_compute_wait_value = snapshot.coarse_compute_value
+					engine.light_update_globals(
+						voxel_engine,
+						engine.app.frameIndex,
+						player.camera.position,
+						debug_light_mode,
+						torch_enabled,
+						snapshot.light_grid_min,
+						snapshot.publish_id > 0,
+					)
 				}
 				{
 					engine.ZoneN("ui_hud")
-					engine.ui_hud_frame_build(visible_count, voxel_engine.published_loaded_count)
+					engine.ui_hud_frame_build(visible_count + coarse_visible_count, snapshot.loaded_count)
 				}
 				{
 					engine.ZoneN("edit_flush")
-					edit_job_count = engine.edit_ring_write(voxel_engine, engine.app.frameIndex)
+					edit_job_count = engine.edit_ring_write(voxel_engine, engine.app.frameIndex, signal_value)
+					light_job_count = engine.light_ring_write(voxel_engine, engine.app.frameIndex)
 				}
 
 				
 				if engine.TracingIsConnected() {
 					engine.PlotInt("visible_chunks", i64(visible_count))
+					engine.PlotInt("coarse_visible_chunks", i64(coarse_visible_count))
 					engine.PlotInt("work_items", i64(voxel_engine.update_appended_tasks))
 					engine.PlotInt("empty_chunks", i64(voxel_engine.empty_chunks_active))
 				}
@@ -246,6 +262,7 @@ main :: proc() {
 				coarse_visible_count,
 				engine.app.frameIndex,
 				edit_job_count,
+				light_job_count,
 			)
 
 			engine.voxel_render_record(cmd,  player.camera.position, visible_count, coarse_visible_count, engine.app.frameIndex, swapchain_frame)
@@ -276,20 +293,31 @@ main :: proc() {
 		}
 
 
-			acquire_wait_info := vk.SemaphoreSubmitInfo {
+			wait_infos: [3]vk.SemaphoreSubmitInfo
+			wait_infos[0] = vk.SemaphoreSubmitInfo {
 				sType     = .SEMAPHORE_SUBMIT_INFO,
 				semaphore = frame_resource.vkAcquireSemaphore,
 				stageMask = {.COLOR_ATTACHMENT_OUTPUT},
 			}
-
-			compute_wait_info := vk.SemaphoreSubmitInfo {
-				sType     = .SEMAPHORE_SUBMIT_INFO,
-				semaphore = engine.app.computeTimelineSemaphore,
-				value     = compute_wait_value,
-				stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+			wait_count: u32 = 1
+			if compute_wait_value > 0 {
+				wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+					sType     = .SEMAPHORE_SUBMIT_INFO,
+					semaphore = engine.app.computeTimelineSemaphore,
+					value     = compute_wait_value,
+					stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+				}
+				wait_count += 1
 			}
-			wait_infos := [2]vk.SemaphoreSubmitInfo{acquire_wait_info, compute_wait_info}
-			wait_count: u32 = compute_wait_value > 0 ? 2 : 1
+			if coarse_compute_wait_value > 0 {
+				wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+					sType     = .SEMAPHORE_SUBMIT_INFO,
+					semaphore = engine.voxel_gpu.coarse_timeline_semaphore,
+					value     = coarse_compute_wait_value,
+					stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+				}
+				wait_count += 1
+			}
 			semaphore_signals := []vk.SemaphoreSubmitInfo {
 				{
 					sType = .SEMAPHORE_SUBMIT_INFO,
@@ -331,7 +359,6 @@ main :: proc() {
 				engine.ZoneN("gfx_queue_submit")
 				vk_check(vk.QueueSubmit2(engine.app.queues[.Graphics].queue, 1, &submit_info, {}))
 			}
-			engine.tracing_mutex_unlock(&voxel_engine.frame_mutex, &engine.tracing_frame_lock)
 			engine.telemetry.gfx_slot_submitted[engine.app.frameIndex] = true
 		{
 			engine.ZoneN("present")
@@ -349,6 +376,7 @@ main :: proc() {
 	engine.edit_log_stats(voxel_engine, "FINAL edits:")
 	log.info("Exiting application")
 	if !engine.full_teardown {
+		engine.events_flush()
 		engine.voxel_engine_stop_workers(voxel_engine)
 		engine.TracingShutdown(false)
 		log.info("fast-exit: teardown Vulkan pulado (SO reclaim; use --full-teardown para teardown completo)")
@@ -357,6 +385,7 @@ main :: proc() {
 
 	engine.player_destroy(voxel_engine, &player)
 	engine.voxel_engine_destroy(voxel_engine)
+	engine.assets_destroy()
 }
 
 @(private)

@@ -8,7 +8,9 @@ import "core:strings"
 import "core:time"
 import "vendor:glfw"
 
-EVENT_QUEUE_CAPACITY :: 4096
+EVENT_QUEUE_CAPACITY            :: 4096
+EVENTS_BUFFER_FLUSH_BYTES       :: 32 * 1024
+EVENTS_BUFFER_FLUSH_INTERVAL_MS :: 1000.0
 
 EventType :: enum {
 	KeyPress,
@@ -103,6 +105,8 @@ events_state: struct {
 	record_enabled:        bool,
 	record_path:           string,
 	record_file:           ^os.File,
+	record_buffer:         strings.Builder,
+	last_record_flush:     time.Tick,
 	replay_path:           string,
 	replay_events:         []Event,
 	replay_cursor:         int,
@@ -116,6 +120,8 @@ events_state: struct {
 
 events_init :: proc() {
 	events_state.record_enabled = true
+	strings.builder_init_len_cap(&events_state.record_buffer, 0, 64 * 1024)
+	events_state.last_record_flush = time.tick_now()
 	events_state.pressed_keys = make(map[i32]bool)
 	events_state.scheduled_releases = make(map[i32]f64)
 	events_state.handlers = make(map[EventType]proc(Event))
@@ -170,10 +176,12 @@ events_init :: proc() {
 }
 
 events_destroy :: proc() {
+	events_flush()
 	if events_state.record_file != nil {
-		os.flush(events_state.record_file)
 		os.close(events_state.record_file)
+		events_state.record_file = nil
 	}
+	strings.builder_destroy(&events_state.record_buffer)
 	delete(events_state.pressed_keys)
 	delete(events_state.scheduled_releases)
 	delete(events_state.handlers)
@@ -236,6 +244,20 @@ events_drain :: proc() {
 			handler(event)
 		}
 	}
+
+	if events_state.record_enabled &&
+	   events_state.record_file != nil &&
+	   strings.builder_len(events_state.record_buffer) > 0 {
+		elapsed_ms := time.duration_milliseconds(time.tick_since(events_state.last_record_flush))
+		if strings.builder_len(events_state.record_buffer) >= EVENTS_BUFFER_FLUSH_BYTES ||
+		   elapsed_ms >= EVENTS_BUFFER_FLUSH_INTERVAL_MS {
+			events_flush_buffer(false)
+		}
+	}
+}
+
+events_flush :: proc() {
+	events_flush_buffer(true)
 }
 
 events_replay_feed :: proc(current_time_seconds: f64) {
@@ -510,8 +532,21 @@ events_record_line :: proc(event: Event) {
 			event_type_name(event.type),
 		)
 	}
-	os.write_string(events_state.record_file, output_line)
-	os.flush(events_state.record_file)
+	strings.write_string(&events_state.record_buffer, output_line)
+}
+
+@(private="file")
+events_flush_buffer :: proc(force_disk_flush: bool) {
+	if events_state.record_file == nil do return
+	buffered := strings.to_string(events_state.record_buffer)
+	if len(buffered) > 0 {
+		os.write_string(events_state.record_file, buffered)
+		strings.builder_reset(&events_state.record_buffer)
+	}
+	if force_disk_flush {
+		os.flush(events_state.record_file)
+	}
+	events_state.last_record_flush = time.tick_now()
 }
 
 @(private)

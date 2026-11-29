@@ -9,8 +9,12 @@ import "core:time"
 import vma "shared:vma"
 import vk "vendor:vulkan"
 
-STREAMING_SLICE_BUDGET_MS :: 6.0
-STREAMING_TICK_INTERVAL :: 64
+STREAMING_SLICE_BUDGET_MS   :: 6.0
+STREAMING_TICK_INTERVAL     :: 64
+PUBLISH_SNAPSHOT_SLOT_COUNT :: 3
+TASK_DISTANCE_BUCKET_COUNT  :: 64
+TASK_DISTANCE_BUCKET_SHIFT  :: 4
+OPPOSITE_NEIGHBOR_INDEX     :: [6]int{1, 0, 3, 2, 5, 4}
 
 ChunkState :: enum {
 	GENERATING,
@@ -22,7 +26,27 @@ ChunkState :: enum {
 ChunkRecord :: struct {
 	state:              ChunkState,
 	storage_slot_index: u32,
-	generation:         u32, 
+	generation:         u32,
+}
+
+WorldSnapshotMeta :: struct {
+	publish_id:           u64,
+	published_frame:      u64,
+	visible_count:        u32,
+	coarse_visible_count: u32,
+	loaded_count:         u32,
+	compute_value:        u64,
+	coarse_compute_value: u64,
+	camera_chunk:         ChunkCoordinate,
+	light_grid_min:       ChunkCoordinate,
+	world_revision:       u64,
+}
+
+PublishSnapshotSlot :: struct {
+	meta:            WorldSnapshotMeta,
+	visible_entries: []VisibleChunk,
+	coarse_entries:  []VisibleCoarseChunk,
+	active_leases:   i32,
 }
 
 GenerationTask :: struct {
@@ -81,38 +105,49 @@ VoxelEngine :: struct {
 	physics:                        PhysicsManager, 
 	gameplay:                       GameplayManager, 
 	light_dirty:                    map[ChunkCoordinate]struct{},
+	light_slots:                    map[ChunkCoordinate]u32,
+	free_light_slots:               [dynamic]u32,
+	retiring_light_slots:           [dynamic]RetiringLightSlot,
+	last_light_camera_chunk:        ChunkCoordinate,
+	light_slots_starved:            bool,
 	light_grid_min:                 ChunkCoordinate,
-	light_job_counts:               [MAX_FRAMES_IN_FLIGHT]u32,
-	view_camera:                 ^Camera,
+	light_stage_mutex:              sync.Mutex,
+	staged_light_jobs:              [dynamic]LightJob,
+	last_mirror_camera_chunk:       ChunkCoordinate,
+	last_mirror_world_revision:     u64,
+	slot_neighbors:                 [][6]u32,
+	view_camera:                    ^Camera,
 
-	queue_mutex:           sync.Mutex,
-	queue_condition:       sync.Cond,
-	pending_tasks:         [dynamic]GenerationTask,
-	pending_export_tasks:  [dynamic]GenerationTask,
-	submitted_batches:     [dynamic]SubmittedBatch,
-	priority_camera_chunk: ChunkCoordinate,
-	worker_stop_requested: u32,
+	queue_mutex:             sync.Mutex,
+	queue_condition:         sync.Cond,
+	task_buckets:            [TASK_DISTANCE_BUCKET_COUNT][dynamic]GenerationTask,
+	pending_task_count:      int,
+	task_bucket_center:      ChunkCoordinate,
+	task_bucket_initialized: bool,
+	pending_export_tasks:    [dynamic]GenerationTask,
+	submitted_batches:       [dynamic]SubmittedBatch,
+	priority_camera_chunk:   ChunkCoordinate,
+	worker_stop_requested:   u32,
+	worker_sleeping:         u32,
 
 	worker: ^thread.Thread,
 
 	frame_mutex:             sync.Mutex,
-	frame_condition:         sync.Cond,
+	publish_slots:           [PUBLISH_SNAPSHOT_SLOT_COUNT]PublishSnapshotSlot,
+	latest_snapshot_slot:    int,
+	next_publish_id:         u64,
+	gpu_ring_publish_id:     [MAX_FRAMES_IN_FLIGHT]u64,
+	requested_camera_packed: u64,
 	requested_frame:         u64,
-	published_frame:         u64,
 	requested_frame_index:   u32,
-	requested_camera_chunk:  ChunkCoordinate,
-	published_frame_index:   u32,
-	published_visible_count: u32,
-	published_coarse_visible_count: u32,
-	published_loaded_count:  u32,
-	published_compute_value:        u64,
-	published_camera_chunk:         ChunkCoordinate,
-	published_light_grid_min:       ChunkCoordinate,
-	world_revision:                 u64,
-	published_revision:     u64,
-	has_published:          bool,
-	publish_bump:           u64,
-	consumed_publish_bump:  u64,
+	last_published_request_frame: u64,
+	published_camera_chunk:  ChunkCoordinate,
+	world_revision:          u64,
+	published_revision:      u64,
+	published_coarse_revision: u64,
+	has_published:           bool,
+	publish_bump:            u64,
+	consumed_publish_bump:   u64,
 }
 
 active_ve: ^VoxelEngine
@@ -145,13 +180,30 @@ voxel_engine_init :: proc() -> ^VoxelEngine {
 		visible_membership    = make(map[ChunkCoordinate]int),
 		free_storage_slots    = make([dynamic]u32, 0, config.resident_slots),
 		slot_generations      = make([]u32, config.resident_slots),
-		pending_tasks         = make([dynamic]GenerationTask),
+		slot_neighbors        = make([][6]u32, config.resident_slots),
 		pending_export_tasks  = make([dynamic]GenerationTask),
 		submitted_batches     = make([dynamic]SubmittedBatch),
-		last_camera_chunk     = {max(i32), max(i32), max(i32)},
+		last_camera_chunk          = {max(i32), max(i32), max(i32)},
+		last_mirror_camera_chunk   = {max(i32), max(i32), max(i32)},
+		last_mirror_world_revision = max(u64),
+		latest_snapshot_slot       = -1,
+		next_publish_id       = 1,
+		requested_camera_packed = pack_chunk_coordinate({i32(max(i16)), i32(max(i16)), i32(max(i16))}),
 	}
 	for i in 0 ..< config.resident_slots {
 		append(&ve.free_storage_slots, u32(i))
+		ve.slot_neighbors[i] = {
+			NEIGHBOR_SLOT_INVALID,
+			NEIGHBOR_SLOT_INVALID,
+			NEIGHBOR_SLOT_INVALID,
+			NEIGHBOR_SLOT_INVALID,
+			NEIGHBOR_SLOT_INVALID,
+			NEIGHBOR_SLOT_INVALID,
+		}
+	}
+	for i in 0 ..< PUBLISH_SNAPSHOT_SLOT_COUNT {
+		ve.publish_slots[i].visible_entries = make([]VisibleChunk, config.visible_capacity)
+		ve.publish_slots[i].coarse_entries = make([]VisibleCoarseChunk, config.coarse_visible_capacity)
 	}
 	edit_manager_init(ve)
 	mirror_init(ve)
@@ -200,7 +252,14 @@ voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
 	delete(ve.retiring_slots)
 	delete(ve.retiring_compute_slots)
 	delete(ve.slot_generations)
-	delete(ve.pending_tasks)
+	delete(ve.slot_neighbors)
+	for &bucket in ve.task_buckets {
+		delete(bucket)
+	}
+	for slot in ve.publish_slots {
+		delete(slot.visible_entries)
+		delete(slot.coarse_entries)
+	}
 	delete(ve.pending_export_tasks)
 	delete(ve.submitted_batches)
 	delete(ve.streaming_cursor.offsets)
@@ -245,9 +304,15 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 						to_empty = true
 					} else {
 						rec.state = .CACHED
+						full_link_slot_neighbors(ve, task.coordinate, task.storage_slot_index)
+						light_radius2 := i64(config.light_radius) * i64(config.light_radius)
+						if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= light_radius2 {
+							if light_slot_ensure(ve, task.coordinate, task.storage_slot_index) {
+								light_mark_dirty(ve, task.coordinate)
+							}
+						}
 						light_grid_publish(ve, task.coordinate, task.storage_slot_index)
-						light_mark_dirty(ve, task.coordinate)
-						vision_radius2 := i64(config.radius_vision) * i64(config.radius_vision)
+						vision_radius2 := i64(config.full_radius_vision) * i64(config.full_radius_vision)
 						if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= vision_radius2 {
 							rec.state = .RENDERABLE
 							visible_set_add(ve, task.coordinate)
@@ -294,18 +359,26 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 			unordered_remove(&ve.retiring_slots, i)
 		}
 	}
+	light_recycle_retiring_slots(ve, completed_graphics)
 }
 
 voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {
-	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
-	ve.requested_frame = frame_value + 1
-	ve.requested_frame_index = frame_index
-	ve.requested_camera_chunk = camera_chunk
-	sync.cond_signal(&ve.frame_condition)
-	tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
+	packed_camera := pack_chunk_coordinate(camera_chunk)
+	previous_camera := sync.atomic_exchange(&ve.requested_camera_packed, packed_camera)
+	sync.atomic_store(&ve.requested_frame_index, frame_index)
+	sync.atomic_store(&ve.requested_frame, frame_value + 1)
+	if previous_camera != packed_camera && sync.atomic_load(&ve.worker_sleeping) == 1 {
+		sync.cond_signal(&ve.queue_condition)
+	}
 }
 
-voxel_engine_wait_published :: proc(ve: ^VoxelEngine, frame_value: u64, camera_chunk: ChunkCoordinate) -> u32 {
+voxel_engine_consume_snapshot :: proc(
+	ve: ^VoxelEngine,
+	frame_value: u64,
+	frame_index: u32,
+	camera_chunk: ChunkCoordinate,
+) -> WorldSnapshotMeta {
+	slot_index := -1
 	{
 		ZoneN("wait_published_lock")
 		lock_start := time.tick_now()
@@ -313,32 +386,54 @@ voxel_engine_wait_published :: proc(ve: ^VoxelEngine, frame_value: u64, camera_c
 		if TracingIsConnected() {
 			PlotInt("wait_published_lock_us", i64(time.duration_microseconds(time.tick_since(lock_start))))
 		}
-	}
-	if ve.has_published && frame_value > ve.published_frame + 2 {
-		ve.publish_bump += 1
-	}
-	publish_compatible := ve.has_published && ve.published_camera_chunk == camera_chunk
-	publish_fresh := frame_value <= ve.published_frame + 2
-	if !publish_compatible || !publish_fresh {
-		{
-			ZoneN("wait_published_cond")
-			cond_start := time.tick_now()
-			sync.cond_wait_with_timeout(&ve.frame_condition, &ve.frame_mutex, 2 * time.Millisecond)
-			if TracingIsConnected() {
-				PlotInt("wait_published_cond_us", i64(time.duration_microseconds(time.tick_since(cond_start))))
-			}
+		slot_index = ve.latest_snapshot_slot
+		if slot_index >= 0 {
+			ve.publish_slots[slot_index].active_leases += 1
 		}
-		if !ve.has_published || ve.published_camera_chunk != camera_chunk {
-			log.warnf("VS-18: publish atrasado; usando conjunto anterior (frame={}, publicado={}, centro={}/{})", frame_value, ve.published_frame, camera_chunk, ve.published_camera_chunk)
+		tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
+	}
+	if slot_index < 0 {
+		return WorldSnapshotMeta{light_grid_min = ChunkCoordinate{max(i32), max(i32), max(i32)}}
+	}
+
+	snapshot := &ve.publish_slots[slot_index]
+	meta := snapshot.meta
+	if meta.camera_chunk != camera_chunk || frame_value > meta.published_frame + 2 {
+		sync.atomic_add(&ve.publish_bump, 1)
+		if sync.atomic_load(&ve.worker_sleeping) == 1 {
+			sync.cond_signal(&ve.queue_condition)
 		}
 	}
-	return ve.published_visible_count
+
+	ring_slot := int(frame_index % config.frames_in_flight)
+	if ve.gpu_ring_publish_id[ring_slot] != meta.publish_id {
+		ZoneN("copy_published_ring")
+		if meta.visible_count > 0 {
+			destination_offset := ring_slot * int(config.visible_capacity)
+			copy(
+				voxel_gpu.visible_chunks_mapped[destination_offset:destination_offset + int(meta.visible_count)],
+				snapshot.visible_entries[:meta.visible_count],
+			)
+		}
+		if meta.coarse_visible_count > 0 {
+			coarse_offset := ring_slot * int(config.coarse_visible_capacity)
+			copy(
+				voxel_gpu.coarse_visible_chunks_mapped[coarse_offset:coarse_offset + int(meta.coarse_visible_count)],
+				snapshot.coarse_entries[:meta.coarse_visible_count],
+			)
+		}
+		ve.gpu_ring_publish_id[ring_slot] = meta.publish_id
+	}
+
+	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
+	snapshot.active_leases -= 1
+	tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
+	return meta
 }
 
-voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
-	offset := int(frame_index) * int(config.visible_capacity)
+voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChunk) -> u32 {
 	count: u32 = 0
-	vision_radius2 := i64(config.radius_vision) * i64(config.radius_vision)
+	vision_radius2 := i64(config.full_radius_vision) * i64(config.full_radius_vision)
 	if !ve.visible_set_initialized || ve.visible_set_camera != ve.last_camera_chunk {
 		clear(&ve.visible_set)
 		clear(&ve.visible_membership)
@@ -355,39 +450,29 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 
 		ve.visible_set_camera = ve.last_camera_chunk
 		ve.visible_set_initialized = true
 	}
+	transitions_active := len(coarse_lod.transitions) > 0
 	for coord in ve.visible_set {
 		record, found := ve.active_chunks[coord]
 		if !found || record.state != .RENDERABLE do continue
-		if count >= config.visible_capacity do break
+		if int(count) >= len(destination) do break
 
 		transition_mode: u32 = 0
 		transition_weight: u32 = 0
 		if coarse_lod.initialized {
 			chunk_distance2 := calculate_squared_distance(ve.last_camera_chunk, coord)
-			mode, weight, in_transition := coarse_lod_full_transition(coord)
-			if coarse_lod_is_coarse_level(coord, chunk_distance2) && coarse_lod_ready(coord) && !in_transition do continue
-			if in_transition {
-				transition_mode = mode
-				transition_weight = weight
+			in_transition := false
+			if transitions_active {
+				transition_mode, transition_weight, in_transition = coarse_lod_full_transition(coord)
 			}
+			if !in_transition && coarse_lod_is_coarse_level(coord, chunk_distance2) && coarse_lod_ready(coord) do continue
 		}
 
-		entry := VisibleChunk {
+		destination[count] = VisibleChunk {
 			chunk_world_origin = {coord.x * CHUNK_SIZE, coord.y * CHUNK_SIZE, coord.z * CHUNK_SIZE},
 			storage_slot_index = record.storage_slot_index,
+			neighbor_slots     = ve.slot_neighbors[record.storage_slot_index],
 			padding            = {transition_mode, transition_weight},
 		}
-		for neighbor_offset, i in NEIGHBOR_OFFSETS {
-			entry.neighbor_slots[i] = NEIGHBOR_SLOT_INVALID
-			neighbor_coord := coord + neighbor_offset
-			if neighbor_coord in ve.active_chunks {
-				neighbor_record := ve.active_chunks[neighbor_coord]
-				if neighbor_record.state == .CACHED || neighbor_record.state == .RENDERABLE {
-					entry.neighbor_slots[i] = neighbor_record.storage_slot_index
-				}
-			}
-		}
-		voxel_gpu.visible_chunks_mapped[offset + int(count)] = entry
 		count += 1
 	}
 	return count
@@ -412,9 +497,15 @@ voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {
 
 	{
 		ZoneN("mirror_service")
-		mirror_update_bubble(ve, camera_chunk)
+		if camera_chunk != ve.last_mirror_camera_chunk ||
+		   ve.update_appended_tasks > 0 ||
+		   ve.world_revision != ve.last_mirror_world_revision {
+			mirror_update_bubble(ve, camera_chunk)
+			ve.last_mirror_camera_chunk = camera_chunk
+			ve.last_mirror_world_revision = ve.world_revision
+		}
 		mirror_service_retries(ve)
-		physics_drain_requests(ve) 
+		physics_drain_requests(ve)
 	}
 
 	if time.duration_seconds(time.tick_since(ve.last_empty_log_time)) >= 5.0 {
@@ -428,7 +519,7 @@ voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {
 
 @(private)
 streaming_cursor_init :: proc(ve: ^VoxelEngine) {
-	radius := i32(config.radius_unload)
+	radius := i32(config.full_radius_unload)
 	for x in -radius ..= radius {
 		for y in -radius ..= radius {
 			for z in -radius ..= radius {
@@ -456,8 +547,8 @@ streaming_cursor_advance :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate
 	start := time.tick_now()
 	new_tasks := make([dynamic]GenerationTask, context.temp_allocator)
 	slots_exhausted := false
-	generation_radius2 := i64(config.radius_generation) * i64(config.radius_generation)
-	unload_radius2 := i64(config.radius_unload) * i64(config.radius_unload)
+	generation_radius2 := i64(config.full_radius_generation) * i64(config.full_radius_generation)
+	unload_radius2 := i64(config.full_radius_unload) * i64(config.full_radius_unload)
 
 	unload_count := 0
 	for len(cursor.pending_unload) > 0 {
@@ -499,14 +590,18 @@ streaming_cursor_advance :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate
 		}
 	}
 
-	if len(cursor.pending_unload) == 0 && cursor.position == len(cursor.offsets) {
-		for coord in ve.active_chunks {
-			if calculate_squared_distance(camera_chunk, coord) > unload_radius2 {
-				append(&cursor.pending_unload, coord)
+	if len(cursor.pending_unload) == 0 {
+		if cursor.center != camera_chunk {
+			for coord in ve.active_chunks {
+				if calculate_squared_distance(camera_chunk, coord) > unload_radius2 {
+					append(&cursor.pending_unload, coord)
+				}
 			}
+			cursor.center = camera_chunk
+			cursor.position = 0
+		} else if cursor.position == len(cursor.offsets) && ve.slots_starved && len(ve.free_storage_slots) > 0 {
+			cursor.position = 0
 		}
-		cursor.center = camera_chunk
-		cursor.position = 0
 	}
 
 	if slots_exhausted && !ve.slots_starved {
@@ -515,7 +610,13 @@ streaming_cursor_advance :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate
 	ve.slots_starved = slots_exhausted
 	if len(new_tasks) > 0 {
 		tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
-		append(&ve.pending_tasks, ..new_tasks[:])
+		if !ve.task_bucket_initialized {
+			ve.task_bucket_center = camera_chunk
+			ve.task_bucket_initialized = true
+		}
+		for task in new_tasks {
+			pending_tasks_enqueue(ve, task)
+		}
 		sync.cond_signal(&ve.queue_condition)
 		tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 	}
@@ -527,6 +628,7 @@ streaming_unload_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 	record := ve.active_chunks[coord]
 	mirror_forget_chunk(ve, coord, record)
 	light_grid_publish(ve, coord, SLOT_INDEX_INVALID)
+	light_release_chunk(ve, coord)
 	zero_offset := ChunkCoordinate{0, 0, 0}
 	for offset in LIGHT_RELIGHT_NEIGHBORS {
 		if offset == zero_offset {
@@ -537,12 +639,19 @@ streaming_unload_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 			light_mark_dirty(ve, neighbor)
 		}
 	}
+	if record.state == .CACHED || record.state == .RENDERABLE {
+		full_unlink_slot_neighbors(ve, coord, record.storage_slot_index)
+	}
+	if record.state == .RENDERABLE {
+		ve.world_revision += 1
+	}
 	if record.state == .GENERATING {
 		retire_generating_slot(ve, coord, record)
 	} else if record.state != .EMPTY {
 		completed_graphics: u64
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
-		append(&ve.retiring_slots, RetiringSlot{record.storage_slot_index, completed_graphics})
+		safe_frame := max(completed_graphics, sync.atomic_load(&ve.requested_frame))
+		append(&ve.retiring_slots, RetiringSlot{record.storage_slot_index, safe_frame + u64(config.frames_in_flight)})
 	}
 	visible_set_remove(ve, coord)
 	delete_key(&ve.active_chunks, coord)
@@ -579,11 +688,14 @@ retire_generating_slot :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record:
 	tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
 	defer tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 
-	for task, i in ve.pending_tasks {
-		if task_matches(task, coord, record) {
-			unordered_remove(&ve.pending_tasks, i)
-			append(&ve.free_storage_slots, record.storage_slot_index)
-			return
+	for &bucket in ve.task_buckets {
+		for task, index in bucket {
+			if task_matches(task, coord, record) {
+				unordered_remove(&bucket, index)
+				ve.pending_task_count -= 1
+				append(&ve.free_storage_slots, record.storage_slot_index)
+				return
+			}
 		}
 	}
 
@@ -600,6 +712,103 @@ retire_generating_slot :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record:
 	}
 
 	append(&ve.free_storage_slots, record.storage_slot_index)
+}
+
+@(private)
+pending_tasks_enqueue :: proc(ve: ^VoxelEngine, task: GenerationTask) {
+	bucket_index := task_bucket_index(task.coordinate, ve.task_bucket_center)
+	append(&ve.task_buckets[bucket_index], task)
+	ve.pending_task_count += 1
+}
+
+@(private)
+pending_tasks_rebucket :: proc(ve: ^VoxelEngine, new_center: ChunkCoordinate) {
+	if ve.task_bucket_initialized && ve.task_bucket_center == new_center do return
+	recollected := make([dynamic]GenerationTask, 0, ve.pending_task_count, context.temp_allocator)
+	for &bucket in ve.task_buckets {
+		if len(bucket) > 0 {
+			append(&recollected, ..bucket[:])
+			clear(&bucket)
+		}
+	}
+	ve.task_bucket_center = new_center
+	ve.task_bucket_initialized = true
+	for task in recollected {
+		bucket_index := task_bucket_index(task.coordinate, new_center)
+		append(&ve.task_buckets[bucket_index], task)
+	}
+}
+
+@(private="file")
+task_bucket_index :: proc "contextless" (coordinate, center: ChunkCoordinate) -> int {
+	distance_squared := calculate_squared_distance(coordinate, center)
+	bucket := int(distance_squared >> TASK_DISTANCE_BUCKET_SHIFT)
+	if bucket >= TASK_DISTANCE_BUCKET_COUNT {
+		bucket = TASK_DISTANCE_BUCKET_COUNT - 1
+	}
+	return bucket
+}
+
+@(private="file")
+full_link_slot_neighbors :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, slot_index: u32) {
+	ve.slot_neighbors[slot_index] = {
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+	}
+	opposite_map := OPPOSITE_NEIGHBOR_INDEX
+	for offset, direction in NEIGHBOR_OFFSETS {
+		neighbor_coord := coord + offset
+		neighbor_record, found := ve.active_chunks[neighbor_coord]
+		if !found || (neighbor_record.state != .CACHED && neighbor_record.state != .RENDERABLE) {
+			continue
+		}
+		ve.slot_neighbors[slot_index][direction] = neighbor_record.storage_slot_index
+		ve.slot_neighbors[neighbor_record.storage_slot_index][opposite_map[direction]] = slot_index
+	}
+}
+
+@(private="file")
+full_unlink_slot_neighbors :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, slot_index: u32) {
+	opposite_map := OPPOSITE_NEIGHBOR_INDEX
+	for offset, direction in NEIGHBOR_OFFSETS {
+		neighbor_coord := coord + offset
+		neighbor_record, found := ve.active_chunks[neighbor_coord]
+		if !found || (neighbor_record.state != .CACHED && neighbor_record.state != .RENDERABLE) {
+			continue
+		}
+		opposite_direction := opposite_map[direction]
+		if ve.slot_neighbors[neighbor_record.storage_slot_index][opposite_direction] == slot_index {
+			ve.slot_neighbors[neighbor_record.storage_slot_index][opposite_direction] = NEIGHBOR_SLOT_INVALID
+		}
+	}
+	ve.slot_neighbors[slot_index] = {
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+		NEIGHBOR_SLOT_INVALID,
+	}
+}
+
+@(private="file")
+// bits 0..15 = x (i16) | bits 16..31 = y (i16) | bits 32..47 = z (i16)
+pack_chunk_coordinate :: proc "contextless" (coord: ChunkCoordinate) -> u64 {
+	return u64(u16(i16(coord.x))) | (u64(u16(i16(coord.y))) << 16) | (u64(u16(i16(coord.z))) << 32)
+}
+
+@(private)
+// bits 0..15 = x (i16) | bits 16..31 = y (i16) | bits 32..47 = z (i16)
+unpack_chunk_coordinate :: proc "contextless" (packed: u64) -> ChunkCoordinate {
+	return ChunkCoordinate{
+		i32(i16(u16(packed))),
+		i32(i16(u16(packed >> 16))),
+		i32(i16(u16(packed >> 32))),
+	}
 }
 
 @(private)

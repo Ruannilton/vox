@@ -16,7 +16,7 @@ struct RtGlobals {
     // xyzw = width, height, frame_index, flags
     // flags (máscara de bits): bit 0 = GI ativa; bits 1..2 = debug_view (0 normal, 1 direto, 2 indireto); bit 4 = histórico válido
     float4 viewport_and_flags;
-    // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: reservado
+    // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: distância máxima de path tracing (u; 0 = desativado)
     float4 gi_parameters;
     float4 previous_camera_position;
 };
@@ -212,6 +212,13 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
 static const float RT_ACCUM_RELATIVE_DEPTH_TOLERANCE = 0.05;
 static const float RT_ACCUM_NORMAL_MIN_DOT           = 0.9;
 
+bool rt_within_radius(float3 world_position) {
+    float maximum_distance = rt_globals.gi_parameters.w;
+    if (maximum_distance <= 0.0) return false;
+    float3 delta = world_position - push_constants.camera_position;
+    return dot(delta, delta) < maximum_distance * maximum_distance;
+}
+
 void rt_accumulate_impl(
     RWTexture2D<float4> history_in,
     RWTexture2D<float4> history_out,
@@ -225,7 +232,7 @@ void rt_accumulate_impl(
 
     float4 gbuffer0 = gbuffer0_image[pixel];
     uint block_id = uint(gbuffer0.w);
-    if (block_id == 0u) {
+    if (block_id == 0u || !rt_within_radius(gbuffer0.xyz)) {
         history_out[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
@@ -277,7 +284,7 @@ void rt_denoise_impl(
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
     float4 center_gbuffer0 = gbuffer0_image[pixel];
-    if (uint(center_gbuffer0.w) == 0u) {
+    if (uint(center_gbuffer0.w) == 0u || !rt_within_radius(center_gbuffer0.xyz)) {
         destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
@@ -405,12 +412,8 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     float4 gbuffer0 = gbuffer0_image[pixel];
     uint block_id = uint(gbuffer0.w);
-    if (block_id == 0u) {
+    if (block_id == 0u || !gi_enabled || !rt_within_radius(gbuffer0.xyz)) {
         radiance_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
-        return;
-    }
-    if (!gi_enabled) {
-        radiance_image[pixel] = float4(0.0, 0.0, 0.0, 1.0);
         return;
     }
 

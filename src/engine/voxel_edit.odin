@@ -12,8 +12,9 @@ VoxelEditRequest :: struct {
 }
 
 EditRingCounts :: struct {
-	job_count:  u32,
-	edit_count: u32,
+	job_count:                u32,
+	edit_count:               u32,
+	submitted_timeline_value: u64,
 }
 
 EditManager :: struct {
@@ -40,7 +41,9 @@ ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_enqueue(ve, VoxelEditRequest{world_voxel, block_id})
 	tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
-	sync.cond_signal(&ve.frame_condition)
+	if sync.atomic_load(&ve.worker_sleeping) == 1 {
+		sync.cond_signal(&ve.queue_condition)
+	}
 }
 
 
@@ -67,15 +70,6 @@ ve_retry_empty_edits :: proc(ve: ^VoxelEngine) {
 	}
 }
 
-edit_enqueue :: proc(ve: ^VoxelEngine, request: VoxelEditRequest) {
-	if index, found := ve.edit.lookup[request.world_voxel]; found {
-		ve.edit.queue[index].block_id = request.block_id
-		return
-	}
-	append(&ve.edit.queue, request)
-	ve.edit.lookup[request.world_voxel] = len(ve.edit.queue) - 1
-}
-
 ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: [3]i32, block_id: u32) {
 	for x in min_corner.x ..= max_corner.x {
 		for y in min_corner.y ..= max_corner.y {
@@ -86,154 +80,43 @@ ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: 
 	}
 }
 
-
-
-
-edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
+edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32, signal_value: u64) -> u32 {
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
-	frame_idx := int(frame_index % config.frames_in_flight)
+	frame_slot := int(frame_index % config.frames_in_flight)
+	if ve.edit.ring_counts[frame_slot].edit_count > 0 {
+		if sync.atomic_load(&ve.worker_sleeping) == 1 {
+			sync.cond_signal(&ve.queue_condition)
+		}
+		return 0
+	}
+	if len(ve.edit.staged_edits) == 0 {
+		return 0
+	}
 	job_count := u32(len(ve.edit.staged_jobs))
 	edit_count := u32(len(ve.edit.staged_edits))
 	for job, i in ve.edit.staged_jobs {
 		global_job := job
-		global_job.first_edit += u32(frame_idx * MAX_EDITS_PER_FLUSH)
-		voxel_gpu.edit_jobs_mapped[frame_idx * MAX_EDIT_JOBS_PER_FLUSH + i] = global_job
+		global_job.first_edit += u32(frame_slot * MAX_EDITS_PER_FLUSH)
+		voxel_gpu.edit_jobs_mapped[frame_slot * MAX_EDIT_JOBS_PER_FLUSH + i] = global_job
 	}
 	for packed_edit, i in ve.edit.staged_edits {
-		voxel_gpu.voxel_edits_mapped[frame_idx * MAX_EDITS_PER_FLUSH + i] = packed_edit
+		voxel_gpu.voxel_edits_mapped[frame_slot * MAX_EDITS_PER_FLUSH + i] = packed_edit
 	}
-	ve.edit.ring_counts[frame_idx] = EditRingCounts{job_count, edit_count}
+	ve.edit.ring_counts[frame_slot] = EditRingCounts{
+		job_count                = job_count,
+		edit_count               = edit_count,
+		submitted_timeline_value = signal_value,
+	}
 	clear(&ve.edit.staged_jobs)
 	clear(&ve.edit.staged_edits)
 	return job_count
 }
 
-@(private)
-edit_ring_write_legacy :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
+edit_update :: proc(ve: ^VoxelEngine) {
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
-	frame_idx := int(frame_index % config.frames_in_flight)
-
-	vk_check(
-		vma.InvalidateAllocation(
-			app.vmaAllocator,
-			voxel_gpu.edit_results.allocation,
-			0,
-			vk.DeviceSize(voxel_gpu.edit_results.size),
-		),
-	)
-	previous := ve.edit.ring_counts[frame_idx]
-	if previous.edit_count > 0 {
-		applied, noop, rejected: u32
-		for i in 0 ..< previous.edit_count {
-			code := voxel_gpu.edit_results_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
-			switch code {
-			case EDIT_RESULT_APPLIED:
-				applied += 1
-			case EDIT_RESULT_NOOP:
-				noop += 1
-			case:
-				rejected += 1
-				mirror_reconcile_ring_position(ve, frame_idx, previous, i)
-			}
-		}
-		log.infof(
-			"DEBUG EDIT feedback: {} edições ({} jobs) — applied={} noop={} rejected={}",
-			previous.edit_count,
-			previous.job_count,
-			applied,
-			noop,
-			rejected,
-		)
-		if previous.edit_count <= 128 {
-			for i in 0 ..< previous.edit_count {
-				packed := voxel_gpu.voxel_edits_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
-				code := voxel_gpu.edit_results_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
-				log.infof(
-					"  edit[{}]: voxel={} block={} -> code={}",
-					i,
-					packed & 0x7FFF,
-					packed >> 16,
-					code,
-				)
-			}
-		}
-		ve.edit.stats_applied += u64(applied)
-		ve.edit.stats_noop += u64(noop)
-		ve.edit.stats_rejected += u64(rejected)
-	}
-
-	job_count := u32(len(ve.edit.staged_jobs))
-	edit_count := u32(len(ve.edit.staged_edits))
-	jobs_base := frame_idx * MAX_EDIT_JOBS_PER_FLUSH
-	edits_base := frame_idx * MAX_EDITS_PER_FLUSH
-	for job, i in ve.edit.staged_jobs {
-		global_job := job
-		global_job.first_edit += u32(edits_base)
-		voxel_gpu.edit_jobs_mapped[jobs_base + i] = global_job
-	}
-	for packed_edit, i in ve.edit.staged_edits {
-		voxel_gpu.voxel_edits_mapped[edits_base + i] = packed_edit
-	}
-
-	ve.edit.ring_counts[frame_idx] = EditRingCounts{job_count, edit_count}
-
-	clear(&ve.edit.staged_jobs)
-	clear(&ve.edit.staged_edits)
-	return job_count
-}
-
-@(private)
-edit_collect_feedback :: proc(ve: ^VoxelEngine, frame_idx: int) {
-	previous := ve.edit.ring_counts[frame_idx]
-	if previous.edit_count == 0 do return
-	vk_check(vma.InvalidateAllocation(app.vmaAllocator, voxel_gpu.edit_results.allocation, 0, vk.DeviceSize(voxel_gpu.edit_results.size)))
-	applied, noop, rejected: u32
-	for i in 0 ..< previous.edit_count {
-		code := voxel_gpu.edit_results_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
-		switch code {
-		case EDIT_RESULT_APPLIED: applied += 1
-		case EDIT_RESULT_NOOP: noop += 1
-		case:
-			rejected += 1
-			mirror_reconcile_ring_position(ve, frame_idx, previous, i)
-		}
-	}
-	log.infof("DEBUG EDIT feedback: {} edições ({} jobs) — applied={} noop={} rejected={}", previous.edit_count, previous.job_count, applied, noop, rejected)
-	ve.edit.stats_applied += u64(applied)
-	ve.edit.stats_noop += u64(noop)
-	ve.edit.stats_rejected += u64(rejected)
-	if applied > 0 {
-		voxel_rt.history_valid = false
-		edit_base := int(frame_idx) * MAX_EDITS_PER_FLUSH
-		jobs_base := int(frame_idx) * MAX_EDIT_JOBS_PER_FLUSH
-		for j in 0 ..< previous.job_count {
-			job := voxel_gpu.edit_jobs_mapped[jobs_base + int(j)]
-			job_applied := false
-			for k in 0 ..< job.edit_count {
-				local := int(job.first_edit) - edit_base + int(k)
-				if local >= 0 && local < MAX_EDITS_PER_FLUSH &&
-				   voxel_gpu.edit_results_mapped[edit_base + local] == EDIT_RESULT_APPLIED {
-					job_applied = true
-					break
-				}
-			}
-			if !job_applied do continue
-			for coord, chunk_record in ve.active_chunks {
-				if chunk_record.storage_slot_index == job.storage_slot_index {
-					coarse_lod_mark_dirty(coord, job.storage_slot_index)
-					break
-				}
-			}
-		}
-	}
-}
-
-edit_update :: proc(ve: ^VoxelEngine, frame_index: u32) {
-	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
-	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
-	edit_collect_feedback(ve, int(frame_index % config.frames_in_flight))
+	edit_collect_feedback(ve)
 	ve_retry_empty_edits(ve)
 	if edit_flush_due(ve) do flush_voxel_edits(ve)
 }
@@ -251,6 +134,88 @@ edit_log_stats :: proc(ve: ^VoxelEngine, prefix: string) {
 		len(ve.edit.queue),
 		len(ve.edit.pending),
 	)
+}
+
+@(private="file")
+edit_enqueue :: proc(ve: ^VoxelEngine, request: VoxelEditRequest) {
+	if index, found := ve.edit.lookup[request.world_voxel]; found {
+		ve.edit.queue[index].block_id = request.block_id
+		return
+	}
+	append(&ve.edit.queue, request)
+	ve.edit.lookup[request.world_voxel] = len(ve.edit.queue) - 1
+}
+
+@(private="file")
+edit_collect_feedback :: proc(ve: ^VoxelEngine) {
+	any_pending := false
+	for slot_index in 0 ..< int(config.frames_in_flight) {
+		if ve.edit.ring_counts[slot_index].edit_count > 0 {
+			any_pending = true
+			break
+		}
+	}
+	if !any_pending do return
+
+	completed_graphics: u64
+	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
+	any_ready := false
+	for slot_index in 0 ..< int(config.frames_in_flight) {
+		previous := ve.edit.ring_counts[slot_index]
+		if previous.edit_count > 0 && previous.submitted_timeline_value > 0 && completed_graphics >= previous.submitted_timeline_value {
+			any_ready = true
+			break
+		}
+	}
+	if !any_ready do return
+
+	vk_check(vma.InvalidateAllocation(app.vmaAllocator, voxel_gpu.edit_results.allocation, 0, vk.DeviceSize(voxel_gpu.edit_results.size)))
+	for slot_index in 0 ..< int(config.frames_in_flight) {
+		previous := ve.edit.ring_counts[slot_index]
+		if previous.edit_count == 0 || previous.submitted_timeline_value == 0 || completed_graphics < previous.submitted_timeline_value {
+			continue
+		}
+		applied, noop, rejected: u32
+		for i in 0 ..< previous.edit_count {
+			code := voxel_gpu.edit_results_mapped[slot_index * MAX_EDITS_PER_FLUSH + int(i)]
+			switch code {
+			case EDIT_RESULT_APPLIED: applied += 1
+			case EDIT_RESULT_NOOP: noop += 1
+			case:
+				rejected += 1
+				mirror_reconcile_ring_position(ve, slot_index, previous, i)
+			}
+		}
+		log.infof("DEBUG EDIT feedback: {} edições ({} jobs) — applied={} noop={} rejected={}", previous.edit_count, previous.job_count, applied, noop, rejected)
+		ve.edit.stats_applied += u64(applied)
+		ve.edit.stats_noop += u64(noop)
+		ve.edit.stats_rejected += u64(rejected)
+		if applied > 0 {
+			voxel_rt.history_valid = false
+			edit_base := slot_index * MAX_EDITS_PER_FLUSH
+			jobs_base := slot_index * MAX_EDIT_JOBS_PER_FLUSH
+			for j in 0 ..< previous.job_count {
+				job := voxel_gpu.edit_jobs_mapped[jobs_base + int(j)]
+				job_applied := false
+				for k in 0 ..< job.edit_count {
+					local := int(job.first_edit) - edit_base + int(k)
+					if local >= 0 && local < MAX_EDITS_PER_FLUSH &&
+					   voxel_gpu.edit_results_mapped[edit_base + local] == EDIT_RESULT_APPLIED {
+						job_applied = true
+						break
+					}
+				}
+				if !job_applied do continue
+				for coord, chunk_record in ve.active_chunks {
+					if chunk_record.storage_slot_index == job.storage_slot_index {
+						coarse_lod_mark_dirty(coord, job.storage_slot_index)
+						break
+					}
+				}
+			}
+		}
+		ve.edit.ring_counts[slot_index] = {}
+	}
 }
 
 
@@ -302,10 +267,14 @@ ve_try_materialize_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> bo
 		mirror_ring_slot   = -1,
 		enqueued_tick      = time.tick_now(),
 	}
-	sync.mutex_lock(&ve.queue_mutex)
-	append(&ve.pending_tasks, task)
+	tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
+	if !ve.task_bucket_initialized {
+		ve.task_bucket_center = coord
+		ve.task_bucket_initialized = true
+	}
+	pending_tasks_enqueue(ve, task)
 	sync.cond_signal(&ve.queue_condition)
-	sync.mutex_unlock(&ve.queue_mutex)
+	tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 	log.infof("VS-10: materializando chunk EMPTY {} (slot {}, geração {})", coord, slot, generation)
 	return true
 }

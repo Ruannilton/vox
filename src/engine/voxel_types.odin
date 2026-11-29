@@ -55,6 +55,7 @@ BLOCK_DEFINITION_FLAG_TRANSPARENT :: 1
 BLOCK_DEFINITION_FLAG_NON_SOLID :: 2
 
 NEIGHBOR_SLOT_INVALID :: max(u32)
+GRID_SLOT_INVALID :: 0xFFFF
 WORK_QUEUE_STATE_WORDS :: 8
 WORK_QUEUE_APPEND_COUNT_WORD :: 0
 WORK_QUEUE_OVERFLOW_WORD :: 1
@@ -92,6 +93,9 @@ COARSE_VOXEL_SCALE              :: 4
 COARSE_REGION_SIZE              :: 2
 COARSE_REGIONS_PER_CHUNK        :: 64
 COARSE_WORK_QUEUE_STATE_WORDS   :: 8
+COARSE_CHUNKS_PER_BATCH         :: 64
+COARSE_BATCHES_IN_FLIGHT        :: 4
+COARSE_SURFACE_BAND_Y           :: 4
 
 CoarseChunkHeader :: struct {
 	flags:          u32,
@@ -243,7 +247,8 @@ HeavyWorkItem :: struct {
 
 LightJob :: struct {
 	chunk_world_origin: [3]i32,
-	storage_slot_index: u32,
+	// bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index (0xFFFF = inválido)
+	packed_slots:       u32,
 }
 
 LightGlobals :: struct {
@@ -263,7 +268,7 @@ RtGlobals :: struct {
 	previous_view_projection_matrix: matrix[4, 4]f32,
 	// xy: dimensões da viewport; z: frame_index; w: flags (bit 0 GI, bits 1..2 debug, bit 4 histórico válido)
 	viewport_and_flags:              [4]f32,
-	// x: alpha de acumulação; y: t_max secundário; z: histórico inválido; w: reservado
+	// x: alpha de acumulação; y: t_max secundário; z: histórico inválido; w: distância máxima de path tracing (u; 0 = desativado)
 	gi_parameters:                   [4]f32,
 	previous_camera_position:        [4]f32,
 }
@@ -327,6 +332,7 @@ VoxelPushConstants :: struct {
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)
+#assert(size_of(LightJob) == 16)
 #assert(size_of(LightGlobals) == 192)
 #assert(size_of(RtGlobals) == 112)
 

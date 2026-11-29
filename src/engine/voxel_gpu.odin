@@ -203,36 +203,36 @@ voxel_gpu_init :: proc() {
 	)
 
 	voxel_gpu.scratch = gpu_buffer_create(
-		vk.DeviceSize(config.scratch_chunks * CHUNK_VOXEL_COUNT * size_of(u32)),
+		vk.DeviceSize(u64(config.scratch_chunks) * u64(CHUNK_VOXEL_COUNT) * size_of(u32)),
 		{.STORAGE_BUFFER},
 		"vram/scratch_dense",
 	)
 	mapped_jobs: rawptr
 	voxel_gpu.generation_jobs, mapped_jobs = gpu_buffer_create_host(
-		vk.DeviceSize(config.scratch_chunks * size_of(ChunkGenerationJob)),
+		vk.DeviceSize(u64(config.scratch_chunks) * size_of(ChunkGenerationJob)),
 		{.STORAGE_BUFFER},
 		"vram/generation_jobs",
 	)
 	voxel_gpu.generation_jobs_mapped = cast([^]ChunkGenerationJob)mapped_jobs
 
 	voxel_gpu.occupancy_pool = gpu_buffer_create(
-		vk.DeviceSize(config.resident_slots * OCCUPANCY_WORDS_PER_CHUNK * size_of(u32)),
+		vk.DeviceSize(u64(config.resident_slots) * u64(OCCUPANCY_WORDS_PER_CHUNK) * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
 		"vram/occupancy_pool",
 	)
 	voxel_gpu.material_plane_pool = gpu_buffer_create(
-		vk.DeviceSize(config.resident_slots * MATERIAL_WORDS_PER_CHUNK * size_of(u32)),
+		vk.DeviceSize(u64(config.resident_slots) * u64(MATERIAL_WORDS_PER_CHUNK) * size_of(u32)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC},
 		"vram/material_plane_pool",
 	)
 	voxel_gpu.chunk_headers = gpu_buffer_create(
-		vk.DeviceSize(config.resident_slots * size_of(ChunkHeader)),
+		vk.DeviceSize(u64(config.resident_slots) * size_of(ChunkHeader)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC},
 		"vram/chunk_headers",
 	)
 	voxel_gpu.special_voxel_records = gpu_buffer_create(
 		vk.DeviceSize(
-			config.resident_slots * SPECIAL_RECORDS_PER_CHUNK * size_of(SpecialVoxelRecord),
+			u64(config.resident_slots) * u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord),
 		),
 		{.STORAGE_BUFFER},
 		"vram/special_voxel_records",
@@ -354,7 +354,7 @@ voxel_gpu_init :: proc() {
 	
 	mapped_result_flags: rawptr
 	voxel_gpu.chunk_result_flags, mapped_result_flags = gpu_buffer_create_host_flags(
-		vk.DeviceSize(config.resident_slots * size_of(u32)),
+		vk.DeviceSize(u64(config.resident_slots) * size_of(u32)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 		"vram/chunk_result_flags",
@@ -363,7 +363,7 @@ voxel_gpu_init :: proc() {
 	
 	mapped_chunk_grid: rawptr
 	voxel_gpu.chunk_grid, mapped_chunk_grid = gpu_buffer_create_host_flags(
-		vk.DeviceSize(LIGHT_GRID_CELL_COUNT * size_of(u32)),
+		vk.DeviceSize(u64(LIGHT_GRID_CELL_COUNT) * size_of(u32)),
 		{.STORAGE_BUFFER},
 		{.HOST_ACCESS_RANDOM, .MAPPED},
 		"vram/chunk_grid",
@@ -375,7 +375,7 @@ voxel_gpu_init :: proc() {
 	}
 
 	voxel_gpu.light_pool = gpu_buffer_create(
-		vk.DeviceSize(config.resident_slots * CHUNK_VOXEL_COUNT * size_of(u16)),
+		vk.DeviceSize(u64(config.light_resident_slots) * u64(CHUNK_VOXEL_COUNT) * size_of(u16)),
 		{.STORAGE_BUFFER},
 		"vram/light_pool",
 	)
@@ -471,7 +471,7 @@ voxel_gpu_init :: proc() {
 	)
 	mapped_coarse_jobs: rawptr
 	voxel_gpu.coarse_generation_jobs, mapped_coarse_jobs = gpu_buffer_create_host(
-		vk.DeviceSize(config.batches_in_flight) * vk.DeviceSize(config.chunks_per_batch) * size_of(CoarseGenerationJob),
+		vk.DeviceSize(COARSE_BATCHES_IN_FLIGHT) * vk.DeviceSize(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseGenerationJob),
 		{.STORAGE_BUFFER},
 		"vram/coarse_generation_jobs",
 	)
@@ -499,7 +499,7 @@ voxel_gpu_init :: proc() {
 	}
 	vk_check(vk.CreateSemaphore(app.vkDevice, &timeline_create_info, nil, &voxel_gpu.coarse_timeline_semaphore))
 
-	voxel_gpu.coarse_command_buffers = make([]vk.CommandBuffer, config.batches_in_flight)
+	voxel_gpu.coarse_command_buffers = make([]vk.CommandBuffer, COARSE_BATCHES_IN_FLIGHT)
 	vk_check(
 		vk.AllocateCommandBuffers(
 			app.vkDevice,
@@ -1069,6 +1069,7 @@ voxel_gpu_init :: proc() {
 	)
 
 	debug_texture_parity()
+	assets_release_upload_staging()
 	log.info("Recursos GPU do voxel engine inicializados")
 }
 
@@ -1780,26 +1781,34 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 
 @(private)
 upload_asset_templates :: proc() {
-	upload_to_device_buffer(
-		raw_data(voxel_assets.templates),
-		vk.DeviceSize(len(voxel_assets.templates) * size_of(MeshTemplate)),
-		voxel_gpu.mesh_templates.handle,
-	)
-	upload_to_device_buffer(
-		raw_data(voxel_assets.vertices),
-		vk.DeviceSize(len(voxel_assets.vertices) * size_of([4]f32)),
-		voxel_gpu.template_vertices.handle,
-	)
-	upload_to_device_buffer(
-		raw_data(voxel_assets.triangles),
-		vk.DeviceSize(len(voxel_assets.triangles) * size_of(u32)),
-		voxel_gpu.template_triangles.handle,
-	)
-	upload_to_device_buffer(
-		raw_data(voxel_assets.uvs),
-		vk.DeviceSize(len(voxel_assets.uvs) * size_of([2]f32)),
-		voxel_gpu.template_uvs.handle,
-	)
+	if len(voxel_assets.templates) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.templates),
+			vk.DeviceSize(len(voxel_assets.templates) * size_of(MeshTemplate)),
+			voxel_gpu.mesh_templates.handle,
+		)
+	}
+	if len(voxel_assets.vertices) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.vertices),
+			vk.DeviceSize(len(voxel_assets.vertices) * size_of([4]f32)),
+			voxel_gpu.template_vertices.handle,
+		)
+	}
+	if len(voxel_assets.triangles) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.triangles),
+			vk.DeviceSize(len(voxel_assets.triangles) * size_of(u32)),
+			voxel_gpu.template_triangles.handle,
+		)
+	}
+	if len(voxel_assets.uvs) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.uvs),
+			vk.DeviceSize(len(voxel_assets.uvs) * size_of([2]f32)),
+			voxel_gpu.template_uvs.handle,
+		)
+	}
 	if len(voxel_assets.heavy_templates) > 0 {
 		upload_to_device_buffer(
 			raw_data(voxel_assets.heavy_templates),

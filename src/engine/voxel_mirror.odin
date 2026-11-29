@@ -106,10 +106,12 @@ mirror_forget_chunk_locked :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rec
 			unordered_remove(&ve.pending_export_tasks, i)
 		}
 	}
-	for &task in ve.pending_tasks {
-		if task_matches(task, coord, record) && task.mirror_ring_slot >= 0 {
-			mirror_ring_release(ve, task.mirror_ring_slot, coord, record.generation)
-			task.mirror_ring_slot = -1
+	for &bucket in ve.task_buckets {
+		for &task in bucket {
+			if task_matches(task, coord, record) && task.mirror_ring_slot >= 0 {
+				mirror_ring_release(ve, task.mirror_ring_slot, coord, record.generation)
+				task.mirror_ring_slot = -1
+			}
 		}
 	}
 
@@ -345,10 +347,18 @@ mirror_update_bubble :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
 			mirror_page_release(ve, coord)
 		}
 	}
-	for coord, record in ve.active_chunks {
-		if calculate_squared_distance(camera_chunk, coord) > sim_radius2 do continue
-		if coord in ve.mirror.pages do continue
-		mirror_request_page_locked(ve, coord, record)
+	sim_radius := i32(config.radius_simulation)
+	for dx in -sim_radius ..= sim_radius {
+		for dy in -sim_radius ..= sim_radius {
+			for dz in -sim_radius ..= sim_radius {
+				if calculate_squared_distance({}, {dx, dy, dz}) > sim_radius2 do continue
+				coord := camera_chunk + ChunkCoordinate{dx, dy, dz}
+				if coord in ve.mirror.pages do continue
+				record, active := ve.active_chunks[coord]
+				if !active do continue
+				mirror_request_page_locked(ve, coord, record)
+			}
+		}
 	}
 }
 
@@ -466,13 +476,15 @@ mirror_ring_release :: proc(ve: ^VoxelEngine, ring_slot: i32, coord: ChunkCoordi
 mirror_try_attach_to_generation :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record: ChunkRecord, page: ^MirrorChunkPage) -> bool {
 	sync.mutex_lock(&ve.queue_mutex)
 	defer sync.mutex_unlock(&ve.queue_mutex)
-	for &task in ve.pending_tasks {
-		if task_matches(task, coord, record) && !task.export_only {
-			ring := mirror_ring_try_reserve(ve, coord, record.generation)
-			if ring < 0 do return false
-			task.mirror_ring_slot = ring
-			page.ring_slot = ring
-			return true
+	for &bucket in ve.task_buckets {
+		for &task in bucket {
+			if task_matches(task, coord, record) && !task.export_only {
+				ring := mirror_ring_try_reserve(ve, coord, record.generation)
+				if ring < 0 do return false
+				task.mirror_ring_slot = ring
+				page.ring_slot = ring
+				return true
+			}
 		}
 	}
 	return false

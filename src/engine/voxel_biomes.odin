@@ -119,13 +119,13 @@ biomes_json_doc :: struct {
 biomes_load :: proc() {
 	ZoneN("biomes_load")
 	path := BIOMES_DEFAULT_PATH
-	data, ferr := os.read_entire_file_from_path(path, context.allocator)
+	data, ferr := os.read_entire_file_from_path(path, context.temp_allocator)
 	if ferr != nil {
 		biomes_fatal("{}: arquivo não encontrado", path)
 	}
 
 	doc: biomes_json_doc
-	unmarshal_err := json.unmarshal(data, &doc, allocator = context.allocator)
+	unmarshal_err := json.unmarshal(data, &doc, allocator = context.temp_allocator)
 	if unmarshal_err != nil {
 		biomes_fatal("{}: JSON inválido: {}", path, unmarshal_err)
 	}
