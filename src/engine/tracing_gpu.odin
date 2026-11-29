@@ -207,9 +207,13 @@ collect_range :: proc(context_index: u8, drain_all: bool) {
 
 		for context_pointer.collect_position + 1 < context_pointer.record_position {
 			slot := u32(context_pointer.collect_position % TRACING_GPU_RING_SIZE)
+			if slot >= TRACING_GPU_ZONE_SLOT_LIMIT - 1 {
+				context_pointer.collect_position = (context_pointer.collect_position / TRACING_GPU_RING_SIZE + 1) * TRACING_GPU_RING_SIZE + TRACING_GPU_ZONE_SLOT_FIRST
+				continue
+			}
 			pairs_here := min(
 				(context_pointer.record_position - context_pointer.collect_position) / 2,
-				u64(TRACING_GPU_RING_SIZE - slot) / 2,
+				u64(TRACING_GPU_ZONE_SLOT_LIMIT - 1 - slot) / 2,
 			)
 			if pairs_here == 0 do break
 			query_count := u32(min(pairs_here * 2, 256))
@@ -225,7 +229,7 @@ collect_range :: proc(context_index: u8, drain_all: bool) {
 				16,
 				{._64, .WITH_AVAILABILITY},
 			)
-			if query_result != .SUCCESS do return
+			if query_result != .SUCCESS && query_result != .NOT_READY do return
 
 			completed_count: u32 = 0
 			for query_offset := u32(0); query_offset + 1 < query_count; query_offset += 2 {

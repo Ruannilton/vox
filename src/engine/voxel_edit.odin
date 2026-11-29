@@ -37,9 +37,9 @@ EditManager :: struct {
 
 ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {
 	if block_id > 65535 do return // fora do domínio de 16 bits do registro do lote
-	sync.mutex_lock(&ve.edit.mutex)
+	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_enqueue(ve, VoxelEditRequest{world_voxel, block_id})
-	sync.mutex_unlock(&ve.edit.mutex)
+	tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	sync.cond_signal(&ve.frame_condition)
 }
 
@@ -90,8 +90,8 @@ ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: 
 
 
 edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
-	sync.mutex_lock(&ve.edit.mutex)
-	defer sync.mutex_unlock(&ve.edit.mutex)
+	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
+	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	frame_idx := int(frame_index % config.frames_in_flight)
 	job_count := u32(len(ve.edit.staged_jobs))
 	edit_count := u32(len(ve.edit.staged_edits))
@@ -111,8 +111,8 @@ edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 
 @(private)
 edit_ring_write_legacy :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
-	sync.mutex_lock(&ve.edit.mutex)
-	defer sync.mutex_unlock(&ve.edit.mutex)
+	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
+	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	frame_idx := int(frame_index % config.frames_in_flight)
 
 	vk_check(
@@ -234,16 +234,16 @@ edit_collect_feedback :: proc(ve: ^VoxelEngine, frame_idx: int) {
 }
 
 edit_update :: proc(ve: ^VoxelEngine, frame_index: u32) {
-	sync.mutex_lock(&ve.edit.mutex)
-	defer sync.mutex_unlock(&ve.edit.mutex)
+	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
+	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_collect_feedback(ve, int(frame_index % config.frames_in_flight))
 	ve_retry_empty_edits(ve)
 	if edit_flush_due(ve) do flush_voxel_edits(ve)
 }
 
 edit_log_stats :: proc(ve: ^VoxelEngine, prefix: string) {
-	sync.mutex_lock(&ve.edit.mutex)
-	defer sync.mutex_unlock(&ve.edit.mutex)
+	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
+	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	log.infof(
 		"{} applied={} noop={} rejected={} deferred={} (fila={}, pendências={})",
 		prefix,
@@ -290,11 +290,11 @@ ve_try_materialize_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> bo
 	} else {
 		sim_radius2 := i64(config.radius_simulation) * i64(config.radius_simulation)
 		if calculate_squared_distance(ve.last_camera_chunk, coord) <= sim_radius2 {
-			sync.mutex_lock(&ve.mirror.mutex)
+			tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
 			if page := mirror_page_acquire(ve, coord); page != nil {
 				mirror_page_fill_empty(ve, coord, page)
 			}
-			sync.mutex_unlock(&ve.mirror.mutex)
+			tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 		}
 	}
 
@@ -303,6 +303,7 @@ ve_try_materialize_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> bo
 		storage_slot_index = slot,
 		generation         = generation,
 		mirror_ring_slot   = -1,
+		enqueued_tick      = time.tick_now(),
 	}
 	sync.mutex_lock(&ve.queue_mutex)
 	append(&ve.pending_tasks, task)

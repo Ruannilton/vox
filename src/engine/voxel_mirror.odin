@@ -53,8 +53,8 @@ mirror_page_acquire :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> ^Mirror
 // --- Agendamento de preenchimento ---
 
 mirror_service_retries :: proc(ve: ^VoxelEngine) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	for coord, page in ve.mirror.pages {
 		if page.state != .PENDING_READBACK || page.ring_slot >= 0 do continue
 		record, active := ve.active_chunks[coord]
@@ -88,8 +88,8 @@ mirror_page_fill_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, page: ^
 }
 
 mirror_request :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	if coord in ve.mirror.pages do return
 	record, found := ve.active_chunks[coord]
 	if !found do return
@@ -97,8 +97,8 @@ mirror_request :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 }
 
 mirror_forget_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record: ChunkRecord) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	mirror_forget_chunk_locked(ve, coord, record)
 }
 
@@ -141,8 +141,8 @@ mirror_forget_chunk_locked :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rec
 }
 
 mirror_journal_apply :: proc(ve: ^VoxelEngine, chunk: ChunkCoordinate, world_voxel: [3]i32, block_id: u32) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	page, found := ve.mirror.pages[chunk]
 	if !found do return
 	if page.state == .PENDING_READBACK {
@@ -161,8 +161,8 @@ mirror_journal_apply :: proc(ve: ^VoxelEngine, chunk: ChunkCoordinate, world_vox
 }
 
 mirror_reconcile_rejection :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rejected: VoxelEditRequest) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	page, found := ve.mirror.pages[coord]
 	if !found do return
 	if page.state == .PENDING_READBACK && len(page.rejected_log) == 0 {
@@ -183,8 +183,8 @@ mirror_reconcile_rejection :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rej
 }
 
 voxel_get :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (sample: VoxelSample, ok: bool) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	return voxel_get_locked(ve, world_voxel)
 }
 
@@ -202,8 +202,8 @@ voxel_is_solid :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (solid: bool, o
 }
 
 mirror_column_ground :: proc(ve: ^VoxelEngine, world_x, world_z, y_from: i32) -> (ground_y: i32, ok: bool) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	y := y_from
 	for {
 		chunk := ChunkCoordinate{
@@ -228,8 +228,8 @@ mirror_column_ground :: proc(ve: ^VoxelEngine, world_x, world_z, y_from: i32) ->
 
 
 mirror_height_get :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate, x, z: u32) -> (ok: bool, height: u16) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	return mirror_height_get_locked(ve, chunk_coord, x, z)
 }
 
@@ -242,8 +242,8 @@ mirror_height_get_locked :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate,
 }
 
 mirror_materialize_from_ring :: proc(ve: ^VoxelEngine, task: GenerationTask, batch_timeline_value: u64) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	ring_slot := task.mirror_ring_slot
 	entry := &ve.mirror.ring[ring_slot]
 
@@ -336,8 +336,8 @@ mirror_materialize_from_ring :: proc(ve: ^VoxelEngine, task: GenerationTask, bat
 }
 
 mirror_update_bubble :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	sim_radius2 := i64(config.radius_simulation) * i64(config.radius_simulation)
 	to_forget := make([dynamic]ChunkCoordinate, context.temp_allocator)
 	for coord in ve.mirror.pages {
@@ -372,8 +372,8 @@ mirror_log_stats :: proc(ve: ^VoxelEngine, prefix: string) {
 }
 
 debug_heights_parity :: proc(ve: ^VoxelEngine) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	pages_checked := 0
 	errors := 0
 	for coord, page in ve.mirror.pages {
@@ -508,8 +508,8 @@ mirror_schedule_export :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record:
 }
 
 mirror_request_page :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record: ChunkRecord) {
-	sync.mutex_lock(&ve.mirror.mutex)
-	defer sync.mutex_unlock(&ve.mirror.mutex)
+	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
 	mirror_request_page_locked(ve, coord, record)
 }
 

@@ -31,6 +31,7 @@ GenerationTask :: struct {
 	generation:         u32,
 	mirror_ring_slot:   i32,
 	export_only:        bool,
+	enqueued_tick:      time.Tick,
 }
 
 SubmittedBatch :: struct {
@@ -106,9 +107,10 @@ VoxelEngine :: struct {
 	published_visible_count: u32,
 	published_coarse_visible_count: u32,
 	published_loaded_count:  u32,
-	published_compute_value: u64,
-	published_camera_chunk: ChunkCoordinate,
-	world_revision:         u64,
+	published_compute_value:        u64,
+	published_camera_chunk:         ChunkCoordinate,
+	published_light_grid_min:       ChunkCoordinate,
+	world_revision:                 u64,
 	published_revision:     u64,
 	has_published:          bool,
 	publish_bump:           u64,
@@ -288,23 +290,37 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 }
 
 voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {
-	sync.mutex_lock(&ve.frame_mutex)
+	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
 	ve.requested_frame = frame_value + 1
 	ve.requested_frame_index = frame_index
 	ve.requested_camera_chunk = camera_chunk
 	sync.cond_signal(&ve.frame_condition)
-	sync.mutex_unlock(&ve.frame_mutex)
+	tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
 }
 
 voxel_engine_wait_published :: proc(ve: ^VoxelEngine, frame_value: u64, camera_chunk: ChunkCoordinate) -> u32 {
-	sync.mutex_lock(&ve.frame_mutex)
+	{
+		ZoneN("wait_published_lock")
+		lock_start := time.tick_now()
+		tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
+		if TracingIsConnected() {
+			PlotInt("wait_published_lock_us", i64(time.duration_microseconds(time.tick_since(lock_start))))
+		}
+	}
 	if ve.has_published && frame_value > ve.published_frame + 2 {
 		ve.publish_bump += 1
 	}
 	publish_compatible := ve.has_published && ve.published_camera_chunk == camera_chunk
 	publish_fresh := frame_value <= ve.published_frame + 2
 	if !publish_compatible || !publish_fresh {
-		sync.cond_wait_with_timeout(&ve.frame_condition, &ve.frame_mutex, 2 * time.Millisecond)
+		{
+			ZoneN("wait_published_cond")
+			cond_start := time.tick_now()
+			sync.cond_wait_with_timeout(&ve.frame_condition, &ve.frame_mutex, 2 * time.Millisecond)
+			if TracingIsConnected() {
+				PlotInt("wait_published_cond_us", i64(time.duration_microseconds(time.tick_since(cond_start))))
+			}
+		}
 		if !ve.has_published || ve.published_camera_chunk != camera_chunk {
 			log.warnf("VS-18: publish atrasado; usando conjunto anterior (frame={}, publicado={}, centro={}/{})", frame_value, ve.published_frame, camera_chunk, ve.published_camera_chunk)
 		}
@@ -467,6 +483,7 @@ streaming_cursor_advance :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate
 					storage_slot_index = slot,
 					generation         = generation,
 					mirror_ring_slot   = -1,
+					enqueued_tick      = time.tick_now(),
 				})
 			}
 		} else if distance2 > unload_radius2 && coord in ve.active_chunks {

@@ -162,6 +162,14 @@ WaitTimelineSemaphore :: proc() -> u64 {
 	signal_value := app.currentTimelineValue
 	wait_value := signal_value - u64(config.frames_in_flight)
 
+	if TracingIsConnected() {
+		completed_before: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_before))
+		pending_delta := i64(wait_value) - i64(completed_before)
+		if pending_delta < 0 do pending_delta = 0
+		PlotInt("wait_timeline_delta", pending_delta)
+	}
+
 	wait_info := vk.SemaphoreWaitInfo {
 		sType          = .SEMAPHORE_WAIT_INFO,
 		semaphoreCount = 1,

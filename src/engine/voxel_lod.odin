@@ -31,6 +31,7 @@ CoarseTask :: struct {
 	generation:         u32,
 	revision:           u32,
 	source_full_slot:   u32,
+	enqueued_tick:      time.Tick,
 }
 
 CoarseTransition :: struct {
@@ -260,9 +261,9 @@ coarse_lod_service_completions :: proc() {
 	}
 	remove_range(&coarse_lod.submitted_batches, 0, completed_count)
 	if completed_count > 0 {
-		sync.mutex_lock(&active_ve.frame_mutex)
+		tracing_mutex_lock(&active_ve.frame_mutex, &tracing_frame_lock)
 		active_ve.publish_bump += 1
-		sync.mutex_unlock(&active_ve.frame_mutex)
+		tracing_mutex_unlock(&active_ve.frame_mutex, &tracing_frame_lock)
 	}
 
 	for i := len(coarse_lod.retiring_compute_slots) - 1; i >= 0; i -= 1 {
@@ -321,7 +322,7 @@ coarse_lod_streaming_advance :: proc(camera_chunk: ChunkCoordinate) {
 					storage_slot_index = slot,
 					generation         = generation,
 				}
-				append(&coarse_lod.pending_tasks, CoarseTask{coord, slot, generation, 0, SLOT_INDEX_INVALID})
+				append(&coarse_lod.pending_tasks, CoarseTask{coord, slot, generation, 0, SLOT_INDEX_INVALID, time.tick_now()})
 			}
 		}
 		if cursor.position % COARSE_STREAM_TICK_INTERVAL == 0 &&
@@ -430,6 +431,9 @@ coarse_lod_claim_and_submit :: proc() {
 	vk_check(vk.EndCommandBuffer(cmd))
 
 	coarse_lod.submitted_batch_count += 1
+	if TracingIsConnected() {
+		PlotInt("coarse_batches_submitted", i64(coarse_lod.submitted_batch_count))
+	}
 	append(&coarse_lod.submitted_batches, batch)
 	vk_check(
 		vk.QueueSubmit2(
@@ -462,9 +466,19 @@ coarse_lod_report :: proc(camera_chunk: ChunkCoordinate) {
 		if record.state == .CACHED do cached += 1
 	}
 	if TracingIsConnected() {
+		oldest_task_ms: i64 = 0
+		now_tick := time.tick_now()
+		for task in coarse_lod.pending_tasks {
+			age_ms := i64(time.duration_milliseconds(time.tick_diff(task.enqueued_tick, now_tick)))
+			if age_ms > oldest_task_ms {
+				oldest_task_ms = age_ms
+			}
+		}
 		PlotInt("lod_chunks_cached", i64(cached))
 		PlotInt("lod_chunks_generating", i64(len(coarse_lod.records) - cached))
 		PlotInt("lod_pending_tasks", i64(len(coarse_lod.pending_tasks)))
+		PlotInt("coarse_pending_tasks", i64(len(coarse_lod.pending_tasks)))
+		PlotInt("coarse_oldest_task_ms", oldest_task_ms)
 		PlotInt("lod_slots_free", i64(len(coarse_lod.free_slots)))
 		PlotInt("lod_stale_completions", i64(coarse_lod.stale_count))
 		PlotInt("lod_queue_depth", i64(coarse_lod.submitted_batch_count) - i64(coarse_lod.highest_completed_value))
@@ -579,7 +593,7 @@ coarse_lod_drain_dirty_retry :: proc(ve: ^VoxelEngine) {
 		record.pending_generation = generation
 		coarse_lod.records[coord] = record
 		source := full_slot if full_valid else SLOT_INDEX_INVALID
-		append(&coarse_lod.pending_tasks, CoarseTask{coord, slot, generation, record.revision, source})
+		append(&coarse_lod.pending_tasks, CoarseTask{coord, slot, generation, record.revision, source, time.tick_now()})
 	}
 	clear(&coarse_lod.dirty_retry)
 	for coord in retry {
@@ -708,8 +722,18 @@ coarse_lod_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32, camera_ch
 
 @(private)
 wait_for_coarse_timeline :: proc(target_value: u64) {
+	ZoneN("wait_coarse_timeline")
 	semaphore := voxel_gpu.coarse_timeline_semaphore
 	value := target_value
+	wait_start: time.Tick
+	if TracingIsConnected() {
+		completed_before: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, semaphore, &completed_before))
+		pending_delta := i64(target_value) - i64(completed_before)
+		if pending_delta < 0 do pending_delta = 0
+		PlotInt("wait_coarse_timeline_delta", pending_delta)
+		wait_start = time.tick_now()
+	}
 	vk_check(
 		vk.WaitSemaphores(
 			app.vkDevice,
@@ -722,4 +746,7 @@ wait_for_coarse_timeline :: proc(target_value: u64) {
 			max(u64),
 		),
 	)
+	if TracingIsConnected() {
+		PlotInt("wait_coarse_timeline_us", i64(time.duration_microseconds(time.tick_since(wait_start))))
+	}
 }

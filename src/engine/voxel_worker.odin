@@ -79,7 +79,16 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 				assigned_timeline = claimed_batch.compute_timeline_value
 				append(&ve.submitted_batches, claimed_batch)
 				if TracingIsConnected() {
+					oldest_task_ms: i64 = 0
+					now_tick := time.tick_now()
+					for task in ve.pending_tasks {
+						age_ms := i64(time.duration_milliseconds(time.tick_diff(task.enqueued_tick, now_tick)))
+						if age_ms > oldest_task_ms {
+							oldest_task_ms = age_ms
+						}
+					}
 					PlotInt("full_pending_tasks", i64(len(ve.pending_tasks)))
+					PlotInt("full_oldest_task_ms", oldest_task_ms)
 					PlotInt("full_export_pending", i64(len(ve.pending_export_tasks)))
 					PlotInt("full_batches_in_flight", i64(len(ve.submitted_batches)))
 					PlotInt("full_queue_depth", i64(submitted_batch_count) - i64(ve.highest_completed_compute_value))
@@ -193,6 +202,9 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 				vk_check(vk.EndCommandBuffer(cmd))
 
 				submitted_batch_count += 1
+				if TracingIsConnected() {
+					PlotInt("full_batches_submitted", i64(submitted_batch_count))
+				}
 
 				vk_check(
 					vk.QueueSubmit2(
@@ -225,11 +237,11 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 
 @(private)
 worker_service_frame :: proc(ve: ^VoxelEngine) {
-	sync.mutex_lock(&ve.frame_mutex)
+	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
 	frame_value := ve.requested_frame
 	frame_index := ve.requested_frame_index
 	camera_chunk := ve.requested_camera_chunk
-	sync.mutex_unlock(&ve.frame_mutex)
+	tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
 	if frame_value == 0 do return
 
 	voxel_engine_update(ve, {f32(camera_chunk.x * CHUNK_SIZE), f32(camera_chunk.y * CHUNK_SIZE), f32(camera_chunk.z * CHUNK_SIZE)})
@@ -245,16 +257,33 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 		completed: u64
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed))
 		if completed + u64(config.frames_in_flight) < frame_value - 1 {
+			if TracingIsConnected() {
+				PlotInt("worker_publish_skipped_gfx_behind", 1)
+			}
 			return
 		}
 	}
+	if TracingIsConnected() {
+		PlotInt("worker_publish_skipped_gfx_behind", 0)
+	}
 	if publish_required {
-		sync.mutex_lock(&ve.frame_mutex)
+		tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
 		ZoneN("publish_world")
 		coarse_lod_update_transitions(ve, camera_chunk)
-		visible_count := voxel_engine_publish_visible(ve, frame_index)
-		coarse_visible_count := coarse_lod_publish_visible(ve, frame_index, camera_chunk)
-		light_build_jobs(ve, frame_index)
+		visible_count: u32
+		{
+			ZoneN("publish_full")
+			visible_count = voxel_engine_publish_visible(ve, frame_index)
+		}
+		coarse_visible_count: u32
+		{
+			ZoneN("publish_coarse")
+			coarse_visible_count = coarse_lod_publish_visible(ve, frame_index, camera_chunk)
+		}
+		{
+			ZoneN("publish_light")
+			light_build_jobs(ve, frame_index)
+		}
 		ve.published_frame = frame_value
 		ve.published_frame_index = frame_index
 		ve.published_visible_count = visible_count
@@ -262,11 +291,12 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 		ve.published_loaded_count = u32(len(ve.active_chunks))
 		ve.published_compute_value = ve.highest_completed_compute_value
 		ve.published_camera_chunk = camera_chunk
+		ve.published_light_grid_min = ve.light_grid_min
 		ve.published_revision = ve.world_revision
 		ve.consumed_publish_bump = ve.publish_bump
 		ve.has_published = true
 		sync.cond_broadcast(&ve.frame_condition)
-		sync.mutex_unlock(&ve.frame_mutex)
+		tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
 	} else {
 		ve.light_job_counts[int(frame_index % config.frames_in_flight)] = 0
 	}
@@ -276,8 +306,18 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 
 @(private)
 wait_for_compute_timeline :: proc(target_value: u64) {
+	ZoneN("wait_compute_timeline")
 	semaphore := app.computeTimelineSemaphore
 	value := target_value
+	wait_start: time.Tick
+	if TracingIsConnected() {
+		completed_before: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, semaphore, &completed_before))
+		pending_delta := i64(target_value) - i64(completed_before)
+		if pending_delta < 0 do pending_delta = 0
+		PlotInt("wait_compute_timeline_delta", pending_delta)
+		wait_start = time.tick_now()
+	}
 	vk_check(
 		vk.WaitSemaphores(
 			app.vkDevice,
@@ -290,4 +330,7 @@ wait_for_compute_timeline :: proc(target_value: u64) {
 			max(u64),
 		),
 	)
+	if TracingIsConnected() {
+		PlotInt("wait_compute_timeline_us", i64(time.duration_microseconds(time.tick_since(wait_start))))
+	}
 }

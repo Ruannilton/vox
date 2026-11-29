@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:log"
 import glm "core:math/linalg/glsl"
 import "core:os"
-import "core:sync"
 import "engine"
 import "vendor:glfw"
 import vk "vendor:vulkan"
@@ -120,7 +119,6 @@ main :: proc() {
 
 				engine.gameplay_update()
 				engine.gameplay_update_target(voxel_engine, engine.app.frameIndex, player.camera.position, player.camera.direction)
-				engine.light_update_globals(voxel_engine, engine.app.frameIndex, player.camera.position, debug_light_mode, torch_enabled)
 
 				engine.voxel_engine_request_frame(voxel_engine, engine.app.currentTimelineValue, engine.app.frameIndex, engine.chunk_coordinate_from_world(player.camera.position))
 			}
@@ -170,6 +168,7 @@ main :: proc() {
 					visible_count = engine.voxel_engine_wait_published(voxel_engine, signal_value, engine.chunk_coordinate_from_world(player.camera.position))
 					coarse_visible_count = voxel_engine.published_coarse_visible_count
 					compute_wait_value = voxel_engine.published_compute_value
+					engine.light_update_globals(voxel_engine, engine.app.frameIndex, player.camera.position, debug_light_mode, torch_enabled)
 				}
 				{
 					engine.ZoneN("ui_hud")
@@ -313,8 +312,22 @@ main :: proc() {
 				signalSemaphoreInfoCount = cast(u32)len(semaphore_signals),
 				pSignalSemaphoreInfos    = raw_data(semaphore_signals),
 			}
-			vk_check(vk.QueueSubmit2(engine.app.queues[.Graphics].queue, 1, &submit_info, {}))
-			sync.mutex_unlock(&voxel_engine.frame_mutex)
+			if engine.TracingIsConnected() {
+				pending_compute: i64 = 0
+				if compute_wait_value > 0 {
+					completed_compute: u64
+					vk_check(vk.GetSemaphoreCounterValue(engine.app.vkDevice, engine.app.computeTimelineSemaphore, &completed_compute))
+					if compute_wait_value > completed_compute {
+						pending_compute = i64(compute_wait_value - completed_compute)
+					}
+				}
+				engine.PlotInt("gfx_wait_compute_pending", pending_compute)
+			}
+			{
+				engine.ZoneN("gfx_queue_submit")
+				vk_check(vk.QueueSubmit2(engine.app.queues[.Graphics].queue, 1, &submit_info, {}))
+			}
+			engine.tracing_mutex_unlock(&voxel_engine.frame_mutex, &engine.tracing_frame_lock)
 			engine.telemetry.gfx_slot_submitted[engine.app.frameIndex] = true
 		{
 			engine.ZoneN("present")

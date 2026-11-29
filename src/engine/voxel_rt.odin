@@ -264,8 +264,10 @@ voxel_rt_record_composite :: proc(
 	denoise_base: u32 = 0
 	if voxel_rt.history_index == 0 do denoise_base = 3
 
+	denoise_pass0_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass0")
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base])
 	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
+	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass0_query)
 	radiance_scratch_barrier := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = voxel_rt.radiance.image,
@@ -286,8 +288,10 @@ voxel_rt_record_composite :: proc(
 		},
 	)
 
+	denoise_pass1_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass1")
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base + 1])
 	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
+	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass1_query)
 	denoise_scratch_barrier := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = history_in_image,
@@ -308,8 +312,10 @@ voxel_rt_record_composite :: proc(
 		},
 	)
 
+	denoise_pass2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass2")
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base + 2])
 	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
+	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass2_query)
 	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_query)
 	telemetry_end_label(cmd)
 

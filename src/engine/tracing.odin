@@ -21,6 +21,10 @@ when TRACY_ENABLE {
 
 tracing_queue_lock: TracingLock
 tracing_results_lock: TracingLock
+tracing_frame_lock: TracingLock
+tracing_command_lock: TracingLock
+tracing_mirror_lock: TracingLock
+tracing_edit_lock: TracingLock
 
 when TRACY_ENABLE {
 	@(private)
@@ -37,6 +41,42 @@ when TRACY_ENABLE {
 		name     = "results_mutex",
 		function = "results_mutex",
 		file     = "src/engine/telemetry.odin",
+		line     = 0,
+		color    = 0,
+	}
+
+	@(private)
+	frame_lock_source_location := tracy.SourceLocationData {
+		name     = "frame_mutex",
+		function = "frame_mutex",
+		file     = "src/engine/voxel_engine.odin",
+		line     = 0,
+		color    = 0,
+	}
+
+	@(private)
+	command_lock_source_location := tracy.SourceLocationData {
+		name     = "command_mutex",
+		function = "command_mutex",
+		file     = "src/engine/physics.odin",
+		line     = 0,
+		color    = 0,
+	}
+
+	@(private)
+	mirror_lock_source_location := tracy.SourceLocationData {
+		name     = "mirror_mutex",
+		function = "mirror_mutex",
+		file     = "src/engine/voxel_mirror.odin",
+		line     = 0,
+		color    = 0,
+	}
+
+	@(private)
+	edit_lock_source_location := tracy.SourceLocationData {
+		name     = "edit_mutex",
+		function = "edit_mutex",
+		file     = "src/engine/voxel_edit.odin",
 		line     = 0,
 		color    = 0,
 	}
@@ -226,8 +266,16 @@ tracing_locks_init :: proc() {
 	when TRACY_ENABLE {
 		tracing_queue_lock.ctx = tracy.LockAnnounce(&queue_lock_source_location)
 		tracing_results_lock.ctx = tracy.LockAnnounce(&results_lock_source_location)
+		tracing_frame_lock.ctx = tracy.LockAnnounce(&frame_lock_source_location)
+		tracing_command_lock.ctx = tracy.LockAnnounce(&command_lock_source_location)
+		tracing_mirror_lock.ctx = tracy.LockAnnounce(&mirror_lock_source_location)
+		tracing_edit_lock.ctx = tracy.LockAnnounce(&edit_lock_source_location)
 		tracing_queue_lock.announced = true
 		tracing_results_lock.announced = true
+		tracing_frame_lock.announced = true
+		tracing_command_lock.announced = true
+		tracing_mirror_lock.announced = true
+		tracing_edit_lock.announced = true
 	}
 }
 

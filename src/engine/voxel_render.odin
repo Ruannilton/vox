@@ -292,8 +292,10 @@ voxel_render_prepare :: proc(
 		)
 		telemetry_begin_label(cmd, "light_relight")
 		relight_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "light_relight")
+		light_seed_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "light_seed")
 		vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.light_seed_pipeline)
 		vk.CmdDispatch(cmd, 4, 4, 4 * light_job_count)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, light_seed_query)
 		light_barrier := vk.MemoryBarrier2 {
 			sType         = .MEMORY_BARRIER_2,
 			srcStageMask  = {.COMPUTE_SHADER},
@@ -302,6 +304,7 @@ voxel_render_prepare :: proc(
 			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
 		}
 		vk.CmdPipelineBarrier2(cmd, &vk.DependencyInfo{sType = .DEPENDENCY_INFO, memoryBarrierCount = 1, pMemoryBarriers = &light_barrier})
+		light_propagate_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "light_propagate")
 		for pass in 0 ..< LIGHT_PROPAGATION_PASSES {
 			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.light_propagate_pipeline)
 			vk.CmdDispatch(cmd, 4, 4, 4 * light_job_count)
@@ -309,6 +312,7 @@ voxel_render_prepare :: proc(
 				vk.CmdPipelineBarrier2(cmd, &vk.DependencyInfo{sType = .DEPENDENCY_INFO, memoryBarrierCount = 1, pMemoryBarriers = &light_barrier})
 			}
 		}
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, light_propagate_query)
 		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, relight_query)
 		telemetry_end_label(cmd)
 
@@ -679,6 +683,7 @@ voxel_render_record :: proc(
 	telemetry_begin_label(cmd, "depth_prepass")
 	prepass_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "depth_prepass")
 	if visible_count > 0 {
+		mesh_prepass_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "mesh_prepass")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.mesh_prepass_pipeline)
 		vk.CmdDrawMeshTasksIndirectEXT(
 			cmd,
@@ -687,9 +692,11 @@ voxel_render_record :: proc(
 			1,
 			12,
 		)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, mesh_prepass_query)
 	}
 	heavy_state_offset := heavy_state_offset_for(frame_index)
 	if visible_count > 0 {
+		heavy_prepass_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "heavy_mesh_prepass")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_prepass_pipeline)
 		vk.CmdDrawMeshTasksIndirectEXT(
 			cmd,
@@ -698,8 +705,10 @@ voxel_render_record :: proc(
 			1,
 			12,
 		)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, heavy_prepass_query)
 	}
 	if coarse_visible_count > 0 {
+		coarse_prepass_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "coarse_mesh_prepass")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.coarse_mesh_prepass_pipeline)
 		vk.CmdDrawMeshTasksIndirectEXT(
 			cmd,
@@ -708,6 +717,7 @@ voxel_render_record :: proc(
 			1,
 			12,
 		)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, coarse_prepass_query)
 	}
 	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, prepass_query)
 	telemetry_end_label(cmd)
@@ -807,6 +817,7 @@ voxel_render_record :: proc(
 	ZoneN("mesh_draw_record")
 	draw_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "draw_mesh")
 	if visible_count > 0 {
+		mesh_draw_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "mesh_draw")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.mesh_pipeline)
 		vk.CmdDrawMeshTasksIndirectEXT(
 			cmd,
@@ -815,6 +826,8 @@ voxel_render_record :: proc(
 			1,
 			12,
 		)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, mesh_draw_query)
+		heavy_draw_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "heavy_mesh_draw")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_pipeline)
 		vk.CmdDrawMeshTasksIndirectEXT(
 			cmd,
@@ -823,6 +836,7 @@ voxel_render_record :: proc(
 			1,
 			12,
 		)
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, heavy_draw_query)
 	}
 	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, draw_query)
 	if coarse_visible_count > 0 {

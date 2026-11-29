@@ -76,6 +76,9 @@ light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 	ZoneN("light.jobs_build")
 	frame_idx := int(frame_index % config.frames_in_flight)
 	budget := min(config.light_max_jobs_per_frame, MAX_LIGHT_JOBS_PER_FLUSH)
+	vision_radius2 := i64(config.radius_vision) * i64(config.radius_vision)
+	near_count: i64 = 0
+	far_count: i64 = 0
 
 	dirty_list := make([dynamic]ChunkCoordinate, 0, len(ve.light_dirty), context.temp_allocator)
 	for coord in ve.light_dirty {
@@ -109,6 +112,11 @@ light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 				chunk_world_origin = coord * CHUNK_SIZE,
 				storage_slot_index = record.storage_slot_index,
 			}
+			if calculate_squared_distance(coord, ve.last_camera_chunk) <= vision_radius2 {
+				near_count += 1
+			} else {
+				far_count += 1
+			}
 			count += 1
 		}
 		delete_key(&ve.light_dirty, dirty)
@@ -117,6 +125,8 @@ light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 	if TracingIsConnected() {
 		PlotInt("light_jobs_pending", i64(len(ve.light_dirty)))
 		PlotInt("light_jobs_selected", i64(count))
+		PlotInt("light_jobs_near", near_count)
+		PlotInt("light_jobs_far", far_count)
 	}
 	return count
 }
@@ -131,12 +141,13 @@ light_update_globals :: proc(
 ) {
 	ZoneN("light.globals_update")
 	frame_idx := int(frame_index % config.frames_in_flight)
+	grid_min := ve.published_light_grid_min if ve.has_published else ChunkCoordinate{max(i32), max(i32), max(i32)}
 	globals := LightGlobals{
 		sun_direction = LIGHT_SUN_DIRECTION,
 		sun_color = LIGHT_SUN_COLOR,
 		sky_zenith = LIGHT_SKY_ZENITH,
 		sky_horizon = LIGHT_SKY_HORIZON,
-		grid_min_chunk = {ve.light_grid_min.x, ve.light_grid_min.y, ve.light_grid_min.z, 0},
+		grid_min_chunk = {grid_min.x, grid_min.y, grid_min.z, 0},
 		grid_dim_chunks = {LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0},
 		params = {f32(config.shadow_distance) * f32(CHUNK_SIZE), LIGHT_AO_STRENGTH, LIGHT_BLOCK_LIGHT_STRENGTH, 0},
 		counts = {0, debug_mode, 0, 0},

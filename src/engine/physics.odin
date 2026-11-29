@@ -121,8 +121,8 @@ physics_destroy :: proc(voxel_engine: ^VoxelEngine) {
 }
 
 physics_body_create :: proc(voxel_engine: ^VoxelEngine, position: [3]f32, size: [3]f32, allow_step_up := true) -> PhysicsHandle {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
-	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
+	defer tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	body := PhysicsBody {
 		position      = position,
 		size          = size,
@@ -143,8 +143,8 @@ physics_body_create :: proc(voxel_engine: ^VoxelEngine, position: [3]f32, size: 
 }
 
 physics_body_remove :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
-	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
+	defer tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	body_index := int(handle)
 	if body_index < 0 || body_index >= len(voxel_engine.physics.bodies) do return
 	voxel_engine.physics.bodies[body_index] = {}
@@ -153,8 +153,8 @@ physics_body_remove :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
 }
 
 physics_body_snapshot :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) -> PhysicsBodySnapshot {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
-	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
+	defer tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	body_index := int(handle)
 	if body_index < 0 || body_index >= len(voxel_engine.physics.published) do return {}
 	snapshot := voxel_engine.physics.published[body_index]
@@ -163,13 +163,13 @@ physics_body_snapshot :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle)
 }
 
 physics_command_set_velocity_xz :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle, velocity_x, velocity_z: f32) {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	append(&voxel_engine.physics.commands, PhysicsCommand{.SET_VELOCITY_XZ, handle, {velocity_x, 0, velocity_z}})
-	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 }
 
 physics_command_set_position :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle, position: [3]f32) {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	append(&voxel_engine.physics.commands, PhysicsCommand{.SET_POSITION, handle, position})
 	body_index := int(handle)
 	if body_index >= 0 && body_index < len(voxel_engine.physics.published) {
@@ -178,13 +178,13 @@ physics_command_set_position :: proc(voxel_engine: ^VoxelEngine, handle: Physics
 		voxel_engine.physics.published[body_index].velocity = {}
 	}
 	voxel_engine.physics.last_step_tick = time.tick_now()
-	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 }
 
 physics_command_jump :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) {
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	append(&voxel_engine.physics.commands, PhysicsCommand{.JUMP, handle, {}})
-	sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 }
 
 PHYSICS_THREAD_TICK_SECONDS :: f64(1.0 / 60.0)
@@ -254,14 +254,14 @@ physics_publish_snapshots :: proc(voxel_engine: ^VoxelEngine) {
 
 physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 	ZoneN("physics_tick")
-	sync.mutex_lock(&voxel_engine.physics.command_mutex)
-	defer sync.mutex_unlock(&voxel_engine.physics.command_mutex)
+	tracing_mutex_lock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
+	defer tracing_mutex_unlock(&voxel_engine.physics.command_mutex, &tracing_command_lock)
 	physics_apply_commands(voxel_engine)
 	voxel_engine.physics.accumulator += min(frame_delta_time, PHYSICS_MAX_FRAME_DELTA_TIME)
 	step_count := 0
 	queries_before := voxel_engine.physics.stats_voxels
 	if voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME {
-		sync.mutex_lock(&voxel_engine.mirror.mutex)
+		tracing_mutex_lock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 		voxel_engine.physics.cache_valid = false
 	}
 	for voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME && step_count < PHYSICS_MAX_STEPS_PER_FRAME {
@@ -275,7 +275,7 @@ physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 		step_count += 1
 	}
 	if step_count > 0 {
-		sync.mutex_unlock(&voxel_engine.mirror.mutex)
+		tracing_mutex_unlock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 	}
 	if voxel_engine.physics.accumulator >= PHYSICS_FIXED_DELTA_TIME {
 		voxel_engine.physics.dropped_steps += u64(math.floor(voxel_engine.physics.accumulator / PHYSICS_FIXED_DELTA_TIME))
@@ -294,8 +294,11 @@ physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 }
 
 physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
-	sync.mutex_lock(&voxel_engine.mirror.mutex)
-	defer sync.mutex_unlock(&voxel_engine.mirror.mutex)
+	tracing_mutex_lock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
+	defer tracing_mutex_unlock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
+	if TracingIsConnected() {
+		PlotInt("physics_pending_requests", i64(len(voxel_engine.physics.pending_requests)))
+	}
 	for coordinate in voxel_engine.physics.pending_requests {
 		if record, is_active := voxel_engine.active_chunks[coordinate]; is_active {
 			mirror_request_page_locked(voxel_engine, coordinate, record)
@@ -305,9 +308,9 @@ physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
 }
 
 physics_request_chunk :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
-	sync.mutex_lock(&voxel_engine.mirror.mutex)
+	tracing_mutex_lock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 	physics_request_chunk_locked(voxel_engine, coordinate)
-	sync.mutex_unlock(&voxel_engine.mirror.mutex)
+	tracing_mutex_unlock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 }
 
 @(private)
