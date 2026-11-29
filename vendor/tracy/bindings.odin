@@ -3,12 +3,16 @@ package tracy
 import "core:c"
 
 // NOTE(oskar): You need to recompile the client library with the same value if you change these.
-TRACY_MANUAL_LIFETIME :: #config(TRACY_MANUAL_LIFETIME, false)
+TRACY_MANUAL_LIFETIME :: #config(TRACY_MANUAL_LIFETIME, true)
 TRACY_FIBERS          :: #config(TRACY_FIBERS, false)
 
-when ODIN_OS == .Darwin  do foreign import tracy "tracy.dylib"
-when ODIN_OS == .Windows do foreign import tracy "tracy.lib"
-when ODIN_OS == .Linux   do foreign import tracy "tracy.so"
+when TRACY_ENABLE {
+	when ODIN_OS == .Darwin  do foreign import tracy "tracy.dylib"
+	when ODIN_OS == .Windows do foreign import tracy "tracy.lib"
+	when ODIN_OS == .Linux   do foreign import tracy "tracy.so"
+} else {
+	foreign import tracy "system:kernel32"
+}
 
 // NOTE(oskar): Opaque
 __tracy_lockable_context_data        :: struct {}

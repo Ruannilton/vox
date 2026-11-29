@@ -51,14 +51,16 @@ Ambos os contextos são calibrados via `vkCmdWriteTimestamp2` + `GpuNewContext` 
   - `generate`, `pack` (`voxel_worker.odin`)
   - `lod_generate` (`voxel_lod.odin`)
 
-## 3. Plots Tracy (`PlotInt`)
+## 3. Plots Tracy (`PlotInt` e `PlotConfig`)
 
 Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
 
-- **Frame / Fila Gráfica / VRAM (`main.odin`, `engine.odin`, `tracing.odin`)**:
+- **Memória RAM e VRAM (`src/engine/tracing_memory.odin`, 1×/frame via `tracing_memory_plot_frame`)**:
+  - `.Memory`: `RAM/odin_heap`, `RAM/process_working_set`, `RAM/process_private` (amostrados via `GetProcessMemoryInfo` a cada 250 ms), `VRAM/vma_allocations`, `VRAM/vma_blocks`, `VRAM/device_local_used`, `VRAM/device_local_budget` (via `vma.GetHeapBudgets` no heap `DEVICE_LOCAL`)
+  - `.Number`: `RAM/odin_alloc_count`, `VRAM/vma_allocation_count`, `VRAM/vma_block_count`
+- **Frame / Fila Gráfica (`src/main.odin`, `src/engine/engine.odin`)**:
   - `wait_timeline_us`, `wait_timeline_delta`, `in_flight_frames`, `gfx_wait_compute_pending`
   - `visible_chunks`, `work_items`, `empty_chunks`
-  - `vram_total_mb`, `vram_block_mb`, `vram_device_local_mb`, `vram_blocks`, `vram_allocations` (via `vma.CalculateStatistics` 1×/frame)
 - **Worker / Streaming Full & Mirror (`voxel_worker.odin`, `voxel_engine.odin`)**:
   - `full_pending_tasks`, `full_oldest_task_ms`, `full_export_pending`, `full_batches_in_flight`, `full_queue_depth`, `full_batches_submitted`
   - `ram_mirror_pages_live`, `worker_publish_skipped_gfx_behind`
@@ -71,7 +73,15 @@ Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
   - `physics_steps`, `physics_bodies`, `physics_contacts`, `physics_voxel_queries`, `physics_pending_requests`
   - `ui_elements`, `ui_draw_calls`, `ui_overflow`
 
-## 4. Locks Instrumentados (`src/engine/tracing.odin`)
+## 4. Pools de Memória Tracy (`src/engine/tracing_memory.odin`)
+
+Controlados pelas flags `TRACY_MEMORY_ENABLE` (padrão `TRACY_ENABLE`) e `TRACY_MEMORY_CALLSTACK` (padrão `tracy.TRACY_CALLSTACK` quando `TRACY_ENABLE` é `true`, senão `0`), com tabelas-sombra thread-safe (`MemoryShadowPool` em `TracingMemoryRegistry`) e flush automático em `tracing_memory_on_startup()`:
+
+- **Pool padrão (sem nome — RAM)**: intercepta `context.allocator` via `tracing_memory_init` / `tracing_allocator_proc` (`.Alloc`, `.Alloc_Non_Zeroed`, `.Free`, `.Resize`, `.Resize_Non_Zeroed`).
+- **`"VRAM"` (`TRACY_POOL_VRAM`)**: alocações lógicas VMA com tamanho alinhado real (`vma.AllocationInfo.size`) via `tracing_vram_alloc` / `tracing_vram_free`, cobrindo `engine` e `src/ui/backend.odin`.
+- **`"VRAM_Blocks"` (`TRACY_POOL_VRAM_BLOCKS`)**: blocos físicos `vk.DeviceMemory` rastreados via `vma.DeviceMemoryCallbacks` (`tracing_vma_device_memory_callbacks_ptr`).
+
+## 5. Locks Instrumentados (`src/engine/tracing.odin`)
 
 - `queue_mutex` (`voxel_engine.odin`)
 - `results_mutex` (`telemetry.odin`)
@@ -80,7 +90,7 @@ Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
 - `mirror_mutex` (`voxel_mirror.odin`)
 - `edit_mutex` (`voxel_edit.odin`)
 
-## 5. Guia Rápido de Diagnóstico no Vox Engine
+## 6. Guia Rápido de Diagnóstico no Vox Engine
 
 1. **Stall em `wait_timeline` (`wait_timeline_us` alto)**:
    - Se `in_flight_frames` está no teto (`frames_in_flight` de `vox_profiling.ini`, padrão `2`), a GPU gráfica está saturada — inspecione `draw_mesh`, `lod_draw_mesh`, `rt_trace`, `rt_denoise` e `light_relight`.

@@ -405,12 +405,13 @@ create_vma_allocator :: proc() {
 	log.info("Creating VMA allocator")
 	vma_functions := vma.create_vulkan_functions()
 	allocator_create_info := vma.AllocatorCreateInfo {
-		flags            = {.EXT_MEMORY_BUDGET},
-		physicalDevice   = app.vkPhysicalDevice,
-		device           = app.vkDevice,
-		instance         = app.vkInstance,
-		pVulkanFunctions = &vma_functions,
-		vulkanApiVersion = vk.API_VERSION_1_4,
+		flags                  = {.EXT_MEMORY_BUDGET},
+		physicalDevice         = app.vkPhysicalDevice,
+		device                 = app.vkDevice,
+		instance               = app.vkInstance,
+		pDeviceMemoryCallbacks = tracing_vma_device_memory_callbacks_ptr(),
+		pVulkanFunctions       = &vma_functions,
+		vulkanApiVersion       = vk.API_VERSION_1_4,
 	}
 	vk_check(vma.CreateAllocator(allocator_create_info, &app.vmaAllocator))
 	log.info("VMA allocator created successfully")
@@ -448,6 +449,7 @@ create_depth_buffer :: proc() {
 		flags = {.DEDICATED_MEMORY},
 	}
 
+	allocation_info: vma.AllocationInfo
 	vk_check(
 		vma.CreateImage(
 			app.vmaAllocator,
@@ -455,10 +457,10 @@ create_depth_buffer :: proc() {
 			depth_buffer_allocation_info,
 			&app.depthBuffer.vkImage,
 			&app.depthBuffer.vmaAllocation,
-			nil,
+			&allocation_info,
 		)
 	)
-	app.depthBuffer.traced = tracing_memory_alloc(rawptr(app.depthBuffer.vmaAllocation), c.size_t(u64(app.presentation.width) * u64(app.presentation.height) * 4), "vram/depth_buffer")
+	tracing_vram_alloc(rawptr(app.depthBuffer.vmaAllocation), c.size_t(allocation_info.size))
 
 	depth_buffer_view_create_info := vk.ImageViewCreateInfo {
 		sType            = .IMAGE_VIEW_CREATE_INFO,
@@ -481,7 +483,7 @@ create_depth_buffer :: proc() {
 
 @(private)
 destroy_depth_buffer :: proc() {
-	tracing_memory_free(rawptr(app.depthBuffer.vmaAllocation), app.depthBuffer.traced)
+	tracing_vram_free(rawptr(app.depthBuffer.vmaAllocation))
 	log.info("Destroying depth buffer")
 	vk.DestroyImageView(app.vkDevice, app.depthBuffer.vkImageView, nil)
 	vma.DestroyImage(app.vmaAllocator, app.depthBuffer.vkImage, app.depthBuffer.vmaAllocation)

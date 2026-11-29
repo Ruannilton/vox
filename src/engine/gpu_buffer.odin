@@ -8,7 +8,6 @@ GpuBuffer :: struct {
 	handle:     vk.Buffer,
 	allocation: vma.Allocation,
 	size:       vk.DeviceSize,
-	traced:     bool,
 }
 
 gpu_buffer_create :: proc(
@@ -25,27 +24,28 @@ gpu_buffer_create :: proc(
 		sharingMode = .EXCLUSIVE,
 	}
 
-	allocation_info := vma.AllocationCreateInfo {
+	allocation_create_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
 		flags = {},
 	}
+	allocation_info: vma.AllocationInfo
 	vk_check(
 		vma.CreateBuffer(
 			app.vmaAllocator,
 			buffer_info,
-			allocation_info,
+			allocation_create_info,
 			&buffer.handle,
 			&buffer.allocation,
-			nil,
+			&allocation_info,
 		),
 	)
-	buffer.traced = tracing_memory_alloc(rawptr(buffer.allocation), c.size_t(size), name)
+	tracing_vram_alloc(rawptr(buffer.allocation), c.size_t(allocation_info.size))
 	return
 }
 
 gpu_buffer_destroy :: proc(buffer: ^GpuBuffer) {
 	if buffer.handle == {} do return
-	tracing_memory_free(rawptr(buffer.allocation), buffer.traced)
+	tracing_vram_free(rawptr(buffer.allocation))
 	vma.DestroyBuffer(app.vmaAllocator, buffer.handle, buffer.allocation)
 	buffer^ = {}
 }

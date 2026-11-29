@@ -106,11 +106,7 @@ physics_init :: proc(voxel_engine: ^VoxelEngine) {
 }
 
 physics_destroy :: proc(voxel_engine: ^VoxelEngine) {
-	sync.atomic_store(&voxel_engine.physics.stop_requested, 1)
-	if voxel_engine.physics.worker_thread != nil {
-		thread.join(voxel_engine.physics.worker_thread)
-		thread.destroy(voxel_engine.physics.worker_thread)
-	}
+	physics_stop_worker(voxel_engine)
 	delete(voxel_engine.physics.bodies)
 	delete(voxel_engine.physics.free_handles)
 	delete(voxel_engine.physics.pending_requests)
@@ -186,6 +182,17 @@ physics_command_jump :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) 
 }
 
 PHYSICS_THREAD_TICK_SECONDS :: f64(1.0 / 60.0)
+
+@(private)
+physics_stop_worker :: proc(voxel_engine: ^VoxelEngine) {
+	if voxel_engine == nil do return
+	sync.atomic_store(&voxel_engine.physics.stop_requested, 1)
+	if voxel_engine.physics.worker_thread != nil {
+		thread.join(voxel_engine.physics.worker_thread)
+		thread.destroy(voxel_engine.physics.worker_thread)
+		voxel_engine.physics.worker_thread = nil
+	}
+}
 
 @(private)
 physics_thread_process :: proc(worker_thread: ^thread.Thread) {

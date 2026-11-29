@@ -41,5 +41,4 @@ DepthBuffer :: struct {
 	vkImageView:   vk.ImageView,
 	vmaAllocation: vma.Allocation,
 	format:        vk.Format,
-	traced:        bool,
 }

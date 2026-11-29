@@ -34,6 +34,7 @@ graph TD
     VS25[VS-25 — UI GPU-driven e HUD de estatísticas]
     VS26[VS-26 — Templates sparse voxel 32³ para ray casting]
     VS27[VS-27 — LOD para renderização de voxels]
+    VS28[VS-28 — Mapeamento RAM e VRAM no Tracy]
 
     VS00 --> VS01
     VS01 --> VS02
@@ -79,6 +80,8 @@ graph TD
     VS18 --> VS27
     VS23 --> VS27
     VS24 --> VS27
+    VS15 --> VS28
+    VS16 --> VS28
 ```
 
 ## Registro normativo
@@ -113,6 +116,7 @@ graph TD
 | [[VS-25-ui-sistema-hud|VS-25]] | VS-00, VS-05, VS-07, VS-16, VS-20 (concluídas e verificadas) | ADR-UI1 (aceita em 2026-11-25) | — |
 | [[VS-26-sparse-voxel-templates-rt|VS-26]] | VS-23, VS-24 (concluídas e verificadas) | ADR-PT2 (aceita em 2026-11-26) | — |
 | [[VS-27-lod-renderizacao-voxels|VS-27]] | VS-02, VS-03, VS-08, VS-15, VS-16, VS-18, VS-23, VS-24 (concluídas e verificadas) | ADR-LOD1 (aceita em 2026-11-26) | — |
+| [[VS-28-tracy-memory-ram-vram|VS-28]] | VS-15, VS-16 (implementadas; AC-02 manual da UI Tracy pendente) | — | — |
 
 ## Decisões incorporadas
 

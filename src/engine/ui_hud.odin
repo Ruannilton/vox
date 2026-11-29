@@ -113,6 +113,12 @@ ui_hud_render :: proc(command_buffer: vk.CommandBuffer, frame_index: u32, swapch
 
 @(private)
 ui_hud_create_with_format :: proc(color_format: vk.Format) {
+	on_vram_alloc: proc(allocation_pointer: rawptr, memory_size: u64) = nil
+	on_vram_free: proc(allocation_pointer: rawptr) = nil
+	when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
+		on_vram_alloc = ui_hud_on_vram_alloc
+		on_vram_free = ui_hud_on_vram_free
+	}
 	setup := ui.Setup {
 		device           = app.vkDevice,
 		physical_device  = app.vkPhysicalDevice,
@@ -123,6 +129,8 @@ ui_hud_create_with_format :: proc(color_format: vk.Format) {
 		frames_in_flight = config.frames_in_flight,
 		max_elements     = 0,
 		spirv            = ui_hud_state.spirv,
+		on_vram_alloc    = on_vram_alloc,
+		on_vram_free     = on_vram_free,
 	}
 	ui_hud = ui.create(setup)
 	ui_hud_state.color_format = color_format
@@ -219,4 +227,14 @@ ui_hud_build_window :: proc(visible_count, loaded_count: u32) {
 		}
 		mu.end_window(ui_context)
 	}
+}
+
+@(private="file")
+ui_hud_on_vram_alloc :: proc(allocation_pointer: rawptr, memory_size: u64) {
+	tracing_vram_alloc(allocation_pointer, c.size_t(memory_size))
+}
+
+@(private="file")
+ui_hud_on_vram_free :: proc(allocation_pointer: rawptr) {
+	tracing_vram_free(allocation_pointer)
 }

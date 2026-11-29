@@ -80,7 +80,7 @@ O script cria `<trace_dir>/<trace_stem>_exports/` com:
    - Verificar integridade da captura e ambiente (build `-OdinOptimization`, `VK_LAYER_KHRONOS_validation`, `TRACY_CALLSTACK=10`, resolução de timer).
    - Avaliar frame pacing global e por fase do replay (`warmup_streaming`, `look_around`, `walk_sprint`, `block_edits`, `distant_teleport`).
    - Separar tempo inclusivo vs. exclusivo (`zones_self.csv`), CPU vs. espera (`wait_timeline_us`, `wait_published_cond_us`, `in_flight_frames`) e GPU (`graphics` vs. `compute`).
-   - Correlacionar picos de GPU (`light_relight`, `generate`, `draw_mesh`, `lod_draw_mesh`, `rt_trace`) com plots (`full_pending_tasks`, `lod_pending_tasks`, `light_jobs_pending`, `vram_device_local_mb`).
+   - Correlacionar picos de GPU (`light_relight`, `generate`, `draw_mesh`, `lod_draw_mesh`, `rt_trace`) com plots (`full_pending_tasks`, `lod_pending_tasks`, `light_jobs_pending`, `VRAM/device_local_used`).
 4. **Análise interativa opcional (MCP / Subagente)**:
    - Para investigar histogramas, locks, context switches ou amostras detalhadas no `.tracy`, suba o Tracy MCP Server (`C:\Users\ruann\.gemini\config\plugins\tracy-profiler\skills\tracy-profiling\scripts\start_tracy_mcp.bat`) e use `load_capture` + `eval`, ou delegue a interpretação para o subagente `tracy-analyst` passando os arquivos em `<trace_stem>_exports/` e o caminho do `.tracy`.
 

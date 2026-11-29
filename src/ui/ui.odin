@@ -16,6 +16,8 @@ Setup :: struct {
 	frames_in_flight: u32,
 	max_elements:     u32,
 	spirv:            []byte,
+	on_vram_alloc:    proc(allocation_pointer: rawptr, memory_size: u64),
+	on_vram_free:     proc(allocation_pointer: rawptr),
 }
 
 Input :: struct {

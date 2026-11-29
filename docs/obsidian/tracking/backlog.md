@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-11-07
+ultima_atualizacao: 2026-11-29
 ---
 
 # Backlog consolidado
@@ -72,7 +72,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | BLK-30 | **Alpha-to-coverage** para suavizar o recorte da folhagem | VS-14 não-escopo | Depende de MSAA na pipeline |
 | BLK-31 | **Probabilidade de spawn da planta configurável** (hoje constante 10% no shader) | VS-14 não-escopo | Via `vox.ini`/push constant; exige caminho de config até o generate |
 | BLK-32 | **Heights do mirror vs denso em chunks abaixo de y=0**: o comparador `int`×`uint` do generate faz esses chunks serem ar no denso, mas o export do heightmap grava `min(altura-base, 31)` — coluna reporta topo 31 onde o denso é ar | ressalva VS-14 (achado na validação) | Artefato pré-existente da VS-13; sem impacto em plantas/ACs; alinhar semântica (export replica o comparador) quando o mirror ganhar consumidor de gameplay |
-| BLK-34 | **Memory profiling Tracy** (allocator custom do odin-tracy) | VS-15/VS-16 não-escopo | Integra ao context/allocator do Odin; GPU zones, locks e call stacks foram concluídos na VS-16 |
+| BLK-34 | **Memory profiling Tracy** (mapeamento completo RAM e VRAM em 3 pools) | VS-15/VS-16 não-escopo | Em implementação pela [[VS-28-tracy-memory-ram-vram|VS-28]] (allocator Odin + pools `"VRAM"` e `"VRAM_Blocks"` + plots `RAM/*` e `VRAM/*`); manter aberto até a validação final ser concluída |
 | BLK-37 | ~~Build Tracy trava após `voxel_gpu_init`~~ **FECHADO (2026-11-07)** — fix: lib com `TRACY_MANUAL_LIFETIME` + `TRACY_DELAYED_INIT`, startup manual do profiler após o init Vulkan (`engine.TracingStartup`/`TracingShutdown`); ver histórico da VS-15 | ressalva do fix de sincronização 2026-11-07 | Fechado em 2026-11-07; 8/8 verdes pós-fix vs 5/5 hangs no HEAD |
 | BLK-38 | **THREADING ERROR `vkQueueSubmit2` × `vkDeviceWaitIdle` em threads distintas** durante tempestade de resize/minimize (recreate de swapchain em loop) | ressalva do fix de sincronização 2026-11-07 | Vista 1× sob minimize/restore agressivo repetido; investigar se o recreate drena a fila de outra thread ou se há uso concorrente da fila gráfica |
 | BLK-39 | ~~**`vkDestroyDevice` leva ~31–60 s no teardown**~~ **FECHADO por decisão do mantenedor (2026-11-08): fast-exit default + `--full-teardown`** | ressalva BLK-37 + VS-15 | Defeito do driver NVIDIA permanece documentado; fast-exit faz flush Tracy CPU e SO reclaim. Smokes/CI usam teardown completo para cobrir VUIDs nos destroys |

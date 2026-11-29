@@ -171,13 +171,22 @@ voxel_engine_init :: proc() -> ^VoxelEngine {
 	return ve
 }
 
+voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {
+	if ve == nil do return
+	if ve.worker != nil {
+		sync.atomic_store(&ve.worker_stop_requested, 1)
+		tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
+		sync.cond_broadcast(&ve.queue_condition)
+		tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
+		thread.join(ve.worker)
+		thread.destroy(ve.worker)
+		ve.worker = nil
+	}
+	physics_stop_worker(ve)
+}
+
 voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
-	sync.atomic_store(&ve.worker_stop_requested, 1)
-	tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
-	sync.cond_broadcast(&ve.queue_condition)
-	tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
-	thread.join(ve.worker)
-	thread.destroy(ve.worker)
+	voxel_engine_stop_workers(ve)
 
 	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
 	vk_check(vk.QueueWaitIdle(app.queues[.Graphics].queue))

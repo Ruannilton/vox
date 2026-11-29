@@ -44,11 +44,35 @@ ZoneBegin :: proc(active: bool, depth: i32, name: string = "", color: u32 = 0, l
 
 // Memory profiling
 // (See allocator.odin for an implementation of an Odin custom allocator using memory profiling.)
-@(disabled=!TRACY_ENABLE) Alloc        :: #force_inline proc(ptr: rawptr, size: c.size_t, depth: i32 = TRACY_CALLSTACK)                { ___tracy_emit_memory_alloc_callstack(ptr, size, depth)              }
-@(disabled=!TRACY_ENABLE) Free         :: #force_inline proc(ptr: rawptr, depth: i32 = TRACY_CALLSTACK)                                { ___tracy_emit_memory_free_callstack(ptr, depth)                     }
-@(disabled=!TRACY_ENABLE) MemoryDiscard:: #force_inline proc(name: cstring)                                                            { ___tracy_emit_memory_discard(name)                                  }
-@(disabled=!TRACY_ENABLE) AllocN       :: #force_inline proc(ptr: rawptr, size: c.size_t, name: cstring, depth: i32 = TRACY_CALLSTACK) { ___tracy_emit_memory_alloc_callstack_named(ptr, size, depth, name)  }
-@(disabled=!TRACY_ENABLE) FreeN        :: #force_inline proc(ptr: rawptr, name: cstring, depth: i32 = TRACY_CALLSTACK)                 { ___tracy_emit_memory_free_callstack_named(ptr, depth, name)         }
+@(disabled=!TRACY_ENABLE) Alloc        :: #force_inline proc(ptr: rawptr, size: c.size_t, depth: i32 = TRACY_CALLSTACK) {
+	if depth > 0 {
+		___tracy_emit_memory_alloc_callstack(ptr, size, depth)
+	} else {
+		___tracy_emit_memory_alloc(ptr, size)
+	}
+}
+@(disabled=!TRACY_ENABLE) Free         :: #force_inline proc(ptr: rawptr, depth: i32 = TRACY_CALLSTACK) {
+	if depth > 0 {
+		___tracy_emit_memory_free_callstack(ptr, depth)
+	} else {
+		___tracy_emit_memory_free(ptr)
+	}
+}
+@(disabled=!TRACY_ENABLE) MemoryDiscard:: #force_inline proc(name: cstring) { ___tracy_emit_memory_discard(name) }
+@(disabled=!TRACY_ENABLE) AllocN       :: #force_inline proc(ptr: rawptr, size: c.size_t, name: cstring, depth: i32 = TRACY_CALLSTACK) {
+	if depth > 0 {
+		___tracy_emit_memory_alloc_callstack_named(ptr, size, depth, name)
+	} else {
+		___tracy_emit_memory_alloc_named(ptr, size, name)
+	}
+}
+@(disabled=!TRACY_ENABLE) FreeN        :: #force_inline proc(ptr: rawptr, name: cstring, depth: i32 = TRACY_CALLSTACK) {
+	if depth > 0 {
+		___tracy_emit_memory_free_callstack_named(ptr, depth, name)
+	} else {
+		___tracy_emit_memory_free_named(ptr, name)
+	}
+}
 
 // Frame markup
 @(disabled=!TRACY_ENABLE) FrameMark      :: #force_inline proc(name: cstring = nil)                             { ___tracy_emit_frame_mark(name) }
@@ -71,6 +95,94 @@ ZoneBegin :: proc(active: bool, depth: i32, name: string = "", color: u32 = 0, l
 
 // Connection status
 IsConnected :: #force_inline proc() -> bool { return cast(bool)___tracy_connected() when TRACY_ENABLE else false }
+
+when TRACY_ENABLE {
+	GpuNewContext :: #force_inline proc(gpu_time: i64, period: f32, context_id: u8) {
+		___tracy_emit_gpu_new_context_serial(
+			{gpuTime = gpu_time, period = period, _context = context_id, type = 2},
+		)
+	}
+	GpuContextName :: #force_inline proc(name: cstring, context_id: u8) {
+		___tracy_emit_gpu_context_name_serial({name = name, len = u16(len(name)), _context = context_id})
+	}
+	GpuZoneBegin :: #force_inline proc(srcloc: u64, query_id: u16, context_id: u8) {
+		___tracy_emit_gpu_zone_begin_alloc_serial({srcloc = srcloc, queryId = query_id, _context = context_id})
+	}
+	GpuZoneEnd :: #force_inline proc(query_id: u16, context_id: u8) {
+		___tracy_emit_gpu_zone_end_serial({queryId = query_id, _context = context_id})
+	}
+	GpuTime :: #force_inline proc(gpu_time: i64, query_id: u16, context_id: u8) {
+		___tracy_emit_gpu_time_serial({gpuTime = gpu_time, queryId = query_id, _context = context_id})
+	}
+	GpuCalibration :: #force_inline proc(gpu_time: i64, cpu_delta: i64, context_id: u8) {
+		___tracy_emit_gpu_calibration_serial({gpuTime = gpu_time, cpuDelta = cpu_delta, _context = context_id})
+	}
+	GpuTimeSync :: #force_inline proc(gpu_time: i64, context_id: u8) {
+		___tracy_emit_gpu_time_sync_serial({gpuTime = gpu_time, _context = context_id})
+	}
+	AllocSrclocName :: #force_inline proc(
+		line: u32,
+		file: string,
+		function: string,
+		name: string,
+		color: u32 = 0,
+	) -> u64 {
+		return ___tracy_alloc_srcloc_name(
+			line,
+			cstring(raw_data(file)),
+			c.size_t(len(file)),
+			cstring(raw_data(function)),
+			c.size_t(len(function)),
+			cstring(raw_data(name)),
+			c.size_t(len(name)),
+			color,
+		)
+	}
+	GetTime :: #force_inline proc() -> i64 {
+		return ___tracy_get_time()
+	}
+}
+
+when TRACY_ENABLE {
+	LockAnnounce :: proc(srcloc: ^SourceLocationData) -> ^LockCtx {
+		return ___tracy_announce_lockable_ctx(srcloc)
+	}
+	LockCustomName :: #force_inline proc(ctx: ^LockCtx, name: string) {
+		___tracy_custom_name_lockable_ctx(ctx, _sl(name))
+	}
+	LockTerminate :: #force_inline proc(ctx: ^LockCtx) {
+		___tracy_terminate_lockable_ctx(ctx)
+	}
+	LockBefore :: #force_inline proc(ctx: ^LockCtx) {
+		___tracy_before_lock_lockable_ctx(ctx)
+	}
+	LockAfter :: #force_inline proc(ctx: ^LockCtx) {
+		___tracy_after_lock_lockable_ctx(ctx)
+	}
+	LockAfterUnlock :: #force_inline proc(ctx: ^LockCtx) {
+		___tracy_after_unlock_lockable_ctx(ctx)
+	}
+}
+
+when TRACY_MANUAL_LIFETIME {
+	StartupProfiler :: #force_inline proc() {
+		when TRACY_ENABLE {
+			___tracy_startup_profiler()
+		}
+	}
+	ShutdownProfiler :: #force_inline proc() {
+		when TRACY_ENABLE {
+			___tracy_shutdown_profiler()
+		}
+	}
+	ProfilerStarted :: #force_inline proc() -> bool {
+		when TRACY_ENABLE {
+			return cast(bool)___tracy_profiler_started()
+		} else {
+			return false
+		}
+	}
+}
 
 // Fibers
 when TRACY_FIBERS {

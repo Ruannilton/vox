@@ -28,7 +28,6 @@ RtScreenImage :: struct {
 	allocation: vma.Allocation,
 	view:       vk.ImageView,
 	format:     vk.Format,
-	traced:     bool,
 }
 
 VoxelRt :: struct {
@@ -419,13 +418,14 @@ rt_image_create :: proc(
 		image_info.queueFamilyIndexCount = 2
 		image_info.pQueueFamilyIndices = &families[0]
 	}
-	allocation_info := vma.AllocationCreateInfo {
+	allocation_create_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
 	}
-		image.traced = tracing_memory_alloc(rawptr(image.allocation), c.size_t(width) * c.size_t(height) * 8, name)
-vk_check(
-		vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image.image, &image.allocation, nil),
+	allocation_info: vma.AllocationInfo
+	vk_check(
+		vma.CreateImage(app.vmaAllocator, image_info, allocation_create_info, &image.image, &image.allocation, &allocation_info),
 	)
+	tracing_vram_alloc(rawptr(image.allocation), c.size_t(allocation_info.size))
 	vk_check(
 		vk.CreateImageView(
 			app.vkDevice,
@@ -446,7 +446,7 @@ vk_check(
 @(private)
 rt_image_destroy :: proc(image: ^RtScreenImage) {
 	if image.image == 0 do return
-	tracing_memory_free(rawptr(image.allocation), image.traced)
+	tracing_vram_free(rawptr(image.allocation))
 	vk.DestroyImageView(app.vkDevice, image.view, nil)
 	vma.DestroyImage(app.vmaAllocator, image.image, image.allocation)
 	image^ = {}

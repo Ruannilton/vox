@@ -40,9 +40,9 @@ if not exist "%WORK%\tracy.lib" (
 echo [TRACY] Copiando artefatos Odin/client para vendor\tracy\...
 if not exist "%ROOT%\vendor\tracy" mkdir "%ROOT%\vendor\tracy"
 copy /Y "%WORK%\tracy.lib" "%ROOT%\vendor\tracy\tracy.lib" || exit /b 1
-copy /Y "%WORK%\bindings.odin" "%ROOT%\vendor\tracy\bindings.odin" || exit /b 1
-copy /Y "%WORK%\wrapper.odin" "%ROOT%\vendor\tracy\wrapper.odin" || exit /b 1
-copy /Y "%WORK%\allocator.odin" "%ROOT%\vendor\tracy\allocator.odin" || exit /b 1
+if not exist "%ROOT%\vendor\tracy\bindings.odin" copy /Y "%WORK%\bindings.odin" "%ROOT%\vendor\tracy\bindings.odin" || exit /b 1
+if not exist "%ROOT%\vendor\tracy\wrapper.odin" copy /Y "%WORK%\wrapper.odin" "%ROOT%\vendor\tracy\wrapper.odin" || exit /b 1
+if not exist "%ROOT%\vendor\tracy\allocator.odin" copy /Y "%WORK%\allocator.odin" "%ROOT%\vendor\tracy\allocator.odin" || exit /b 1
 
 :: --- Inicializa ambiente MSVC x64 para CMake (evita cair no MinGW do PATH) ---
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

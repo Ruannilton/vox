@@ -139,8 +139,6 @@ VoxelGpu :: struct {
 	dummy_buffer:                  GpuBuffer,
 	albedo_palette_image:          vk.Image,
 	albedo_palette_allocation:     vma.Allocation,
-	albedo_palette_traced:         bool,
-	pbr_dummy_traced:              bool,
 	albedo_palette_view:           vk.ImageView,
 	pbr_dummy_image:               vk.Image,
 	pbr_dummy_allocation:          vma.Allocation,
@@ -1118,10 +1116,10 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.biome_noise_layers)
 	gpu_buffer_destroy(&voxel_gpu.biome_definitions)
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.pbr_dummy_view, nil)
-	tracing_memory_free(rawptr(voxel_gpu.pbr_dummy_allocation), voxel_gpu.pbr_dummy_traced)
+	tracing_vram_free(rawptr(voxel_gpu.pbr_dummy_allocation))
 	vma.DestroyImage(app.vmaAllocator, voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation)
 	vk.DestroyImageView(app.vkDevice, voxel_gpu.albedo_palette_view, nil)
-	tracing_memory_free(rawptr(voxel_gpu.albedo_palette_allocation), voxel_gpu.albedo_palette_traced)
+	tracing_vram_free(rawptr(voxel_gpu.albedo_palette_allocation))
 	vma.DestroyImage(
 		app.vmaAllocator,
 		voxel_gpu.albedo_palette_image,
@@ -1916,14 +1914,14 @@ upload_asset_textures :: proc() {
 	h := voxel_assets.texture_height
 	layers := voxel_assets.texture_layers
 
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation, voxel_gpu.albedo_palette_traced =
+	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
 		gpu_image_2d_array_create(w, h, layers, "vram/albedo_palette")
 	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
 		voxel_gpu.albedo_palette_image,
 		layers,
 	)
 
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation, voxel_gpu.pbr_dummy_traced = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
+	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
 
 	vk_check(
@@ -2131,7 +2129,7 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 			&info,
 		),
 	)
-	buffer.traced = tracing_memory_alloc(rawptr(buffer.allocation), c.size_t(size), name)
+	tracing_vram_alloc(rawptr(buffer.allocation), c.size_t(info.size))
 	mapped = info.pMappedData
 	return
 }
@@ -2172,7 +2170,6 @@ gpu_image_2d_array_create :: proc(
 ) -> (
 	image: vk.Image,
 	allocation: vma.Allocation,
-	image_traced: bool,
 ) {
 	families := [2]u32{app.queues[.Graphics].familyIndex, app.queues[.Compute].familyIndex}
 	image_info := vk.ImageCreateInfo {
@@ -2191,13 +2188,14 @@ gpu_image_2d_array_create :: proc(
 		image_info.queueFamilyIndexCount = 2
 		image_info.pQueueFamilyIndices = &families[0]
 	}
-	allocation_info := vma.AllocationCreateInfo {
+	allocation_create_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
 	}
+	allocation_info: vma.AllocationInfo
 	vk_check(
-		vma.CreateImage(app.vmaAllocator, image_info, allocation_info, &image, &allocation, nil),
+		vma.CreateImage(app.vmaAllocator, image_info, allocation_create_info, &image, &allocation, &allocation_info),
 	)
-	image_traced = tracing_memory_alloc(rawptr(allocation), c.size_t(width) * c.size_t(height) * c.size_t(layers) * 4, name)
+	tracing_vram_alloc(rawptr(allocation), c.size_t(allocation_info.size))
 	return
 }
 
@@ -2311,14 +2309,14 @@ upload_palette_textures :: proc() {
 	LAYER :: ALBEDO_PALETTE_LAYER_SIZE
 	LAYERS :: ALBEDO_PALETTE_LAYERS
 
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation, voxel_gpu.albedo_palette_traced =
+	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
 		gpu_image_2d_array_create(LAYER, LAYER, LAYERS, "vram/albedo_palette")
 	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
 		voxel_gpu.albedo_palette_image,
 		LAYERS,
 	)
 
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation, voxel_gpu.pbr_dummy_traced = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
+	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
 
 	vk_check(

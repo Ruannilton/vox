@@ -19,6 +19,13 @@ debug_light_mode:  u32 = 0
 torch_enabled:     bool = true
 
 main :: proc() {
+	backing_allocator := context.allocator
+	context.allocator = engine.tracing_memory_init(backing_allocator)
+	defer {
+		context.allocator = backing_allocator
+		engine.tracing_memory_destroy()
+	}
+
 	engine.debug_paths_init(VERSION_STRING)
 	
 	file_logger, err := os.create(engine.debug_log_path)
@@ -138,14 +145,13 @@ main :: proc() {
 					signal_value = engine.WaitTimelineSemaphore()
 					engine.telemetry_collect_graphics(engine.app.frameIndex)
 					engine.tracing_gpu_collect_graphics()
-					engine.tracing_memory_sync_connection()
 					if engine.TracingIsConnected() {
 						wait_end := glfw.GetTime()
 						engine.PlotInt("wait_timeline_us", i64((wait_end - wait_start) * 1_000_000))
 						completed_graphics: u64
 						vk.GetSemaphoreCounterValue(engine.app.vkDevice, engine.app.timelineSemaphore, &completed_graphics)
 						engine.PlotInt("in_flight_frames", i64(engine.app.currentTimelineValue) - i64(completed_graphics))
-						engine.tracing_vram_plot_frame()
+						engine.tracing_memory_plot_frame()
 					}
 				}
 
@@ -343,6 +349,7 @@ main :: proc() {
 	engine.edit_log_stats(voxel_engine, "FINAL edits:")
 	log.info("Exiting application")
 	if !engine.full_teardown {
+		engine.voxel_engine_stop_workers(voxel_engine)
 		engine.TracingShutdown(false)
 		log.info("fast-exit: teardown Vulkan pulado (SO reclaim; use --full-teardown para teardown completo)")
 		os.exit(0)

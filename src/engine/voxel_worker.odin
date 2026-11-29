@@ -44,11 +44,11 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 					}
 				}
 				if sync.atomic_load(&ve.worker_stop_requested) == 1 {
-					sync.mutex_unlock(&ve.queue_mutex)
+					tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 					break
 				}
 				if len(ve.pending_tasks) == 0 && len(ve.pending_export_tasks) == 0 {
-					sync.mutex_unlock(&ve.queue_mutex)
+					tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 					continue
 				}
 

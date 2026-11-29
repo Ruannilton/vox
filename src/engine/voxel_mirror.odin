@@ -1,6 +1,5 @@
 package engine
 
-import "core:c"
 import "core:log"
 import tracy "../../vendor/tracy"
 import "core:sync"
@@ -11,7 +10,6 @@ MirrorManager :: struct {
 	mutex: sync.Mutex,
 
 	pool:       []MirrorChunkPage,
-	pool_traced: bool,
 	stats_materialized_total: u64,
 	free_pages: [dynamic]u32,
 	pages:      map[ChunkCoordinate]^MirrorChunkPage,
@@ -552,7 +550,6 @@ mirror_page_apply :: proc(page: ^MirrorChunkPage, world_voxel: [3]i32, block_id:
 @(private)
 mirror_init :: proc(ve: ^VoxelEngine) {
 	ve.mirror.pool = make([]MirrorChunkPage, config.mirror_pages)
-	ve.mirror.pool_traced = tracing_memory_alloc(raw_data(ve.mirror.pool), c.size_t(len(ve.mirror.pool)) * c.size_t(size_of(MirrorChunkPage)), "ram/mirror_pool")
 	ve.mirror.free_pages = make([dynamic]u32, 0, config.mirror_pages)
 	ve.mirror.ring = make([]MirrorRingEntry, config.mirror_ring_slots)
 	ve.mirror.pages = make(map[ChunkCoordinate]^MirrorChunkPage)
@@ -574,6 +571,5 @@ mirror_destroy :: proc(ve: ^VoxelEngine) {
 	delete(ve.mirror.pages)
 	delete(ve.mirror.free_pages)
 	delete(ve.mirror.ring)
-	tracing_memory_free(raw_data(ve.mirror.pool), ve.mirror.pool_traced)
 	delete(ve.mirror.pool)
 }

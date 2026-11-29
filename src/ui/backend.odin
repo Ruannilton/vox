@@ -50,6 +50,7 @@ host_buffer_create :: proc(
 ) -> (
 	buffer: Gpu_Buffer,
 	mapped: rawptr,
+	allocation_size: u64,
 ) {
 	buffer_info := vk.BufferCreateInfo {
 		sType       = .BUFFER_CREATE_INFO,
@@ -57,14 +58,14 @@ host_buffer_create :: proc(
 		usage       = usage,
 		sharingMode = .EXCLUSIVE,
 	}
-	alloc_info := vma.AllocationCreateInfo {
+	allocation_create_info := vma.AllocationCreateInfo {
 		usage         = .AUTO,
 		flags         = {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
 		requiredFlags = {.HOST_COHERENT},
 	}
 	allocation_info: vma.AllocationInfo
-	check(vma.CreateBuffer(allocator, buffer_info, alloc_info, &buffer.handle, &buffer.allocation, &allocation_info))
-	return buffer, allocation_info.pMappedData
+	check(vma.CreateBuffer(allocator, buffer_info, allocation_create_info, &buffer.handle, &buffer.allocation, &allocation_info))
+	return buffer, allocation_info.pMappedData, u64(allocation_info.size)
 }
 
 @(private)
@@ -76,11 +77,15 @@ backend_create :: proc(ui: ^UI) {
 	offset_alignment := device_properties.limits.minStorageBufferOffsetAlignment
 	backend.range = vk.DeviceSize(setup.max_elements) * size_of(UI_Element)
 	backend.slot_stride = (backend.range + offset_alignment - 1) / offset_alignment * offset_alignment
-	backend.elements, backend.mapped = host_buffer_create(
+	elements_size: u64
+	backend.elements, backend.mapped, elements_size = host_buffer_create(
 		setup.allocator,
 		backend.slot_stride * vk.DeviceSize(setup.frames_in_flight),
 		{.STORAGE_BUFFER},
 	)
+	if setup.on_vram_alloc != nil {
+		setup.on_vram_alloc(rawptr(backend.elements.allocation), elements_size)
+	}
 
 	atlas_create(ui)
 
@@ -292,6 +297,7 @@ atlas_create :: proc(ui: ^UI) {
 	ATLAS_W :: mu.DEFAULT_ATLAS_WIDTH
 	ATLAS_H :: mu.DEFAULT_ATLAS_HEIGHT
 
+	atlas_allocation_info: vma.AllocationInfo
 	check(
 		vma.CreateImage(
 			setup.allocator,
@@ -311,9 +317,12 @@ atlas_create :: proc(ui: ^UI) {
 			vma.AllocationCreateInfo{usage = .AUTO},
 			&backend.atlas_image,
 			&backend.atlas_alloc,
-			nil,
+			&atlas_allocation_info,
 		),
 	)
+	if setup.on_vram_alloc != nil {
+		setup.on_vram_alloc(rawptr(backend.atlas_alloc), u64(atlas_allocation_info.size))
+	}
 
 	subresource := vk.ImageSubresourceRange {
 		aspectMask = {.COLOR},
@@ -351,7 +360,10 @@ atlas_create :: proc(ui: ^UI) {
 		),
 	)
 
-	staging, staging_mapped := host_buffer_create(setup.allocator, ATLAS_W * ATLAS_H, {.TRANSFER_SRC})
+	staging, staging_mapped, staging_size := host_buffer_create(setup.allocator, ATLAS_W * ATLAS_H, {.TRANSFER_SRC})
+	if setup.on_vram_alloc != nil {
+		setup.on_vram_alloc(rawptr(staging.allocation), staging_size)
+	}
 	mem.copy(staging_mapped, &mu.default_atlas_alpha[0], ATLAS_W * ATLAS_H)
 
 	command_pool: vk.CommandPool
@@ -454,6 +466,9 @@ atlas_create :: proc(ui: ^UI) {
 	check(vk.QueueWaitIdle(setup.queue))
 
 	vk.DestroyCommandPool(setup.device, command_pool, nil)
+	if setup.on_vram_free != nil {
+		setup.on_vram_free(rawptr(staging.allocation))
+	}
 	vma.DestroyBuffer(setup.allocator, staging.handle, staging.allocation)
 }
 
@@ -466,7 +481,13 @@ backend_destroy :: proc(ui: ^UI) {
 	vk.DestroyDescriptorSetLayout(setup.device, backend.set_layout, nil)
 	vk.DestroySampler(setup.device, backend.sampler, nil)
 	vk.DestroyImageView(setup.device, backend.atlas_view, nil)
+	if setup.on_vram_free != nil {
+		setup.on_vram_free(rawptr(backend.atlas_alloc))
+	}
 	vma.DestroyImage(setup.allocator, backend.atlas_image, backend.atlas_alloc)
+	if setup.on_vram_free != nil {
+		setup.on_vram_free(rawptr(backend.elements.allocation))
+	}
 	vma.DestroyBuffer(setup.allocator, backend.elements.handle, backend.elements.allocation)
 }
 

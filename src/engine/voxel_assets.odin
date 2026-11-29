@@ -656,7 +656,6 @@ assets_build_textures :: proc(doc: ^assets_json_doc, json_path: string) {
 
 		if pixels == nil {
 			pixels = make([]u8, layer_size * len(doc.textures), context.allocator)
-			tracing_memory_alloc(raw_data(pixels), c.size_t(layer_size * len(doc.textures)), "ram/texture_pixels")
 		}
 		dst := pixels[i * layer_size:]
 		mem.copy(raw_data(dst), raw_data(layer_pixels), layer_size)
