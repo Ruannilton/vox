@@ -59,7 +59,11 @@ setup_glfw_callbacks :: proc() {
 		app.glfwWindow,
 		proc "c" (window: glfw.WindowHandle, offset_x: f64, offset_y: f64) {
 			context = app.runtimeContext
-			ui_hud_on_scroll(offset_x, offset_y)
+			if ui_hud_capture_mouse() {
+				ui_hud_on_scroll(offset_x, offset_y)
+			} else {
+				gameplay_on_scroll(offset_y)
+			}
 		},
 	)
 

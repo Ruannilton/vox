@@ -341,12 +341,13 @@ package engine
 		events_time_now :: proc() -> f64 {...} /* engine:events.odin!4954 */
 		flip_rows :: proc(pixels: []u8, width, height: int) {...} /* engine:voxel_assets.odin!5233 */
 		floor_div_i32 :: proc(value, divisor: i32) -> i32 {...} /* engine:voxel_engine.odin!5116 */
-		gameplay_aabb_intersects_voxel :: proc(body_minimum: [3]f32, body_size: [3]f32, voxel_coordinate: [3]i32) -> bool {...} /* engine:gameplay.odin!4046 */
-		gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!1778 */
+		gameplay_aabb_intersects_voxel :: proc(body_minimum: [3]f32, body_size: [3]f32, voxel_coordinate: [3]i32) -> bool {...} /* engine:gameplay.odin!4738 */
+		gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!2470 */
 		gameplay_destroy :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!760 */
 		gameplay_init :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!655 */
-		gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!3555 */
-		gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!1879 */
+		gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!4247 */
+		gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!2571 */
+		gameplay_on_scroll :: proc(offset_y: f64) {...} /* engine:gameplay.odin!1765 */
 		gameplay_update :: proc() {...} /* engine:gameplay.odin!1625 */
 		gameplay_update_target :: proc(voxel_engine: ^VoxelEngine, frame_index: u32, origin: [3]f32, direction: [3]f32) {...} /* engine:gameplay.odin!825 */
 		gpu_buffer_create :: proc(size: vk.DeviceSize, usage: vk.BufferUsageFlags, name: cstring = "vram/buffer") -> (buffer: GpuBuffer) {...} /* engine:gpu_buffer.odin!222 */

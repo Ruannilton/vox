@@ -55,8 +55,8 @@ main :: proc() {
 	voxel_engine = engine.voxel_engine_init()
 	player = engine.player_create(voxel_engine, glm.vec3{32, 75, 60})
 
-	//engine.ui_hud_init()
-	//defer engine.ui_hud_destroy()
+	engine.ui_hud_init()
+	defer engine.ui_hud_destroy()
 
 	
 	

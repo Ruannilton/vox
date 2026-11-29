@@ -213,6 +213,9 @@ ui_hud_build_window :: proc(visible_count, loaded_count: u32) {
 	loaded_text := fmt.tprintf("%d", loaded_count)
 	visible_text := fmt.tprintf("%d", visible_count)
 	block_text := fmt.tprintf("%d", selected_block)
+	if voxel_assets.loaded && int(selected_block) < len(voxel_assets.block_names) && voxel_assets.block_names[selected_block] != "" {
+		block_text = fmt.tprintf("{} ({})", voxel_assets.block_names[selected_block], selected_block)
+	}
 
 	if mu.begin_window(ui_context, "Estatisticas", {10, 10, 250, 200}, {.NO_RESIZE, .NO_CLOSE}) {
 		mu.layout_row(ui_context, {-1}, 0)

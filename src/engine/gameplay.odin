@@ -55,7 +55,35 @@ gameplay_update_target :: proc(voxel_engine: ^VoxelEngine, frame_index: u32, ori
 }
 
 gameplay_update :: proc() {
-	if events_is_pressed(glfw.KEY_TAB) && !ui_hud_capture_keyboard() do selected_block = (selected_block + 1) % 14
+	if events_is_pressed(glfw.KEY_TAB) && !ui_hud_capture_keyboard() do gameplay_cycle_selected_block(1)
+}
+
+gameplay_on_scroll :: proc(offset_y: f64) {
+	if offset_y > 0 {
+		gameplay_cycle_selected_block(1)
+	} else if offset_y < 0 {
+		gameplay_cycle_selected_block(-1)
+	}
+}
+
+@(private="file")
+gameplay_cycle_selected_block :: proc(direction: i32) {
+	max_block_id: i32 = 14
+	if voxel_assets.loaded && len(voxel_assets.block_names) > 1 {
+		for index := len(voxel_assets.block_names) - 1; index >= 1; index -= 1 {
+			if voxel_assets.block_names[index] != "" {
+				max_block_id = i32(index)
+				break
+			}
+		}
+	}
+	next_id := i32(selected_block) + direction
+	if next_id > max_block_id {
+		next_id = 1
+	} else if next_id < 1 {
+		next_id = max_block_id
+	}
+	selected_block = u32(next_id)
 }
 
 gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {
