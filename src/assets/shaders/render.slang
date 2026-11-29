@@ -2,7 +2,7 @@ import common;
 import lighting;
 import rt;
 
-groupshared uint shared_item_offsets[BRICKS_PER_CHUNK]; // scan: offset do brick no lote do chunk
+groupshared uint shared_item_offsets[BRICKS_PER_CHUNK];
 groupshared uint shared_chunk_item_total;
 groupshared uint shared_chunk_item_base;
 
@@ -34,7 +34,6 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
 
         uint item_count = 0;
-        // VS-06 (REQ-CULL-03): ordem vazio → frustum → oclusão.
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
         if (occupancy_word != 0 && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE),
@@ -129,8 +128,6 @@ void build_brick_mesh(
     out indices uint3 tris[MESH_TRIANGLE_MAXIMUM],
     out vertices MeshVertex verts[MESH_VERTEX_MAXIMUM]
 ) {
-
-    // VS-09 (REQ-WID-01): visible_index 16 bits — layout 16|10|2|2
     uint item             = work_queue[work_queue_base_words() + WORK_QUEUE_STATE_WORDS + group_id.x];
     uint visible_index    = item & 0xFFFFu;
     uint brick_idx        = (item >> 16u) & 1023u;
@@ -217,7 +214,6 @@ void build_brick_mesh(
         verts[first_v + i] = v;
     }
 
-    // ------------------------- Emissão de triângulos ------------------------
     uint mask = shared_face_mask[local_id.x];
     uint t_cur = first_t;
     for (uint t = 0; t < tmpl.triangle_count; t++) {
@@ -262,7 +258,6 @@ float4 unpack_rgba8(uint c) {
     ) / 255.0;
 }
 
-// VS-27/T3.1: Bayer 4×4 linha-major (índice y*4+x), valores 0..15.
 static const uint LOD_BAYER4X4[16] = {
     0u, 8u, 2u, 10u,
     12u, 4u, 14u, 6u,
@@ -270,9 +265,6 @@ static const uint LOD_BAYER4X4[16] = {
     15u, 7u, 13u, 5u,
 };
 
-// Descarte complementar full×coarse: modo 1 = nível saindo (desenha onde
-// threshold >= peso), modo 2 = entrando (desenha onde threshold < peso).
-// Executado antes de qualquer shading/sombra (custo).
 void lod_transition_discard(MeshVertex input) {
     uint mode = input.transition & 3u;
     if (mode == 0u) return;
@@ -290,13 +282,10 @@ float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
     return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal);
 }
 
-// ----------------------------------------------------------------------------
-// VS-24/T2.1: G-buffer MRT — posição/block_id, normal/metallic, albedo/roughness
-// ----------------------------------------------------------------------------
 struct GBufferOutput {
-    float4 gbuffer0 : SV_Target0; // posição mundo RGB + block_id A
-    float4 gbuffer1 : SV_Target1; // normal mundo RGB + metallic A
-    float4 gbuffer2 : SV_Target2; // albedo RGB + roughness A
+    float4 gbuffer0 : SV_Target0;
+    float4 gbuffer1 : SV_Target1;
+    float4 gbuffer2 : SV_Target2;
 };
 
 [shader("fragment")]
@@ -310,8 +299,6 @@ GBufferOutput shade_voxel(MeshVertex input) {
         discard;
     }
 
-    // TODO(B): amostrar block_pbr_textures (binding 9) quando existir textura PBR real;
-    // por ora metallic/roughness vêm de base_metallic/base_roughness do registro.
     GBufferOutput output;
     output.gbuffer0 = float4(input.world_position, float(input.block_id));
     output.gbuffer1 = float4(normal, def.base_metallic);
@@ -324,15 +311,11 @@ GBufferOutput shade_voxel(MeshVertex input) {
 void depth_prepass(MeshVertex input) {
     lod_transition_discard(input);
     BlockDefinition def = global_block_registry[input.block_id];
-    if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return; // opaco: nada a testar
+    if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return;
     float3 normal = face_normal_from_derivatives(input);
     if (resolve_albedo(input, def, normal).a < 0.5) discard;
 }
 
-
-// ----------------------------------------------------------------------------
-// VS-24/T2.2: composite deferred na swapchain — direto (VS-23) + indireto × albedo
-// ----------------------------------------------------------------------------
 struct CompositeVertexOutput {
     float4 clip_position : SV_Position;
 };
@@ -351,7 +334,6 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
 
     float4 gbuffer0 = gbuffer0_image[pixel];
     uint block_id = uint(gbuffer0.w);
-    // VS-24/T2.1: céu marcado por block_id 0 (slot AR nunca renderizado nem reciclado).
     if (block_id == 0u) {
         return float4(0.0, 0.2, 0.8, 1.0);
     }
@@ -368,7 +350,6 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     bool gi_enabled = (flags & 1u) != 0u;
     uint debug_view = (flags >> 1u) & 3u;
 
-	// O composite consome a saída filtrada do atrous (VS-24/T4.2).
     float3 indirect_radiance = filtered_output_image[pixel].rgb;
     if (gi_enabled && debug_view != 1u) {
         final_color += indirect_radiance * albedo;
@@ -377,7 +358,6 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         final_color = indirect_radiance * albedo;
     }
 
-    // VS-20 (REQ-GPL-02): realce do voxel-alvo da mira central.
     if (target_highlight.target_valid != 0u
         && all(int3(floor(world_position)) == target_highlight.target_voxel)) {
         final_color *= 1.4;

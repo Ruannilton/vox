@@ -105,8 +105,6 @@ gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, play
 	}
 }
 
-// VS-19 ETAPA 2: o gate usa o último snapshot publicado; o impulso em si é
-// comando aplicado pela thread de física (que revalida grounded/frozen).
 gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {
 	ZoneN("gameplay_jump")
 	snapshot := physics_body_snapshot(voxel_engine, player_body_handle)

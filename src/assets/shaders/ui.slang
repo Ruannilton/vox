@@ -1,27 +1,22 @@
-// ui.slang — GUI GPU-driven: 1 thread de mesh shader expande 1 UIElement em 1 quad.
-//
-// Entry points: mesh_main (mesh) e frag_main (fragment), mesmo modulo (ui.spv).
+static const uint ELEMENTS_PER_GROUP = 32;
+static const uint FLAG_TEXTURED      = 1u;
 
-static const uint ELEMENTS_PER_GROUP = 32;   // 32 elementos * 4 vértices = 128 vértices; * 2 triângulos = 64
-static const uint FLAG_TEXTURED      = 1u;   // amostra o atlas (R8) como cobertura (texto/ícones)
-
-// 64 bytes — espelha UI_Element em src/ui/ui.odin.
 struct UIElement
 {
-    float4 pos_size;       // x, y, largura, altura (pixels do framebuffer)
-    float4 uv_rect;        // u_min, v_min, u_max, v_max
-    float4 clip_rect;      // x_min, y_min, x_max, y_max (pixels)
+    float4 pos_size;
+    float4 uv_rect;
+    float4 clip_rect;
     uint   color;          // RGBA8 sRGB empacotado (r no byte menos significativo)
-    float  corner_radius;  // pixels
+    float  corner_radius;
     uint   flags;
     uint   reserved;
 };
 
 struct PushConstants
 {
-    float2 screen_size;    // pixels do framebuffer
+    float2 screen_size;
     uint   element_count;
-    uint   target_srgb;    // 1: alvo *_SRGB, entrega linear (o hardware codifica na escrita)
+    uint   target_srgb;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
@@ -32,8 +27,8 @@ struct VertexOut
 {
     float4 position : SV_Position;
     float2 uv       : TEXCOORD0;
-    float2 local    : TEXCOORD1;                 // pixels, relativo ao centro do quad
-    nointerpolation uint element : TEXCOORD2;    // índice no SSBO (atributos constantes lidos no fragment)
+    float2 local    : TEXCOORD1;
+    nointerpolation uint element : TEXCOORD2;
 };
 
 [shader("mesh")]
@@ -48,7 +43,6 @@ void mesh_main(
     uint base  = gid.x * ELEMENTS_PER_GROUP;
     uint count = min(ELEMENTS_PER_GROUP, pc.element_count - base);
 
-    // Valor uniforme no workgroup: chamado por todas as threads.
     SetMeshOutputCounts(count * 4, count * 2);
 
     if (tid < count)
@@ -62,9 +56,8 @@ void mesh_main(
         [ForceUnroll]
         for (uint c = 0; c < 4; c++)
         {
-            float2 corner = float2(c & 1, c >> 1);          // (0,0) (1,0) (0,1) (1,1)
+            float2 corner = float2(c & 1, c >> 1);
             float2 pixel  = origin + corner * size;
-            // Vulkan: NDC y cresce para baixo, igual ao espaço de pixels (sem inverter y).
             float2 ndc = pixel / pc.screen_size * 2.0 - 1.0;
 
             VertexOut v;
@@ -97,7 +90,6 @@ float4 frag_main(VertexOut v) : SV_Target0
 {
     UIElement e = elements[v.element];
 
-    // Clip por elemento: dispensa vkCmdSetScissor e quebra de draw.
     float2 p = v.position.xy;
     if (p.x < e.clip_rect.x || p.y < e.clip_rect.y ||
         p.x >= e.clip_rect.z || p.y >= e.clip_rect.w)
@@ -105,7 +97,6 @@ float4 frag_main(VertexOut v) : SV_Target0
 
     float coverage = 1.0;
 
-    // SampleLevel: não depende de derivadas implícitas depois do discard.
     if ((e.flags & FLAG_TEXTURED) != 0)
         coverage *= atlas.SampleLevel(v.uv, 0).r;
 
@@ -122,7 +113,6 @@ float4 frag_main(VertexOut v) : SV_Target0
         float((e.color >> 16) & 0xFF),
         float((e.color >> 24) & 0xFF)) / 255.0;
 
-    // Alvo *_SRGB: o hardware codifica na escrita; entregamos linear somente nesse caso.
     if (pc.target_srgb != 0)
         c.rgb = srgb_to_linear(c.rgb);
     c.a *= coverage;

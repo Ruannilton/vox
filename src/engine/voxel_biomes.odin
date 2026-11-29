@@ -13,7 +13,6 @@ MAX_BIOMES :: 16
 MAX_BIOME_LAYERS_PER_BIOME :: 8
 MAX_BIOME_LAYERS_TOTAL :: 64
 
-// Defaults documentados (REQ-BIO-01).
 BIOME_DEFAULT_SEED :: 1337
 BIOME_DEFAULT_DISTORTION :: f32(24)
 BIOME_DEFAULT_TRANSITION_THRESHOLD :: f32(0.15)
@@ -148,7 +147,6 @@ biomes_load :: proc() {
 	)
 }
 
-// Globais: campos ausentes usam os defaults documentados da spec.
 @(private)
 biomes_parse_globals :: proc(global: Maybe(biomes_json_global), path: string) {
 	g := BiomeGlobals {
@@ -244,7 +242,7 @@ biomes_parse_biomes :: proc(json_biomes: []biomes_json_biome, block_ids: map[str
 		}
 		surface_id := biomes_resolve_block(ctx, "blocoSuperficie", json_biome.bloco_superficie.?, block_ids)
 		subsurface_id := biomes_resolve_block(ctx, "blocoSubsuperficie", json_biome.bloco_subsuperficie.?, block_ids)
-		deep_id := subsurface_id // default documentado: blocoProfundo = blocoSubsuperficie
+		deep_id := subsurface_id
 		if json_biome.bloco_profundo != nil && json_biome.bloco_profundo.? != "" {
 			deep_id = biomes_resolve_block(ctx, "blocoProfundo", json_biome.bloco_profundo.?, block_ids)
 		}
@@ -268,7 +266,6 @@ biomes_parse_biomes :: proc(json_biomes: []biomes_json_biome, block_ids: map[str
 
 		definition := BiomeDefinition {
 			centro_climatico = center,
-			// alturaBase é clampada a [1, 32767] (documentado; não é rejeição).
 			altura_base = clamp(base_height, BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT),
 			bloco_superficie = surface_id,
 			bloco_subsuperficie = subsurface_id,
@@ -312,7 +309,6 @@ biomes_parse_layer :: proc(ctx: string, json_layer: biomes_json_layer, index: in
 	}
 }
 
-// Enumerações por nome — valor desconhecido é rejeição fatal (sem fallback).
 @(private)
 biomes_parse_enum :: proc(ctx: string, field: string, value: Maybe(string), args: ..any) -> u32 {
 	if value == nil || value.? == "" {
@@ -332,7 +328,6 @@ biomes_parse_enum :: proc(ctx: string, field: string, value: Maybe(string), args
 	biomes_fatal("{}: '{}' desconhecido: '{}' (conhecidos: {})", ctx, field, name, known)
 }
 
-// Nome de bloco → id do registry global (VS-12). Inexistente → fatal.
 @(private)
 biomes_resolve_block :: proc(ctx: string, field: string, name: string, block_ids: map[string]u32) -> u32 {
 	id, ok := block_ids[name]

@@ -1,7 +1,3 @@
-
-// ----------------------------------------------------------------------------
-// Constantes globais
-// ----------------------------------------------------------------------------
 static const int  CHUNK_SIZE        = 32;
 static const uint CHUNK_VOXEL_COUNT = 32 * 32 * 32;
 
@@ -11,16 +7,9 @@ static const int3 BRICKS_PER_CHUNK_AXIS = int3(8, 16, 8);
 static const uint BRICKS_PER_CHUNK      = 1024;
 
 static const int3 BRICKS_PER_COARSE_CELL = int3(2, 4, 2);
-static const uint COARSE_CELLS_PER_CHUNK = 64; // 4 x 4 x 4 células (8/2, 16/4, 8/4)
+static const uint COARSE_CELLS_PER_CHUNK = 64;
 static const uint COARSE_WORDS_PER_CHUNK = 2;
-// CAMINHO B: 2 bits de subdivisão por brick = 64 words por chunk.
 static const uint SUBDIVISION_WORDS_PER_CHUNK = 64;
-// Layout do pool de ocupação por chunk (VS-23/T0.1: +1024 words de opacidade):
-//   [0..1024)    = 1 word de ocupação por brick
-//   [1024..1026) = 64 bits de coarse cells
-//   [1026..1090) = 2 bits de subdivisão por brick (caminho B)
-//   [1090..2114) = 1 word de solidez por brick (subset da ocupação)
-//   [2114..3138) = 1 word de opacidade por brick (opaco = !NON_SOLID && !TRANSPARENT)
 // Layout do pool de ocupação (por chunk):
 //   [0..1024)    = 1 word de ocupação por brick
 //   [1024..1026) = 64 bits de coarse cells
@@ -29,17 +18,14 @@ static const uint SUBDIVISION_WORDS_PER_CHUNK = 64;
 //   [2114..3138) = 1 word de opacidade por brick
 //   [3138..3170) = 1 bit por brick: candidato a interseção de raio
 //                  (heavy, ou template leve VMESH && !FULL_CUBE && triangle_count > 0)
-//                  — consumido por heavy.slang (fila heavy do primário filtra por HEAVY)
-//                  e pelo DDA de lighting.slang/rt.slang (VS-24)
 static const uint HEAVY_BRICK_WORDS_PER_CHUNK = 32;
-static const uint HEAVY_BRICK_WORD_BASE       = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK; // 3138
+static const uint HEAVY_BRICK_WORD_BASE       = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK;
 static const uint OCCUPANCY_WORDS_PER_CHUNK   = 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
-                                              + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK; // 3170
-static const uint SUBDIVISION_WORD_BASE     = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK; // 1026
-static const uint SOLID_WORD_BASE           = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK; // 1090
-static const uint OPAQUE_WORD_BASE          = SOLID_WORD_BASE + BRICKS_PER_CHUNK; // 2114
+                                              + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK;
+static const uint SUBDIVISION_WORD_BASE     = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK;
+static const uint SOLID_WORD_BASE           = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK;
+static const uint OPAQUE_WORD_BASE          = SOLID_WORD_BASE + BRICKS_PER_CHUNK;
 
-// Paleta: 8 planos, 256 entradas — slot 0 é SEMPRE ar (invariante do B3).
 static const uint MATERIAL_PLANE_COUNT_MAXIMUM = 8;
 static const uint MATERIAL_WORDS_PER_CHUNK     = MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK;
 static const uint PALETTE_SIZE_MAXIMUM         = 256;
@@ -51,16 +37,13 @@ static const uint SPECIAL_RECORDS_PER_CHUNK    = 256;
 static const uint CHUNK_FLAG_EMPTY            = 1;
 static const uint CHUNK_FLAG_PALETTE_OVERFLOW = 2;
 
-// ----------------------------------------------------------------------------
-// VS-27 (ADR-LOD1): LOD coarse 8³ por chunk — grade x-contígua x|z<<3|y<<6,
-// separada do mirror y-contíguo e do scratch full. Célula = 4³ voxels.
-// ----------------------------------------------------------------------------
+// Grade coarse 8³ x-contígua: x|z<<3|y<<6
 static const int  COARSE_GRID_SIZE               = 8;
-static const uint COARSE_CELL_COUNT              = 512;  // 8³
-static const uint COARSE_OCCUPANCY_WORDS_PER_SLOT = 16;  // 512 bits
-static const uint COARSE_VOXEL_SCALE             = 4;    // voxels full por célula
-static const int  COARSE_REGION_SIZE             = 2;    // região 2³ para o greedy (F2)
-static const uint COARSE_REGIONS_PER_CHUNK       = 64;   // 4³ regiões
+static const uint COARSE_CELL_COUNT              = 512;
+static const uint COARSE_OCCUPANCY_WORDS_PER_SLOT = 16;
+static const uint COARSE_VOXEL_SCALE             = 4;
+static const int  COARSE_REGION_SIZE             = 2;
+static const uint COARSE_REGIONS_PER_CHUNK       = 64;
 static const uint COARSE_WORK_QUEUE_STATE_WORDS  = 8;
 // Item coarse (u32): bits 0..15 = visible_index | bits 16..21 = região 2³ (0..63)
 //                    | bits 22..23 = flags de transição | bits 24..31 = 0
@@ -73,25 +56,23 @@ static const uint COARSE_ITEM_TRANSITION_MASK  = 0x3u;
 static const uint MESH_VERTEX_MAXIMUM   = 256;
 static const uint MESH_TRIANGLE_MAXIMUM = 192;
 
-// CAMINHO B: limites do contrato de carga de templates.
-static const uint MAX_TEMPLATE_VERTICES  = 32; // por voxel; subdivisão x4 => 8*32 = 256
-static const uint MAX_TEMPLATE_TRIANGLES = 24; // pior-caso por voxel; x4 => 8*24 = 192
+static const uint MAX_TEMPLATE_VERTICES  = 32;
+static const uint MAX_TEMPLATE_TRIANGLES = 24;
 static const uint TEMPLATE_FLAG_HAS_FLUSH_FACES = 1;
 static const uint TEMPLATE_FLAG_HEAVY           = 2;
 static const uint TEMPLATE_FLAG_FULL_CUBE       = 4;
 static const uint TEMPLATE_FLAG_VMESH           = 8;
-static const uint TEMPLATE_FLAG_SPARSE_PRESENT  = 16; // v3: seção sparse voxel 32³ (VS-26/ADR-PT2)
-static const uint CULL_FACE_NEVER = 7; // triângulo nunca culpado (interior/diagonal)
+static const uint TEMPLATE_FLAG_SPARSE_PRESENT  = 16;
+static const uint CULL_FACE_NEVER = 7;
 static const uint CULL_MASK_NEVER_BIT           = 0x40u; // bits 0..5 = faces; bit 6 = nunca cull
 
-// VS-26: grade sparse 32³ por template — bitmask 1.024 words, paleta 256 RGBA8,
+// Grade sparse 32³ por template — bitmask 1.024 words, paleta 256 RGBA8,
 // índices de cor u8 por célula; índice linear x-contíguo x + 32*(z + 32*y).
 static const uint SPARSE_GRID_SIZE      = 32;
-static const uint SPARSE_BITMASK_WORDS  = 1024;  // 32³ / 32
+static const uint SPARSE_BITMASK_WORDS  = 1024;
 static const uint SPARSE_PALETTE_MAX    = 256;
-static const uint SPARSE_CELL_COUNT     = 32768; // 32³
+static const uint SPARSE_CELL_COUNT     = 32768;
 
-// Limites por meshlet pesado
 static const uint HEAVY_MESHLET_MAX_VERTICES  = 64;
 static const uint HEAVY_MESHLET_MAX_TRIANGLES = 126;
 static const uint HEAVY_QUEUE_CAPACITY        = 16384;
@@ -109,32 +90,27 @@ static const uint WORK_QUEUE_APPEND_COUNT_WORD = 0;
 static const uint WORK_QUEUE_OVERFLOW_WORD     = 1;
 static const uint WORK_QUEUE_INDIRECT_X_WORD   = 2;
 
-static const uint MAX_EDITS_PER_FLUSH            = 4096; // edições por flush (16 KiB no ring)
-static const uint MAX_EDIT_JOBS_PER_FLUSH        = 256;  // chunks tocados por flush
-static const uint MAX_EDITS_PER_CHUNK_PER_FLUSH  = 1024; // teto por workgroup
+static const uint MAX_EDITS_PER_FLUSH            = 4096;
+static const uint MAX_EDIT_JOBS_PER_FLUSH        = 256;
+static const uint MAX_EDITS_PER_CHUNK_PER_FLUSH  = 1024;
 
-static const uint EDIT_HASH_CAPACITY = 512;              // 2x a paleta: load factor <= 0,5
+static const uint EDIT_HASH_CAPACITY = 512;
 static const uint EDIT_HASH_EMPTY     = 0xFFFFFFFFu;
 static const uint EDIT_HASH_TOMBSTONE = 0xFFFFFFFEu;
-static const uint EDIT_REFCLAIMED     = 0x80000000u; // refcount em fluxo (alocação reivindicou, ainda publicando)
-// Sentinelas de shared_edit_new_slot (nunca colidem com índices 0..255).
+static const uint EDIT_REFCLAIMED     = 0x80000000u;
 static const uint EDIT_SLOT_NOOP     = 0xFFFFFFFFu;
 static const uint EDIT_SLOT_REJECTED = 0xFFFFFFFEu;
 static const uint EDIT_COUNTED_FLAG  = 0x80000000u; // bit alto: refcount já saiu contado da Fase 1
-// Códigos escritos em edit_results (a CPU lê o ring 2 frames depois).
 static const uint EDIT_RESULT_APPLIED               = 0;
 static const uint EDIT_RESULT_NOOP                  = 1;
 static const uint EDIT_RESULT_REJECTED_PALETTE_FULL = 2;
 static const uint EDIT_RESULT_REJECTED_OVERFLOW     = 3;
 
-// ----------------------------------------------------------------------------
-// Estruturas (espelhadas em src/engine — std430)
-// ----------------------------------------------------------------------------
 struct ChunkGenerationJob {
     int3 chunk_world_origin;
     uint storage_slot_index;
     int  mirror_ring_slot;
-    uint _padding[3]; // 32 B totais (múltiplo de 16) — casar com o Odin
+    uint _padding[3];
 };
 
 struct ChunkHeader {
@@ -152,19 +128,17 @@ struct SpecialVoxelRecord {
     uint block_identifier;
 }
 
-// 32 B, espelha SparseVoxelHeader do .vmesh v3 (VS-26)
 struct SparseVoxelHeader {
-    uint grid_dimension; // 32
-    uint source_size_x;  // dimensões Y-up do modelo antes do downsample
+    uint grid_dimension;
+    uint source_size_x;
     uint source_size_y;
     uint source_size_z;
-    uint palette_count;  // 1..256
-    uint occupied_count; // 1..32768
+    uint palette_count;
+    uint occupied_count;
     uint reserved_0;
     uint reserved_1;
 }
 
-// 32 B std430, espelha SparseTemplateDescriptor do Odin (VS-26) — um por mesh_template.
 struct SparseTemplateDescriptor {
     uint bitmask_word_offset;
     uint palette_offset;
@@ -177,65 +151,64 @@ struct SparseTemplateDescriptor {
 };
 
 struct BlockDefinition {
-    uint   mesh_template_index; // 0
-    uint   pbr_texture_index;   // 4
-    uint   flags;               // 8
-    uint   albedo_faces[6];     // 12..36
-    uint   rotation;            // 36
-    uint   padding_2;           // 40
-    uint   padding_3;           // 44
-    float3 emission_color;      // 48..60 (offset múltiplo de 16)
-    float  base_roughness;      // 60
-    float  base_metallic;       // 64
-    uint   padding_4;           // 68
-    uint   padding_5;           // 72
-    uint   padding_6;           // 76
+    uint   mesh_template_index;
+    uint   pbr_texture_index;
+    uint   flags;
+    uint   albedo_faces[6];
+    uint   rotation;
+    uint   padding_2;
+    uint   padding_3;
+    float3 emission_color;
+    float  base_roughness;
+    float  base_metallic;
+    uint   padding_4;
+    uint   padding_5;
+    uint   padding_6;
 };
 
 struct MeshTemplate {
-    uint vertex_offset;   // no pool template_vertices
-    uint vertex_count;    // pesado: 0
-    uint triangle_offset; // no pool template_triangles
-    uint triangle_count;  // pesado: 0 (o caminho de brick ignora)
-    uint worst_case_tris; // pesado: 0
-    uint flags;           // HAS_FLUSH_FACES | HEAVY | FULL_CUBE | VMESH
+    uint vertex_offset;
+    uint vertex_count;
+    uint triangle_offset;
+    uint triangle_count;
+    uint worst_case_tris;
+    uint flags;
     uint uv_offset;
-    uint heavy_index;     // índice em heavy_templates (LOD 0), válido se HEAVY
+    uint heavy_index;
 }
 
-
 struct BiomeGlobals {
-    float2 offset_mundial;        // 0..8 (float2 alinhado a 8)
-    uint   semente;               // 8
-    uint   num_biomas;            // 12
-    uint   num_camadas_total;     // 16
-    float  forca_distorcao;       // 20
-    float  limiar_transicao;      // 24
-    float  frequencia_temperatura;// 28
-    float  frequencia_umidade;    // 32
-    uint   _padding[3];           // 36..48 (stride múltiplo de 16)
+    float2 offset_mundial;
+    uint   semente;
+    uint   num_biomas;
+    uint   num_camadas_total;
+    float  forca_distorcao;
+    float  limiar_transicao;
+    float  frequencia_temperatura;
+    float  frequencia_umidade;
+    uint   _padding[3];
 };
 
 struct BiomeDefinition {
-    float2 centro_climatico;      // 0..8 (T, H)
-    float  altura_base;           // 8
-    uint   bloco_superficie;      // 12
-    uint   bloco_subsuperficie;   // 16
-    uint   bloco_profundo;        // 20
-    uint   profundidade_subsuperficie; // 24
-    uint   layer_start;           // 28
-    uint   layer_count;           // 32
-    uint   flags;                 // 36
-    uint   _padding[2];           // 40..48 (stride múltiplo de 16)
+    float2 centro_climatico;
+    float  altura_base;
+    uint   bloco_superficie;
+    uint   bloco_subsuperficie;
+    uint   bloco_profundo;
+    uint   profundidade_subsuperficie;
+    uint   layer_start;
+    uint   layer_count;
+    uint   flags;
+    uint   _padding[2];
 };
 
 struct BiomeNoiseLayer {
-    float amplitude;              // 0
-    float frequencia;             // 4
-    uint  oitavas;                // 8
-    uint  tipo;                   // 12
-    uint  operacao;               // 16
-    uint  _padding[3];            // 20..32 (stride múltiplo de 16)
+    float amplitude;
+    float frequencia;
+    uint  oitavas;
+    uint  tipo;
+    uint  operacao;
+    uint  _padding[3];
 };
 
 struct PushConstants {
@@ -244,48 +217,45 @@ struct PushConstants {
     uint   visible_chunk_offset;
     uint   batch_job_offset;
     uint   edit_job_offset;
-    uint   visible_chunk_capacity; // VS-08 (REQ-CFG-06): 88 -> 92 B
+    uint   visible_chunk_capacity;
 };
 
 struct VisibleChunk {
     int3 chunk_world_origin;
     uint storage_slot_index;
     uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z (mesma de FACE_NORMALS)
-    uint transition_flags;  // VS-27/T3.1: bits 0..1 = modo dither (0 inativo, 1 saindo, 2 entrando); demais = 0
-    uint transition_param;  // peso do dither 0..255; 0 fora de transição
+    uint transition_flags;  // bits 0..1 = modo dither (0 inativo, 1 saindo, 2 entrando); demais = 0
+    uint transition_param;
 }
 
-// VS-27: header coarse por slot (16 B) — sem paleta B3/planos/mirror.
 struct CoarseChunkHeader {
-    uint flags;           // CHUNK_FLAG_EMPTY quando nenhuma célula ocupada
-    uint occupied_count;  // células ocupadas (0..512)
-    uint revision;        // revisão E1 agregada (F3); 0 = worldgen puro
+    uint flags;
+    uint occupied_count;
+    uint revision;
     uint reserved;
 }
 
-// VS-27: espelha VisibleChunk (48 B); flags/transição nos 2 words finais.
 struct VisibleCoarseChunk {
     int3 chunk_world_origin;
     uint storage_slot_index;
     uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z; ausente = NEIGHBOR_SLOT_INVALID
     uint transition_flags;  // bits 0..1 = estado de transição (F3); demais = 0
-    uint transition_param;  // peso/parâmetro do dither (F3); 0 fora de transição
+    uint transition_param;
 }
 
-// VS-27: job de geração coarse (32 B).
 struct CoarseGenerationJob {
     int3 chunk_world_origin;
     uint storage_slot_index;
     uint revision;
     uint generation;
-    uint source_full_slot; // slot full de origem (regeneração E1) ou 0xFFFFFFFF = worldgen
+    uint source_full_slot;
     uint reserved;
 };
 
 struct EditChunkJob {
     uint storage_slot_index;
     uint first_edit;
-    uint edit_count; // <= MAX_EDITS_PER_CHUNK_PER_FLUSH
+    uint edit_count;
     uint _padding;
 };
 
@@ -301,10 +271,9 @@ struct MeshVertex {
     uint   block_id       : BLENDINDICES;
     float2 uv             : TEXCOORD0;
     uint   color          : COLOR0;
-    uint   transition     : TEXCOORD1; // VS-27/T3.1: bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255
+    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255
 };
 
-// 16 B, espelha HeavyTemplate do vox2vmesh v2
 struct HeavyTemplate {
     uint  meshlet_base;
     uint  meshlet_count;
@@ -312,13 +281,12 @@ struct HeavyTemplate {
     float lod_error;
 };
 
-// 48 B, espelha TemplateMeshlet do vox2vmesh v2
 struct TemplateMeshlet {
     uint  vertex_offset;
     uint  vertex_count;
     uint  triangle_offset;
     uint  triangle_count;
-    uint  uv_offset;      // NO_TEMPLATE_UV_OFFSET (cor vem de template_colors)
+    uint  uv_offset;
     uint  cull_mask;      // bits 0..5 = faces; bit 6 = nunca cull
     float center_x;
     float center_y;
@@ -328,10 +296,9 @@ struct TemplateMeshlet {
     float cone_cutoff;
 };
 
-// 12 B, item da fila de trabalho pesada
 struct HeavyWorkItem {
     uint chunk_voxel;     // visible_index (16 bits) | dense_index (15 bits) << 16
-    uint meshlet;         // índice global em template_meshlets
+    uint meshlet;
     uint block_id;
 };
 
@@ -348,7 +315,7 @@ struct HeavyWorkItem {
 [[vk::binding(6, 0)]] StructuredBuffer<VisibleChunk>         visible_chunks;
 [[vk::binding(7, 0)]] StructuredBuffer<BlockDefinition>      global_block_registry;
 [[vk::binding(8, 0)]] Sampler2DArray                         block_albedo_textures;
-[[vk::binding(9, 0)]] Sampler2DArray                         block_pbr_textures; // dummy nesta fatia (ADR-B7)
+[[vk::binding(9, 0)]] Sampler2DArray                         block_pbr_textures;
 [[vk::binding(10, 0)]] StructuredBuffer<MeshTemplate>        mesh_templates;
 [[vk::binding(11, 0)]] StructuredBuffer<float4>              template_vertices;
 [[vk::binding(12, 0)]] StructuredBuffer<uint>                template_triangles;
@@ -371,39 +338,30 @@ struct TargetHighlight {
 [[vk::binding(23, 0)]] StructuredBuffer<BiomeNoiseLayer>    biome_noise_layers;
 [[vk::binding(24, 0)]] StructuredBuffer<BiomeGlobals>      biome_globals;
 
-// ----------------------------------------------------------------------------
-// VS-23 (ADR-L1): iluminação híbrida por ray casting na GPU
-// ----------------------------------------------------------------------------
-// UBO atualizado por frame (binding 25, dinâmico por frame no host).
 struct LightGlobals {
-    float4 sun_direction;   // xyz: direção PARA o sol, normalizada
-    float4 sun_color;       // rgb
-    float4 sky_zenith;      // rgb
-    float4 sky_horizon;     // rgb
-    int4   grid_min_chunk;  // xyz: coordenada do primeiro chunk do chunk_grid
-    int4   grid_dim_chunks; // xyz: dimensões do chunk_grid
+    float4 sun_direction;
+    float4 sun_color;
+    float4 sky_zenith;
+    float4 sky_horizon;
+    int4   grid_min_chunk;
+    int4   grid_dim_chunks;
     float4 params;          // x: shadow_max_distance, y: ao_strength, z: block_light_strength
     float4 dynamic_light_position_radius[2];
     float4 dynamic_light_color[2];
     uint4  counts;          // x: dynamic_light_count, y: debug_mode (0 normal, 1 sombra, 2 AO, 3 block light)
 };
 [[vk::binding(25, 0)]] ConstantBuffer<LightGlobals>  light_globals;
-// Coordenada de chunk -> slot ou NEIGHBOR_SLOT_INVALID (VS-23/T0.2).
 [[vk::binding(26, 0)]] StructuredBuffer<uint>        chunk_grid;
-// Volume RGB de block light: uint16 por voxel, 4 bits por canal (VS-23/T3.1).
+// Volume RGB de block light: uint16 por voxel, 4 bits por canal.
 [[vk::binding(27, 0)]] RWStructuredBuffer<uint16_t> light_pool;
-// Jobs de relight do frame, reescrito pela CPU por frame (VS-23/T3.1).
 [[vk::binding(28, 0)]] StructuredBuffer<LightJob>    light_jobs;
 
-// Novos bindings para malhas pesadas (.vmesh)
 [[vk::binding(29, 0)]] StructuredBuffer<HeavyTemplate>   heavy_templates;
 [[vk::binding(30, 0)]] StructuredBuffer<TemplateMeshlet> template_meshlets;
 [[vk::binding(31, 0)]] RWStructuredBuffer<uint>          heavy_queue_state;
 [[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem> heavy_queue_items;
 [[vk::binding(33, 0)]] StructuredBuffer<uint>            template_colors;
 
-// VS-27 (ADR-LOD1): LOD coarse — bindings novos após 33, sem renumerar 0..33
-// e sem exposição ao set 1 de RT.
 [[vk::binding(34, 0)]] StructuredBuffer<CoarseGenerationJob> coarse_generation_jobs;
 [[vk::binding(35, 0)]] RWStructuredBuffer<uint>              coarse_occupancy_pool;
 [[vk::binding(36, 0)]] RWStructuredBuffer<uint16_t>          coarse_material_pool;
@@ -411,7 +369,6 @@ struct LightGlobals {
 [[vk::binding(38, 0)]] StructuredBuffer<VisibleCoarseChunk>  coarse_visible_chunks;
 [[vk::binding(39, 0)]] RWStructuredBuffer<uint>              coarse_work_queue;
 
-// VS-26/T3.1: pools sparse de templates (set 1, somente-leitura; escritos só no upload).
 // sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).
 [[vk::binding(8, 1)]] StructuredBuffer<SparseTemplateDescriptor> sparse_template_descriptors;
 [[vk::binding(9, 1)]] StructuredBuffer<uint>                     sparse_bitmasks;
@@ -425,17 +382,17 @@ uint work_queue_base_words() {
 
 
 float4[6] frustum_planes_from_vp(column_major float4x4 vp) {
-    float4 r0 = vp[0]; // clip.x = r0 · p
-    float4 r1 = vp[1]; // clip.y = r1 · p
-    float4 r2 = vp[2]; // clip.z = r2 · p
-    float4 r3 = vp[3]; // clip.w = r3 · p
+    float4 r0 = vp[0];
+    float4 r1 = vp[1];
+    float4 r2 = vp[2];
+    float4 r3 = vp[3];
     float4[6] planes;
-    planes[0] = r3 + r0; // left:   x_ndc >= -1
-    planes[1] = r3 - r0; // right:  x_ndc <=  1
-    planes[2] = r3 + r1; // bottom: y_ndc >= -1
-    planes[3] = r3 - r1; // top:    y_ndc <=  1
-    planes[4] = r2;      // near:   z_ndc >=  0
-    planes[5] = r3 - r2; // far:    z_ndc <=  1
+    planes[0] = r3 + r0;
+    planes[1] = r3 - r0;
+    planes[2] = r3 + r1;
+    planes[3] = r3 - r1;
+    planes[4] = r2;
+    planes[5] = r3 - r2;
     [unroll]
     for (uint i = 0; i < 6; i++) {
         planes[i] /= length(planes[i].xyz);
@@ -458,13 +415,10 @@ bool aabb_outside_frustum(float3 box_min, float3 box_max, float4 planes[6]) {
 }
 
 uint pack_work_item(uint visible_index, uint brick_index, uint part, uint subdivision) {
-    // VS-09 (REQ-WID-01): visible_index 16 bits — layout 16|10|2|2
+    // visible_index 16 bits — layout 16|10|2|2
     return (visible_index & 0xFFFFu) | ((brick_index & 1023u) << 16u) | ((part & 3u) << 26u) | ((subdivision & 3u) << 28u);
 }
 
-// ----------------------------------------------------------------------------
-// Funções auxiliares de coordenadas
-// ----------------------------------------------------------------------------
 uint brick_index_from_coordinate(int3 coord) { return uint(coord.x) + 8u * (uint(coord.z) + 8u * uint(coord.y)); }
 int3 brick_coordinate_from_index(uint index) { return int3(int(index & 7u), int(index >> 6u), int((index >> 3u) & 7u)); }
 uint bit_index_from_local_coordinate(int3 coord) { return uint(coord.x) + 4u * (uint(coord.z) + 4u * uint(coord.y)); }
@@ -477,10 +431,10 @@ uint coarse_cell_index_from_brick_coordinate(int3 coord) { int3 cell = coord / B
 static const int3 FACE_NORMALS[6] = { int3(1,0,0), int3(-1,0,0), int3(0,1,0), int3(0,-1,0), int3(0,0,1), int3(0,0,-1) };
 
 static const uint ROTATED_FACE[24] = {
-    0, 1, 2, 3, 4, 5,  // r=0: identidade
-    5, 4, 2, 3, 0, 1,  // r=1: +X->-Z, -X->+Z, +Z->+X, -Z->-X
-    1, 0, 2, 3, 5, 4,  // r=2: 180°
-    4, 5, 2, 3, 1, 0,  // r=3
+    0, 1, 2, 3, 4, 5,
+    5, 4, 2, 3, 0, 1,
+    1, 0, 2, 3, 5, 4,
+    4, 5, 2, 3, 1, 0,
 };
 
 uint read_brick_occupancy(uint slot, int3 coord) {
@@ -498,8 +452,6 @@ bool is_voxel_solid_local(uint slot, int3 coord) {
     return ((solidity >> bit_index_from_local_coordinate(coord % BRICK_SIZE)) & 1u) != 0;
 }
 
-// Redirecionamento B2 no nível de brick: resolve (slot, coord local) de um
-// brick vizinho entre chunks; falso se o vizinho não tem slot publicado.
 bool resolve_brick_slot(uint slot, int3 brick_coord, uint neighbor_slots[6], out uint out_slot, out int3 out_local) {
     out_slot = slot;
     out_local = brick_coord;
@@ -546,12 +498,10 @@ bool is_brick_occluded(uint slot, uint occupancy_word, int3 brick_coord, uint ne
 }
 
 bool block_is_solid(uint block_id) {
-    // id 0 (AR) nunca é sólido; NON_SOLID marca planta/folhagem.
     return block_id != 0u &&
         (global_block_registry[block_id].flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u;
 }
 
-// Solidez pré-calculada no pack/E1: um bit por voxel, sem decodificar paleta.
 bool is_voxel_solid(uint slot, int3 coord, uint neighbor_slots[6]) {
     uint use_slot = slot;
     int3 local = coord;
@@ -591,7 +541,6 @@ uint compute_visible_face_mask(uint slot, int3 coord, int3 chunk_world_origin, f
     return face_mask;
 }
 
-// Convenção r=1: (x,z) -> (z, 1-x).
 float3 rotate_vertex_yaw(float3 p, uint r) {
     switch (r & 3u) {
     case 1:  return float3(p.z, p.y, 1.0 - p.x);
@@ -631,11 +580,6 @@ uint read_palette_index_at(uint slot, uint plane_count, int3 coord) {
     return palette_index;
 }
 
-// ----------------------------------------------------------------------------
-// VS-23 (ADR-L1): helpers de iluminação (grid global, opacidade, block light)
-// ----------------------------------------------------------------------------
-
-// Opaco = bloqueia luz (sombra/AO): nem ar, nem NON_SOLID, nem TRANSPARENT.
 bool block_is_opaque(uint block_id) {
     return block_id != 0u &&
         (global_block_registry[block_id].flags &
@@ -649,7 +593,6 @@ uint chunk_slot_at(int3 chunk_coord) {
     return chunk_grid[uint(rel.x) + uint(dim.x) * (uint(rel.z) + uint(dim.z) * uint(rel.y))];
 }
 
-// Máscara de opacidade de um voxel mundial; fora do grid = aberto.
 bool opaque_at_world(int3 w) {
     uint slot = chunk_slot_at(w >> 5);
     if (slot == NEIGHBOR_SLOT_INVALID) return false;
@@ -661,7 +604,7 @@ bool opaque_at_world(int3 w) {
 
 uint light_index(uint slot, int3 l) { return slot * CHUNK_VOXEL_COUNT + dense_index_from_coordinate(l); }
 uint3 unpack_block_light(uint v)       { return uint3(v & 15u, (v >> 4u) & 15u, (v >> 8u) & 15u); }
-// bits 12..15 reservados (skylight fica fora de escopo na VS-23).
+// bits 12..15 reservados.
 uint  pack_block_light(uint3 c)        { return c.x | (c.y << 4u) | (c.z << 8u); }
 
 uint3 block_light_at_world(int3 w) {

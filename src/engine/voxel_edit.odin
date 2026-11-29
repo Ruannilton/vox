@@ -36,7 +36,7 @@ EditManager :: struct {
 // x | z<<5 | y<<10.
 
 ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {
-	if block_id > 65535 do return // fora do domínio de 16 bits do registro do lote
+	if block_id > 65535 do return
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_enqueue(ve, VoxelEditRequest{world_voxel, block_id})
 	tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
@@ -51,7 +51,7 @@ ve_retry_empty_edits :: proc(ve: ^VoxelEngine) {
 		chunk, _ := voxel_chunk_and_index(request.world_voxel)
 		record, found := ve.active_chunks[chunk]
 		if found && record.state == .EMPTY {
-			if request.block_id == 0 do continue // ar-em-ar: descartar
+			if request.block_id == 0 do continue
 			ve_try_materialize_empty(ve, chunk)
 		}
 		append(&kept, request)
@@ -147,7 +147,6 @@ edit_ring_write_legacy :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 			rejected,
 		)
 		if previous.edit_count <= 128 {
-			// TEMPORÁRIO (diagnóstico): par (edição packed, código) por posição.
 			for i in 0 ..< previous.edit_count {
 				packed := voxel_gpu.voxel_edits_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
 				code := voxel_gpu.edit_results_mapped[frame_idx * MAX_EDITS_PER_FLUSH + int(i)]
@@ -171,7 +170,7 @@ edit_ring_write_legacy :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 	edits_base := frame_idx * MAX_EDITS_PER_FLUSH
 	for job, i in ve.edit.staged_jobs {
 		global_job := job
-		global_job.first_edit += u32(edits_base) // índice global no ring (shader usa direto)
+		global_job.first_edit += u32(edits_base)
 		voxel_gpu.edit_jobs_mapped[jobs_base + i] = global_job
 	}
 	for packed_edit, i in ve.edit.staged_edits {
@@ -207,8 +206,6 @@ edit_collect_feedback :: proc(ve: ^VoxelEngine, frame_idx: int) {
 	ve.edit.stats_rejected += u64(rejected)
 	if applied > 0 {
 		voxel_rt.history_valid = false
-		// VS-27/T3.2: marca dirty o coarse dos chunks com edição efetivamente
-		// aplicada — regeneração agrega do slot full (journal já materializado).
 		edit_base := int(frame_idx) * MAX_EDITS_PER_FLUSH
 		jobs_base := int(frame_idx) * MAX_EDIT_JOBS_PER_FLUSH
 		for j in 0 ..< previous.job_count {
@@ -315,10 +312,10 @@ ve_try_materialize_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> bo
 
 @(private)
 edit_defer_to_pending :: proc(ve: ^VoxelEngine, chunk: ChunkCoordinate, request: VoxelEditRequest) {
-	list := ve.edit.pending[chunk] // dynamic array compartilha o backing
+	list := ve.edit.pending[chunk]
 	for &existing in list {
 		if existing.world_voxel == request.world_voxel {
-			existing.block_id = request.block_id // última escrita vence
+			existing.block_id = request.block_id
 			ve.edit.pending[chunk] = list
 			return
 		}
@@ -432,7 +429,6 @@ flush_voxel_edits :: proc(ve: ^VoxelEngine) {
 
 @(private)
 mirror_reconcile_ring_position :: proc(ve: ^VoxelEngine, frame_idx: int, counts: EditRingCounts, index: u32) {
-	// job que cobre a posição (edições contíguas por chunk)
 	job: EditChunkJob
 	found_job := false
 	for j in 0 ..< counts.job_count {
@@ -444,7 +440,6 @@ mirror_reconcile_ring_position :: proc(ve: ^VoxelEngine, frame_idx: int, counts:
 	}
 	if !found_job do return
 
-	// slot -> coordenada do chunk (busca reversa; caminho raro de rejeição)
 	coord: ChunkCoordinate
 	found_coord := false
 	for c, record in ve.active_chunks {

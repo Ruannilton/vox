@@ -159,7 +159,6 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 					&push_constants,
 				)
 
-				// VS-16 (REQ-GPU-02/03): zonas GPU do contexto compute.
 				tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_COMPUTE)
 
 				compute_pool := telemetry.compute_pools[ring_index]
@@ -246,7 +245,6 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 
 	voxel_engine_update(ve, {f32(camera_chunk.x * CHUNK_SIZE), f32(camera_chunk.y * CHUNK_SIZE), f32(camera_chunk.z * CHUNK_SIZE)})
 	edit_update(ve, frame_index)
-	// VS-23/T0.2: recentralização do chunk_grid acompanha a câmera.
 	light_service_grid(ve, camera_chunk)
 	if TracingIsConnected() {
 		PlotInt("ram_mirror_pages_live", i64(ve.mirror.stats_pages_live))

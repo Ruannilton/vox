@@ -35,8 +35,6 @@ PhysicsBody :: struct {
 	frozen_materialized_snapshot: u64,
 }
 
-// VS-19 ETAPA 2: snapshot publicado pela thread de física (60 Hz); a main lê
-// cópias sob command_mutex e nunca toca PhysicsBody diretamente.
 PhysicsBodySnapshot :: struct {
 	position:          [3]f32,
 	previous_position: [3]f32,
@@ -189,9 +187,6 @@ physics_command_jump :: proc(voxel_engine: ^VoxelEngine, handle: PhysicsHandle) 
 
 PHYSICS_THREAD_TICK_SECONDS :: f64(1.0 / 60.0)
 
-// VS-19 ETAPA 2: thread dedicada a 60 Hz com clock próprio. Ordem de locks:
-// command_mutex (comandos/bodies/snapshots) → mirror.mutex (tick); a main pega
-// cada um isolado — sem inversão.
 @(private)
 physics_thread_process :: proc(worker_thread: ^thread.Thread) {
 	context = app.runtimeContext

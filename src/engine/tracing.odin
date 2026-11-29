@@ -142,11 +142,6 @@ TracingIsConnected :: #force_inline proc() -> bool {
 	}
 }
 
-// VS-16 (instrumentação contínua): memory profiling por alocação (AllocN/FreeN)
-// DESATIVADO por padrão — frees sem alloc correspondente na sessão terminam a
-// captura no profiler ("Memory free event without a matching allocation").
-// Reative com -define:TRACY_MEMORY_ENABLE=true para investigar; os plots
-// vram_* (estatísticas VMA por frame) não são afetados por esta chave.
 TRACY_MEMORY_ENABLE :: #config(TRACY_MEMORY_ENABLE, false)
 
 when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
@@ -202,8 +197,6 @@ tracing_memory_free :: proc(ptr: rawptr, traced: bool) {
 	}
 }
 
-// Re-emite as allocs vivas a cada transição desconectado→conectado, para que a
-// nova sessão de captura tenha o par alloc/free completo dos recursos existentes.
 tracing_memory_sync_connection :: proc() {
 	when TRACY_ENABLE && TRACY_MEMORY_ENABLE {
 		if !tracy.ProfilerStarted() do return
@@ -219,8 +212,6 @@ tracing_memory_sync_connection :: proc() {
 	}
 }
 
-// VS-16 (instrumentação contínua): estatísticas VMA 1×/frame — 1 chamada
-// CalculateStatistics (lenta, ~µs) somente com o profiler conectado.
 tracing_vram_plot_frame :: proc() {
 	if !TracingIsConnected() do return
 	statistics: vma.TotalStatistics

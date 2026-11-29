@@ -1,0 +1,141 @@
+{"t": 0.500, "type": "Wait", "seconds": 4.5}
+{"t": 5.000, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.050, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.100, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.150, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.200, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.250, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.300, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.350, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.400, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.450, "type": "MouseMove", "dx": 0.0, "dy": 64.0}
+{"t": 5.500, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.550, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.600, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.650, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.700, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.750, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.800, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.850, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.900, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 5.950, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.000, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.050, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.100, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.150, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.200, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.250, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.300, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.350, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.400, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.450, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.500, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.550, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.600, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.650, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.700, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.750, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.800, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.850, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.900, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 6.950, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.000, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.050, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.100, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.150, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.200, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.250, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.300, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.350, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.400, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.450, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.500, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.550, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.600, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.650, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.700, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.750, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.800, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.850, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.900, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 7.950, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 8.000, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 8.050, "type": "MouseMove", "dx": 100.0, "dy": 0.0}
+{"t": 8.100, "type": "MouseMove", "dx": -60.0, "dy": 45.0}
+{"t": 8.150, "type": "MouseMove", "dx": -60.0, "dy": 45.0}
+{"t": 8.200, "type": "MouseMove", "dx": -60.0, "dy": 45.0}
+{"t": 8.250, "type": "MouseMove", "dx": -60.0, "dy": 45.0}
+{"t": 8.300, "type": "MouseMove", "dx": -60.0, "dy": -45.0}
+{"t": 8.350, "type": "MouseMove", "dx": -60.0, "dy": -45.0}
+{"t": 8.400, "type": "MouseMove", "dx": -60.0, "dy": -45.0}
+{"t": 8.450, "type": "MouseMove", "dx": -60.0, "dy": -45.0}
+{"t": 8.500, "type": "MouseMove", "dx": 60.0, "dy": -45.0}
+{"t": 8.550, "type": "MouseMove", "dx": 60.0, "dy": -45.0}
+{"t": 8.600, "type": "MouseMove", "dx": 60.0, "dy": -45.0}
+{"t": 8.650, "type": "MouseMove", "dx": 60.0, "dy": -45.0}
+{"t": 8.700, "type": "MouseMove", "dx": 60.0, "dy": 45.0}
+{"t": 8.750, "type": "MouseMove", "dx": 60.0, "dy": 45.0}
+{"t": 8.800, "type": "MouseMove", "dx": 60.0, "dy": 45.0}
+{"t": 8.850, "type": "MouseMove", "dx": 60.0, "dy": 45.0}
+{"t": 9.000, "type": "Wait", "seconds": 1.0}
+{"t": 10.000, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 3.0}
+{"t": 10.000, "type": "KeyPress", "key": 340, "key_name": "LEFT_SHIFT", "duration": 3.0}
+{"t": 11.000, "type": "MouseMove", "dx": 40.0, "dy": 0.0}
+{"t": 11.200, "type": "MouseMove", "dx": 40.0, "dy": 0.0}
+{"t": 11.400, "type": "MouseMove", "dx": 40.0, "dy": 0.0}
+{"t": 11.600, "type": "MouseMove", "dx": -40.0, "dy": 0.0}
+{"t": 11.800, "type": "MouseMove", "dx": -40.0, "dy": 0.0}
+{"t": 12.000, "type": "MouseMove", "dx": -40.0, "dy": 0.0}
+{"t": 12.200, "type": "MouseMove", "dx": 0.0, "dy": -10.0}
+{"t": 13.200, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 2.5}
+{"t": 13.200, "type": "KeyPress", "key": 68, "key_name": "D", "duration": 2.5}
+{"t": 13.500, "type": "KeyPress", "key": 32, "key_name": "SPACE", "duration": 0.15}
+{"t": 15.800, "type": "Wait", "seconds": 0.7}
+{"t": 16.500, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
+{"t": 16.550, "type": "LookAt", "target": [32.0, 53.0, 46.0]}
+{"t": 17.000, "type": "AddBlock", "position": [30, 53, 46], "block_id": 1}
+{"t": 17.150, "type": "AddBlock", "position": [31, 53, 46], "block_id": 2}
+{"t": 17.300, "type": "AddBlock", "position": [32, 53, 46], "block_id": 3}
+{"t": 17.450, "type": "AddBlock", "position": [33, 53, 46], "block_id": 1}
+{"t": 17.600, "type": "AddBlock", "position": [34, 53, 46], "block_id": 2}
+{"t": 17.750, "type": "AddBlock", "position": [35, 53, 46], "block_id": 3}
+{"t": 17.900, "type": "AddBlock", "position": [30, 54, 46], "block_id": 1}
+{"t": 18.050, "type": "AddBlock", "position": [31, 54, 46], "block_id": 2}
+{"t": 18.200, "type": "AddBlock", "position": [32, 54, 46], "block_id": 3}
+{"t": 18.350, "type": "AddBlock", "position": [33, 54, 46], "block_id": 1}
+{"t": 18.500, "type": "AddBlock", "position": [34, 54, 46], "block_id": 2}
+{"t": 18.650, "type": "AddBlock", "position": [35, 54, 46], "block_id": 3}
+{"t": 19.000, "type": "Wait", "seconds": 0.8}
+{"t": 19.800, "type": "RemoveBlock", "position": [30, 53, 46]}
+{"t": 19.950, "type": "RemoveBlock", "position": [31, 53, 46]}
+{"t": 20.100, "type": "RemoveBlock", "position": [32, 53, 46]}
+{"t": 20.250, "type": "RemoveBlock", "position": [33, 53, 46]}
+{"t": 20.400, "type": "RemoveBlock", "position": [34, 53, 46]}
+{"t": 20.550, "type": "RemoveBlock", "position": [35, 53, 46]}
+{"t": 20.700, "type": "RemoveBlock", "position": [30, 54, 46]}
+{"t": 20.850, "type": "RemoveBlock", "position": [31, 54, 46]}
+{"t": 21.000, "type": "RemoveBlock", "position": [32, 54, 46]}
+{"t": 21.150, "type": "RemoveBlock", "position": [33, 54, 46]}
+{"t": 21.300, "type": "RemoveBlock", "position": [34, 54, 46]}
+{"t": 21.450, "type": "RemoveBlock", "position": [35, 54, 46]}
+{"t": 21.500, "type": "Wait", "seconds": 0.5}
+{"t": 22.000, "type": "TeleportTo", "position": [2048.0, 96.0, 2048.0]}
+{"t": 22.050, "type": "LookAt", "target": [2100.0, 64.0, 2100.0]}
+{"t": 24.000, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.150, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.300, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.450, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.600, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.750, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 24.900, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.050, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.200, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.350, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.500, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.650, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.800, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 25.950, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 26.100, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 26.250, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
+{"t": 26.500, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 2.0}
+{"t": 30.000, "type": "CloseRequested"}

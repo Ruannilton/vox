@@ -15,8 +15,7 @@ MirrorManager :: struct {
 	stats_materialized_total: u64,
 	free_pages: [dynamic]u32,
 	pages:      map[ChunkCoordinate]^MirrorChunkPage,
-	ring:       []MirrorRingEntry, // [config.mirror_ring_slots] (VS-08)
-	// Diagnóstico.
+	ring:       []MirrorRingEntry,
 	stats_pages_live:  int,
 	stats_pool_misses: u64,
 	stats_ring_misses: u64,
@@ -27,8 +26,6 @@ MirrorManager :: struct {
 mirror_bit_test :: proc "contextless" (mask: []u32, index: u32) -> bool {
 	return (mask[index >> 5] >> (index & 31)) & 1 != 0
 }
-
-// --- Pool de páginas ---
 
 mirror_page_acquire :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> ^MirrorChunkPage {
 	if len(ve.mirror.free_pages) == 0 {
@@ -41,7 +38,7 @@ mirror_page_acquire :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> ^Mirror
 	page.edit_seq = 0
 	page.state = .PENDING_READBACK
 	page.ring_slot = -1
-	for &h in page.heights do h = 0xFFFF // VS-13: colunas começam vazias
+	for &h in page.heights do h = 0xFFFF
 	page.pending = nil
 	page.applied_log = nil
 	page.rejected_log = nil
@@ -49,8 +46,6 @@ mirror_page_acquire :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> ^Mirror
 	ve.mirror.stats_pages_live += 1
 	return page
 }
-
-// --- Agendamento de preenchimento ---
 
 mirror_service_retries :: proc(ve: ^VoxelEngine) {
 	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
@@ -63,7 +58,6 @@ mirror_service_retries :: proc(ve: ^VoxelEngine) {
 		case .GENERATING:
 			mirror_try_attach_to_generation(ve, coord, record, page)
 		case .EMPTY:
-			// VS-10: página de chunk vazio — zeros + journal, sem export.
 			mirror_page_fill_empty(ve, coord, page)
 		case:
 			mirror_schedule_export(ve, coord, record)
@@ -75,7 +69,7 @@ mirror_service_retries :: proc(ve: ^VoxelEngine) {
 mirror_page_fill_empty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, page: ^MirrorChunkPage) {
 	for &id in page.ids do id = 0
 	for &word in page.solid do word = 0
-	for &h in page.heights do h = 0xFFFF // VS-13: chunk de ar = colunas vazias
+	for &h in page.heights do h = 0xFFFF
 	for edit in page.pending {
 		mirror_page_apply(page, edit.world_voxel, edit.block_id)
 		append(&page.applied_log, edit)
@@ -222,7 +216,7 @@ mirror_column_ground :: proc(ve: ^VoxelEngine, world_x, world_z, y_from: i32) ->
 				return chunk.y * CHUNK_SIZE + ly, true
 			}
 		}
-		y = chunk.y * CHUNK_SIZE - 1 // coluna toda de ar: desce p/ o chunk de baixo
+		y = chunk.y * CHUNK_SIZE - 1
 	}
 }
 
@@ -538,7 +532,6 @@ mirror_page_apply :: proc(page: ^MirrorChunkPage, world_voxel: [3]i32, block_id:
 
 	column := u32(local.x) | (u32(local.z) << 5)
 	if solid {
-		// colocar sólido acima do topo — ou em coluna vazia (0xFFFF) — sobe
 		if page.heights[column] == 0xFFFF || u32(local.y) > u32(page.heights[column]) {
 			page.heights[column] = u16(local.y)
 		}

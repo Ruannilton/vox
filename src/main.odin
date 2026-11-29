@@ -13,8 +13,6 @@ import vk "vendor:vulkan"
 
 voxel_engine: ^engine.VoxelEngine
 
-// Referência global do jogador por ora (refatoração de ownership fica para
-// depois): o estado do player (câmera + corpo físico) mora em engine.player.
 player: engine.Player
 
 debug_light_mode:  u32 = 0

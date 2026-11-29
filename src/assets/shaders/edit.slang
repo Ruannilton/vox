@@ -2,8 +2,8 @@ import common;
 
 groupshared uint shared_edit_palette[PALETTE_SIZE_MAXIMUM];
 groupshared uint shared_edit_refcount[PALETTE_SIZE_MAXIMUM];
-groupshared uint shared_edit_hash_key[EDIT_HASH_CAPACITY];  // block_id | EMPTY | TOMBSTONE
-groupshared uint shared_edit_hash_slot[EDIT_HASH_CAPACITY]; // slot | EMPTY (pendente) | REJECTED
+groupshared uint shared_edit_hash_key[EDIT_HASH_CAPACITY];
+groupshared uint shared_edit_hash_slot[EDIT_HASH_CAPACITY];
 groupshared uint shared_edit_new_slot[MAX_EDITS_PER_CHUNK_PER_FLUSH];
 groupshared uint shared_edit_old_index[MAX_EDITS_PER_CHUNK_PER_FLUSH];
 groupshared uint shared_edit_dirty_bricks[BRICKS_PER_CHUNK / 32];
@@ -23,14 +23,13 @@ void edit_hash_reserve(uint block_id, out uint bucket, out bool owned) {
     for (uint probe = 0u; probe < EDIT_HASH_CAPACITY; probe++) {
         uint idx = (h + probe) & (EDIT_HASH_CAPACITY - 1u);
         uint key;
-        InterlockedAdd(shared_edit_hash_key[idx], 0u, key); // leitura atômica
+        InterlockedAdd(shared_edit_hash_key[idx], 0u, key);
         if (key == block_id) { bucket = idx; return; }
         if (key == EDIT_HASH_TOMBSTONE) { continue; }
         uint original;
         InterlockedCompareExchange(shared_edit_hash_key[idx], EDIT_HASH_EMPTY, block_id, original);
         if (original == EDIT_HASH_EMPTY) { owned = true; bucket = idx; return; }
         if (original == block_id) { bucket = idx; return; }
-        // Outra chave recém-reservada: segue o probing.
     }
 }
 
@@ -55,7 +54,7 @@ uint edit_hash_wait_slot(uint bucket) {
         InterlockedAdd(shared_edit_hash_slot[bucket], 0u, value);
         if (value != EDIT_HASH_EMPTY) { return value; }
     }
-    return EDIT_SLOT_REJECTED; // defensivo: timeout
+    return EDIT_SLOT_REJECTED;
 }
 
 uint edit_alloc_slot(uint slot, uint block_id, uint bucket) {
@@ -71,12 +70,12 @@ uint edit_alloc_slot(uint slot, uint block_id, uint bucket) {
         shared_edit_palette[s] = block_id;
         chunk_headers[slot].palette[s] = block_id;
         InterlockedMax(shared_edit_palette_size, s + 1u);
-        InterlockedExchange(shared_edit_hash_slot[bucket], s, original); // publica
-        InterlockedExchange(shared_edit_refcount[s], 1u, original);      // libera o claim
+        InterlockedExchange(shared_edit_hash_slot[bucket], s, original);
+        InterlockedExchange(shared_edit_refcount[s], 1u, original);
         return s;
     }
     uint original;
-    InterlockedExchange(shared_edit_hash_slot[bucket], EDIT_SLOT_REJECTED, original); // acorda waiters
+    InterlockedExchange(shared_edit_hash_slot[bucket], EDIT_SLOT_REJECTED, original);
     return EDIT_SLOT_REJECTED;
 }
 
@@ -85,19 +84,19 @@ uint edit_claim_slot(uint slot_idx, uint block_id, out bool counted) {
     for (uint attempt = 0u; attempt < 64u; attempt++) {
         uint rc;
         InterlockedAdd(shared_edit_refcount[slot_idx], 0u, rc);
-        if (rc == EDIT_REFCLAIMED) { continue; } // alocação em fluxo: gira
+        if (rc == EDIT_REFCLAIMED) { continue; }
         if (rc != 0u) {
             if (shared_edit_palette[slot_idx] == block_id) { return slot_idx; }
-            return EDIT_HASH_EMPTY; // conteúdo mudou: re-resolve pelo hash
+            return EDIT_HASH_EMPTY;
         }
         uint original;
         InterlockedCompareExchange(shared_edit_refcount[slot_idx], 0u, 1u, original);
         if (original != 0u) { continue; }
         if (shared_edit_palette[slot_idx] == block_id) { counted = true; return slot_idx; }
-        InterlockedAdd(shared_edit_refcount[slot_idx], 0xFFFFFFFFu); // desfaz (-1) e re-resolve
+        InterlockedAdd(shared_edit_refcount[slot_idx], 0xFFFFFFFFu);
         return EDIT_HASH_EMPTY;
     }
-    return EDIT_HASH_EMPTY; // defensivo: contenção patológica
+    return EDIT_HASH_EMPTY;
 }
 
 uint edit_resolve_slot(uint slot, uint block_id, out bool counted) {
@@ -117,7 +116,7 @@ uint edit_resolve_slot(uint slot, uint block_id, out bool counted) {
         uint claimed = edit_claim_slot(s, block_id, c);
         if (claimed != EDIT_HASH_EMPTY) { counted = c; return claimed; }
     }
-    return EDIT_SLOT_REJECTED; // defensivo
+    return EDIT_SLOT_REJECTED;
 }
 
 [shader("compute")]
@@ -129,7 +128,6 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
     uint occupancy_base = slot * OCCUPANCY_WORDS_PER_CHUNK;
     uint plane_base = slot * MATERIAL_WORDS_PER_CHUNK;
 
-    // ------------------------- Fase 0: cache do header -------------------------
     uint h_palette_size = chunk_headers[slot].palette_size;
     uint h_flags = chunk_headers[slot].flags;
     for (uint i = thread; i < EDIT_HASH_CAPACITY; i += 128u) {
@@ -146,7 +144,6 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         shared_edit_nonempty = 0u;
     }
     for (uint i = thread; i < PALETTE_SIZE_MAXIMUM; i += 128u) {
-        // Slots além da paleta são normalizados (o buffer pode conter lixo).
         bool live = i < h_palette_size;
         shared_edit_palette[i] = live ? chunk_headers[slot].palette[i] : 0u;
         shared_edit_refcount[i] = live ? chunk_headers[slot].refcount[i] : 0u;
@@ -169,7 +166,6 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // ------------------------- Fase 1: resolve slots -------------------------
     for (uint i = thread; i < job.edit_count; i += 128u) {
         uint packed_edit = voxel_edits[job.first_edit + i];
         uint voxel_index = packed_edit & 0x7FFFu;
@@ -177,7 +173,7 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         int3 coord = coordinate_from_dense_index(voxel_index);
 
         uint old_index = read_palette_index_at(slot, shared_edit_plane_count, coord);
-        old_index = min(old_index, shared_edit_palette_size - 1u); // clamp defensivo
+        old_index = min(old_index, shared_edit_palette_size - 1u);
         uint old_block = shared_edit_palette[old_index];
 
         shared_edit_old_index[i] = old_index;
@@ -206,7 +202,6 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // ------------------------- Fase 2: aplica as edições -------------------------
     for (uint i = thread; i < job.edit_count; i += 128u) {
         uint packed_slot = shared_edit_new_slot[i];
         if (packed_slot == EDIT_SLOT_NOOP) { edit_results[job.first_edit + i] = EDIT_RESULT_NOOP; continue; }
@@ -239,14 +234,13 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         uint solidity_addr = occupancy_base + SOLID_WORD_BASE + brick_idx;
         if (block_is_solid(new_block)) { InterlockedOr(occupancy_pool[solidity_addr], mask); }
         else { InterlockedAnd(occupancy_pool[solidity_addr], ~mask); }
-        // VS-23/T0.1: máscara de opacidade acompanha a edição.
         uint opaque_addr = occupancy_base + OPAQUE_WORD_BASE + brick_idx;
         if (block_is_opaque(new_block)) { InterlockedOr(occupancy_pool[opaque_addr], mask); }
         else { InterlockedAnd(occupancy_pool[opaque_addr], ~mask); }
         InterlockedOr(shared_edit_dirty_bricks[brick_idx >> 5u], 1u << (brick_idx & 31u));
 
         if (!counted) { InterlockedAdd(shared_edit_refcount[new_index], 1u); }
-        InterlockedAdd(shared_edit_refcount[old_index], 0xFFFFFFFFu); // -1
+        InterlockedAdd(shared_edit_refcount[old_index], 0xFFFFFFFFu);
 
         edit_results[job.first_edit + i] = EDIT_RESULT_APPLIED;
     }
@@ -274,7 +268,7 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
 
     for (uint i = thread; i < PALETTE_SIZE_MAXIMUM; i += 128u) {
         uint rc = shared_edit_refcount[i];
-        if (rc == EDIT_REFCLAIMED) { rc = 0u; } // defensivo: claim interrompido
+        if (rc == EDIT_REFCLAIMED) { rc = 0u; }
         chunk_headers[slot].refcount[i] = rc;
     }
     GroupMemoryBarrierWithGroupSync();

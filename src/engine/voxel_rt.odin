@@ -607,7 +607,6 @@ rt_composite_pipeline_create :: proc() {
 
 @(private)
 rt_trace_pipeline_create :: proc() {
-	// passes RT compilados em rt.spv (run.bat exporta os entry points)
 	trace_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
 		stage  = {.COMPUTE},

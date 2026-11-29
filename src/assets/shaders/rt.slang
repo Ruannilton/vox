@@ -1,10 +1,6 @@
 import common;
 import lighting;
 
-// ----------------------------------------------------------------------------
-// VS-24 (ADR-PT1): path tracing / GI — contratos compartilhados (T0.3)
-// ----------------------------------------------------------------------------
-
 struct RayHit {
     int3   voxel;
     float3 face_normal;
@@ -15,7 +11,6 @@ struct RayHit {
     bool   has_template_color;
 };
 
-// UBO por frame em voo (binding 7 do set 1). Push constants permanecem em 92 B.
 struct RtGlobals {
     column_major float4x4 previous_view_projection_matrix;
     // xyzw = width, height, frame_index, flags
@@ -26,22 +21,18 @@ struct RtGlobals {
     float4 previous_camera_position;
 };
 
-[[vk::binding(0, 1)]] RWTexture2D<float4> gbuffer0_image;        // R32G32B32A32_SFLOAT: posição mundo + block_id
-[[vk::binding(1, 1)]] RWTexture2D<float4> gbuffer1_image;        // R16G16B16A16_SFLOAT: normal + metallic
-[[vk::binding(2, 1)]] RWTexture2D<float4> gbuffer2_image;        // R8G8B8A8_UNORM: albedo + roughness
-[[vk::binding(3, 1)]] RWTexture2D<float4> radiance_image;        // R16G16B16A16_SFLOAT: radiância indireta da amostra atual
-[[vk::binding(4, 1)]] RWTexture2D<float4> history_a_image;       // R16G16B16A16_SFLOAT: histórico ping-pong A
-[[vk::binding(5, 1)]] RWTexture2D<float4> history_b_image;       // R16G16B16A16_SFLOAT: histórico ping-pong B
-[[vk::binding(6, 1)]] RWTexture2D<float4> filtered_output_image; // R16G16B16A16_SFLOAT: saída filtrada consumida pelo composite
+[[vk::binding(0, 1)]] RWTexture2D<float4> gbuffer0_image;
+[[vk::binding(1, 1)]] RWTexture2D<float4> gbuffer1_image;
+[[vk::binding(2, 1)]] RWTexture2D<float4> gbuffer2_image;
+[[vk::binding(3, 1)]] RWTexture2D<float4> radiance_image;
+[[vk::binding(4, 1)]] RWTexture2D<float4> history_a_image;
+[[vk::binding(5, 1)]] RWTexture2D<float4> history_b_image;
+[[vk::binding(6, 1)]] RWTexture2D<float4> filtered_output_image;
 [[vk::binding(7, 1)]] ConstantBuffer<RtGlobals> rt_globals;
 
 static const uint RT_TRACE_ITERATION_LIMIT = 192;
 static const float RT_RAY_EPSILON          = 1e-3;
 static const float RT_STEP_EPSILON         = 1e-4;
-
-// ----------------------------------------------------------------------------
-// VS-24/T1.1: travessia closest-hit (chunk 32³ → coarse 8³ → brick 4×2×4 → voxel)
-// ----------------------------------------------------------------------------
 
 RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 ignore_voxel) {
     RayHit miss;
@@ -218,9 +209,6 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
     return miss;
 }
 
-// ----------------------------------------------------------------------------
-// VS-24/T4.1: acumulação temporal com reprojeção pela VP anterior
-// ----------------------------------------------------------------------------
 static const float RT_ACCUM_RELATIVE_DEPTH_TOLERANCE = 0.05;
 static const float RT_ACCUM_NORMAL_MIN_DOT           = 0.9;
 
@@ -275,9 +263,6 @@ void rt_accumulate_impl(
     history_out[pixel] = float4(accumulated, history_alpha);
 }
 
-// ----------------------------------------------------------------------------
-// VS-24/T4.2: denoise atrous SVGF-lite (3 passes, espaçamento 1/2/4)
-// ----------------------------------------------------------------------------
 static const float RT_DENOISE_POSITION_SIGMA = 0.25;
 static const float RT_DENOISE_NORMAL_POWER   = 32.0;
 
@@ -337,7 +322,6 @@ void rt_accumulate_b(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     rt_accumulate_impl(history_b_image, history_a_image, int2(dispatch_thread_id.xy));
 }
 
-// Cadeia usada quando rt_accumulate escreveu em history_a: a1 A→radiância, a2 radiância→A, a3 A→saída.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_a1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
@@ -356,7 +340,6 @@ void rt_denoise_a3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     rt_denoise_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
 }
 
-// Cadeia usada quando rt_accumulate escreveu em history_b: b1 B→radiância, b2 radiância→B, b3 B→saída.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_b1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
@@ -375,9 +358,6 @@ void rt_denoise_b3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     rt_denoise_impl(history_b_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
 }
 
-// ----------------------------------------------------------------------------
-// VS-24/T3.1: jitter temporal PCG stateless por (pixel, frame_index)
-// ----------------------------------------------------------------------------
 uint rt_pcg_hash(uint value) {
     uint state = value * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -404,7 +384,6 @@ uint rt_face_index_from_normal(float3 normal) {
     return normal.z > 0.0 ? 4u : 5u;
 }
 
-// Fallback de mundo coerente com albedo_faces: triplanar pela posição mundial.
 float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer) {
     float3 blend_weights = abs(world_normal);
     blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
@@ -414,9 +393,6 @@ float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, ui
     return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
 }
 
-// ----------------------------------------------------------------------------
-// VS-24/T3.1+T3.2: path tracing de um bounce — 1 spp, 1 bounce difuso
-// ----------------------------------------------------------------------------
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {

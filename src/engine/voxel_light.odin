@@ -13,7 +13,6 @@ LIGHT_RELIGHT_NEIGHBORS :: [27]ChunkCoordinate{
 light_manager_init :: proc(ve: ^VoxelEngine) {
 	ve.light_dirty = make(map[ChunkCoordinate]struct{})
 	ve.light_job_counts = [MAX_FRAMES_IN_FLIGHT]u32{}
-	// Sentinela: força a primeira recentralização a reescrever o grid inteiro.
 	ve.light_grid_min = ChunkCoordinate{max(i32), max(i32), max(i32)}
 }
 
@@ -66,12 +65,6 @@ light_mark_dirty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 	ve.light_dirty[coord] = {}
 }
 
-// VS-23 (mitigação de relight, ajuste aprovado pelo mantenedor): seleção por
-// distância — os dirty mais próximos da câmera são processados primeiro, com
-// orçamento de jobs por frame (lighting.max_jobs_per_frame). Dirtys não
-// selecionados PERMANECEM no set e convergem nos frames seguintes (a expansão
-// 27× por dirty é atômica: um dirty só sai do set quando sua vizinhança coube
-// no orçamento). MAX_LIGHT_JOBS_PER_FLUSH segue como teto de segurança do ring.
 light_build_jobs :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 	ZoneN("light.jobs_build")
 	frame_idx := int(frame_index % config.frames_in_flight)
@@ -163,8 +156,7 @@ light_update_globals :: proc(
 	(cast(^LightGlobals)&slot[0])^ = globals
 }
 
-// Directional fixa (values iniciais sugeridos pela referência de design).
-LIGHT_SUN_DIRECTION :: [4]f32{0.5016, 0.8025, 0.3010, 0} // normalize(0.5, 0.8, 0.3)
+LIGHT_SUN_DIRECTION :: [4]f32{0.5016, 0.8025, 0.3010, 0}
 LIGHT_SUN_COLOR :: [4]f32{1.0, 0.98, 0.92, 0}
 LIGHT_SKY_ZENITH :: [4]f32{0.35, 0.5, 0.8, 0}
 LIGHT_SKY_HORIZON :: [4]f32{0.22, 0.22, 0.24, 0}

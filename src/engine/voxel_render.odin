@@ -15,7 +15,6 @@ voxel_render_pipeline_create :: proc() {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
 	}
 
-	// VS-24/T2.1: pass principal escreve o G-buffer (3 targets); composite vai à swapchain.
 	gbuffer_formats := [3]vk.Format{RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT}
 	rendering_info := vk.PipelineRenderingCreateInfo {
 		sType                   = .PIPELINE_RENDERING_CREATE_INFO,
@@ -23,7 +22,6 @@ voxel_render_pipeline_create :: proc() {
 		pColorAttachmentFormats = &gbuffer_formats[0],
 		depthAttachmentFormat   = app.depthBuffer.format,
 	}
-	// VS-23/T1.3: pre-pass de profundidade sem color attachment.
 	prepass_rendering_info := vk.PipelineRenderingCreateInfo {
 		sType                 = .PIPELINE_RENDERING_CREATE_INFO,
 		colorAttachmentCount  = 0,
@@ -45,7 +43,7 @@ voxel_render_pipeline_create :: proc() {
 	rasterization := vk.PipelineRasterizationStateCreateInfo {
 		sType       = .PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 		polygonMode = .FILL,
-		cullMode    = {}, // NONE: culling direcional por tags no mesh shader
+		cullMode    = {},
 		lineWidth   = 1.0,
 	}
 	multisample := vk.PipelineMultisampleStateCreateInfo {
@@ -176,7 +174,6 @@ voxel_render_pipeline_create :: proc() {
 	)
 	log.info("Pipelines mesh criadas (depth pre-pass + pass principal)")
 
-	// VS-27/T2.2: pipelines coarse — mesh greedy do lod.slang + fragment full compartilhado.
 	coarse_stages := [2]vk.PipelineShaderStageCreateInfo {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.lod_shader_module, pName = "build_coarse_region_mesh"},
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "shade_voxel"},
@@ -341,9 +338,6 @@ voxel_render_prepare :: proc(
 	}
 
 	if coarse_visible_count > 0 {
-		// VS-27/T2.1: fila coarse — clear → build → finalize, espelhando a fila full.
-		// Convenção do lod.slang: batch_job_offset = base do ring de visíveis coarse
-		// (entradas), edit_job_offset = base da fatia da fila coarse do frame (words).
 		coarse_visible_offset := frame_index * config.coarse_visible_capacity
 		coarse_queue_base := frame_index * config.coarse_work_queue_slot_words
 		coarse_push_constants := VoxelPushConstants {
@@ -633,7 +627,6 @@ voxel_render_record :: proc(
 	scissor := vk.Rect2D{extent = {app.presentation.width, app.presentation.height}}
 	vk.CmdSetScissor(cmd, 0, 1, &scissor)
 
-	// VS-20/VS-23/VS-24: offsets dinâmicos dos UBOs (21 realce, 25 luz, RtGlobals do set 1).
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
@@ -645,8 +638,6 @@ voxel_render_record :: proc(
 		view_projection_matrix = vp,
 		camera_position        = camera_position,
 		visible_chunk_offset   = frame_index * config.visible_capacity,
-		// VS-27/T2.2: convenção do lod.slang no passe gráfico — base do ring de
-		// visíveis coarse (entradas) e base da fatia da fila coarse (words).
 		batch_job_offset       = frame_index * config.coarse_visible_capacity,
 		edit_job_offset        = frame_index * config.coarse_work_queue_slot_words,
 		visible_chunk_capacity = config.visible_capacity,
@@ -662,7 +653,6 @@ voxel_render_record :: proc(
 	state_offset := vk.DeviceSize(frame_index * config.work_queue_slot_words * size_of(u32))
 
 	telemetry_timestamp_begin(cmd, telemetry.gfx_pools[frame_index], 8)
-	// ---- depth pre-pass: mesmo mesh shader, sem color attachment ----
 	prepass_depth_attachment := vk.RenderingAttachmentInfo {
 		sType              = .RENDERING_ATTACHMENT_INFO,
 		imageView          = app.depthBuffer.vkImageView,
@@ -723,8 +713,6 @@ voxel_render_record :: proc(
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
 
-	// ---- pass principal: G-buffer MRT + profundidade do pre-pass (load, <=) ----
-	// VS-24/T2.1: transição das imagens do G-buffer para attachment de cor.
 	gbuffer_transition_barriers := [3]vk.ImageMemoryBarrier2 {
 		{
 			sType = .IMAGE_MEMORY_BARRIER_2,
@@ -856,6 +844,5 @@ voxel_render_record :: proc(
 	vk.CmdEndRendering(cmd)
 	telemetry_timestamp_end(cmd, telemetry.gfx_pools[frame_index], 9)
 
-	// ---- VS-24/T2.2: composite deferred na swapchain (direto + GI × albedo) ----
 	voxel_rt_record_composite(cmd, swapchain_frame, frame_index, vp, camera_position)
 }

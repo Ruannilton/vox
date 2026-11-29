@@ -16,7 +16,6 @@ void light_seed(uint3 thread_id : SV_DispatchThreadID) {
             level = uint3(round(saturate(global_block_registry[block_id].emission_color) * 15.0));
         }
     }
-    // Sempre escreve: limpa o volume reprocessado (fontes apagadas somem).
     light_pool[light_index(slot, l)] = uint16_t(pack_block_light(level));
 }
 
@@ -29,7 +28,7 @@ void light_propagate(uint3 thread_id : SV_DispatchThreadID) {
     int3 w         = job.chunk_world_origin + l;
     uint slot      = job.storage_slot_index;
 
-    if (opaque_at_world(w)) return; // opaco só mantém a própria emissão
+    if (opaque_at_world(w)) return;
 
     uint3 best = uint3(0);
     best = max(best, block_light_at_world(w + int3( 1, 0, 0)));

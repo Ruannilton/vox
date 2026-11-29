@@ -88,8 +88,6 @@ player_update :: proc(player_pointer: ^Player, delta_time: f32) {
 	)
 }
 
-// VS-19 ETAPA 2: a câmera interpola entre o snapshot anterior e o atual pelo
-// tempo desde o último step (60 Hz), suavizando acima da taxa da física.
 player_sync_camera :: proc(player_pointer: ^Player) {
 	if player_pointer.physic_body_handle == PHYSICS_HANDLE_INVALID do return
 	snapshot := physics_body_snapshot(player_pointer.voxel_engine, player_pointer.physic_body_handle)

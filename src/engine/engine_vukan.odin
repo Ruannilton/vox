@@ -13,8 +13,6 @@ import vk "vendor:vulkan"
 DESCRIPTOR_SET_BINDING_COUNT :: 40
 PUSH_CONSTANTS_SIZE :: 92
 
-// VS-24/T0.3: set 1 de RT/GI — 7 imagens de tela + UBO RtGlobals por frame em voo.
-// VS-26/T2.2: + bindings 8..11 = pools sparse de templates (somente-leitura).
 RT_DESCRIPTOR_SET_BINDING_COUNT :: 12
 RT_DESCRIPTOR_BINDING_RADIANCE     :: 3
 RT_DESCRIPTOR_BINDING_HISTORY_A    :: 4

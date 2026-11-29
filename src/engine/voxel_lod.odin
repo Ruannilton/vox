@@ -202,7 +202,6 @@ coarse_lod_service_completions :: proc() {
 				continue
 			}
 			if task.source_full_slot != SLOT_INDEX_INVALID {
-				// VS-27/T3.2: conclusão de regeneração E1 — swap atômico do slot.
 				if record.regenerating && record.pending_generation == task.generation {
 					full_valid := false
 					if full_record, full_found := active_ve.active_chunks[task.coordinate]; full_found &&
@@ -224,13 +223,10 @@ coarse_lod_service_completions :: proc() {
 						record.regenerating = false
 						record.dirty_pending = false
 						if current_revision != task.revision {
-							// edições chegaram durante a regen: coalesce re-enfileirando a última
 							record.dirty_pending = true
 							append(&coarse_lod.dirty_retry, task.coordinate)
 						}
 					} else {
-						// full sumiu/trocou durante a regen: descarta o resultado e
-						// regenera por worldgen (sem journal para coarse-only nesta fatia).
 						record.regenerating = false
 						record.dirty_pending = true
 						coarse_lod.stale_count += 1
@@ -367,8 +363,6 @@ coarse_lod_unload_chunk :: proc(coord: ChunkCoordinate, unload_radius2: i64) {
 			release_timeline_value = coarse_lod.submitted_batch_count,
 		})
 	} else {
-		// VS-27/T2.1 (guard B1 gráfico): slot publicado só aposenta quando nenhum
-		// frame em voo o referencia — mesmo padrão do streaming full.
 		completed_graphics: u64
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
 		append(&coarse_lod.retiring_graphics_slots, CoarseRetiringGraphicsSlot{
@@ -500,9 +494,6 @@ coarse_lod_report :: proc(camera_chunk: ChunkCoordinate) {
 	}
 }
 
-// VS-27/T2.1: seleção de nível com histerese sticky na banda full ± h/2.
-// Chamada apenas na worker (publish full e publish coarse usam a MESMA função
-// e o MESMO mapa, garantindo conjuntos complementares no mesmo publish).
 coarse_lod_is_coarse_level :: proc(coord: ChunkCoordinate, distance2: i64) -> bool {
 	hysteresis := f64(config.lod_hysteresis_half_chunks) * 0.5
 	full := f64(config.lod_radius_full)
@@ -530,9 +521,6 @@ coarse_lod_ready :: proc(coord: ChunkCoordinate) -> bool {
 	return found && record.state == .CACHED && !record.regenerating
 }
 
-// VS-27/T3.2: E1 aplicado no full — revisão nova, dirty e regeneração a partir
-// do slot full (contém as edições). Transição ativa do chunk é cancelada e o
-// full volta a ser autoritativo até o swap concluir.
 coarse_lod_mark_dirty :: proc(coord: ChunkCoordinate, full_slot: u32) {
 	record, found := coarse_lod.records[coord]
 	if !found do return
@@ -548,8 +536,6 @@ coarse_lod_mark_dirty :: proc(coord: ChunkCoordinate, full_slot: u32) {
 	coarse_lod.records[coord] = record
 }
 
-// VS-27/T3.2: edição endereçada a chunk coarse-only — permanece pendente no E1
-// e é reportada como stale (nunca aplica ID direto nas células).
 coarse_lod_note_coarse_only_edits :: proc(ve: ^VoxelEngine) {
 	for coord in ve.edit.pending {
 		if coord in coarse_lod.records && coord not_in ve.active_chunks {
@@ -601,8 +587,6 @@ coarse_lod_drain_dirty_retry :: proc(ve: ^VoxelEngine) {
 	}
 }
 
-// VS-27/T3.1: máquina de transições FULL↔COARSE. Roda na worker antes dos dois
-// publishes do frame; pesos são escritos nos rings por frame em voo.
 coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
 	coarse_lod.last_now_ms = u32(time.duration_milliseconds(time.tick_since(coarse_lod.init_tick)))
 
@@ -635,7 +619,6 @@ coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoord
 		if transition, active := coarse_lod.transitions[coord]; active {
 			transition_target := u32(1) if transition.to_coarse else 0
 			if level != transition_target {
-				// reversão dentro da banda: reinicia no sentido oposto mantendo o progresso
 				elapsed := coarse_lod.last_now_ms - transition.start_ms
 				restarted := CoarseTransition{to_coarse = level == 1}
 				if elapsed < config.lod_transition_ms {
@@ -665,7 +648,6 @@ coarse_lod_transition_weight :: proc(transition: CoarseTransition) -> u32 {
 	return min(elapsed * 255 / config.lod_transition_ms, 255)
 }
 
-// Modo/peso do nível FULL em transição (1 = saindo, 2 = entrando).
 coarse_lod_full_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {
 	transition, found := coarse_lod.transitions[coord]
 	if !found do return 0, 0, false
@@ -673,7 +655,6 @@ coarse_lod_full_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight
 	return mode, coarse_lod_transition_weight(transition), true
 }
 
-// Modo/peso do nível COARSE em transição (2 = entrando, 1 = saindo).
 coarse_lod_coarse_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {
 	transition, found := coarse_lod.transitions[coord]
 	if !found do return 0, 0, false
@@ -681,8 +662,6 @@ coarse_lod_coarse_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weig
 	return mode, coarse_lod_transition_weight(transition), true
 }
 
-// Publica o conjunto visível coarse do frame no ring (mesma disciplina do
-// publish full: escrito na worker, consumido pelo frame_index correspondente).
 coarse_lod_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32, camera_chunk: ChunkCoordinate) -> u32 {
 	if !coarse_lod.initialized do return 0
 	ZoneN("lod_publish")
@@ -691,7 +670,7 @@ coarse_lod_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32, camera_ch
 	count: u32 = 0
 	for coord, record in coarse_lod.records {
 		if record.state != .CACHED do continue
-		if record.regenerating do continue // full autoritativo até o swap (T3.2)
+		if record.regenerating do continue
 		if count >= config.coarse_visible_capacity do break
 		distance2 := calculate_squared_distance(camera_chunk, coord)
 		if distance2 > coarse_radius2 do continue

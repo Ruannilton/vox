@@ -1,14 +1,6 @@
 import common;
 import worldgen;
 
-// ----------------------------------------------------------------------------
-// VS-27/T1.3 (ADR-LOD1): geração coarse 8³ — agregação exata 4³ por célula com
-// o MESMO worldgen/biomas da geração full (worldgen.slang). Occupancy por
-// qualquer voxel fonte opaco e FULL_CUBE; material = moda não vazia com
-// desempate pelo menor ID. AR e templates não cúbicos/não sólidos/transparentes
-// não ocupam. Sem pool packed, paleta B3 ou mirror no anel coarse.
-// ----------------------------------------------------------------------------
-
 groupshared uint shared_occupied_count;
 
 [shader("compute")]
@@ -34,8 +26,6 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
         uint sample_ids[64];
         uint occupied_samples = 0u;
         if (job.source_full_slot != 0xFFFFFFFFu) {
-            // VS-27/T3.2: regeneração E1 — agrega do slot full publicado (contém
-            // as edições aplicadas), mesma regra de qualificação/moda do worldgen.
             for (uint sx = 0; sx < uint(COARSE_VOXEL_SCALE); sx++) {
                 for (uint sy = 0; sy < uint(COARSE_VOXEL_SCALE); sy++) {
                     for (uint sz = 0; sz < uint(COARSE_VOXEL_SCALE); sz++) {
@@ -112,19 +102,11 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
     }
 }
 
-// ----------------------------------------------------------------------------
-// VS-27/T2.1: fila de trabalho coarse — 1 workgroup (64 threads) por chunk
-// visível, 1 thread por região 2³. Base da fatia da fila do frame em
-// push_constants.edit_job_offset (words) e base do ring de visíveis em
-// push_constants.batch_job_offset (entradas) — convenção dos dois contextos
-// (compute de build e mesh de draw).
-// ----------------------------------------------------------------------------
 bool coarse_cell_occupied_local(uint slot, int3 cell) {
     uint linear = uint(cell.x) | (uint(cell.z) << 3u) | (uint(cell.y) << 6u);
     return ((coarse_occupancy_pool[slot * COARSE_OCCUPANCY_WORDS_PER_SLOT + (linear >> 5u)] >> (linear & 31u)) & 1u) != 0u;
 }
 
-// Leitura global 8³ com redirecionamento B2 aos 6 vizinhos coarse; ausente = ar.
 bool coarse_grid_cell(uint slot, int3 cell, uint neighbor_slots[6], out uint material) {
     uint use_slot = slot;
     int3 local = cell;
@@ -198,11 +180,6 @@ void finalize_coarse_work_queue() {
     coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
 }
 
-// ----------------------------------------------------------------------------
-// VS-27/T2.2: greedy mesh por região 2³ — 12 planos (6 direções × 2 camadas),
-// fusão somente dentro do plano da região com mesmo material. Teto sem fusão:
-// 48 quads = 192 vértices / 96 triângulos por região (dentro de 256/192).
-// ----------------------------------------------------------------------------
 groupshared uint shared_plane_vertex_count[12];
 groupshared uint shared_plane_triangle_count[12];
 groupshared uint shared_total_vertices;

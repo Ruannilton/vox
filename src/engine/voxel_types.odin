@@ -113,7 +113,7 @@ CoarseGenerationJob :: struct {
 	storage_slot_index: u32,
 	revision:           u32,
 	generation:         u32,
-	source_full_slot:   u32, // slot full de origem (regeneração E1) ou SLOT_INDEX_INVALID = worldgen
+	source_full_slot:   u32,
 	reserved:           u32,
 }
 
@@ -123,7 +123,7 @@ ChunkGenerationJob :: struct {
 	chunk_world_origin: [3]i32,
 	storage_slot_index: u32,
 	mirror_ring_slot:   i32,
-	padding:            [3]u32, // Padding de 12 bytes para alinhamento GPU em 32 bytes
+	padding:            [3]u32,
 }
 
 ChunkHeader :: struct {
@@ -147,14 +147,14 @@ BlockDefinition :: struct {
 	flags:               u32,
 	albedo_faces:        [6]u32,
 	rotation:            u32,
-	padding_2:           u32, // Padding para alinhamento de 16 bytes em emission_color
-	padding_3:           u32, // Padding para alinhamento de 16 bytes em emission_color
+	padding_2:           u32,
+	padding_3:           u32,
 	emission_color:      [3]f32,
 	base_roughness:      f32,
 	base_metallic:       f32,
-	padding_4:           u32, // Padding final de struct
-	padding_5:           u32, // Padding final de struct
-	padding_6:           u32, // Padding final de struct
+	padding_4:           u32,
+	padding_5:           u32,
+	padding_6:           u32,
 }
 
 MeshTemplate :: struct {
@@ -172,14 +172,14 @@ VisibleChunk :: struct {
 	chunk_world_origin: [3]i32,
 	storage_slot_index: u32,
 	neighbor_slots:     [6]u32,
-	padding:            [2]u32, // Padding para alinhamento GPU em 48 bytes
+	padding:            [2]u32,
 }
 
 EditChunkJob :: struct {
 	storage_slot_index: u32,
 	first_edit:         u32,
 	edit_count:         u32,
-	padding:            u32, // Padding para alinhamento GPU em 16 bytes
+	padding:            u32,
 }
 
 VmeshHeader :: struct #packed {
@@ -193,7 +193,6 @@ VmeshHeader :: struct #packed {
 	reserved:       u32,
 }
 
-// VS-26: espelha SparseVoxelHeader do .vmesh v3 e de common.slang.
 SparseVoxelHeader :: struct #packed {
 	grid_dimension: u32,
 	source_size_x:  u32,
@@ -205,7 +204,6 @@ SparseVoxelHeader :: struct #packed {
 	reserved_1:     u32,
 }
 
-// VS-26: descritor GPU std430 (32 B, stride 32), um por entrada de mesh_templates.
 SparseTemplateDescriptor :: struct {
 	bitmask_word_offset: u32,
 	palette_offset:      u32,
@@ -261,7 +259,6 @@ LightGlobals :: struct {
 	counts:                        [4]u32,
 }
 
-// VS-24/T0.3: espelha RtGlobals de rt.slang (UBO do set 1, por frame em voo).
 RtGlobals :: struct {
 	previous_view_projection_matrix: matrix[4, 4]f32,
 	// xy: dimensões da viewport; z: frame_index; w: flags (bit 0 GI, bits 1..2 debug, bit 4 histórico válido)

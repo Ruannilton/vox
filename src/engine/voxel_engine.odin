@@ -58,7 +58,6 @@ StreamingCursor :: struct {
 }
 
 VoxelEngine :: struct {
-	// --- domínio exclusivo da thread principal ---
 	active_chunks:                  map[ChunkCoordinate]ChunkRecord,
 	free_storage_slots:             [dynamic]u32,
 	retiring_slots:                 [dynamic]RetiringSlot,
@@ -86,7 +85,6 @@ VoxelEngine :: struct {
 	light_job_counts:               [MAX_FRAMES_IN_FLIGHT]u32,
 	view_camera:                 ^Camera,
 
-	// --- domínio de queue_mutex (thread principal <-> worker) ---
 	queue_mutex:           sync.Mutex,
 	queue_condition:       sync.Cond,
 	pending_tasks:         [dynamic]GenerationTask,
@@ -353,9 +351,6 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 
 		if !found || record.state != .RENDERABLE do continue
 		if count >= config.visible_capacity do break
 
-		// VS-27/T2.1+T3.1: chunks no anel coarse saem da fila full quando o coarse
-		// está pronto — exceto durante a transição dither, em que ambos desenham
-		// com modos complementares (full: 1 = saindo, 2 = entrando).
 		transition_mode: u32 = 0
 		transition_weight: u32 = 0
 		if coarse_lod.initialized {

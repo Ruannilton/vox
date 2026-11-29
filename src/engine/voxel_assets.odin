@@ -65,7 +65,6 @@ VoxelAssets :: struct {
 	stats_decode_ms:        f64,
 }
 
-// VS-19 (REQ-PHY-01): tabela física por id, paralela ao registry std430.
 voxel_physics: [BLOCK_REGISTRY_CAPACITY]PhysicsDefinition
 
 voxel_assets: VoxelAssets
@@ -454,7 +453,7 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 	base_dir := filepath.dir(json_path)
 
 	templates       := make([dynamic]MeshTemplate, 0, len(doc.meshes) + 1, context.allocator)
-	append(&templates, MeshTemplate{uv_offset = NO_TEMPLATE_UV_OFFSET}) // 0 = AR
+	append(&templates, MeshTemplate{uv_offset = NO_TEMPLATE_UV_OFFSET})
 	heavy_templates := make([dynamic]HeavyTemplate, 0, HEAVY_TEMPLATE_POOL_CAPACITY, context.allocator)
 	meshlets        := make([dynamic]TemplateMeshlet, 0, TEMPLATE_MESHLET_POOL_CAPACITY, context.allocator)
 	vertices        := make([dynamic][4]f32, 0, VERTEX_POOL_CAPACITY, context.allocator)
@@ -496,8 +495,6 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 			assets_fatal("{}: campo 'triangles' ausente ou vazio", ctx)
 		}
 
-		// --- validações (mesmas regras do validate_template/validate_template_uvs,
-		// agora com nome do objeto e índice na mensagem) ---
 		if len(mesh.vertices) > MAX_TEMPLATE_VERTICES {
 			assets_fatal("{}: {} vértices excede o máximo de {}", ctx, len(mesh.vertices), MAX_TEMPLATE_VERTICES)
 		}
@@ -548,7 +545,6 @@ assets_build_meshes :: proc(doc: ^assets_json_doc, json_path: string) {
 			}
 		}
 
-		// --- formatação (REQ-AST-02): append nos pools ---
 		if len(vertices) + len(mesh.vertices) > VERTEX_POOL_CAPACITY {
 			assets_fatal("pools de template excedem a capacidade de {} vértices ({} no total)", VERTEX_POOL_CAPACITY, len(vertices) + len(mesh.vertices))
 		}
@@ -667,7 +663,6 @@ assets_build_textures :: proc(doc: ^assets_json_doc, json_path: string) {
 		layer_of[tex.name] = i
 	}
 
-	// dimensões uniformes entre todas as PNGs (erro listando as encontradas)
 	divergent := false
 	for d in dims {
 		if d.width != ref_width || d.height != ref_height do divergent = true
@@ -690,7 +685,6 @@ assets_build_textures :: proc(doc: ^assets_json_doc, json_path: string) {
 
 @(private)
 assets_build_blocks :: proc(doc: ^assets_json_doc) {
-	// índice das malhas por nome (templates 1-based, na ordem de definição)
 	mesh_index := make(map[string]u32, len(doc.meshes), context.temp_allocator)
 	for mesh, i in doc.meshes {
 		mesh_index[mesh.name] = u32(i + 1)
@@ -736,13 +730,11 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 		}
 		voxel_assets.registry[block.id] = BlockDefinition {
 			mesh_template_index = mesh_index_value,
-			pbr_texture_index   = 0, // dummy PBR
+			pbr_texture_index   = 0,
 			flags               = flags,
 			albedo_faces        = albedo_faces,
 		}
 		voxel_assets.block_names[block.id] = strings.clone(block.name, context.allocator)
-		// VS-19 (REQ-PHY-01): defaults do tipo (blocking = solidez, hittable =
-		// true) + objeto opcional por bloco, validado citando o bloco.
 		physics_default: u32 = PHYSICS_FLAG_HITTABLE
 		if block.solid == nil || block.solid.? {
 			physics_default |= PHYSICS_FLAG_BLOCKING
@@ -754,7 +746,6 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 		}
 	}
 
-	// VS-14 (REQ-PLT-05): contrato do worldgen exige ids 1..4 (planta = 4).
 	missing := make([dynamic]string, 0, 4, context.temp_allocator)
 	for id in 1 ..= 4 {
 		if voxel_assets.block_names[id] == "" {
@@ -787,7 +778,7 @@ face_names_face :: proc(layer: u32) -> string {
 	return "?"
 }
 
-TEXTURE_FACE_TO_SLOT :: [6]int{2, 3, 4, 5, 1, 0} // top,bottom,front,back,left,right -> slot FACE_NORMALS (+X=0,-X=1,+Y=2,-Y=3,+Z=4,-Z=5)
+TEXTURE_FACE_TO_SLOT :: [6]int{2, 3, 4, 5, 1, 0}
 
 @(private)
 assets_parse_texture_faces :: proc(ctx: string, value: json.Value, layer_of: map[string]int) -> [6]u32 {

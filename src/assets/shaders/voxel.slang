@@ -97,7 +97,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
 
         uint occupancy = 0;
         uint solidity = 0;
-        uint opacity = 0; // VS-23/T0.1: máscara de opacidade por brick
+        uint opacity = 0;
         bool brick_has_heavy = false;
         uint part_verts[4] = { 0u, 0u, 0u, 0u };
         uint part_tris[4]  = { 0u, 0u, 0u, 0u };

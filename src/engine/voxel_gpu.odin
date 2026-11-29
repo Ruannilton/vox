@@ -12,32 +12,26 @@ BLOCK_REGISTRY_CAPACITY :: 256
 MESH_TEMPLATE_CAPACITY :: 256
 
 BUILTIN_CUBE_VERTICES :: [24][3]f32 {
-	// -X (x=0), projeção (z,y)
 	{0, 0, 0},
 	{0, 0, 1},
 	{0, 1, 1},
 	{0, 1, 0},
-	// +X (x=1), projeção (z,y)
 	{1, 0, 0},
 	{1, 0, 1},
 	{1, 1, 1},
 	{1, 1, 0},
-	// +Y (y=1), CCW vista de fora (up = -z): winding outward como as demais
 	{0, 1, 1},
 	{1, 1, 1},
 	{1, 1, 0},
 	{0, 1, 0},
-	// -Y (y=0), projeção (x,z)
 	{0, 0, 0},
 	{1, 0, 0},
 	{1, 0, 1},
 	{0, 0, 1},
-	// +Z (z=1), projeção (x,y)
 	{0, 0, 1},
 	{1, 0, 1},
 	{1, 1, 1},
 	{0, 1, 1},
-	// -Z (z=0), projeção (x,y)
 	{0, 0, 0},
 	{0, 1, 0},
 	{1, 0, 0},
@@ -45,27 +39,27 @@ BUILTIN_CUBE_VERTICES :: [24][3]f32 {
 }
 BUILTIN_CUBE_TRIANGLES :: [12][4]u32 {
 	{0, 1, 2, 1},
-	{0, 2, 3, 1}, // -X
+	{0, 2, 3, 1},
 	{4, 6, 5, 0},
-	{4, 7, 6, 0}, // +X (VS-21: winding outward)
+	{4, 7, 6, 0},
 	{8, 9, 10, 2},
-	{8, 10, 11, 2}, // +Y
+	{8, 10, 11, 2},
 	{12, 13, 14, 3},
-	{12, 14, 15, 3}, // -Y
+	{12, 14, 15, 3},
 	{16, 17, 18, 4},
-	{16, 18, 19, 4}, // +Z
+	{16, 18, 19, 4},
 	{20, 21, 23, 5},
-	{20, 23, 22, 5}, // -Z (VS-21: winding outward)
+	{20, 23, 22, 5},
 }
 BUILTIN_PLANT_VERTICES :: [8][3]f32 {
 	{0, 0, 0},
 	{1, 0, 1},
 	{1, 1, 1},
-	{0, 1, 0}, // quad diagonal 1
+	{0, 1, 0},
 	{1, 0, 0},
 	{0, 0, 1},
 	{0, 1, 1},
-	{1, 1, 0}, // quad diagonal 2
+	{1, 1, 0},
 }
 
 BUILTIN_PLANT_TRIANGLES :: [4][4]u32 {
@@ -337,7 +331,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.edit_results, mapped_edit_results = gpu_buffer_create_host_flags(
 		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(MAX_EDITS_PER_FLUSH) * size_of(u32),
 		{.STORAGE_BUFFER},
-		{.HOST_ACCESS_RANDOM, .MAPPED}, // CPU lê o feedback 2 frames depois
+		{.HOST_ACCESS_RANDOM, .MAPPED},
 		"vram/edit_results",
 	)
 	voxel_gpu.edit_results_mapped = cast([^]u32)mapped_edit_results
@@ -364,7 +358,7 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.chunk_result_flags, mapped_result_flags = gpu_buffer_create_host_flags(
 		vk.DeviceSize(config.resident_slots * size_of(u32)),
 		{.STORAGE_BUFFER},
-		{.HOST_ACCESS_RANDOM, .MAPPED}, // CPU lê após a timeline do lote (B1)
+		{.HOST_ACCESS_RANDOM, .MAPPED},
 		"vram/chunk_result_flags",
 	)
 	voxel_gpu.chunk_result_flags_mapped = cast([^]u32)mapped_result_flags
@@ -521,7 +515,6 @@ voxel_gpu_init :: proc() {
 		),
 	)
 
-	// --- pipelines de compute (generate + pack) ---
 	voxel_gpu.shader_module = load_shader_module("./voxel.spv")
 	voxel_gpu.edit_shader_module = load_shader_module("./edit.spv")
 	voxel_gpu.render_shader_module = load_shader_module("./render.spv")
@@ -737,8 +730,6 @@ voxel_gpu_init :: proc() {
 		),
 	)
 
-	// VS-23/T3.2-3.3: pipelines de luz (seed + propagate) — compartilham o
-	// layout de compute; o offset dos jobs vem do push constant batch_job_offset.
 	light_seed_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
 		stage  = {.COMPUTE},
@@ -825,7 +816,6 @@ voxel_gpu_init :: proc() {
 		5  = voxel_gpu.special_voxel_records.handle,
 		6  = voxel_gpu.visible_chunks.handle,
 		7  = voxel_gpu.block_registry.handle,
-		// 8/9 = texturas (VS-02), escritas como COMBINED_IMAGE_SAMPLER abaixo
 		10 = voxel_gpu.mesh_templates.handle,
 		11 = voxel_gpu.template_vertices.handle,
 		12 = voxel_gpu.template_triangles.handle,
@@ -841,7 +831,6 @@ voxel_gpu_init :: proc() {
 		22 = voxel_gpu.biome_definitions.handle,
 		23 = voxel_gpu.biome_noise_layers.handle,
 		24 = voxel_gpu.biome_globals.handle,
-		// VS-23 (ADR-L1): iluminação (25 = UBO dinâmico, write especial abaixo).
 		26 = voxel_gpu.chunk_grid.handle,
 		27 = voxel_gpu.light_pool.handle,
 		28 = voxel_gpu.light_jobs.handle,
@@ -850,7 +839,6 @@ voxel_gpu_init :: proc() {
 		31 = voxel_gpu.heavy_queue_state.handle,
 		32 = voxel_gpu.heavy_queue_items.handle,
 		33 = voxel_gpu.template_colors.handle,
-		// VS-27 (ADR-LOD1): LOD coarse (bindings novos após 33).
 		34 = voxel_gpu.coarse_generation_jobs.handle,
 		35 = voxel_gpu.coarse_occupancy_pool.handle,
 		36 = voxel_gpu.coarse_material_pool.handle,
@@ -862,8 +850,8 @@ voxel_gpu_init :: proc() {
 	writes: [DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
 	write_count := 0
 	for buffer, i in binding_buffers {
-		if i == 8 || i == 9 do continue // texturas, abaixo
-		if i == 21 || i == 25 do continue // UBOs dinâmicos, writes especiais abaixo
+		if i == 8 || i == 9 do continue
+		if i == 21 || i == 25 do continue
 		buffer_infos[i] = {
 			buffer = buffer,
 			offset = 0,
@@ -896,7 +884,7 @@ voxel_gpu_init :: proc() {
 	buffer_infos[21] = {
 		buffer = voxel_gpu.target_highlight_ubo.handle,
 		offset = 0,
-		range  = voxel_gpu.target_highlight_alignment, // stride do slot
+		range  = voxel_gpu.target_highlight_alignment,
 	}
 	writes[write_count] = {
 		sType           = .WRITE_DESCRIPTOR_SET,
@@ -1353,17 +1341,17 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		),
 	)
 	copies := [3]vk.BufferCopy {
-		{ 	// header
+		{
 			srcOffset = vk.DeviceSize(slot) * header_size,
 			dstOffset = 0,
 			size      = header_size,
 		},
-		{ 	// ocupação
+		{
 			srcOffset = vk.DeviceSize(slot) * occupancy_size,
 			dstOffset = header_size,
 			size      = occupancy_size,
 		},
-		{ 	// planos
+		{
 			srcOffset = vk.DeviceSize(slot) * planes_size,
 			dstOffset = header_size + occupancy_size,
 			size      = planes_size,
@@ -1420,13 +1408,12 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 					}
 					clamped := min(palette_index, max(header.palette_size, 1) - 1)
 					decoded := header.palette[clamped]
-					if decoded != 0 do solid += 1 // ocupados (sólidos + plantas)
+					if decoded != 0 do solid += 1
 
-					mi := u32(y) | (u32(z) << 5) | (u32(x) << 10) // índice y-contíguo do mirror
+					mi := u32(y) | (u32(z) << 5) | (u32(x) << 10)
 					if u32(page.ids[mi]) != decoded {
 						errors += 1
 					} else if mirror_bit_test(page.solid[:], mi) != block_is_solid(decoded) {
-						// VS-14 emenda: solid do mirror exclui planta (NON_SOLID)
 						errors += 1
 					}
 					solid_word := occupancy[SOLID_WORD_BASE + brick_idx]
@@ -1770,7 +1757,6 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 				}
 				clamped := min(palette_index, max(header.palette_size, 1) - 1)
 				gpu_id := header.palette[clamped]
-				// Layout y-contíguo do mirror (regra 7).
 				mirror_idx := u32(y) | (u32(z) << 5) | (u32(x) << 10)
 				if u32(page.ids[mirror_idx]) != gpu_id {
 					divergences += 1
@@ -1988,27 +1974,27 @@ upload_builtin_templates :: proc() {
 		{0, 0},
 		{1, 0},
 		{1, 1},
-		{0, 1}, // -X (z,y)
+		{0, 1},
 		{0, 0},
 		{1, 0},
 		{1, 1},
-		{0, 1}, // +X (z,y)
+		{0, 1},
 		{0, 0},
 		{1, 0},
 		{1, 1},
-		{0, 1}, // +Y
+		{0, 1},
 		{0, 0},
 		{1, 0},
 		{1, 1},
-		{0, 1}, // -Y (x,z)
+		{0, 1},
 		{0, 0},
 		{1, 0},
 		{1, 1},
-		{0, 1}, // +Z (x,y)
+		{0, 1},
 		{0, 0},
 		{0, 1},
 		{1, 0},
-		{1, 1}, // -Z (x,y)
+		{1, 1},
 	}
 	plant_uvs := [8][2]f32{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}
 	log.assert(validate_template(cube_verts[:], cube_tris[:]), "template cubo inválido")
@@ -2198,7 +2184,6 @@ gpu_image_2d_array_create :: proc(
 		arrayLayers = layers,
 		samples = {._1},
 		tiling = .OPTIMAL,
-		// VS-21 (AC-01): TRANSFER_SRC para o readback de paridade de textura.
 		usage = {.SAMPLED, .TRANSFER_DST, .TRANSFER_SRC},
 	}
 	if families[0] != families[1] {
@@ -2341,8 +2326,6 @@ upload_palette_textures :: proc() {
 			app.vkDevice,
 			&vk.SamplerCreateInfo {
 				sType        = .SAMPLER_CREATE_INFO,
-				// VS-21 (REQ-TEX-03): NEAREST sem mipmaps — texel nítido,
-				// sem blur; REPEAT preservado, um mip, maxLod = 0.
 				magFilter    = .NEAREST,
 				minFilter    = .NEAREST,
 				mipmapMode   = .NEAREST,
@@ -2359,10 +2342,10 @@ upload_palette_textures :: proc() {
 	colors: [LAYERS][3]u8
 	for &c in colors do c = {128, 128, 128}
 	colors[0] = {0, 0, 0}
-	colors[1] = {89, 191, 64} // grama: verde
-	colors[2] = {128, 89, 51} // terra: marrom
-	colors[3] = {140, 140, 148} // pedra: cinza
-	colors[4] = {60, 160, 60} // VS-14: planta (fallback sem assets): verde folha
+	colors[1] = {89, 191, 64}
+	colors[2] = {128, 89, 51}
+	colors[3] = {140, 140, 148}
+	colors[4] = {60, 160, 60}
 
 	pixels: [LAYERS * LAYER * LAYER][4]u8
 	for layer in 0 ..< LAYERS {

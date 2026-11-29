@@ -3,26 +3,12 @@ package tracy
 import "core:c"
 
 // NOTE(oskar): You need to recompile the client library with the same value if you change these.
-// VS-15 (BLK-37): a tracy.lib vendora é compilada com TRACY_MANUAL_LIFETIME +
-// TRACY_DELAYED_INIT (default true aqui para casar); o startup do profiler é
-// feito manualmente pelo app depois do init Vulkan (engine.TracingStartup).
-TRACY_MANUAL_LIFETIME :: #config(TRACY_MANUAL_LIFETIME, true)
+TRACY_MANUAL_LIFETIME :: #config(TRACY_MANUAL_LIFETIME, false)
 TRACY_FIBERS          :: #config(TRACY_FIBERS, false)
 
-// VS-15: com TRACY_ENABLE=false o foreign import declara o namespace sem
-// biblioteca (link incondicional do upstream exigiria tracy.lib até
-// desligado); ligado, importa tracy.lib. Odin não permite `import` dentro de
-// `when`, por isso o package é sempre importado e o desligamento é feito
-// aqui e nos procs @(disabled=...) do wrapper.
-when TRACY_ENABLE {
-	when ODIN_OS == .Darwin  do foreign import tracy "tracy.dylib"
-	when ODIN_OS == .Windows do foreign import tracy "tracy.lib"
-	when ODIN_OS == .Linux   do foreign import tracy "tracy.so"
-} else {
-	// namespace sem biblioteca própria: kernel32 já é linkada pelo runtime
-	// Odin, então o build default não ganha nenhuma dependência real.
-	foreign import tracy "system:kernel32"
-}
+when ODIN_OS == .Darwin  do foreign import tracy "tracy.dylib"
+when ODIN_OS == .Windows do foreign import tracy "tracy.lib"
+when ODIN_OS == .Linux   do foreign import tracy "tracy.so"
 
 // NOTE(oskar): Opaque
 __tracy_lockable_context_data        :: struct {}

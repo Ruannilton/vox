@@ -6,12 +6,10 @@ static const float SPARSE_AXIS_EPSILON        = 1e-6;
 static const float SPARSE_STEP_EPSILON        = 1e-4;
 static const int   SPARSE_DDA_MAX_STEPS       = 96;
 
-// Curva suavizada do AO por nível de oclusão (0..3 lados/canto vizinhos opacos)
 static const float AO_CURVE_OPEN     = 1.0;
 static const float AO_CURVE_ONE_SIDE = 0.82;
 static const float AO_CURVE_CORNER   = 0.58;
 static const float AO_CURVE_PINCH    = 0.30;
-// Espalha a interpolação bilinear por ~2 voxels (frações u/w comprimidas)
 static const float AO_FRACTION_SOFTEN = 0.5;
 
 float exit_t(float3 ro, float3 inv_rd, float3 rd, int3 cell_min, int3 cell_size) {
@@ -22,7 +20,6 @@ float exit_t(float3 ro, float3 inv_rd, float3 rd, int3 cell_min, int3 cell_size)
     return min(t.x, min(t.y, t.z));
 }
 
-// Möller–Trumbore sem backface culling; aceita hits t_min < t < t_best.
 bool intersect_triangle(
     float3 ray_origin,
     float3 ray_direction,
@@ -55,10 +52,6 @@ bool intersect_triangle(
     return true;
 }
 
-// Interseção do raio contra os triângulos reais do template do voxel, transformados
-// para o espaço mundo exatamente como o caminho primário (rotação yaw por bloco).
-// any_hit = true: retorna no primeiro triângulo (sem atualizar t_best/hit_normal).
-// Retorna true se algum triângulo foi atingido antes de t_best (atualizado in-place).
 bool intersect_voxel_mesh(
     int3 world_voxel,
     BlockDefinition def,
@@ -129,18 +122,10 @@ bool intersect_voxel_mesh(
     return found;
 }
 
-// Rotação yaw só da parte linear (rotate_vertex_yaw é afim: f(v) - f(0) = R·v).
 float3 rotate_vector_yaw(float3 v, uint rotation) {
     return rotate_vertex_yaw(v, rotation) - rotate_vertex_yaw(float3(0.0), rotation);
 }
 
-// ----------------------------------------------------------------------------
-// VS-26/T3.1: DDA local 32³ sobre a grade sparse do template (VS-26/ADR-PT2).
-// Conversão mundo→grade: espaço do voxel [0,1]³ → rotação yaw inversa →
-// grid = (p - offset) * 32 * max(D) / D_eixo (regra de encaixe da F1; com
-// max(D) < 32 a réplica floor(g*D/32) corresponde a essa escala contínua).
-// t permanece em unidades mundo (direção escalada, não renormalizada).
-// ----------------------------------------------------------------------------
 bool sparse_intersect_voxel(
     int3 world_voxel,
     BlockDefinition def,
@@ -213,8 +198,6 @@ bool sparse_intersect_voxel(
         uint word = sparse_bitmasks[descriptor.bitmask_word_offset + (linear >> 5u)];
 
         if (word == 0u) {
-            // word zero = linha x inteira vazia (uma word por linha y,z): salta
-            // até a próxima fronteira y/z sem consultar bits nem índices de cor.
             float t_row_exit = min(t_axis.y, t_axis.z);
             if (t_row_exit >= t_limit) return false;
             entry_axis = t_axis.y < t_axis.z ? 1 : 2;
@@ -278,21 +261,21 @@ bool trace_occluded(float3 ro, float3 rd_in, float t_max, int3 ignore_voxel) {
     [loop] for (uint i = 0; i < 192 && t < t_max; i++) {
         float3 p  = ro + rd * (t + 1e-3);
         int3   w  = int3(floor(p));
-        int3   cc = w >> 5; // CHUNK_SIZE = 32
+        int3   cc = w >> 5;
         uint slot = chunk_slot_at(cc);
 
         int3 cell_min, cell_size;
         if (slot == NEIGHBOR_SLOT_INVALID ||
             (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
             cell_min = cc << 5;
-            cell_size = int3(32); // chunk ausente/vazio: aberto
+            cell_size = int3(32);
         } else {
             int3 l    = w - (cc << 5);
             uint base = slot * OCCUPANCY_WORDS_PER_CHUNK;
             uint cell = uint(l.x >> 3) + 4u * (uint(l.z >> 3) + 4u * uint(l.y >> 3));
             if (((occupancy_pool[base + BRICKS_PER_CHUNK + (cell >> 5)] >> (cell & 31u)) & 1u) == 0u) {
                 cell_min = (w >> 3) << 3;
-                cell_size = int3(8); // célula grossa vazia
+                cell_size = int3(8);
             } else {
                 uint brick_index = brick_index_from_coordinate(l / BRICK_SIZE);
                 uint opaque_word = occupancy_pool[base + OPAQUE_WORD_BASE + brick_index];
@@ -365,7 +348,7 @@ float corner_ao(bool side1, bool side2, bool corner) {
 
 float voxel_ao(float3 world_pos, float3 normal) {
     float3 an = abs(normal);
-    if (max(an.x, max(an.y, an.z)) < 0.99) return 1.0; // faces diagonais (plantas): sem AO
+    if (max(an.x, max(an.y, an.z)) < 0.99) return 1.0;
 
     int3 n  = int3(round(normal));
     int3 t1 = (an.x > 0.5) ? int3(0, 1, 0) : int3(1, 0, 0);
@@ -373,7 +356,7 @@ float voxel_ao(float3 world_pos, float3 normal) {
     int3 t2 = (an.z > 0.5) ? int3(1, 0, 0) : int3(0, 0, 1);
 
     int3   own = int3(floor(world_pos - normal * 0.01));
-    int3   v   = own + n; // voxel à frente da face
+    int3   v   = own + n;
     float3 fr  = world_pos - float3(own);
     float  u   = saturate(dot(fr, float3(t1)) * AO_FRACTION_SOFTEN);
     float  w   = saturate(dot(fr, float3(t2)) * AO_FRACTION_SOFTEN);
@@ -387,7 +370,6 @@ float voxel_ao(float3 world_pos, float3 normal) {
     return lerp(lerp(a00, a10, u), lerp(a01, a11, u), w);
 }
 
-// Amostragem trilinear simples do volume de block light RGB.
 float3 sample_block_light(float3 world_pos, float3 normal) {
     float3 p    = world_pos + normal * 0.5;
     int3   base = int3(floor(p));
@@ -413,7 +395,6 @@ float3 shade_surface(float3 world_pos, float3 normal, float3 albedo, uint block_
     float3 ray_origin = world_pos + normal * 0.01;
     int3   own_voxel  = int3(floor(world_pos - normal * 0.01));
 
-    // Sol
     float3 L   = light_globals.sun_direction.xyz;
     float  ndl = max(dot(normal, L), 0.0);
     float  sun_visibility = 0.0;
@@ -423,17 +404,14 @@ float3 shade_surface(float3 world_pos, float3 normal, float3 albedo, uint block_
     if (light_globals.counts.y == 1u) return float3(sun_visibility);
     float3 sun = light_globals.sun_color.rgb * ndl * sun_visibility;
 
-    // Ambiente: gradiente de céu pela normal, modulado pelo AO.
     float ao = lerp(1.0, voxel_ao(world_pos, normal), light_globals.params.y);
     if (light_globals.counts.y == 2u) return float3(ao);
     float3 ambient = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb,
                           normal.y * 0.5 + 0.5) * ao;
 
-    // Block light propagada (volume RGB).
     float3 block_light = sample_block_light(world_pos, normal) * light_globals.params.z;
     if (light_globals.counts.y == 3u) return block_light;
 
-    // Luzes dinâmicas (no máximo counts.x ≤ 2): shadow ray direto por luz.
     float3 dynamic_light = float3(0.0);
     uint dynamic_count = min(light_globals.counts.x, 2u);
     for (uint i = 0; i < dynamic_count; i++) {

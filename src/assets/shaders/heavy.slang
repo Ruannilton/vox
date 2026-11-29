@@ -1,6 +1,5 @@
 import common;
 
-// O índice do lote precisa coincidir com o frame_index usado na CPU (Tasks 4 e 18).
 uint heavy_batch_index() { return push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity; }
 uint heavy_state_base()  { return heavy_batch_index() * WORK_QUEUE_STATE_WORDS; }
 uint heavy_items_base()  { return heavy_batch_index() * HEAVY_QUEUE_CAPACITY; }
@@ -61,7 +60,6 @@ void build_heavy_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
                                 push_constants.camera_position, chunk.neighbor_slots);
             }
 
-            // Sem LOD nesta etapa: sempre o LOD 0 em tmpl.heavy_index
             HeavyTemplate heavy = heavy_templates[tmpl.heavy_index];
             for (uint m = 0; m < heavy.meshlet_count; m++) {
                 uint meshlet_index = heavy.meshlet_base + m;
@@ -125,7 +123,7 @@ void build_heavy_meshlet(
         v.world_position = voxel_min_world + local_pos;
         v.clip_position  = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
         v.block_id       = item.block_id;
-        v.uv             = float2(-1.0, -1.0);          // heavy usa cor por vértice, sem UV (evita leitura fora do pool)
+        v.uv             = float2(-1.0, -1.0);
         v.color          = template_colors[src];
         v.transition     = chunk_transition;
         verts[i] = v;

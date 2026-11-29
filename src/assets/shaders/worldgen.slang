@@ -1,11 +1,6 @@
 import common;
 #include "./lib/FastNoiseLite.slang"
 
-// ----------------------------------------------------------------------------
-// VS-27 (ADR-LOD1): worldgen compartilhado entre a geração full (voxel.slang)
-// e a geração coarse (lod.slang) — mesma função, mesma sequência de ruído.
-// ----------------------------------------------------------------------------
-
 uint wang_hash(uint a) {
     a = (a ^ 61u) ^ (a >> 16);
     a = a + (a << 3);
@@ -17,7 +12,7 @@ uint wang_hash(uint a) {
 
 bool plant_spawns(int world_x, int world_z) {
     uint h = wang_hash(wang_hash(uint(world_x)) ^ uint(world_z));
-    return h % 1000u < 100u; // 10% das colunas
+    return h % 1000u < 100u;
 }
 
 static const uint BIOME_FLAG_PERMITE_PLANTAS = 1u;
@@ -58,8 +53,6 @@ float biome_altura(BiomeDefinition def, uint bioma_index, uint semente, float2 p
     return altura;
 }
 
-// Altura e bioma primário de uma coluna mundial (x,z) — mesma matemática do
-// generate_voxels (warp → clima → bioma primário → altura com blending).
 void worldgen_column(int world_x, int world_z, out uint out_height, out uint out_biome_index) {
     BiomeGlobals g = biome_globals[0];
 
@@ -103,8 +96,6 @@ void worldgen_column(int world_x, int world_z, out uint out_height, out uint out
     out_biome_index = prim;
 }
 
-// Bloco de um voxel mundial dado o bioma/altura da coluna — mesma seleção do
-// generate_voxels (planta, profundo, subsuperfície, superfície, ar).
 uint worldgen_block_at(BiomeDefinition biome, uint height, int3 voxel_world_position) {
     uint block_id = 0;
     int profundidade = int(min(biome.profundidade_subsuperficie, 65536u));
@@ -113,7 +104,7 @@ uint worldgen_block_at(BiomeDefinition biome, uint height, int3 voxel_world_posi
         if (y == int(height) + 1
             && (biome.flags & BIOME_FLAG_PERMITE_PLANTAS) != 0u
             && plant_spawns(voxel_world_position.x, voxel_world_position.z)) {
-            block_id = 4; // planta
+            block_id = 4;
         }
     } else if (y <= int(height) - profundidade) {
         block_id = biome.bloco_profundo;
