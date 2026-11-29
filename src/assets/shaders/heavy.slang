@@ -54,9 +54,7 @@ void finalize_heavy_queue() {
     uint rejected_items_base_words = rejected_heavy_items_base_words();
 
     uint phase1_count = min(heavy_queue_state[state_base + WORK_QUEUE_APPEND_COUNT_WORD], HEAVY_QUEUE_CAPACITY);
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD] = phase1_count;
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD + 1u] = 1u;
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD + 2u] = 1u;
+    write_heavy_indirect_dispatch(state_base, WORK_QUEUE_INDIRECT_X_WORD, phase1_count);
 
     hiz_rejected_heavy_items[rejected_items_base_words + HEAVY_REJECTED_PHASE1_COUNT_WORD] = phase1_count;
 
@@ -135,13 +133,8 @@ void finalize_heavy_queue_p2() {
     uint phase1_count = hiz_rejected_heavy_items[rejected_items_base_words + HEAVY_REJECTED_PHASE1_COUNT_WORD];
     uint phase2_count = total_count > phase1_count ? (total_count - phase1_count) : 0u;
 
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD] = total_count;
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD + 1u] = 1u;
-    heavy_queue_state[state_base + WORK_QUEUE_INDIRECT_X_WORD + 2u] = 1u;
-
-    heavy_queue_state[state_base + HIZ_P2_INDIRECT_X_WORD] = phase2_count;
-    heavy_queue_state[state_base + HIZ_P2_INDIRECT_X_WORD + 1u] = 1u;
-    heavy_queue_state[state_base + HIZ_P2_INDIRECT_X_WORD + 2u] = 1u;
+    write_heavy_indirect_dispatch(state_base, WORK_QUEUE_INDIRECT_X_WORD, total_count);
+    write_heavy_indirect_dispatch(state_base, HIZ_P2_INDIRECT_X_WORD, phase2_count);
 }
 
 [shader("mesh")]
@@ -154,8 +147,25 @@ void build_heavy_meshlet(
     out vertices MeshVertex verts[HEAVY_MESHLET_MAX_VERTICES]
 ) {
     uint rejected_items_base_words = rejected_heavy_items_base_words();
-    uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_heavy_items[rejected_items_base_words + HEAVY_REJECTED_PHASE1_COUNT_WORD];
-    HeavyWorkItem item = heavy_queue_items[heavy_items_base() + base_item + group_id.x];
+    uint total_count = min(heavy_queue_state[heavy_state_base() + WORK_QUEUE_APPEND_COUNT_WORD], HEAVY_QUEUE_CAPACITY);
+    uint dispatch_index = group_id.y * HEAVY_DISPATCH_STRIDE_X + group_id.x;
+    uint item_index = 0u;
+    if (MESH_PASS_PHASE == 0u) {
+        if (dispatch_index >= total_count) {
+            SetMeshOutputCounts(0u, 0u);
+            return;
+        }
+        item_index = dispatch_index;
+    } else {
+        uint phase1_count = hiz_rejected_heavy_items[rejected_items_base_words + HEAVY_REJECTED_PHASE1_COUNT_WORD];
+        uint phase2_count = total_count > phase1_count ? (total_count - phase1_count) : 0u;
+        if (dispatch_index >= phase2_count) {
+            SetMeshOutputCounts(0u, 0u);
+            return;
+        }
+        item_index = phase1_count + dispatch_index;
+    }
+    HeavyWorkItem item = heavy_queue_items[heavy_items_base() + item_index];
     uint visible_index = item.chunk_voxel & 0xFFFFu;
     int3 coordinate = coordinate_from_dense_index(item.chunk_voxel >> 16u);
 
@@ -191,6 +201,25 @@ void build_heavy_meshlet(
             (packed_triangle >> 16u) & 0xFFu
         );
     }
+}
+
+void write_heavy_indirect_dispatch(uint state_base, uint word_offset, uint item_count) {
+    if (item_count == 0u) {
+        heavy_queue_state[state_base + word_offset] = 0u;
+        heavy_queue_state[state_base + word_offset + 1u] = 1u;
+        heavy_queue_state[state_base + word_offset + 2u] = 1u;
+        return;
+    }
+    if (item_count <= HEAVY_DISPATCH_STRIDE_X) {
+        heavy_queue_state[state_base + word_offset] = item_count;
+        heavy_queue_state[state_base + word_offset + 1u] = 1u;
+        heavy_queue_state[state_base + word_offset + 2u] = 1u;
+        return;
+    }
+    uint groups_y = (item_count + HEAVY_DISPATCH_STRIDE_X - 1u) / HEAVY_DISPATCH_STRIDE_X;
+    heavy_queue_state[state_base + word_offset] = HEAVY_DISPATCH_STRIDE_X;
+    heavy_queue_state[state_base + word_offset + 1u] = groups_y;
+    heavy_queue_state[state_base + word_offset + 2u] = 1u;
 }
 
 uint heavy_batch_index() {

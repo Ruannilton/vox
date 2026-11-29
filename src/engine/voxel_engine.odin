@@ -454,6 +454,10 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChu
 				chunk_record.state = .CACHED
 			}
 		}
+		sort_visible_set_by_distance(ve.visible_set[:], ve.last_camera_chunk)
+		for entry, index in ve.visible_set {
+			ve.visible_membership[entry.coordinate] = index
+		}
 		ve.visible_set_camera = ve.last_camera_chunk
 		ve.visible_set_initialized = true
 	}
@@ -679,6 +683,25 @@ streaming_unload_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 	}
 	visible_set_remove(ve, coord)
 	delete_key(&ve.active_chunks, coord)
+}
+
+@(private="file")
+sort_visible_set_by_distance :: proc(entries: []VisibleSetEntry, camera_chunk: ChunkCoordinate) {
+	count := len(entries)
+	gap := count / 2
+	for gap > 0 {
+		for index := gap; index < count; index += 1 {
+			current := entries[index]
+			current_distance := calculate_squared_distance(camera_chunk, current.coordinate)
+			scan := index
+			for scan >= gap && calculate_squared_distance(camera_chunk, entries[scan - gap].coordinate) > current_distance {
+				entries[scan] = entries[scan - gap]
+				scan -= gap
+			}
+			entries[scan] = current
+		}
+		gap /= 2
+	}
 }
 
 @(private="file")

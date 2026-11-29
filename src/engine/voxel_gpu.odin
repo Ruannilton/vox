@@ -89,6 +89,10 @@ VoxelGpu :: struct {
 	template_meshlets:             GpuBuffer,
 	heavy_queue_state:             GpuBuffer,
 	heavy_queue_items:             GpuBuffer,
+	heavy_queue_readback:          GpuBuffer,
+	heavy_queue_readback_mapped:   [^]u32,
+	heavy_queue_overflowed:        bool,
+	heavy_queue_overflow_logged:   bool,
 	work_queue:                    GpuBuffer,
 	edit_jobs:                     GpuBuffer,
 	edit_jobs_mapped:              [^]EditChunkJob,
@@ -313,6 +317,13 @@ voxel_gpu_init :: proc() {
 		{.STORAGE_BUFFER},
 		"vram/heavy_queue_items",
 	)
+	mapped_heavy_readback: rawptr
+	voxel_gpu.heavy_queue_readback, mapped_heavy_readback = gpu_buffer_create_host(
+		vk.DeviceSize(u64(config.frames_in_flight) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)),
+		{.TRANSFER_DST},
+		"ram/heavy_queue_readback",
+	)
+	voxel_gpu.heavy_queue_readback_mapped = cast([^]u32)mapped_heavy_readback
 
 	voxel_gpu.work_queue = gpu_buffer_create(
 		vk.DeviceSize(
@@ -1186,6 +1197,7 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.voxel_edits)
 	gpu_buffer_destroy(&voxel_gpu.edit_jobs)
 	gpu_buffer_destroy(&voxel_gpu.work_queue)
+	gpu_buffer_destroy(&voxel_gpu.heavy_queue_readback)
 	gpu_buffer_destroy(&voxel_gpu.heavy_queue_items)
 	gpu_buffer_destroy(&voxel_gpu.heavy_queue_state)
 	gpu_buffer_destroy(&voxel_gpu.template_meshlets)

@@ -75,7 +75,8 @@ static const uint SPARSE_CELL_COUNT     = 32768;
 
 static const uint HEAVY_MESHLET_MAX_VERTICES  = 64;
 static const uint HEAVY_MESHLET_MAX_TRIANGLES = 126;
-static const uint HEAVY_QUEUE_CAPACITY        = 16384;
+static const uint HEAVY_QUEUE_CAPACITY        = 131072;
+static const uint HEAVY_DISPATCH_STRIDE_X     = 32768;
 
 static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT = 1;
 

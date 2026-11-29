@@ -336,6 +336,27 @@ voxel_render_prepare :: proc(
 	}
 	if visible_count == 0 && coarse_visible_count == 0 && edit_job_count == 0 && light_job_count == 0 do return
 
+	if voxel_gpu.heavy_queue_readback_mapped != nil {
+		readback_base := int(frame_index) * WORK_QUEUE_STATE_WORDS
+		heavy_append_count := voxel_gpu.heavy_queue_readback_mapped[readback_base + WORK_QUEUE_APPEND_COUNT_WORD]
+		heavy_overflow := voxel_gpu.heavy_queue_readback_mapped[readback_base + WORK_QUEUE_OVERFLOW_WORD]
+		voxel_gpu.heavy_queue_overflowed = heavy_overflow != 0
+		if voxel_gpu.heavy_queue_overflowed && !voxel_gpu.heavy_queue_overflow_logged {
+			log.warnf(
+				"Overflow na fila heavy: {} itens solicitados (capacidade {})",
+				heavy_append_count,
+				HEAVY_QUEUE_CAPACITY,
+			)
+			voxel_gpu.heavy_queue_overflow_logged = true
+		} else if !voxel_gpu.heavy_queue_overflowed {
+			voxel_gpu.heavy_queue_overflow_logged = false
+		}
+		if TracingIsConnected() {
+			PlotInt("heavy_queue_items", i64(heavy_append_count))
+			PlotInt("heavy_queue_overflow", i64(heavy_overflow))
+		}
+	}
+
 	tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
 
 	push_constants := VoxelPushConstants {
@@ -1399,6 +1420,35 @@ voxel_render_record :: proc(
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
 	telemetry_timestamp_end(cmd, telemetry.gfx_pools[frame_index], 9)
+
+	if visible_count > 0 && voxel_gpu.heavy_queue_readback.handle != 0 {
+		readback_offset := heavy_state_offset_for(frame_index)
+		readback_bytes := vk.DeviceSize(WORK_QUEUE_STATE_WORDS * size_of(u32))
+		readback_barrier := vk.BufferMemoryBarrier2 {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.COMPUTE_SHADER},
+			srcAccessMask = {.SHADER_WRITE},
+			dstStageMask  = {.TRANSFER},
+			dstAccessMask = {.TRANSFER_READ},
+			buffer        = voxel_gpu.heavy_queue_state.handle,
+			offset        = readback_offset,
+			size          = readback_bytes,
+		}
+		vk.CmdPipelineBarrier2(
+			cmd,
+			&vk.DependencyInfo {
+				sType                    = .DEPENDENCY_INFO,
+				bufferMemoryBarrierCount = 1,
+				pBufferMemoryBarriers    = &readback_barrier,
+			},
+		)
+		readback_copy := vk.BufferCopy {
+			srcOffset = readback_offset,
+			dstOffset = readback_offset,
+			size      = readback_bytes,
+		}
+		vk.CmdCopyBuffer(cmd, voxel_gpu.heavy_queue_state.handle, voxel_gpu.heavy_queue_readback.handle, 1, &readback_copy)
+	}
 
 	voxel_hiz.previous_view_projection = vp
 	voxel_hiz.previous_camera_position = camera_position

@@ -225,6 +225,9 @@ ui_hud_build_window :: proc(visible_count, loaded_count: u32) {
 		if ui_hud.overflowed {
 			mu.label(ui_context, "OVERFLOW de elementos")
 		}
+		if voxel_gpu.heavy_queue_overflowed {
+			mu.label(ui_context, "OVERFLOW fila heavy")
+		}
 		mu.end_window(ui_context)
 	}
 }
