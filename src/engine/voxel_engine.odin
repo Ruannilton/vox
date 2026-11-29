@@ -128,6 +128,7 @@ VoxelEngine :: struct {
 	submitted_batches:       [dynamic]SubmittedBatch,
 	priority_camera_chunk:   ChunkCoordinate,
 	worker_stop_requested:   u32,
+	worker_wake_pending:     u32,
 	worker_sleeping:         u32,
 
 	worker: ^thread.Thread,
@@ -139,7 +140,6 @@ VoxelEngine :: struct {
 	gpu_ring_publish_id:     [MAX_FRAMES_IN_FLIGHT]u64,
 	requested_camera_packed: u64,
 	requested_frame:         u64,
-	requested_frame_index:   u32,
 	last_published_request_frame: u64,
 	published_camera_chunk:  ChunkCoordinate,
 	world_revision:          u64,
@@ -227,6 +227,7 @@ voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {
 	if ve == nil do return
 	if ve.worker != nil {
 		sync.atomic_store(&ve.worker_stop_requested, 1)
+		worker_wake(ve)
 		tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
 		sync.cond_broadcast(&ve.queue_condition)
 		tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
@@ -365,10 +366,9 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {
 	packed_camera := pack_chunk_coordinate(camera_chunk)
 	previous_camera := sync.atomic_exchange(&ve.requested_camera_packed, packed_camera)
-	sync.atomic_store(&ve.requested_frame_index, frame_index)
 	sync.atomic_store(&ve.requested_frame, frame_value + 1)
-	if previous_camera != packed_camera && sync.atomic_load(&ve.worker_sleeping) == 1 {
-		sync.cond_signal(&ve.queue_condition)
+	if previous_camera != packed_camera {
+		worker_wake(ve)
 	}
 }
 
@@ -388,7 +388,7 @@ voxel_engine_consume_snapshot :: proc(
 		}
 		slot_index = ve.latest_snapshot_slot
 		if slot_index >= 0 {
-			ve.publish_slots[slot_index].active_leases += 1
+			sync.atomic_add(&ve.publish_slots[slot_index].active_leases, 1)
 		}
 		tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
 	}
@@ -400,9 +400,7 @@ voxel_engine_consume_snapshot :: proc(
 	meta := snapshot.meta
 	if meta.camera_chunk != camera_chunk || frame_value > meta.published_frame + 2 {
 		sync.atomic_add(&ve.publish_bump, 1)
-		if sync.atomic_load(&ve.worker_sleeping) == 1 {
-			sync.cond_signal(&ve.queue_condition)
-		}
+		worker_wake(ve)
 	}
 
 	ring_slot := int(frame_index % config.frames_in_flight)
@@ -425,9 +423,7 @@ voxel_engine_consume_snapshot :: proc(
 		ve.gpu_ring_publish_id[ring_slot] = meta.publish_id
 	}
 
-	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
-	snapshot.active_leases -= 1
-	tracing_mutex_unlock(&ve.frame_mutex, &tracing_frame_lock)
+	sync.atomic_sub(&snapshot.active_leases, 1)
 	return meta
 }
 
@@ -515,6 +511,14 @@ voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {
 
 voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {
 	ve.view_camera = camera
+}
+
+@(private)
+worker_wake :: proc(ve: ^VoxelEngine) {
+	sync.atomic_store(&ve.worker_wake_pending, 1)
+	if sync.atomic_load(&ve.worker_sleeping) == 1 {
+		sync.cond_signal(&ve.queue_condition)
+	}
 }
 
 @(private)

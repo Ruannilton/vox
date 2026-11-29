@@ -46,7 +46,9 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 		   len(ve.pending_export_tasks) == 0 &&
 		   sync.atomic_load(&ve.worker_stop_requested) == 0 {
 			sync.atomic_store(&ve.worker_sleeping, 1)
-			sync.cond_wait_with_timeout(&ve.queue_condition, &ve.queue_mutex, 2 * time.Millisecond)
+			if sync.atomic_exchange(&ve.worker_wake_pending, 0) == 0 {
+				sync.cond_wait_with_timeout(&ve.queue_condition, &ve.queue_mutex, 2 * time.Millisecond)
+			}
 			sync.atomic_store(&ve.worker_sleeping, 0)
 		}
 		tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
@@ -282,7 +284,7 @@ worker_service_frame :: proc(ve: ^VoxelEngine) {
 	slot_index := -1
 	tracing_mutex_lock(&ve.frame_mutex, &tracing_frame_lock)
 	for i in 0 ..< PUBLISH_SNAPSHOT_SLOT_COUNT {
-		if i != ve.latest_snapshot_slot && ve.publish_slots[i].active_leases == 0 {
+		if i != ve.latest_snapshot_slot && sync.atomic_load(&ve.publish_slots[i].active_leases) == 0 {
 			slot_index = i
 			break
 		}

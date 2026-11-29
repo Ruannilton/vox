@@ -41,9 +41,7 @@ ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_enqueue(ve, VoxelEditRequest{world_voxel, block_id})
 	tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
-	if sync.atomic_load(&ve.worker_sleeping) == 1 {
-		sync.cond_signal(&ve.queue_condition)
-	}
+	worker_wake(ve)
 }
 
 
@@ -85,9 +83,7 @@ edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32, signal_value: u64) -
 	defer tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	frame_slot := int(frame_index % config.frames_in_flight)
 	if ve.edit.ring_counts[frame_slot].edit_count > 0 {
-		if sync.atomic_load(&ve.worker_sleeping) == 1 {
-			sync.cond_signal(&ve.queue_condition)
-		}
+		worker_wake(ve)
 		return 0
 	}
 	if len(ve.edit.staged_edits) == 0 {

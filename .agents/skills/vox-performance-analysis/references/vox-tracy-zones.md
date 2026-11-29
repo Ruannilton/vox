@@ -9,7 +9,7 @@ Mapa de instrumentação CPU, GPU, plots e locks do motor (`src/main.odin`, `src
   - `frame`: corpo completo do frame (delimitado por `FrameMark()` ao final).
   - `events_drain`: alimentação de replay (`replay_cursor`) e drenagem de eventos (`drain`).
   - `engine_update`: `Update()`, serviço de telemetria, `player_update`, `player_track_jump_apex`, `player_sync_camera`, `gameplay_update`, `gameplay_target_update`, `voxel_engine_request_frame`.
-  - `frame_wait`: engloba `wait_timeline`, `acquire_image`, `publish_visible` (`wait_published_lock`, `wait_published_cond`, `light.globals_update`), `ui_hud` (`ui_begin`, `ui_hud_build`, `ui_end_translate`) e `edit_flush`.
+  - `frame_wait`: engloba `wait_timeline`, `acquire_image`, `publish_visible` (`wait_published_lock`, `copy_published_ring`, `light.globals_update`), `ui_hud` (`ui_begin`, `ui_hud_build`, `ui_end_translate`) e `edit_flush`.
   - `render_record`: gravação do command buffer gráfico (`apply_edits_record`, `light.relight_record`, `barriers_record`, `lod_barriers_record`, `lod_builder_record`, `lod_finalize_record`, `builder_record`, `finalize_record`, `heavy_builder_record`, `heavy_finalize_record`, `mesh_draw_record`, `lod_draw_record`, `rt_trace_record`, `rt_accumulate_record`, `rt_denoise_record`, `composite_record`, `ui_render_record`).
   - `gfx_queue_submit`: `vkQueueSubmit2` da fila gráfica.
   - `present`: `engine.Present()`.
@@ -63,8 +63,8 @@ Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
   - `visible_chunks`, `work_items`, `empty_chunks`
 - **Worker / Streaming Full & Mirror (`voxel_worker.odin`, `voxel_engine.odin`)**:
   - `full_pending_tasks`, `full_oldest_task_ms`, `full_export_pending`, `full_batches_in_flight`, `full_queue_depth`, `full_batches_submitted`
-  - `ram_mirror_pages_live`, `worker_publish_skipped_gfx_behind`
-  - `wait_published_lock_us`, `wait_published_cond_us`, `wait_compute_timeline_delta`, `wait_compute_timeline_us`
+  - `ram_mirror_pages_live`
+  - `wait_published_lock_us`, `wait_compute_timeline_delta`, `wait_compute_timeline_us`
 - **LOD Coarse (`voxel_lod.odin`)**:
   - `lod_chunks_cached`, `lod_chunks_generating`, `lod_pending_tasks`, `coarse_pending_tasks`, `coarse_oldest_task_ms`, `lod_slots_free`, `lod_stale_completions`, `lod_queue_depth`, `coarse_batches_submitted`, `lod_transitions_active`, `lod_stale_edits`, `wait_coarse_timeline_delta`, `wait_coarse_timeline_us`
 - **Iluminação e RT (`voxel_light.odin`, `voxel_rt.odin`)**:
@@ -94,7 +94,7 @@ Controlados pelas flags `TRACY_MEMORY_ENABLE` (padrão `TRACY_ENABLE`) e `TRACY_
 
 1. **Stall em `wait_timeline` (`wait_timeline_us` alto)**:
    - Se `in_flight_frames` está no teto (`frames_in_flight` de `vox_profiling.ini`, padrão `2`), a GPU gráfica está saturada — inspecione `draw_mesh`, `lod_draw_mesh`, `rt_trace`, `rt_denoise` e `light_relight`.
-   - Se `gfx_wait_compute_pending > 0` ou `wait_published_cond_us` é alto, a thread gráfica está esperando publicação/compute (`generate`, `pack`, `lod_generate`).
+   - Se `gfx_wait_compute_pending > 0` é alto, a thread gráfica está esperando publicação/compute (`generate`, `pack`, `lod_generate`).
 2. **Gargalo de geração / streaming (`warmup_streaming`, `walk_sprint`, `distant_teleport`)**:
    - `full_pending_tasks` ou `lod_pending_tasks` altos com `full_batches_in_flight` no teto (`batches_in_flight`) indicam saturação de compute ou granularidade alta de `chunks_per_batch`.
    - `generate` bimodal (mediana <1 ms com cauda >20 ms) sugere preemption/agendamento WDDM por passes gráficos pesados (`light_relight` / RT) ou contenção de GPU.

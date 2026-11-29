@@ -8,6 +8,8 @@ import vk "vendor:vulkan"
 
 COARSE_STREAM_SLICE_BUDGET_MS :: 4.0
 COARSE_STREAM_TICK_INTERVAL :: 64
+COARSE_TASK_BUCKET_COUNT    :: 64
+COARSE_TASK_BUCKET_SHIFT    :: 5
 
 CoarseChunkState :: enum {
 	GENERATING,
@@ -88,15 +90,27 @@ CoarseLodManager :: struct {
 	last_camera_initialized: bool,
 	init_tick:               time.Tick,
 	priority_tasks:          [dynamic]CoarseTask,
-	pending_tasks:           [dynamic]CoarseTask,
+	priority_task_head:      int,
+	task_buckets:            [COARSE_TASK_BUCKET_COUNT][dynamic]CoarseTask,
+	task_bucket_heads:       [COARSE_TASK_BUCKET_COUNT]int,
+	pending_task_count:      int,
+	task_bucket_center:      ChunkCoordinate,
+	task_bucket_initialized: bool,
 	submitted_batches:       [dynamic]CoarseSubmittedBatch,
 	submitted_batch_count:   u64,
 	highest_completed_value: u64,
 	world_revision:          u64,
 	slots_starved:           bool,
 	stale_count:             u64,
-	last_published_count:    u32,
-	last_log_time:           time.Tick,
+	last_published_count:         u32,
+	visible_cache:                [dynamic]VisibleCoarseChunk,
+	visible_cache_coordinates:    [dynamic]ChunkCoordinate,
+	visible_cache_index:          map[ChunkCoordinate]int,
+	visible_cache_dirty:          map[ChunkCoordinate]struct{},
+	visible_cache_camera:         ChunkCoordinate,
+	visible_cache_initialized:    bool,
+	visible_cache_had_transitions: bool,
+	last_log_time:                time.Tick,
 	cursor:                  CoarseStreamingCursor,
 	initialized:             bool,
 }
@@ -111,9 +125,21 @@ coarse_lod_init :: proc() {
 	coarse_lod.transitions = make(map[ChunkCoordinate]CoarseTransition)
 	coarse_lod.last_drawn = make(map[ChunkCoordinate]u32)
 	coarse_lod.stale_notified = make(map[ChunkCoordinate]struct{})
+	coarse_lod.visible_cache = make([dynamic]VisibleCoarseChunk, 0, config.coarse_visible_capacity)
+	coarse_lod.visible_cache_coordinates = make([dynamic]ChunkCoordinate, 0, config.coarse_visible_capacity)
+	coarse_lod.visible_cache_index = make(map[ChunkCoordinate]int)
+	coarse_lod.visible_cache_dirty = make(map[ChunkCoordinate]struct{})
 	coarse_lod.init_tick = time.tick_now()
 	coarse_lod.free_slots = make([dynamic]u32, 0, config.coarse_resident_slots)
 	coarse_lod.slot_generations = make([]u32, config.coarse_resident_slots)
+	for bucket_index in 0 ..< COARSE_TASK_BUCKET_COUNT {
+		coarse_lod.task_buckets[bucket_index] = make([dynamic]CoarseTask)
+		coarse_lod.task_bucket_heads[bucket_index] = 0
+	}
+	coarse_lod.pending_task_count = 0
+	coarse_lod.task_bucket_center = {}
+	coarse_lod.task_bucket_initialized = false
+	coarse_lod.priority_task_head = 0
 	for i in 0 ..< config.coarse_resident_slots {
 		append(&coarse_lod.free_slots, u32(i))
 		coarse_lod.slot_neighbors[i] = {
@@ -174,12 +200,22 @@ coarse_lod_destroy :: proc() {
 	delete(coarse_lod.last_drawn)
 	delete(coarse_lod.dirty_retry)
 	delete(coarse_lod.stale_notified)
+	delete(coarse_lod.visible_cache)
+	delete(coarse_lod.visible_cache_coordinates)
+	delete(coarse_lod.visible_cache_index)
+	delete(coarse_lod.visible_cache_dirty)
 	delete(coarse_lod.free_slots)
 	delete(coarse_lod.slot_generations)
 	delete(coarse_lod.retiring_compute_slots)
 	delete(coarse_lod.retiring_graphics_slots)
 	delete(coarse_lod.priority_tasks)
-	delete(coarse_lod.pending_tasks)
+	coarse_lod.priority_task_head = 0
+	for &bucket in coarse_lod.task_buckets {
+		delete(bucket)
+	}
+	coarse_lod.task_bucket_heads = {}
+	coarse_lod.pending_task_count = 0
+	coarse_lod.task_bucket_initialized = false
 	for &batch in coarse_lod.submitted_batches {
 		delete(batch.tasks)
 	}
@@ -204,7 +240,7 @@ coarse_lod_worker_service :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinat
 	}
 	{
 		ZoneN("lod_claim_batch")
-		coarse_lod_claim_and_submit()
+		coarse_lod_claim_and_submit(camera_chunk)
 	}
 	{
 		ZoneN("lod_publish")
@@ -255,14 +291,18 @@ coarse_lod_service_completions :: proc() {
 						record.dirty_pending = false
 						coarse_cached_set_slot(task.coordinate, task.storage_slot_index, false)
 						coarse_link_slot_neighbors(task.coordinate, task.storage_slot_index)
+						coarse_visible_mark_dirty_with_neighbors(task.coordinate)
 						coarse_lod.world_revision += 1
 						if current_revision != task.revision {
 							record.dirty_pending = true
 							append(&coarse_lod.dirty_retry, task.coordinate)
 						}
 					} else {
+						append(&coarse_lod.free_slots, task.storage_slot_index)
 						record.regenerating = false
 						record.dirty_pending = true
+						coarse_cached_set_slot(task.coordinate, record.storage_slot_index, false)
+						coarse_visible_mark_dirty(task.coordinate)
 						coarse_lod.stale_count += 1
 						append(&coarse_lod.dirty_retry, task.coordinate)
 					}
@@ -281,6 +321,7 @@ coarse_lod_service_completions :: proc() {
 				coarse_lod.records[task.coordinate] = record
 				coarse_cached_add(task.coordinate, task.storage_slot_index)
 				coarse_link_slot_neighbors(task.coordinate, task.storage_slot_index)
+				coarse_visible_mark_dirty_with_neighbors(task.coordinate)
 				coarse_lod.world_revision += 1
 			} else {
 				coarse_lod.stale_count += 1
@@ -323,17 +364,12 @@ coarse_lod_streaming_advance :: proc(camera_chunk: ChunkCoordinate) {
 	unload_radius2 := i64(config.lod_radius_coarse_unload) * i64(config.lod_radius_coarse_unload)
 	slots_exhausted := false
 
-	unload_count := 0
 	for len(cursor.pending_unload) > 0 {
 		coord := pop(&cursor.pending_unload)
 		coarse_lod_unload_chunk(coord, camera_chunk, unload_radius2)
-		unload_count += 1
 		if time.duration_milliseconds(time.tick_since(start)) >= COARSE_STREAM_SLICE_BUDGET_MS {
 			break
 		}
-	}
-	if unload_count > 0 && len(cursor.pending_unload) == 0 && len(coarse_lod.pending_tasks) > len(coarse_lod.records) {
-		coarse_compact_pending_tasks()
 	}
 
 	for len(cursor.pending_unload) == 0 && cursor.position < len(cursor.offsets) {
@@ -353,7 +389,10 @@ coarse_lod_streaming_advance :: proc(camera_chunk: ChunkCoordinate) {
 					storage_slot_index = slot,
 					generation         = generation,
 				}
-				append(&coarse_lod.pending_tasks, CoarseTask{coord, slot, generation, 0, SLOT_INDEX_INVALID, time.tick_now()})
+				coarse_pending_tasks_enqueue(
+					CoarseTask{coord, slot, generation, 0, SLOT_INDEX_INVALID, time.tick_now()},
+					camera_chunk,
+				)
 			}
 		}
 		if cursor.position % COARSE_STREAM_TICK_INTERVAL == 0 &&
@@ -391,11 +430,14 @@ coarse_lod_unload_chunk :: proc(coord: ChunkCoordinate, camera_chunk: ChunkCoord
 	delete_key(&coarse_lod.records, coord)
 	delete_key(&coarse_lod.level_sticky, coord)
 	delete_key(&coarse_lod.last_drawn, coord)
+	delete_key(&coarse_lod.transitions, coord)
 	if record.state == .GENERATING {
+		coarse_visible_mark_dirty(coord)
 		coarse_retire_or_free_slot(coord, record.storage_slot_index, record.generation)
 	} else {
 		coarse_unlink_slot_neighbors(coord, record.storage_slot_index)
 		coarse_cached_remove(coord)
+		coarse_visible_mark_dirty_with_neighbors(coord)
 		coarse_lod.world_revision += 1
 		if record.regenerating {
 			coarse_retire_or_free_slot(coord, record.pending_slot, record.pending_generation)
@@ -411,47 +453,59 @@ coarse_lod_unload_chunk :: proc(coord: ChunkCoordinate, camera_chunk: ChunkCoord
 }
 
 @(private)
-coarse_lod_claim_and_submit :: proc() {
-	if len(coarse_lod.priority_tasks) == 0 && len(coarse_lod.pending_tasks) == 0 do return
+coarse_lod_claim_and_submit :: proc(camera_chunk: ChunkCoordinate) {
+	if coarse_lod.priority_task_head >= len(coarse_lod.priority_tasks) && coarse_lod.pending_task_count == 0 do return
+
+	if coarse_lod.pending_task_count > 0 &&
+	   (!coarse_lod.task_bucket_initialized || coarse_lod.task_bucket_center != camera_chunk) {
+		coarse_pending_tasks_rebucket(camera_chunk)
+	}
 
 	completed_coarse: u64
 	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, voxel_gpu.coarse_timeline_semaphore, &completed_coarse))
-
-	priority_cursor := 0
-	pending_cursor := 0
-	defer {
-		if priority_cursor > 0 {
-			remove_range(&coarse_lod.priority_tasks, 0, priority_cursor)
-		}
-		if pending_cursor > 0 {
-			remove_range(&coarse_lod.pending_tasks, 0, pending_cursor)
-		}
-	}
 
 	for _ in 0 ..< COARSE_BATCHES_IN_FLIGHT {
 		if coarse_lod.submitted_batch_count >= COARSE_BATCHES_IN_FLIGHT &&
 		   coarse_lod.submitted_batch_count - COARSE_BATCHES_IN_FLIGHT + 1 > completed_coarse {
 			break
 		}
-		if priority_cursor >= len(coarse_lod.priority_tasks) && pending_cursor >= len(coarse_lod.pending_tasks) {
+		if coarse_lod.priority_task_head >= len(coarse_lod.priority_tasks) && coarse_lod.pending_task_count == 0 {
 			break
 		}
 
 		batch := CoarseSubmittedBatch {
 			compute_timeline_value = coarse_lod.submitted_batch_count + 1,
 		}
-		for len(batch.tasks) < COARSE_CHUNKS_PER_BATCH && priority_cursor < len(coarse_lod.priority_tasks) {
-			task := coarse_lod.priority_tasks[priority_cursor]
-			priority_cursor += 1
+		for len(batch.tasks) < COARSE_CHUNKS_PER_BATCH && coarse_lod.priority_task_head < len(coarse_lod.priority_tasks) {
+			task := coarse_lod.priority_tasks[coarse_lod.priority_task_head]
+			coarse_lod.priority_task_head += 1
 			if coarse_task_is_valid(task) {
 				append(&batch.tasks, task)
 			}
 		}
-		for len(batch.tasks) < COARSE_CHUNKS_PER_BATCH && pending_cursor < len(coarse_lod.pending_tasks) {
-			task := coarse_lod.pending_tasks[pending_cursor]
-			pending_cursor += 1
-			if coarse_task_is_valid(task) {
-				append(&batch.tasks, task)
+		if len(coarse_lod.priority_tasks) > 0 && coarse_lod.priority_task_head >= len(coarse_lod.priority_tasks) {
+			clear(&coarse_lod.priority_tasks)
+			coarse_lod.priority_task_head = 0
+		}
+		for bucket_index in 0 ..< COARSE_TASK_BUCKET_COUNT {
+			if len(batch.tasks) >= COARSE_CHUNKS_PER_BATCH do break
+			bucket := &coarse_lod.task_buckets[bucket_index]
+			head := coarse_lod.task_bucket_heads[bucket_index]
+			for len(batch.tasks) < COARSE_CHUNKS_PER_BATCH && head < len(bucket) {
+				task := bucket[head]
+				head += 1
+				coarse_lod.pending_task_count -= 1
+				if coarse_task_is_valid(task) {
+					append(&batch.tasks, task)
+				}
+			}
+			if head >= len(bucket) {
+				if len(bucket) > 0 {
+					clear(bucket)
+				}
+				coarse_lod.task_bucket_heads[bucket_index] = 0
+			} else {
+				coarse_lod.task_bucket_heads[bucket_index] = head
 			}
 		}
 		if len(batch.tasks) == 0 {
@@ -530,21 +584,27 @@ coarse_lod_claim_and_submit :: proc() {
 @(private)
 coarse_lod_report :: proc(camera_chunk: ChunkCoordinate) {
 	cached := len(coarse_lod.cached_entries)
-	total_pending := len(coarse_lod.priority_tasks) + len(coarse_lod.pending_tasks)
+	priority_pending := len(coarse_lod.priority_tasks) - coarse_lod.priority_task_head
+	total_pending := priority_pending + coarse_lod.pending_task_count
 	if TracingIsConnected() {
 		oldest_task_ms: i64 = 0
 		now_tick := time.tick_now()
-		if len(coarse_lod.priority_tasks) > 0 {
+		if priority_pending > 0 {
 			oldest_task_ms = max(
 				oldest_task_ms,
-				i64(time.duration_milliseconds(time.tick_diff(coarse_lod.priority_tasks[0].enqueued_tick, now_tick))),
+				i64(time.duration_milliseconds(time.tick_diff(coarse_lod.priority_tasks[coarse_lod.priority_task_head].enqueued_tick, now_tick))),
 			)
 		}
-		if len(coarse_lod.pending_tasks) > 0 {
-			oldest_task_ms = max(
-				oldest_task_ms,
-				i64(time.duration_milliseconds(time.tick_diff(coarse_lod.pending_tasks[0].enqueued_tick, now_tick))),
-			)
+		if coarse_lod.pending_task_count > 0 {
+			for bucket_index in 0 ..< COARSE_TASK_BUCKET_COUNT {
+				head := coarse_lod.task_bucket_heads[bucket_index]
+				if head < len(coarse_lod.task_buckets[bucket_index]) {
+					oldest_task_ms = max(
+						oldest_task_ms,
+						i64(time.duration_milliseconds(time.tick_diff(coarse_lod.task_buckets[bucket_index][head].enqueued_tick, now_tick))),
+					)
+				}
+			}
 		}
 		PlotInt("lod_chunks_cached", i64(cached))
 		PlotInt("lod_chunks_generating", i64(len(coarse_lod.records) - cached))
@@ -588,7 +648,11 @@ coarse_lod_is_coarse_level :: proc(coord: ChunkCoordinate, distance2: i64) -> bo
 		return false
 	}
 	if distance > high2 {
-		coarse_lod.level_sticky[coord] = 1
+		if coord in coarse_lod.level_sticky {
+			coarse_lod.level_sticky[coord] = 1
+		} else if last_level, has_last := coarse_lod.last_drawn[coord]; has_last && last_level == 0 {
+			coarse_lod.level_sticky[coord] = 1
+		}
 		return true
 	}
 	if level, found := coarse_lod.level_sticky[coord]; found {
@@ -611,6 +675,7 @@ coarse_lod_mark_dirty :: proc(coord: ChunkCoordinate, full_slot: u32) {
 	if coord in coarse_lod.transitions {
 		delete_key(&coarse_lod.transitions, coord)
 		coarse_lod.last_drawn[coord] = 0
+		coarse_visible_mark_dirty(coord)
 	}
 	if !record.regenerating && !record.dirty_pending {
 		record.dirty_pending = true
@@ -662,6 +727,7 @@ coarse_lod_drain_dirty_retry :: proc(ve: ^VoxelEngine) {
 		record.pending_generation = generation
 		coarse_lod.records[coord] = record
 		coarse_cached_set_slot(coord, record.storage_slot_index, true)
+		coarse_visible_mark_dirty(coord)
 		source := full_slot if full_valid else SLOT_INDEX_INVALID
 		append(&coarse_lod.priority_tasks, CoarseTask{coord, slot, generation, record.revision, source, time.tick_now()})
 	}
@@ -674,33 +740,80 @@ coarse_lod_drain_dirty_retry :: proc(ve: ^VoxelEngine) {
 coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
 	coarse_lod.last_now_ms = u32(time.duration_milliseconds(time.tick_since(coarse_lod.init_tick)))
 
-	full_radius2 := i64(config.lod_radius_full) * i64(config.lod_radius_full)
+	full_radius_squared := i64(config.lod_radius_full) * i64(config.lod_radius_full)
 	if coarse_lod.last_camera_initialized &&
-	   calculate_squared_distance(camera_chunk, coarse_lod.last_camera) > full_radius2 {
+	   calculate_squared_distance(camera_chunk, coarse_lod.last_camera) > full_radius_squared {
+		for coordinate in coarse_lod.transitions {
+			coarse_visible_mark_dirty(coordinate)
+		}
 		clear(&coarse_lod.transitions)
+		clear(&coarse_lod.level_sticky)
+		clear(&coarse_lod.last_drawn)
 	}
 	coarse_lod.last_camera = camera_chunk
 	coarse_lod.last_camera_initialized = true
 
+	sticky_limit := i64(config.full_radius_vision + 2)
+	sticky_limit_squared := sticky_limit * sticky_limit
+	hysteresis := f64(config.lod_hysteresis_half_chunks) * 0.5
+	full := f64(config.lod_radius_full)
+	high_squared := (full + hysteresis) * (full + hysteresis)
+	prune_inner := max(full - hysteresis - 2.0, 0.0)
+	prune_inner_squared := prune_inner * prune_inner
+	prune_outer := min(full + hysteresis + 2.0, f64(sticky_limit))
+	prune_outer_squared := prune_outer * prune_outer
+
 	expired := make([dynamic]ChunkCoordinate, 0, 16, context.temp_allocator)
-	for coord, transition in coarse_lod.transitions {
+	for coordinate, transition in coarse_lod.transitions {
 		if coarse_lod.last_now_ms - transition.start_ms >= config.lod_transition_ms {
-			append(&expired, coord)
+			append(&expired, coordinate)
 		}
 	}
-	for coord in expired {
-		transition := coarse_lod.transitions[coord]
-		coarse_lod.last_drawn[coord] = 1 if transition.to_coarse else 0
-		delete_key(&coarse_lod.transitions, coord)
+	for coordinate in expired {
+		transition := coarse_lod.transitions[coordinate]
+		distance := f64(calculate_squared_distance(camera_chunk, coordinate))
+		if (!transition.to_coarse && distance <= prune_inner_squared) ||
+		   (transition.to_coarse && distance > prune_outer_squared) {
+			delete_key(&coarse_lod.last_drawn, coordinate)
+			delete_key(&coarse_lod.level_sticky, coordinate)
+		} else {
+			coarse_lod.last_drawn[coordinate] = 1 if transition.to_coarse else 0
+			if transition.to_coarse && distance > high_squared {
+				delete_key(&coarse_lod.level_sticky, coordinate)
+			}
+		}
+		delete_key(&coarse_lod.transitions, coordinate)
+		coarse_visible_mark_dirty(coordinate)
 	}
 
-	for coord, level in coarse_lod.level_sticky {
-		last, seen := coarse_lod.last_drawn[coord]
-		if !seen {
-			coarse_lod.last_drawn[coord] = level
+	candidates := make([dynamic]ChunkCoordinate, 0, len(coarse_lod.level_sticky) + len(coarse_lod.last_drawn), context.temp_allocator)
+	for coordinate in coarse_lod.level_sticky {
+		append(&candidates, coordinate)
+	}
+	for coordinate in coarse_lod.last_drawn {
+		if coordinate not_in coarse_lod.level_sticky {
+			append(&candidates, coordinate)
+		}
+	}
+
+	for coordinate in candidates {
+		distance_squared := calculate_squared_distance(camera_chunk, coordinate)
+		if distance_squared > sticky_limit_squared && coordinate not_in coarse_lod.transitions {
+			delete_key(&coarse_lod.level_sticky, coordinate)
+			delete_key(&coarse_lod.last_drawn, coordinate)
 			continue
 		}
-		if transition, active := coarse_lod.transitions[coord]; active {
+
+		distance := f64(distance_squared)
+		level: u32 = 1 if coarse_lod_is_coarse_level(coordinate, distance_squared) else 0
+		last, seen := coarse_lod.last_drawn[coordinate]
+		if !seen {
+			if level == 0 || distance <= high_squared {
+				coarse_lod.last_drawn[coordinate] = level
+			}
+			continue
+		}
+		if transition, active := coarse_lod.transitions[coordinate]; active {
 			transition_target := u32(1) if transition.to_coarse else 0
 			if level != transition_target {
 				elapsed := coarse_lod.last_now_ms - transition.start_ms
@@ -710,17 +823,34 @@ coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoord
 				} else {
 					restarted.start_ms = coarse_lod.last_now_ms
 				}
-				coarse_lod.transitions[coord] = restarted
+				coarse_lod.transitions[coordinate] = restarted
+				coarse_visible_mark_dirty(coordinate)
 			}
 			continue
 		}
-		if level == last do continue
+		if level == last {
+			if level == 0 && distance <= prune_inner_squared {
+				delete_key(&coarse_lod.last_drawn, coordinate)
+				delete_key(&coarse_lod.level_sticky, coordinate)
+			} else if level == 1 && distance > high_squared {
+				delete_key(&coarse_lod.level_sticky, coordinate)
+				if distance > prune_outer_squared {
+					delete_key(&coarse_lod.last_drawn, coordinate)
+				}
+			}
+			continue
+		}
 		full_ready := false
-		if full_record, full_found := ve.active_chunks[coord]; full_found && full_record.state == .RENDERABLE {
+		if full_record, full_found := ve.active_chunks[coordinate]; full_found && full_record.state == .RENDERABLE {
 			full_ready = true
 		}
-		if full_ready && coarse_lod_ready(coord) {
-			coarse_lod.transitions[coord] = CoarseTransition{start_ms = coarse_lod.last_now_ms, to_coarse = level == 1}
+		if full_ready && coarse_lod_ready(coordinate) {
+			coarse_lod.transitions[coordinate] = CoarseTransition{start_ms = coarse_lod.last_now_ms, to_coarse = level == 1}
+			coarse_visible_mark_dirty(coordinate)
+		} else if (distance <= prune_inner_squared && !coarse_lod_ready(coordinate)) ||
+		          (distance > prune_outer_squared && !full_ready) {
+			delete_key(&coarse_lod.last_drawn, coordinate)
+			delete_key(&coarse_lod.level_sticky, coordinate)
 		}
 	}
 }
@@ -753,42 +883,67 @@ coarse_lod_publish_visible :: proc(
 ) -> u32 {
 	if !coarse_lod.initialized do return 0
 	ZoneN("lod_publish")
-	coarse_radius2 := i64(config.lod_radius_coarse) * i64(config.lod_radius_coarse)
-	transitions_active := len(coarse_lod.transitions) > 0
-	count: u32 = 0
-	for cached in coarse_lod.cached_entries {
-		if cached.regenerating do continue
-		if int(count) >= len(destination) do break
-		distance2 := calculate_squared_distance(camera_chunk, cached.coordinate)
-		if distance2 > coarse_radius2 do continue
-		mode: u32 = 0
-		weight: u32 = 0
-		in_transition := false
-		if transitions_active {
-			mode, weight, in_transition = coarse_lod_coarse_transition(cached.coordinate)
-		}
-		if !in_transition && !coarse_lod_is_coarse_level(cached.coordinate, distance2) do continue
+	coarse_radius_squared := i64(config.lod_radius_coarse) * i64(config.lod_radius_coarse)
+	if !coarse_lod.visible_cache_initialized || coarse_lod.visible_cache_camera != camera_chunk {
+		ZoneN("lod_publish_rebuild")
+		clear(&coarse_lod.visible_cache)
+		clear(&coarse_lod.visible_cache_coordinates)
+		clear(&coarse_lod.visible_cache_index)
+		clear(&coarse_lod.visible_cache_dirty)
+		transitions_active := len(coarse_lod.transitions) > 0
+		for cached in coarse_lod.cached_entries {
+			if cached.regenerating do continue
+			distance_squared := calculate_squared_distance(camera_chunk, cached.coordinate)
+			if distance_squared > coarse_radius_squared do continue
+			mode: u32 = 0
+			weight: u32 = 0
+			in_transition := false
+			if transitions_active {
+				mode, weight, in_transition = coarse_lod_coarse_transition(cached.coordinate)
+			}
+			if !in_transition && !coarse_lod_is_coarse_level(cached.coordinate, distance_squared) do continue
 
-		destination[count] = VisibleCoarseChunk {
-			chunk_world_origin = {
-				cached.coordinate.x * CHUNK_SIZE,
-				cached.coordinate.y * CHUNK_SIZE,
-				cached.coordinate.z * CHUNK_SIZE,
-			},
-			storage_slot_index = cached.storage_slot_index,
-			neighbor_slots     = coarse_lod.slot_neighbors[cached.storage_slot_index],
-			transition_flags   = mode if in_transition else 0,
-			transition_param   = weight if in_transition else 0,
+			entry := VisibleCoarseChunk {
+				chunk_world_origin = {
+					cached.coordinate.x * CHUNK_SIZE,
+					cached.coordinate.y * CHUNK_SIZE,
+					cached.coordinate.z * CHUNK_SIZE,
+				},
+				storage_slot_index = cached.storage_slot_index,
+				neighbor_slots     = coarse_lod.slot_neighbors[cached.storage_slot_index],
+				transition_flags   = mode if in_transition else 0,
+				transition_param   = weight if in_transition else 0,
+			}
+			coarse_lod.visible_cache_index[cached.coordinate] = len(coarse_lod.visible_cache)
+			append(&coarse_lod.visible_cache, entry)
+			append(&coarse_lod.visible_cache_coordinates, cached.coordinate)
 		}
-		count += 1
+		coarse_lod.visible_cache_camera = camera_chunk
+		coarse_lod.visible_cache_initialized = true
+	} else {
+		ZoneN("lod_publish_incremental")
+		for coordinate in coarse_lod.visible_cache_dirty {
+			if coordinate not_in coarse_lod.transitions {
+				coarse_visible_sync_entry(coordinate, camera_chunk, coarse_radius_squared)
+			}
+		}
+		clear(&coarse_lod.visible_cache_dirty)
+		for coordinate in coarse_lod.transitions {
+			coarse_visible_sync_entry(coordinate, camera_chunk, coarse_radius_squared)
+		}
 	}
-	coarse_lod.last_published_count = count
-	return count
+	coarse_lod.visible_cache_had_transitions = len(coarse_lod.transitions) > 0
+	count := min(len(coarse_lod.visible_cache), len(destination))
+	if count > 0 {
+		copy(destination[:count], coarse_lod.visible_cache[:count])
+	}
+	coarse_lod.last_published_count = u32(count)
+	return u32(count)
 }
 
 coarse_lod_has_work :: proc(camera_chunk: ChunkCoordinate) -> bool {
 	if !coarse_lod.initialized do return false
-	if len(coarse_lod.priority_tasks) > 0 || len(coarse_lod.pending_tasks) > 0 do return true
+	if coarse_lod.priority_task_head < len(coarse_lod.priority_tasks) || coarse_lod.pending_task_count > 0 do return true
 	if len(coarse_lod.cursor.pending_unload) > 0 || !coarse_lod.cursor.center_initialized do return true
 	if coarse_lod.cursor.center != camera_chunk || coarse_lod.cursor.position < len(coarse_lod.cursor.offsets) do return true
 	return false
@@ -827,15 +982,48 @@ coarse_retire_or_free_slot :: proc(coord: ChunkCoordinate, slot_index: u32, gene
 }
 
 @(private="file")
-coarse_compact_pending_tasks :: proc() {
-	write_index := 0
-	for task in coarse_lod.pending_tasks {
-		if coarse_task_is_valid(task) {
-			coarse_lod.pending_tasks[write_index] = task
-			write_index += 1
-		}
+coarse_task_bucket_index :: proc(coordinate: ChunkCoordinate, center: ChunkCoordinate) -> int {
+	distance_squared := calculate_squared_distance(coordinate, center)
+	radial_bucket := min(int(distance_squared >> COARSE_TASK_BUCKET_SHIFT), (COARSE_TASK_BUCKET_COUNT / 2) - 1)
+	if abs(coordinate.y - center.y) <= COARSE_SURFACE_BAND_Y {
+		return radial_bucket
 	}
-	resize(&coarse_lod.pending_tasks, write_index)
+	return (COARSE_TASK_BUCKET_COUNT / 2) + radial_bucket
+}
+
+@(private="file")
+coarse_pending_tasks_enqueue :: proc(task: CoarseTask, center: ChunkCoordinate) {
+	if !coarse_lod.task_bucket_initialized {
+		coarse_lod.task_bucket_center = center
+		coarse_lod.task_bucket_initialized = true
+	}
+	bucket_index := coarse_task_bucket_index(task.coordinate, coarse_lod.task_bucket_center)
+	append(&coarse_lod.task_buckets[bucket_index], task)
+	coarse_lod.pending_task_count += 1
+}
+
+@(private="file")
+coarse_pending_tasks_rebucket :: proc(center: ChunkCoordinate) {
+	if coarse_lod.task_bucket_initialized && coarse_lod.task_bucket_center == center do return
+	recollected := make([dynamic]CoarseTask, 0, coarse_lod.pending_task_count, context.temp_allocator)
+	for bucket_index in 0 ..< COARSE_TASK_BUCKET_COUNT {
+		bucket := &coarse_lod.task_buckets[bucket_index]
+		head := coarse_lod.task_bucket_heads[bucket_index]
+		for task_index in head ..< len(bucket) {
+			task := bucket[task_index]
+			if coarse_task_is_valid(task) {
+				append(&recollected, task)
+			}
+		}
+		clear(bucket)
+		coarse_lod.task_bucket_heads[bucket_index] = 0
+	}
+	coarse_lod.pending_task_count = 0
+	coarse_lod.task_bucket_center = center
+	coarse_lod.task_bucket_initialized = true
+	for task in recollected {
+		coarse_pending_tasks_enqueue(task, center)
+	}
 }
 
 @(private="file")
@@ -871,6 +1059,81 @@ coarse_cached_remove :: proc(coord: ChunkCoordinate) {
 		coarse_lod.cached_index[last_entry.coordinate] = index
 	}
 	delete_key(&coarse_lod.cached_index, coord)
+}
+
+@(private="file")
+coarse_visible_mark_dirty :: proc(coordinate: ChunkCoordinate) {
+	if coarse_lod.visible_cache_initialized {
+		coarse_lod.visible_cache_dirty[coordinate] = struct{}{}
+	}
+}
+
+@(private="file")
+coarse_visible_mark_dirty_with_neighbors :: proc(coordinate: ChunkCoordinate) {
+	if !coarse_lod.visible_cache_initialized do return
+	coarse_lod.visible_cache_dirty[coordinate] = struct{}{}
+	for offset in NEIGHBOR_OFFSETS {
+		neighbor_coordinate := coordinate + offset
+		if neighbor_coordinate in coarse_lod.records || neighbor_coordinate in coarse_lod.visible_cache_index {
+			coarse_lod.visible_cache_dirty[neighbor_coordinate] = struct{}{}
+		}
+	}
+}
+
+@(private="file")
+coarse_visible_remove :: proc(coordinate: ChunkCoordinate) {
+	index, found := coarse_lod.visible_cache_index[coordinate]
+	if !found do return
+	moved_entry := pop(&coarse_lod.visible_cache)
+	moved_coordinate := pop(&coarse_lod.visible_cache_coordinates)
+	if index < len(coarse_lod.visible_cache) {
+		coarse_lod.visible_cache[index] = moved_entry
+		coarse_lod.visible_cache_coordinates[index] = moved_coordinate
+		coarse_lod.visible_cache_index[moved_coordinate] = index
+	}
+	delete_key(&coarse_lod.visible_cache_index, coordinate)
+}
+
+@(private="file")
+coarse_visible_sync_entry :: proc(coordinate: ChunkCoordinate, camera_chunk: ChunkCoordinate, coarse_radius_squared: i64) {
+	record, found := coarse_lod.records[coordinate]
+	if !found || record.state != .CACHED || record.regenerating {
+		coarse_visible_remove(coordinate)
+		return
+	}
+	distance_squared := calculate_squared_distance(camera_chunk, coordinate)
+	if distance_squared > coarse_radius_squared {
+		coarse_visible_remove(coordinate)
+		return
+	}
+	mode: u32 = 0
+	weight: u32 = 0
+	in_transition := false
+	if len(coarse_lod.transitions) > 0 {
+		mode, weight, in_transition = coarse_lod_coarse_transition(coordinate)
+	}
+	if !in_transition && !coarse_lod_is_coarse_level(coordinate, distance_squared) {
+		coarse_visible_remove(coordinate)
+		return
+	}
+	entry := VisibleCoarseChunk {
+		chunk_world_origin = {
+			coordinate.x * CHUNK_SIZE,
+			coordinate.y * CHUNK_SIZE,
+			coordinate.z * CHUNK_SIZE,
+		},
+		storage_slot_index = record.storage_slot_index,
+		neighbor_slots     = coarse_lod.slot_neighbors[record.storage_slot_index],
+		transition_flags   = mode if in_transition else 0,
+		transition_param   = weight if in_transition else 0,
+	}
+	if existing_index, exists := coarse_lod.visible_cache_index[coordinate]; exists {
+		coarse_lod.visible_cache[existing_index] = entry
+	} else {
+		coarse_lod.visible_cache_index[coordinate] = len(coarse_lod.visible_cache)
+		append(&coarse_lod.visible_cache, entry)
+		append(&coarse_lod.visible_cache_coordinates, coordinate)
+	}
 }
 
 @(private="file")

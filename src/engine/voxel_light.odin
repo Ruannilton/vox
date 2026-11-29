@@ -59,9 +59,7 @@ light_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
 		base_offset := frame_slot * MAX_LIGHT_JOBS_PER_FLUSH
 		copy(voxel_gpu.light_jobs_mapped[base_offset:base_offset + count], ve.staged_light_jobs[:count])
 		clear(&ve.staged_light_jobs)
-		if sync.atomic_load(&ve.worker_sleeping) == 1 {
-			sync.cond_signal(&ve.queue_condition)
-		}
+		worker_wake(ve)
 	}
 	return u32(count)
 }
