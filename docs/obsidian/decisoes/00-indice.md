@@ -43,15 +43,16 @@ As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` signif
 | ADR-PT2 | [[ADR-PT2-sparse-voxel-templates-rt|Templates sparse voxel 32³ para raios de sombra e GI]] | `aceita` | VS-23, VS-24, VS-26 |
 | ADR-LOD1 | [[ADR-LOD1-mesh-coarse-raster|LOD do raster primário por mesh coarse 4× por chunk]] | `aceita` | VS-27 |
 | ADR-T6 | [[ADR-T6-mipmaps-texturas-blocos|Mipmaps e filtragem de minificação nas texturas de blocos]] | `aceita` | VS-21, VS-29 |
+| ADR-HIZ1 | [[ADR-HIZ1-oclusao-hiz-two-phase|Oclusão por Hi-Z em duas fases (Two-Phase Occlusion Culling)]] | `aceita` | VS-30 |
 
 ## Resumo
 
-- 37 decisões registradas: 34 aceitas, 2 pendentes e 1 proposta.
-- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26 e ADR-T6 em 2026-11-29.
+- 38 decisões registradas: 35 aceitas, 2 pendentes e 1 proposta.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6 e ADR-HIZ1 em 2026-11-29.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios
 
-ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. ADR-T6 foi aceita em 2026-11-29 e não bloqueia mais a VS-29. ADR-LOD1 foi aceita em 2026-11-26 e não bloqueia mais a VS-27. As demais escolhas foram incorporadas às suas specs.
+ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. ADR-HIZ1 foi aceita em 2026-11-29 e não bloqueia mais a VS-30. ADR-T6 foi aceita em 2026-11-29 e não bloqueia mais a VS-29. ADR-LOD1 foi aceita em 2026-11-26 e não bloqueia mais a VS-27. As demais escolhas foram incorporadas às suas specs.
 
 Novas decisões devem usar [[modelo-decisao|o modelo de ADR]], receber um ID único e ser adicionadas a este índice, ao painel de status e ao grafo quando bloquearem uma spec.

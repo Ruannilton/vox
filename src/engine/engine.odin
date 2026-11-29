@@ -20,10 +20,11 @@ VoxEngine :: struct {
 	vkInstance:               vk.Instance,
 	vkDebugMessenger:         vk.DebugUtilsMessengerEXT,
 	vkSurface:                vk.SurfaceKHR,
-	vkPhysicalDevice:                    vk.PhysicalDevice,
-	vkDevice:                            vk.Device,
-	device_sampler_anisotropy_supported: bool,
-	device_max_sampler_anisotropy:       f32,
+	vkPhysicalDevice:                       vk.PhysicalDevice,
+	vkDevice:                               vk.Device,
+	device_sampler_anisotropy_supported:    bool,
+	device_sampler_filter_minmax_supported: bool,
+	device_max_sampler_anisotropy:          f32,
 	device_max_sampler_lod_bias:         f32,
 	queues:                              [QueueType]QueueTuple,
 	presentation:             PresentationInfo,
@@ -36,6 +37,7 @@ VoxEngine :: struct {
 	nextTimelineValue:        u64,
 	descriptorSetLayout:      vk.DescriptorSetLayout,
 	rtDescriptorSetLayout:    vk.DescriptorSetLayout,
+	hizDescriptorSetLayout:   vk.DescriptorSetLayout,
 	graphicsPipelineLayout:   vk.PipelineLayout,
 	computePipelineLayout:    vk.PipelineLayout,
 	validationLayersEnabled:  bool,
@@ -231,6 +233,7 @@ recreate_swapchain :: proc() -> bool {
 	create_swap_chain()
 	create_depth_buffer()
 	voxel_rt_resize()
+	voxel_hiz_resize()
 	return true
 }
 

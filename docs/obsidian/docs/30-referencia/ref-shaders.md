@@ -25,7 +25,10 @@ Os shaders vivem em `src/assets/shaders/`:
 
 - `common.slang` — a fonte única de verdade de constantes, layouts e helpers, importado por todos os outros;
 - `voxel.slang` — worldgen + pack (geração e compressão de chunks);
-- `render.slang` — fila de trabalho, mesh e fragment (o frame);
+- `render.slang` — fila de trabalho full (P1/P2), mesh e fragment (`depth_prepass`, `shade_voxel`);
+- `lod.slang` — geração e rasterização coarse LOD 8³ (P1/P2);
+- `heavy.slang` — fila e meshlets de templates heavy (P1/P2);
+- `hiz.slang` — construção da pirâmide Hi-Z `R32_SFLOAT` (`hiz_build_mip0`, `hiz_downsample`);
 - `rt.slang` — path tracing da GI em compute (`rt_trace`, `rt_accumulate`, `rt_denoise`);
 - `edit.slang` — aplicação de edições do jogador (E1);
 - `lib/FastNoiseLite.slang` — biblioteca de ruído da worldgen.
@@ -76,6 +79,10 @@ Tudo o que Odin e Slang precisam concordar numericamente nasce aqui. A tabela ab
 | `EDIT_REFCLAIMED` | 0x80000000 | Refcount reivindicado em fluxo (anti-ABA da alocação). |
 | `EDIT_SLOT_NOOP` / `EDIT_SLOT_REJECTED` / `EDIT_COUNTED_FLAG` | 0xFFFFFFFF / 0xFFFFFFFE / 0x80000000 | Sentinelas de `shared_edit_new_slot`. |
 | `EDIT_RESULT_*` | 0–3 | Códigos de resultado lidos pela CPU 2 frames depois. |
+| `HIZ_MAX_MIP_LEVELS` | 16 | Máximo de mips suportados pela pirâmide Hi-Z (VS-30). |
+| `HIZ_REJECTED_STATE_WORDS` | 8 | Header por slot nos buffers `hiz_rejected_*` (word 5 = `phase1_count`). |
+| `HIZ_FLAG_VALID` / `HIZ_FLAG_USE_MINMAX_SAMPLER` | 1 / 2 | Bits de `HiZGlobals.hiz_dims.w`. |
+| `HIZ_REJECTED_INDIRECT_X_WORD` / `HIZ_P2_INDIRECT_X_WORD` | 2 / 5 | Palavras de dispatch/draw indireto dos rejeitados e da Fase 2. |
 
 ### Structs (std430, espelhadas em Odin — [[ref-voxel-types]])
 
@@ -94,6 +101,7 @@ Cada struct abaixo existe duas vezes — em Slang e em Odin — e os `#assert`s 
 | `MeshVertex` | saída do mesh shader | `clip_position` (SV_Position), `world_position` (normais por derivadas), `block_id`, `uv` (TEXCOORD0; `(-1,-1)` = sentinela triplanar). 10 componentes, distante do limite de `maxMeshOutputComponents`. |
 | `TargetHighlight` (binding 21) | 16 B, UBO | `target_voxel` int3 + `target_valid` (VS-20). |
 | `RtGlobals` (`rt.slang`, set 1 binding 7) | 128 B (`#assert` 128; `albedo_mip_level` @112) | `previous_view_projection_matrix` @0 (64 B), `viewport_and_flags` @64, `gi_parameters` @80, `previous_camera_position` @96, `albedo_mip_level` uint @112 (último nível de mip do albedo: `albedo_mip_levels - 1` ou `0`, VS-29), `padding_0..2` @116..124. |
+| `HiZGlobals` (set 2 binding 3) | 128 B (`#assert` 128 em `voxel_hiz.odin`) | `prev_view_projection` @0 (64 B), `hiz_dims` (`w, h, mips, flags`) @64, `full_dims` (`w, h, 0, 0`) @80, `reserved[2]` @96 (VS-30). |
 
 ### Push constants — `PushConstants`, 92 B
 
@@ -139,6 +147,21 @@ Os bindings são as "tomadas" do descriptor set: cada número liga um buffer da 
 | 20 | `mirror_heightmap_ring` (host-mapped) | RW u16 | `generate_voxels` → CPU/mirror (mesmo índice de slot do 16, VS-13). |
 | 21 | `target_highlight_ubo` (host-mapped, UBO dinâmico) | RO `TargetHighlight` | CPU (1×/frame) → `shade_voxel` (VS-20). |
 
+### Bindings 0–9 (set 2 — Hi-Z Two-Phase, criados em `voxel_hiz.odin`)
+
+| B | Recurso | Tipo | Quem escreve → quem lê |
+| --- | --- | --- | --- |
+| 0 | `depth_buffer_sampled` | `Sampler2D` | `depth_prepass` → `hiz_build_mip0` (`point_sampler` NEAREST). |
+| 1 | `hiz_pyramid_sampled` | `Sampler2D` | `hiz.slang` → `aabb_occluded_by_hiz` (`minmax_sampler` MAX ou fallback `point_sampler`). |
+| 2 | `hiz_mips[HIZ_MAX_MIP_LEVELS]` | `RWTexture2D<float>` (`r32f`) | `hiz_build_mip0` / `hiz_downsample` (`hiz_read_mip`/`hiz_write_mip`). |
+| 3 | `hiz_globals` (UBO dinâmico) | `ConstantBuffer<HiZGlobals>` | CPU (1×/frame, `voxel_hiz_update_globals`) → builders P1/P2 e `hiz.slang`. |
+| 4 | `hiz_rejected_full_chunks` | `RWStructuredBuffer<uint>` | `build_work_queue` (P1) → `build_work_queue_p2_chunks`. |
+| 5 | `hiz_rejected_full_bricks` | `RWStructuredBuffer<uint>` | `build_work_queue` (P1) / `finalize` → `build_work_queue_p2_bricks` / `build_brick_mesh` (word 5 = `phase1_count`). |
+| 6 | `hiz_rejected_coarse_chunks` | `RWStructuredBuffer<uint>` | `build_coarse_work_queue` (P1) → `build_coarse_work_queue_p2_chunks`. |
+| 7 | `hiz_rejected_coarse_regions` | `RWStructuredBuffer<uint>` | `build_coarse_work_queue` (P1) / `finalize` → `build_coarse_work_queue_p2_regions` / `build_coarse_region_mesh`. |
+| 8 | `hiz_rejected_heavy_chunks` | `RWStructuredBuffer<uint>` | `build_heavy_queue` (P1) → `build_heavy_queue_p2_chunks`. |
+| 9 | `hiz_rejected_heavy_items` | `RWStructuredBuffer<uint>` | `build_heavy_queue` (P1) / `finalize` → `build_heavy_queue_p2_items` / `build_heavy_meshlet`. |
+
 ---
 
 ## Helpers de `common.slang` — por que cada um existe
@@ -175,6 +198,8 @@ A distinção que organiza tudo aqui: **ocupado** responde "há algum bloco nest
 
 - **`frustum_planes_from_vp`** — Gribb-Hartmann sobre a **mesma** VP que transforma vértices (o frustum testado é o renderizado, REQ-CULL-01). Convenção Vulkan (z_ndc ∈ [0,1]), ordem left/right/bottom/top/near/far, planos normalizados. Atenção documentada: `vp[i]` é a **linha** i (indexação HLSL) — sem transposição; a versão que transpunha culpava geometria visível.
 - **`aabb_outside_frustum`** — p-vertex clássico (REQ-CULL-04): só culla se o AABB está inteiramente fora de um único plano; AABBs que intersectam nunca são culados. Por conservador? Falso negativo custa um frame; falso positivo deixa um buraco no mundo.
+- **`aabb_occluded_by_hiz`** (`common.slang`, VS-30) — projeta os 8 cantos do AABB pela matriz VP informada (`prev_view_projection` na Fase 1, `view_projection_matrix` na Fase 2); retorna `false` (não ocluído) se qualquer canto tiver `clip.w <= 0 || clip.z <= 0` ou se a pirâmide ainda não for válida. Calcula UV clampado em `[0,1]²`, `minimum_depth`, escolhe o mip por `ceil(log2(max(rect_w, rect_h)))` (incrementando `+1` se o footprint exceder 2×2 texels) e lê `hiz_maximum_depth` via `SampleLevel` com sampler `MAX` (ou 4× `Load` quando `!HIZ_FLAG_USE_MINMAX_SAMPLER`). Retorna `minimum_depth > hiz_maximum_depth`.
+- **`hiz_read_mip` / `hiz_write_mip`** (`common.slang`) — helpers de leitura/escrita indexada em `hiz_mips[0..15]` via `switch`.
 
 ### O item de trabalho
 
@@ -240,19 +265,29 @@ O trabalho se divide em nove fases, todas com `GroupMemoryBarrierWithGroupSync` 
 
 Este é o builder: o filtro em três camadas (vazio → frustum → oclusão) que decide o que entra na pauta do frame. [[sistema-renderizacao]] explica o porquê de cada camada; aqui importa o *como* thread a thread.
 
-**Groupshared:** `shared_item_offsets[1024]`, `shared_chunk_item_total`, `shared_chunk_item_base`.
+**Groupshared:** `shared_item_offsets[1024]`, `shared_surviving_mask[32]` (bitmask por brick evitando duplicar testes entre contagem e escrita), `shared_chunk_item_total`, `shared_chunk_item_base`.
 
-1. **Early-out de chunk** (REQ-CULL-02, teste uniforme): fora do frustum → return; `CHUNK_FLAG_EMPTY` → return. Por teste uniforme? Nenhuma thread diverge — o workgroup inteiro sai antes de ler header/ocupação.
-2. **Seleção por brick** (REQ-CULL-03, ordem vazio → frustum → oclusão): para cada um dos 8 bricks da thread, `item_count = 1 << subdivisão` se passar; grava count em `shared_item_offsets`.
+1. **Early-out de chunk** (REQ-CULL-02, teste uniforme): fora do frustum → return; `CHUNK_FLAG_EMPTY` → return. Se Hi-Z ativo (`HIZ_FLAG_VALID`) e `aabb_occluded_by_hiz` (chunk 32³ contra `prev_view_projection`) retornar `true`, grava `visible_index` em `hiz_rejected_full_chunks` e retorna (com fallback conservador na Fase 1 em caso de overflow).
+2. **Seleção por brick** (REQ-CULL-03, ordem vazio → frustum → oclusão B2 → Hi-Z): testa cada um dos 8 bricks da thread; bricks rejeitados apenas por Hi-Z vão para `hiz_rejected_full_bricks`; sobreviventes marcam o bit em `shared_surviving_mask` e gravam `1 << subdivisão` em `shared_item_offsets`.
 3. **Scan serial** pela thread 0 → offset de cada brick no lote do chunk.
 4. **Alocação global:** thread 0 faz `InterlockedAdd` no `APPEND_COUNT` do ring do frame; marca `OVERFLOW` se extrapolar a capacidade.
 5. **Emissão:** cada brick sobrevivente emite `parts` itens `pack_work_item(...)` em posições `base + offset + part`, guardadas pela capacidade.
 
-### `finalize_work_queue` — compute, `numthreads(1,1,1)`
+### `finalize_work_queue` e Fase 2 (`build_work_queue_p2_chunks`, `build_work_queue_p2_bricks`, `finalize_work_queue_p2`)
 
-Uma única thread fecha o frame: grava os 3 words de dispatch indireto — X = `min(append_count, capacidade × 1024)`, Y = Z = 1. Se a fila ficou vazia, X = 0 e o draw indireto é um no-op perfeito. (Por que um passo separado em vez de contagem indireta? A semântica de `CmdDrawMeshTasksIndirectCountEXT` é "N comandos", não "um comando cujo x = count" — armadilha registrada na ADR-B10.)
+- **`finalize_work_queue`** (`numthreads(1,1,1)`): fecha `phase1_count = min(append_count, max_bricks)` em `WORK_QUEUE_INDIRECT_X_WORD`, salva `phase1_count` em `hiz_rejected_full_bricks[base + 5]` e grava os comandos indiretos de `hiz_rejected_full_chunks` (`x = rejected_chunks`) e `hiz_rejected_full_bricks` (`x = ceil(rejected_bricks / 64)`).
+- **`build_work_queue_p2_chunks`** / **`build_work_queue_p2_bricks`**: despachados via `vkCmdDispatchIndirect` após `hiz_build_p1`, retestam os candidatos contra a pirâmide Hi-Z do frame N (`push_constants.view_projection_matrix`) e anexam os desocluídos ao final de `work_queue` após `phase1_count`. `finalize_work_queue_p2` grava `total_count` em `WORK_QUEUE_INDIRECT_X_WORD` (word 2) e `phase2_count` em `HIZ_P2_INDIRECT_X_WORD` (word 5). Os mesmos estágios P1/P2 existem em `lod.slang` (`build_coarse_work_queue_p2_*`) e `heavy.slang` (`build_heavy_queue_p2_*`).
 
 ### `build_brick_mesh` — mesh shader, `numthreads(32,1,1)`
+
+Usa a specialization constant `[[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u`: na Fase 0 lê `work_queue` a partir do índice `0`; na Fase 1 (`depth_prepass_p2`) soma `phase1_count` ao `SV_GroupID` para processar apenas os itens recém-desocluídos. (Mesmo mecanismo em `build_coarse_region_mesh` e `build_heavy_meshlet`.)
+
+---
+
+## `hiz.slang` — construção da pirâmide Hi-Z (`numthreads(8,8,1)`)
+
+- **`hiz_build_mip0`**: reduz `depth_buffer_sampled` (resolução total em `hiz_globals.full_dims.xy`) para o mip 0 de `hiz_mips[0]` (`hiz_globals.hiz_dims.xy`, `ceil(w/2) × ceil(h/2)`) tomando o `max` conservador (2×2 quando par; até 3×3 quando `source_size.x` ou `source_size.y` é ímpar).
+- **`hiz_downsample`**: reduz `source_mip` → `destination_mip` via `hiz_read_mip`/`hiz_write_mip` (índices e dimensões de origem passados em `push_constants`), aplicando a mesma extensão 3×3 em dimensões ímpares. Compilado para `bin/hiz.spv` em `run.bat` e `run_tracy.bat`.
 
 Aqui a malha nasce. Um workgroup recebe um item da fila e deve fabricar os vértices e triângulos de uma fração de brick.
 
@@ -318,9 +353,9 @@ Quando você mudar um shader, estas são as âncoras a atualizar junto:
 
 | Contrato | Onde |
 | --- | --- |
-| Tamanhos/offsets das structs std430 (`ChunkGenerationJob` 32, `ChunkHeader` 2064, `BlockDefinition` 80 com `albedo_faces` @12 e `emission_color` @48, `MeshTemplate` 32, `VisibleChunk` 48, `EditChunkJob` 16, `RtGlobals` 128 com `albedo_mip_level` @112, `VoxelPushConstants` 92) | `#assert`s em `src/engine/voxel_types.odin:318–342`. |
-| Constantes numéricas (`OCCUPANCY_WORDS_PER_CHUNK`, `MATERIAL_WORDS_PER_CHUNK`, etc.) | Redeclaradas em `src/engine/voxel_types.odin:13–18` e usadas no dimensionamento de buffers em `voxel_gpu.odin` e `config.odin`. |
-| Bindings 0–21 e descriptor set | Writes em `voxel_gpu_init` ([[ref-voxel-gpu]] — seção "Descriptor set"); binding 21 como `UNIFORM_BUFFER_DYNAMIC`. |
+| Tamanhos/offsets das structs std430 (`ChunkGenerationJob` 32, `ChunkHeader` 2064, `BlockDefinition` 80 com `albedo_faces` @12 e `emission_color` @48, `MeshTemplate` 32, `VisibleChunk` 48, `EditChunkJob` 16, `RtGlobals` 128 com `albedo_mip_level` @112, `HiZGlobals` 128, `VoxelPushConstants` 92) | `#assert`s em `src/engine/voxel_types.odin:318–342` e `src/engine/voxel_hiz.odin:22–25`. |
+| Constantes numéricas (`OCCUPANCY_WORDS_PER_CHUNK`, `MATERIAL_WORDS_PER_CHUNK`, `HIZ_*`, etc.) | Redeclaradas em `src/engine/voxel_types.odin` e `src/engine/voxel_hiz.odin`, usadas no dimensionamento em `voxel_gpu.odin` e `config.odin`. |
+| Bindings 0–39 (set 0), set 1 (RT/GI) e set 2 (Hi-Z, 0–9) | Writes em `voxel_gpu_init`, `voxel_rt.odin` e `voxel_hiz.odin`; `target_highlight`, `light_globals`, `rt_globals` e `hiz_globals` como `UNIFORM_BUFFER_DYNAMIC`. |
 | Orçamento mesh (256v/192t) e validação de templates | `validate_template` / `validate_template_uvs` (`log.assert`) nos uploads de `voxel_gpu.odin`. |
 | Invariante AR (`palette[0] == 0`) | Checado no readback de debug (`debug_readback_validate`) e garantido por construção no pack/edit. |
 | Layout y-contíguo do mirror (regra 7) | Índice `y|z<<5|x<<10` no shader × `debug_mirror_parity`/`debug_heights_parity` na CPU ([[ref-voxel-gpu]], VS-19). |
@@ -330,7 +365,7 @@ Quando você mudar um shader, estas são as âncoras a atualizar junto:
 
 ## Origem (specs e ADRs)
 
-- VS-00 (fundação Vulkan), VS-01 (streaming generate/pack), VS-02 (task/mesh/templates), VS-03 (edição E1), VS-04 (mirror C2), VS-06 (culling/frustum), VS-08 (config/INI), VS-09 (visible index 16 bits), VS-10 (chunks vazios/virtuais), VS-11 (UVs/templates), VS-12 (assets JSON), VS-13 (heightmap/mirror), VS-14 (plantas/alpha-test), VS-20 (gameplay/seleção), VS-21 (texturas/faces), VS-24 (GI/path tracing), VS-27 (LOD coarse/dither), VS-29 (mipmaps/`SampleGrad`/`SampleLevel`) — em `docs/obsidian/especificacoes/`.
+- VS-00 (fundação Vulkan), VS-01 (streaming generate/pack), VS-02 (task/mesh/templates), VS-03 (edição E1), VS-04 (mirror C2), VS-06 (culling/frustum), VS-08 (config/INI), VS-09 (visible index 16 bits), VS-10 (chunks vazios/virtuais), VS-11 (UVs/templates), VS-12 (assets JSON), VS-13 (heightmap/mirror), VS-14 (plantas/alpha-test), VS-20 (gameplay/seleção), VS-21 (texturas/faces), VS-24 (GI/path tracing), VS-27 (LOD coarse/dither), VS-29 (mipmaps/`SampleGrad`/`SampleLevel`), VS-30 (Hi-Z Two-Phase / ADR-HIZ1) — em `docs/obsidian/especificacoes/`.
 
 ## Para ir mais fundo
 

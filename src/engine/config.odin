@@ -46,6 +46,7 @@ Config :: struct {
 	texture_anisotropy:           u32,
 	texture_lod_bias:             f32,
 	texture_max_mip_levels:       u32,
+	occlusion_hiz:                bool,
 	full_radius_vision:           u32,
 	full_radius_generation:       u32,
 	full_radius_unload:           u32,
@@ -116,6 +117,7 @@ config_load :: proc() {
 		texture_anisotropy         = 8,
 		texture_lod_bias           = 0.0,
 		texture_max_mip_levels     = 0,
+		occlusion_hiz              = true,
 	}
 
 	file_data, read_error := os.read_entire_file_from_path(target_config_path, context.temp_allocator)
@@ -313,10 +315,31 @@ config_device_bytes_required :: proc() -> u64 {
 	coarse_visible_ring := frames * u64(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk)
 	coarse_jobs := u64(COARSE_BATCHES_IN_FLIGHT) * u64(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseGenerationJob)
 
+	hiz_width := max(u64(1), (max(u64(app.windowWidth), 1) + 1) / 2)
+	hiz_height := max(u64(1), (max(u64(app.windowHeight), 1) + 1) / 2)
+	hiz_mip_levels := texture_mip_chain_level_count(u32(hiz_width), u32(hiz_height), 0, true)
+	hiz_pyramid_bytes := texture_mip_chain_total_bytes(u32(hiz_width), u32(hiz_height), 1, hiz_mip_levels)
+	hiz_rejected_full := frames * (
+		visible * size_of(u32) +
+		u64(config.work_item_capacity) * size_of(u32) +
+		3 * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)
+	)
+	hiz_rejected_coarse := frames * (
+		u64(config.coarse_visible_capacity) * size_of(u32) +
+		u64(config.coarse_visible_capacity) * u64(COARSE_REGIONS_PER_CHUNK) * size_of(u32) +
+		3 * u64(COARSE_WORK_QUEUE_STATE_WORDS) * size_of(u32)
+	)
+	hiz_rejected_heavy := frames * (
+		visible * size_of(u32) +
+		u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem) +
+		3 * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)
+	)
+	hiz_bytes := hiz_pyramid_bytes + hiz_rejected_full + hiz_rejected_coarse + hiz_rejected_heavy
+
 	return pools + light_pool + chunk_grid + light_jobs + edit_rings + mirror_rings + dynamic_ubos +
 		work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed +
 		sparse_pools + albedo_bytes + rt_screen_images + ui_ssbo + result_flags +
-		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs
+		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs + hiz_bytes
 }
 
 @(private)
@@ -555,7 +578,7 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={} | [textures]: mipmaps={} filter={} anisotropy={} lod_bias={:.2f} max_mip_levels={}",
+		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={} | [textures]: mipmaps={} filter={} anisotropy={} lod_bias={:.2f} max_mip_levels={} | [occlusion]: hiz={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
@@ -590,6 +613,7 @@ config_log_effective :: proc() {
 		config.texture_anisotropy,
 		config.texture_lod_bias,
 		config.texture_max_mip_levels,
+		config.occlusion_hiz,
 	)
 }
 
@@ -609,7 +633,7 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 				config_fatal("{}:{}: seção malformada '{}' (esperado [nome])", path, line_index + 1, line)
 			}
 			section = line[1:len(line) - 1]
-			if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" && section != "textures" {
+			if !is_valid_ini_section(section) {
 				log.warnf("{}:{}: seção desconhecida '[{}]'; chaves nela serão ignoradas", path, line_index + 1, section)
 			}
 			continue
@@ -622,23 +646,24 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 		key := strings.trim_space(line[:equals_index])
 		value_raw := strings.trim_space(line[equals_index + 1:])
 
-		if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" && section != "textures" {
+		if !is_valid_ini_section(section) {
+			continue
+		}
+
+		if section == "occlusion" {
+			switch key {
+			case "hiz":
+				configuration.occlusion_hiz = parse_bool_value(value_raw, path, line_index, "[occlusion] hiz")
+			case:
+				config_fatal("{}:{}: chave desconhecida '[occlusion] {}' (esperado hiz)", path, line_index + 1, key)
+			}
 			continue
 		}
 
 		if section == "textures" {
 			switch key {
 			case "mipmaps":
-				if value_raw == "true" {
-					configuration.texture_mipmaps = true
-				} else if value_raw == "false" {
-					configuration.texture_mipmaps = false
-				} else {
-					config_fatal(
-						"{}:{}: valor malformado '{}' para '[textures] mipmaps' (esperado true ou false)",
-						path, line_index + 1, value_raw,
-					)
-				}
+				configuration.texture_mipmaps = parse_bool_value(value_raw, path, line_index, "[textures] mipmaps")
 			case "filter":
 				switch value_raw {
 				case "trilinear":
@@ -733,6 +758,31 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 		}
 		destination_field^ = u32(parsed_value)
 	}
+}
+
+@(private="file")
+is_valid_ini_section :: proc "contextless" (section: string) -> bool {
+	return section == "streaming" ||
+		section == "compute" ||
+		section == "sync" ||
+		section == "lod" ||
+		section == "lighting" ||
+		section == "textures" ||
+		section == "occlusion"
+}
+
+@(private="file")
+parse_bool_value :: proc(value_raw: string, path: string, line_index: int, key_label: string) -> bool {
+	if value_raw == "true" {
+		return true
+	}
+	if value_raw == "false" {
+		return false
+	}
+	config_fatal(
+		"{}:{}: valor malformado '{}' para '{}' (esperado true ou false)",
+		path, line_index + 1, value_raw, key_label,
+	)
 }
 
 @(private="file")

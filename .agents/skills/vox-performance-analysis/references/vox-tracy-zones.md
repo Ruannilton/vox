@@ -10,7 +10,7 @@ Mapa de instrumentação CPU, GPU, plots e locks do motor (`src/main.odin`, `src
   - `events_drain`: alimentação de replay (`replay_cursor`) e drenagem de eventos (`drain`).
   - `engine_update`: `Update()`, serviço de telemetria, `player_update`, `player_track_jump_apex`, `player_sync_camera`, `gameplay_update`, `gameplay_target_update`, `voxel_engine_request_frame`.
   - `frame_wait`: engloba `wait_timeline`, `acquire_image`, `publish_visible` (`wait_published_lock`, `copy_published_ring`, `light.globals_update`), `ui_hud` (`ui_begin`, `ui_hud_build`, `ui_end_translate`) e `edit_flush`.
-  - `render_record`: gravação do command buffer gráfico (`apply_edits_record`, `light.relight_record`, `barriers_record`, `lod_barriers_record`, `lod_builder_record`, `lod_finalize_record`, `builder_record`, `finalize_record`, `heavy_builder_record`, `heavy_finalize_record`, `mesh_draw_record`, `lod_draw_record`, `rt_trace_record`, `rt_accumulate_record`, `rt_denoise_record`, `composite_record`, `ui_render_record`).
+  - `render_record`: gravação do command buffer gráfico (`apply_edits_record`, `light.relight_record`, `barriers_record`, `lod_barriers_record`, `lod_builder_record`, `lod_finalize_record`, `builder_record`, `finalize_record`, `heavy_builder_record`, `heavy_finalize_record`, `hiz_build_p1`, `build_work_queue_p2_record`, `lod_build_work_queue_p2_record`, `build_heavy_queue_p2_record`, `depth_prepass_p2_record`, `hiz_build_p2`, `mesh_draw_record`, `lod_draw_record`, `rt_trace_record`, `rt_accumulate_record`, `rt_denoise_record`, `composite_record`, `ui_render_record`).
   - `gfx_queue_submit`: `vkQueueSubmit2` da fila gráfica.
   - `present`: `engine.Present()`.
 - **Startup e gameplay/física na main**:
@@ -43,6 +43,10 @@ Ambos os contextos são calibrados via `vkCmdWriteTimestamp2` + `GpuNewContext` 
   - `build_work_queue`, `finalize_work_queue`
   - `build_heavy_queue`, `finalize_heavy_queue`
   - `depth_prepass` (`mesh_prepass`, `heavy_mesh_prepass`, `coarse_mesh_prepass`)
+  - `hiz_build_p1` (`voxel_hiz.odin`)
+  - `build_work_queue_p2`, `lod_build_work_queue_p2`, `build_heavy_queue_p2`
+  - `depth_prepass_p2`
+  - `hiz_build_p2` (`voxel_hiz.odin`)
   - `draw_mesh` (`mesh_draw`, `heavy_mesh_draw`)
   - `lod_draw_mesh`
   - `rt_trace`, `rt_accumulate`, `rt_denoise` (`rt_denoise_pass0`, `rt_denoise_pass1`, `rt_denoise_pass2`), `composite`
@@ -67,8 +71,8 @@ Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
   - `wait_published_lock_us`, `wait_compute_timeline_delta`, `wait_compute_timeline_us`
 - **LOD Coarse (`voxel_lod.odin`)**:
   - `lod_chunks_cached`, `lod_chunks_generating`, `lod_pending_tasks`, `coarse_pending_tasks`, `coarse_oldest_task_ms`, `lod_slots_free`, `lod_stale_completions`, `lod_queue_depth`, `coarse_batches_submitted`, `lod_transitions_active`, `lod_stale_edits`, `wait_coarse_timeline_delta`, `wait_coarse_timeline_us`
-- **Iluminação e RT (`voxel_light.odin`, `voxel_rt.odin`)**:
-  - `light_jobs_pending`, `light_jobs_selected`, `light_jobs_near`, `light_jobs_far`, `gi_history_valid`
+- **Iluminação, RT e Oclusão Hi-Z (`voxel_light.odin`, `voxel_rt.odin`, `voxel_render.odin`)**:
+  - `light_jobs_pending`, `light_jobs_selected`, `light_jobs_near`, `light_jobs_far`, `gi_history_valid`, `hiz_valid`
 - **Física e UI (`physics.odin`, `ui_hud.odin`)**:
   - `physics_steps`, `physics_bodies`, `physics_contacts`, `physics_voxel_queries`, `physics_pending_requests`
   - `ui_elements`, `ui_draw_calls`, `ui_overflow`

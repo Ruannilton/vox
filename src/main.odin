@@ -398,6 +398,9 @@ key_handler :: proc(e: engine.Event) {
 			engine.ui_hud_toggle_mode()
 		case glfw.KEY_ESCAPE:
 			engine.events_emit(.CloseRequested, struct {}{})
+		case glfw.KEY_F4:
+			engine.config.occlusion_hiz = !engine.config.occlusion_hiz
+			log.infof("VS-30 Hi-Z {}", "ON" if engine.config.occlusion_hiz else "OFF")
 		case glfw.KEY_F8:
 			engine.telemetry_toggle()
 		case glfw.KEY_F9:

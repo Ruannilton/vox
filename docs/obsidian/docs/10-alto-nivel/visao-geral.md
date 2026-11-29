@@ -71,7 +71,7 @@ Agora que os conceitos existem, um frame da thread main é uma passada nesta lis
 2. **Update de engine**: telemetria; a worker já foi acordada com o pedido de frame (câmera).
 3. **Física**: passos fixos do acumulador (corpos AABB testados contra o mirror, em `physics.odin`) + raycast da mira + gameplay (cliques → journal E1, em `gameplay.odin`).
 4. **Publish consumido**: `voxel_engine_wait_published` (em `voxel_engine.odin`) devolve o `published_visible_count` do último publish compatível com o `camera_chunk`. "Compatível" significa: mesmo chunk central de câmera e publicado há menos de 2 frames — caso contrário a main segue com o conjunto anterior e registra um aviso.
-5. **Render**: grava o command buffer — edições pendentes do flush (se houver) → builder da fila de trabalho → finalize → draw mesh indireto — espera a timeline de compute com o valor do publish, submit, present.
+5. **Render**: grava o command buffer — edições pendentes do flush (se houver) → relight → builders P1 (full, coarse, heavy) → `depth_prepass` Fase 1 → pirâmide Hi-Z P1 → builders P2 indiretos sobre rejeitados → `depth_prepass` Fase 2 → pirâmide Hi-Z P2 → G-buffer MRT único → path tracing / composite → UI — espera a timeline de compute com o valor do publish, submit, present.
 6. **Tracy**: FrameMark + zones; fechamento do frame.
 
 No mesmo instante, a worker executa o *service* do mundo: um slice de streaming dentro do orçamento de tempo, as completions, e a atualização do mirror. Quando o mundo muda, ela produz um publish novo; em paralelo, cuida do pipeline de lotes de compute (claim de até N chunks, submissão dos jobs, com 3 lotes em voo). Os detalhes de cada metade estão em [[sistema-renderizacao]] e [[sistema-streaming-mundo]].
@@ -89,11 +89,11 @@ Nenhum vértice do terreno é armazenado — a malha é fabricada a cada frame n
 
 1. **generate** (compute): o ruído do worldgen produz um *scratch* denso (um id de bloco por voxel) + o export denso para o mirror, na mesma escrita.
 2. **pack** (compute): comprime em ocupação (bitmask por brick) + paleta (o **slot 0 da paleta é ar** — regra nº 2 do `AGENTS.md`) + planos de material + subdivisão por brick. A subdivisão garante por construção o orçamento do mesh shader (256 vértices / 192 triângulos por trabalho — regra nº 5).
-3. **builder** (compute, rodando na fila **gráfica**): culling de vazio → frustum → oclusão; anexa itens `(chunk visível, brick, parte, subdivisão)` na fila de trabalho global.
-4. **mesh shader**: 1 workgroup por item; monta a geometria do brick a partir do template do bloco (UVs por face, alpha-test).
+3. **builder + Hi-Z Two-Phase** (compute, rodando na fila **gráfica**): culling de vazio → frustum → oclusão estrutural B2 → oclusão hierárquica por Hi-Z em duas fases (Fase 1 contra o Hi-Z do frame anterior envia sobreviventes para `depth_prepass` P1 e guarda rejeitados; após construir a pirâmide Hi-Z `R32_SFLOAT` do frame atual, a Fase 2 reavalia apenas os rejeitados sem pop-in); anexa itens `(chunk visível, brick, parte, subdivisão)` na fila de trabalho global.
+4. **mesh shader**: 1 workgroup por item; monta a geometria do brick a partir do template do bloco (UVs por face, alpha-test) tanto no `depth_prepass` (Fase 1 e Fase 2) quanto no G-buffer único.
 5. **fragment**: calcula derivadas no topo antes do dither/discard, seleciona a camada por face (normal orientada), amostra via `SampleGrad` sobre a cadeia de mipmaps (magnificação NEAREST, minificação configurável em `[textures]`), gera o G-buffer (albedo, normal, posição, PBR) para o path tracing / composite (com `SampleLevel` no compute de GI) e aplica highlight do voxel-alvo.
 
-Os shaders desses passos estão em `src/assets/shaders/` (fonte Slang; o pipeline de build compila para `bin/*.spv`). O culling de frustum por brick (VS-06), as texturas multi-face reais (VS-21) e a filtragem com mipmaps (VS-29) vivem aqui. Detalhes: [[sistema-renderizacao]].
+Os shaders desses passos estão em `src/assets/shaders/` (fonte Slang; o pipeline de build compila para `bin/*.spv`). O culling de frustum por brick (VS-06), a oclusão por Hi-Z em duas fases (VS-30, alternável por `F4` e `[occlusion] hiz`), as texturas multi-face reais (VS-21) e a filtragem com mipmaps (VS-29) vivem aqui. Detalhes: [[sistema-renderizacao]].
 
 ## Coordenação sem corrida
 

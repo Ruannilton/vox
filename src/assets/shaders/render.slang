@@ -2,9 +2,75 @@ import common;
 import lighting;
 import rt;
 
+[[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
+
 groupshared uint shared_item_offsets[BRICKS_PER_CHUNK];
+groupshared uint shared_surviving_bricks[32];
 groupshared uint shared_chunk_item_total;
 groupshared uint shared_chunk_item_base;
+groupshared uint shared_chunk_rejected;
+
+uint hiz_frame_index() {
+    return push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity;
+}
+
+uint hiz_rejected_chunks_base_words() {
+    return hiz_frame_index() * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity);
+}
+
+uint hiz_rejected_bricks_base_words() {
+    return hiz_frame_index() * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK);
+}
+
+bool hiz_is_active() {
+    return (hiz_globals.hiz_dims.w & HIZ_FLAG_VALID) != 0u;
+}
+
+void emit_surviving_bricks_to_work_queue(uint thread, uint visible_index, uint occupancy_base, uint queue_base, uint max_bricks) {
+    if (thread == 0u) {
+        uint running_total = 0u;
+        for (uint brick_slot = 0u; brick_slot < BRICKS_PER_CHUNK; brick_slot++) {
+            uint item_count = shared_item_offsets[brick_slot];
+            shared_item_offsets[brick_slot] = running_total;
+            running_total += item_count;
+        }
+        shared_chunk_item_total = running_total;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (shared_chunk_item_total == 0u) {
+        return;
+    }
+
+    if (thread == 0u) {
+        uint chunk_base;
+        InterlockedAdd(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], shared_chunk_item_total, chunk_base);
+        shared_chunk_item_base = chunk_base;
+        if (chunk_base + shared_chunk_item_total > max_bricks) {
+            InterlockedOr(work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint step_count = BRICKS_PER_CHUNK / 128u;
+    for (uint step = 0u; step < step_count; step++) {
+        uint brick_index = thread + step * 128u;
+        if ((shared_surviving_bricks[brick_index >> 5u] & (1u << (brick_index & 31u))) == 0u) {
+            continue;
+        }
+        uint subdivision_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
+        uint subdivision = (subdivision_word >> ((brick_index & 15u) * 2u)) & 3u;
+        uint parts = 1u << subdivision;
+
+        for (uint part = 0u; part < parts; part++) {
+            uint position = shared_chunk_item_base + shared_item_offsets[brick_index] + part;
+            if (position < max_bricks) {
+                work_queue[queue_base + WORK_QUEUE_STATE_WORDS + position] =
+                    pack_work_item(visible_index, brick_index, part, subdivision);
+            }
+        }
+    }
+}
 
 [shader("compute")]
 [numthreads(128, 1, 1)]
@@ -12,7 +78,6 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
     uint thread = local_id.x;
     uint visible_index = group_id.x;
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
-
 
     float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
     float3 chunk_min = float3(chunk.chunk_world_origin);
@@ -25,81 +90,205 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         return;
     }
 
+    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
+    bool hiz_active = hiz_is_active();
+    if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), hiz_globals.prev_view_projection)) {
+        if (thread == 0u) {
+            uint rejected_position = 0u;
+            InterlockedAdd(hiz_rejected_full_chunks[rejected_chunks_base], 1u, rejected_position);
+            if (rejected_position < push_constants.visible_chunk_capacity) {
+                hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + rejected_position] = visible_index;
+                shared_chunk_rejected = 1u;
+            } else {
+                shared_chunk_rejected = 0u;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (shared_chunk_rejected != 0u) {
+            return;
+        }
+    }
+
+    if (thread < 32u) {
+        shared_surviving_bricks[thread] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
     uint queue_base = work_queue_base_words();
-    uint step_count = BRICKS_PER_CHUNK / 128;
+    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint step_count = BRICKS_PER_CHUNK / 128u;
 
-    for (uint step = 0; step < step_count; step++) {
-        uint brick_index = thread + step * 128;
+    for (uint step = 0u; step < step_count; step++) {
+        uint brick_index = thread + step * 128u;
         uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
 
-        uint item_count = 0;
+        uint item_count = 0u;
         int3 brick_coord = brick_coordinate_from_index(brick_index);
         float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-        if (occupancy_word != 0 && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE),
-                frustum_planes) && !is_brick_occluded(chunk.storage_slot_index, occupancy_word,
-                brick_coord, chunk.neighbor_slots)) {
-            uint subd_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
-            item_count = 1u << ((subd_word >> ((brick_index & 15u) * 2u)) & 3u);
+        if (occupancy_word != 0u && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), frustum_planes)) {
+            bool rejected_by_hiz = false;
+            if (hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_globals.prev_view_projection)) {
+                uint rejected_position = 0u;
+                InterlockedAdd(hiz_rejected_full_bricks[rejected_bricks_base], 1u, rejected_position);
+                if (rejected_position < max_bricks) {
+                    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_STATE_WORDS + rejected_position] =
+                        (visible_index & 0xFFFFu) | (brick_index << 16u);
+                    rejected_by_hiz = true;
+                }
+            }
+            if (!rejected_by_hiz && !is_brick_occluded(chunk.storage_slot_index, occupancy_word, brick_coord, chunk.neighbor_slots)) {
+                InterlockedOr(shared_surviving_bricks[brick_index >> 5u], 1u << (brick_index & 31u));
+                uint subdivision_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
+                item_count = 1u << ((subdivision_word >> ((brick_index & 15u) * 2u)) & 3u);
+            }
         }
         shared_item_offsets[brick_index] = item_count;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (thread == 0) {
-        uint running_total = 0;
-        for (uint i = 0; i < BRICKS_PER_CHUNK; i++) {
-            uint item_count = shared_item_offsets[i];
-            shared_item_offsets[i] = running_total;
-            running_total += item_count;
-        }
-        shared_chunk_item_total = running_total;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (thread == 0) {
-        uint chunk_base;
-        InterlockedAdd(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], shared_chunk_item_total, chunk_base);
-        shared_chunk_item_base = chunk_base;
-        if (chunk_base + shared_chunk_item_total > push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK) {
-            InterlockedOr(work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    for (uint step = 0; step < step_count; step++) {
-        uint brick_index = thread + step * 128;
-        uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
-
-        int3 brick_coord = brick_coordinate_from_index(brick_index);
-        float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
-        if (occupancy_word == 0 || aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE),
-                frustum_planes) || is_brick_occluded(chunk.storage_slot_index, occupancy_word,
-                brick_coord, chunk.neighbor_slots)) {
-            continue;
-        }
-        uint subd_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
-        uint subdivision = (subd_word >> ((brick_index & 15u) * 2u)) & 3u;
-        uint parts = 1u << subdivision;
-
-        for (uint part = 0; part < parts; part++) {
-            uint position = shared_chunk_item_base + shared_item_offsets[brick_index] + part;
-            if (position < push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK) {
-                work_queue[queue_base + WORK_QUEUE_STATE_WORDS + position] =
-                    pack_work_item(visible_index, brick_index, part, subdivision);
-            }
-        }
-    }
+    emit_surviving_bricks_to_work_queue(thread, visible_index, occupancy_base, queue_base, max_bricks);
 }
 
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void finalize_work_queue() {
     uint queue_base = work_queue_base_words();
-    uint append_count = work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD];
-    work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = min(append_count, push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK);
+    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
+    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+
+    uint phase1_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
+    work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = phase1_count;
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
+
+    hiz_rejected_full_bricks[rejected_bricks_base + 5u] = phase1_count;
+
+    uint rejected_chunks = min(hiz_rejected_full_chunks[rejected_chunks_base], push_constants.visible_chunk_capacity);
+    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD]     = rejected_chunks;
+    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+
+    uint rejected_bricks = min(hiz_rejected_full_bricks[rejected_bricks_base], max_bricks);
+    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD]     = (rejected_bricks + 63u) >> 6u;
+    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+}
+
+[shader("compute")]
+[numthreads(128, 1, 1)]
+void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint thread = local_id.x;
+    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
+    uint visible_index = hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + group_id.x];
+    VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
+
+    float3 chunk_min = float3(chunk.chunk_world_origin);
+    if (aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), push_constants.view_projection_matrix)) {
+        return;
+    }
+
+    if (thread < 32u) {
+        shared_surviving_bricks[thread] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
+    uint queue_base = work_queue_base_words();
+    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint step_count = BRICKS_PER_CHUNK / 128u;
+
+    for (uint step = 0u; step < step_count; step++) {
+        uint brick_index = thread + step * 128u;
+        uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
+
+        uint item_count = 0u;
+        int3 brick_coord = brick_coordinate_from_index(brick_index);
+        float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
+        if (occupancy_word != 0u
+            && !aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), frustum_planes)
+            && !aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), push_constants.view_projection_matrix)
+            && !is_brick_occluded(chunk.storage_slot_index, occupancy_word, brick_coord, chunk.neighbor_slots)) {
+            InterlockedOr(shared_surviving_bricks[brick_index >> 5u], 1u << (brick_index & 31u));
+            uint subdivision_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
+            item_count = 1u << ((subdivision_word >> ((brick_index & 15u) * 2u)) & 3u);
+        }
+        shared_item_offsets[brick_index] = item_count;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    emit_surviving_bricks_to_work_queue(thread, visible_index, occupancy_base, queue_base, max_bricks);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint rejected_index = group_id.x * 64u + local_id.x;
+    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint rejected_count = min(hiz_rejected_full_bricks[rejected_bricks_base], max_bricks);
+    if (rejected_index >= rejected_count) {
+        return;
+    }
+
+    uint packed_brick = hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_STATE_WORDS + rejected_index];
+    uint visible_index = packed_brick & 0xFFFFu;
+    uint brick_index = (packed_brick >> 16u) & 1023u;
+    VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
+
+    int3 brick_coord = brick_coordinate_from_index(brick_index);
+    float3 brick_min = float3(chunk.chunk_world_origin + brick_coord * BRICK_SIZE);
+    if (aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), push_constants.view_projection_matrix)) {
+        return;
+    }
+
+    uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
+    uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
+    if (is_brick_occluded(chunk.storage_slot_index, occupancy_word, brick_coord, chunk.neighbor_slots)) {
+        return;
+    }
+
+    uint subdivision_word = occupancy_pool[occupancy_base + SUBDIVISION_WORD_BASE + (brick_index >> 4u)];
+    uint subdivision = (subdivision_word >> ((brick_index & 15u) * 2u)) & 3u;
+    uint parts = 1u << subdivision;
+
+    uint queue_base = work_queue_base_words();
+    uint base_position = 0u;
+    InterlockedAdd(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], parts, base_position);
+    if (base_position + parts > max_bricks) {
+        InterlockedOr(work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+    }
+
+    for (uint part = 0u; part < parts; part++) {
+        uint position = base_position + part;
+        if (position < max_bricks) {
+            work_queue[queue_base + WORK_QUEUE_STATE_WORDS + position] =
+                pack_work_item(visible_index, brick_index, part, subdivision);
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_work_queue_p2() {
+    uint queue_base = work_queue_base_words();
+    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
+
+    uint total_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
+    uint phase1_count = hiz_rejected_full_bricks[rejected_bricks_base + 5u];
+    uint phase2_count = total_count > phase1_count ? (total_count - phase1_count) : 0u;
+
+    work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = total_count;
+    work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
+    work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
+
+    work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD]     = phase2_count;
+    work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 1] = 1u;
+    work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 2] = 1u;
 }
 
 groupshared uint shared_v_count[VOXELS_PER_BRICK];
@@ -144,7 +333,8 @@ void build_brick_mesh(
     out indices uint3 tris[MESH_TRIANGLE_MAXIMUM],
     out vertices MeshVertex verts[MESH_VERTEX_MAXIMUM]
 ) {
-    uint item             = work_queue[work_queue_base_words() + WORK_QUEUE_STATE_WORDS + group_id.x];
+    uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_full_bricks[hiz_rejected_bricks_base_words() + 5u];
+    uint item             = work_queue[work_queue_base_words() + WORK_QUEUE_STATE_WORDS + base_item + group_id.x];
     uint visible_index    = item & 0xFFFFu;
     uint brick_idx        = (item >> 16u) & 1023u;
     uint part             = (item >> 26u) & 3u;

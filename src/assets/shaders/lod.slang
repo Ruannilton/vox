@@ -1,6 +1,8 @@
 import common;
 import worldgen;
 
+[[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
+
 groupshared uint shared_occupied_count;
 
 [shader("compute")]
@@ -166,45 +168,41 @@ bool coarse_grid_cell(uint slot, int3 cell, uint neighbor_slots[6], out uint mat
 groupshared uint shared_coarse_region_offsets[COARSE_REGIONS_PER_CHUNK];
 groupshared uint shared_coarse_item_total;
 groupshared uint shared_coarse_item_base;
+groupshared uint shared_coarse_chunk_rejected;
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
-    uint visible_index = group_id.x;
-    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
-    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
-    float3 chunk_min = float3(chunk.chunk_world_origin);
-    if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), frustum_planes)) return;
+uint coarse_frame_index() {
+    return push_constants.batch_job_offset / max(1u, push_constants.visible_chunk_capacity);
+}
 
-    CoarseChunkHeader header = coarse_chunk_headers[chunk.storage_slot_index];
-    if ((header.flags & CHUNK_FLAG_EMPTY) != 0u) return;
+uint coarse_rejected_chunks_base(uint frame_index) {
+    return frame_index * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity);
+}
 
-    if (header.occupied_count == COARSE_CELL_COUNT) {
-        bool all_neighbors_solid = true;
-        [unroll]
-        for (uint direction = 0u; direction < 6u; direction++) {
-            uint neighbor_slot = chunk.neighbor_slots[direction];
-            if (neighbor_slot == NEIGHBOR_SLOT_INVALID ||
-                coarse_chunk_headers[neighbor_slot].occupied_count != COARSE_CELL_COUNT) {
-                all_neighbors_solid = false;
-                break;
-            }
+uint coarse_rejected_regions_base(uint frame_index) {
+    return frame_index * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK);
+}
+
+uint pack_coarse_work_item(uint visible_index, uint region) {
+    return (visible_index & COARSE_ITEM_VISIBLE_MASK) |
+        ((region & COARSE_ITEM_REGION_MASK) << COARSE_ITEM_REGION_SHIFT);
+}
+
+bool coarse_chunk_completely_buried(VisibleCoarseChunk chunk, CoarseChunkHeader header) {
+    if (header.occupied_count != COARSE_CELL_COUNT) return false;
+    [unroll]
+    for (uint direction = 0u; direction < 6u; direction++) {
+        uint neighbor_slot = chunk.neighbor_slots[direction];
+        if (neighbor_slot == NEIGHBOR_SLOT_INVALID ||
+            coarse_chunk_headers[neighbor_slot].occupied_count != COARSE_CELL_COUNT) {
+            return false;
         }
-        if (all_neighbors_solid) return;
     }
+    return true;
+}
 
-    uint region = local_id.x;
-    int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
-    float3 region_min = chunk_min + float3(region_base * COARSE_VOXEL_SCALE);
-    bool emit_region =
-        !aabb_outside_frustum(region_min, region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE), frustum_planes) &&
-        coarse_region_has_exposed_face(chunk.storage_slot_index, region_base, chunk.neighbor_slots);
-
+void coarse_append_surviving_regions(uint visible_index, uint region, bool emit_region, uint queue_base, uint capacity_items) {
     shared_coarse_region_offsets[region] = emit_region ? 1u : 0u;
     GroupMemoryBarrierWithGroupSync();
-
-    uint queue_base = push_constants.edit_job_offset;
-    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
 
     if (region == 0u) {
         uint running_total = 0u;
@@ -229,21 +227,176 @@ void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_Gr
         uint position = shared_coarse_item_base + shared_coarse_region_offsets[region];
         if (position < capacity_items) {
             coarse_work_queue[queue_base + COARSE_WORK_QUEUE_STATE_WORDS + position] =
-                (visible_index & COARSE_ITEM_VISIBLE_MASK) |
-                ((region & COARSE_ITEM_REGION_MASK) << COARSE_ITEM_REGION_SHIFT);
+                pack_coarse_work_item(visible_index, region);
         }
     }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void build_coarse_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint visible_index = group_id.x;
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    float3 chunk_min = float3(chunk.chunk_world_origin);
+    if (aabb_outside_frustum(chunk_min, chunk_min + float3(CHUNK_SIZE), frustum_planes)) return;
+
+    CoarseChunkHeader header = coarse_chunk_headers[chunk.storage_slot_index];
+    if ((header.flags & CHUNK_FLAG_EMPTY) != 0u) return;
+    if (coarse_chunk_completely_buried(chunk, header)) return;
+
+    uint frame_index = coarse_frame_index();
+    uint rejected_chunks_base = coarse_rejected_chunks_base(frame_index);
+    uint rejected_regions_base = coarse_rejected_regions_base(frame_index);
+    bool hiz_active = (hiz_globals.hiz_dims.w & HIZ_FLAG_VALID) != 0u;
+
+    if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), hiz_globals.prev_view_projection)) {
+        if (local_id.x == 0u) {
+            uint rejected_position;
+            InterlockedAdd(hiz_rejected_coarse_chunks[rejected_chunks_base], 1u, rejected_position);
+            if (rejected_position < push_constants.visible_chunk_capacity) {
+                hiz_rejected_coarse_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + rejected_position] = visible_index;
+                shared_coarse_chunk_rejected = 1u;
+            } else {
+                shared_coarse_chunk_rejected = 0u;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (shared_coarse_chunk_rejected != 0u) return;
+    }
+
+    uint queue_base = push_constants.edit_job_offset;
+    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+
+    uint region = local_id.x;
+    int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
+    float3 region_min = chunk_min + float3(region_base * COARSE_VOXEL_SCALE);
+    float3 region_max = region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE);
+
+    bool emit_region = false;
+    if (!aabb_outside_frustum(region_min, region_max, frustum_planes) &&
+        coarse_region_has_exposed_face(chunk.storage_slot_index, region_base, chunk.neighbor_slots)) {
+        if (hiz_active && aabb_occluded_by_hiz(region_min, region_max, hiz_globals.prev_view_projection)) {
+            uint rejected_position;
+            InterlockedAdd(hiz_rejected_coarse_regions[rejected_regions_base], 1u, rejected_position);
+            if (rejected_position < capacity_items) {
+                hiz_rejected_coarse_regions[rejected_regions_base + HIZ_REJECTED_STATE_WORDS + rejected_position] =
+                    pack_coarse_work_item(visible_index, region);
+            } else {
+                emit_region = true;
+            }
+        } else {
+            emit_region = true;
+        }
+    }
+
+    coarse_append_surviving_regions(visible_index, region, emit_region, queue_base, capacity_items);
 }
 
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void finalize_coarse_work_queue() {
     uint queue_base = push_constants.edit_job_offset;
-    uint append_count = coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD];
     uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
-    coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = min(append_count, capacity_items);
+    uint phase1_count = min(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], capacity_items);
+    coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = phase1_count;
     coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
     coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
+
+    uint frame_index = coarse_frame_index();
+    uint rejected_chunks_base = coarse_rejected_chunks_base(frame_index);
+    uint rejected_regions_base = coarse_rejected_regions_base(frame_index);
+
+    hiz_rejected_coarse_regions[rejected_regions_base + 5u] = phase1_count;
+
+    uint rejected_chunks = min(hiz_rejected_coarse_chunks[rejected_chunks_base], push_constants.visible_chunk_capacity);
+    hiz_rejected_coarse_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD]     = rejected_chunks;
+    hiz_rejected_coarse_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    hiz_rejected_coarse_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+
+    uint rejected_regions = min(hiz_rejected_coarse_regions[rejected_regions_base], capacity_items);
+    hiz_rejected_coarse_regions[rejected_regions_base + HIZ_REJECTED_INDIRECT_X_WORD]     = (rejected_regions + 63u) >> 6u;
+    hiz_rejected_coarse_regions[rejected_regions_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    hiz_rejected_coarse_regions[rejected_regions_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void build_coarse_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint frame_index = coarse_frame_index();
+    uint rejected_chunks_base = coarse_rejected_chunks_base(frame_index);
+    uint rejected_chunks = min(hiz_rejected_coarse_chunks[rejected_chunks_base], push_constants.visible_chunk_capacity);
+    if (group_id.x >= rejected_chunks) return;
+
+    uint visible_index = hiz_rejected_coarse_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + group_id.x];
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
+    float3 chunk_min = float3(chunk.chunk_world_origin);
+    if (aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), push_constants.view_projection_matrix)) return;
+
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    uint region = local_id.x;
+    int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
+    float3 region_min = chunk_min + float3(region_base * COARSE_VOXEL_SCALE);
+    float3 region_max = region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE);
+
+    bool emit_region =
+        !aabb_outside_frustum(region_min, region_max, frustum_planes) &&
+        coarse_region_has_exposed_face(chunk.storage_slot_index, region_base, chunk.neighbor_slots) &&
+        !aabb_occluded_by_hiz(region_min, region_max, push_constants.view_projection_matrix);
+
+    uint queue_base = push_constants.edit_job_offset;
+    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    coarse_append_surviving_regions(visible_index, region, emit_region, queue_base, capacity_items);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void build_coarse_work_queue_p2_regions(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    uint frame_index = coarse_frame_index();
+    uint rejected_regions_base = coarse_rejected_regions_base(frame_index);
+    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint rejected_regions = min(hiz_rejected_coarse_regions[rejected_regions_base], capacity_items);
+    uint item_index = group_id.x * 64u + local_id.x;
+    if (item_index >= rejected_regions) return;
+
+    uint packed_item = hiz_rejected_coarse_regions[rejected_regions_base + HIZ_REJECTED_STATE_WORDS + item_index];
+    uint visible_index = packed_item & COARSE_ITEM_VISIBLE_MASK;
+    uint region = (packed_item >> COARSE_ITEM_REGION_SHIFT) & COARSE_ITEM_REGION_MASK;
+    VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];
+    int3 region_base = int3(int(region & 3u), int(region >> 4u), int((region >> 2u) & 3u)) * COARSE_REGION_SIZE;
+    float3 region_min = float3(chunk.chunk_world_origin) + float3(region_base * COARSE_VOXEL_SCALE);
+    float3 region_max = region_min + float3(COARSE_REGION_SIZE * COARSE_VOXEL_SCALE);
+    if (aabb_occluded_by_hiz(region_min, region_max, push_constants.view_projection_matrix)) return;
+
+    uint queue_base = push_constants.edit_job_offset;
+    uint position;
+    InterlockedAdd(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], 1u, position);
+    if (position < capacity_items) {
+        coarse_work_queue[queue_base + COARSE_WORK_QUEUE_STATE_WORDS + position] = packed_item;
+    } else {
+        InterlockedOr(coarse_work_queue[queue_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void finalize_coarse_work_queue_p2() {
+    uint queue_base = push_constants.edit_job_offset;
+    uint capacity_items = push_constants.visible_chunk_capacity * COARSE_REGIONS_PER_CHUNK;
+    uint total_count = min(coarse_work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], capacity_items);
+
+    uint frame_index = coarse_frame_index();
+    uint rejected_regions_base = coarse_rejected_regions_base(frame_index);
+    uint phase1_count = hiz_rejected_coarse_regions[rejected_regions_base + 5u];
+    uint phase2_count = total_count > phase1_count ? (total_count - phase1_count) : 0u;
+
+    coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = total_count;
+    coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
+    coarse_work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
+
+    coarse_work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD]     = phase2_count;
+    coarse_work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 1] = 1u;
+    coarse_work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 2] = 1u;
 }
 
 groupshared uint shared_plane_vertex_count[12];
@@ -271,7 +424,9 @@ void build_coarse_region_mesh(
     out indices uint3 tris[MESH_TRIANGLE_MAXIMUM],
     out vertices MeshVertex verts[MESH_VERTEX_MAXIMUM]
 ) {
-    uint item = coarse_work_queue[push_constants.edit_job_offset + COARSE_WORK_QUEUE_STATE_WORDS + group_id.x];
+    uint rejected_regions_base = push_constants.edit_job_offset;
+    uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_coarse_regions[rejected_regions_base + 5u];
+    uint item = coarse_work_queue[push_constants.edit_job_offset + COARSE_WORK_QUEUE_STATE_WORDS + base_item + group_id.x];
     uint visible_index = item & COARSE_ITEM_VISIBLE_MASK;
     uint region = (item >> COARSE_ITEM_REGION_SHIFT) & COARSE_ITEM_REGION_MASK;
     VisibleCoarseChunk chunk = coarse_visible_chunks[push_constants.batch_job_offset + visible_index];

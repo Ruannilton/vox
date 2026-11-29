@@ -25,7 +25,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 
 | ID | Item | Origem | Notas |
 | --- | --- | --- | --- |
-| BLK-06 | Oclusão por Hi-Z | VS-06 não-escopo | Depende de depth-pyramid; compõe com o frustum culling |
+| BLK-06 | ~~Oclusão por Hi-Z~~ **FECHADO pela [[VS-30-oclusao-hiz|VS-30]]** ([[ADR-HIZ1-oclusao-hiz-two-phase|ADR-HIZ1]] aceita): Two-Phase Occlusion Culling com pirâmide `R32_SFLOAT` (`MAX`), builder/prepass P1+P2 nas 3 filas e G-buffer único | VS-06 não-escopo | Fechado em 2026-11-29 (`VS-30_oclusao_hiz.tracy` vs `VS-30_baseline_hiz_off.tracy`: -20,5% frame médio, +29,1% fps); inspeção visual A/B manual (AC-04) pendente |
 | BLK-07 | LOD de bricks/chunks | VS-06 não-escopo | **Implementado na VS-27** (mesh coarse 4×, anel 8–24, dither+histerese) — fechar somente após a validação do mantenedor (ACs/captura/commit); fog para flicker distante da VS-18 permanece como item futuro |
 | BLK-08 | **Rotação yaw × UV** — texturas direcionais (atlas por face) exigem unwraps simétricos à rotação ou templates por rotação | VS-11 questão aberta | Nulo com a paleta atual; desbloqueia mods com grão direcional |
 | BLK-09 | Normais/tangentes por atributo (hoje: derivadas de tela) | VS-11 não-escopo | Pré-requisito de normal mapping |

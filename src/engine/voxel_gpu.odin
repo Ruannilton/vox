@@ -124,49 +124,61 @@ VoxelGpu :: struct {
 	coarse_work_queue:             GpuBuffer,
 	coarse_timeline_semaphore:     vk.Semaphore,
 	coarse_command_buffers:        []vk.CommandBuffer,
-	lod_shader_module:             vk.ShaderModule,
-	lod_generate_pipeline:         vk.Pipeline,
-	coarse_build_queue_pipeline:   vk.Pipeline,
-	coarse_finalize_queue_pipeline: vk.Pipeline,
-	coarse_mesh_pipeline:          vk.Pipeline,
-	coarse_mesh_prepass_pipeline:  vk.Pipeline,
-	light_globals_ubo:             GpuBuffer,
-	light_globals_ubo_mapped:      [^]u8,
-	light_globals_alignment:       vk.DeviceSize,
-	light_pool:                    GpuBuffer,
-	light_jobs:                    GpuBuffer,
-	light_jobs_mapped:             [^]LightJob,
-	dummy_buffer:                  GpuBuffer,
-	albedo_palette_image:          vk.Image,
-	albedo_palette_allocation:     vma.Allocation,
-	albedo_palette_view:           vk.ImageView,
-	albedo_mip_levels:             u32,
-	pbr_dummy_image:               vk.Image,
-	pbr_dummy_allocation:          vma.Allocation,
-	pbr_dummy_view:                vk.ImageView,
-	texture_sampler:               vk.Sampler,
-	descriptor_pool:               vk.DescriptorPool,
-	descriptor_set:                vk.DescriptorSet,
-	descriptor_set_rt:             vk.DescriptorSet,
-	shader_module:                 vk.ShaderModule,
-	edit_shader_module:            vk.ShaderModule,
-	render_shader_module:          vk.ShaderModule,
-	rt_shader_module:            vk.ShaderModule,
-	generation_pipeline:           vk.Pipeline,
-	packing_pipeline:              vk.Pipeline,
-	build_work_queue_pipeline:     vk.Pipeline,
-	finalize_work_queue_pipeline:  vk.Pipeline,
-	edit_pipeline:                 vk.Pipeline,
-	mesh_pipeline:                 vk.Pipeline,
-	mesh_prepass_pipeline:         vk.Pipeline,
-	light_shader_module:           vk.ShaderModule,
-	heavy_shader_module:           vk.ShaderModule,
-	build_heavy_queue_pipeline:    vk.Pipeline,
-	finalize_heavy_queue_pipeline: vk.Pipeline,
-	heavy_mesh_pipeline:           vk.Pipeline,
-	heavy_mesh_prepass_pipeline:   vk.Pipeline,
-	light_seed_pipeline:           vk.Pipeline,
-	light_propagate_pipeline:      vk.Pipeline,
+	lod_shader_module:                     vk.ShaderModule,
+	lod_generate_pipeline:                 vk.Pipeline,
+	coarse_build_queue_pipeline:           vk.Pipeline,
+	coarse_finalize_queue_pipeline:        vk.Pipeline,
+	coarse_build_queue_p2_chunks_pipeline: vk.Pipeline,
+	coarse_build_queue_p2_regions_pipeline: vk.Pipeline,
+	coarse_finalize_queue_p2_pipeline:     vk.Pipeline,
+	coarse_mesh_pipeline:                  vk.Pipeline,
+	coarse_mesh_prepass_pipeline:          vk.Pipeline,
+	coarse_mesh_prepass_p2_pipeline:       vk.Pipeline,
+	light_globals_ubo:                     GpuBuffer,
+	light_globals_ubo_mapped:              [^]u8,
+	light_globals_alignment:               vk.DeviceSize,
+	light_pool:                            GpuBuffer,
+	light_jobs:                            GpuBuffer,
+	light_jobs_mapped:                     [^]LightJob,
+	dummy_buffer:                          GpuBuffer,
+	albedo_palette_image:                  vk.Image,
+	albedo_palette_allocation:             vma.Allocation,
+	albedo_palette_view:                   vk.ImageView,
+	albedo_mip_levels:                     u32,
+	pbr_dummy_image:                       vk.Image,
+	pbr_dummy_allocation:                  vma.Allocation,
+	pbr_dummy_view:                        vk.ImageView,
+	texture_sampler:                       vk.Sampler,
+	descriptor_pool:                       vk.DescriptorPool,
+	descriptor_set:                        vk.DescriptorSet,
+	descriptor_set_rt:                     vk.DescriptorSet,
+	shader_module:                         vk.ShaderModule,
+	edit_shader_module:                    vk.ShaderModule,
+	render_shader_module:                  vk.ShaderModule,
+	rt_shader_module:                      vk.ShaderModule,
+	generation_pipeline:                   vk.Pipeline,
+	packing_pipeline:                      vk.Pipeline,
+	build_work_queue_pipeline:             vk.Pipeline,
+	finalize_work_queue_pipeline:          vk.Pipeline,
+	build_work_queue_p2_chunks_pipeline:   vk.Pipeline,
+	build_work_queue_p2_bricks_pipeline:   vk.Pipeline,
+	finalize_work_queue_p2_pipeline:       vk.Pipeline,
+	edit_pipeline:                         vk.Pipeline,
+	mesh_pipeline:                         vk.Pipeline,
+	mesh_prepass_pipeline:                 vk.Pipeline,
+	mesh_prepass_p2_pipeline:              vk.Pipeline,
+	light_shader_module:                   vk.ShaderModule,
+	heavy_shader_module:                   vk.ShaderModule,
+	build_heavy_queue_pipeline:            vk.Pipeline,
+	finalize_heavy_queue_pipeline:         vk.Pipeline,
+	build_heavy_queue_p2_chunks_pipeline:  vk.Pipeline,
+	build_heavy_queue_p2_items_pipeline:   vk.Pipeline,
+	finalize_heavy_queue_p2_pipeline:      vk.Pipeline,
+	heavy_mesh_pipeline:                   vk.Pipeline,
+	heavy_mesh_prepass_pipeline:           vk.Pipeline,
+	heavy_mesh_prepass_p2_pipeline:        vk.Pipeline,
+	light_seed_pipeline:                   vk.Pipeline,
+	light_propagate_pipeline:              vk.Pipeline,
 	compute_command_pool:          vk.CommandPool,
 	compute_command_buffers:       []vk.CommandBuffer,
 }
@@ -603,6 +615,9 @@ voxel_gpu_init :: proc() {
 			&voxel_gpu.finalize_work_queue_pipeline,
 		),
 	)
+	voxel_gpu.build_work_queue_p2_chunks_pipeline = create_compute_pipeline(voxel_gpu.render_shader_module, "build_work_queue_p2_chunks")
+	voxel_gpu.build_work_queue_p2_bricks_pipeline = create_compute_pipeline(voxel_gpu.render_shader_module, "build_work_queue_p2_bricks")
+	voxel_gpu.finalize_work_queue_p2_pipeline = create_compute_pipeline(voxel_gpu.render_shader_module, "finalize_work_queue_p2")
 
 	edit_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -665,6 +680,9 @@ voxel_gpu_init :: proc() {
 			&voxel_gpu.finalize_heavy_queue_pipeline,
 		),
 	)
+	voxel_gpu.build_heavy_queue_p2_chunks_pipeline = create_compute_pipeline(voxel_gpu.heavy_shader_module, "build_heavy_queue_p2_chunks")
+	voxel_gpu.build_heavy_queue_p2_items_pipeline = create_compute_pipeline(voxel_gpu.heavy_shader_module, "build_heavy_queue_p2_items")
+	voxel_gpu.finalize_heavy_queue_p2_pipeline = create_compute_pipeline(voxel_gpu.heavy_shader_module, "finalize_heavy_queue_p2")
 
 	voxel_render_pipeline_create()
 
@@ -728,6 +746,9 @@ voxel_gpu_init :: proc() {
 			&voxel_gpu.coarse_finalize_queue_pipeline,
 		),
 	)
+	voxel_gpu.coarse_build_queue_p2_chunks_pipeline = create_compute_pipeline(voxel_gpu.lod_shader_module, "build_coarse_work_queue_p2_chunks")
+	voxel_gpu.coarse_build_queue_p2_regions_pipeline = create_compute_pipeline(voxel_gpu.lod_shader_module, "build_coarse_work_queue_p2_regions")
+	voxel_gpu.coarse_finalize_queue_p2_pipeline = create_compute_pipeline(voxel_gpu.lod_shader_module, "finalize_coarse_work_queue_p2")
 
 	light_seed_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -926,6 +947,7 @@ voxel_gpu_init :: proc() {
 	vk.UpdateDescriptorSets(app.vkDevice, u32(write_count), raw_data(&writes), 0, nil)
 
 	voxel_rt_init()
+	voxel_hiz_init()
 
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.scratch.handle, .BUFFER, "scratch_dense")
 	telemetry_name_object(
@@ -1076,19 +1098,29 @@ voxel_gpu_init :: proc() {
 
 voxel_gpu_destroy :: proc() {
 	log.info("Destruindo recursos GPU do voxel engine")
+	voxel_hiz_destroy()
 	voxel_rt_destroy()
 	vk.DestroyDescriptorPool(app.vkDevice, voxel_gpu.descriptor_pool, nil)
 	vk.DestroySemaphore(app.vkDevice, voxel_gpu.coarse_timeline_semaphore, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_mesh_prepass_p2_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_mesh_prepass_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_finalize_queue_p2_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_p2_regions_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_p2_chunks_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_finalize_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.lod_generate_pipeline, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.lod_shader_module, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_p2_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_prepass_p2_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_prepass_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.heavy_mesh_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_heavy_queue_p2_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_heavy_queue_p2_items_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_heavy_queue_p2_chunks_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_heavy_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_heavy_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.light_propagate_pipeline, nil)
@@ -1096,6 +1128,9 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.light_shader_module, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.heavy_shader_module, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.edit_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_work_queue_p2_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_p2_bricks_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_p2_chunks_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_work_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.packing_pipeline, nil)
@@ -2105,6 +2140,31 @@ gpu_buffer_create_host :: proc(
 	mapped: rawptr,
 ) {
 	return gpu_buffer_create_host_flags(size, usage, {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED}, name)
+}
+
+@(private="file")
+create_compute_pipeline :: proc(shader_module: vk.ShaderModule, entry_point: cstring) -> (pipeline: vk.Pipeline) {
+	stage := vk.PipelineShaderStageCreateInfo {
+		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
+		stage  = {.COMPUTE},
+		module = shader_module,
+		pName  = entry_point,
+	}
+	vk_check(
+		vk.CreateComputePipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.ComputePipelineCreateInfo {
+				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
+				stage  = stage,
+				layout = app.computePipelineLayout,
+			},
+			nil,
+			&pipeline,
+		),
+	)
+	return
 }
 
 @(private)

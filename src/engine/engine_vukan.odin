@@ -24,6 +24,13 @@ RT_DESCRIPTOR_BINDING_SPARSE_BITMASKS       :: 9
 RT_DESCRIPTOR_BINDING_SPARSE_PALETTES       :: 10
 RT_DESCRIPTOR_BINDING_SPARSE_COLOR_INDICES  :: 11
 
+HIZ_DESCRIPTOR_SET_BINDING_COUNT        :: 10
+HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED    :: 0
+HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED  :: 1
+HIZ_DESCRIPTOR_BINDING_MIPS             :: 2
+HIZ_DESCRIPTOR_BINDING_GLOBALS          :: 3
+HIZ_DESCRIPTOR_BINDING_REJECTED_START   :: 4
+
 REQUIRED_DEVICE_EXTENSIONS :: []cstring {
 	vk.KHR_SWAPCHAIN_EXTENSION_NAME,
 	vk.EXT_MESH_SHADER_EXTENSION_NAME,
@@ -162,7 +169,11 @@ destroy_vulkan_surface :: proc() {
 }
 
 @(private)
-init_device_feature_chain :: proc(chain: ^DeviceFeatureChain, sampler_anisotropy_supported: bool) {
+init_device_feature_chain :: proc(
+	chain: ^DeviceFeatureChain,
+	sampler_anisotropy_supported: bool,
+	sampler_filter_minmax_supported: bool,
+) {
 	chain.base = {
 		shaderInt16              = true,
 		fragmentStoresAndAtomics = true,
@@ -175,10 +186,11 @@ init_device_feature_chain :: proc(chain: ^DeviceFeatureChain, sampler_anisotropy
 		uniformAndStorageBuffer16BitAccess = true,
 	}
 	chain.v12 = {
-		sType             = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-		pNext             = &chain.v11,
-		timelineSemaphore = true,
-		scalarBlockLayout = true,
+		sType               = .PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+		pNext               = &chain.v11,
+		timelineSemaphore   = true,
+		scalarBlockLayout   = true,
+		samplerFilterMinmax = b32(sampler_filter_minmax_supported),
 	}
 	chain.v13 = {
 		sType                          = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
@@ -310,6 +322,7 @@ create_vulkan_device :: proc() {
 	physical_device_properties: vk.PhysicalDeviceProperties
 	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &physical_device_properties)
 	app.device_sampler_anisotropy_supported = bool(supported_features.base.samplerAnisotropy)
+	app.device_sampler_filter_minmax_supported = bool(supported_features.v12.samplerFilterMinmax)
 	app.device_max_sampler_anisotropy = physical_device_properties.limits.maxSamplerAnisotropy
 	app.device_max_sampler_lod_bias = physical_device_properties.limits.maxSamplerLodBias
 
@@ -327,8 +340,18 @@ create_vulkan_device :: proc() {
 		)
 	}
 
+	if app.device_sampler_filter_minmax_supported {
+		log.info("Feature samplerFilterMinmax habilitada (Hi-Z sampler REDUCTION_MODE_MAX)")
+	} else {
+		log.warn("Feature samplerFilterMinmax ausente; Hi-Z em modo fallback determinístico (4x Load)")
+	}
+
 	enabled_features: DeviceFeatureChain
-	init_device_feature_chain(&enabled_features, app.device_sampler_anisotropy_supported)
+	init_device_feature_chain(
+		&enabled_features,
+		app.device_sampler_anisotropy_supported,
+		app.device_sampler_filter_minmax_supported,
+	)
 
 	device_create_info := vk.DeviceCreateInfo {
 		sType                   = .DEVICE_CREATE_INFO,
@@ -462,7 +485,7 @@ create_depth_buffer :: proc() {
 		arrayLayers   = 1,
 		samples       = {._1},
 		tiling        = .OPTIMAL,
-		usage         = {.DEPTH_STENCIL_ATTACHMENT},
+		usage         = {.DEPTH_STENCIL_ATTACHMENT, .SAMPLED},
 		initialLayout = .UNDEFINED,
 	}
 
@@ -629,7 +652,50 @@ create_descriptor_layouts :: proc() {
 		vk.CreateDescriptorSetLayout(app.vkDevice, &rt_layout_info, nil, &app.rtDescriptorSetLayout),
 	)
 
-	set_layouts := [2]vk.DescriptorSetLayout{app.descriptorSetLayout, app.rtDescriptorSetLayout}
+	hiz_shader_stages := vk.ShaderStageFlags{.COMPUTE, .MESH_EXT, .FRAGMENT}
+	hiz_bindings: [HIZ_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
+	hiz_bindings[HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED] = {
+		binding         = HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED,
+		descriptorType  = .COMBINED_IMAGE_SAMPLER,
+		descriptorCount = 1,
+		stageFlags      = hiz_shader_stages,
+	}
+	hiz_bindings[HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED] = {
+		binding         = HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED,
+		descriptorType  = .COMBINED_IMAGE_SAMPLER,
+		descriptorCount = 1,
+		stageFlags      = hiz_shader_stages,
+	}
+	hiz_bindings[HIZ_DESCRIPTOR_BINDING_MIPS] = {
+		binding         = HIZ_DESCRIPTOR_BINDING_MIPS,
+		descriptorType  = .STORAGE_IMAGE,
+		descriptorCount = HIZ_MAX_MIP_LEVELS,
+		stageFlags      = hiz_shader_stages,
+	}
+	hiz_bindings[HIZ_DESCRIPTOR_BINDING_GLOBALS] = {
+		binding         = HIZ_DESCRIPTOR_BINDING_GLOBALS,
+		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
+		descriptorCount = 1,
+		stageFlags      = hiz_shader_stages,
+	}
+	for binding_index in HIZ_DESCRIPTOR_BINDING_REJECTED_START ..< HIZ_DESCRIPTOR_SET_BINDING_COUNT {
+		hiz_bindings[binding_index] = {
+			binding         = u32(binding_index),
+			descriptorType  = .STORAGE_BUFFER,
+			descriptorCount = 1,
+			stageFlags      = hiz_shader_stages,
+		}
+	}
+	hiz_layout_info := vk.DescriptorSetLayoutCreateInfo {
+		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		bindingCount = len(hiz_bindings),
+		pBindings    = raw_data(&hiz_bindings),
+	}
+	vk_check(
+		vk.CreateDescriptorSetLayout(app.vkDevice, &hiz_layout_info, nil, &app.hizDescriptorSetLayout),
+	)
+
+	set_layouts := [3]vk.DescriptorSetLayout{app.descriptorSetLayout, app.rtDescriptorSetLayout, app.hizDescriptorSetLayout}
 	graphics_push_range := vk.PushConstantRange {
 		stageFlags = {.MESH_EXT, .FRAGMENT},
 		offset     = 0,
@@ -669,6 +735,7 @@ destroy_descriptor_layouts :: proc() {
 	log.info("Destroying descriptor set and pipeline layouts")
 	vk.DestroyPipelineLayout(app.vkDevice, app.computePipelineLayout, nil)
 	vk.DestroyPipelineLayout(app.vkDevice, app.graphicsPipelineLayout, nil)
+	vk.DestroyDescriptorSetLayout(app.vkDevice, app.hizDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.rtDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.descriptorSetLayout, nil)
 	log.info("Descriptor set and pipeline layouts destroyed successfully")

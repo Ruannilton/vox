@@ -107,6 +107,13 @@ static const uint EDIT_RESULT_NOOP                  = 1;
 static const uint EDIT_RESULT_REJECTED_PALETTE_FULL = 2;
 static const uint EDIT_RESULT_REJECTED_OVERFLOW     = 3;
 
+static const uint HIZ_MAX_MIP_LEVELS = 16u;
+static const uint HIZ_REJECTED_STATE_WORDS = 8u;
+static const uint HIZ_FLAG_VALID = 1u;
+static const uint HIZ_FLAG_USE_MINMAX_SAMPLER = 2u;
+static const uint HIZ_REJECTED_INDIRECT_X_WORD = 2u;
+static const uint HIZ_P2_INDIRECT_X_WORD = 5u;
+
 struct ChunkGenerationJob {
     int3 chunk_world_origin;
     uint storage_slot_index;
@@ -303,6 +310,13 @@ struct HeavyWorkItem {
     uint block_id;
 };
 
+struct HiZGlobals {
+    column_major float4x4 prev_view_projection;
+    uint4 hiz_dims;
+    uint4 full_dims;
+    uint4 reserved[2];
+};
+
 
 [[vk::push_constant]] PushConstants push_constants;
 
@@ -376,6 +390,17 @@ struct LightGlobals {
 [[vk::binding(9, 1)]] StructuredBuffer<uint>                     sparse_bitmasks;
 [[vk::binding(10, 1)]] StructuredBuffer<uint>                    sparse_palettes;
 [[vk::binding(11, 1)]] StructuredBuffer<uint>                    sparse_color_indices;
+
+[[vk::binding(0, 2)]] Sampler2D depth_buffer_sampled;
+[[vk::binding(1, 2)]] Sampler2D hiz_pyramid_sampled;
+[[vk::binding(2, 2)]] [[vk::image_format("r32f")]] RWTexture2D<float> hiz_mips[HIZ_MAX_MIP_LEVELS];
+[[vk::binding(3, 2)]] ConstantBuffer<HiZGlobals> hiz_globals;
+[[vk::binding(4, 2)]] RWStructuredBuffer<uint> hiz_rejected_full_chunks;
+[[vk::binding(5, 2)]] RWStructuredBuffer<uint> hiz_rejected_full_bricks;
+[[vk::binding(6, 2)]] RWStructuredBuffer<uint> hiz_rejected_coarse_chunks;
+[[vk::binding(7, 2)]] RWStructuredBuffer<uint> hiz_rejected_coarse_regions;
+[[vk::binding(8, 2)]] RWStructuredBuffer<uint> hiz_rejected_heavy_chunks;
+[[vk::binding(9, 2)]] RWStructuredBuffer<uint> hiz_rejected_heavy_items;
 
 uint work_queue_base_words() {
     return (push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity) *
@@ -630,4 +655,109 @@ uint read_block_identifier_fast(uint slot, int3 coord) {
     uint palette_size = chunk_headers[slot].palette_size;
     uint idx = read_palette_index_at(slot, plane_count, coord);
     return chunk_headers[slot].palette[min(idx, max(palette_size, 1u) - 1u)];
+}
+
+float hiz_read_mip(uint mip_level, int2 texel_coord) {
+    switch (mip_level) {
+    case 0u:  return hiz_mips[0][texel_coord];
+    case 1u:  return hiz_mips[1][texel_coord];
+    case 2u:  return hiz_mips[2][texel_coord];
+    case 3u:  return hiz_mips[3][texel_coord];
+    case 4u:  return hiz_mips[4][texel_coord];
+    case 5u:  return hiz_mips[5][texel_coord];
+    case 6u:  return hiz_mips[6][texel_coord];
+    case 7u:  return hiz_mips[7][texel_coord];
+    case 8u:  return hiz_mips[8][texel_coord];
+    case 9u:  return hiz_mips[9][texel_coord];
+    case 10u: return hiz_mips[10][texel_coord];
+    case 11u: return hiz_mips[11][texel_coord];
+    case 12u: return hiz_mips[12][texel_coord];
+    case 13u: return hiz_mips[13][texel_coord];
+    case 14u: return hiz_mips[14][texel_coord];
+    default:  return hiz_mips[15][texel_coord];
+    }
+}
+
+void hiz_write_mip(uint mip_level, int2 texel_coord, float depth_value) {
+    switch (mip_level) {
+    case 0u:  hiz_mips[0][texel_coord]  = depth_value; break;
+    case 1u:  hiz_mips[1][texel_coord]  = depth_value; break;
+    case 2u:  hiz_mips[2][texel_coord]  = depth_value; break;
+    case 3u:  hiz_mips[3][texel_coord]  = depth_value; break;
+    case 4u:  hiz_mips[4][texel_coord]  = depth_value; break;
+    case 5u:  hiz_mips[5][texel_coord]  = depth_value; break;
+    case 6u:  hiz_mips[6][texel_coord]  = depth_value; break;
+    case 7u:  hiz_mips[7][texel_coord]  = depth_value; break;
+    case 8u:  hiz_mips[8][texel_coord]  = depth_value; break;
+    case 9u:  hiz_mips[9][texel_coord]  = depth_value; break;
+    case 10u: hiz_mips[10][texel_coord] = depth_value; break;
+    case 11u: hiz_mips[11][texel_coord] = depth_value; break;
+    case 12u: hiz_mips[12][texel_coord] = depth_value; break;
+    case 13u: hiz_mips[13][texel_coord] = depth_value; break;
+    case 14u: hiz_mips[14][texel_coord] = depth_value; break;
+    default:  hiz_mips[15][texel_coord] = depth_value; break;
+    }
+}
+
+bool aabb_occluded_by_hiz(float3 box_min, float3 box_max, column_major float4x4 view_projection) {
+    uint2 hiz_size = hiz_globals.hiz_dims.xy;
+    uint mip_count = hiz_globals.hiz_dims.z;
+    if (hiz_size.x == 0u || hiz_size.y == 0u || mip_count == 0u) {
+        return false;
+    }
+
+    float2 minimum_uv = float2(1.0, 1.0);
+    float2 maximum_uv = float2(0.0, 0.0);
+    float minimum_depth = 1.0;
+
+    [unroll]
+    for (uint corner_index = 0u; corner_index < 8u; corner_index++) {
+        float3 corner_position = float3(
+            (corner_index & 1u) != 0u ? box_max.x : box_min.x,
+            (corner_index & 2u) != 0u ? box_max.y : box_min.y,
+            (corner_index & 4u) != 0u ? box_max.z : box_min.z
+        );
+        float4 clip_position = mul(view_projection, float4(corner_position, 1.0));
+        if (clip_position.w <= 0.0 || clip_position.z <= 0.0) {
+            return false;
+        }
+        float3 ndc_position = clip_position.xyz / clip_position.w;
+        float2 uv_coordinate = clamp(ndc_position.xy * 0.5 + 0.5, float2(0.0, 0.0), float2(1.0, 1.0));
+        minimum_uv = min(minimum_uv, uv_coordinate);
+        maximum_uv = max(maximum_uv, uv_coordinate);
+        minimum_depth = min(minimum_depth, clamp(ndc_position.z, 0.0, 1.0));
+    }
+
+    float2 rect_size = (maximum_uv - minimum_uv) * float2(hiz_size);
+    float max_dimension = max(rect_size.x, rect_size.y);
+
+    uint mip_level = 0u;
+    if (max_dimension > 1.0) {
+        mip_level = min(uint(ceil(log2(max_dimension))), mip_count - 1u);
+    }
+
+    uint2 mip_size = max(uint2(1u, 1u), (hiz_size + ((1u << mip_level) - 1u)) >> mip_level);
+    int2 coord_min = min(int2(floor(minimum_uv * float2(mip_size))), int2(mip_size) - 1);
+    int2 coord_max = min(int2(floor(maximum_uv * float2(mip_size))), int2(mip_size) - 1);
+
+    if ((coord_max.x - coord_min.x > 1 || coord_max.y - coord_min.y > 1) && mip_level + 1u < mip_count) {
+        mip_level += 1u;
+        mip_size = max(uint2(1u, 1u), (hiz_size + ((1u << mip_level) - 1u)) >> mip_level);
+        coord_min = min(int2(floor(minimum_uv * float2(mip_size))), int2(mip_size) - 1);
+    }
+
+    float hiz_maximum_depth;
+    if ((hiz_globals.hiz_dims.w & HIZ_FLAG_USE_MINMAX_SAMPLER) != 0u) {
+        float2 uv_center = (minimum_uv + maximum_uv) * 0.5;
+        hiz_maximum_depth = hiz_pyramid_sampled.SampleLevel(uv_center, float(mip_level)).r;
+    } else {
+        int2 coord_high = min(coord_min + int2(1, 1), int2(mip_size) - 1);
+        float depth_00 = hiz_pyramid_sampled.Load(int3(coord_min, int(mip_level))).r;
+        float depth_10 = hiz_pyramid_sampled.Load(int3(coord_high.x, coord_min.y, int(mip_level))).r;
+        float depth_01 = hiz_pyramid_sampled.Load(int3(coord_min.x, coord_high.y, int(mip_level))).r;
+        float depth_11 = hiz_pyramid_sampled.Load(int3(coord_high, int(mip_level))).r;
+        hiz_maximum_depth = max(max(depth_00, depth_10), max(depth_01, depth_11));
+    }
+
+    return minimum_depth > hiz_maximum_depth;
 }

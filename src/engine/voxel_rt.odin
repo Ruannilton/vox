@@ -175,8 +175,9 @@ voxel_rt_record_composite :: proc(
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
-	dynamic_offsets := [3]u32{highlight_offset, light_offset, rt_offset}
-	bound_sets := [2]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt}
+	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
+	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
+	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
 
 	telemetry_begin_label(cmd, "rt_trace")
 	ZoneN("rt_trace_record")
@@ -191,7 +192,7 @@ voxel_rt_record_composite :: proc(
 	}
 	vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &rt_push_constants)
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.rt_trace_pipeline)
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 2, &bound_sets[0], 3, &dynamic_offsets[0])
+	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
 	group_count_x := (app.presentation.width + 7) / 8
 	group_count_y := (app.presentation.height + 7) / 8
 	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)

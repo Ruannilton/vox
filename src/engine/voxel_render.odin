@@ -14,6 +14,20 @@ voxel_render_pipeline_create :: proc() {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.render_shader_module, pName = "build_brick_mesh"},
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
 	}
+	phase_two_value: u32 = 1
+	phase_two_map := vk.SpecializationMapEntry {
+		constantID = 0,
+		offset     = 0,
+		size       = size_of(u32),
+	}
+	phase_two_specialization := vk.SpecializationInfo {
+		mapEntryCount = 1,
+		pMapEntries   = &phase_two_map,
+		dataSize      = size_of(u32),
+		pData         = &phase_two_value,
+	}
+	prepass_p2_stages := prepass_stages
+	prepass_p2_stages[0].pSpecializationInfo = &phase_two_specialization
 
 	gbuffer_formats := [3]vk.Format{RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT}
 	rendering_info := vk.PipelineRenderingCreateInfo {
@@ -103,6 +117,28 @@ voxel_render_pipeline_create :: proc() {
 			1,
 			&vk.GraphicsPipelineCreateInfo {
 				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+				pNext               = &prepass_rendering_info,
+				stageCount          = len(prepass_p2_stages),
+				pStages             = &prepass_p2_stages[0],
+				pViewportState      = &viewport_state,
+				pRasterizationState = &rasterization,
+				pMultisampleState   = &multisample,
+				pDepthStencilState  = &prepass_depth_stencil,
+				pColorBlendState    = nil,
+				pDynamicState       = &dynamic_state,
+				layout              = app.graphicsPipelineLayout,
+			},
+			nil,
+			&voxel_gpu.mesh_prepass_p2_pipeline,
+		),
+	)
+	vk_check(
+		vk.CreateGraphicsPipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.GraphicsPipelineCreateInfo {
+				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
 				pNext               = &rendering_info,
 				stageCount          = len(stages),
 				pStages             = &stages[0],
@@ -127,6 +163,8 @@ voxel_render_pipeline_create :: proc() {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.heavy_shader_module, pName = "build_heavy_meshlet"},
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
 	}
+	heavy_prepass_p2_stages := heavy_prepass_stages
+	heavy_prepass_p2_stages[0].pSpecializationInfo = &phase_two_specialization
 
 	vk_check(
 		vk.CreateGraphicsPipelines(
@@ -147,6 +185,27 @@ voxel_render_pipeline_create :: proc() {
 			},
 			nil,
 			&voxel_gpu.heavy_mesh_prepass_pipeline,
+		),
+	)
+	vk_check(
+		vk.CreateGraphicsPipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.GraphicsPipelineCreateInfo {
+				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+				pNext               = &prepass_rendering_info,
+				stageCount          = len(heavy_prepass_p2_stages),
+				pStages             = &heavy_prepass_p2_stages[0],
+				pViewportState      = &viewport_state,
+				pRasterizationState = &rasterization,
+				pMultisampleState   = &multisample,
+				pDepthStencilState  = &prepass_depth_stencil,
+				pDynamicState       = &dynamic_state,
+				layout              = app.graphicsPipelineLayout,
+			},
+			nil,
+			&voxel_gpu.heavy_mesh_prepass_p2_pipeline,
 		),
 	)
 
@@ -182,6 +241,8 @@ voxel_render_pipeline_create :: proc() {
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.MESH_EXT}, module = voxel_gpu.lod_shader_module, pName = "build_coarse_region_mesh"},
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = voxel_gpu.render_shader_module, pName = "depth_prepass"},
 	}
+	coarse_prepass_p2_stages := coarse_prepass_stages
+	coarse_prepass_p2_stages[0].pSpecializationInfo = &phase_two_specialization
 	vk_check(
 		vk.CreateGraphicsPipelines(
 			app.vkDevice,
@@ -210,6 +271,27 @@ voxel_render_pipeline_create :: proc() {
 			1,
 			&vk.GraphicsPipelineCreateInfo {
 				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
+				pNext               = &prepass_rendering_info,
+				stageCount          = len(coarse_prepass_p2_stages),
+				pStages             = &coarse_prepass_p2_stages[0],
+				pViewportState      = &viewport_state,
+				pRasterizationState = &rasterization,
+				pMultisampleState   = &multisample,
+				pDepthStencilState  = &prepass_depth_stencil,
+				pDynamicState       = &dynamic_state,
+				layout              = app.graphicsPipelineLayout,
+			},
+			nil,
+			&voxel_gpu.coarse_mesh_prepass_p2_pipeline,
+		),
+	)
+	vk_check(
+		vk.CreateGraphicsPipelines(
+			app.vkDevice,
+			{},
+			1,
+			&vk.GraphicsPipelineCreateInfo {
+				sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
 				pNext               = &rendering_info,
 				stageCount          = len(coarse_stages),
 				pStages             = &coarse_stages[0],
@@ -228,11 +310,6 @@ voxel_render_pipeline_create :: proc() {
 	log.info("Pipelines coarse criadas (VS-27: depth pre-pass + G-buffer)")
 }
 
-@(private)
-heavy_state_offset_for :: proc(frame_index: u32) -> vk.DeviceSize {
-	return vk.DeviceSize(u64(frame_index) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32))
-}
-
 voxel_render_prepare :: proc(
 	cmd: vk.CommandBuffer,
 	camera_position: [3]f32,
@@ -243,7 +320,23 @@ voxel_render_prepare :: proc(
 	light_job_count: u32,
 ) {
 	vp: matrix[4, 4]f32 = camera_get_view_projection(active_ve.view_camera)
+	if !config.occlusion_hiz {
+		voxel_hiz.hiz_valid = false
+	} else if voxel_hiz.hiz_valid {
+		camera_delta := camera_position - voxel_hiz.previous_camera_position
+		camera_delta_squared := camera_delta.x * camera_delta.x + camera_delta.y * camera_delta.y + camera_delta.z * camera_delta.z
+		if camera_delta_squared > RT_CAMERA_CUT_DISTANCE_SQUARED {
+			voxel_hiz.hiz_valid = false
+		}
+	}
+	hiz_active := config.occlusion_hiz && voxel_hiz.hiz_valid
+	voxel_hiz_update_globals(frame_index, hiz_active)
+	if TracingIsConnected() {
+		PlotInt("hiz_valid", i64(1 if hiz_active else 0))
+	}
 	if visible_count == 0 && coarse_visible_count == 0 && edit_job_count == 0 && light_job_count == 0 do return
+
+	tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
 
 	push_constants := VoxelPushConstants {
 		view_projection_matrix = vp,
@@ -253,9 +346,70 @@ voxel_render_prepare :: proc(
 		visible_chunk_capacity = config.visible_capacity,
 	}
 
-	dynamic_offsets := [2]u32{0, 0}
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 1, &voxel_gpu.descriptor_set, 2, &dynamic_offsets[0])
+	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
+	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
+	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
+	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
+	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
+	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
+	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
 	vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
+
+	if !voxel_hiz.pyramid_layout_ready && voxel_hiz.pyramid_image != 0 {
+		pyramid_init_barrier := vk.ImageMemoryBarrier2 {
+			sType            = .IMAGE_MEMORY_BARRIER_2,
+			image            = voxel_hiz.pyramid_image,
+			subresourceRange = {aspectMask = {.COLOR}, baseMipLevel = 0, levelCount = voxel_hiz.pyramid_mip_levels, layerCount = 1},
+			oldLayout        = .UNDEFINED,
+			newLayout        = .SHADER_READ_ONLY_OPTIMAL,
+			srcStageMask     = {.TOP_OF_PIPE},
+			srcAccessMask    = {},
+			dstStageMask     = {.COMPUTE_SHADER},
+			dstAccessMask    = {.SHADER_READ},
+		}
+		vk.CmdPipelineBarrier2(
+			cmd,
+			&vk.DependencyInfo {
+				sType                   = .DEPENDENCY_INFO,
+				imageMemoryBarrierCount = 1,
+				pImageMemoryBarriers    = &pyramid_init_barrier,
+			},
+		)
+		voxel_hiz.pyramid_layout_ready = true
+	}
+
+	rejected_buffers := [6]vk.Buffer {
+		voxel_hiz.rejected_full_chunks.handle,
+		voxel_hiz.rejected_full_bricks.handle,
+		voxel_hiz.rejected_coarse_chunks.handle,
+		voxel_hiz.rejected_coarse_regions.handle,
+		voxel_hiz.rejected_heavy_chunks.handle,
+		voxel_hiz.rejected_heavy_items.handle,
+	}
+	rejected_offsets := voxel_hiz_rejected_slot_offsets(frame_index)
+	rejected_fill_bytes := vk.DeviceSize(HIZ_REJECTED_STATE_WORDS * 4)
+	rejected_fill_barriers: [6]vk.BufferMemoryBarrier2
+	for index in 0 ..< 6 {
+		vk.CmdFillBuffer(cmd, rejected_buffers[index], rejected_offsets[index], rejected_fill_bytes, 0)
+		rejected_fill_barriers[index] = {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.CLEAR},
+			srcAccessMask = {.TRANSFER_WRITE},
+			dstStageMask  = {.COMPUTE_SHADER},
+			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+			buffer        = rejected_buffers[index],
+			offset        = rejected_offsets[index],
+			size          = rejected_fill_bytes,
+		}
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                    = .DEPENDENCY_INFO,
+			bufferMemoryBarrierCount = len(rejected_fill_barriers),
+			pBufferMemoryBarriers    = &rejected_fill_barriers[0],
+		},
+	)
 
 	if edit_job_count > 0 {
 		tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
@@ -616,7 +770,11 @@ voxel_render_record :: proc(
 	frame_index: u32,
 	swapchain_frame: SwapChainFrameData,
 ) {
-	if visible_count == 0 && coarse_visible_count == 0 do return
+	if visible_count == 0 && coarse_visible_count == 0 {
+		voxel_hiz.hiz_valid = false
+		return
+	}
+	tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
 	vp: matrix[4, 4]f32 = camera_get_view_projection(active_ve.view_camera)
 	viewport := vk.Viewport {
 		width    = f32(app.presentation.width),
@@ -630,9 +788,10 @@ voxel_render_record :: proc(
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
-	dynamic_offsets := [3]u32{highlight_offset, light_offset, rt_offset}
-	bound_sets := [2]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt}
-	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 2, &bound_sets[0], 3, &dynamic_offsets[0])
+	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
+	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
+	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
+	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
 
 	push_constants := VoxelPushConstants {
 		view_projection_matrix = vp,
@@ -651,6 +810,12 @@ voxel_render_record :: proc(
 		&push_constants,
 	)
 	state_offset := vk.DeviceSize(frame_index * config.work_queue_slot_words * size_of(u32))
+	state_size := vk.DeviceSize(config.work_queue_slot_words * size_of(u32))
+	heavy_state_offset := heavy_state_offset_for(frame_index)
+	heavy_state_size := vk.DeviceSize(WORK_QUEUE_STATE_WORDS * size_of(u32))
+	coarse_state_offset := vk.DeviceSize(u64(frame_index) * u64(config.coarse_work_queue_slot_words) * size_of(u32))
+	coarse_state_size := vk.DeviceSize(u64(config.coarse_work_queue_slot_words) * size_of(u32))
+	hiz_active := config.occlusion_hiz && voxel_hiz.hiz_valid
 
 	telemetry_timestamp_begin(cmd, telemetry.gfx_pools[frame_index], 8)
 	prepass_depth_attachment := vk.RenderingAttachmentInfo {
@@ -684,7 +849,6 @@ voxel_render_record :: proc(
 		)
 		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, mesh_prepass_query)
 	}
-	heavy_state_offset := heavy_state_offset_for(frame_index)
 	if visible_count > 0 {
 		heavy_prepass_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "heavy_mesh_prepass")
 		vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_prepass_pipeline)
@@ -712,6 +876,398 @@ voxel_render_record :: proc(
 	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, prepass_query)
 	telemetry_end_label(cmd)
 	vk.CmdEndRendering(cmd)
+
+	transition_depth_buffer(
+		cmd,
+		.DEPTH_ATTACHMENT_OPTIMAL,
+		.SHADER_READ_ONLY_OPTIMAL,
+		{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+		{.DEPTH_STENCIL_ATTACHMENT_WRITE},
+		{.COMPUTE_SHADER},
+		{.SHADER_READ},
+	)
+
+	if config.occlusion_hiz {
+		voxel_hiz_build_pyramid(cmd, frame_index, "hiz_build_p1")
+	}
+
+	if hiz_active {
+		rejected_buffers := [6]vk.Buffer {
+			voxel_hiz.rejected_full_chunks.handle,
+			voxel_hiz.rejected_full_bricks.handle,
+			voxel_hiz.rejected_coarse_chunks.handle,
+			voxel_hiz.rejected_coarse_regions.handle,
+			voxel_hiz.rejected_heavy_chunks.handle,
+			voxel_hiz.rejected_heavy_items.handle,
+		}
+		rejected_offsets := voxel_hiz_rejected_slot_offsets(frame_index)
+		phase2_input_barriers: [10]vk.BufferMemoryBarrier2
+		for index in 0 ..< 6 {
+			phase2_input_barriers[index] = {
+				sType         = .BUFFER_MEMORY_BARRIER_2,
+				srcStageMask  = {.COMPUTE_SHADER},
+				srcAccessMask = {.SHADER_WRITE},
+				dstStageMask  = {.DRAW_INDIRECT, .COMPUTE_SHADER, .MESH_SHADER_EXT},
+				dstAccessMask = {.INDIRECT_COMMAND_READ, .SHADER_READ},
+				buffer        = rejected_buffers[index],
+				offset        = 0,
+				size          = vk.DeviceSize(vk.WHOLE_SIZE),
+			}
+		}
+		phase2_input_barriers[6] = {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.DRAW_INDIRECT, .MESH_SHADER_EXT},
+			srcAccessMask = {},
+			dstStageMask  = {.COMPUTE_SHADER},
+			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+			buffer        = voxel_gpu.work_queue.handle,
+			offset        = state_offset,
+			size          = state_size,
+		}
+		phase2_input_barriers[7] = {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.DRAW_INDIRECT, .MESH_SHADER_EXT},
+			srcAccessMask = {},
+			dstStageMask  = {.COMPUTE_SHADER},
+			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+			buffer        = voxel_gpu.coarse_work_queue.handle,
+			offset        = coarse_state_offset,
+			size          = coarse_state_size,
+		}
+		phase2_input_barriers[8] = {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.DRAW_INDIRECT},
+			srcAccessMask = {},
+			dstStageMask  = {.COMPUTE_SHADER},
+			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+			buffer        = voxel_gpu.heavy_queue_state.handle,
+			offset        = heavy_state_offset,
+			size          = heavy_state_size,
+		}
+		phase2_input_barriers[9] = {
+			sType         = .BUFFER_MEMORY_BARRIER_2,
+			srcStageMask  = {.MESH_SHADER_EXT},
+			srcAccessMask = {},
+			dstStageMask  = {.COMPUTE_SHADER},
+			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+			buffer        = voxel_gpu.heavy_queue_items.handle,
+			offset        = 0,
+			size          = vk.DeviceSize(vk.WHOLE_SIZE),
+		}
+		vk.CmdPipelineBarrier2(
+			cmd,
+			&vk.DependencyInfo {
+				sType                    = .DEPENDENCY_INFO,
+				bufferMemoryBarrierCount = len(phase2_input_barriers),
+				pBufferMemoryBarriers    = &phase2_input_barriers[0],
+			},
+		)
+
+		vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
+		vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
+
+		if visible_count > 0 {
+			ZoneN("build_work_queue_p2_record")
+			telemetry_begin_label(cmd, "build_work_queue_p2")
+			build_p2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "build_work_queue_p2")
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.build_work_queue_p2_chunks_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_full_chunks.handle,
+				rejected_offsets[0] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.work_queue.handle,
+				state_offset,
+				state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.COMPUTE_SHADER},
+				{.SHADER_READ, .SHADER_WRITE},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.build_work_queue_p2_bricks_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_full_bricks.handle,
+				rejected_offsets[1] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.work_queue.handle,
+				state_offset,
+				state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.COMPUTE_SHADER},
+				{.SHADER_READ, .SHADER_WRITE},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.finalize_work_queue_p2_pipeline)
+			vk.CmdDispatch(cmd, 1, 1, 1)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.work_queue.handle,
+				state_offset,
+				state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.DRAW_INDIRECT, .MESH_SHADER_EXT},
+				{.INDIRECT_COMMAND_READ, .SHADER_READ},
+			)
+
+			tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, build_p2_query)
+			telemetry_end_label(cmd)
+		}
+
+		if coarse_visible_count > 0 {
+			coarse_push_constants := VoxelPushConstants {
+				view_projection_matrix = vp,
+				camera_position        = camera_position,
+				batch_job_offset       = frame_index * config.coarse_visible_capacity,
+				edit_job_offset        = frame_index * config.coarse_work_queue_slot_words,
+				visible_chunk_capacity = config.coarse_visible_capacity,
+			}
+			vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &coarse_push_constants)
+
+			ZoneN("lod_build_work_queue_p2_record")
+			telemetry_begin_label(cmd, "lod_build_work_queue_p2")
+			coarse_p2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "lod_build_work_queue_p2")
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.coarse_build_queue_p2_chunks_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_coarse_chunks.handle,
+				rejected_offsets[2] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.coarse_work_queue.handle,
+				coarse_state_offset,
+				coarse_state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.COMPUTE_SHADER},
+				{.SHADER_READ, .SHADER_WRITE},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.coarse_build_queue_p2_regions_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_coarse_regions.handle,
+				rejected_offsets[3] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.coarse_work_queue.handle,
+				coarse_state_offset,
+				coarse_state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.COMPUTE_SHADER},
+				{.SHADER_READ, .SHADER_WRITE},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.coarse_finalize_queue_p2_pipeline)
+			vk.CmdDispatch(cmd, 1, 1, 1)
+			buffer_barrier(
+				cmd,
+				voxel_gpu.coarse_work_queue.handle,
+				coarse_state_offset,
+				coarse_state_size,
+				{.COMPUTE_SHADER},
+				{.SHADER_WRITE},
+				{.DRAW_INDIRECT, .MESH_SHADER_EXT},
+				{.INDIRECT_COMMAND_READ, .SHADER_READ},
+			)
+
+			tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, coarse_p2_query)
+			telemetry_end_label(cmd)
+
+			if visible_count > 0 {
+				vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
+			}
+		}
+
+		if visible_count > 0 {
+			ZoneN("build_heavy_queue_p2_record")
+			telemetry_begin_label(cmd, "build_heavy_queue_p2")
+			heavy_p2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "build_heavy_queue_p2")
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.build_heavy_queue_p2_chunks_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_heavy_chunks.handle,
+				rejected_offsets[4] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			heavy_compute_barriers := [2]vk.BufferMemoryBarrier2 {
+				{
+					sType         = .BUFFER_MEMORY_BARRIER_2,
+					srcStageMask  = {.COMPUTE_SHADER},
+					srcAccessMask = {.SHADER_WRITE},
+					dstStageMask  = {.COMPUTE_SHADER},
+					dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+					buffer        = voxel_gpu.heavy_queue_state.handle,
+					offset        = heavy_state_offset,
+					size          = heavy_state_size,
+				},
+				{
+					sType         = .BUFFER_MEMORY_BARRIER_2,
+					srcStageMask  = {.COMPUTE_SHADER},
+					srcAccessMask = {.SHADER_WRITE},
+					dstStageMask  = {.COMPUTE_SHADER},
+					dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
+					buffer        = voxel_gpu.heavy_queue_items.handle,
+					offset        = 0,
+					size          = vk.DeviceSize(vk.WHOLE_SIZE),
+				},
+			}
+			vk.CmdPipelineBarrier2(
+				cmd,
+				&vk.DependencyInfo {
+					sType                    = .DEPENDENCY_INFO,
+					bufferMemoryBarrierCount = len(heavy_compute_barriers),
+					pBufferMemoryBarriers    = &heavy_compute_barriers[0],
+				},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.build_heavy_queue_p2_items_pipeline)
+			vk.CmdDispatchIndirect(
+				cmd,
+				voxel_hiz.rejected_heavy_items.handle,
+				rejected_offsets[5] + vk.DeviceSize(HIZ_REJECTED_INDIRECT_X_WORD * 4),
+			)
+			vk.CmdPipelineBarrier2(
+				cmd,
+				&vk.DependencyInfo {
+					sType                    = .DEPENDENCY_INFO,
+					bufferMemoryBarrierCount = len(heavy_compute_barriers),
+					pBufferMemoryBarriers    = &heavy_compute_barriers[0],
+				},
+			)
+
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.finalize_heavy_queue_p2_pipeline)
+			vk.CmdDispatch(cmd, 1, 1, 1)
+			heavy_draw_barriers := [2]vk.BufferMemoryBarrier2 {
+				{
+					sType         = .BUFFER_MEMORY_BARRIER_2,
+					srcStageMask  = {.COMPUTE_SHADER},
+					srcAccessMask = {.SHADER_WRITE},
+					dstStageMask  = {.DRAW_INDIRECT},
+					dstAccessMask = {.INDIRECT_COMMAND_READ},
+					buffer        = voxel_gpu.heavy_queue_state.handle,
+					offset        = heavy_state_offset,
+					size          = heavy_state_size,
+				},
+				{
+					sType         = .BUFFER_MEMORY_BARRIER_2,
+					srcStageMask  = {.COMPUTE_SHADER},
+					srcAccessMask = {.SHADER_WRITE},
+					dstStageMask  = {.MESH_SHADER_EXT},
+					dstAccessMask = {.SHADER_READ},
+					buffer        = voxel_gpu.heavy_queue_items.handle,
+					offset        = 0,
+					size          = vk.DeviceSize(vk.WHOLE_SIZE),
+				},
+			}
+			vk.CmdPipelineBarrier2(
+				cmd,
+				&vk.DependencyInfo {
+					sType                    = .DEPENDENCY_INFO,
+					bufferMemoryBarrierCount = len(heavy_draw_barriers),
+					pBufferMemoryBarriers    = &heavy_draw_barriers[0],
+				},
+			)
+
+			tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, heavy_p2_query)
+			telemetry_end_label(cmd)
+		}
+
+		transition_depth_buffer(
+			cmd,
+			.SHADER_READ_ONLY_OPTIMAL,
+			.DEPTH_ATTACHMENT_OPTIMAL,
+			{.COMPUTE_SHADER},
+			{},
+			{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			{.DEPTH_STENCIL_ATTACHMENT_READ, .DEPTH_STENCIL_ATTACHMENT_WRITE},
+		)
+
+		prepass_p2_depth_attachment := vk.RenderingAttachmentInfo {
+			sType       = .RENDERING_ATTACHMENT_INFO,
+			imageView   = app.depthBuffer.vkImageView,
+			imageLayout = .DEPTH_ATTACHMENT_OPTIMAL,
+			loadOp      = .LOAD,
+			storeOp     = .STORE,
+		}
+		prepass_p2_info := vk.RenderingInfo {
+			sType                = .RENDERING_INFO,
+			renderArea           = {offset = {0, 0}, extent = {app.presentation.width, app.presentation.height}},
+			layerCount           = 1,
+			colorAttachmentCount = 0,
+			pColorAttachments    = nil,
+			pDepthAttachment     = &prepass_p2_depth_attachment,
+		}
+		vk.CmdBeginRendering(cmd, &prepass_p2_info)
+		ZoneN("depth_prepass_p2_record")
+		telemetry_begin_label(cmd, "depth_prepass_p2")
+		prepass_p2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "depth_prepass_p2")
+		if visible_count > 0 {
+			vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.mesh_prepass_p2_pipeline)
+			vk.CmdDrawMeshTasksIndirectEXT(
+				cmd,
+				voxel_gpu.work_queue.handle,
+				state_offset + vk.DeviceSize(HIZ_P2_INDIRECT_X_WORD * 4),
+				1,
+				12,
+			)
+			vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.heavy_mesh_prepass_p2_pipeline)
+			vk.CmdDrawMeshTasksIndirectEXT(
+				cmd,
+				voxel_gpu.heavy_queue_state.handle,
+				heavy_state_offset + vk.DeviceSize(HIZ_P2_INDIRECT_X_WORD * 4),
+				1,
+				12,
+			)
+		}
+		if coarse_visible_count > 0 {
+			vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_gpu.coarse_mesh_prepass_p2_pipeline)
+			vk.CmdDrawMeshTasksIndirectEXT(
+				cmd,
+				voxel_gpu.coarse_work_queue.handle,
+				coarse_state_offset + vk.DeviceSize(HIZ_P2_INDIRECT_X_WORD * 4),
+				1,
+				12,
+			)
+		}
+		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, prepass_p2_query)
+		telemetry_end_label(cmd)
+		vk.CmdEndRendering(cmd)
+
+		transition_depth_buffer(
+			cmd,
+			.DEPTH_ATTACHMENT_OPTIMAL,
+			.SHADER_READ_ONLY_OPTIMAL,
+			{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+			{.DEPTH_STENCIL_ATTACHMENT_WRITE},
+			{.COMPUTE_SHADER},
+			{.SHADER_READ},
+		)
+
+		voxel_hiz_build_pyramid(cmd, frame_index, "hiz_build_p2")
+	}
+
+	transition_depth_buffer(
+		cmd,
+		.SHADER_READ_ONLY_OPTIMAL,
+		.DEPTH_READ_ONLY_OPTIMAL,
+		{.COMPUTE_SHADER},
+		{},
+		{.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
+		{.DEPTH_STENCIL_ATTACHMENT_READ},
+	)
 
 	gbuffer_transition_barriers := [3]vk.ImageMemoryBarrier2 {
 		{
@@ -787,7 +1343,7 @@ voxel_render_record :: proc(
 	depth_attachment := vk.RenderingAttachmentInfo {
 		sType              = .RENDERING_ATTACHMENT_INFO,
 		imageView          = app.depthBuffer.vkImageView,
-		imageLayout        = .DEPTH_ATTACHMENT_OPTIMAL,
+		imageLayout        = .DEPTH_READ_ONLY_OPTIMAL,
 		loadOp             = .LOAD,
 		storeOp            = .DONT_CARE,
 	}
@@ -844,5 +1400,76 @@ voxel_render_record :: proc(
 	vk.CmdEndRendering(cmd)
 	telemetry_timestamp_end(cmd, telemetry.gfx_pools[frame_index], 9)
 
+	voxel_hiz.previous_view_projection = vp
+	voxel_hiz.previous_camera_position = camera_position
+	voxel_hiz.hiz_valid = config.occlusion_hiz
+
 	voxel_rt_record_composite(cmd, swapchain_frame, frame_index, vp, camera_position)
+}
+
+@(private="file")
+heavy_state_offset_for :: proc(frame_index: u32) -> vk.DeviceSize {
+	return vk.DeviceSize(u64(frame_index) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32))
+}
+
+@(private="file")
+transition_depth_buffer :: proc(
+	cmd: vk.CommandBuffer,
+	old_layout: vk.ImageLayout,
+	new_layout: vk.ImageLayout,
+	source_stage: vk.PipelineStageFlags2,
+	source_access: vk.AccessFlags2,
+	destination_stage: vk.PipelineStageFlags2,
+	destination_access: vk.AccessFlags2,
+) {
+	depth_barrier := vk.ImageMemoryBarrier2 {
+		sType            = .IMAGE_MEMORY_BARRIER_2,
+		image            = app.depthBuffer.vkImage,
+		subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, layerCount = 1},
+		oldLayout        = old_layout,
+		newLayout        = new_layout,
+		srcStageMask     = source_stage,
+		srcAccessMask    = source_access,
+		dstStageMask     = destination_stage,
+		dstAccessMask    = destination_access,
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                   = .DEPENDENCY_INFO,
+			imageMemoryBarrierCount = 1,
+			pImageMemoryBarriers    = &depth_barrier,
+		},
+	)
+}
+
+@(private="file")
+buffer_barrier :: proc(
+	cmd: vk.CommandBuffer,
+	buffer: vk.Buffer,
+	offset: vk.DeviceSize,
+	size: vk.DeviceSize,
+	source_stage: vk.PipelineStageFlags2,
+	source_access: vk.AccessFlags2,
+	destination_stage: vk.PipelineStageFlags2,
+	destination_access: vk.AccessFlags2,
+) {
+	barrier := vk.BufferMemoryBarrier2 {
+		sType         = .BUFFER_MEMORY_BARRIER_2,
+		srcStageMask  = source_stage,
+		srcAccessMask = source_access,
+		dstStageMask  = destination_stage,
+		dstAccessMask = destination_access,
+		buffer        = buffer,
+		offset        = offset,
+		size          = size,
+	}
+	vk.CmdPipelineBarrier2(
+		cmd,
+		&vk.DependencyInfo {
+			sType                    = .DEPENDENCY_INFO,
+			bufferMemoryBarrierCount = 1,
+			pBufferMemoryBarriers    = &barrier,
+		},
+	)
 }
