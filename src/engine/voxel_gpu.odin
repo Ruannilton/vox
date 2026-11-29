@@ -140,6 +140,7 @@ VoxelGpu :: struct {
 	albedo_palette_image:          vk.Image,
 	albedo_palette_allocation:     vma.Allocation,
 	albedo_palette_view:           vk.ImageView,
+	albedo_mip_levels:             u32,
 	pbr_dummy_image:               vk.Image,
 	pbr_dummy_allocation:          vma.Allocation,
 	pbr_dummy_view:                vk.ImageView,
@@ -1473,21 +1474,22 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 
 
 debug_texture_parity :: proc() {
-	if !voxel_assets.loaded {
-		log.info("DEBUG TEXTURE PARITY: fallback built-in — checagem de camadas pulada")
+	chain := &voxel_assets.texture_mip_chain
+	if chain.level_count == 0 || len(chain.pixels) == 0 {
+		log.error("DEBUG TEXTURE PARITY FALHOU: cadeia de mipmaps CPU vazia")
 		return
 	}
-	w := voxel_assets.texture_width
-	h := voxel_assets.texture_height
-	layers := voxel_assets.texture_layers
-	size := vk.DeviceSize(w * h * 4 * layers)
-	readback, mapped := gpu_buffer_create_host(size, {.TRANSFER_DST})
+
+	mip_levels := chain.level_count
+	layers := chain.layers
+	total_size := vk.DeviceSize(chain.total_bytes)
+	readback, mapped := gpu_buffer_create_host(total_size, {.TRANSFER_DST})
 	defer gpu_buffer_destroy(&readback)
 
 	to_src := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = voxel_gpu.albedo_palette_image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = layers},
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = layers},
 		oldLayout = .SHADER_READ_ONLY_OPTIMAL,
 		newLayout = .TRANSFER_SRC_OPTIMAL,
 		srcStageMask = {.ALL_COMMANDS},
@@ -1498,7 +1500,7 @@ debug_texture_parity :: proc() {
 	back_to_read := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = voxel_gpu.albedo_palette_image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = layers},
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = layers},
 		oldLayout = .TRANSFER_SRC_OPTIMAL,
 		newLayout = .SHADER_READ_ONLY_OPTIMAL,
 		srcStageMask = {.COPY},
@@ -1506,11 +1508,27 @@ debug_texture_parity :: proc() {
 		dstStageMask = {.ALL_COMMANDS},
 		dstAccessMask = {.SHADER_READ},
 	}
-	cmd := voxel_gpu.compute_command_buffers[0]
-	vk_check(vk.ResetCommandBuffer(cmd, {}))
+
+	regions: [TEXTURE_MIP_LEVELS_CAP]vk.BufferImageCopy
+	for level_index in 0 ..< mip_levels {
+		level_info := chain.levels[level_index]
+		regions[level_index] = vk.BufferImageCopy {
+			bufferOffset = vk.DeviceSize(level_info.offset),
+			imageSubresource = {
+				aspectMask = {.COLOR},
+				mipLevel = level_index,
+				baseArrayLayer = 0,
+				layerCount = layers,
+			},
+			imageExtent = {width = level_info.width, height = level_info.height, depth = 1},
+		}
+	}
+
+	command_buffer := voxel_gpu.compute_command_buffers[0]
+	vk_check(vk.ResetCommandBuffer(command_buffer, {}))
 	vk_check(
 		vk.BeginCommandBuffer(
-			cmd,
+			command_buffer,
 			&vk.CommandBufferBeginInfo {
 				sType = .COMMAND_BUFFER_BEGIN_INFO,
 				flags = {.ONE_TIME_SUBMIT},
@@ -1518,39 +1536,30 @@ debug_texture_parity :: proc() {
 		),
 	)
 	vk.CmdPipelineBarrier2(
-		cmd,
+		command_buffer,
 		&vk.DependencyInfo {
 			sType = .DEPENDENCY_INFO,
 			imageMemoryBarrierCount = 1,
 			pImageMemoryBarriers = &to_src,
 		},
 	)
-	region := vk.BufferImageCopy {
-		imageSubresource = {
-			aspectMask = {.COLOR},
-			mipLevel = 0,
-			baseArrayLayer = 0,
-			layerCount = layers,
-		},
-		imageExtent = {width = w, height = h, depth = 1},
-	}
 	vk.CmdCopyImageToBuffer(
-		cmd,
+		command_buffer,
 		voxel_gpu.albedo_palette_image,
 		.TRANSFER_SRC_OPTIMAL,
 		readback.handle,
-		1,
-		&region,
+		mip_levels,
+		&regions[0],
 	)
 	vk.CmdPipelineBarrier2(
-		cmd,
+		command_buffer,
 		&vk.DependencyInfo {
 			sType = .DEPENDENCY_INFO,
 			imageMemoryBarrierCount = 1,
 			pImageMemoryBarriers = &back_to_read,
 		},
 	)
-	vk_check(vk.EndCommandBuffer(cmd))
+	vk_check(vk.EndCommandBuffer(command_buffer))
 	vk_check(
 		vk.QueueSubmit2(
 			app.queues[.Compute].queue,
@@ -1560,7 +1569,7 @@ debug_texture_parity :: proc() {
 				commandBufferInfoCount = 1,
 				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
 					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
+					commandBuffer = command_buffer,
 				},
 			},
 			{},
@@ -1568,21 +1577,64 @@ debug_texture_parity :: proc() {
 	)
 	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
 
-	gpu_pixels := cast([^]u8)mapped
-	errors := 0
-	for i in 0 ..< int(size) {
-		if gpu_pixels[i] != voxel_assets.texture_pixels[i] do errors += 1
+	gpu_pixels := (cast([^]u8)mapped)[:int(chain.total_bytes)]
+	total_errors: u64 = 0
+	for level_index in 0 ..< mip_levels {
+		level_info := chain.levels[level_index]
+		start_offset := int(level_info.offset)
+		end_offset := start_offset + int(level_info.size)
+		cpu_level_slice := chain.pixels[start_offset:end_offset]
+		gpu_level_slice := gpu_pixels[start_offset:end_offset]
+
+		level_errors: u64 = 0
+		for byte_index in 0 ..< len(cpu_level_slice) {
+			if gpu_level_slice[byte_index] != cpu_level_slice[byte_index] {
+				level_errors += 1
+			}
+		}
+		cpu_hash := texture_mip_fnv1a_64(cpu_level_slice)
+		gpu_hash := texture_mip_fnv1a_64(gpu_level_slice)
+		total_errors += level_errors
+		if level_errors == 0 {
+			log.infof(
+				"DEBUG TEXTURE PARITY OK [mip {}]: {}x{}x{} ({} bytes) fnv1a_64=0x{:016x}",
+				level_index,
+				level_info.width,
+				level_info.height,
+				layers,
+				level_info.size,
+				gpu_hash,
+			)
+		} else {
+			log.errorf(
+				"DEBUG TEXTURE PARITY FALHOU [mip {}]: {} bytes divergentes de {} (cpu=0x{:016x} gpu=0x{:016x})",
+				level_index,
+				level_errors,
+				level_info.size,
+				cpu_hash,
+				gpu_hash,
+			)
+		}
 	}
-	if errors == 0 {
+
+	source_label := "JSON" if voxel_assets.loaded else "built-in"
+	if total_errors == 0 {
 		log.infof(
-			"DEBUG TEXTURE PARITY OK: albedo readback == texture_pixels ({}x{}x{} camadas, {} bytes, flip incluído)",
-			w,
-			h,
+			"DEBUG TEXTURE PARITY OK ({}): {} níveis, {}x{}x{} camadas, {} bytes totais, 0 bytes divergentes",
+			source_label,
+			mip_levels,
+			chain.width,
+			chain.height,
 			layers,
-			size,
+			chain.total_bytes,
 		)
 	} else {
-		log.errorf("DEBUG TEXTURE PARITY FALHOU: {} bytes divergentes de {}", errors, size)
+		log.errorf(
+			"DEBUG TEXTURE PARITY FALHOU ({}): {} bytes divergentes de {}",
+			source_label,
+			total_errors,
+			chain.total_bytes,
+		)
 	}
 }
 
@@ -1917,51 +1969,17 @@ upload_biome_tables :: proc() {
 
 @(private)
 upload_asset_textures :: proc() {
-
 	ZoneN("assets_texture_decode")
-	w := voxel_assets.texture_width
-	h := voxel_assets.texture_height
-	layers := voxel_assets.texture_layers
-
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
-		gpu_image_2d_array_create(w, h, layers, "vram/albedo_palette")
-	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
-		voxel_gpu.albedo_palette_image,
-		layers,
+	voxel_assets.texture_mip_chain = texture_mip_chain_generate(
+		voxel_assets.texture_pixels,
+		voxel_assets.texture_width,
+		voxel_assets.texture_height,
+		voxel_assets.texture_layers,
+		config.texture_max_mip_levels,
+		config.texture_mipmaps,
 	)
-
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
-	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
-
-	vk_check(
-		vk.CreateSampler(
-			app.vkDevice,
-			&vk.SamplerCreateInfo {
-				sType = .SAMPLER_CREATE_INFO,
-				magFilter = .NEAREST,
-				minFilter = .NEAREST,
-				mipmapMode = .NEAREST,
-				addressModeU = .REPEAT,
-				addressModeV = .REPEAT,
-				addressModeW = .REPEAT,
-				maxLod = 0.0,
-			},
-			nil,
-			&voxel_gpu.texture_sampler,
-		),
-	)
-
-	upload_to_device_image(
-		raw_data(voxel_assets.texture_pixels),
-		vk.DeviceSize(len(voxel_assets.texture_pixels)),
-		voxel_gpu.albedo_palette_image,
-		w,
-		h,
-		layers,
-	)
-
-	black := [4]u8{0, 0, 0, 255}
-	upload_to_device_image(&black, vk.DeviceSize(4), voxel_gpu.pbr_dummy_image, 1, 1, 1)
+	texture_mip_chain_log("JSON", &voxel_assets.texture_mip_chain)
+	upload_albedo_and_dummy_textures(&voxel_assets.texture_mip_chain)
 }
 
 @(private)
@@ -2174,7 +2192,7 @@ upload_to_device_buffer :: proc(data: rawptr, size: vk.DeviceSize, dst: vk.Buffe
 
 @(private)
 gpu_image_2d_array_create :: proc(
-	width, height, layers: u32,
+	width, height, layers, mip_levels: u32,
 	name: cstring,
 ) -> (
 	image: vk.Image,
@@ -2186,7 +2204,7 @@ gpu_image_2d_array_create :: proc(
 		imageType = .D2,
 		format = .R8G8B8A8_UNORM,
 		extent = {width = width, height = height, depth = 1},
-		mipLevels = 1,
+		mipLevels = mip_levels,
 		arrayLayers = layers,
 		samples = {._1},
 		tiling = .OPTIMAL,
@@ -2209,7 +2227,7 @@ gpu_image_2d_array_create :: proc(
 }
 
 @(private)
-gpu_image_2d_array_view_create :: proc(image: vk.Image, layers: u32) -> (view: vk.ImageView) {
+gpu_image_2d_array_view_create :: proc(image: vk.Image, layers, mip_levels: u32) -> (view: vk.ImageView) {
 	vk_check(
 		vk.CreateImageView(
 			app.vkDevice,
@@ -2218,7 +2236,7 @@ gpu_image_2d_array_view_create :: proc(image: vk.Image, layers: u32) -> (view: v
 				image = image,
 				viewType = .D2_ARRAY,
 				format = .R8G8B8A8_UNORM,
-				subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = layers},
+				subresourceRange = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = layers},
 			},
 			nil,
 			&view,
@@ -2232,17 +2250,21 @@ upload_to_device_image :: proc(
 	pixels: rawptr,
 	size: vk.DeviceSize,
 	dst: vk.Image,
-	width, height, layers: u32,
+	levels: []Texture_Mip_Level_Info,
+	layers: u32,
 ) {
+	mip_levels := u32(len(levels))
+	assert(mip_levels >= 1 && mip_levels <= TEXTURE_MIP_LEVELS_CAP)
+
 	staging, staging_mapped := gpu_buffer_create_host(size, {.TRANSFER_SRC})
 	mem.copy(staging_mapped, pixels, int(size))
 	defer gpu_buffer_destroy(&staging)
 
-	cmd := voxel_gpu.compute_command_buffers[0]
-	vk_check(vk.ResetCommandBuffer(cmd, {}))
+	command_buffer := voxel_gpu.compute_command_buffers[0]
+	vk_check(vk.ResetCommandBuffer(command_buffer, {}))
 	vk_check(
 		vk.BeginCommandBuffer(
-			cmd,
+			command_buffer,
 			&vk.CommandBufferBeginInfo {
 				sType = .COMMAND_BUFFER_BEGIN_INFO,
 				flags = {.ONE_TIME_SUBMIT},
@@ -2253,15 +2275,16 @@ upload_to_device_image :: proc(
 	to_transfer := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = dst,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = layers},
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = layers},
 		oldLayout = .UNDEFINED,
 		newLayout = .TRANSFER_DST_OPTIMAL,
-		srcStageMask = {.COPY},
+		srcStageMask = {},
+		srcAccessMask = {},
 		dstStageMask = {.COPY},
 		dstAccessMask = {.TRANSFER_WRITE},
 	}
 	vk.CmdPipelineBarrier2(
-		cmd,
+		command_buffer,
 		&vk.DependencyInfo {
 			sType = .DEPENDENCY_INFO,
 			imageMemoryBarrierCount = 1,
@@ -2269,31 +2292,42 @@ upload_to_device_image :: proc(
 		},
 	)
 
-	region := vk.BufferImageCopy {
-		imageSubresource = {aspectMask = {.COLOR}, layerCount = layers},
-		imageExtent = {width = width, height = height, depth = 1},
+	regions: [TEXTURE_MIP_LEVELS_CAP]vk.BufferImageCopy
+	for level_index in 0 ..< mip_levels {
+		level_info := levels[level_index]
+		regions[level_index] = vk.BufferImageCopy {
+			bufferOffset = vk.DeviceSize(level_info.offset),
+			imageSubresource = {
+				aspectMask = {.COLOR},
+				mipLevel = level_index,
+				baseArrayLayer = 0,
+				layerCount = layers,
+			},
+			imageExtent = {width = level_info.width, height = level_info.height, depth = 1},
+		}
 	}
-	vk.CmdCopyBufferToImage(cmd, staging.handle, dst, .TRANSFER_DST_OPTIMAL, 1, &region)
+	vk.CmdCopyBufferToImage(command_buffer, staging.handle, dst, .TRANSFER_DST_OPTIMAL, mip_levels, &regions[0])
 
 	to_read := vk.ImageMemoryBarrier2 {
 		sType = .IMAGE_MEMORY_BARRIER_2,
 		image = dst,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = layers},
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = mip_levels, layerCount = layers},
 		oldLayout = .TRANSFER_DST_OPTIMAL,
 		newLayout = .SHADER_READ_ONLY_OPTIMAL,
 		srcStageMask = {.COPY},
 		srcAccessMask = {.TRANSFER_WRITE},
-		dstStageMask = {.COPY},
+		dstStageMask = {.ALL_COMMANDS},
+		dstAccessMask = {.SHADER_READ},
 	}
 	vk.CmdPipelineBarrier2(
-		cmd,
+		command_buffer,
 		&vk.DependencyInfo {
 			sType = .DEPENDENCY_INFO,
 			imageMemoryBarrierCount = 1,
 			pImageMemoryBarriers = &to_read,
 		},
 	)
-	vk_check(vk.EndCommandBuffer(cmd))
+	vk_check(vk.EndCommandBuffer(command_buffer))
 
 	vk_check(
 		vk.QueueSubmit2(
@@ -2304,7 +2338,7 @@ upload_to_device_image :: proc(
 				commandBufferInfoCount = 1,
 				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
 					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
+					commandBuffer = command_buffer,
 				},
 			},
 			{},
@@ -2318,58 +2352,141 @@ upload_palette_textures :: proc() {
 	LAYER :: ALBEDO_PALETTE_LAYER_SIZE
 	LAYERS :: ALBEDO_PALETTE_LAYERS
 
-	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
-		gpu_image_2d_array_create(LAYER, LAYER, LAYERS, "vram/albedo_palette")
-	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
-		voxel_gpu.albedo_palette_image,
-		LAYERS,
-	)
-
-	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, "vram/pbr_dummy")
-	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1)
-
-	vk_check(
-		vk.CreateSampler(
-			app.vkDevice,
-			&vk.SamplerCreateInfo {
-				sType        = .SAMPLER_CREATE_INFO,
-				magFilter    = .NEAREST,
-				minFilter    = .NEAREST,
-				mipmapMode   = .NEAREST,
-				addressModeU = .REPEAT,
-				addressModeV = .REPEAT,
-				addressModeW = .REPEAT,
-				maxLod       = 0.0,
-			},
-			nil,
-			&voxel_gpu.texture_sampler,
-		),
-	)
-
 	colors: [LAYERS][3]u8
-	for &c in colors do c = {128, 128, 128}
+	for &color in colors do color = {128, 128, 128}
 	colors[0] = {0, 0, 0}
 	colors[1] = {89, 191, 64}
 	colors[2] = {128, 89, 51}
 	colors[3] = {140, 140, 148}
 	colors[4] = {60, 160, 60}
 
-	pixels: [LAYERS * LAYER * LAYER][4]u8
-	for layer in 0 ..< LAYERS {
-		base := layer * LAYER * LAYER
-		for texel in 0 ..< LAYER * LAYER {
-			pixels[base + texel] = {colors[layer][0], colors[layer][1], colors[layer][2], 255}
+	mip0_pixels := make([]u8, LAYERS * LAYER * LAYER * 4, context.allocator)
+	defer delete(mip0_pixels)
+	for layer_index in 0 ..< LAYERS {
+		layer_base := layer_index * LAYER * LAYER * 4
+		layer_color := colors[layer_index]
+		for texel_index in 0 ..< LAYER * LAYER {
+			pixel_offset := layer_base + texel_index * 4
+			mip0_pixels[pixel_offset + 0] = layer_color[0]
+			mip0_pixels[pixel_offset + 1] = layer_color[1]
+			mip0_pixels[pixel_offset + 2] = layer_color[2]
+			mip0_pixels[pixel_offset + 3] = 255
 		}
 	}
-	upload_to_device_image(
-		&pixels[0],
-		vk.DeviceSize(size_of(pixels)),
-		voxel_gpu.albedo_palette_image,
+
+	voxel_assets.texture_width = LAYER
+	voxel_assets.texture_height = LAYER
+	voxel_assets.texture_layers = LAYERS
+	voxel_assets.texture_mip_chain = texture_mip_chain_generate(
+		mip0_pixels,
 		LAYER,
 		LAYER,
 		LAYERS,
+		config.texture_max_mip_levels,
+		config.texture_mipmaps,
+	)
+	texture_mip_chain_log("built-in", &voxel_assets.texture_mip_chain)
+	upload_albedo_and_dummy_textures(&voxel_assets.texture_mip_chain)
+}
+
+@(private="file")
+upload_albedo_and_dummy_textures :: proc(chain: ^Texture_Mip_Chain) {
+	voxel_gpu.albedo_mip_levels = chain.level_count
+
+	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
+		gpu_image_2d_array_create(chain.width, chain.height, chain.layers, chain.level_count, "vram/albedo_palette")
+	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
+		voxel_gpu.albedo_palette_image,
+		chain.layers,
+		chain.level_count,
 	)
 
+	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, 1, "vram/pbr_dummy")
+	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1, 1)
+
+	voxel_gpu.texture_sampler = create_block_texture_sampler(chain.level_count)
+
+	{
+		ZoneN("assets_texture_mip_upload")
+		upload_to_device_image(
+			raw_data(chain.pixels),
+			vk.DeviceSize(chain.total_bytes),
+			voxel_gpu.albedo_palette_image,
+			chain.levels[:chain.level_count],
+			chain.layers,
+		)
+	}
+
 	black := [4]u8{0, 0, 0, 255}
-	upload_to_device_image(&black, vk.DeviceSize(4), voxel_gpu.pbr_dummy_image, 1, 1, 1)
+	dummy_levels := [1]Texture_Mip_Level_Info {
+		{width = 1, height = 1, offset = 0, size = 4},
+	}
+	upload_to_device_image(&black, vk.DeviceSize(4), voxel_gpu.pbr_dummy_image, dummy_levels[:], 1)
+}
+
+@(private="file")
+create_block_texture_sampler :: proc(mip_levels: u32) -> (sampler: vk.Sampler) {
+	min_filter: vk.Filter = .NEAREST
+	mipmap_mode: vk.SamplerMipmapMode = .NEAREST
+	max_lod: f32 = 0.0
+	mip_lod_bias: f32 = 0.0
+	anisotropy_enable: b32 = false
+	max_anisotropy: f32 = 1.0
+
+	if config.texture_mipmaps {
+		switch config.texture_filter {
+		case .TRILINEAR:
+			min_filter = .LINEAR
+			mipmap_mode = .LINEAR
+		case .NEAREST_MIP_LINEAR:
+			min_filter = .NEAREST
+			mipmap_mode = .LINEAR
+		case .NEAREST:
+			min_filter = .NEAREST
+			mipmap_mode = .NEAREST
+		}
+		effective_levels := max(u32(1), mip_levels)
+		max_lod = f32(effective_levels - 1)
+		mip_lod_bias = clamp(config.texture_lod_bias, -app.device_max_sampler_lod_bias, app.device_max_sampler_lod_bias)
+
+		if config.texture_anisotropy > 1 {
+			if app.device_sampler_anisotropy_supported {
+				anisotropy_enable = true
+				max_anisotropy = min(f32(config.texture_anisotropy), app.device_max_sampler_anisotropy)
+			} else {
+				log.warnf(
+					"VS-29: anisotropia solicitada ({}) mas samplerAnisotropy indisponível no device; usando anisotropyEnable=false",
+					config.texture_anisotropy,
+				)
+			}
+		}
+	}
+
+	sampler_info := vk.SamplerCreateInfo {
+		sType            = .SAMPLER_CREATE_INFO,
+		magFilter        = .NEAREST,
+		minFilter        = min_filter,
+		mipmapMode       = mipmap_mode,
+		addressModeU     = .REPEAT,
+		addressModeV     = .REPEAT,
+		addressModeW     = .REPEAT,
+		mipLodBias       = mip_lod_bias,
+		anisotropyEnable = anisotropy_enable,
+		maxAnisotropy    = max_anisotropy,
+		minLod           = 0.0,
+		maxLod           = max_lod,
+	}
+	vk_check(vk.CreateSampler(app.vkDevice, &sampler_info, nil, &sampler))
+
+	log.infof(
+		"VS-29 sampler criado: magFilter=NEAREST minFilter={} mipmapMode={} minLod={:.1f} maxLod={:.1f} mipLodBias={:.2f} anisotropyEnable={} maxAnisotropy={:.1f}",
+		min_filter,
+		mipmap_mode,
+		sampler_info.minLod,
+		sampler_info.maxLod,
+		sampler_info.mipLodBias,
+		bool(sampler_info.anisotropyEnable),
+		sampler_info.maxAnisotropy,
+	)
+	return sampler
 }

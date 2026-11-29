@@ -2,7 +2,7 @@
 id: ADR-T6
 titulo: Mipmaps e filtragem de minificação nas texturas de blocos
 tipo: decisao
-status: proposta
+status: aceita
 specs_afetadas: [VS-21, VS-29]
 ultima_atualizacao: 2026-11-29
 ---
@@ -82,7 +82,7 @@ As três ficam disponíveis via INI (D6); a ADR fixa o padrão.
 
 ## Decisão
 
-Proposta (aguardando o mantenedor): **D1-A** (CPU no carregamento, box filter REPEAT com suporte a ímpares, mesmo código nos caminhos JSON e built-in), **D2-B** (cor ponderada por alfa + preservação de cobertura no limiar 0,5 para camadas com alfa), **D3-A** (padrão `trilinear`, mag `NEAREST` fixo), **D4-A** (anisotropia opcional, padrão 8 com clamp e fallback 1), **D5-A** (`SampleGrad` com gradientes antes do `discard`), **D6-A** (seção `[textures]`), **D7-B** (`SampleLevel` no último nível em `rt.slang`) e **D8-A** (média no espaço UNORM). A cadeia vai até 1×1 (`floor(log2(max(w,h))) + 1` níveis), limitada por `max_mip_levels`, e só é ativada no padrão após o repro do BLK-42 com mips sair limpo (F0 da VS-29).
+Aceita pelo mantenedor em 2026-11-29: **D1-A** (CPU no carregamento, box filter REPEAT com suporte a ímpares, mesmo código nos caminhos JSON e built-in), **D2-B** (cor ponderada por alfa + preservação de cobertura no limiar 0,5 para camadas com alfa), **D3-A** (padrão `trilinear`, mag `NEAREST` fixo), **D4-A** (anisotropia opcional, padrão 8 com clamp e fallback 1), **D5-A** (`SampleGrad` com gradientes antes do `discard`), **D6-A** (seção `[textures]`), **D7-B** (`SampleLevel` no último nível em `rt.slang`) e **D8-A** (média no espaço UNORM). A cadeia vai até 1×1 (`floor(log2(max(w,h))) + 1` níveis), limitada por `max_mip_levels`, e só é ativada no padrão após o repro do BLK-42 com mips sair limpo (F0 da VS-29).
 
 ## Consequências
 
@@ -98,3 +98,4 @@ Proposta (aguardando o mantenedor): **D1-A** (CPU no carregamento, box filter RE
 ## Histórico
 
 - 2026-11-29 — ADR registrada como `proposta` junto da VS-29 (BLK-14); bloqueia a aprovação da VS-29.
+- 2026-11-29 — ADR aceita pelo mantenedor com as opções recomendadas (D1-A..D8-A); VS-29 desbloqueada.

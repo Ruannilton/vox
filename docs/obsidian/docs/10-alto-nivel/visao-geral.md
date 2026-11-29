@@ -2,7 +2,7 @@
 id: VISAO-GERAL
 titulo: Visão geral do motor
 tipo: docs
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Visão geral
@@ -91,9 +91,9 @@ Nenhum vértice do terreno é armazenado — a malha é fabricada a cada frame n
 2. **pack** (compute): comprime em ocupação (bitmask por brick) + paleta (o **slot 0 da paleta é ar** — regra nº 2 do `AGENTS.md`) + planos de material + subdivisão por brick. A subdivisão garante por construção o orçamento do mesh shader (256 vértices / 192 triângulos por trabalho — regra nº 5).
 3. **builder** (compute, rodando na fila **gráfica**): culling de vazio → frustum → oclusão; anexa itens `(chunk visível, brick, parte, subdivisão)` na fila de trabalho global.
 4. **mesh shader**: 1 workgroup por item; monta a geometria do brick a partir do template do bloco (UVs por face, alpha-test).
-5. **fragment**: seleção de camada por face (normal orientada), amostragem NEAREST, Lambert + emissão, highlight do voxel-alvo.
+5. **fragment**: calcula derivadas no topo antes do dither/discard, seleciona a camada por face (normal orientada), amostra via `SampleGrad` sobre a cadeia de mipmaps (magnificação NEAREST, minificação configurável em `[textures]`), gera o G-buffer (albedo, normal, posição, PBR) para o path tracing / composite (com `SampleLevel` no compute de GI) e aplica highlight do voxel-alvo.
 
-Os shaders desses passos estão em `src/assets/shaders/` (fonte Slang; o pipeline de build compila para `bin/*.spv`). O culling de frustum por brick (VS-06) e as texturas multi-face reais (VS-21) vivem aqui. Detalhes: [[sistema-renderizacao]].
+Os shaders desses passos estão em `src/assets/shaders/` (fonte Slang; o pipeline de build compila para `bin/*.spv`). O culling de frustum por brick (VS-06), as texturas multi-face reais (VS-21) e a filtragem com mipmaps (VS-29) vivem aqui. Detalhes: [[sistema-renderizacao]].
 
 ## Coordenação sem corrida
 

@@ -2,7 +2,7 @@
 id: REF-VOXEL-TYPES
 titulo: voxel_types — structs e constantes (contrato Odin↔Slang)
 tipo: referencia
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Referência: `voxel_types.odin` (contrato Odin↔Slang)
@@ -288,7 +288,20 @@ Push constants de voxel.slang/render.slang/edit.slang. Casar com o pipeline layo
 | `edit_job_offset` | `u32` | Offset de jobs de edição. |
 | `visible_chunk_capacity` | `u32` | Capacidade do ring (derivada de \|esfera(vision)\|, VS-08). |
 
-### 2.10 Structs CPU-only (não espelhadas no Slang)
+### 2.10 `RtGlobals` — 128 B (asserts de size e offset)
+
+*Quem usa:* o UBO dinâmico do path tracing de GI (`rt.slang`, set 1 binding 7), preenchido a cada frame por `rt_update_globals` (`src/engine/voxel_rt.odin`). Espelha `RtGlobals` em `rt.slang` (`#assert(size_of(RtGlobals) == 128)`, `#assert(offset_of(RtGlobals, albedo_mip_level) == 112)`).
+
+| Offset | Campo | Tipo | Semântica |
+| --- | --- | --- | --- |
+| 0 | `previous_view_projection_matrix` | `matrix[4,4]f32` | VP do frame anterior para reprojeção em `rt_accumulate`. |
+| 64 | `viewport_and_flags` | `[4]f32` | `xy`: viewport; `z`: `frame_index`; `w`: flags (bit 0 GI, bits 1..2 debug, bit 4 histórico válido). |
+| 80 | `gi_parameters` | `[4]f32` | `x`: alpha de acumulação; `y`: `t_max` secundário; `z`: histórico inválido; `w`: distância máxima de path tracing (`0` = desativado). |
+| 96 | `previous_camera_position` | `[4]f32` | Posição da câmera no frame anterior. |
+| 112 | `albedo_mip_level` | `u32` | Nível explícito passado a `SampleLevel` em `rt_sample_triplanar_albedo` (`voxel_gpu.albedo_mip_levels - 1`, ou `0` com `mipmaps=false` — VS-29). |
+| 116–124 | `padding_0..2` | `u32` | Alinhamento final para 128 B. |
+
+### 2.11 Structs CPU-only (não espelhadas no Slang)
 
 Estas structs nunca cruzam para a GPU — por isso não precisam de espelho nem de asserts. Vivem só no lado Odin.
 
@@ -374,7 +387,7 @@ E os índices de brick (Slang): `brick_index = x + 8*(z + 8*y)`; bit dentro do b
 
 ## 5. Invariantes
 
-- Todo `#assert` de tamanho/offset em `voxel_types.odin:201-210` é verificado em toda compilação — são o contrato executável Odin↔Slang anunciado na abertura.
+- Todo `#assert` de tamanho/offset em `voxel_types.odin:318–342` é verificado em toda compilação — são o contrato executável Odin↔Slang anunciado na abertura (incluindo `size_of(RtGlobals) == 128` e `offset_of(RtGlobals, albedo_mip_level) == 112`).
 - Slot 0 da paleta é ar, sempre (regra 2); `block_id 0` nunca é sólido (`block_is_solid` no Slang).
 - `CHUNK_FLAG_PALETTE_OVERFLOW` ⇒ chunk somente-leitura (regra 6).
 - Registry 80 B e stride múltiplo de 16 — adicionar campos exige reespelhar o Slang e revisitar os asserts (regressão 2026-11-09).

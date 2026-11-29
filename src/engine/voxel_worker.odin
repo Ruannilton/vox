@@ -30,29 +30,39 @@ worker_thread_process :: proc(worker_thread: ^thread.Thread) {
 			len(ve.streaming_cursor.pending_unload) > 0 ||
 			ve.streaming_cursor.position < len(ve.streaming_cursor.offsets)
 		coarse_active := coarse_lod_has_work(camera_chunk)
-		if submitted_full || full_cursor_active || coarse_active {
+		if submitted_full || full_cursor_active || coarse_active || light_needs_staging(ve) {
 			continue
 		}
-		if len(ve.submitted_batches) > 0 ||
-		   len(coarse_lod.submitted_batches) > 0 ||
-		   len(coarse_lod.transitions) > 0 ||
-		   light_needs_staging(ve) {
-			time.sleep(time.Millisecond)
+		has_gpu_in_flight :=
+			len(ve.submitted_batches) > 0 ||
+			len(ve.retiring_compute_slots) > 0 ||
+			coarse_lod_has_in_flight_batches() ||
+			len(coarse_lod.transitions) > 0 ||
+			len(ve.retiring_slots) > 0 ||
+			len(ve.retiring_light_slots) > 0
+		if has_gpu_in_flight {
+			worker_wait_for_work(ve, time.Millisecond, false)
 			continue
 		}
-
-		tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
-		if ve.pending_task_count == 0 &&
-		   len(ve.pending_export_tasks) == 0 &&
-		   sync.atomic_load(&ve.worker_stop_requested) == 0 {
-			sync.atomic_store(&ve.worker_sleeping, 1)
-			if sync.atomic_exchange(&ve.worker_wake_pending, 0) == 0 {
-				sync.cond_wait_with_timeout(&ve.queue_condition, &ve.queue_mutex, 2 * time.Millisecond)
-			}
-			sync.atomic_store(&ve.worker_sleeping, 0)
-		}
-		tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
+		worker_wait_for_work(ve, 2 * time.Millisecond, true)
 	}
+}
+
+@(private="file")
+worker_wait_for_work :: proc(ve: ^VoxelEngine, timeout: time.Duration, check_empty_queues: bool) {
+	tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
+	can_wait := sync.atomic_load(&ve.worker_stop_requested) == 0
+	if check_empty_queues {
+		can_wait = can_wait && ve.pending_task_count == 0 && len(ve.pending_export_tasks) == 0
+	}
+	if can_wait {
+		sync.atomic_store(&ve.worker_sleeping, 1)
+		if sync.atomic_exchange(&ve.worker_wake_pending, 0) == 0 {
+			sync.cond_wait_with_timeout(&ve.queue_condition, &ve.queue_mutex, timeout)
+		}
+		sync.atomic_store(&ve.worker_sleeping, 0)
+	}
+	tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 }
 
 @(private="file")

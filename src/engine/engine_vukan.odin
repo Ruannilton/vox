@@ -162,10 +162,11 @@ destroy_vulkan_surface :: proc() {
 }
 
 @(private)
-init_device_feature_chain :: proc(chain: ^DeviceFeatureChain) {
+init_device_feature_chain :: proc(chain: ^DeviceFeatureChain, sampler_anisotropy_supported: bool) {
 	chain.base = {
 		shaderInt16              = true,
 		fragmentStoresAndAtomics = true,
+		samplerAnisotropy        = b32(sampler_anisotropy_supported),
 	}
 	chain.v11 = {
 		sType                              = .PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
@@ -305,8 +306,29 @@ create_vulkan_device :: proc() {
 		vk.KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME,
 	}
 
+	supported_features := query_device_features(app.vkPhysicalDevice)
+	physical_device_properties: vk.PhysicalDeviceProperties
+	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &physical_device_properties)
+	app.device_sampler_anisotropy_supported = bool(supported_features.base.samplerAnisotropy)
+	app.device_max_sampler_anisotropy = physical_device_properties.limits.maxSamplerAnisotropy
+	app.device_max_sampler_lod_bias = physical_device_properties.limits.maxSamplerLodBias
+
+	if app.device_sampler_anisotropy_supported {
+		log.infof(
+			"Feature samplerAnisotropy habilitada (maxSamplerAnisotropy={:.1f}, maxSamplerLodBias={:.1f})",
+			app.device_max_sampler_anisotropy,
+			app.device_max_sampler_lod_bias,
+		)
+	} else {
+		log.warnf(
+			"Feature samplerAnisotropy ausente; anisotropia desabilitada (maxSamplerAnisotropy={:.1f}, maxSamplerLodBias={:.1f})",
+			app.device_max_sampler_anisotropy,
+			app.device_max_sampler_lod_bias,
+		)
+	}
+
 	enabled_features: DeviceFeatureChain
-	init_device_feature_chain(&enabled_features)
+	init_device_feature_chain(&enabled_features, app.device_sampler_anisotropy_supported)
 
 	device_create_info := vk.DeviceCreateInfo {
 		sType                   = .DEVICE_CREATE_INFO,

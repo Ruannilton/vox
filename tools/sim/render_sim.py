@@ -2147,6 +2147,127 @@ def scenario_audit_cube24():
     check(f"builtin cubo 24v: 6 faces com winding outward, UV [0,1]², índices ok ({len(problems_b)} problemas)", not problems_b)
 
 
+def quad_finite_differences(quad_values):
+    """Espelha ddx/ddy em um quad 2x2: [p00, p10, p01, p11] -> (ddx, ddy) uniforme no quad."""
+    p00, p10, p01, p11 = quad_values
+    dim = len(p00)
+    ddx_row0 = tuple(p10[i] - p00[i] for i in range(dim))
+    ddx_row1 = tuple(p11[i] - p01[i] for i in range(dim))
+    ddy_col0 = tuple(p01[i] - p00[i] for i in range(dim))
+    ddy_col1 = tuple(p11[i] - p10[i] for i in range(dim))
+    return (ddx_row0, ddx_row0, ddx_row1, ddx_row1), (ddy_col0, ddy_col1, ddy_col0, ddy_col1)
+
+
+def face_normal_from_derivatives(world_pos_ddx, world_pos_ddy, world_position, camera_position):
+    """Espelha face_normal_from_derivatives(gradients, world_position) em render.slang."""
+    c = cross3(world_pos_ddx, world_pos_ddy)
+    length = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) ** 0.5
+    normal = (c[0] / length, c[1] / length, c[2] / length)
+    view_dir = sub3(camera_position, world_position)
+    if sum(normal[i] * view_dir[i] for i in range(3)) < 0.0:
+        return (-normal[0], -normal[1], -normal[2])
+    return normal
+
+
+def simulate_fragment_top_vs_post_discard(quad_uvs, quad_world_pos, discard_mask, branch_mask):
+    """Compara AlbedoGradients calculados no topo uniforme (antes de discard/branch)
+    contra calculo pos-discard/branch onde lanes mortas ou fora do branch corrompem o quad."""
+    uv_ddx_top, uv_ddy_top = quad_finite_differences(quad_uvs)
+    wp_ddx_top, wp_ddy_top = quad_finite_differences(quad_world_pos)
+
+    masked_uvs = [quad_uvs[i] if (not discard_mask[i] and branch_mask[i]) else (0.0, 0.0) for i in range(4)]
+    masked_wps = [quad_world_pos[i] if (not discard_mask[i] and branch_mask[i]) else (0.0, 0.0, 0.0) for i in range(4)]
+    uv_ddx_late, uv_ddy_late = quad_finite_differences(masked_uvs)
+    wp_ddx_late, wp_ddy_late = quad_finite_differences(masked_wps)
+    return {
+        "top_uv": (uv_ddx_top, uv_ddy_top),
+        "top_wp": (wp_ddx_top, wp_ddy_top),
+        "late_uv": (uv_ddx_late, uv_ddy_late),
+        "late_wp": (wp_ddx_late, wp_ddy_late),
+    }
+
+
+def scenario_vs29_gradient_lod_model():
+    print("[cenario] VS-29: modelo de gradientes/LOD (SampleGrad UV, triplanar, RT SampleLevel, pre-discard)")
+    import mipmap_sim
+
+    # 1. Gradientes no topo do fragmento sao independentes de discard (dither) e branch
+    quad_uvs = [(0.1, 0.2), (0.35, 0.2), (0.1, 0.45), (0.35, 0.45)]
+    quad_wps = [(10.0, 5.0, 2.0), (10.25, 5.0, 2.0), (10.0, 5.0, 2.25), (10.25, 5.0, 2.25)]
+    res_no_discard = simulate_fragment_top_vs_post_discard(
+        quad_uvs, quad_wps, [False, False, False, False], [True, True, True, True]
+    )
+    res_dither_and_branch = simulate_fragment_top_vs_post_discard(
+        quad_uvs, quad_wps, [False, True, False, True], [True, False, True, False]
+    )
+    check(
+        "VS-29: gradientes UV no topo identicos com/sem discard e branch",
+        res_no_discard["top_uv"] == res_dither_and_branch["top_uv"],
+    )
+    check(
+        "VS-29: gradientes world_pos no topo identicos com/sem discard e branch",
+        res_no_discard["top_wp"] == res_dither_and_branch["top_wp"],
+    )
+    check(
+        "VS-29: calculo pos-discard/branch diverge na lane ativa (lane 0)",
+        res_dither_and_branch["late_uv"][0][0] != res_no_discard["top_uv"][0][0]
+        and res_dither_and_branch["late_wp"][0][0] != res_no_discard["top_wp"][0][0],
+    )
+
+    # Normal derivada dos gradientes de world_pos no topo + faceforward
+    n_top = face_normal_from_derivatives(
+        res_dither_and_branch["top_wp"][0][0],
+        res_dither_and_branch["top_wp"][1][0],
+        quad_wps[0],
+        (10.0, 20.0, 2.0),
+    )
+    check("VS-29: normal derivada no topo aponta para +Y com faceforward", n_top == (0.0, 1.0, 0.0))
+
+    # 2. SampleGrad UV por face: todas as 6 faces selecionam camada correta e LOD consistente
+    albedo_faces = [10, 11, 12, 13, 14, 15]  # +X,-X,+Y,-Y,+Z,-Z
+    face_normals = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+    for expected_face, normal in enumerate(face_normals):
+        layer = albedo_faces[dominant_face_index(normal)]
+        lam_1_1 = mipmap_sim.compute_lod_from_grad((1.0 / 16.0, 0.0), (0.0, 1.0 / 16.0), 16, 16, 0.0, 1, 5)
+        lam_4x = mipmap_sim.compute_lod_from_grad((4.0 / 16.0, 0.0), (0.0, 4.0 / 16.0), 16, 16, 0.0, 1, 5)
+        check(
+            f"VS-29: face {expected_face} seleciona camada {albedo_faces[expected_face]} e LOD UV 1:1=0, 4x=2",
+            layer == albedo_faces[expected_face] and abs(lam_1_1) < 1e-9 and abs(lam_4x - 2.0) < 1e-9,
+        )
+
+    # 3. SampleGrad triplanar (3 projecoes zy, xz, xy) e pesos da normal
+    dpos_dx = (0.25, 0.0, 0.125)
+    dpos_dy = (0.0, 0.5, 0.0)
+    grads = mipmap_sim.triplanar_uv_grads(dpos_dx, dpos_dy)
+    check(
+        "VS-29: projecoes triplanares extraem componentes zy, xz, xy exatos",
+        grads["zy"] == ((0.125, 0.0), (0.0, 0.5))
+        and grads["xz"] == ((0.25, 0.125), (0.0, 0.0))
+        and grads["xy"] == ((0.25, 0.0), (0.0, 0.5)),
+    )
+    tlods = mipmap_sim.triplanar_lods((0.25, 0.0, 0.0), (0.0, 0.5, 0.0), 16, 16, 0.0, 1, 5)
+    check(
+        "VS-29: triplanar LODs (zy=3, xz=2, xy=3) para dpos_dx=(0.25,0,0), dpos_dy=(0,0.5,0)",
+        abs(tlods["zy"] - 3.0) < 1e-9 and abs(tlods["xz"] - 2.0) < 1e-9 and abs(tlods["xy"] - 3.0) < 1e-9,
+    )
+    tlods_aniso = mipmap_sim.triplanar_lods((0.0625, 0.0, 0.0), (0.0, 0.5, 0.0), 16, 16, 0.0, 8, 5)
+    check(
+        "VS-29: anisotropia 8 reduz LOD na projecao xy rasante (0 vs 3)",
+        abs(tlods_aniso["xy"] - 0.0) < 1e-9,
+    )
+    tri_normal = (0.3, 0.9, -0.2)
+    an = [abs(v) for v in tri_normal]
+    w_sum = sum(an)
+    weights = [v / w_sum for v in an]
+    check("VS-29: pesos triplanares somam 1.0", abs(sum(weights) - 1.0) < 1e-9)
+
+    # 4. SampleLevel em RT compute: mip_levels - 1 quando mipmaps=True, 0 quando False ou <= 1
+    check("VS-29 RT SampleLevel: mip_levels=5, mipmaps=True -> 4", mipmap_sim.rt_sample_level(5, True) == 4)
+    check("VS-29 RT SampleLevel: mip_levels=9, mipmaps=True -> 8", mipmap_sim.rt_sample_level(9, True) == 8)
+    check("VS-29 RT SampleLevel: mip_levels=5, mipmaps=False -> 0", mipmap_sim.rt_sample_level(5, False) == 0)
+    check("VS-29 RT SampleLevel: mip_levels=1, mipmaps=True -> 0", mipmap_sim.rt_sample_level(1, True) == 0)
+
+
 def main():
     scenario_budget()
     scenario_selection()
@@ -2170,6 +2291,7 @@ def main():
     scenario_vs21_texture_spec()
     scenario_cube_uv_per_face()
     scenario_audit_cube24()
+    scenario_vs29_gradient_lod_model()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

@@ -19,6 +19,10 @@ struct RtGlobals {
     // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: distância máxima de path tracing (u; 0 = desativado)
     float4 gi_parameters;
     float4 previous_camera_position;
+    uint   albedo_mip_level;
+    uint   padding_0;
+    uint   padding_1;
+    uint   padding_2;
 };
 
 [[vk::binding(0, 1)]] RWTexture2D<float4> gbuffer0_image;
@@ -391,12 +395,12 @@ uint rt_face_index_from_normal(float3 normal) {
     return normal.z > 0.0 ? 4u : 5u;
 }
 
-float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer) {
+float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer, float mip_level) {
     float3 blend_weights = abs(world_normal);
     blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
-    float4 x_projection = block_albedo_textures.Sample(float3(world_position.zy, float(texture_layer)));
-    float4 y_projection = block_albedo_textures.Sample(float3(world_position.xz, float(texture_layer)));
-    float4 z_projection = block_albedo_textures.Sample(float3(world_position.xy, float(texture_layer)));
+    float4 x_projection = block_albedo_textures.SampleLevel(float3(world_position.zy, float(texture_layer)), mip_level);
+    float4 y_projection = block_albedo_textures.SampleLevel(float3(world_position.xz, float(texture_layer)), mip_level);
+    float4 z_projection = block_albedo_textures.SampleLevel(float3(world_position.xy, float(texture_layer)), mip_level);
     return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
 }
 
@@ -446,7 +450,7 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         } else {
             uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
             hit_albedo = rt_sample_triplanar_albedo(
-                hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index]);
+                hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index], float(rt_globals.albedo_mip_level));
         }
 
         float3 bounce_radiance = hit_definition.emission_color;

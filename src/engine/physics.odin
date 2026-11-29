@@ -76,7 +76,8 @@ PhysicsManager :: struct {
 	free_handles:        [dynamic]PhysicsHandle,
 	accumulator:         f32,
 	dropped_steps:       u64,
-	pending_requests:    map[ChunkCoordinate]struct {},
+	pending_requests:       map[ChunkCoordinate]struct {},
+	pending_requests_count: i32,
 	stats_steps:         u64,
 	stats_contacts:      u64,
 	stats_voxels:        u64,
@@ -296,6 +297,12 @@ physics_tick :: proc(voxel_engine: ^VoxelEngine, frame_delta_time: f32) {
 }
 
 physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
+	if sync.atomic_load(&voxel_engine.physics.pending_requests_count) == 0 {
+		if TracingIsConnected() {
+			PlotInt("physics_pending_requests", 0)
+		}
+		return
+	}
 	tracing_mutex_lock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 	defer tracing_mutex_unlock(&voxel_engine.mirror.mutex, &tracing_mirror_lock)
 	if TracingIsConnected() {
@@ -307,6 +314,7 @@ physics_drain_requests :: proc(voxel_engine: ^VoxelEngine) {
 		}
 	}
 	clear(&voxel_engine.physics.pending_requests)
+	sync.atomic_store(&voxel_engine.physics.pending_requests_count, 0)
 }
 
 physics_request_chunk :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
@@ -317,7 +325,10 @@ physics_request_chunk :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoord
 
 @(private)
 physics_request_chunk_locked :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {
-	voxel_engine.physics.pending_requests[coordinate] = {}
+	if coordinate not_in voxel_engine.physics.pending_requests {
+		voxel_engine.physics.pending_requests[coordinate] = {}
+		sync.atomic_add(&voxel_engine.physics.pending_requests_count, 1)
+	}
 }
 
 @(private)

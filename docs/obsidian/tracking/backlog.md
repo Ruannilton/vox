@@ -43,7 +43,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | ID | Item | Origem | Notas |
 | --- | --- | --- | --- |
 | BLK-13 | Emissão/PBR via JSON e **blending** de transparência (o `transparent` de cutout já veio na VS-14; flags restantes de `BlockDefinition`) | VS-12 não-escopo + BLK-01 | Parte do item fechada pela VS-14; blending real é BLK-29 |
-| BLK-14 | Mipmaps e filtragem trilinear nas texturas de blocos | VS-12 não-escopo | Alias em minificação em visões longas |
+| BLK-14 | Mipmaps e filtragem trilinear nas texturas de blocos | VS-12 não-escopo | **Implementado na [[VS-29-mipmaps-texturas-blocos|VS-29]]** ([[ADR-T6-mipmaps-texturas-blocos|ADR-T6]] aceita); aguarda validação visual A/B manual (AC-06) e fechamento/commit pelo mantenedor |
 | BLK-15 | Atlas interno por face / texturas por face | VS-12 não-escopo | Depende de BLK-08 (rotação) |
 | BLK-16 | **Worldgen data-driven** — desacoplar o contrato ids 1–4 do `generate` (grama/terra/pedra/planta) | VS-12 não-escopo + VS-14 (ids 1–4) | Hoje o JSON deve definir grama/terra/pedra/planta nos ids fixos |
 | BLK-17 | Hot-reload de assets, pacotes/mods com dependências, formato binário | VS-12 não-escopo | Depende do sistema de mods amadurecer |

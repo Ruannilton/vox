@@ -108,13 +108,29 @@ groupshared uint shared_face_mask[VOXELS_PER_BRICK];
 groupshared uint shared_total_v;
 groupshared uint shared_total_t;
 
-float4 sample_triplanar_albedo(float3 world_pos, float3 world_normal, uint texture_index) {
+struct AlbedoGradients {
+    float2 uv_ddx;
+    float2 uv_ddy;
+    float3 world_pos_ddx;
+    float3 world_pos_ddy;
+};
+
+AlbedoGradients compute_albedo_gradients(MeshVertex input) {
+    AlbedoGradients gradients;
+    gradients.uv_ddx = ddx(input.uv);
+    gradients.uv_ddy = ddy(input.uv);
+    gradients.world_pos_ddx = ddx(input.world_position);
+    gradients.world_pos_ddy = ddy(input.world_position);
+    return gradients;
+}
+
+float4 sample_triplanar_albedo(float3 world_pos, float3 world_normal, uint texture_index, AlbedoGradients gradients) {
     float3 blend_weights = abs(world_normal);
     blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
 
-    float4 x_projection = block_albedo_textures.Sample(float3(world_pos.zy, float(texture_index)));
-    float4 y_projection = block_albedo_textures.Sample(float3(world_pos.xz, float(texture_index)));
-    float4 z_projection = block_albedo_textures.Sample(float3(world_pos.xy, float(texture_index)));
+    float4 x_projection = block_albedo_textures.SampleGrad(float3(world_pos.zy, float(texture_index)), gradients.world_pos_ddx.zy, gradients.world_pos_ddy.zy);
+    float4 y_projection = block_albedo_textures.SampleGrad(float3(world_pos.xz, float(texture_index)), gradients.world_pos_ddx.xz, gradients.world_pos_ddy.xz);
+    float4 z_projection = block_albedo_textures.SampleGrad(float3(world_pos.xy, float(texture_index)), gradients.world_pos_ddx.xy, gradients.world_pos_ddy.xy);
 
     return x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z;
 }
@@ -226,14 +242,14 @@ void build_brick_mesh(
 }
 
 
-float3 face_normal_from_derivatives(MeshVertex input) {
-    float3 normal = normalize(cross(ddx(input.world_position), ddy(input.world_position)));
-    float3 view_dir = normalize(push_constants.camera_position - input.world_position);
+float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, float3 world_position) {
+    float3 normal = normalize(cross(world_pos_ddx, world_pos_ddy));
+    float3 view_dir = normalize(push_constants.camera_position - world_position);
     return dot(normal, view_dir) < 0.0 ? -normal : normal;
 }
 
 
-float4 fetch_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
+float4 fetch_albedo(MeshVertex input, BlockDefinition def, float3 normal, AlbedoGradients gradients) {
     float3 an = abs(normal);
     uint face_index;
     if (an.y >= an.x && an.y >= an.z) {
@@ -245,8 +261,8 @@ float4 fetch_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
     }
     uint albedo_layer = def.albedo_faces[face_index];
     return input.uv.x >= 0.0
-        ? block_albedo_textures.Sample(float3(input.uv, float(albedo_layer)))
-        : sample_triplanar_albedo(input.world_position, normal, albedo_layer);
+        ? block_albedo_textures.SampleGrad(float3(input.uv, float(albedo_layer)), gradients.uv_ddx, gradients.uv_ddy)
+        : sample_triplanar_albedo(input.world_position, normal, albedo_layer, gradients);
 }
 
 float4 unpack_rgba8(uint c) {
@@ -278,8 +294,8 @@ void lod_transition_discard(MeshVertex input) {
     }
 }
 
-float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal) {
-    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal);
+float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal, AlbedoGradients gradients) {
+    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal, gradients);
 }
 
 struct GBufferOutput {
@@ -290,10 +306,11 @@ struct GBufferOutput {
 
 [shader("fragment")]
 GBufferOutput shade_voxel(MeshVertex input) {
+    AlbedoGradients gradients = compute_albedo_gradients(input);
+    float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
     lod_transition_discard(input);
     BlockDefinition def = global_block_registry[input.block_id];
-    float3 normal = face_normal_from_derivatives(input);
-    float4 albedo = resolve_albedo(input, def, normal);
+    float4 albedo = resolve_albedo(input, def, normal, gradients);
 
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
         discard;
@@ -309,11 +326,12 @@ GBufferOutput shade_voxel(MeshVertex input) {
 
 [shader("fragment")]
 void depth_prepass(MeshVertex input) {
+    AlbedoGradients gradients = compute_albedo_gradients(input);
+    float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
     lod_transition_discard(input);
     BlockDefinition def = global_block_registry[input.block_id];
     if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return;
-    float3 normal = face_normal_from_derivatives(input);
-    if (resolve_albedo(input, def, normal).a < 0.5) discard;
+    if (resolve_albedo(input, def, normal, gradients).a < 0.5) discard;
 }
 
 struct CompositeVertexOutput {

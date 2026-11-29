@@ -52,11 +52,12 @@ VoxelAssets :: struct {
 	uvs:             [][2]f32, 
 	registry:        [BLOCK_REGISTRY_CAPACITY]BlockDefinition,
 	block_names:     []string, 
-	texture_pixels:  []u8,
-	texture_width:   u32,
-	texture_height:  u32,
-	texture_layers:  u32,
-	layer_of:        map[string]int, 
+	texture_pixels:    []u8,
+	texture_width:     u32,
+	texture_height:    u32,
+	texture_layers:    u32,
+	texture_mip_chain: Texture_Mip_Chain,
+	layer_of:          map[string]int, 
 	sparse_descriptors: [MESH_TEMPLATE_CAPACITY]SparseTemplateDescriptor,
 	sparse_bitmasks:    []u32,
 	sparse_palettes:    []u32,
@@ -171,6 +172,7 @@ assets_destroy :: proc() {
 	}
 	delete(voxel_assets.block_names)
 	delete(voxel_assets.texture_pixels)
+	texture_mip_chain_destroy(&voxel_assets.texture_mip_chain)
 	voxel_assets = {}
 }
 

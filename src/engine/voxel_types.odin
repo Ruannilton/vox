@@ -271,6 +271,10 @@ RtGlobals :: struct {
 	// x: alpha de acumulação; y: t_max secundário; z: histórico inválido; w: distância máxima de path tracing (u; 0 = desativado)
 	gi_parameters:                   [4]f32,
 	previous_camera_position:        [4]f32,
+	albedo_mip_level:                u32,
+	padding_0:                       u32,
+	padding_1:                       u32,
+	padding_2:                       u32,
 }
 
 MirrorPageState :: enum u8 {
@@ -334,7 +338,8 @@ VoxelPushConstants :: struct {
 #assert(size_of(HeavyWorkItem) == 12)
 #assert(size_of(LightJob) == 16)
 #assert(size_of(LightGlobals) == 192)
-#assert(size_of(RtGlobals) == 112)
+#assert(size_of(RtGlobals) == 128)
+#assert(offset_of(RtGlobals, albedo_mip_level) == 112)
 
 // Packed em u32: bits [0..15) voxel_index (layout denso x|z<<5|y<<10) | bits [16..32) block_id
 pack_voxel_edit :: proc "contextless" (voxel_index: u32, block_id: u32) -> u32 {

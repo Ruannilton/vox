@@ -111,6 +111,7 @@ CoarseLodManager :: struct {
 	visible_cache_initialized:    bool,
 	visible_cache_had_transitions: bool,
 	last_log_time:                time.Tick,
+	last_plot_time:               time.Tick,
 	cursor:                  CoarseStreamingCursor,
 	initialized:             bool,
 }
@@ -250,104 +251,110 @@ coarse_lod_worker_service :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinat
 
 @(private)
 coarse_lod_service_completions :: proc() {
-	completed: u64
-	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, voxel_gpu.coarse_timeline_semaphore, &completed))
+	if len(coarse_lod.submitted_batches) > 0 || len(coarse_lod.retiring_compute_slots) > 0 {
+		completed: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, voxel_gpu.coarse_timeline_semaphore, &completed))
 
-	completed_count := 0
-	for &batch in coarse_lod.submitted_batches {
-		if batch.compute_timeline_value > completed do break
-		for task in batch.tasks {
-			record, found := coarse_lod.records[task.coordinate]
-			if !found {
-				coarse_lod.stale_count += 1
-				if task.source_full_slot != SLOT_INDEX_INVALID {
-					append(&coarse_lod.free_slots, task.storage_slot_index)
-				}
-				continue
-			}
-			if task.source_full_slot != SLOT_INDEX_INVALID {
-				if record.regenerating && record.pending_generation == task.generation {
-					full_valid := false
-					if full_record, full_found := active_ve.active_chunks[task.coordinate]; full_found &&
-					   full_record.storage_slot_index == task.source_full_slot &&
-					   full_record.state != .GENERATING {
-						full_valid = true
+		if len(coarse_lod.submitted_batches) > 0 && coarse_lod.submitted_batches[0].compute_timeline_value <= completed {
+			completed_count := 0
+			for &batch in coarse_lod.submitted_batches {
+				if batch.compute_timeline_value > completed do break
+				for task in batch.tasks {
+					record, found := coarse_lod.records[task.coordinate]
+					if !found {
+						coarse_lod.stale_count += 1
+						if task.source_full_slot != SLOT_INDEX_INVALID {
+							append(&coarse_lod.free_slots, task.storage_slot_index)
+						}
+						continue
 					}
-					if full_valid {
-						current_revision := record.revision
-						old_slot := record.storage_slot_index
-						coarse_unlink_slot_neighbors(task.coordinate, old_slot)
-						completed_graphics: u64
-						vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
-						safe_frame := max(completed_graphics, sync.atomic_load(&active_ve.requested_frame))
-						append(&coarse_lod.retiring_graphics_slots, CoarseRetiringGraphicsSlot{
-							storage_slot_index  = old_slot,
-							release_frame_value = safe_frame + u64(config.frames_in_flight),
-						})
-						record.storage_slot_index = task.storage_slot_index
-						record.generation = task.generation
+					if task.source_full_slot != SLOT_INDEX_INVALID {
+						if record.regenerating && record.pending_generation == task.generation {
+							full_valid := false
+							if full_record, full_found := active_ve.active_chunks[task.coordinate]; full_found &&
+							   full_record.storage_slot_index == task.source_full_slot &&
+							   full_record.state != .GENERATING {
+								full_valid = true
+							}
+							if full_valid {
+								current_revision := record.revision
+								old_slot := record.storage_slot_index
+								coarse_unlink_slot_neighbors(task.coordinate, old_slot)
+								completed_graphics: u64
+								vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
+								safe_frame := max(completed_graphics, sync.atomic_load(&active_ve.requested_frame))
+								append(&coarse_lod.retiring_graphics_slots, CoarseRetiringGraphicsSlot{
+									storage_slot_index  = old_slot,
+									release_frame_value = safe_frame + u64(config.frames_in_flight),
+								})
+								record.storage_slot_index = task.storage_slot_index
+								record.generation = task.generation
+								record.revision = task.revision
+								record.regenerating = false
+								record.dirty_pending = false
+								coarse_cached_set_slot(task.coordinate, task.storage_slot_index, false)
+								coarse_link_slot_neighbors(task.coordinate, task.storage_slot_index)
+								coarse_visible_mark_dirty_with_neighbors(task.coordinate)
+								coarse_lod.world_revision += 1
+								if current_revision != task.revision {
+									record.dirty_pending = true
+									append(&coarse_lod.dirty_retry, task.coordinate)
+								}
+							} else {
+								append(&coarse_lod.free_slots, task.storage_slot_index)
+								record.regenerating = false
+								record.dirty_pending = true
+								coarse_cached_set_slot(task.coordinate, record.storage_slot_index, false)
+								coarse_visible_mark_dirty(task.coordinate)
+								coarse_lod.stale_count += 1
+								append(&coarse_lod.dirty_retry, task.coordinate)
+							}
+						} else {
+							append(&coarse_lod.free_slots, task.storage_slot_index)
+							coarse_lod.stale_count += 1
+						}
+						coarse_lod.records[task.coordinate] = record
+						continue
+					}
+					if record.state == .GENERATING &&
+					   record.storage_slot_index == task.storage_slot_index &&
+					   record.generation == task.generation {
+						record.state = .CACHED
 						record.revision = task.revision
-						record.regenerating = false
-						record.dirty_pending = false
-						coarse_cached_set_slot(task.coordinate, task.storage_slot_index, false)
+						coarse_lod.records[task.coordinate] = record
+						coarse_cached_add(task.coordinate, task.storage_slot_index)
 						coarse_link_slot_neighbors(task.coordinate, task.storage_slot_index)
 						coarse_visible_mark_dirty_with_neighbors(task.coordinate)
 						coarse_lod.world_revision += 1
-						if current_revision != task.revision {
-							record.dirty_pending = true
-							append(&coarse_lod.dirty_retry, task.coordinate)
-						}
 					} else {
-						append(&coarse_lod.free_slots, task.storage_slot_index)
-						record.regenerating = false
-						record.dirty_pending = true
-						coarse_cached_set_slot(task.coordinate, record.storage_slot_index, false)
-						coarse_visible_mark_dirty(task.coordinate)
 						coarse_lod.stale_count += 1
-						append(&coarse_lod.dirty_retry, task.coordinate)
 					}
-				} else {
-					append(&coarse_lod.free_slots, task.storage_slot_index)
-					coarse_lod.stale_count += 1
 				}
-				coarse_lod.records[task.coordinate] = record
-				continue
+				coarse_lod.highest_completed_value = max(coarse_lod.highest_completed_value, batch.compute_timeline_value)
+				completed_count += 1
 			}
-			if record.state == .GENERATING &&
-			   record.storage_slot_index == task.storage_slot_index &&
-			   record.generation == task.generation {
-				record.state = .CACHED
-				record.revision = task.revision
-				coarse_lod.records[task.coordinate] = record
-				coarse_cached_add(task.coordinate, task.storage_slot_index)
-				coarse_link_slot_neighbors(task.coordinate, task.storage_slot_index)
-				coarse_visible_mark_dirty_with_neighbors(task.coordinate)
-				coarse_lod.world_revision += 1
-			} else {
-				coarse_lod.stale_count += 1
+			for &batch in coarse_lod.submitted_batches[0:completed_count] {
+				delete(batch.tasks)
 			}
+			remove_range(&coarse_lod.submitted_batches, 0, completed_count)
 		}
-		coarse_lod.highest_completed_value = max(coarse_lod.highest_completed_value, batch.compute_timeline_value)
-		completed_count += 1
-	}
-	for &batch in coarse_lod.submitted_batches[0:completed_count] {
-		delete(batch.tasks)
-	}
-	remove_range(&coarse_lod.submitted_batches, 0, completed_count)
 
-	for i := len(coarse_lod.retiring_compute_slots) - 1; i >= 0; i -= 1 {
-		if coarse_lod.retiring_compute_slots[i].release_timeline_value <= completed {
-			append(&coarse_lod.free_slots, coarse_lod.retiring_compute_slots[i].storage_slot_index)
-			unordered_remove(&coarse_lod.retiring_compute_slots, i)
+		for i := len(coarse_lod.retiring_compute_slots) - 1; i >= 0; i -= 1 {
+			if coarse_lod.retiring_compute_slots[i].release_timeline_value <= completed {
+				append(&coarse_lod.free_slots, coarse_lod.retiring_compute_slots[i].storage_slot_index)
+				unordered_remove(&coarse_lod.retiring_compute_slots, i)
+			}
 		}
 	}
 
-	completed_graphics: u64
-	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
-	for i := len(coarse_lod.retiring_graphics_slots) - 1; i >= 0; i -= 1 {
-		if coarse_lod.retiring_graphics_slots[i].release_frame_value <= completed_graphics {
-			append(&coarse_lod.free_slots, coarse_lod.retiring_graphics_slots[i].storage_slot_index)
-			unordered_remove(&coarse_lod.retiring_graphics_slots, i)
+	if len(coarse_lod.retiring_graphics_slots) > 0 {
+		completed_graphics: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
+		for i := len(coarse_lod.retiring_graphics_slots) - 1; i >= 0; i -= 1 {
+			if coarse_lod.retiring_graphics_slots[i].release_frame_value <= completed_graphics {
+				append(&coarse_lod.free_slots, coarse_lod.retiring_graphics_slots[i].storage_slot_index)
+				unordered_remove(&coarse_lod.retiring_graphics_slots, i)
+			}
 		}
 	}
 }
@@ -586,7 +593,8 @@ coarse_lod_report :: proc(camera_chunk: ChunkCoordinate) {
 	cached := len(coarse_lod.cached_entries)
 	priority_pending := len(coarse_lod.priority_tasks) - coarse_lod.priority_task_head
 	total_pending := priority_pending + coarse_lod.pending_task_count
-	if TracingIsConnected() {
+	if TracingIsConnected() &&
+	   (coarse_lod.last_plot_time == {} || time.duration_milliseconds(time.tick_since(coarse_lod.last_plot_time)) >= 4.0) {
 		oldest_task_ms: i64 = 0
 		now_tick := time.tick_now()
 		if priority_pending > 0 {
@@ -616,6 +624,7 @@ coarse_lod_report :: proc(camera_chunk: ChunkCoordinate) {
 		PlotInt("lod_queue_depth", i64(coarse_lod.submitted_batch_count) - i64(coarse_lod.highest_completed_value))
 		PlotInt("lod_transitions_active", i64(len(coarse_lod.transitions)))
 		PlotInt("lod_stale_edits", i64(coarse_lod.stale_edit_count))
+		coarse_lod.last_plot_time = now_tick
 	}
 	if time.duration_seconds(time.tick_since(coarse_lod.last_log_time)) >= 5.0 {
 		coarse_lod.last_log_time = time.tick_now()
@@ -943,10 +952,28 @@ coarse_lod_publish_visible :: proc(
 
 coarse_lod_has_work :: proc(camera_chunk: ChunkCoordinate) -> bool {
 	if !coarse_lod.initialized do return false
-	if coarse_lod.priority_task_head < len(coarse_lod.priority_tasks) || coarse_lod.pending_task_count > 0 do return true
-	if len(coarse_lod.cursor.pending_unload) > 0 || !coarse_lod.cursor.center_initialized do return true
-	if coarse_lod.cursor.center != camera_chunk || coarse_lod.cursor.position < len(coarse_lod.cursor.offsets) do return true
-	return false
+	cursor_active :=
+		len(coarse_lod.cursor.pending_unload) > 0 ||
+		!coarse_lod.cursor.center_initialized ||
+		coarse_lod.cursor.center != camera_chunk ||
+		coarse_lod.cursor.position < len(coarse_lod.cursor.offsets)
+	if cursor_active || (len(coarse_lod.dirty_retry) > 0 && len(coarse_lod.free_slots) > 0) do return true
+	has_pending_tasks :=
+		coarse_lod.priority_task_head < len(coarse_lod.priority_tasks) ||
+		coarse_lod.pending_task_count > 0
+	return has_pending_tasks && coarse_lod_can_submit_batch()
+}
+
+@(private)
+coarse_lod_can_submit_batch :: proc() -> bool {
+	return len(coarse_lod.submitted_batches) < COARSE_BATCHES_IN_FLIGHT
+}
+
+@(private)
+coarse_lod_has_in_flight_batches :: proc() -> bool {
+	return len(coarse_lod.submitted_batches) > 0 ||
+		len(coarse_lod.retiring_compute_slots) > 0 ||
+		len(coarse_lod.retiring_graphics_slots) > 0
 }
 
 @(private="file")

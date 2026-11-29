@@ -14,9 +14,10 @@ MirrorManager :: struct {
 	free_pages: [dynamic]u32,
 	pages:      map[ChunkCoordinate]^MirrorChunkPage,
 	ring:       []MirrorRingEntry,
-	stats_pages_live:  int,
-	stats_pool_misses: u64,
-	stats_ring_misses: u64,
+	stats_pages_live:    int,
+	stats_pool_misses:   u64,
+	stats_ring_misses:   u64,
+	pending_retry_count: i32,
 }
 
 
@@ -46,12 +47,17 @@ mirror_page_acquire :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) -> ^Mirror
 }
 
 mirror_service_retries :: proc(ve: ^VoxelEngine) {
+	if sync.atomic_load(&ve.mirror.pending_retry_count) == 0 do return
 	tracing_mutex_lock(&ve.mirror.mutex, &tracing_mirror_lock)
 	defer tracing_mutex_unlock(&ve.mirror.mutex, &tracing_mirror_lock)
+	remaining_retries: i32 = 0
 	for coord, page in ve.mirror.pages {
 		if page.state != .PENDING_READBACK || page.ring_slot >= 0 do continue
 		record, active := ve.active_chunks[coord]
-		if !active do continue
+		if !active {
+			remaining_retries += 1
+			continue
+		}
 		#partial switch record.state {
 		case .GENERATING:
 			mirror_try_attach_to_generation(ve, coord, record, page)
@@ -60,7 +66,11 @@ mirror_service_retries :: proc(ve: ^VoxelEngine) {
 		case:
 			mirror_schedule_export(ve, coord, record)
 		}
+		if page.state == .PENDING_READBACK && page.ring_slot < 0 {
+			remaining_retries += 1
+		}
 	}
+	sync.atomic_store(&ve.mirror.pending_retry_count, remaining_retries)
 }
 
 
@@ -173,6 +183,9 @@ mirror_reconcile_rejection :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rej
 	page.state = .PENDING_READBACK
 	if record, active := ve.active_chunks[coord]; active {
 		mirror_schedule_export(ve, coord, record)
+	}
+	if page.state == .PENDING_READBACK && page.ring_slot < 0 {
+		sync.atomic_add(&ve.mirror.pending_retry_count, 1)
 	}
 }
 
@@ -529,6 +542,9 @@ mirror_request_page_locked :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, rec
 		mirror_page_fill_empty(ve, coord, page)
 	case:
 		mirror_schedule_export(ve, coord, record)
+	}
+	if page.state == .PENDING_READBACK && page.ring_slot < 0 {
+		sync.atomic_add(&ve.mirror.pending_retry_count, 1)
 	}
 }
 

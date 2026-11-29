@@ -14,7 +14,7 @@ Mapa de instrumentação CPU, GPU, plots e locks do motor (`src/main.odin`, `src
   - `gfx_queue_submit`: `vkQueueSubmit2` da fila gráfica.
   - `present`: `engine.Present()`.
 - **Startup e gameplay/física na main**:
-  - `biomes_load` (ocorre antes de `TracingStartup()`, no-op quando `TRACY_DELAYED_INIT` está ativo), `assets_texture_decode`.
+  - `biomes_load` (ocorre antes de `TracingStartup()`, no-op quando `TRACY_DELAYED_INIT` está ativo), `assets_texture_decode`, `assets_texture_mip_generate` (`src/engine/texture_mips.odin`), `assets_texture_mip_upload` (`src/engine/voxel_gpu.odin`).
   - `gameplay_target_update` (chama `physics_raycast`), `gameplay_place_block`, `gameplay_remove_block`, `gameplay_jump`.
 
 ### Thread `voxel_worker`

@@ -29,6 +29,11 @@ ChunkRecord :: struct {
 	generation:         u32,
 }
 
+VisibleSetEntry :: struct {
+	coordinate:         ChunkCoordinate,
+	storage_slot_index: u32,
+}
+
 WorldSnapshotMeta :: struct {
 	publish_id:           u64,
 	published_frame:      u64,
@@ -89,7 +94,7 @@ VoxelEngine :: struct {
 	slot_generations:               []u32,
 	last_camera_chunk:              ChunkCoordinate,
 	streaming_cursor:               StreamingCursor,
-	visible_set:                    [dynamic]ChunkCoordinate,
+	visible_set:                    [dynamic]VisibleSetEntry,
 	visible_membership:             map[ChunkCoordinate]int,
 	visible_set_camera:             ChunkCoordinate,
 	visible_set_initialized:        bool,
@@ -276,91 +281,97 @@ voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
 }
 
 voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
-	completed_compute: u64
-	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.computeTimelineSemaphore, &completed_compute))
+	if len(ve.submitted_batches) > 0 || len(ve.retiring_compute_slots) > 0 {
+		completed_compute: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.computeTimelineSemaphore, &completed_compute))
 
-	tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
+		if len(ve.submitted_batches) > 0 && ve.submitted_batches[0].compute_timeline_value <= completed_compute {
+			tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
 
-	vk_check(
-		vma.InvalidateAllocation(
-			app.vmaAllocator,
-			voxel_gpu.chunk_result_flags.allocation,
-			0,
-			vk.DeviceSize(voxel_gpu.chunk_result_flags.size),
-		),
-	)
-	completed_count := 0
-	for b in ve.submitted_batches {
-		if b.compute_timeline_value > completed_compute do break
-		for task in b.tasks {
-			to_empty := false
-			if task.coordinate in ve.active_chunks {
-				rec := &ve.active_chunks[task.coordinate]
-				if rec.state == .GENERATING &&
-				   rec.storage_slot_index == task.storage_slot_index &&
-				   rec.generation == task.generation {
-					flags := voxel_gpu.chunk_result_flags_mapped[task.storage_slot_index]
-					_, has_pending := ve.edit.pending[task.coordinate]
-					if (flags & CHUNK_FLAG_EMPTY) != 0 && !has_pending {
-						to_empty = true
-					} else {
-						rec.state = .CACHED
-						full_link_slot_neighbors(ve, task.coordinate, task.storage_slot_index)
-						light_radius2 := i64(config.light_radius) * i64(config.light_radius)
-						if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= light_radius2 {
-							if light_slot_ensure(ve, task.coordinate, task.storage_slot_index) {
-								light_mark_dirty(ve, task.coordinate)
+			vk_check(
+				vma.InvalidateAllocation(
+					app.vmaAllocator,
+					voxel_gpu.chunk_result_flags.allocation,
+					0,
+					vk.DeviceSize(voxel_gpu.chunk_result_flags.size),
+				),
+			)
+			completed_count := 0
+			for b in ve.submitted_batches {
+				if b.compute_timeline_value > completed_compute do break
+				for task in b.tasks {
+					to_empty := false
+					if task.coordinate in ve.active_chunks {
+						rec := &ve.active_chunks[task.coordinate]
+						if rec.state == .GENERATING &&
+						   rec.storage_slot_index == task.storage_slot_index &&
+						   rec.generation == task.generation {
+							flags := voxel_gpu.chunk_result_flags_mapped[task.storage_slot_index]
+							_, has_pending := ve.edit.pending[task.coordinate]
+							if (flags & CHUNK_FLAG_EMPTY) != 0 && !has_pending {
+								to_empty = true
+							} else {
+								rec.state = .CACHED
+								full_link_slot_neighbors(ve, task.coordinate, task.storage_slot_index)
+								light_radius2 := i64(config.light_radius) * i64(config.light_radius)
+								if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= light_radius2 {
+									if light_slot_ensure(ve, task.coordinate, task.storage_slot_index) {
+										light_mark_dirty(ve, task.coordinate)
+									}
+								}
+								light_grid_publish(ve, task.coordinate, task.storage_slot_index)
+								vision_radius2 := i64(config.full_radius_vision) * i64(config.full_radius_vision)
+								if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= vision_radius2 {
+									rec.state = .RENDERABLE
+									visible_set_add(ve, task.coordinate, task.storage_slot_index)
+								}
 							}
 						}
-						light_grid_publish(ve, task.coordinate, task.storage_slot_index)
-						vision_radius2 := i64(config.full_radius_vision) * i64(config.full_radius_vision)
-						if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= vision_radius2 {
-							rec.state = .RENDERABLE
-							visible_set_add(ve, task.coordinate)
-						}
+					}
+
+					if task.mirror_ring_slot >= 0 {
+						mirror_materialize_from_ring(ve, task, b.compute_timeline_value)
+					}
+
+					if to_empty {
+						rec := &ve.active_chunks[task.coordinate]
+						rec.state = .EMPTY
+						rec.storage_slot_index = SLOT_INDEX_INVALID
+						append(&ve.free_storage_slots, task.storage_slot_index)
+						ve.empty_chunks_active += 1
+						ve.slots_saved_total += 1
 					}
 				}
+				ve.highest_completed_compute_value = max(ve.highest_completed_compute_value, b.compute_timeline_value)
+				completed_count += 1
 			}
-
-			if task.mirror_ring_slot >= 0 {
-				mirror_materialize_from_ring(ve, task, b.compute_timeline_value)
+			for &b in ve.submitted_batches[0:completed_count] {
+				delete(b.tasks)
 			}
-
-			if to_empty {
-				rec := &ve.active_chunks[task.coordinate]
-				rec.state = .EMPTY
-				rec.storage_slot_index = SLOT_INDEX_INVALID
-				append(&ve.free_storage_slots, task.storage_slot_index)
-				ve.empty_chunks_active += 1
-				ve.slots_saved_total += 1
-			}
+			remove_range(&ve.submitted_batches, 0, completed_count)
+			if completed_count > 0 do ve.world_revision += 1
+			tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 		}
-		ve.highest_completed_compute_value = max(ve.highest_completed_compute_value, b.compute_timeline_value)
-		completed_count += 1
-	}
-	for &b in ve.submitted_batches[0:completed_count] {
-		delete(b.tasks)
-	}
-	remove_range(&ve.submitted_batches, 0, completed_count)
-	if completed_count > 0 do ve.world_revision += 1
-	tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
 
-	for i := len(ve.retiring_compute_slots) - 1; i >= 0; i -= 1 {
-		if ve.retiring_compute_slots[i].release_timeline_value <= completed_compute {
-			append(&ve.free_storage_slots, ve.retiring_compute_slots[i].storage_slot_index)
-			unordered_remove(&ve.retiring_compute_slots, i)
+		for i := len(ve.retiring_compute_slots) - 1; i >= 0; i -= 1 {
+			if ve.retiring_compute_slots[i].release_timeline_value <= completed_compute {
+				append(&ve.free_storage_slots, ve.retiring_compute_slots[i].storage_slot_index)
+				unordered_remove(&ve.retiring_compute_slots, i)
+			}
 		}
 	}
 
-	completed_graphics: u64
-	vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
-	for i := len(ve.retiring_slots) - 1; i >= 0; i -= 1 {
-		if ve.retiring_slots[i].release_frame_value <= completed_graphics {
-			append(&ve.free_storage_slots, ve.retiring_slots[i].storage_slot_index)
-			unordered_remove(&ve.retiring_slots, i)
+	if len(ve.retiring_slots) > 0 || len(ve.retiring_light_slots) > 0 {
+		completed_graphics: u64
+		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.timelineSemaphore, &completed_graphics))
+		for i := len(ve.retiring_slots) - 1; i >= 0; i -= 1 {
+			if ve.retiring_slots[i].release_frame_value <= completed_graphics {
+				append(&ve.free_storage_slots, ve.retiring_slots[i].storage_slot_index)
+				unordered_remove(&ve.retiring_slots, i)
+			}
 		}
+		light_recycle_retiring_slots(ve, completed_graphics)
 	}
-	light_recycle_retiring_slots(ve, completed_graphics)
 }
 
 voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {
@@ -438,7 +449,7 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChu
 			chunk_record := &ve.active_chunks[coord]
 			if calculate_squared_distance(ve.last_camera_chunk, coord) <= vision_radius2 {
 				chunk_record.state = .RENDERABLE
-				visible_set_add(ve, coord)
+				visible_set_add(ve, coord, chunk_record.storage_slot_index)
 			} else {
 				chunk_record.state = .CACHED
 			}
@@ -446,27 +457,36 @@ voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChu
 		ve.visible_set_camera = ve.last_camera_chunk
 		ve.visible_set_initialized = true
 	}
+	coarse_active := coarse_lod.initialized
+	full_inner_limit_squared: i64 = 0
+	if coarse_active {
+		hysteresis := f64(config.lod_hysteresis_half_chunks) * 0.5
+		inner_radius := max(f64(config.lod_radius_full) - hysteresis, 0.0)
+		full_inner_limit_squared = i64(inner_radius * inner_radius)
+	}
 	transitions_active := len(coarse_lod.transitions) > 0
-	for coord in ve.visible_set {
-		record, found := ve.active_chunks[coord]
-		if !found || record.state != .RENDERABLE do continue
+	for entry in ve.visible_set {
 		if int(count) >= len(destination) do break
 
 		transition_mode: u32 = 0
 		transition_weight: u32 = 0
-		if coarse_lod.initialized {
-			chunk_distance2 := calculate_squared_distance(ve.last_camera_chunk, coord)
-			in_transition := false
-			if transitions_active {
-				transition_mode, transition_weight, in_transition = coarse_lod_full_transition(coord)
+		if coarse_active {
+			chunk_distance_squared := calculate_squared_distance(ve.last_camera_chunk, entry.coordinate)
+			if chunk_distance_squared > full_inner_limit_squared {
+				in_transition := false
+				if transitions_active {
+					transition_mode, transition_weight, in_transition = coarse_lod_full_transition(entry.coordinate)
+				}
+				if !in_transition && coarse_lod_is_coarse_level(entry.coordinate, chunk_distance_squared) && coarse_lod_ready(entry.coordinate) {
+					continue
+				}
 			}
-			if !in_transition && coarse_lod_is_coarse_level(coord, chunk_distance2) && coarse_lod_ready(coord) do continue
 		}
 
 		destination[count] = VisibleChunk {
-			chunk_world_origin = {coord.x * CHUNK_SIZE, coord.y * CHUNK_SIZE, coord.z * CHUNK_SIZE},
-			storage_slot_index = record.storage_slot_index,
-			neighbor_slots     = ve.slot_neighbors[record.storage_slot_index],
+			chunk_world_origin = {entry.coordinate.x * CHUNK_SIZE, entry.coordinate.y * CHUNK_SIZE, entry.coordinate.z * CHUNK_SIZE},
+			storage_slot_index = entry.storage_slot_index,
+			neighbor_slots     = ve.slot_neighbors[entry.storage_slot_index],
 			padding            = {transition_mode, transition_weight},
 		}
 		count += 1
@@ -661,22 +681,26 @@ streaming_unload_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 	delete_key(&ve.active_chunks, coord)
 }
 
-visible_set_add :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
-	if coord in ve.visible_membership do return
-	ve.visible_membership[coord] = len(ve.visible_set)
-	append(&ve.visible_set, coord)
+@(private="file")
+visible_set_add :: proc(ve: ^VoxelEngine, coordinate: ChunkCoordinate, storage_slot_index: u32) {
+	if existing_index, found := ve.visible_membership[coordinate]; found {
+		ve.visible_set[existing_index].storage_slot_index = storage_slot_index
+		return
+	}
+	ve.visible_membership[coordinate] = len(ve.visible_set)
+	append(&ve.visible_set, VisibleSetEntry{coordinate, storage_slot_index})
 }
 
 @(private)
-visible_set_remove :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
-	index, found := ve.visible_membership[coord]
+visible_set_remove :: proc(ve: ^VoxelEngine, coordinate: ChunkCoordinate) {
+	index, found := ve.visible_membership[coordinate]
 	if !found do return
-	last := pop(&ve.visible_set)
+	last_entry := pop(&ve.visible_set)
 	if index < len(ve.visible_set) {
-		ve.visible_set[index] = last
-		ve.visible_membership[last] = index
+		ve.visible_set[index] = last_entry
+		ve.visible_membership[last_entry.coordinate] = index
 	}
-	delete_key(&ve.visible_membership, coord)
+	delete_key(&ve.visible_membership, coordinate)
 }
 
 chunk_coordinate_from_world :: proc "contextless" (position: [3]f32) -> ChunkCoordinate {

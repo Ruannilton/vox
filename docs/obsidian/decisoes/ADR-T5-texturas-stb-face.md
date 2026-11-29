@@ -32,6 +32,8 @@ A API instalada usa `foreign import` de `../lib/stb_image.lib` no Windows; a bib
 
 ### Filtro
 
+*(Nota de superseção parcial — 2026-11-29: parcialmente supersedido pela [[ADR-T6-mipmaps-texturas-blocos|ADR-T6]] / [[VS-29-mipmaps-texturas-blocos|VS-29]] na **minificação**, mip levels e anisotropia opcional; `magFilter = NEAREST`, endereçamento `REPEAT` e sampler único compartilhado com o dummy PBR permanecem.)*
+
 - **Opção A — NEAREST mag/min (recomendada).** O sampler único compartilhado por albedo e dummy PBR usa `NEAREST`/`NEAREST`, `mipmapMode = NEAREST`, sem mip levels e `maxLod = 0`. Produz a estética pixelada pedida.
 - **Opção B — LINEAR.** Rejeitada por suavizar texels.
 - **Opção C — Samplers separados por material.** Complexidade sem necessidade nesta fatia.
@@ -59,3 +61,4 @@ Face "topo" significa **+Y mundial**, não eixo local após rotação. Plantas u
 ## Histórico
 
 - 2026-11-08 — ADR registrada como pendente com recomendação consolidada; bloqueia a aprovação da VS-21.
+- 2026-11-29 — **Nota de superseção parcial ([[ADR-T6-mipmaps-texturas-blocos|ADR-T6]] / [[VS-29-mipmaps-texturas-blocos|VS-29]]):** o ponto *Filtro* fica parcialmente supersedido na minificação (cadeia de mips CPU, `trilinear`/`nearest_mip_linear`/`nearest` e anisotropia opcional); `magFilter = NEAREST`, `REPEAT` e sampler único permanecem.

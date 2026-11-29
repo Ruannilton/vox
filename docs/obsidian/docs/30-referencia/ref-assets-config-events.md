@@ -2,7 +2,7 @@
 id: REF-ASSETS-CONFIG-EVENTS
 titulo: "Referência: voxel_assets + config + events + debug_paths"
 tipo: docs
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Referência — assets, config, eventos e caminhos de debug
@@ -15,7 +15,7 @@ Os quatro módulos rodam **antes da janela** (assets, config, debug paths) ou **
 
 ## Assets JSON (`src/engine/voxel_assets.odin`)
 
-O que é um bloco não está em Odin — está em `assets/blocks.json` (constante `ASSETS_DEFAULT_PATH`), que define `meshes`, `textures` e `blocks`. A narrativa do porquê (dados vs. código, fallback built-in, stb_image, sampler NEAREST) está em [[sistema-suporte]]; aqui é o contrato de parse e validação. Spec [[VS-12-assets-json|VS-12]], decisões [[ADR-A1-assets-json|ADR-A1]] e [[ADR-T5-texturas-stb-face|ADR-T5]]; complementos em [[VS-14-plantas-alpha-test-spawn|VS-14]] (`solid`), [[VS-19-fisica-solver-mirror|VS-19]] (física CPU-side) e [[VS-21-texturas-nearest-flip-stb-faces|VS-21]] (decode stb + 6 faces).
+O que é um bloco não está em Odin — está em `assets/blocks.json` (constante `ASSETS_DEFAULT_PATH`), que define `meshes`, `textures` e `blocks`. A narrativa do porquê (dados vs. código, fallback built-in, stb_image, mipmaps CPU e sampler configurável) está em [[sistema-suporte]]; aqui é o contrato de parse e validação. Spec [[VS-12-assets-json|VS-12]], decisões [[ADR-A1-assets-json|ADR-A1]], [[ADR-T5-texturas-stb-face|ADR-T5]] e [[ADR-T6-mipmaps-texturas-blocos|ADR-T6]]; complementos em [[VS-14-plantas-alpha-test-spawn|VS-14]] (`solid`), [[VS-19-fisica-solver-mirror|VS-19]] (física CPU-side), [[VS-21-texturas-nearest-flip-stb-faces|VS-21]] (decode stb + 6 faces) e [[VS-29-mipmaps-texturas-blocos|VS-29]] (cadeia de mips e `[textures]`).
 
 ### Constantes
 
@@ -36,7 +36,7 @@ Antes das structs, dois conceitos que você precisa ter em mente (o resto vem da
 Com isso:
 
 - `PhysicsDefinition :: struct { flags: u32, friction: f32, restitution: f32 }` — uma linha da tabela física **exclusivamente CPU-side** `voxel_physics` (indexada por block id, paralela ao registry std430). Invariante VS-19: nenhuma propriedade física vai ao shader; `BlockDefinition` permanece 48 B. Quem lê é o solver e o raycast ([[sistema-mirror-fisica]]).
-- `VoxelAssets :: struct` — o estado global `voxel_assets`: `loaded` (false = fallback built-in), `templates` (`[]MeshTemplate`, slot 0 = AR na posição 0 — invariante 2), `vertices`/`triangles`/`uvs` (pools formatados; triângulos packed com cull tag nos bits 24–26), `registry` (`[BLOCK_REGISTRY_CAPACITY]BlockDefinition`), `block_names` (por id; `""` quando o id não tem bloco), `texture_pixels`/`texture_width`/`texture_height`/`texture_layers` (RGBA8 único, w·h·4·layers na ordem de definição), `layer_of` (mapa nome→camada, privado ao build) e os contadores VS-21 `stats_textures_decoded`/`stats_texture_bytes`/`stats_decode_ms`.
+- `VoxelAssets :: struct` — o estado global `voxel_assets`: `loaded` (false = fallback built-in), `templates` (`[]MeshTemplate`, slot 0 = AR na posição 0 — invariante 2), `vertices`/`triangles`/`uvs` (pools formatados; triângulos packed com cull tag nos bits 24–26), `registry` (`[BLOCK_REGISTRY_CAPACITY]BlockDefinition`), `block_names` (por id; `""` quando o id não tem bloco), `texture_pixels`/`texture_width`/`texture_height`/`texture_layers` (RGBA8 único, w·h·4·layers na ordem de definição), `texture_mip_chain: Texture_Mip_Chain` (cadeia CPU nível-major gerada em `src/engine/texture_mips.odin` para upload e paridade nos caminhos JSON e built-in, liberada no teardown por `texture_mip_chain_destroy`), `layer_of` (mapa nome→camada, privado ao build) e os contadores VS-21 `stats_textures_decoded`/`stats_texture_bytes`/`stats_decode_ms`.
 - Structs de parse (espelham o schema do JSON, tags explícitas): `assets_json_mesh { name, vertices: [][3]f64, triangles: [][3]i64, cull_tags: []i64, uvs: [][2]f64 }`; `assets_json_texture { name, path }`; `assets_json_block { id: i64, name, mesh, transparent: bool, solid: Maybe(bool), physics: json.Value, texture: json.Value }` — `physics` e `texture` são `json.Value` porque o parse é manual (dois formatos de textura; validação campo a campo de física); `assets_json_doc` junta as três coleções.
 - `asset_tex_dim :: struct { name, width, height }` — dimensões por textura, para o relatório de divergência.
 
@@ -67,39 +67,46 @@ Os três builders rodam em sequência dentro de `assets_load`, cada um preenchen
 
 Este módulo responde a uma pergunta simples com uma resposta trabalhada: "quantos buffers de que tamanho?". A narrativa (seis parâmetros, derivações por esferas, validação de máquina) está em [[sistema-suporte]]; aqui, o contrato por procedure. Spec [[VS-08-config-ini-provisionamento|VS-08]], decisão [[ADR-C1-config-ini-provisionamento|ADR-C1]]; limite de formato em [[VS-09-visible-index-16-bits|VS-09]]. O `Config` global é carregado/validado **antes de `CreateEngine`** (erro fatal sai sem janela); a validação de máquina roda **após `create_vma_allocator`**.
 
-Antes das tabelas, uma mini-introdução do que "INI" é aqui: um arquivo de texto com seções `[streaming]` e `[compute]` e pares `chave=valor`, lido uma única vez no startup — não é relido em runtime, e não há outro mecanismo de configuração.
+Antes das tabelas, uma mini-introdução do que "INI" é aqui: um arquivo de texto com as seções `[streaming]`, `[compute]`, `[sync]`, `[lod]`, `[lighting]` e `[textures]` e pares `chave=valor`, lido uma única vez no startup — não é relido em runtime, e não há outro mecanismo de configuração.
 
 ### Constantes e estado
 
 - `CONFIG_DEFAULT_PATH = "vox.ini"`; `MIRROR_PAGE_FACTOR_NUM/DEN = 3/2` (folga do pool de páginas do mirror); `CONFIG_BUDGET_MARGIN_NUM/DEN = 9/10` (margem de segurança do budget device-local).
+- Constantes `[textures]` (VS-29): `TEXTURE_ANISOTROPY_MIN = 1`, `TEXTURE_ANISOTROPY_MAX = 16`, `TEXTURE_LOD_BIAS_MIN = -2.0`, `TEXTURE_LOD_BIAS_MAX = 2.0`, `TEXTURE_MAX_MIP_LEVELS_MAX = 9`.
+- `Texture_Filter_Mode :: enum { TRILINEAR, NEAREST_MIP_LINEAR, NEAREST }` — modos de minificação/mipmap da seção `[textures]`.
 - `config: Config` — o global efetivo. `config_path: string` — override pela flag `--config` (VS-07, parse em `events_init`).
 
 ### `Config :: struct`
 
-Cada campo diz de onde vem: os seis primeiros do INI, o resto **derivado** deles (a conta exata por trás de cada derivação está na narrativa de [[sistema-suporte]]):
+Cada campo diz de onde vem: parâmetros do INI e o resto **derivado** deles (a conta exata por trás de cada derivação está na narrativa de [[sistema-suporte]]):
 
 | Campo | Origem | Papel |
 | --- | --- | --- |
-| `radius_vision/generation/unload/simulation` | parâmetros (INI) | Raios de streaming em chunks. |
-| `chunks_per_batch`, `batches_in_flight` | parâmetros (INI) | Batching de compute. |
-| `visible_capacity` | derivado | `\|esfera(vision)\|` — chunks visíveis simultâneos. |
-| `resident_slots` | derivado | `\|esfera(unload)\| × 1,05` — slots residentes (retenção CAGED + transitório de aposentadoria B1; derivar de `generation` esgotaria o pool). |
+| `radius_vision/generation/unload/simulation` | parâmetros (`[streaming]`) | Raios de streaming em chunks. |
+| `shadow_distance`, `path_tracing_radius`, `light_max_jobs_per_frame` | parâmetros (`[streaming]` / `[lighting]`) | Alcance de sombras, GI e orçamento de relight. |
+| `lod_radius_full/coarse/coarse_unload`, `lod_transition_ms`, `lod_hysteresis_half_chunks` | parâmetros (`[lod]`) | Parâmetros do LOD coarse (VS-27). |
+| `chunks_per_batch`, `batches_in_flight`, `frames_in_flight` | parâmetros (`[compute]` / `[sync]`) | Batching de compute e frames em voo. |
+| `texture_mipmaps` (`true`), `texture_filter` (`.TRILINEAR`), `texture_anisotropy` (`8`), `texture_lod_bias` (`0.0`), `texture_max_mip_levels` (`0`) | parâmetros (`[textures]`, VS-29) | Geração de mips CPU e parâmetros do sampler (`create_block_texture_sampler`). |
+| `visible_capacity` | derivado | `\|esfera(full_radius_vision)\|` — chunks visíveis simultâneos. |
+| `resident_slots` | derivado | `⌈\|esfera(full_radius_unload)\| × 1,05⌉` — slots residentes (retenção CAGED + transitório de aposentadoria B1). |
 | `scratch_chunks` | derivado | `batches_in_flight × chunks_per_batch`. |
 | `mirror_pages` | derivado | `⌈\|esfera(simulation)\| × 1,5⌉`. |
 | `mirror_ring_slots` | derivado | `max(64, próxima potência de 2 ≥ scratch_chunks)`. |
 | `work_item_capacity` | derivado | `visible_capacity × BRICKS_PER_CHUNK`. |
 | `work_queue_slot_words` | derivado | `WORK_QUEUE_STATE_WORDS + work_item_capacity`. |
-| `provisioned_device_bytes` | validação de máquina | Bytes device somados em `config_validate_machine`. |
+| `provisioned_device_bytes` | validação de máquina | Bytes device somados em `config_validate_machine` (inclui cadeia de mipmaps do albedo). |
 
 ### Procedures
 
-- `config_load :: proc()` — thread main, pré-janela; quem `main` chama para transformar o INI no global `config`. Defaults (visão 8, geração 9, descarga 10, simulação 5, lote 16, lotes em voo 3); INI ausente → warning + defaults; presente → `config_parse_ini`; depois `config_derive_and_validate`, publica em `config` e loga. Erros fatais (`config_fatal` → exit 1) **antes de qualquer janela**.
-- `config_parse_ini(text, path, cfg)` (privado) — o parse estrito da narrativa: comentários `;` (linha inteira ou inline), seção `[nome]` malformada → fatal com `arquivo:linha`; seções fora de `streaming`/`compute` warn e são ignoradas; linha sem `=` → fatal; chave desconhecida → warn; valor inteiro u32 malformado → fatal com arquivo:linha. Chaves: `streaming.vision/generation/unload/simulation`, `compute.chunks_per_batch/batches_in_flight`.
-- `config_derive_and_validate(cfg)` (privado) — regras: `vision ∈ 1..25` (visible_index de 16 bits; vision=26 daria 73.525 > 65.535 — VS-09), `simulation ≥ 1`, `generation ≥ vision`, **histerese estrita** `generation < unload`, `chunks_per_batch ∈ 1..64`, `batches_in_flight ∈ 1..8`. Derivações: esferas via `sphere_count` (pontos inteiros com x²+y²+z² ≤ r²), `resident = ⌈esfera(unload) × 1,05⌉`, `mirror_pages = ⌈esfera(simulation) × 1,5⌉`, ring via `next_power_of_two` (piso 64). Tetos: capacidades derivadas cabem em u32, `resident ≤ 65535`, `scratch ≤ 256`, `work_item_capacity` em u32 — excesso é fatal com mensagem orientada.
-- `config_validate_machine :: proc()` — thread main, **após `create_vma_allocator`**, antes de qualquer provisionamento; o "a GPU aguenta?" da narrativa. Soma `config_device_bytes_required` (pools por slot residente, fila de trabalho por frame em voo, scratch, visíveis, jobs de geração, fixos — registry/templates/pools/dummy — e o residual VS-10 de feedback de flags) e compara com o **budget device-local do VMA × 0,9** (somado por heap device-local). Excesso → fatal com **sugestão**: iterar `unload` para baixo (piso `generation + 1`), economizando por slot removido; se o piso não basta, pede redução manual de vision/generation. OK → log `validação de máquina OK`.
-- `config_log_effective` (privado) — log dos 6 parâmetros + 6 capacidades derivadas.
+- `config_load :: proc()` — thread main, pré-janela; quem `main` chama para transformar o INI no global `config`. Defaults incluem `[textures]` (`mipmaps=true`, `filter=trilinear`, `anisotropy=8`, `lod_bias=0.0`, `max_mip_levels=0`); INI ausente → warning + defaults; presente → `config_parse_ini`; depois `config_derive_and_validate`, publica em `config` e loga. Erros fatais (`config_fatal` → exit 1) **antes de qualquer janela**.
+- `config_parse_ini(text, path, cfg)` (privado) — parse estrito: comentários `;` (linha inteira ou inline), seção `[nome]` malformada → fatal com `arquivo:linha`; seções fora de `streaming`/`compute`/`sync`/`lod`/`lighting`/`textures` emitem warning e são ignoradas; linha sem `=` → fatal; chave desconhecida → warn; valor malformado → fatal com arquivo:linha citando seção/chave. Em `[textures]` aceita `mipmaps` (`true|false`), `filter` (`trilinear|nearest_mip_linear|nearest`), `anisotropy` (`u32`), `lod_bias` (`f32`) e `max_mip_levels` (`u32`).
+- `config_derive_and_validate(cfg)` (privado) — além das regras de streaming/LOD/iluminação (`vision ∈ 1..25`, `simulation ≥ 1`, `generation ≥ vision`, `generation < unload`, `chunks_per_batch ∈ 1..64`, `batches_in_flight ∈ 1..8`, `frames_in_flight ∈ 2..MAX_FRAMES_IN_FLIGHT`), valida `[textures]`: `anisotropy ∈ 1..16`, `lod_bias ∈ -2.0..2.0` e `max_mip_levels ∈ 0..9` (qualquer violação é fatal citando `[textures]` e a chave).
+- `texture_mip_chain_level_count(width, height, max_mip_levels, mipmaps_enabled) -> u32` — contextless; retorna `1` se `!mipmaps_enabled`, senão `min(floor(log2(max(w,h))) + 1, max_mip_levels)` (quando `max_mip_levels > 0`).
+- `texture_mip_chain_total_bytes(width, height, layers, mip_levels) -> u64` — contextless; soma `max(1, w >> k) * max(1, h >> k) * layers * 4` para `k = 0 ..< mip_levels`.
+- `config_validate_machine :: proc()` — thread main, **após `create_vma_allocator`**, antes de qualquer provisionamento; o "a GPU aguenta?" da narrativa. Soma `config_device_bytes_required` — incluindo os bytes da cadeia de mipmaps do albedo (`texture_mip_chain_level_count` + `texture_mip_chain_total_bytes`, usando as dimensões do JSON quando `voxel_assets.loaded` ou `ALBEDO_PALETTE_LAYER_SIZE × ALBEDO_PALETTE_LAYERS` no built-in) — e compara com o **budget device-local do VMA × 0,9** (deduplicado por `heapIndex`). Excesso → fatal com sugestão. OK → log `validação de máquina OK`.
+- `config_log_effective` (privado) — log dos parâmetros efetivos (incluindo `[textures]`: `mipmaps`, `filter` via `texture_filter_name`, `anisotropy`, `lod_bias`, `max_mip_levels`) e capacidades derivadas.
 - `ConfigSummary() -> string` — resumo de uma linha para o AppInfo do Tracy (VS-15, REQ-TRC-04), para que cada captura carregue o contexto do run ([[sistema-suporte]]).
-- Helpers privados: `sphere_count(radius)` e `next_power_of_two(v)` (contextless), `config_fatal`.
+- Helpers privados: `texture_filter_name(filter)` (contextless), `sphere_count(radius)` e `next_power_of_two(v)` (contextless), `config_fatal`.
 
 **Sincronização**: todo o módulo é single-threaded por construção — escrita só em `config_load`/`config_validate_machine` (main, pré-loop); a worker e a GPU leem `config` como read-only depois.
 
@@ -176,4 +183,4 @@ Todo mundo precisa saber para onde ir o log, a telemetria, os JSONL de eventos e
 
 ## Leitura sugerida
 
-Se você chegou aqui direto, volte à narrativa: [[sistema-suporte]] (o porquê de assets/config/Tracy) e [[sistema-edicao-eventos]] (o bus e o journal E1). Macro: [[visao-geral]] (pipeline de um frame). Vizinhos de referência: [[ref-main]] (callbacks e handlers em `main`), [[ref-voxel-gpu]] (consumo de templates/texturas/capacidades — incluindo o registry std430 e o sampler construídos a partir destes dados), [[ref-voxel-types]] (structs de contrato). Genealogia: specs [[VS-07-eventos-input-replay|VS-07]], [[VS-08-config-ini-provisionamento|VS-08]], [[VS-12-assets-json|VS-12]], [[VS-21-texturas-nearest-flip-stb-faces|VS-21]]; decisões [[ADR-A1-assets-json|ADR-A1]], [[ADR-C1-config-ini-provisionamento|ADR-C1]], [[ADR-I1-bus-eventos-input-replay|ADR-I1]], [[ADR-T5-texturas-stb-face|ADR-T5]].
+Se você chegou aqui direto, volte à narrativa: [[sistema-suporte]] (o porquê de assets/config/Tracy) e [[sistema-edicao-eventos]] (o bus e o journal E1). Macro: [[visao-geral]] (pipeline de um frame). Vizinhos de referência: [[ref-main]] (callbacks e handlers em `main`), [[ref-voxel-gpu]] (consumo de templates/texturas/capacidades — incluindo o registry std430, a cadeia de mips e o sampler construídos a partir destes dados), [[ref-voxel-types]] (structs de contrato). Genealogia: specs [[VS-07-eventos-input-replay|VS-07]], [[VS-08-config-ini-provisionamento|VS-08]], [[VS-12-assets-json|VS-12]], [[VS-21-texturas-nearest-flip-stb-faces|VS-21]], [[VS-29-mipmaps-texturas-blocos|VS-29]]; decisões [[ADR-A1-assets-json|ADR-A1]], [[ADR-C1-config-ini-provisionamento|ADR-C1]], [[ADR-I1-bus-eventos-input-replay|ADR-I1]], [[ADR-T5-texturas-stb-face|ADR-T5]], [[ADR-T6-mipmaps-texturas-blocos|ADR-T6]].

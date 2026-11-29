@@ -786,6 +786,7 @@ rt_update_globals :: proc(frame_index: u32) {
 	history_invalid: f32 = 1.0
 	if voxel_rt.history_valid do history_invalid = 0.0
 	path_tracing_max_distance := f32(config.path_tracing_radius * CHUNK_SIZE)
+	albedo_mip_level: u32 = voxel_gpu.albedo_mip_levels - 1 if voxel_gpu.albedo_mip_levels > 0 else 0
 	globals := RtGlobals {
 		previous_view_projection_matrix = voxel_rt.previous_view_projection,
 		viewport_and_flags = {
@@ -801,6 +802,7 @@ rt_update_globals :: proc(frame_index: u32) {
 			voxel_rt.previous_camera_position.z,
 			0,
 		},
+		albedo_mip_level = albedo_mip_level,
 	}
 	slot := voxel_rt.rt_globals_ubo_mapped[int(frame_index % config.frames_in_flight) *
 	int(voxel_rt.rt_globals_alignment):]

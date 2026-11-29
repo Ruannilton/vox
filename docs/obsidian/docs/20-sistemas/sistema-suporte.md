@@ -2,7 +2,7 @@
 id: SISTEMA-SUPORTE
 titulo: Suporte — assets, config, telemetria, Tracy e versionamento
 tipo: docs
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Suporte
@@ -27,9 +27,15 @@ Uma textura pode ser uma **string** simples (as 6 faces iguais) ou um objeto com
 
 Quem decodifica as PNGs não é uma biblioteca Vulkan — é **stb_image**, a biblioteca de imagem single-header de Sean Barrett, amarrada no Odin. O motor a chama para cada textura e recebe pixels em **RGBA8**, aplicando um `flip_rows` explícito logo em seguida (VS-21). Por que stb_image e não um decoder nativo? Porque é dependência zero, funciona em qualquer plataforma, e decodificar PNG em startup é barato o bastante para não merecer um pipeline assíncrono. A carga é medida: os contadores `stats_textures_decoded`, `stats_texture_bytes` e `stats_texture_decode_ms` registram quantas, quantos bytes e quanto tempo.
 
-### O sampler NEAREST
+### Mipmaps CPU e o sampler configurável (VS-29)
 
-Com os pixels na mão, o motor cria um único sampler Vulkan — o objeto que diz à GPU **como** ler um texel. Ele vive em `voxel_gpu.texture_sampler` (campo da struct em `src/engine/voxel_gpu.odin`) e é criado com `vk.CreateSampler` logo após a imagem de paleta. Os parâmetros contam a história do estilo visual do motor: `NEAREST` em mag/min/mipmap (texel nítido, sem blur — voxel é pixel), `REPEAT` nos três eixos e `maxLod = 0` (uma única camada de mip, sem chain). O shader o recebe como array sampler nos bindings 8 e 9 do set 0 (`block_albedo_textures`, `block_pbr_textures` — esta última um dummy, ADR-B7). Um sampler só serve porque textura nunca é filtrada: mudar para LINEAR mudaria a cara do jogo inteiro.
+Com os pixels RGBA8 em mãos (seja do JSON em `upload_asset_textures` ou do fallback built-in em `upload_palette_textures`), o motor gera na CPU a cadeia completa de mipmaps em `src/engine/texture_mips.odin` (`texture_mip_chain_generate`, zone Tracy `assets_texture_mip_generate`):
+
+- **Cadeia nível-major e box filter REPEAT:** gera até `floor(log2(max(w,h))) + 1` níveis (limitados por `[textures] max_mip_levels` quando `> 0`, teto `TEXTURE_MIP_LEVELS_CAP = 9`), com redução por box filter sobre endereçamento `REPEAT` e pesos proporcionais em dimensões ímpares (sem exigir potência de 2), em aritmética inteira determinística no espaço UNORM armazenado.
+- **Preservação de cobertura alfa:** camadas totalmente opacas mantêm alfa `255`; camadas com algum texel `a < 255` (como plantas) ponderam RGB por alfa para evitar halo escuro e escalam o alfa do nível via busca binária Q8 (`find_alpha_scale_q8`) para preservar a fração de texels com `a ≥ 128` (limiar `0.5` do alpha-test).
+- **Upload e sampler único:** `upload_albedo_and_dummy_textures` sobe toda a cadeia para `albedo_palette_image` (zone `assets_texture_mip_upload`) e cria um único sampler Vulkan (`create_block_texture_sampler` em `src/engine/voxel_gpu.odin`) compartilhado entre `block_albedo_textures` (binding 8) e `block_pbr_textures` (binding 9, dummy 1×1, ADR-B7). A magnificação é sempre `NEAREST` (estética pixelada preservada), o endereçamento é `REPEAT` nos três eixos, e a minificação segue `[textures]` no INI (padrão `trilinear` + anisotropia `8`, `samplerAnisotropy` opcional no device com fallback `1` e warning se ausente). Com `mipmaps=false`, o motor gera `1` nível, `maxLod = 0`, `NEAREST/NEAREST` sem anisotropia — bit a bit equivalente à VS-21.
+
+Genealogia: ADR-A1, ADR-T5 (decode/flip/6 faces), ADR-T6 (mipmaps e filtragem de minificação), specs VS-12, VS-14 (planta/`solid`), VS-19 (física), VS-21 (texturas 6 faces), VS-29 (mipmaps).
 
 ### Física separada do render
 
@@ -51,7 +57,7 @@ O motor tem exatamente seis parâmetros de dimensionamento, e todos vêm do arqu
 
 ### Parse estrito
 
-`config_parse_ini` (em `src/engine/config.odin`) é intencionalmente rígido: só aceita as seções `[streaming]` e `[compute]` (outras geram warning e são ignoradas), comentários com `;`, e pares `chave=valor` com inteiro u32. Chave desconhecida → warning; linha malformada → fatal, com arquivo:linha na mensagem. A rigidez é um favor: config errada descoberta em startup custa segundos; descoberta em runtime custa uma tarde de debug.
+`config_parse_ini` (em `src/engine/config.odin`) aceita as seções `[streaming]`, `[compute]`, `[sync]`, `[lod]`, `[lighting]` e `[textures]` (outras geram warning e são ignoradas), comentários com `;`, e pares `chave=valor`. Na seção `[textures]` ([[VS-29-mipmaps-texturas-blocos|VS-29]]), as chaves `mipmaps` (`true|false`, padrão `true`), `filter` (`trilinear|nearest_mip_linear|nearest`, padrão `trilinear`), `anisotropy` (`1..16`, padrão `8`), `lod_bias` (`-2.0..2.0`, padrão `0.0`) e `max_mip_levels` (`0..9`, padrão `0` = cadeia completa) controlam geração de mips e filtragem de minificação. Chave desconhecida → warning; linha ou valor malformado / fora do intervalo → fatal, com arquivo:linha na mensagem. A rigidez é um favor: config errada descoberta em startup custa segundos; descoberta em runtime custa uma tarde de debug.
 
 ### Derivações: dos raios às capacidades
 
@@ -66,7 +72,7 @@ As validações de coerência garantem que essas esferas fazem sentido juntas: h
 
 ### Memory budget: a validação de máquina
 
-Antes de provisionar qualquer coisa, o motor pergunta à própria GPU: "você aguenta?". A rotina `config_validate_machine` roda **após `create_vma_allocator`** e soma `config_device_bytes_required` (pools, fila de trabalho, scratch, visíveis, jobs, fixos) para comparar com o **budget device-local** reportado pelo VMA — a alocadora de memória Vulkan (Vulkan Memory Allocator), biblioteca que gerencia as heaps de VRAM em vez de chamadas `vkAllocateMemory` individuais. O limite aceito é 90% do budget. Em excesso, fatal — com uma sugestão concreta: um novo raio de `unload` (piso em `generation + 1`). É o último portão antes da janela: erros fatais de config e assets sempre saem **antes do GLFW existir**, porque diagnosticar sem janela é imensamente mais fácil.
+Antes de provisionar qualquer coisa, o motor pergunta à própria GPU: "você aguenta?". A rotina `config_validate_machine` roda **após `create_vma_allocator`** e soma `config_device_bytes_required` (pools, fila de trabalho, scratch, visíveis, jobs, fixos e toda a cadeia de mipmaps do albedo via `texture_mip_chain_level_count` / `texture_mip_chain_total_bytes`) para comparar com o **budget device-local** reportado pelo VMA — a alocadora de memória Vulkan (Vulkan Memory Allocator), biblioteca que gerencia as heaps de VRAM em vez de chamadas `vkAllocateMemory` individuais. O limite aceito é 90% do budget. Em excesso, fatal — com uma sugestão concreta: um novo raio de `unload` (piso em `generation + 1`). É o último portão antes da janela: erros fatais de config e assets sempre saem **antes do GLFW existir**, porque diagnosticar sem janela é imensamente mais fácil.
 
 Genealogia: ADR-C1, spec VS-08 (depende da VS-05 para os budgets do VMA).
 
@@ -124,4 +130,4 @@ Fechamos com um detalhe de shutdown que parece pequeno e não é. No caminho nor
 
 - [[visao-geral]] para o macro do motor.
 - [[ref-assets-config-events]] (assets, config, eventos) e [[ref-physics-tracing]] (physics, tracing, telemetry) para os contratos por proced.
-- Genealogia: `../especificacoes/` (VS-05, VS-08, VS-12, VS-15, VS-16) e `../decisoes/` (T1, T3, T4, C1, A1).
+- Genealogia: `../especificacoes/` (VS-05, VS-08, VS-12, VS-15, VS-16, VS-21, VS-29) e `../decisoes/` (T1, T3, T4, T5, T6, C1, A1).

@@ -82,6 +82,9 @@ graph TD
     VS24 --> VS27
     VS15 --> VS28
     VS16 --> VS28
+    VS08 --> VS29
+    VS14 --> VS29
+    VS21 --> VS29
 ```
 
 ## Registro normativo
@@ -117,6 +120,7 @@ graph TD
 | [[VS-26-sparse-voxel-templates-rt|VS-26]] | VS-23, VS-24 (concluídas e verificadas) | ADR-PT2 (aceita em 2026-11-26) | — |
 | [[VS-27-lod-renderizacao-voxels|VS-27]] | VS-02, VS-03, VS-08, VS-15, VS-16, VS-18, VS-23, VS-24 (concluídas e verificadas) | ADR-LOD1 (aceita em 2026-11-26) | — |
 | [[VS-28-tracy-memory-ram-vram|VS-28]] | VS-15, VS-16 (implementadas; AC-02 manual da UI Tracy pendente) | — | — |
+| [[VS-29-mipmaps-texturas-blocos|VS-29]] | VS-08, VS-14, VS-21 (concluídas e verificadas) | ADR-T6 (aceita em 2026-11-29) | — |
 
 ## Decisões incorporadas
 
@@ -145,6 +149,7 @@ graph TD
 - ADR-UI1 (pendente, 2026-11-25): VS-25 propõe pacote `ui` desacoplado com microui, elementos de 64 B em SSBO por frame em voo, mesh shader e draw único em passe próprio. Entrada de texto, bindless, `perprimitive` e fusão com o passe do voxel ficam fora do MVP; a ADR bloqueia a aprovação da spec.
 - ADR-PT2 (aceita, 2026-11-26): VS-26 mantém o primário por meshlets e migra sombras/GI de templates `SPARSE_PRESENT` para DDA local sparse 32³, com `.vmesh` v3, bitmask/paleta/índices e bindings 8–11 do set 1. AO/block light, DDA mundial, E1 e bit de brick candidato permanecem inalterados; templates sem sparse usam fallback de triângulos.
 - ADR-LOD1 (aceita em 2026-11-26): VS-27 implementa mesh coarse visual 4× com grade 8³ por chunk, greedy particionado em regiões 2³, full até 8 e horizonte 24. Filas/slots próprios seguem B1 com timeline própria; E1 regenera a view por slot novo+swap; VS-23/VS-24 continuam no streaming full. Implementação F1–F3 concluída em 2026-11-27; validação (ACs, captura, commit) pendente do mantenedor.
+- ADR-T6 (aceita, 2026-11-29): VS-29 implementa cadeia de mipmaps gerada na CPU (box filter REPEAT + cor ponderada por alfa e preservação de cobertura para plantas), sampler configurável em `[textures]` (padrão trilinear + anisotropia 8, mag NEAREST preservado), `SampleGrad` no fragment antes do dither/discard e `SampleLevel` no último nível em `rt.slang`; implementação F0–F6 concluída, aguardando validação visual A/B (AC-06) e commit do mantenedor.
 
 ## Dependências transversais a registrar nas specs
 

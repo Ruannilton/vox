@@ -3,7 +3,7 @@ id: VS-29-TASKS
 titulo: Tarefas — mipmaps e filtragem de minificação nas texturas de blocos
 tipo: tarefas
 spec: VS-29
-status: nao-iniciada
+status: concluida
 ultima_atualizacao: 2026-11-29
 ---
 
@@ -13,13 +13,13 @@ Plano de execução da [[VS-29-mipmaps-texturas-blocos|VS-29]]. **Nenhuma etapa 
 
 ## Progresso
 
-- [ ] F0 — Baseline e riscos (VS-29-IMPL-01..02)
-- [ ] F1 — Simulação Python (VS-29-IMPL-03)
-- [ ] F2 — Configuração, features e provisionamento (VS-29-IMPL-04..05)
-- [ ] F3 — Geração CPU, upload multi-nível, sampler e paridade (VS-29-IMPL-06..08)
-- [ ] F4 — Shaders (VS-29-IMPL-09..10)
-- [ ] F5 — Validação integrada e documentação (VS-29-IMPL-11..12)
-- [ ] F6 — Captura Tracy, comparação e fechamento (VS-29-IMPL-13)
+- [x] F0 — Baseline e riscos (VS-29-IMPL-01..02)
+- [x] F1 — Simulação Python (VS-29-IMPL-03)
+- [x] F2 — Configuração, features e provisionamento (VS-29-IMPL-04..05)
+- [x] F3 — Geração CPU, upload multi-nível, sampler e paridade (VS-29-IMPL-06..08)
+- [x] F4 — Shaders (VS-29-IMPL-09..10)
+- [x] F5 — Validação integrada e documentação (VS-29-IMPL-11..12)
+- [ ] F6 — Captura Tracy, comparação e fechamento (VS-29-IMPL-13 — capturas, extração, comparação e tracking concluídos; aguardam apenas validação visual A/B do AC-06 e `git commit` final)
 
 ## Fase 0 — Baseline e riscos
 

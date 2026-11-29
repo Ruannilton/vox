@@ -2,7 +2,7 @@
 id: REF-VOXEL-GPU
 titulo: "Referência: voxel_gpu — repositório de recursos GPU"
 tipo: referencia
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Referência: `voxel_gpu` — repositório de recursos GPU
@@ -68,9 +68,10 @@ Estes são os 21 bindings do descriptor set (o que um descriptor set é: a "toma
 
 | Campo | Binding | Papel |
 | --- | --- | --- |
-| `albedo_palette_image` (+ allocation/view) | 8 | `Texture2DArray` R8G8B8A8: uma camada por textura de albedo (ordem de definição no JSON) ou as camadas de paleta procedural do fallback (VS-12). Uso `SAMPLED | TRANSFER_DST | TRANSFER_SRC` (o `SRC` é para o readback de paridade, VS-21). Decodificação das PNGs e estilo NEAREST: [[sistema-suporte]]. |
-| `pbr_dummy_image` (+ allocation/view) | 9 | Textura 1×1 preta que ocupa o slot PBR do layout — o caminho de amostragem PBR existe sem custo real. |
-| `texture_sampler` | 8/9 | `NEAREST` sem mipmaps (texel nítido, `maxLod = 0`), `REPEAT` nos 3 eixos (VS-21, REQ-TEX-03). O sampler (o objeto que diz à GPU *como* ler um texel) é único e serve aos dois bindings; a história visual dele está em [[sistema-suporte]]. |
+| `albedo_palette_image` (+ allocation/view) | 8 | `Texture2DArray` `R8G8B8A8_UNORM` multi-nível (`mipLevels = albedo_mip_levels`): uma camada por textura de albedo (ordem de definição no JSON) ou as camadas de paleta procedural do fallback (VS-12, VS-29). Uso `SAMPLED \| TRANSFER_DST \| TRANSFER_SRC` (o `SRC` é para o readback de paridade por nível, VS-21/VS-29). Decodificação e geração CPU de mips: [[sistema-suporte]]. |
+| `albedo_mip_levels` | — | `u32` retido em `VoxelGpu` com o total de níveis da cadeia carregada (`1` com `mipmaps=false`); alimenta `RtGlobals.albedo_mip_level` (`albedo_mip_levels - 1`) para `SampleLevel` em `rt.slang`. |
+| `pbr_dummy_image` (+ allocation/view) | 9 | Textura 1×1 preta (`1` nível) que ocupa o slot PBR do layout — o caminho de amostragem PBR existe sem custo real. |
+| `texture_sampler` | 8/9 | Criado por `create_block_texture_sampler(mip_levels)` conforme `[textures]`: `magFilter = NEAREST` sempre, `minFilter`/`mipmapMode` segundo `filter` (`trilinear`, `nearest_mip_linear` ou `nearest`), `maxLod = mip_levels - 1`, `mipLodBias` com clamp em `device_max_sampler_lod_bias`, anisotropia opcional (`samplerAnisotropy`, clamp em `device_max_sampler_anisotropy`, fallback `1` com warning) e `REPEAT` nos 3 eixos. Com `mipmaps = false` (`1` nível, `maxLod = 0`, `NEAREST`, sem anisotropia), reproduz a VS-21. |
 
 ### Vulkan "plumbing"
 
@@ -122,9 +123,11 @@ Nenhum buffer nasce de um `vk.CreateBuffer` solto: todos passam por estes helper
 | `gpu_buffer_create_host` | privada | Wrapper de `gpu_buffer_create_host_flags` com `HOST_ACCESS_SEQUENTIAL_WRITE | .MAPPED`. |
 | `gpu_buffer_create_host_flags` | privada | Cria buffer mapeado com flags VMA arbitrárias; retorna o ponteiro mapeado (`info.pMappedData`). É assim que nascem os "host-mapped" da tabela de buffers. |
 | `upload_to_device_buffer` | privada | Staging host-mapped → `CmdCopyBuffer` → submit na fila compute → `DeviceWaitIdle`. Caminho síncrono de upload; usado no init e nos readbacks. |
-| `gpu_image_2d_array_create` | privada | `R8G8B8A8_UNORM`, 1 mip, `OPTIMAL`, uso `SAMPLED|TRANSFER_DST|TRANSFER_SRC`. Se as famílias graphics/compute diferirem, `sharingMode = .CONCURRENT` com as duas famílias. |
-| `gpu_image_2d_array_view_create` | privada | View `D2_ARRAY` sobre todas as camadas. |
-| `upload_to_device_image` | privada | Staging → barrier `UNDEFINED→TRANSFER_DST_OPTIMAL` → `CmdCopyBufferToImage` → barrier `→SHADER_READ_ONLY_OPTIMAL` → submit + `DeviceWaitIdle`. |
+| `gpu_image_2d_array_create` | privada | `R8G8B8A8_UNORM`, `mipLevels = mip_levels`, `OPTIMAL`, uso `SAMPLED\|TRANSFER_DST\|TRANSFER_SRC`. Se as famílias graphics/compute diferirem, `sharingMode = .CONCURRENT` com as duas famílias. |
+| `gpu_image_2d_array_view_create` | privada | View `D2_ARRAY` cobrindo `levelCount = mip_levels` e todas as camadas. |
+| `upload_to_device_image` | privada | Staging → barrier `UNDEFINED→TRANSFER_DST_OPTIMAL` (`levelCount = mip_levels`) → `CmdCopyBufferToImage` com uma `vk.BufferImageCopy` por nível (todas as camadas) → barrier `→SHADER_READ_ONLY_OPTIMAL` (`dstStageMask = .ALL_COMMANDS`, `dstAccessMask = .SHADER_READ`, `levelCount = mip_levels`) → submit + `DeviceWaitIdle`. |
+| `upload_albedo_and_dummy_textures` | privada ao arquivo | Recebe `^Texture_Mip_Chain`: define `albedo_mip_levels`, cria `albedo_palette_image`/view, `pbr_dummy_image`/view (`1` nível), chama `create_block_texture_sampler(chain.level_count)` e sobe os dois buffers (zone Tracy `assets_texture_mip_upload` no upload do albedo). |
+| `create_block_texture_sampler` | privada ao arquivo | Função única (substitui os dois `vk.CreateSampler` anteriores) que configura `magFilter = .NEAREST` fixo, min/mip, `maxLod`, `mipLodBias` e anisotropia opcional a partir de `config` e dos limites em `app`. |
 | `load_shader_module` | privada | Lê arquivo `.spv` do disco e cria o `vk.ShaderModule`. |
 
 Todos os uploads/readbacks de debug usam `compute_command_buffers[0]` com `ONE_TIME_SUBMIT` e espera síncrona (`DeviceWaitIdle`/`QueueWaitIdle`) — código de init/validação, não de hot path. Nada disso acontece no meio de um frame.
@@ -138,12 +141,25 @@ Aqui está a ponte entre "clonei o repo" e "criei meu primeiro bloco", narrada e
 **Assets (`assets/blocks.json` presente):**
 - `upload_asset_templates` — templates, vértices (stride 16), triângulos e UVs do JSON para os pools 10–12 e 19.
 - `upload_asset_registry` — `voxel_assets.registry` (array de 256 `BlockDefinition`) para o binding 6.
-- `upload_asset_textures` — cria a `Texture2DArray` de albedo (uma camada por textura, ordem de definição), o dummy PBR 1×1 e o sampler; sobe `texture_pixels` já flipado. Zone Tracy `assets_texture_decode`. Caminho de amostragem (índice de camada + UV) idêntico ao do fallback — **zero mudança de shader** (REQ-AST-03/05).
+- `upload_asset_textures` — após decode/flip (zone `assets_texture_decode`), gera `voxel_assets.texture_mip_chain` via `texture_mip_chain_generate`, registra o resumo/cobertura com `texture_mip_chain_log("JSON", ...)` e chama `upload_albedo_and_dummy_textures` (cria a `Texture2DArray` multi-nível, o dummy PBR 1×1 e o sampler único). Caminho de amostragem idêntico ao do fallback — **zero mudança de shader** (REQ-AST-03/05, VS-29).
 
 **Fallback built-in (paridade total com o JSON):**
 - `upload_builtin_templates` — 3 templates: índice 0 = AR (`NO_TEMPLATE_UV_OFFSET`, nada emite), 1 = cubo (24 vértices, 12 triângulos, `TEMPLATE_FLAG_HAS_FLUSH_FACES`), 2 = planta (8 vértices, 4 triângulos). Monta os arrays de vértices/UVs (cubo 24 + planta 8 = 32) e triângulos packed (12 + 4 = 16), validando tudo com `validate_template` / `validate_template_uvs` (`log.assert`).
 - `upload_block_registry` — registry procedual: 1 = grama (cubo, top = camada 1 grama, demais faces camada 2 terra, ordem `FACE_NORMALS`), 2 = terra, 3 = pedra, 4 = planta (template cruz, `TRANSPARENT | NON_SOLID`, camada 4 — VS-14).
-- `upload_palette_textures` — paleta procedural `ALBEDO_PALETTE_LAYER_SIZE² × ALBEDO_PALETTE_LAYERS` camadas: 0 preto (AR), 1 grama, 2 terra, 3 pedra, 4 planta; mais o dummy PGR preto 1×1.
+- `upload_palette_textures` — gera a paleta procedural `ALBEDO_PALETTE_LAYER_SIZE² × ALBEDO_PALETTE_LAYERS` camadas (0 preto AR, 1 grama, 2 terra, 3 pedra, 4 planta), executa `texture_mip_chain_generate` + `texture_mip_chain_log("built-in", ...)` e chama `upload_albedo_and_dummy_textures` (mesmo caminho multi-nível do JSON, retendo `voxel_assets.texture_mip_chain` para paridade).
+
+### Cadeia de mipmaps CPU (`src/engine/texture_mips.odin`)
+
+Módulo dedicado (VS-29, REQ-MIP-01/02) que produz o buffer contíguo **nível-major** (nível → camadas → linhas) compartilhado entre o caminho JSON e o fallback built-in:
+
+| Símbolo | Papel |
+| --- | --- |
+| `TEXTURE_MIP_LEVELS_CAP` | Teto de níveis (`9`, cobrindo até `256×256` → `1×1`). |
+| `Texture_Mip_Level_Info` / `Texture_Mip_Chain` | Metadados por nível (`width`, `height`, `offset`, `size`), `pixels: []u8`, `level_count`, `total_bytes`, `mip0_bytes`, `generation_ms`. |
+| `texture_mip_chain_generate` | Zone Tracy `assets_texture_mip_generate`; redução determinística por box filter `REPEAT` com suporte a dimensões ímpares (pesos proporcionais), aritmética inteira no espaço UNORM; camadas com `a < 255` usam RGB ponderado por alfa e busca binária Q8 (`find_alpha_scale_q8`, limiar `128`) para preservar cobertura do alpha-test; camadas opacas mantêm `a = 255`. |
+| `texture_mip_chain_destroy` | Libera `chain.pixels` e zera a struct (chamada em `assets_destroy`). |
+| `texture_mip_fnv1a_64` | Hash FNV-1a de 64 bits (`proc "contextless"`) usado em `debug_texture_parity` por nível. |
+| `texture_mip_chain_log` | Loga dimensões, níveis, bytes, razão VRAM, tempo de geração e cobertura por nível das camadas com alfa. |
 
 ---
 
@@ -184,7 +200,7 @@ Fecho da visita: como o depósito se audita. **Readback** é a operação invers
 | Proc | Visibilidade | O que valida |
 | --- | --- | --- |
 | `debug_readback_validate` | privada | Escolhe um chunk concluído (preferência: página `MATERIALIZED` na faixa y ≤ 0) e faz dois readbacks. **(a)** `template_vertices` (+ `template_uvs` quando há assets) contra os dados-fonte (JSON ou built-ins — VS-12). **(b)** Header + occupancy + planos do slot; se a página do mirror está `MATERIALIZED`, decodifica o packed voxel a voxel (mesmo decode bit a bit de `tools/sim/pack_sim.py`) e compara com o grid denso u16 do mirror, incluindo o bit sólido (mirror exclui planta — VS-14). Sem página, só invariantes estruturais. Checa também o **invariante AR**: `palette[0] == 0`. |
-| `debug_texture_parity` | package | Readback da `albedo_palette_image` (barrier `SHADER_READ_ONLY_OPTIMAL → TRANSFER_SRC_OPTIMAL → …` de volta) e comparação byte a byte com `voxel_assets.texture_pixels` (flip incluído — VS-21, AC-01/AC-04). Executada ao final de todo `voxel_gpu_init`. Sem assets, checagem estrutural apenas (pula). |
+| `debug_texture_parity` | package | Readback multi-nível da `albedo_palette_image` (barriers `levelCount = mip_levels` e 1 `BufferImageCopy` por nível para `readback`), comparação byte a byte com `voxel_assets.texture_mip_chain.pixels` e log de hash FNV-1a (`texture_mip_fnv1a_64`) por nível — **cobre tanto JSON quanto built-in** (VS-21, VS-29 AC-02). Executada ao final de todo `voxel_gpu_init`. |
 | `debug_texture_validate` | package | Ponto de entrada público: apenas chama `debug_texture_parity`. |
 | `debug_validate_run` | package | Ponto de entrada público da validação packed×denso (a rotina é privada deste arquivo); usada pelo hook F7. |
 | `debug_readback_decode_voxels` | privada | Readback de header+planos e log do id decodificado de voxels locais específicos (diagnóstico pontual). |
@@ -215,4 +231,4 @@ Note que `generation_jobs`, `mesh_templates`, `template_vertices`, `template_tri
 ## Para ir mais fundo
 
 - [[visao-geral]] para o macro do motor, [[sistema-renderizacao]] para a narrativa dos passos por frame, [[sistema-suporte]] para assets/config/telemetria.
-- Genealogia: `../especificacoes/` (VS-08 para o dimensionamento, VS-12 para o fallback, VS-21 para texturas) e `../decisoes/`.
+- Genealogia: `../especificacoes/` (VS-08 para o dimensionamento, VS-12 para o fallback, VS-21 para texturas, VS-29 para mipmaps e filtragem) e `../decisoes/` (ADR-T5, ADR-T6).

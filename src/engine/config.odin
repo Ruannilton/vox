@@ -13,40 +13,56 @@ MIRROR_PAGE_FACTOR_NUMERATOR :: 3
 MIRROR_PAGE_FACTOR_DENOMINATOR :: 2
 CONFIG_BUDGET_MARGIN_NUMERATOR :: 9
 CONFIG_BUDGET_MARGIN_DENOMINATOR :: 10
+TEXTURE_ANISOTROPY_MIN :: 1
+TEXTURE_ANISOTROPY_MAX :: 16
+TEXTURE_LOD_BIAS_MIN :: f32(-2.0)
+TEXTURE_LOD_BIAS_MAX :: f32(2.0)
+TEXTURE_MAX_MIP_LEVELS_MAX :: 9
+
+Texture_Filter_Mode :: enum {
+	TRILINEAR,
+	NEAREST_MIP_LINEAR,
+	NEAREST,
+}
 
 Config :: struct {
-	radius_vision:              u32,
-	radius_generation:          u32,
-	radius_unload:              u32,
-	radius_simulation:          u32,
-	shadow_distance:            u32,
-	path_tracing_radius:        u32,
-	light_max_jobs_per_frame:   u32,
-	lod_radius_full:            u32,
-	lod_radius_coarse:          u32,
-	lod_radius_coarse_unload:   u32,
-	lod_transition_ms:          u32,
-	lod_hysteresis_half_chunks: u32,
-	chunks_per_batch:           u32,
-	batches_in_flight:          u32,
-	frames_in_flight:           u32,
-	full_radius_vision:         u32,
-	full_radius_generation:     u32,
-	full_radius_unload:         u32,
-	light_radius:               u32,
-	light_unload_radius:        u32,
-	light_resident_slots:       u32,
-	visible_capacity:           u32,
-	resident_slots:             u32,
-	scratch_chunks:             u32,
-	mirror_pages:               u32,
-	mirror_ring_slots:          u32,
-	work_item_capacity:         u32,
-	work_queue_slot_words:      u32,
-	coarse_visible_capacity:    u32,
-	coarse_resident_slots:      u32,
+	radius_vision:                u32,
+	radius_generation:            u32,
+	radius_unload:                u32,
+	radius_simulation:            u32,
+	shadow_distance:              u32,
+	path_tracing_radius:          u32,
+	light_max_jobs_per_frame:     u32,
+	lod_radius_full:              u32,
+	lod_radius_coarse:            u32,
+	lod_radius_coarse_unload:     u32,
+	lod_transition_ms:            u32,
+	lod_hysteresis_half_chunks:   u32,
+	chunks_per_batch:             u32,
+	batches_in_flight:            u32,
+	frames_in_flight:             u32,
+	texture_mipmaps:              bool,
+	texture_filter:               Texture_Filter_Mode,
+	texture_anisotropy:           u32,
+	texture_lod_bias:             f32,
+	texture_max_mip_levels:       u32,
+	full_radius_vision:           u32,
+	full_radius_generation:       u32,
+	full_radius_unload:           u32,
+	light_radius:                 u32,
+	light_unload_radius:          u32,
+	light_resident_slots:         u32,
+	visible_capacity:             u32,
+	resident_slots:               u32,
+	scratch_chunks:               u32,
+	mirror_pages:                 u32,
+	mirror_ring_slots:            u32,
+	work_item_capacity:           u32,
+	work_queue_slot_words:        u32,
+	coarse_visible_capacity:      u32,
+	coarse_resident_slots:        u32,
 	coarse_work_queue_slot_words: u32,
-	provisioned_device_bytes:   u64,
+	provisioned_device_bytes:     u64,
 }
 
 config: Config
@@ -95,6 +111,11 @@ config_load :: proc() {
 		chunks_per_batch           = 16,
 		batches_in_flight          = 3,
 		frames_in_flight           = 2,
+		texture_mipmaps            = true,
+		texture_filter             = .TRILINEAR,
+		texture_anisotropy         = 8,
+		texture_lod_bias           = 0.0,
+		texture_max_mip_levels     = 0,
 	}
 
 	file_data, read_error := os.read_entire_file_from_path(target_config_path, context.temp_allocator)
@@ -170,6 +191,40 @@ config_validate_machine :: proc() {
 	)
 }
 
+texture_mip_chain_level_count :: proc "contextless" (width, height, max_mip_levels: u32, mipmaps_enabled: bool) -> u32 {
+	if !mipmaps_enabled {
+		return 1
+	}
+	maximum_dimension := max(width, height)
+	if maximum_dimension == 0 {
+		return 1
+	}
+	full_levels: u32 = 0
+	remaining := maximum_dimension
+	for remaining > 0 {
+		full_levels += 1
+		remaining >>= 1
+	}
+	if max_mip_levels > 0 && max_mip_levels < full_levels {
+		return max_mip_levels
+	}
+	return full_levels
+}
+
+texture_mip_chain_total_bytes :: proc "contextless" (width, height, layers, mip_levels: u32) -> u64 {
+	if width == 0 || height == 0 || layers == 0 || mip_levels == 0 {
+		return 0
+	}
+	total_bytes: u64 = 0
+	for level_index in 0 ..< mip_levels {
+		shift_amount := min(level_index, 31)
+		level_width := max(u64(1), u64(width) >> shift_amount)
+		level_height := max(u64(1), u64(height) >> shift_amount)
+		total_bytes += level_width * level_height * u64(layers) * 4
+	}
+	return total_bytes
+}
+
 @(private)
 config_device_bytes_required :: proc() -> u64 {
 	slots := u64(config.resident_slots)
@@ -223,10 +278,26 @@ config_device_bytes_required :: proc() -> u64 {
 		max(u64(len(voxel_assets.sparse_palettes)) * size_of(u32), 16) +
 		max(u64(len(voxel_assets.sparse_colors)) * size_of(u8), 16)
 
-	albedo_bytes := u64(ALBEDO_PALETTE_LAYERS) * u64(ALBEDO_PALETTE_LAYER_SIZE) * u64(ALBEDO_PALETTE_LAYER_SIZE) * 4
+	albedo_width := u32(ALBEDO_PALETTE_LAYER_SIZE)
+	albedo_height := u32(ALBEDO_PALETTE_LAYER_SIZE)
+	albedo_layers := u32(ALBEDO_PALETTE_LAYERS)
 	if voxel_assets.loaded {
-		albedo_bytes = u64(voxel_assets.texture_width) * u64(voxel_assets.texture_height) * u64(voxel_assets.texture_layers) * 4
+		albedo_width = voxel_assets.texture_width
+		albedo_height = voxel_assets.texture_height
+		albedo_layers = voxel_assets.texture_layers
 	}
+	albedo_mip_levels := texture_mip_chain_level_count(
+		albedo_width,
+		albedo_height,
+		config.texture_max_mip_levels,
+		config.texture_mipmaps,
+	)
+	albedo_bytes := texture_mip_chain_total_bytes(
+		albedo_width,
+		albedo_height,
+		albedo_layers,
+		albedo_mip_levels,
+	)
 	rt_screen_images := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1) * 64
 	ui_ssbo := frames * 1024 * 1024 + 16384
 
@@ -352,6 +423,29 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 			configuration.lod_hysteresis_half_chunks,
 		)
 	}
+	if configuration.texture_anisotropy < TEXTURE_ANISOTROPY_MIN || configuration.texture_anisotropy > TEXTURE_ANISOTROPY_MAX {
+		config_fatal(
+			"[textures] anisotropy = {} fora do intervalo válido {}..{}",
+			configuration.texture_anisotropy,
+			TEXTURE_ANISOTROPY_MIN,
+			TEXTURE_ANISOTROPY_MAX,
+		)
+	}
+	if !(configuration.texture_lod_bias >= TEXTURE_LOD_BIAS_MIN && configuration.texture_lod_bias <= TEXTURE_LOD_BIAS_MAX) {
+		config_fatal(
+			"[textures] lod_bias = {} fora do intervalo válido {:.1f}..{:.1f}",
+			configuration.texture_lod_bias,
+			TEXTURE_LOD_BIAS_MIN,
+			TEXTURE_LOD_BIAS_MAX,
+		)
+	}
+	if configuration.texture_max_mip_levels > TEXTURE_MAX_MIP_LEVELS_MAX {
+		config_fatal(
+			"[textures] max_mip_levels = {} fora do intervalo válido 0..{}",
+			configuration.texture_max_mip_levels,
+			TEXTURE_MAX_MIP_LEVELS_MAX,
+		)
+	}
 
 	hysteresis_margin := (configuration.lod_hysteresis_half_chunks + 1) / 2 + 1
 	desired_full_vision := max(
@@ -461,7 +555,7 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={}",
+		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={} | [textures]: mipmaps={} filter={} anisotropy={} lod_bias={:.2f} max_mip_levels={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
@@ -491,6 +585,11 @@ config_log_effective :: proc() {
 		config.lod_hysteresis_half_chunks,
 		config.coarse_visible_capacity,
 		config.coarse_resident_slots,
+		config.texture_mipmaps,
+		texture_filter_name(config.texture_filter),
+		config.texture_anisotropy,
+		config.texture_lod_bias,
+		config.texture_max_mip_levels,
 	)
 }
 
@@ -510,7 +609,7 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 				config_fatal("{}:{}: seção malformada '{}' (esperado [nome])", path, line_index + 1, line)
 			}
 			section = line[1:len(line) - 1]
-			if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" {
+			if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" && section != "textures" {
 				log.warnf("{}:{}: seção desconhecida '[{}]'; chaves nela serão ignoradas", path, line_index + 1, section)
 			}
 			continue
@@ -523,7 +622,67 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 		key := strings.trim_space(line[:equals_index])
 		value_raw := strings.trim_space(line[equals_index + 1:])
 
-		if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" {
+		if section != "streaming" && section != "compute" && section != "sync" && section != "lod" && section != "lighting" && section != "textures" {
+			continue
+		}
+
+		if section == "textures" {
+			switch key {
+			case "mipmaps":
+				if value_raw == "true" {
+					configuration.texture_mipmaps = true
+				} else if value_raw == "false" {
+					configuration.texture_mipmaps = false
+				} else {
+					config_fatal(
+						"{}:{}: valor malformado '{}' para '[textures] mipmaps' (esperado true ou false)",
+						path, line_index + 1, value_raw,
+					)
+				}
+			case "filter":
+				switch value_raw {
+				case "trilinear":
+					configuration.texture_filter = .TRILINEAR
+				case "nearest_mip_linear":
+					configuration.texture_filter = .NEAREST_MIP_LINEAR
+				case "nearest":
+					configuration.texture_filter = .NEAREST
+				case:
+					config_fatal(
+						"{}:{}: valor malformado '{}' para '[textures] filter' (esperado trilinear, nearest_mip_linear ou nearest)",
+						path, line_index + 1, value_raw,
+					)
+				}
+			case "anisotropy":
+				parsed_value, parse_ok := strconv.parse_u64(value_raw, 10)
+				if !parse_ok || parsed_value > u64(max(u32)) {
+					config_fatal(
+						"{}:{}: valor malformado '{}' para '[textures] anisotropy' (esperado inteiro entre 1 e 16)",
+						path, line_index + 1, value_raw,
+					)
+				}
+				configuration.texture_anisotropy = u32(parsed_value)
+			case "lod_bias":
+				parsed_bias, parse_ok := strconv.parse_f32(value_raw)
+				if !parse_ok {
+					config_fatal(
+						"{}:{}: valor malformado '{}' para '[textures] lod_bias' (esperado número real entre -2.0 e 2.0)",
+						path, line_index + 1, value_raw,
+					)
+				}
+				configuration.texture_lod_bias = parsed_bias
+			case "max_mip_levels":
+				parsed_value, parse_ok := strconv.parse_u64(value_raw, 10)
+				if !parse_ok || parsed_value > u64(max(u32)) {
+					config_fatal(
+						"{}:{}: valor malformado '{}' para '[textures] max_mip_levels' (esperado inteiro entre 0 e 9)",
+						path, line_index + 1, value_raw,
+					)
+				}
+				configuration.texture_max_mip_levels = u32(parsed_value)
+			case:
+				log.warnf("{}:{}: chave desconhecida '[textures] {}'; ignorada", path, line_index + 1, key)
+			}
 			continue
 		}
 
@@ -574,6 +733,19 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 		}
 		destination_field^ = u32(parsed_value)
 	}
+}
+
+@(private="file")
+texture_filter_name :: proc "contextless" (filter: Texture_Filter_Mode) -> string {
+	switch filter {
+	case .TRILINEAR:
+		return "trilinear"
+	case .NEAREST_MIP_LINEAR:
+		return "nearest_mip_linear"
+	case .NEAREST:
+		return "nearest"
+	}
+	return "trilinear"
 }
 
 @(private)

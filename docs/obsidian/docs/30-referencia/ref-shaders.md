@@ -2,7 +2,7 @@
 id: REF-SHADERS
 titulo: "Referência: shaders Slang (bindings, structs, entry points)"
 tipo: referencia
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Referência: shaders Slang
@@ -26,6 +26,7 @@ Os shaders vivem em `src/assets/shaders/`:
 - `common.slang` — a fonte única de verdade de constantes, layouts e helpers, importado por todos os outros;
 - `voxel.slang` — worldgen + pack (geração e compressão de chunks);
 - `render.slang` — fila de trabalho, mesh e fragment (o frame);
+- `rt.slang` — path tracing da GI em compute (`rt_trace`, `rt_accumulate`, `rt_denoise`);
 - `edit.slang` — aplicação de edições do jogador (E1);
 - `lib/FastNoiseLite.slang` — biblioteca de ruído da worldgen.
 
@@ -92,6 +93,7 @@ Cada struct abaixo existe duas vezes — em Slang e em Odin — e os `#assert`s 
 | `EditChunkJob` | 16 B | `storage_slot_index`, `first_edit`, `edit_count` (≤1024), padding. |
 | `MeshVertex` | saída do mesh shader | `clip_position` (SV_Position), `world_position` (normais por derivadas), `block_id`, `uv` (TEXCOORD0; `(-1,-1)` = sentinela triplanar). 10 componentes, distante do limite de `maxMeshOutputComponents`. |
 | `TargetHighlight` (binding 21) | 16 B, UBO | `target_voxel` int3 + `target_valid` (VS-20). |
+| `RtGlobals` (`rt.slang`, set 1 binding 7) | 128 B (`#assert` 128; `albedo_mip_level` @112) | `previous_view_projection_matrix` @0 (64 B), `viewport_and_flags` @64, `gi_parameters` @80, `previous_camera_position` @96, `albedo_mip_level` uint @112 (último nível de mip do albedo: `albedo_mip_levels - 1` ou `0`, VS-29), `padding_0..2` @116..124. |
 
 ### Push constants — `PushConstants`, 92 B
 
@@ -189,7 +191,9 @@ A distinção que organiza tudo aqui: **ocupado** responde "há algum bloco nest
 
 ### Amostragem
 
-- **`sample_triplanar_albedo` (render.slang)** — projeção triplanar: pesos `|n|` normalizados, amostra `zy/xz/xy` da camada do bloco, combinação ponderada. Fallback quando UV é a sentinela — mods procedurais sem unwrap continuam funcionando (VS-11).
+- **`AlbedoGradients` / `compute_albedo_gradients` (`render.slang`)** — struct (`uv_ddx`, `uv_ddy`, `world_pos_ddx`, `world_pos_ddy`) calculada por `ddx`/`ddy` de `input.uv` e `input.world_position` no topo de `shade_voxel` e `depth_prepass`, em fluxo uniforme e **antes** de `lod_transition_discard` e de qualquer branch (VS-29, REQ-MIP-08).
+- **`face_normal_from_derivatives` (`render.slang`)** — calcula `normalize(cross(world_pos_ddx, world_pos_ddy))` a partir dos gradientes já avaliados no topo e corrige o sinal com `faceforward` pela câmera.
+- **`fetch_albedo` e `sample_triplanar_albedo` (`render.slang`)** — recebem `AlbedoGradients` e executam `block_albedo_textures.SampleGrad(...)` (1 chamada UV com `uv_ddx`/`uv_ddy` em `fetch_albedo` e 3 projeções `zy/xz/xy` com `world_pos_ddx`/`world_pos_ddy` em `sample_triplanar_albedo`); **nenhum `Sample` implícito permanece em `render.slang`**.
 
 ---
 
@@ -259,16 +263,22 @@ Aqui a malha nasce. Um workgroup recebe um item da fila e deve fabricar os vért
 - **Emissão de vértices:** posição local rotacionada (`rotate_vertex_yaw` por `def.rotation`), + `voxel_min_world`, clip via VP; `uv = template_uvs[uv_offset + i]` ou sentinela `(-1,-1)` (sem pool → triplanar, VS-11).
 - **Emissão de triângulos:** índices 3×8 bits + offset do primeiro vértice; reaplica o culling com a `face_mask` compartilhada — o que foi contado no passo de contagem é exatamente o que é emitido.
 
-### `shade_voxel` — fragment
+### `shade_voxel` e `depth_prepass` — fragment
 
 Por fim, o pixel. A história de um fragment:
 
-1. **A normal por derivadas de tela** (`ddx/ddy` de `world_position`) — em vez de carregar um atributo por vértice, a normal sai da geometria vizinha na tela; correção de sinal por `faceforward` pela câmera (Vulkan y-down aponta para dentro — sem correção o topo recebia a face errada, VS-21).
-2. **Face por eixo dominante** (REQ-TEX-06): maior `|componente|`; empate determinístico Y, X, Z; sinal escolhe ±; seleciona `albedo_faces[face_index]` (camada por face em `FACE_NORMALS`). Por eixo dominante? O mesh shader emite faces alinhadas ao voxel — a normal do triângulo *é* um eixo.
-3. **Amostragem:** com UV (`uv.x >= 0`) amostra por UV; com a sentinela, triplanar.
-4. **Alpha-test** (REQ-PLT-01): bloco `TRANSPARENT` descarta `albedo.a < 0.5` — cutout opaco, sem blending (CULL_MODE_NONE permanece).
-5. **Shading** Lambert + ambiente 0.2 + `emission_color` (campos PBR `base_roughness`/`base_metallic` e binding 9 ainda não usados no shading — dummy ADR-B7).
-6. **Realce do alvo** (VS-20): `target_valid && floor(world_position) == target_voxel` → `color × 1.4`.
+1. **Gradientes e normal no topo** (`compute_albedo_gradients(input)` e `face_normal_from_derivatives(...)`) — `ddx`/`ddy` de `uv` e `world_position` são calculados em fluxo uniforme **antes** de `lod_transition_discard` e de qualquer branch; a correção de sinal por `faceforward` pela câmera garante normal outward em Vulkan y-down (VS-21, VS-29).
+2. **Dither de transição LOD** (`lod_transition_discard`) — Bayer 4×4 (VS-27), idêntico em `shade_voxel` e `depth_prepass`.
+3. **Face por eixo dominante** (REQ-TEX-06): maior `|componente|`; empate determinístico Y, X, Z; sinal escolhe ±; seleciona `albedo_faces[face_index]` (camada por face em `FACE_NORMALS`). Por eixo dominante? O mesh shader emite faces alinhadas ao voxel — a normal do triângulo *é* um eixo.
+4. **Amostragem `SampleGrad`:** `resolve_albedo` → `fetch_albedo` usa `SampleGrad` por UV (`uv.x >= 0`) ou delega para `sample_triplanar_albedo` (`SampleGrad` em `zy/xz/xy`).
+5. **Alpha-test** (REQ-PLT-01): bloco `TRANSPARENT` descarta `albedo.a < 0.5` — cutout opaco, sem blending (`CULL_MODE_NONE` permanece). `depth_prepass` sai cedo para blocos opacos após o `lod_transition_discard`, e aplica o mesmo `resolve_albedo(...).a < 0.5` nos transparentes.
+6. **Saída G-buffer MRT** (VS-24): `gbuffer0` (posição mundo + `block_id`), `gbuffer1` (normal + `base_metallic`), `gbuffer2` (albedo RGB + `base_roughness`), combinados no `composite` com iluminação direta, GI e realce do alvo (VS-20).
+
+---
+
+## `rt.slang` — path tracing da GI (compute)
+
+- **`rt_sample_triplanar_albedo(world_position, world_normal, texture_layer, mip_level)`** — projeta nas três faces (`zy`, `xz`, `xy`) usando **`block_albedo_textures.SampleLevel(..., float(rt_globals.albedo_mip_level))`** (3 chamadas `SampleLevel` com o último nível `mip_levels - 1`, ou `0` quando `mipmaps = false` — ADR-T6 D7-B, REQ-MIP-09). Nenhum `Sample` implícito permanece em `rt.slang`, eliminando a capability `ComputeDerivativeGroupQuadsKHR` do `rt.spv`.
 
 ---
 
@@ -308,7 +318,7 @@ Quando você mudar um shader, estas são as âncoras a atualizar junto:
 
 | Contrato | Onde |
 | --- | --- |
-| Tamanhos/offsets das structs std430 (`ChunkGenerationJob` 32, `ChunkHeader` 2064, `BlockDefinition` 80 com `albedo_faces` @12 e `emission_color` @48, `MeshTemplate` 32, `VisibleChunk` 48, `EditChunkJob` 16, `VoxelPushConstants` 92) | `#assert`s em `src/engine/voxel_types.odin:201–210`. |
+| Tamanhos/offsets das structs std430 (`ChunkGenerationJob` 32, `ChunkHeader` 2064, `BlockDefinition` 80 com `albedo_faces` @12 e `emission_color` @48, `MeshTemplate` 32, `VisibleChunk` 48, `EditChunkJob` 16, `RtGlobals` 128 com `albedo_mip_level` @112, `VoxelPushConstants` 92) | `#assert`s em `src/engine/voxel_types.odin:318–342`. |
 | Constantes numéricas (`OCCUPANCY_WORDS_PER_CHUNK`, `MATERIAL_WORDS_PER_CHUNK`, etc.) | Redeclaradas em `src/engine/voxel_types.odin:13–18` e usadas no dimensionamento de buffers em `voxel_gpu.odin` e `config.odin`. |
 | Bindings 0–21 e descriptor set | Writes em `voxel_gpu_init` ([[ref-voxel-gpu]] — seção "Descriptor set"); binding 21 como `UNIFORM_BUFFER_DYNAMIC`. |
 | Orçamento mesh (256v/192t) e validação de templates | `validate_template` / `validate_template_uvs` (`log.assert`) nos uploads de `voxel_gpu.odin`. |
@@ -320,7 +330,7 @@ Quando você mudar um shader, estas são as âncoras a atualizar junto:
 
 ## Origem (specs e ADRs)
 
-- VS-00 (fundação Vulkan), VS-01 (streaming generate/pack), VS-02 (task/mesh/templates), VS-03 (edição E1), VS-04 (mirror C2), VS-06 (culling/frustum), VS-08 (config/INI), VS-09 (visible index 16 bits), VS-10 (chunks vazios/virtuais), VS-11 (UVs/templates), VS-12 (assets JSON), VS-13 (heightmap/mirror), VS-14 (plantas/alpha-test), VS-20 (gameplay/seleção), VS-21 (texturas/faces) — em `docs/obsidian/especificacoes/`.
+- VS-00 (fundação Vulkan), VS-01 (streaming generate/pack), VS-02 (task/mesh/templates), VS-03 (edição E1), VS-04 (mirror C2), VS-06 (culling/frustum), VS-08 (config/INI), VS-09 (visible index 16 bits), VS-10 (chunks vazios/virtuais), VS-11 (UVs/templates), VS-12 (assets JSON), VS-13 (heightmap/mirror), VS-14 (plantas/alpha-test), VS-20 (gameplay/seleção), VS-21 (texturas/faces), VS-24 (GI/path tracing), VS-27 (LOD coarse/dither), VS-29 (mipmaps/`SampleGrad`/`SampleLevel`) — em `docs/obsidian/especificacoes/`.
 
 ## Para ir mais fundo
 

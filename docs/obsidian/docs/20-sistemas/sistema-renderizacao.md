@@ -2,7 +2,7 @@
 id: SISTEMA-RENDERIZACAO
 titulo: Renderização
 tipo: docs
-ultima_atualizacao: 2026-11-09
+ultima_atualizacao: 2026-11-29
 ---
 
 # Renderização
@@ -88,9 +88,9 @@ Scan em groupshared dá os offsets de vértice/triângulo de cada thread; thread
 
 `shade_voxel` (`render.slang:233`) pinta um pixel. Seis passos:
 
-1. **Normal por derivadas de tela** (`ddx`/`ddy` de `world_position`), corrigida por `faceforward` pela câmera. Detalhe sutil que a VS-21 corrigiu: a derivada aponta para *dentro*; sem o sinal, a seleção de face trocava +/− (convenção y-down de Vulkan).
+1. **Gradientes e normal no topo do fragment** (`compute_albedo_gradients` e `face_normal_from_derivatives`, antes de `lod_transition_discard` e de qualquer branch): `shade_voxel` e `depth_prepass` calculam `ddx`/`ddy` de `input.uv` e `input.world_position` em fluxo uniforme (`AlbedoGradients`) e corrigem a normal com `faceforward` pela câmera. Calcular antes do dither/discard evita derivadas indefinidas na seleção de mip level em quads parcialmente descartados ([[ADR-T6-mipmaps-texturas-blocos|ADR-T6]], [[VS-29-mipmaps-texturas-blocos|VS-29]]). Detalhe sutil que a VS-21 corrigiu: sem o sinal, a derivada aponta para *dentro* (convenção y-down de Vulkan) e trocava +/−.
 2. **Camada por face** — a "**face selection**": o eixo dominante da normal mundial (maior |componente|; empate determinístico Y, X, Z; sinal escolhe ±) indexa `BlockDefinition.albedo_faces[6]` em ordem `FACE_NORMALS` (+X, −X, +Y, −Y, +Z, −Z). Por eixo dominante e não por face real do triângulo? Porque o mesh shader emite faces alinhadas ao voxel — a normal do triângulo *é* um eixo; extrair o eixo da derivada de tela é mais barato que carregar um atributo de face por vértice. E "topo" é +Y mundial, não eixo local após rotação — a textura de cima de um bloco rotacionado continua sendo a de cima.
-3. **Amostragem NEAREST** (sampler único, `maxLod = 0`) — estética pixelada deliberada; texturas decodificadas por stb com flip Y explícito ([[ADR-T5-texturas-stb-face|ADR-T5]]). Com UV amostra a camada por UV; com a sentinela, cai no triplanar sobre posição mundo.
+3. **Amostragem com `SampleGrad` e cadeia de mipmaps** ([[VS-29-mipmaps-texturas-blocos|VS-29]], [[ADR-T6-mipmaps-texturas-blocos|ADR-T6]]): `fetch_albedo` e `sample_triplanar_albedo` recebem `AlbedoGradients` e usam `SampleGrad` sobre `block_albedo_textures` (UV usa `uv_ddx`/`uv_ddy`; triplanar usa `world_pos_ddx`/`world_pos_ddy` em `zy`, `xz` e `xy`) — não há `Sample` implícito em `render.slang`. O sampler único usa sempre `magFilter = NEAREST` (preservando a estética pixelada de perto, [[ADR-T5-texturas-stb-face|ADR-T5]]) e minificação configurável via `[textures]` (padrão `trilinear` + anisotropia `8`). No compute de GI (`rt.slang`), `rt_sample_triplanar_albedo` usa `SampleLevel` explícito no último nível (`rt_globals.albedo_mip_level`), sem depender de derivadas em compute.
 4. **Alpha-test cutout** ([[VS-14-plantas-alpha-test-spawn|VS-14]], [[ADR-P1-plantas-alpha-test-spawn|ADR-P1]]): blocos com `BLOCK_DEFINITION_FLAG_TRANSPARENT` descartam fragmentos com `albedo.a < 0.5` (limiar fixo). **Alpha-test** é o nome da técnica: em vez de blending translúcido (que exigiria ordenar os fragmentos de trás para frente), o pixel é opaco ou não existe — a folha da planta tem borda ou não tem. Sem blending nem ordenação; `CULL_MODE_NONE` permanece (as duas faces das plantas em X são necessárias). A solidez é separada (`NON_SOLID`, bit 1) da ocupação: uma planta ocupa o voxel (você não pode colocar outro bloco ali) mas não é sólida (você atravessa).
 5. **Shading**: Lambert com luz direcional fixa + ambiente 0.2 + `emission_color`.
 6. **Highlight da mira** ([[VS-20-gameplay-selecao-construcao-pulo|VS-20]]): `floor(world_position)` igual ao voxel-alvo publicado no UBO `target_highlight` (binding 21, offset dinâmico por frame) clareia a cor em 1.4×; `target_valid = 0` (miss/fora da bolha) é bit a bit o caminho antigo — por bit a bit? Para que o shader seja uma única linha de multiplicação, sem branch.
@@ -115,6 +115,6 @@ O ring de 2 frames da fila de trabalho só é reescrito após a timeline gráfic
 
 ## Para ir mais fundo
 
-Specs: [[VS-02-task-mesh-templates|VS-02]] (templates + fila), [[VS-06-culling-frustum|VS-06]] (frustum), [[VS-09-visible-index-16-bits|VS-09]] (item 16 bits), [[VS-11-uvs-templates|VS-11]] (UVs), [[VS-14-plantas-alpha-test-spawn|VS-14]] (alpha-test), [[VS-20-gameplay-selecao-construcao-pulo|VS-20]] (highlight), [[VS-21-texturas-nearest-flip-stb-faces|VS-21]] (faces/NEAREST/flip).
-ADRs: B10 (fila global), B11 (frustum no builder), B12 (visible_index 16 bits), B2 (fronteiras), U1 (UVs com fallback), P1 (cutout), T5 (stb/flip/NEAREST/6 faces).
+Specs: [[VS-02-task-mesh-templates|VS-02]] (templates + fila), [[VS-06-culling-frustum|VS-06]] (frustum), [[VS-09-visible-index-16-bits|VS-09]] (item 16 bits), [[VS-11-uvs-templates|VS-11]] (UVs), [[VS-14-plantas-alpha-test-spawn|VS-14]] (alpha-test), [[VS-20-gameplay-selecao-construcao-pulo|VS-20]] (highlight), [[VS-21-texturas-nearest-flip-stb-faces|VS-21]] (faces/NEAREST/flip), [[VS-29-mipmaps-texturas-blocos|VS-29]] (mipmaps/SampleGrad/SampleLevel).
+ADRs: B10 (fila global), B11 (frustum no builder), B12 (visible_index 16 bits), B2 (fronteiras), U1 (UVs com fallback), P1 (cutout), T5 (stb/flip/NEAREST/6 faces), T6 (mipmaps e filtragem de minificação).
 Referência: [[ref-voxel-render]] (Odin), [[ref-shaders]] (Slang: bindings, structs, entry points).
