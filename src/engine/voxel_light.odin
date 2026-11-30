@@ -51,6 +51,7 @@ light_manager_destroy :: proc(ve: ^VoxelEngine) {
 }
 
 light_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32) -> u32 {
+	if !config.legacy_block_light do return 0
 	tracing_mutex_lock(&ve.light_stage_mutex, &tracing_light_lock)
 	defer tracing_mutex_unlock(&ve.light_stage_mutex, &tracing_light_lock)
 	frame_slot := int(frame_index % config.frames_in_flight)
@@ -76,6 +77,36 @@ light_update_globals :: proc(
 	ZoneN("light.globals_update")
 	frame_idx := int(frame_index % config.frames_in_flight)
 	grid_min := published_light_grid_min if has_published else ChunkCoordinate{max(i32), max(i32), max(i32)}
+
+	voxel_entity_light_begin_frame(frame_index, camera_position)
+	if torch_enabled {
+		// bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+		torch_meta := u32(LIGHT_TYPE_POINT) | LIGHT_FLAG_CAST_SHADOWS | (u32(1) << 12)
+		voxel_light_submit_entity(LightInstance{
+			position        = {camera_position.x, camera_position.y - 0.25, camera_position.z},
+			range           = LIGHT_TORCH_RADIUS,
+			color_intensity = {LIGHT_TORCH_COLOR.x * 4.5, LIGHT_TORCH_COLOR.y * 4.5, LIGHT_TORCH_COLOR.z * 4.5},
+			packed_meta     = torch_meta,
+			param_vec       = {0, 1, 0},
+			param_scalar    = 0.35,
+			emitter_voxel   = {min(i32), min(i32), min(i32)},
+			packed_extra    = 0,
+		})
+	}
+
+	entity_light_flags: u32 = ENTITY_LIGHT_GLOBAL_FLAG_ENABLED
+	if config.lighting_direct_restir do entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR
+	if config.legacy_block_light do entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT
+	if voxel_entity_light.history_valid do entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID
+	if voxel_entity_light.history_index != 0 do entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG
+
+	origin_cell := [4]i32{
+		floor_div_i32(i32(camera_position.x), ENTITY_LIGHT_GRID_CELL_SIZE) - ENTITY_LIGHT_GRID_DIM_X / 2,
+		floor_div_i32(i32(camera_position.y), ENTITY_LIGHT_GRID_CELL_SIZE) - ENTITY_LIGHT_GRID_DIM_Y / 2,
+		floor_div_i32(i32(camera_position.z), ENTITY_LIGHT_GRID_CELL_SIZE) - ENTITY_LIGHT_GRID_DIM_Z / 2,
+		ENTITY_LIGHT_GRID_CELL_SIZE,
+	}
+
 	globals := LightGlobals{
 		sun_direction = LIGHT_SUN_DIRECTION,
 		sun_color = LIGHT_SUN_COLOR,
@@ -83,15 +114,11 @@ light_update_globals :: proc(
 		sky_horizon = LIGHT_SKY_HORIZON,
 		grid_min_chunk = {grid_min.x, grid_min.y, grid_min.z, 0},
 		grid_dim_chunks = {LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0},
-		params = {f32(config.shadow_distance) * f32(CHUNK_SIZE), LIGHT_AO_STRENGTH, LIGHT_BLOCK_LIGHT_STRENGTH, 0},
-		counts = {0, debug_mode, 0, 0},
-	}
-	if torch_enabled {
-		globals.counts[0] = 1
-		globals.dynamic_light_position_radius[0] = {
-			camera_position.x, camera_position.y - 0.25, camera_position.z, LIGHT_TORCH_RADIUS,
-		}
-		globals.dynamic_light_color[0] = LIGHT_TORCH_COLOR
+		params = {f32(config.shadow_distance) * f32(CHUNK_SIZE), LIGHT_AO_STRENGTH, LIGHT_BLOCK_LIGHT_STRENGTH, f32(app.currentTime)},
+		counts = {voxel_entity_light.submitted_entity_count[frame_idx], debug_mode, entity_light_flags, config.max_light_instances},
+		entity_grid_origin_cell = origin_cell,
+		entity_grid_dims = {ENTITY_LIGHT_GRID_DIM_X, ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, ENTITY_LIGHT_GRID_CELL_COUNT},
+		viewport_and_frame = {app.presentation.width, app.presentation.height, u32(app.tick), frame_index % config.frames_in_flight},
 	}
 	slot := voxel_gpu.light_globals_ubo_mapped[frame_idx * int(voxel_gpu.light_globals_alignment):]
 	(cast(^LightGlobals)&slot[0])^ = globals
@@ -135,6 +162,7 @@ light_service_grid :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
 
 @(private)
 light_slot_ensure :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, storage_slot_index: u32) -> bool {
+	if !config.legacy_block_light do return false
 	if coord in ve.light_slots do return true
 	if len(ve.free_light_slots) == 0 {
 		if !ve.light_slots_starved {
@@ -176,6 +204,7 @@ light_recycle_retiring_slots :: proc(ve: ^VoxelEngine, completed_graphics: u64) 
 
 @(private)
 light_mark_dirty :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
+	if !config.legacy_block_light do return
 	if coord in ve.light_slots {
 		ve.light_dirty[coord] = {}
 	}
@@ -192,6 +221,7 @@ light_needs_staging :: proc(ve: ^VoxelEngine) -> bool {
 
 @(private)
 light_stage_jobs :: proc(ve: ^VoxelEngine) {
+	if !config.legacy_block_light do return
 	ZoneN("light.jobs_build")
 	if TracingIsConnected() {
 		PlotInt("light_slots_used", i64(len(ve.light_slots)))
@@ -298,6 +328,7 @@ light_pack_grid_slots :: proc "contextless" (storage_slot_index: u32, light_slot
 
 @(private="file")
 light_service_bubble :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {
+	if !config.legacy_block_light do return
 	if camera_chunk == ve.last_light_camera_chunk && !ve.light_slots_starved do return
 
 	light_radius2 := i64(config.light_radius) * i64(config.light_radius)

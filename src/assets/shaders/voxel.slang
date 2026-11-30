@@ -88,6 +88,9 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
     for (uint i = thread; i < HEAVY_BRICK_WORDS_PER_CHUNK; i += PACK_THREADS) {
         occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + i] = 0u;
     }
+    for (uint i = thread; i < CHUNK_EMITTER_MASK_WORDS_PER_SLOT; i += PACK_THREADS) {
+        chunk_emitter_masks[slot * CHUNK_EMITTER_MASK_WORDS_PER_SLOT + i] = 0u;
+    }
     DeviceMemoryBarrierWithGroupSync();
 
     uint step_count = BRICKS_PER_CHUNK / PACK_THREADS;
@@ -99,6 +102,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
         uint solidity = 0;
         uint opacity = 0;
         bool brick_has_heavy = false;
+        bool brick_has_emitter = false;
         uint part_verts[4] = { 0u, 0u, 0u, 0u };
         uint part_tris[4]  = { 0u, 0u, 0u, 0u };
 
@@ -113,7 +117,8 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
 
                 BlockDefinition def = global_block_registry[block_id];
                 if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u) solidity |= 1u << bit_idx;
-                if ((def.flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_TRANSPARENT)) == 0u) opacity |= 1u << bit_idx;
+                if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u && block_occludes_light(def)) opacity |= 1u << bit_idx;
+                if (def.emitter_def_index != 0u) brick_has_emitter = true;
                 MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
                 if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
                     ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
@@ -138,6 +143,11 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_idx >> 5u)],
                 1u << (brick_idx & 31u)
             );
+        }
+        if (brick_has_emitter) {
+            uint emitter_base = slot * CHUNK_EMITTER_MASK_WORDS_PER_SLOT;
+            InterlockedOr(chunk_emitter_masks[emitter_base + (brick_idx >> 5u)], 1u << (brick_idx & 31u));
+            InterlockedOr(chunk_emitter_masks[emitter_base + 32u], 1u << (brick_idx >> 5u));
         }
 
         uint half_verts  = max(part_verts[0] + part_verts[1], part_verts[2] + part_verts[3]);

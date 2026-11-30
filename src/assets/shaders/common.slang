@@ -81,7 +81,34 @@ static const uint HEAVY_DISPATCH_STRIDE_X     = 32768;
 static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT = 1;
 
 static const uint BLOCK_DEFINITION_FLAG_NON_SOLID = 2;
+static const uint BLOCK_DEFINITION_FLAG_CAST_SHADOWS = 4;
 static const uint NO_TEMPLATE_UV_OFFSET = 0xFFFFFFFFu;
+
+static const uint LIGHT_EMITTER_CAPACITY               = 256;
+static const uint CHUNK_EMITTER_MASK_WORDS_PER_SLOT    = 33;
+static const uint LIGHT_TYPE_POINT                     = 0;
+static const uint LIGHT_TYPE_SPOT                      = 1;
+static const uint LIGHT_TYPE_DIRECTIONAL               = 2;
+static const uint LIGHT_TYPE_AURA                      = 3;
+static const uint LIGHT_FLAG_CAST_SHADOWS              = 1u << 4u;
+static const uint LIGHT_FLAG_LOCAL_ROTATION            = 1u << 5u;
+static const uint LIGHT_FLAG_FLICKER                   = 1u << 6u;
+static const uint LIGHT_FLAG_AURA_BOX                  = 1u << 7u;
+static const int  ENTITY_LIGHT_GRID_DIM_X              = 64;
+static const int  ENTITY_LIGHT_GRID_DIM_Y              = 32;
+static const int  ENTITY_LIGHT_GRID_DIM_Z              = 64;
+static const int  ENTITY_LIGHT_GRID_CELL_SIZE          = 8;
+static const uint ENTITY_LIGHT_GRID_CELL_COUNT         = 131072;
+static const uint MAX_ENTITY_LIGHT_GRID_INDICES        = 1048576;
+static const uint MAX_LIGHTS_PER_GRID_CELL             = 256;
+static const uint LIGHT_ID_TABLE_CAPACITY              = 65536;
+static const uint MAX_DYNAMIC_ENTITY_LIGHTS            = 1024;
+static const uint LIGHT_STATE_WORDS_PER_FRAME          = 16;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_ENABLED           = 1u << 0u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR     = 1u << 1u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT = 1u << 2u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID  = 1u << 3u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG      = 1u << 4u;
 
 static const uint NEIGHBOR_SLOT_INVALID       = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID           = 0xFFFFu;
@@ -165,7 +192,7 @@ struct BlockDefinition {
     uint   flags;
     uint   albedo_faces[6];
     uint   rotation;
-    uint   padding_2;
+    uint   emitter_def_index;
     uint   padding_3;
     float3 emission_color;
     float  base_roughness;
@@ -173,6 +200,28 @@ struct BlockDefinition {
     uint   padding_4;
     uint   padding_5;
     uint   padding_6;
+};
+
+struct LightEmitterDefinition {
+    float3 color;
+    float  intensity;
+    float3 local_offset;
+    float  range;
+    float3 direction;
+    uint   type_and_flags; // bits 0..3 = light_type | bits 4..15 = flags
+    float4 shape_params;
+    float4 anim_params;
+};
+
+struct LightInstance {
+    float3 position;
+    float  range;
+    float3 color_intensity;
+    uint   packed_meta; // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+    float3 param_vec;
+    float  param_scalar;
+    int3   emitter_voxel;
+    uint   packed_extra;
 };
 
 struct MeshTemplate {
@@ -361,10 +410,11 @@ struct LightGlobals {
     float4 sky_horizon;
     int4   grid_min_chunk;
     int4   grid_dim_chunks;
-    float4 params;          // x: shadow_max_distance, y: ao_strength, z: block_light_strength
-    float4 dynamic_light_position_radius[2];
-    float4 dynamic_light_color[2];
-    uint4  counts;          // x: dynamic_light_count, y: debug_mode (0 normal, 1 sombra, 2 AO, 3 block light)
+    float4 params;
+    uint4  counts;
+    int4   entity_grid_origin_cell;
+    uint4  entity_grid_dims;
+    uint4  viewport_and_frame;
 };
 [[vk::binding(25, 0)]] ConstantBuffer<LightGlobals>  light_globals;
 // bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index (0xFFFF = inválido)
@@ -385,6 +435,19 @@ struct LightGlobals {
 [[vk::binding(37, 0)]] RWStructuredBuffer<CoarseChunkHeader> coarse_chunk_headers;
 [[vk::binding(38, 0)]] StructuredBuffer<VisibleCoarseChunk>  coarse_visible_chunks;
 [[vk::binding(39, 0)]] RWStructuredBuffer<uint>              coarse_work_queue;
+[[vk::binding(40, 0)]] StructuredBuffer<LightEmitterDefinition> light_emitter_definitions;
+[[vk::binding(41, 0)]] RWStructuredBuffer<uint>              chunk_emitter_masks;
+
+[[vk::binding(0, 3)]] RWStructuredBuffer<uint>               light_state;
+[[vk::binding(1, 3)]] RWStructuredBuffer<LightInstance>      light_instances;
+[[vk::binding(2, 3)]] StructuredBuffer<LightInstance>        dynamic_entity_lights;
+[[vk::binding(3, 3)]] RWStructuredBuffer<uint2>              light_id_table;
+[[vk::binding(4, 3)]] RWStructuredBuffer<uint2>              light_grid_headers;
+[[vk::binding(5, 3)]] RWStructuredBuffer<uint>               light_grid_indices;
+[[vk::binding(6, 3)]] RWStructuredBuffer<uint4>              di_reservoirs_a;
+[[vk::binding(7, 3)]] RWStructuredBuffer<uint4>              di_reservoirs_b;
+[[vk::binding(8, 3)]] RWTexture2D<float4>                    direct_radiance_image;
+[[vk::binding(9, 3)]] RWTexture2D<float4>                    direct_filtered_image;
 
 // sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).
 [[vk::binding(8, 1)]] StructuredBuffer<SparseTemplateDescriptor> sparse_template_descriptors;
@@ -608,10 +671,15 @@ uint read_palette_index_at(uint slot, uint plane_count, int3 coord) {
     return palette_index;
 }
 
+bool block_occludes_light(BlockDefinition block_def) {
+    return (block_def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u ||
+        (block_def.flags & BLOCK_DEFINITION_FLAG_CAST_SHADOWS) != 0u;
+}
+
 bool block_is_opaque(uint block_id) {
-    return block_id != 0u &&
-        (global_block_registry[block_id].flags &
-         (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_TRANSPARENT)) == 0u;
+    if (block_id == 0u) return false;
+    BlockDefinition block_def = global_block_registry[block_id];
+    return (block_def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u && block_occludes_light(block_def);
 }
 
 uint chunk_grid_packed_at(int3 chunk_coord) {

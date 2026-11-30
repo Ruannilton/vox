@@ -160,43 +160,45 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                             uint block_id = read_block_identifier_fast(slot, local);
                             if (block_id != 0u) {
                                 BlockDefinition def = global_block_registry[block_id];
-                                MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
-                                bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
-                                    ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
-                                     (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
-                                     tmpl.triangle_count > 0u);
-                                if (rt_candidate) {
-                                    if ((tmpl.flags & TEMPLATE_FLAG_SPARSE_PRESENT) != 0u) {
-                                        float sparse_t = t_max;
-                                        float3 sparse_normal;
-                                        float3 sparse_color;
-                                        if (sparse_intersect_voxel(world_voxel, def, ray_origin, ray_direction,
-                                                                   t + RT_RAY_EPSILON, sparse_t,
-                                                                   sparse_normal, sparse_color, false)) {
-                                            RayHit result;
-                                            result.voxel = world_voxel;
-                                            result.face_normal = sparse_normal;
-                                            result.t = sparse_t;
-                                            result.block_id = block_id;
-                                            result.hit = true;
-                                            result.template_color = sparse_color;
-                                            result.has_template_color = true;
-                                            return result;
-                                        }
-                                    } else {
-                                        float mesh_t = t_max;
-                                        float3 mesh_normal;
-                                        if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
-                                                                 t + RT_RAY_EPSILON, mesh_t, mesh_normal, false)) {
-                                            RayHit result;
-                                            result.voxel = world_voxel;
-                                            result.face_normal = mesh_normal;
-                                            result.t = mesh_t;
-                                            result.block_id = block_id;
-                                            result.hit = true;
-                                            result.template_color = float3(0.0);
-                                            result.has_template_color = false;
-                                            return result;
+                                if (block_occludes_light(def)) {
+                                    MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
+                                    bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
+                                        ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
+                                         (tmpl.flags & TEMPLATE_FLAG_FULL_CUBE) == 0u &&
+                                         tmpl.triangle_count > 0u);
+                                    if (rt_candidate) {
+                                        if ((tmpl.flags & TEMPLATE_FLAG_SPARSE_PRESENT) != 0u) {
+                                            float sparse_t = t_max;
+                                            float3 sparse_normal;
+                                            float3 sparse_color;
+                                            if (sparse_intersect_voxel(world_voxel, def, ray_origin, ray_direction,
+                                                                       t + RT_RAY_EPSILON, sparse_t,
+                                                                       sparse_normal, sparse_color, false)) {
+                                                RayHit result;
+                                                result.voxel = world_voxel;
+                                                result.face_normal = sparse_normal;
+                                                result.t = sparse_t;
+                                                result.block_id = block_id;
+                                                result.hit = true;
+                                                result.template_color = sparse_color;
+                                                result.has_template_color = true;
+                                                return result;
+                                            }
+                                        } else {
+                                            float mesh_t = t_max;
+                                            float3 mesh_normal;
+                                            if (intersect_voxel_mesh(world_voxel, def, tmpl, ray_origin, ray_direction,
+                                                                     t + RT_RAY_EPSILON, mesh_t, mesh_normal, false)) {
+                                                RayHit result;
+                                                result.voxel = world_voxel;
+                                                result.face_normal = mesh_normal;
+                                                result.t = mesh_t;
+                                                result.block_id = block_id;
+                                                result.hit = true;
+                                                result.template_color = float3(0.0);
+                                                result.has_template_color = false;
+                                                return result;
+                                            }
                                         }
                                     }
                                 }
@@ -460,6 +462,38 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
             if (!trace_occluded(shadow_origin, sun_direction, light_globals.params.x, bounce_hit.voxel)) {
                 bounce_radiance += light_globals.sun_color.rgb * ndl * hit_albedo;
+            }
+        }
+        int cell_index = entity_light_grid_cell_from_world(hit_point);
+        if (cell_index >= 0) {
+            uint2 header = light_grid_headers[uint(cell_index)];
+            uint cell_count = header.y;
+            if (cell_count > 0u) {
+                uint base_offset = header.x & 0xFFFFFu;
+                uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
+                uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
+                uint instance_index = light_grid_indices[base_offset + pick];
+                LightInstance instance = light_instances[instance_index];
+                uint packed_sample = 0u;
+                float3 sample_point = resolve_light_sample_point(instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
+                float3 local_radiance;
+                float3 local_direction;
+                float local_distance;
+                evaluate_light_sample(instance, hit_point, bounce_hit.face_normal, sample_point, local_radiance, local_direction, local_distance);
+                if (entity_light_luminance(local_radiance) > 1e-5) {
+                    bool visible = true;
+                    if ((instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u && shadow_distance_fade(hit_point) > 0.0) {
+                        float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
+                        float ray_limit = min(max(local_distance - 0.02, 0.0), light_globals.params.x);
+                        if (ray_limit > 0.02 && trace_occluded_emitter(shadow_origin, local_direction, ray_limit, bounce_hit.voxel, instance.emitter_voxel)) {
+                            visible = false;
+                        }
+                    }
+                    if (visible) {
+                        float3 nee_contrib = min(local_radiance * float(cell_count) * hit_albedo, float3(16.0));
+                        bounce_radiance += nee_contrib;
+                    }
+                }
             }
         }
         indirect_radiance = bounce_radiance;

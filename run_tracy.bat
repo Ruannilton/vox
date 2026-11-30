@@ -30,15 +30,22 @@ set "OUT_DIR=.\bin"
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
-:: (common.slang e lighting.slang são bibliotecas — importadas, não compiladas sozinhas)
+:: (common.slang, lighting.slang, rt.slang e worldgen.slang são bibliotecas — importadas, não compiladas sozinhas)
 for %%I in ("%IN_DIR%\*.slang") do (
     if /I not "%%~nxI"=="common.slang" (
         if /I not "%%~nxI"=="lighting.slang" (
-            echo [BUILD] %%~nxI
-            slangc "%%I" -target spirv -o "%OUT_DIR%\%%~nI.spv"
+            if /I not "%%~nxI"=="rt.slang" (
+                if /I not "%%~nxI"=="worldgen.slang" (
+                    echo [BUILD] %%~nxI
+                    slangc "%%I" -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
+                )
+            )
         )
     )
 )
+
+echo [BUILD] rt.slang
+slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_trace -entry rt_accumulate_a -entry rt_accumulate_b -entry rt_denoise_a1 -entry rt_denoise_a2 -entry rt_denoise_a3 -entry rt_denoise_b1 -entry rt_denoise_b2 -entry rt_denoise_b3 || exit /b 1
 
 echo.
 echo Copiando assets (VS-12)...

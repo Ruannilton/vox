@@ -10,8 +10,11 @@ import vma "shared:vma"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-DESCRIPTOR_SET_BINDING_COUNT :: 40
+DESCRIPTOR_SET_BINDING_COUNT :: 42
 PUSH_CONSTANTS_SIZE :: 92
+
+ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT :: 10
+ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START :: 8
 
 RT_DESCRIPTOR_SET_BINDING_COUNT :: 12
 RT_DESCRIPTOR_BINDING_RADIANCE     :: 3
@@ -583,6 +586,12 @@ create_descriptor_layouts :: proc() {
 			PUSH_CONSTANTS_SIZE,
 		)
 	}
+	if device_properties.limits.maxBoundDescriptorSets < 4 {
+		log.panicf(
+			"Dispositivo suporta apenas {} descriptor sets simultâneos (necessários 4)",
+			device_properties.limits.maxBoundDescriptorSets,
+		)
+	}
 
 	shader_stages := vk.ShaderStageFlags{.COMPUTE, .MESH_EXT, .FRAGMENT}
 	bindings: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
@@ -695,7 +704,39 @@ create_descriptor_layouts :: proc() {
 		vk.CreateDescriptorSetLayout(app.vkDevice, &hiz_layout_info, nil, &app.hizDescriptorSetLayout),
 	)
 
-	set_layouts := [3]vk.DescriptorSetLayout{app.descriptorSetLayout, app.rtDescriptorSetLayout, app.hizDescriptorSetLayout}
+	entity_light_stages := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
+	entity_light_bindings: [ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
+	for binding_index in 0 ..< ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START {
+		entity_light_bindings[binding_index] = {
+			binding         = u32(binding_index),
+			descriptorType  = .STORAGE_BUFFER,
+			descriptorCount = 1,
+			stageFlags      = entity_light_stages,
+		}
+	}
+	for binding_index in ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START ..< ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT {
+		entity_light_bindings[binding_index] = {
+			binding         = u32(binding_index),
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			stageFlags      = entity_light_stages,
+		}
+	}
+	entity_light_layout_info := vk.DescriptorSetLayoutCreateInfo {
+		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		bindingCount = len(entity_light_bindings),
+		pBindings    = raw_data(&entity_light_bindings),
+	}
+	vk_check(
+		vk.CreateDescriptorSetLayout(app.vkDevice, &entity_light_layout_info, nil, &app.entityLightDescriptorSetLayout),
+	)
+
+	set_layouts := [4]vk.DescriptorSetLayout{
+		app.descriptorSetLayout,
+		app.rtDescriptorSetLayout,
+		app.hizDescriptorSetLayout,
+		app.entityLightDescriptorSetLayout,
+	}
 	graphics_push_range := vk.PushConstantRange {
 		stageFlags = {.MESH_EXT, .FRAGMENT},
 		offset     = 0,
@@ -735,6 +776,7 @@ destroy_descriptor_layouts :: proc() {
 	log.info("Destroying descriptor set and pipeline layouts")
 	vk.DestroyPipelineLayout(app.vkDevice, app.computePipelineLayout, nil)
 	vk.DestroyPipelineLayout(app.vkDevice, app.graphicsPipelineLayout, nil)
+	vk.DestroyDescriptorSetLayout(app.vkDevice, app.entityLightDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.hizDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.rtDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.descriptorSetLayout, nil)

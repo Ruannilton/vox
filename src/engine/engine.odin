@@ -35,11 +35,12 @@ VoxEngine :: struct {
 	computeTimelineSemaphore: vk.Semaphore,
 	currentTimelineValue:     u64,
 	nextTimelineValue:        u64,
-	descriptorSetLayout:      vk.DescriptorSetLayout,
-	rtDescriptorSetLayout:    vk.DescriptorSetLayout,
-	hizDescriptorSetLayout:   vk.DescriptorSetLayout,
-	graphicsPipelineLayout:   vk.PipelineLayout,
-	computePipelineLayout:    vk.PipelineLayout,
+	descriptorSetLayout:            vk.DescriptorSetLayout,
+	rtDescriptorSetLayout:          vk.DescriptorSetLayout,
+	hizDescriptorSetLayout:         vk.DescriptorSetLayout,
+	entityLightDescriptorSetLayout: vk.DescriptorSetLayout,
+	graphicsPipelineLayout:         vk.PipelineLayout,
+	computePipelineLayout:          vk.PipelineLayout,
 	validationLayersEnabled:  bool,
 	swapchainNeedsRecreate:   bool,
 	deltaTime:                f64,
@@ -234,6 +235,7 @@ recreate_swapchain :: proc() -> bool {
 	create_depth_buffer()
 	voxel_rt_resize()
 	voxel_hiz_resize()
+	voxel_entity_light_resize()
 	return true
 }
 

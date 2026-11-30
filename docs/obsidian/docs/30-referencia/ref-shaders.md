@@ -29,7 +29,9 @@ Os shaders vivem em `src/assets/shaders/`:
 - `lod.slang` — geração e rasterização coarse LOD 8³ (P1/P2);
 - `heavy.slang` — fila e meshlets de templates heavy (P1/P2);
 - `hiz.slang` — construção da pirâmide Hi-Z `R32_SFLOAT` (`hiz_build_mip0`, `hiz_downsample`);
-- `rt.slang` — path tracing da GI em compute (`rt_trace`, `rt_accumulate`, `rt_denoise`);
+- `entity_light.slang` — coleta GPU-driven (`chunk_emitter_masks` + `dynamic_entity_lights`), World-Space Light Grid 3D (`64×32×64` × `8³ u`) + `light_id_table`, ReSTIR DI (`light_direct_initial_temporal`, `light_direct_spatial`, `light_direct_atrous_1..3`) e fallback Top-K (VS-31);
+- `lighting.slang` — visibilidade `trace_occluded_emitter` (`TRANSPARENT`/`CAST_SHADOWS`/`ignore_emitter_voxel`), perfis `Point`/`Spot`/`Directional`/`Aura` e `shade_surface`;
+- `rt.slang` — path tracing da GI em compute (`rt_trace` com NEE na Light Grid, `rt_accumulate`, `rt_denoise`) e `composite_image`;
 - `edit.slang` — aplicação de edições do jogador (E1);
 - `lib/FastNoiseLite.slang` — biblioteca de ruído da worldgen.
 
@@ -161,6 +163,12 @@ Os bindings são as "tomadas" do descriptor set: cada número liga um buffer da 
 | 7 | `hiz_rejected_coarse_regions` | `RWStructuredBuffer<uint>` | `build_coarse_work_queue` (P1) / `finalize` → `build_coarse_work_queue_p2_regions` / `build_coarse_region_mesh`. |
 | 8 | `hiz_rejected_heavy_chunks` | `RWStructuredBuffer<uint>` | `build_heavy_queue` (P1) → `build_heavy_queue_p2_chunks`. |
 | 9 | `hiz_rejected_heavy_items` | `RWStructuredBuffer<uint>` | `build_heavy_queue` (P1) / `finalize` → `build_heavy_queue_p2_items` / `build_heavy_meshlet`. |
+
+### Bindings 40–41 (set 0) e Set 3 (`0–9`, `voxel_entity_light.odin` / `entity_light.slang` — VS-31)
+
+- **Set 0 binding 40 (`light_emitter_definitions`)**: `StructuredBuffer<LightEmitterDefinition>` (80 B × `LIGHT_EMITTER_CAPACITY`), escrito no init por `voxel_gpu_init`.
+- **Set 0 binding 41 (`chunk_emitter_masks`)**: `RWStructuredBuffer<uint>` (33 words × `resident_slots`: `[0..31]` brick bits + `[32]` sumário 32 bits), mantido em `pack_chunk` e `apply_voxel_edits`.
+- **Set 3 (`app.entityLightDescriptorSetLayout`)**: `0` `light_state` (`RWStructuredBuffer<uint>`, 16 words × `frames_in_flight` + readback sem stall), `1` `light_instances`, `2` `dynamic_entity_lights`, `3` `light_id_table` (65.536 entradas hash aberto `uint2(stable_id, idx+1)`), `4` `light_grid_headers` (131.072 células), `5` `light_grid_indices` (até 1.048.576 índices), `6..7` `di_reservoirs_a/b` (16 B/px ping-pong), `8` `direct_radiance_image` (`RGBA16F`), `9` `direct_filtered_image` (`RGBA16F`, lida por `shade_surface` no `composite`).
 
 ---
 

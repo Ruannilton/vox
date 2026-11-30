@@ -265,8 +265,13 @@ voxel_hiz_build_pyramid :: proc(cmd: vk.CommandBuffer, frame_index: u32, zone_na
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
 	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
 	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
-	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
+	bound_sets := [4]vk.DescriptorSet{
+		voxel_gpu.descriptor_set,
+		voxel_gpu.descriptor_set_rt,
+		voxel_hiz.descriptor_set,
+		voxel_entity_light.descriptor_set,
+	}
+	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
 
 	initial_barrier := vk.ImageMemoryBarrier2 {
 		sType            = .IMAGE_MEMORY_BARRIER_2,

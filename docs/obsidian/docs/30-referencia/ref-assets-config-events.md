@@ -61,6 +61,8 @@ Os três builders rodam em sequência dentro de `assets_load`, cada um preenchen
 - Consultas físicas (contextless, chamadas do solver/raycast): `block_is_solid(id)` (com assets: flag NON_SOLID; sem assets: regra built-in ids 1..3 sólidos, 4 não), `block_is_blocking(id)`, `block_is_hittable(id)` — bitmask sobre `voxel_physics`.
 - Utilitários de mensagem: `fmt_mesh_where` (contexto `malha[i]`/`malha 'nome'`), `json_number` (f64|i64), `variant_type_name` (nome PT do tipo JSON), `assets_fatal` (log + `os.exit(1)`), `face_names_face` (camada→nome, para o log da grama).
 
+- `"emitters"`, `"emission"`, `"cast_shadows"` e `"light"` (VS-31, ADR-L2): `assets/blocks.json` aceita seção opcional `"emitters"` (objetos reutilizáveis nomeados com `type = point|spot|directional|aura`, `color`, `intensity`, `range`, `offset`, `direction`, `inner_angle`, `outer_angle`, `source_radius`, `softness`, `half_width`, `half_height`, `extents`, `aura_shape = box|ellipsoid`, `cast_shadows`, `local_rotation`, `flicker`/`flicker_hz`/`pulse`/`pulse_hz`) e, por bloco, `"emission": [r,g,b]`, `"cast_shadows": bool` (`BLOCK_DEFINITION_FLAG_CAST_SHADOWS` bit 2) e `"light": "<nome>" | { ... }` (preenchendo `LightEmitterDefinition` 80 B e `BlockDefinition.emitter_def_index` @40; id 0 reservado). Atualizados `tocha` (`id: 15`, Point + flicker) e adicionado `cristal` (`id: 16`, Aura box, transparente sem sombra). Espelho offline atualizado em `tools/sim/assets_check.py`.
+
 ---
 
 ## Config INI (`src/engine/config.odin`)
@@ -83,7 +85,7 @@ Cada campo diz de onde vem: parâmetros do INI e o resto **derivado** deles (a c
 | Campo | Origem | Papel |
 | --- | --- | --- |
 | `radius_vision/generation/unload/simulation` | parâmetros (`[streaming]`) | Raios de streaming em chunks. |
-| `shadow_distance`, `path_tracing_radius`, `light_max_jobs_per_frame` | parâmetros (`[streaming]` / `[lighting]`) | Alcance de sombras, GI e orçamento de relight. |
+| `shadow_distance`, `path_tracing_radius`, `light_max_jobs_per_frame`, `lighting_direct_restir`, `legacy_block_light`, `max_light_instances` | parâmetros (`[streaming]` / `[lighting]`, VS-31) | Alcance de sombras (`shadow_distance` entra em `desired_full_vision`), GI, orçamento de relight legado, ReSTIR DI (`F3`), gating de `light_pool` (`false` omite `light_pool`/`light_jobs`) e teto `64..65536` de `LightInstance`. |
 | `lod_radius_full/coarse/coarse_unload`, `lod_transition_ms`, `lod_hysteresis_half_chunks` | parâmetros (`[lod]`) | Parâmetros do LOD coarse (VS-27). |
 | `chunks_per_batch`, `batches_in_flight`, `frames_in_flight` | parâmetros (`[compute]` / `[sync]`) | Batching de compute e frames em voo. |
 | `texture_mipmaps` (`true`), `texture_filter` (`.TRILINEAR`), `texture_anisotropy` (`8`), `texture_lod_bias` (`0.0`), `texture_max_mip_levels` (`0`) | parâmetros (`[textures]`, VS-29) | Geração de mips CPU e parâmetros do sampler (`create_block_texture_sampler`). |

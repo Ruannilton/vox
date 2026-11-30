@@ -42,7 +42,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 
 | ID | Item | Origem | Notas |
 | --- | --- | --- | --- |
-| BLK-13 | Emissão/PBR via JSON e **blending** de transparência (o `transparent` de cutout já veio na VS-14; flags restantes de `BlockDefinition`) | VS-12 não-escopo + BLK-01 | Parte do item fechada pela VS-14; blending real é BLK-29 |
+| BLK-13 | Emissão/PBR via JSON e **blending** de transparência (cutout na VS-14; emissão/luz data-driven em `assets/blocks.json` fechada na [[VS-31-emissores-entidades-luz|VS-31]] / [[ADR-L2-emissores-entidades-luz|ADR-L2]]; PBR real fica em B7/BLK-02 e blending em BLK-29) | VS-12 não-escopo + BLK-01 | Parcelas de alpha cutout (VS-14) e emissão unificada (`Point`/`Spot`/`Directional`/`Aura` via `"emitters"`, `"emission"`, `"light"`, `"cast_shadows"` na VS-31) concluídas; blending real é BLK-29 e PBR é BLK-02 |
 | BLK-14 | Mipmaps e filtragem trilinear nas texturas de blocos | VS-12 não-escopo | **Implementado na [[VS-29-mipmaps-texturas-blocos|VS-29]]** ([[ADR-T6-mipmaps-texturas-blocos|ADR-T6]] aceita); aguarda validação visual A/B manual (AC-06) e fechamento/commit pelo mantenedor |
 | BLK-15 | Atlas interno por face / texturas por face | VS-12 não-escopo | Depende de BLK-08 (rotação) |
 | BLK-16 | **Worldgen data-driven** — desacoplar o contrato ids 1–4 do `generate` (grama/terra/pedra/planta) | VS-12 não-escopo + VS-14 (ids 1–4) | Hoje o JSON deve definir grama/terra/pedra/planta nos ids fixos |

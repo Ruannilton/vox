@@ -47,6 +47,9 @@ Config :: struct {
 	texture_lod_bias:             f32,
 	texture_max_mip_levels:       u32,
 	occlusion_hiz:                bool,
+	lighting_direct_restir:       bool,
+	legacy_block_light:           bool,
+	max_light_instances:          u32,
 	full_radius_vision:           u32,
 	full_radius_generation:       u32,
 	full_radius_unload:           u32,
@@ -118,6 +121,9 @@ config_load :: proc() {
 		texture_lod_bias           = 0.0,
 		texture_max_mip_levels     = 0,
 		occlusion_hiz              = true,
+		lighting_direct_restir     = true,
+		legacy_block_light         = false,
+		max_light_instances        = 16384,
 	}
 
 	file_data, read_error := os.read_entire_file_from_path(target_config_path, context.temp_allocator)
@@ -241,9 +247,21 @@ config_device_bytes_required :: proc() -> u64 {
 		size_of(ChunkHeader) +
 		u64(SPECIAL_RECORDS_PER_CHUNK) * size_of(SpecialVoxelRecord)
 	)
-	light_pool := light_slots * u64(CHUNK_VOXEL_COUNT) * size_of(u16)
+	light_pool := light_slots * u64(CHUNK_VOXEL_COUNT) * size_of(u16) if config.legacy_block_light else u64(0)
 	chunk_grid := u64(LIGHT_GRID_CELL_COUNT) * size_of(u32)
-	light_jobs := frames * u64(MAX_LIGHT_JOBS_PER_FLUSH) * size_of(LightJob)
+	light_jobs := frames * u64(MAX_LIGHT_JOBS_PER_FLUSH) * size_of(LightJob) if config.legacy_block_light else u64(0)
+	emitter_definitions := u64(LIGHT_EMITTER_CAPACITY) * size_of(LightEmitterDefinition)
+	chunk_emitter_masks := slots * u64(CHUNK_EMITTER_MASK_WORDS_PER_SLOT) * size_of(u32)
+	pixel_count := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1)
+	entity_light_bytes :=
+		2 * frames * u64(LIGHT_STATE_WORDS_PER_FRAME) * size_of(u32) +
+		u64(config.max_light_instances) * size_of(LightInstance) +
+		frames * u64(MAX_DYNAMIC_ENTITY_LIGHTS) * size_of(LightInstance) +
+		u64(LIGHT_ID_TABLE_CAPACITY) * 2 * size_of(u32) +
+		u64(ENTITY_LIGHT_GRID_CELL_COUNT) * 2 * size_of(u32) +
+		u64(MAX_ENTITY_LIGHT_GRID_INDICES) * size_of(u32) +
+		2 * pixel_count * 16 +
+		2 * pixel_count * 8
 	edit_rings := frames * (
 		u64(MAX_EDIT_JOBS_PER_FLUSH) * size_of(EditChunkJob) +
 		2 * u64(MAX_EDITS_PER_FLUSH) * size_of(u32)
@@ -336,7 +354,8 @@ config_device_bytes_required :: proc() -> u64 {
 	)
 	hiz_bytes := hiz_pyramid_bytes + hiz_rejected_full + hiz_rejected_coarse + hiz_rejected_heavy
 
-	return pools + light_pool + chunk_grid + light_jobs + edit_rings + mirror_rings + dynamic_ubos +
+	return pools + light_pool + chunk_grid + light_jobs + emitter_definitions + chunk_emitter_masks +
+		entity_light_bytes + edit_rings + mirror_rings + dynamic_ubos +
 		work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed +
 		sparse_pools + albedo_bytes + rt_screen_images + ui_ssbo + result_flags +
 		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs + hiz_bytes
@@ -469,11 +488,17 @@ config_derive_and_validate :: proc(configuration: ^Config) {
 			TEXTURE_MAX_MIP_LEVELS_MAX,
 		)
 	}
+	if configuration.max_light_instances < 64 || configuration.max_light_instances > 65536 {
+		config_fatal(
+			"[lighting] max_light_instances = {} fora do intervalo válido 64..65536",
+			configuration.max_light_instances,
+		)
+	}
 
 	hysteresis_margin := (configuration.lod_hysteresis_half_chunks + 1) / 2 + 1
 	desired_full_vision := max(
 		configuration.lod_radius_full + hysteresis_margin,
-		max(configuration.radius_simulation, configuration.path_tracing_radius),
+		max(configuration.radius_simulation, max(configuration.path_tracing_radius, configuration.shadow_distance)),
 	)
 	configuration.full_radius_vision = min(configuration.radius_vision, desired_full_vision)
 
@@ -578,7 +603,7 @@ config_fatal :: proc(format: string, arguments: ..any) -> ! {
 @(private)
 config_log_effective :: proc() {
 	log.infof(
-		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={} | [textures]: mipmaps={} filter={} anisotropy={} lod_bias={:.2f} max_mip_levels={} | [occlusion]: hiz={}",
+		"Config efetiva: visão={} geração={} descarga={} full_efetivo={}/{}/{} luz_efetivo={}/{} pt_raio={} simulação={} sombra={} luz_lote={} lote={}×{} frames={} → visíveis={} slots={} light_slots={} scratch={} páginas_mirror={} ring_mirror={} itens_fila={} | lod: full={} coarse={} coarse_unload={} transição={}ms histerese={}/2 → visíveis_coarse={} slots_coarse={} | [textures]: mipmaps={} filter={} anisotropy={} lod_bias={:.2f} max_mip_levels={} | [occlusion]: hiz={} | [lighting]: direct_restir={} legacy_block_light={} max_light_instances={}",
 		config.radius_vision,
 		config.radius_generation,
 		config.radius_unload,
@@ -614,6 +639,9 @@ config_log_effective :: proc() {
 		config.texture_lod_bias,
 		config.texture_max_mip_levels,
 		config.occlusion_hiz,
+		config.lighting_direct_restir,
+		config.legacy_block_light,
+		config.max_light_instances,
 	)
 }
 
@@ -711,6 +739,17 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			continue
 		}
 
+		if section == "lighting" {
+			if key == "direct_restir" {
+				configuration.lighting_direct_restir = parse_bool_value(value_raw, path, line_index, "[lighting] direct_restir")
+				continue
+			}
+			if key == "legacy_block_light" {
+				configuration.legacy_block_light = parse_bool_value(value_raw, path, line_index, "[lighting] legacy_block_light")
+				continue
+			}
+		}
+
 		destination_field: ^u32
 		full_key := strings.concatenate({section, ".", key}, context.temp_allocator)
 		switch full_key {
@@ -728,6 +767,8 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			destination_field = &configuration.light_max_jobs_per_frame
 		case "lighting.path_tracing_radius":
 			destination_field = &configuration.path_tracing_radius
+		case "lighting.max_light_instances":
+			destination_field = &configuration.max_light_instances
 		case "lod.radius_full":
 			destination_field = &configuration.lod_radius_full
 		case "lod.radius_coarse":

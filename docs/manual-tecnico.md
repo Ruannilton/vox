@@ -581,6 +581,39 @@ Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e p
 - **Invalidação e teardown:** `hiz_valid` inicia `false` no frame 0, é zerado em `voxel_hiz_resize()` (chamado em `recreate_swapchain()`), em saltos de câmera (`dist² > RT_CAMERA_CUT_DISTANCE_SQUARED`) e quando `occlusion.hiz == false` ou `visible_count == 0 && coarse_visible_count == 0`. Alocações VMA da pirâmide usam `tracing_vram_alloc`/`tracing_vram_free`.
 - **Instrumentação Tracy:** zones CPU `hiz_build_p1`, `hiz_build_p2`, `build_work_queue_p2_record`, `lod_build_work_queue_p2_record`, `build_heavy_queue_p2_record`, `depth_prepass_p2_record`; zones GPU `hiz_build_p1`, `hiz_build_p2`, `build_work_queue_p2`, `lod_build_work_queue_p2`, `build_heavy_queue_p2`, `depth_prepass_p2`; plot `hiz_valid`.
 
+## 19. Emissão unificada de luz por entidades e luzes de área / Aura (VS-31, ADR-L2)
+
+### 19.1 Schema data-driven (`assets/blocks.json`) e contratos Odin↔Slang
+
+- **`assets/blocks.json` (`src/engine/voxel_assets.odin`, `tools/sim/assets_check.py`):** aceita a coleção opcional `"emitters"` e, por bloco, `"emission": [r,g,b]`, `"cast_shadows": bool` (`BLOCK_DEFINITION_FLAG_CAST_SHADOWS` bit 2) e `"light": "<nome>" | { ... }` com `type = point|spot|directional|aura`, `color`, `intensity`, `range`, `offset`, `direction`, `inner_angle`, `outer_angle`, `source_radius`, `softness`, `half_width`, `half_height`, `extents`, `aura_shape = box|ellipsoid`, `cast_shadows`, `local_rotation`, `flicker`/`flicker_hz`/`pulse`/`pulse_hz`. Blocos demonstrativos configurados: `tocha` (`id: 15`, Point + flicker) e `cristal` (`id: 16`, Aura box, `transparent: true`, `cast_shadows: false`).
+- **`BlockDefinition` (80 B):** `emitter_def_index` @40 (`0` = não emissor; `1..255` em `light_emitter_definitions` Set 0 binding 40).
+- **`LightEmitterDefinition` (80 B, `#assert`):** `color`, `intensity`, `local_offset`, `range`, `direction`, `type_and_flags`, `shape_params`, `anim_params`.
+- **`LightInstance` (64 B, `#assert`):** `position`, `range`, `color_intensity`, `packed_meta` (`bits 0..3` tipo | `bits 4..11` flags | `bits 12..31` `stable_id`), `param_vec`, `param_scalar`, `emitter_voxel`, `packed_extra`. API CPU: `voxel_light_submit_entity(LightInstance)` (usada pela tocha dinâmica `F6` e futuros mobs/NPCs).
+- **`LightGlobals` (176 B, `#assert`):** inclui `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell`, `entity_grid_dims` e `viewport_and_frame`.
+
+### 19.2 Descoberta B1, World-Space Light Grid 3D e `light_id_table`
+
+- **`chunk_emitter_masks` (Set 0 binding 41, `33 × uint32/slot` = 132 B/slot):** palavras `0..31` guardam os 1.024 bits por brick e palavra `32` guarda o sumário de 32 bits. Atualizado diretamente em `pack_chunk` (`voxel.slang`) e no loop `dirty_bricks` de `apply_voxel_edits` (`edit.slang`), sem pass extra.
+- **Coleta e coalescência (`src/assets/shaders/entity_light.slang`):** `light_collect_dynamic` copia `dynamic_entity_lights` (`MAX_DYNAMIC_ENTITY_LIGHTS = 1024`) para `light_instances[]`; `light_collect_chunks` (`19×11×19` workgroups de 32 threads) descarta chunks fora de `chunk_grid`, `EMPTY` ou com `sumário == 0` em 1 leitura, aplica flicker/pulso em GPU e coalesce `>= 2` blocos `Aura` idênticos no mesmo brick em 1 instância box (`intensity × sqrt(N)`), respeitando `max_light_instances` com contador de overflow explícito.
+- **Light Grid 3D (`64×32×64` células de `8×8×8 u`):** `light_grid_count` preenche contagens por célula e insere `(stable_id, idx + 1)` na tabela hash aberta `light_id_table` (`65.536` slots); `light_grid_allocate` reserva até `MAX_LIGHTS_PER_GRID_CELL = 256` por célula (`<= 1.048.576` índices); `light_grid_scatter` compacta os índices.
+
+### 19.3 Descriptor Set 3, Solver ReSTIR DI, Visibilidade e NEE
+
+| Binding (Set 3) | Recurso (`voxel_entity_light.odin`) | Tipo Vulkan | Papel |
+|---|---|---|---|
+| 0 | `light_state` | `STORAGE_BUFFER` | Contadores por frame (instâncias, overflows, índices, células não vazias, entidades dinâmicas) + readback host |
+| 1 | `light_instances` | `STORAGE_BUFFER` | `LightInstance[]` coletadas no frame (`max_light_instances`) |
+| 2 | `dynamic_entity_lights` | `STORAGE_BUFFER` | Ring `frames_in_flight × 1024` preenchido na CPU |
+| 3 | `light_id_table` | `STORAGE_BUFFER` | Hash aberta `65.536 × uint2` (`stable_id → idx + 1`) |
+| 4 | `light_grid_headers` | `STORAGE_BUFFER` | `131.072 × uint2` (`base_offset|capacity`, `count`) |
+| 5 | `light_grid_indices` | `STORAGE_BUFFER` | Até `1.048.576` índices `u32` em `light_instances` |
+| 6 / 7 | `di_reservoirs_a` / `di_reservoirs_b` | `STORAGE_BUFFER` | Reservatórios ReSTIR DI `16 B/px` em ping-pong |
+| 8 / 9 | `direct_radiance_image` / `direct_filtered_image` | `STORAGE_IMAGE` (`RGBA16F`) | Saída espacial + filtragem à-trous consumida por `shade_surface` |
+
+- **Solver direto:** quando `[lighting] direct_restir=true` (**F3**), `light_direct_initial_temporal` executa RIS na célula (varredura exata se `<= 8` luzes; `8` amostras caso contrário) + reuso temporal validado via `previous_view_projection_matrix` e `lookup_light_instance_by_stable_id` (zero ghosting em luzes móveis e remoção em 1 frame após E1); `light_direct_spatial` (3 vizinhos num raio de 10 px, somente leitura do reservatório atual) traça 1 shadow ray final; `light_direct_atrous_1..3` (passos `1/2/4` guiados por normal e plano tangente) produzem `direct_filtered_image`. Quando `direct_restir=false`, `light_direct_initial_temporal` avalia o fallback determinístico Top-8 (Top-4 com sombra) diretamente em `direct_filtered_image`.
+- **Visibilidade e GI NEE:** `trace_occluded_emitter` (`lighting.slang`) e `trace_ray` (`rt.slang`) checam `block_occludes_light` (`!TRANSPARENT || CAST_SHADOWS`), ignoram `ignore_emitter_voxel` e aplicam `shadow_distance_fade` (`shadow_max_distance` incluído em `desired_full_vision`, coarse `VS-27` sem raios). `rt_trace` amostra 1 luz da célula no hit secundário (NEE).
+- **Configuração `[lighting]` e controles:** `direct_restir=true`, `legacy_block_light=false` (omite `light_pool`/`light_jobs` e economiza ~244 MiB VRAM) e `max_light_instances=16384` (`64..65536`). Teclas: **F3** alterna ReSTIR DI; **F5** cicla modos debug `0..4` (`4` isola luz direta de entidades/Aura); **F6** alterna a tocha dinâmica da câmera. Zones Tracy GPU/CPU: `light_collect_emitters`, `light_grid_build`, `light_direct_restir`, `light_direct_denoise` + plots `light_active_instances`, `light_dynamic_entities`, `light_instances_overflow`, `light_grid_nonempty_cells`.
+
 ## 12. Versionamento e saídas de debug
 
 `src/version.odin` é a fonte única de `VERSION_MAJOR/MINOR/BUILD` e `VERSION_STRING` (formato `0.1.N`). O arquivo é gerado pelo tooling, mas versionado. O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê o build atual, incrementa N, reescreve as constantes e executa `git add src/version.odin` antes de cada commit. Não cria commits extras; falhas emitem warning e não bloqueiam o commit. O app loga a versão no startup e a inclui no `AppInfo` do Tracy.

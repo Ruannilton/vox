@@ -90,7 +90,7 @@ O bus de eventos ([[sistema-edicao-eventos]]) é a fronteira entre input e estad
 
 | Tipos | Handler | Efeito |
 | --- | --- | --- |
-| `KeyPress`, `KeyRelease` | `key_handler` | ESC→`CloseRequested` (registra o fechamento), F8/F9 telemetria, F7 validação debug (packed×denso + heights), SPACE→`gameplay_jump` com dedup de auto-repeat. |
+| `KeyPress`, `KeyRelease` | `key_handler` | ESC→`CloseRequested`, F1 HUD, F3 alterna ReSTIR DI (`lighting_direct_restir` + `voxel_entity_light_invalidate`), F4 alterna Hi-Z (`occlusion_hiz`), F5 cicla modos debug de luz (`0..4`; modo 4 isola luz direta de entidades/Aura), F6 alterna tocha dinâmica da câmera (via `voxel_light_submit_entity`), F7 validação debug, F8/F9 telemetria, F10/F11 GI/debug composite, SPACE→`gameplay_jump`. |
 | `MouseMove`, `MouseButton` | `mouse_handler` | move: `camera_rotate` com sensibilidade 0.07 (dx→yaw, dy→pitch, Y invertido); botão: press esquerdo coloca pedra, direito remove — consome o snapshot da mira do frame (VS-20 REQ-GPL-04/05). |
 | `CloseRequested` | `close_handler` | `glfw.SetWindowShouldClose(true)`. |
 | `TeleportTo`, `LookAt`, `AddBlock`, `RemoveBlock`, `ToggleTelemetry`, `TelemetrySnapshot` | handler anônimo | `TeleportTo`: move câmera **e** corpo (zera velocidade) + `gameplay_clear_target`; `LookAt`: `camera_look_at`; `AddBlock`/`RemoveBlock`: `ve_request_voxel_edit` (porta única do journal E1, [[sistema-edicao-eventos]]); telemetria: toggle/snapshot. |

@@ -552,7 +552,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float4 gbuffer2 = gbuffer2_image[pixel];
     float3 albedo = gbuffer2.rgb;
 
-    float3 final_color = shade_surface(world_position, normal, albedo, block_id);
+    float3 final_color = shade_surface(world_position, normal, albedo, block_id, pixel);
 
     uint flags = uint(rt_globals.viewport_and_flags.w);
     bool gi_enabled = (flags & 1u) != 0u;

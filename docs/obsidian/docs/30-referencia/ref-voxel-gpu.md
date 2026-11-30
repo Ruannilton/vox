@@ -62,7 +62,10 @@ Estes são os 21 bindings do descriptor set (o que um descriptor set é: a "toma
 | `mirror_heightmap_ring` (host-mapped) | 20 | Ring paralelo de heightmaps u16 (1.024 por slot, 2 KiB); **mesmo índice de slot** do ring denso (VS-13). Mesmo protocolo de quem escreve/lê acima. |
 | `chunk_result_flags` (host-mapped) | 18 | Flags de resultado do pack por slot residente (VS-10). O pack escreve; a **CPU lê após a timeline do lote** (B1). `HOST_ACCESS_RANDOM`. |
 | `target_highlight_ubo` (host-mapped) | 21 | UBO dinâmico do realce de alvo (VS-20). `NUM_FRAMES_IN_FLIGHT` slots com stride `target_highlight_alignment` (≥ `minUniformBufferOffsetAlignment`); a CPU grava o alvo a cada frame, e o offset do slot vem do bind por frame. |
-| `dummy_buffer` | — | Buffer de 16 B sem binding — placeholder para writes/binds que precisam de um handle válido. |
+| `light_emitter_definitions` | 40 | `LightEmitterDefinition` (80 B × `LIGHT_EMITTER_CAPACITY`, entrada `0` reservada). Preenchido no init (`upload_emitter_definitions`); lido em `entity_light.slang`. |
+| `chunk_emitter_masks` | 41 | `RWStructuredBuffer<uint>` (33 words × `resident_slots` — `[0..31]` bits por brick, `[32]` sumário 32 bits). Zerado no init e mantido em `pack_chunk`/`apply_voxel_edits`. |
+| `voxel_entity_light` (`src/engine/voxel_entity_light.odin`) | Set 3 (0–9) | Buffers/imagens de iluminação unificada (`light_state`, `light_instances`, `dynamic_entity_lights` ring, `light_id_table`, `light_grid_headers`, `light_grid_indices`, `di_reservoirs_a/b` ping-pong, `direct_radiance`/`direct_filtered` `RGBA16F`), inicializados ao fim de `voxel_gpu_init`, redimensionados em `recreate_swapchain` (`voxel_entity_light_resize`) e destruídos antes de `voxel_gpu_destroy` com `tracing_vram_alloc`/`tracing_vram_free`. `light_pool`/`light_jobs` (27/28) são omitidos (substituídos por `dummy_buffer`) quando `config.legacy_block_light == false`. |
+| `dummy_buffer` | — | Buffer de 16 B sem binding — placeholder para writes/binds que precisam de um handle válido (inclusive bindings 27/28 quando `legacy_block_light=false`). |
 
 ### Imagens e sampler
 

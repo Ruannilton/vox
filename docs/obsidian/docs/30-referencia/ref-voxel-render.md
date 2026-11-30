@@ -52,7 +52,7 @@ Configuração comum (dynamic rendering):
 - **Depth**: pre-passes usam `depthTestEnable = true`, `depthWriteEnable = true`, `depthCompareOp = .LESS`; passes G-buffer usam `depthTestEnable = true`, `depthWriteEnable = false`, `depthCompareOp = .LESS_OR_EQUAL` (sobre o depth já preenchido pela Fase 1 + Fase 2).
 - **Blend**: sem color blend nos pre-passes; write-mask RGBA sem blending no G-buffer (alpha-test nos fragmentos `depth_prepass` e `shade_voxel`).
 - **Dynamic states**: viewport e scissor — setados por frame em `voxel_render_record`.
-- **Layout**: `app.graphicsPipelineLayout` (Sets 0, 1 e 2; push constants `PUSH_CONSTANTS_SIZE = 92`).
+- **Layout**: `app.graphicsPipelineLayout` (Sets 0, 1, 2 e 3; push constants `PUSH_CONSTANTS_SIZE = 92`).
 
 ---
 
@@ -65,7 +65,7 @@ Esta procedure roda **fora** do render pass e prepara todas as filas do frame:
 - Calcula `hiz_valid`: zera quando `!config.occlusion_hiz` ou quando o deslocamento da câmera excede `RT_CAMERA_CUT_DISTANCE_SQUARED`.
 - Chama `voxel_hiz_update_globals(frame_index, hiz_active)` (escreve `HiZGlobals` 128 B no slot `frame_index % frames_in_flight`) e emite o plot Tracy `hiz_valid` (`1` ou `0`).
 - **Early-out**: `visible_count == 0 && coarse_visible_count == 0 && edit_job_count == 0 && light_job_count == 0` → retorna sem gravar comandos GPU.
-- Faz bind dos 3 descriptor sets (`voxel_gpu.descriptor_set`, `voxel_gpu.descriptor_set_rt`, `voxel_hiz.descriptor_set`) com 4 dynamic offsets (`target_highlight`, `light_globals`, `rt_globals`, `hiz_globals`) no `computePipelineLayout` + `CmdPushConstants` (92 B).
+- Faz bind dos 4 descriptor sets (`voxel_gpu.descriptor_set`, `voxel_gpu.descriptor_set_rt`, `voxel_hiz.descriptor_set`, `voxel_entity_light.descriptor_set`) com 4 dynamic offsets (`target_highlight`, `light_globals`, `rt_globals`, `hiz_globals`) no `computePipelineLayout` + `CmdPushConstants` (92 B).
 - Garante a transição inicial da pirâmide Hi-Z (`UNDEFINED` → `SHADER_READ_ONLY_OPTIMAL`) quando `!voxel_hiz.pyramid_layout_ready`.
 - Zera as 8 words de estado (`HIZ_REJECTED_STATE_WORDS * 4 = 32 B`) do slot do frame nos **6 buffers de rejeitados** (`rejected_full_chunks`, `rejected_full_bricks`, `rejected_coarse_chunks`, `rejected_coarse_regions`, `rejected_heavy_chunks`, `rejected_heavy_items`) via `CmdFillBuffer` + barreira `CLEAR/TRANSFER_WRITE → COMPUTE_SHADER/{READ,WRITE}`.
 
@@ -106,7 +106,7 @@ Early-out: se `visible_count == 0 && coarse_visible_count == 0`, marca `voxel_hi
 5. **G-buffer MRT único (`render_pass`)**:
    - Transiciona `app.depthBuffer` (`SHADER_READ_ONLY_OPTIMAL` → `DEPTH_READ_ONLY_OPTIMAL`) e `gbuffer0..2` (`UNDEFINED` → `COLOR_ATTACHMENT_OPTIMAL`, `loadOp = .CLEAR`).
    - Abre `CmdBeginRendering` com 3 color attachments + depth read-only (`loadOp = .LOAD`, `storeOp = .DONT_CARE`) e emite **um único draw indireto por fila** sobre `WORK_QUEUE_INDIRECT_X_WORD` (`[0 .. total_count)`): `mesh_pipeline` (`mesh_draw`), `heavy_mesh_pipeline` (`heavy_mesh_draw`) dentro de `draw_mesh`/`mesh_draw_record`, e `coarse_mesh_pipeline` (`lod_draw_mesh`/`lod_draw_record`). Fecha timestamp 9.
-6. **Fechamento e RT/Composite**: atualiza `voxel_hiz.previous_view_projection = vp`, `voxel_hiz.previous_camera_position = camera_position`, `voxel_hiz.hiz_valid = config.occlusion_hiz`, e chama `voxel_rt_record_composite(cmd, swapchain_frame, frame_index, vp, camera_position)`.
+6. **Iluminação unificada + RT/Composite**: atualiza `voxel_hiz.previous_view_projection = vp`, `voxel_hiz.previous_camera_position = camera_position`, `voxel_hiz.hiz_valid = config.occlusion_hiz`, e chama `voxel_rt_record_composite(...)`, que dispara `voxel_entity_light_record` (coleta por `chunk_emitter_masks` + `dynamic_entity_lights`, Light Grid 3D, ReSTIR DI + à-trous ou fallback Top-K) imediatamente antes de `rt_trace` (NEE) e `composite` (com rebind dos 4 sets e `CmdPushConstants` no `graphicsPipelineLayout`).
 
 ---
 

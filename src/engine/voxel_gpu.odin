@@ -144,6 +144,8 @@ VoxelGpu :: struct {
 	light_pool:                            GpuBuffer,
 	light_jobs:                            GpuBuffer,
 	light_jobs_mapped:                     [^]LightJob,
+	light_emitter_definitions:             GpuBuffer,
+	chunk_emitter_masks:                   GpuBuffer,
 	dummy_buffer:                          GpuBuffer,
 	albedo_palette_image:                  vk.Image,
 	albedo_palette_allocation:             vma.Allocation,
@@ -398,22 +400,45 @@ voxel_gpu_init :: proc() {
 		voxel_gpu.chunk_grid_mapped[i] = NEIGHBOR_SLOT_INVALID
 	}
 
-	voxel_gpu.light_pool = gpu_buffer_create(
-		vk.DeviceSize(u64(config.light_resident_slots) * u64(CHUNK_VOXEL_COUNT) * size_of(u16)),
-		{.STORAGE_BUFFER},
-		"vram/light_pool",
-	)
+	if config.legacy_block_light {
+		voxel_gpu.light_pool = gpu_buffer_create(
+			vk.DeviceSize(u64(config.light_resident_slots) * u64(CHUNK_VOXEL_COUNT) * size_of(u16)),
+			{.STORAGE_BUFFER},
+			"vram/light_pool",
+		)
 
-	mapped_light_jobs: rawptr
-	voxel_gpu.light_jobs, mapped_light_jobs = gpu_buffer_create_host_flags(
-		vk.DeviceSize(config.frames_in_flight) *
-		vk.DeviceSize(MAX_LIGHT_JOBS_PER_FLUSH) *
-		size_of(LightJob),
-		{.STORAGE_BUFFER},
-		{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
-		"vram/light_jobs",
+		mapped_light_jobs: rawptr
+		voxel_gpu.light_jobs, mapped_light_jobs = gpu_buffer_create_host_flags(
+			vk.DeviceSize(config.frames_in_flight) *
+			vk.DeviceSize(MAX_LIGHT_JOBS_PER_FLUSH) *
+			size_of(LightJob),
+			{.STORAGE_BUFFER},
+			{.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED},
+			"vram/light_jobs",
+		)
+		voxel_gpu.light_jobs_mapped = cast([^]LightJob)mapped_light_jobs
+	}
+
+	emitter_definitions_bytes := vk.DeviceSize(LIGHT_EMITTER_CAPACITY * size_of(LightEmitterDefinition))
+	voxel_gpu.light_emitter_definitions = gpu_buffer_create(
+		emitter_definitions_bytes,
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/light_emitter_definitions",
 	)
-	voxel_gpu.light_jobs_mapped = cast([^]LightJob)mapped_light_jobs
+	if voxel_assets.loaded {
+		upload_to_device_buffer(&voxel_assets.emitter_definitions, emitter_definitions_bytes, voxel_gpu.light_emitter_definitions.handle)
+	} else {
+		empty_emitters: [LIGHT_EMITTER_CAPACITY]LightEmitterDefinition
+		upload_to_device_buffer(&empty_emitters, emitter_definitions_bytes, voxel_gpu.light_emitter_definitions.handle)
+	}
+
+	chunk_emitter_masks_bytes := vk.DeviceSize(u64(config.resident_slots) * u64(CHUNK_EMITTER_MASK_WORDS_PER_SLOT) * size_of(u32))
+	voxel_gpu.chunk_emitter_masks = gpu_buffer_create(
+		chunk_emitter_masks_bytes,
+		{.STORAGE_BUFFER, .TRANSFER_DST},
+		"vram/chunk_emitter_masks",
+	)
+	gpu_fill_buffer_zero(voxel_gpu.chunk_emitter_masks.handle, chunk_emitter_masks_bytes)
 
 	alignment: vk.DeviceSize = 256
 	properties: vk.PhysicalDeviceProperties
@@ -863,8 +888,8 @@ voxel_gpu_init :: proc() {
 		23 = voxel_gpu.biome_noise_layers.handle,
 		24 = voxel_gpu.biome_globals.handle,
 		26 = voxel_gpu.chunk_grid.handle,
-		27 = voxel_gpu.light_pool.handle,
-		28 = voxel_gpu.light_jobs.handle,
+		27 = voxel_gpu.light_pool.handle if config.legacy_block_light else voxel_gpu.dummy_buffer.handle,
+		28 = voxel_gpu.light_jobs.handle if config.legacy_block_light else voxel_gpu.dummy_buffer.handle,
 		29 = voxel_gpu.heavy_templates.handle,
 		30 = voxel_gpu.template_meshlets.handle,
 		31 = voxel_gpu.heavy_queue_state.handle,
@@ -876,6 +901,8 @@ voxel_gpu_init :: proc() {
 		37 = voxel_gpu.coarse_chunk_headers.handle,
 		38 = voxel_gpu.coarse_visible_chunks.handle,
 		39 = voxel_gpu.coarse_work_queue.handle,
+		40 = voxel_gpu.light_emitter_definitions.handle,
+		41 = voxel_gpu.chunk_emitter_masks.handle,
 	}
 	buffer_infos: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorBufferInfo
 	writes: [DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
@@ -959,6 +986,7 @@ voxel_gpu_init :: proc() {
 
 	voxel_rt_init()
 	voxel_hiz_init()
+	voxel_entity_light_init()
 
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.scratch.handle, .BUFFER, "scratch_dense")
 	telemetry_name_object(
@@ -1034,8 +1062,12 @@ voxel_gpu_init :: proc() {
 		"biome_globals",
 	)
 	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.chunk_grid.handle, .BUFFER, "chunk_grid")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_pool.handle, .BUFFER, "light_pool")
-	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_jobs.handle, .BUFFER, "light_jobs")
+	if config.legacy_block_light {
+		telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_pool.handle, .BUFFER, "light_pool")
+		telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_jobs.handle, .BUFFER, "light_jobs")
+	}
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.light_emitter_definitions.handle, .BUFFER, "light_emitter_definitions")
+	telemetry_name_object(cast(u64)cast(uintptr)voxel_gpu.chunk_emitter_masks.handle, .BUFFER, "chunk_emitter_masks")
 	telemetry_name_object(
 		cast(u64)cast(uintptr)voxel_gpu.light_globals_ubo.handle,
 		.BUFFER,
@@ -1109,6 +1141,7 @@ voxel_gpu_init :: proc() {
 
 voxel_gpu_destroy :: proc() {
 	log.info("Destruindo recursos GPU do voxel engine")
+	voxel_entity_light_destroy()
 	voxel_hiz_destroy()
 	voxel_rt_destroy()
 	vk.DestroyDescriptorPool(app.vkDevice, voxel_gpu.descriptor_pool, nil)
@@ -1174,6 +1207,8 @@ voxel_gpu_destroy :: proc() {
 		voxel_gpu.albedo_palette_allocation,
 	)
 
+	gpu_buffer_destroy(&voxel_gpu.chunk_emitter_masks)
+	gpu_buffer_destroy(&voxel_gpu.light_emitter_definitions)
 	gpu_buffer_destroy(&voxel_gpu.light_jobs)
 	gpu_buffer_destroy(&voxel_gpu.light_pool)
 	gpu_buffer_destroy(&voxel_gpu.coarse_work_queue)
@@ -2152,6 +2187,39 @@ gpu_buffer_create_host :: proc(
 	mapped: rawptr,
 ) {
 	return gpu_buffer_create_host_flags(size, usage, {.HOST_ACCESS_SEQUENTIAL_WRITE, .MAPPED}, name)
+}
+
+@(private="file")
+gpu_fill_buffer_zero :: proc(buffer: vk.Buffer, size: vk.DeviceSize) {
+	command_buffer := voxel_gpu.compute_command_buffers[0]
+	vk_check(vk.ResetCommandBuffer(command_buffer, {}))
+	vk_check(
+		vk.BeginCommandBuffer(
+			command_buffer,
+			&vk.CommandBufferBeginInfo {
+				sType = .COMMAND_BUFFER_BEGIN_INFO,
+				flags = {.ONE_TIME_SUBMIT},
+			},
+		),
+	)
+	vk.CmdFillBuffer(command_buffer, buffer, 0, size, 0)
+	vk_check(vk.EndCommandBuffer(command_buffer))
+	vk_check(
+		vk.QueueSubmit2(
+			app.queues[.Compute].queue,
+			1,
+			&vk.SubmitInfo2 {
+				sType                  = .SUBMIT_INFO_2,
+				commandBufferInfoCount = 1,
+				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+					commandBuffer = command_buffer,
+				},
+			},
+			{},
+		),
+	)
+	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
 }
 
 @(private="file")

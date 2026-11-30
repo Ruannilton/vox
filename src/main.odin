@@ -398,6 +398,10 @@ key_handler :: proc(e: engine.Event) {
 			engine.ui_hud_toggle_mode()
 		case glfw.KEY_ESCAPE:
 			engine.events_emit(.CloseRequested, struct {}{})
+		case glfw.KEY_F3:
+			engine.config.lighting_direct_restir = !engine.config.lighting_direct_restir
+			engine.voxel_entity_light_invalidate()
+			log.infof("VS-31 ReSTIR DI {}", "ON" if engine.config.lighting_direct_restir else "OFF")
 		case glfw.KEY_F4:
 			engine.config.occlusion_hiz = !engine.config.occlusion_hiz
 			log.infof("VS-30 Hi-Z {}", "ON" if engine.config.occlusion_hiz else "OFF")
@@ -417,8 +421,8 @@ key_handler :: proc(e: engine.Event) {
 			engine.debug_heights_parity(voxel_engine)
 		case glfw.KEY_F5:
 			
-			debug_light_mode = (debug_light_mode + 1) % 4
-			log.infof("VS-23 DEBUG modo {}", debug_light_mode)
+			debug_light_mode = (debug_light_mode + 1) % 5
+			log.infof("VS-23/31 DEBUG modo {}", debug_light_mode)
 		case glfw.KEY_F6:
 			torch_enabled = !torch_enabled
 			log.infof("VS-23 tocha dinâmica {}", "ON" if torch_enabled else "OFF")

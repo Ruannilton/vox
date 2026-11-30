@@ -53,6 +53,33 @@ SPARSE_CELL_COUNT    :: 32768
 
 BLOCK_DEFINITION_FLAG_TRANSPARENT :: 1
 BLOCK_DEFINITION_FLAG_NON_SOLID :: 2
+BLOCK_DEFINITION_FLAG_CAST_SHADOWS :: 4
+
+LIGHT_EMITTER_CAPACITY            :: 256
+CHUNK_EMITTER_MASK_WORDS_PER_SLOT :: 33
+LIGHT_TYPE_POINT                  :: 0
+LIGHT_TYPE_SPOT                   :: 1
+LIGHT_TYPE_DIRECTIONAL            :: 2
+LIGHT_TYPE_AURA                   :: 3
+LIGHT_FLAG_CAST_SHADOWS           :: u32(1) << 4
+LIGHT_FLAG_LOCAL_ROTATION         :: u32(1) << 5
+LIGHT_FLAG_FLICKER                :: u32(1) << 6
+LIGHT_FLAG_AURA_BOX               :: u32(1) << 7
+ENTITY_LIGHT_GRID_DIM_X           :: 64
+ENTITY_LIGHT_GRID_DIM_Y           :: 32
+ENTITY_LIGHT_GRID_DIM_Z           :: 64
+ENTITY_LIGHT_GRID_CELL_SIZE       :: 8
+ENTITY_LIGHT_GRID_CELL_COUNT      :: ENTITY_LIGHT_GRID_DIM_X * ENTITY_LIGHT_GRID_DIM_Y * ENTITY_LIGHT_GRID_DIM_Z
+MAX_ENTITY_LIGHT_GRID_INDICES     :: 1048576
+MAX_LIGHTS_PER_GRID_CELL          :: 256
+LIGHT_ID_TABLE_CAPACITY           :: 65536
+MAX_DYNAMIC_ENTITY_LIGHTS         :: 1024
+LIGHT_STATE_WORDS_PER_FRAME       :: 16
+ENTITY_LIGHT_GLOBAL_FLAG_ENABLED            :: u32(1) << 0
+ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR      :: u32(1) << 1
+ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT :: u32(1) << 2
+ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID   :: u32(1) << 3
+ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG       :: u32(1) << 4
 
 NEIGHBOR_SLOT_INVALID :: max(u32)
 GRID_SLOT_INVALID :: 0xFFFF
@@ -151,7 +178,7 @@ BlockDefinition :: struct {
 	flags:               u32,
 	albedo_faces:        [6]u32,
 	rotation:            u32,
-	padding_2:           u32,
+	emitter_def_index:   u32,
 	padding_3:           u32,
 	emission_color:      [3]f32,
 	base_roughness:      f32,
@@ -159,6 +186,28 @@ BlockDefinition :: struct {
 	padding_4:           u32,
 	padding_5:           u32,
 	padding_6:           u32,
+}
+
+LightEmitterDefinition :: struct {
+	color:          [3]f32,
+	intensity:      f32,
+	local_offset:   [3]f32,
+	range:          f32,
+	direction:      [3]f32,
+	type_and_flags: u32, // bits 0..3 = light_type | bits 4..15 = flags
+	shape_params:   [4]f32,
+	anim_params:    [4]f32,
+}
+
+LightInstance :: struct {
+	position:        [3]f32,
+	range:           f32,
+	color_intensity: [3]f32,
+	packed_meta:     u32, // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+	param_vec:       [3]f32,
+	param_scalar:    f32,
+	emitter_voxel:   [3]i32,
+	packed_extra:    u32,
 }
 
 MeshTemplate :: struct {
@@ -252,16 +301,17 @@ LightJob :: struct {
 }
 
 LightGlobals :: struct {
-	sun_direction:                 [4]f32,
-	sun_color:                     [4]f32,
-	sky_zenith:                    [4]f32,
-	sky_horizon:                   [4]f32,
-	grid_min_chunk:                [4]i32,
-	grid_dim_chunks:               [4]i32,
-	params:                        [4]f32,
-	dynamic_light_position_radius: [2][4]f32,
-	dynamic_light_color:           [2][4]f32,
-	counts:                        [4]u32,
+	sun_direction:           [4]f32,
+	sun_color:               [4]f32,
+	sky_zenith:              [4]f32,
+	sky_horizon:             [4]f32,
+	grid_min_chunk:          [4]i32,
+	grid_dim_chunks:         [4]i32,
+	params:                  [4]f32,
+	counts:                  [4]u32,
+	entity_grid_origin_cell: [4]i32,
+	entity_grid_dims:        [4]u32,
+	viewport_and_frame:      [4]u32,
 }
 
 RtGlobals :: struct {
@@ -320,7 +370,10 @@ VoxelPushConstants :: struct {
 #assert(size_of(ChunkHeader) == 2064)
 #assert(size_of(BlockDefinition) == 80)
 #assert(offset_of(BlockDefinition, albedo_faces) == 12)
+#assert(offset_of(BlockDefinition, emitter_def_index) == 40)
 #assert(offset_of(BlockDefinition, emission_color) == 48)
+#assert(size_of(LightEmitterDefinition) == 80)
+#assert(size_of(LightInstance) == 64)
 #assert(size_of(MeshTemplate) == 32)
 #assert(size_of(VisibleChunk) == 48)
 #assert(size_of(EditChunkJob) == 16)
@@ -337,7 +390,7 @@ VoxelPushConstants :: struct {
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(HeavyWorkItem) == 12)
 #assert(size_of(LightJob) == 16)
-#assert(size_of(LightGlobals) == 192)
+#assert(size_of(LightGlobals) == 176)
 #assert(size_of(RtGlobals) == 128)
 #assert(offset_of(RtGlobals, albedo_mip_level) == 112)
 

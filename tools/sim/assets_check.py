@@ -19,6 +19,107 @@ MAX_TEXTURE_DIM = 256
 VERTEX_POOL_CAPACITY = 1024
 CULL_FACE_NEVER = 7
 REQUIRED_BLOCK_IDS = (1, 2, 3, 4)  # contrato do worldgen (grama/terra/pedra/planta)
+VALID_LIGHT_TYPES = ("point", "spot", "directional", "aura")
+VALID_AURA_SHAPES = ("box", "ellipsoid")
+
+
+def validate_vec3(value, min_val=None, max_val=None):
+    if not isinstance(value, list) or len(value) != 3:
+        return False
+    for comp in value:
+        if isinstance(comp, bool) or not isinstance(comp, (int, float)):
+            return False
+        if min_val is not None and comp < min_val:
+            return False
+        if max_val is not None and comp > max_val:
+            return False
+    return True
+
+
+def validate_light_object(where, obj, errors):
+    if not isinstance(obj, dict):
+        errors.append(f"{where}: esperado objeto")
+        return
+    allowed_keys = {
+        "name",
+        "type",
+        "color",
+        "intensity",
+        "range",
+        "offset",
+        "direction",
+        "inner_angle",
+        "outer_angle",
+        "source_radius",
+        "softness",
+        "half_width",
+        "half_height",
+        "extents",
+        "aura_shape",
+        "cast_shadows",
+        "local_rotation",
+        "flicker",
+        "flicker_hz",
+        "pulse",
+        "pulse_hz",
+    }
+    for k in obj.keys():
+        if k not in allowed_keys:
+            errors.append(f"{where}: campo desconhecido '{k}'")
+    light_type = obj.get("type")
+    if not isinstance(light_type, str) or light_type not in VALID_LIGHT_TYPES:
+        errors.append(f"{where}: campo 'type' inválido {light_type!r} (esperado {VALID_LIGHT_TYPES})")
+        return
+    color = obj.get("color")
+    if color is not None and not validate_vec3(color, min_val=0.0):
+        errors.append(f"{where}: 'color' deve ser [r, g, b] >= 0")
+    intensity = obj.get("intensity", 1.0)
+    if isinstance(intensity, bool) or not isinstance(intensity, (int, float)) or intensity <= 0.0:
+        errors.append(f"{where}: 'intensity' deve ser > 0")
+    light_range = obj.get("range", 12.0)
+    if isinstance(light_range, bool) or not isinstance(light_range, (int, float)) or not (0.0 < light_range <= 128.0):
+        errors.append(f"{where}: 'range' deve estar em (0, 128]")
+    offset = obj.get("offset")
+    if offset is not None and not validate_vec3(offset, min_val=-2.0, max_val=3.0):
+        errors.append(f"{where}: 'offset' deve ser [x, y, z] em [-2, 3]³")
+    direction = obj.get("direction")
+    if light_type in ("spot", "directional"):
+        if not validate_vec3(direction) or (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]) <= 1e-8:
+            errors.append(f"{where}: 'direction' obrigatória e não-nula para '{light_type}'")
+    elif direction is not None and not validate_vec3(direction):
+        errors.append(f"{where}: 'direction' malformada")
+    if light_type == "spot":
+        inner = obj.get("inner_angle", 20.0)
+        outer = obj.get("outer_angle", 40.0)
+        if isinstance(inner, bool) or not isinstance(inner, (int, float)) or isinstance(outer, bool) or not isinstance(outer, (int, float)):
+            errors.append(f"{where}: 'inner_angle'/'outer_angle' devem ser números")
+        elif not (0.0 <= inner < outer <= 90.0):
+            errors.append(f"{where}: ângulos de spot inválidos (exigido 0 <= inner_angle < outer_angle <= 90)")
+    if light_type == "aura":
+        extents = obj.get("extents")
+        if extents is not None:
+            if not validate_vec3(extents) or extents[0] <= 0.0 or extents[1] <= 0.0 or extents[2] <= 0.0:
+                errors.append(f"{where}: 'extents' deve ser [ex, ey, ez] > 0")
+        aura_shape = obj.get("aura_shape", "box")
+        if not isinstance(aura_shape, str) or aura_shape not in VALID_AURA_SHAPES:
+            errors.append(f"{where}: 'aura_shape' inválido {aura_shape!r} (esperado {VALID_AURA_SHAPES})")
+    for bkey in ("cast_shadows", "local_rotation"):
+        if bkey in obj and not isinstance(obj[bkey], bool):
+            errors.append(f"{where}: '{bkey}' deve ser booleano")
+    for nkey, low, high in (
+        ("source_radius", 0.0, 16.0),
+        ("softness", 0.05, 8.0),
+        ("half_width", 0.05, 32.0),
+        ("half_height", 0.05, 32.0),
+        ("flicker", 0.0, 1.0),
+        ("flicker_hz", 0.0, 60.0),
+        ("pulse", 0.0, 1.0),
+        ("pulse_hz", 0.0, 60.0),
+    ):
+        if nkey in obj:
+            val = obj[nkey]
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not (low <= val <= high):
+                errors.append(f"{where}: '{nkey}' fora do intervalo [{low}, {high}]")
 
 
 def fail(msg):
@@ -39,11 +140,28 @@ def validate(doc, base_dir):
     meshes = doc.get("meshes", [])
     textures = doc.get("textures", [])
     blocks = doc.get("blocks", [])
-    for section, value in (("meshes", meshes), ("textures", textures), ("blocks", blocks)):
+    emitters = doc.get("emitters", [])
+    for section, value in (("meshes", meshes), ("textures", textures), ("blocks", blocks), ("emitters", emitters)):
         if not isinstance(value, list):
             errors.append(f"seção '{section}': esperado array")
     if errors:
         return errors
+
+    emitter_names = {}
+    for i, emitter in enumerate(emitters):
+        ewhere = f"emitter[{i}]"
+        if not isinstance(emitter, dict):
+            errors.append(f"{ewhere}: esperado objeto")
+            continue
+        ename = emitter.get("name")
+        if not isinstance(ename, str) or ename == "":
+            errors.append(f"{ewhere}: campo 'name' ausente ou vazio")
+            continue
+        if ename in emitter_names:
+            errors.append(f"emitter '{ename}': nome duplicado")
+            continue
+        emitter_names[ename] = True
+        validate_light_object(f"emitter '{ename}'", emitter, errors)
 
     # --- malhas ---
     mesh_names = {}
@@ -62,6 +180,17 @@ def validate(doc, base_dir):
         where = f"malha '{name}'"
         if name in mesh_names:
             errors.append(f"{where}: nome duplicado")
+            continue
+        vmesh_path = mesh.get("path")
+        if vmesh_path is not None:
+            if not isinstance(vmesh_path, str) or vmesh_path == "":
+                errors.append(f"{where}: campo 'path' inválido")
+                continue
+            full_vmesh = os.path.join(base_dir, vmesh_path)
+            if not os.path.isfile(full_vmesh):
+                errors.append(f"{where}: arquivo vmesh não encontrado: {vmesh_path}")
+                continue
+            mesh_names[name] = True
             continue
         vertices = mesh.get("vertices")
         triangles = mesh.get("triangles")
@@ -221,6 +350,21 @@ def validate(doc, base_dir):
         solid = block.get("solid")
         if solid is not None and not isinstance(solid, bool):
             errors.append(f"{where}: campo 'solid' deve ser booleano (recebido {solid!r})")
+        cast_shadows = block.get("cast_shadows")
+        if cast_shadows is not None and not isinstance(cast_shadows, bool):
+            errors.append(f"{where}: campo 'cast_shadows' deve ser booleano (recebido {cast_shadows!r})")
+        emission = block.get("emission")
+        if emission is not None and not validate_vec3(emission, min_val=0.0):
+            errors.append(f"{where}: campo 'emission' deve ser [r, g, b] >= 0")
+        light_cfg = block.get("light")
+        if light_cfg is not None:
+            if isinstance(light_cfg, str):
+                if light_cfg not in emitter_names:
+                    errors.append(f"{where}: emissor '{light_cfg}' não encontrado")
+            elif isinstance(light_cfg, dict):
+                validate_light_object(f"{where}.light", light_cfg, errors)
+            else:
+                errors.append(f"{where}: campo 'light' deve ser string ou objeto")
         # VS-19 (REQ-PHY-01): 'physics' opcional — objeto com chaves
         # conhecidas (blocking/hittable bool; friction/restitution números
         # com limites documentados) validado citando o bloco.

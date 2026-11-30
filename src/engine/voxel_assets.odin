@@ -62,6 +62,8 @@ VoxelAssets :: struct {
 	sparse_bitmasks:    []u32,
 	sparse_palettes:    []u32,
 	sparse_colors:      []u8,
+	emitter_definitions: [LIGHT_EMITTER_CAPACITY]LightEmitterDefinition,
+	emitter_count:      u32,
 	stats_textures_decoded: u64,
 	stats_texture_bytes:    u64,
 	stats_decode_ms:        f64,
@@ -86,13 +88,16 @@ assets_json_texture :: struct {
 }
 
 assets_json_block :: struct {
-	id:         i64 `json:"id"`,
-	name:       string `json:"name"`,
-	mesh:       string `json:"mesh"`,
-	transparent: bool `json:"transparent"`,
-	solid: Maybe(bool) `json:"solid"`,
-	physics: json.Value `json:"physics"`,
-	texture: json.Value `json:"texture"`,
+	id:           i64 `json:"id"`,
+	name:         string `json:"name"`,
+	mesh:         string `json:"mesh"`,
+	transparent:  bool `json:"transparent"`,
+	cast_shadows: Maybe(bool) `json:"cast_shadows"`,
+	solid:        Maybe(bool) `json:"solid"`,
+	physics:      json.Value `json:"physics"`,
+	texture:      json.Value `json:"texture"`,
+	emission:     json.Value `json:"emission"`,
+	light:        json.Value `json:"light"`,
 }
 
 asset_tex_dim :: struct {
@@ -104,6 +109,7 @@ asset_tex_dim :: struct {
 assets_json_doc :: struct {
 	meshes:   []assets_json_mesh `json:"meshes"`,
 	textures: []assets_json_texture `json:"textures"`,
+	emitters: []json.Value `json:"emitters"`,
 	blocks:   []assets_json_block `json:"blocks"`,
 }
 
@@ -709,6 +715,27 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 		mesh_index[mesh.name] = u32(i + 1)
 	}
 
+	voxel_assets.emitter_count = 1
+	voxel_assets.emitter_definitions = {}
+	emitter_names := make(map[string]u32, len(doc.emitters), context.temp_allocator)
+	for emitter_value, emitter_idx in doc.emitters {
+		emitter_object, is_object := emitter_value.(json.Object)
+		if !is_object {
+			assets_fatal("emitter[{}]: esperado objeto", emitter_idx)
+		}
+		name_value, has_name := emitter_object["name"]
+		emitter_name, is_name_string := name_value.(string)
+		if !has_name || !is_name_string || emitter_name == "" {
+			assets_fatal("emitter[{}]: campo 'name' ausente ou vazio", emitter_idx)
+		}
+		if emitter_name in emitter_names {
+			assets_fatal("emitter '{}': nome duplicado", emitter_name)
+		}
+		definition := assets_parse_light_object(fmt.tprintf("emitter '{}'", emitter_name), emitter_object)
+		def_index := assets_append_emitter_definition(definition)
+		emitter_names[emitter_name] = def_index
+	}
+
 	voxel_assets.block_names = make([]string, BLOCK_REGISTRY_CAPACITY, context.allocator)
 	seen: map[i64]string
 	defer delete(seen)
@@ -738,6 +765,9 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 
 		albedo_faces := assets_parse_texture_faces(ctx, block.texture, voxel_assets.layer_of)
 		flags: u32 = block.transparent ? BLOCK_DEFINITION_FLAG_TRANSPARENT : 0
+		if block.cast_shadows != nil && block.cast_shadows.? {
+			flags |= BLOCK_DEFINITION_FLAG_CAST_SHADOWS
+		}
 		if block.solid != nil && block.solid.? == false {
 			flags |= BLOCK_DEFINITION_FLAG_NON_SOLID
 		}
@@ -747,11 +777,29 @@ assets_build_blocks :: proc(doc: ^assets_json_doc) {
 		if is_vmesh && !is_full_cube && block.solid == nil {
 			flags |= BLOCK_DEFINITION_FLAG_NON_SOLID
 		}
+		emission_color := assets_parse_emission_color(ctx, block.emission)
+		emitter_def_index: u32 = 0
+		if block.light != nil {
+			if light_name, is_light_string := block.light.(string); is_light_string {
+				resolved_index, found_emitter := emitter_names[light_name]
+				if !found_emitter {
+					assets_fatal("{}: emissor '{}' não encontrado", ctx, light_name)
+				}
+				emitter_def_index = resolved_index
+			} else if light_object, is_light_object := block.light.(json.Object); is_light_object {
+				definition := assets_parse_light_object(fmt.tprintf("{}.light", ctx), light_object)
+				emitter_def_index = assets_append_emitter_definition(definition)
+			} else {
+				assets_fatal("{}: campo 'light' deve ser string ou objeto", ctx)
+			}
+		}
 		voxel_assets.registry[block.id] = BlockDefinition {
 			mesh_template_index = mesh_index_value,
 			pbr_texture_index   = 0,
 			flags               = flags,
 			albedo_faces        = albedo_faces,
+			emitter_def_index   = emitter_def_index,
+			emission_color      = emission_color,
 		}
 		voxel_assets.block_names[block.id] = strings.clone(block.name, context.allocator)
 		physics_default: u32 = PHYSICS_FLAG_HITTABLE
@@ -972,4 +1020,223 @@ mesh_is_unit_full_cube :: proc(mesh_vertices: [][3]f64, mesh_triangles: [][3]i64
 assets_fatal :: proc(format: string, args: ..any) -> ! {
 	log.errorf(format, ..args)
 	os.exit(1)
+}
+
+@(private="file")
+assets_append_emitter_definition :: proc(definition: LightEmitterDefinition) -> u32 {
+	if voxel_assets.emitter_count >= LIGHT_EMITTER_CAPACITY {
+		assets_fatal("limite de {} definições de emissores de luz excedido", LIGHT_EMITTER_CAPACITY - 1)
+	}
+	index := voxel_assets.emitter_count
+	voxel_assets.emitter_definitions[index] = definition
+	voxel_assets.emitter_count += 1
+	return index
+}
+
+@(private="file")
+assets_parse_vec3 :: proc(ctx: string, field_name: string, value: json.Value) -> [3]f32 {
+	array, is_array := value.(json.Array)
+	if !is_array || len(array) != 3 {
+		assets_fatal("{}: '{}' deve ser [x, y, z]", ctx, field_name)
+	}
+	result: [3]f32
+	for component_index in 0 ..< 3 {
+		parsed, ok := json_number(array[component_index])
+		if !ok {
+			assets_fatal("{}: '{}[{}]' deve ser número", ctx, field_name, component_index)
+		}
+		result[component_index] = f32(parsed)
+	}
+	return result
+}
+
+@(private="file")
+assets_parse_emission_color :: proc(ctx: string, value: json.Value) -> [3]f32 {
+	if value == nil do return {}
+	color := assets_parse_vec3(ctx, "emission", value)
+	for component_index in 0 ..< 3 {
+		if color[component_index] < 0 {
+			assets_fatal("{}: 'emission' deve ter componentes >= 0", ctx)
+		}
+	}
+	return color
+}
+
+@(private="file")
+assets_parse_light_object :: proc(ctx: string, object: json.Object) -> LightEmitterDefinition {
+	type_value, has_type := object["type"]
+	type_name, is_type_string := type_value.(string)
+	if !has_type || !is_type_string {
+		assets_fatal("{}: campo 'type' obrigatório (point|spot|directional|aura)", ctx)
+	}
+
+	light_type: u32
+	switch type_name {
+	case "point":
+		light_type = LIGHT_TYPE_POINT
+	case "spot":
+		light_type = LIGHT_TYPE_SPOT
+	case "directional":
+		light_type = LIGHT_TYPE_DIRECTIONAL
+	case "aura":
+		light_type = LIGHT_TYPE_AURA
+	case:
+		assets_fatal("{}: tipo de luz inválido '{}'", ctx, type_name)
+	}
+
+	definition := LightEmitterDefinition {
+		color        = {1.0, 1.0, 1.0},
+		intensity    = 1.0,
+		local_offset = {0.5, 0.5, 0.5},
+		range        = 12.0,
+		direction    = {0.0, -1.0, 0.0},
+	}
+
+	cast_shadows := true
+	local_rotation := true
+	aura_box := true
+	source_radius: f32 = 0.08
+	softness: f32 = 0.4
+	inner_angle_deg: f32 = 20.0
+	outer_angle_deg: f32 = 40.0
+	half_width: f32 = 1.0
+	half_height: f32 = 1.0
+	angular_radius: f32 = 0.05
+	extents := [3]f32{0.5, 0.5, 0.5}
+	flicker_amplitude: f32 = 0.0
+	flicker_hz: f32 = 8.0
+	pulse_amplitude: f32 = 0.0
+	pulse_hz: f32 = 2.0
+	has_direction := false
+
+	for key, field in object {
+		switch key {
+		case "name", "type":
+		case "color":
+			definition.color = assets_parse_vec3(ctx, "color", field)
+			for c_idx in 0 ..< 3 {
+				if definition.color[c_idx] < 0 {
+					assets_fatal("{}: 'color' deve ser >= 0", ctx)
+				}
+			}
+		case "intensity":
+			v, ok := json_number(field)
+			if !ok || v <= 0 do assets_fatal("{}: 'intensity' deve ser > 0", ctx)
+			definition.intensity = f32(v)
+		case "range":
+			v, ok := json_number(field)
+			if !ok || v <= 0 || v > 128.0 do assets_fatal("{}: 'range' deve estar em (0, 128]", ctx)
+			definition.range = f32(v)
+		case "offset":
+			definition.local_offset = assets_parse_vec3(ctx, "offset", field)
+			for c_idx in 0 ..< 3 {
+				if definition.local_offset[c_idx] < -2.0 || definition.local_offset[c_idx] > 3.0 {
+					assets_fatal("{}: 'offset' fora de [-2, 3]³", ctx)
+				}
+			}
+		case "direction":
+			raw_direction := assets_parse_vec3(ctx, "direction", field)
+			length_sq := raw_direction.x * raw_direction.x + raw_direction.y * raw_direction.y + raw_direction.z * raw_direction.z
+			if length_sq <= 1e-8 do assets_fatal("{}: 'direction' não pode ser nula", ctx)
+			inv_len := 1.0 / math.sqrt(length_sq)
+			definition.direction = raw_direction * inv_len
+			has_direction = true
+		case "inner_angle":
+			v, ok := json_number(field)
+			if !ok do assets_fatal("{}: 'inner_angle' deve ser número", ctx)
+			inner_angle_deg = f32(v)
+		case "outer_angle":
+			v, ok := json_number(field)
+			if !ok do assets_fatal("{}: 'outer_angle' deve ser número", ctx)
+			outer_angle_deg = f32(v)
+		case "source_radius":
+			v, ok := json_number(field)
+			if !ok || v < 0 || v > 16.0 do assets_fatal("{}: 'source_radius' fora de [0, 16]", ctx)
+			source_radius = f32(v)
+		case "softness":
+			v, ok := json_number(field)
+			if !ok || v < 0.05 || v > 8.0 do assets_fatal("{}: 'softness' fora de [0.05, 8]", ctx)
+			softness = f32(v)
+		case "half_width":
+			v, ok := json_number(field)
+			if !ok || v < 0.05 || v > 32.0 do assets_fatal("{}: 'half_width' fora de [0.05, 32]", ctx)
+			half_width = f32(v)
+		case "half_height":
+			v, ok := json_number(field)
+			if !ok || v < 0.05 || v > 32.0 do assets_fatal("{}: 'half_height' fora de [0.05, 32]", ctx)
+			half_height = f32(v)
+		case "extents":
+			extents = assets_parse_vec3(ctx, "extents", field)
+			if extents.x <= 0 || extents.y <= 0 || extents.z <= 0 {
+				assets_fatal("{}: 'extents' deve ser > 0", ctx)
+			}
+		case "aura_shape":
+			shape_str, ok := field.(string)
+			if !ok do assets_fatal("{}: 'aura_shape' deve ser string", ctx)
+			if shape_str == "box" {
+				aura_box = true
+			} else if shape_str == "ellipsoid" {
+				aura_box = false
+			} else {
+				assets_fatal("{}: 'aura_shape' inválido '{}' (esperado box|ellipsoid)", ctx, shape_str)
+			}
+		case "cast_shadows":
+			b, ok := field.(bool)
+			if !ok do assets_fatal("{}: 'cast_shadows' deve ser booleano", ctx)
+			cast_shadows = b
+		case "local_rotation":
+			b, ok := field.(bool)
+			if !ok do assets_fatal("{}: 'local_rotation' deve ser booleano", ctx)
+			local_rotation = b
+		case "flicker":
+			v, ok := json_number(field)
+			if !ok || v < 0 || v > 1.0 do assets_fatal("{}: 'flicker' fora de [0, 1]", ctx)
+			flicker_amplitude = f32(v)
+		case "flicker_hz":
+			v, ok := json_number(field)
+			if !ok || v < 0 || v > 60.0 do assets_fatal("{}: 'flicker_hz' fora de [0, 60]", ctx)
+			flicker_hz = f32(v)
+		case "pulse":
+			v, ok := json_number(field)
+			if !ok || v < 0 || v > 1.0 do assets_fatal("{}: 'pulse' fora de [0, 1]", ctx)
+			pulse_amplitude = f32(v)
+		case "pulse_hz":
+			v, ok := json_number(field)
+			if !ok || v < 0 || v > 60.0 do assets_fatal("{}: 'pulse_hz' fora de [0, 60]", ctx)
+			pulse_hz = f32(v)
+		case:
+			assets_fatal("{}: campo desconhecido '{}'", ctx, key)
+		}
+	}
+
+	if (light_type == LIGHT_TYPE_SPOT || light_type == LIGHT_TYPE_DIRECTIONAL) && !has_direction {
+		assets_fatal("{}: 'direction' obrigatória para tipo '{}'", ctx, type_name)
+	}
+	if light_type == LIGHT_TYPE_SPOT {
+		if inner_angle_deg < 0 || inner_angle_deg >= outer_angle_deg || outer_angle_deg > 90.0 {
+			assets_fatal("{}: ângulos de spot inválidos ({} / {})", ctx, inner_angle_deg, outer_angle_deg)
+		}
+	}
+
+	flags: u32 = light_type
+	if cast_shadows do flags |= LIGHT_FLAG_CAST_SHADOWS
+	if local_rotation do flags |= LIGHT_FLAG_LOCAL_ROTATION
+	if flicker_amplitude > 0 || pulse_amplitude > 0 do flags |= LIGHT_FLAG_FLICKER
+	if light_type == LIGHT_TYPE_AURA && aura_box do flags |= LIGHT_FLAG_AURA_BOX
+	definition.type_and_flags = flags
+
+	switch light_type {
+	case LIGHT_TYPE_POINT:
+		definition.shape_params = {source_radius, softness, 0, 0}
+	case LIGHT_TYPE_SPOT:
+		cos_inner := math.cos(inner_angle_deg * (math.PI / 180.0))
+		cos_outer := math.cos(outer_angle_deg * (math.PI / 180.0))
+		definition.shape_params = {cos_inner, cos_outer, source_radius, softness}
+	case LIGHT_TYPE_DIRECTIONAL:
+		definition.shape_params = {half_width, half_height, angular_radius, softness}
+	case LIGHT_TYPE_AURA:
+		definition.shape_params = {extents.x, extents.y, extents.z, softness}
+	}
+	definition.anim_params = {flicker_amplitude, flicker_hz, pulse_amplitude, pulse_hz}
+	return definition
 }

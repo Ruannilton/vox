@@ -89,8 +89,9 @@ Layout absoluto dentro da word-region de um chunk (binding 2): `[0..1024)` ocupa
 
 | Constante | Valor | Semântica |
 | --- | --- | --- |
-| `BLOCK_DEFINITION_FLAG_TRANSPARENT` | 1 | Bit 0 — recorte alpha (folhagem): o fragment descarta `albedo.a < 0.5` (cutout opaco, sem blending). |
+| `BLOCK_DEFINITION_FLAG_TRANSPARENT` | 1 | Bit 0 — recorte alpha (folhagem): o fragment descarta `albedo.a < 0.5` (cutout opaco, sem blending) e raios de sombra ignoram o bloco quando `CAST_SHADOWS` estiver 0 (VS-31). |
 | `BLOCK_DEFINITION_FLAG_NON_SOLID` | 2 | Bit 1 — bloco ocupa o voxel mas não é sólido (planta). O bit de ocupação do brick **continua** contendo a planta; a solidez (word de solid no occupancy pool) a exclui. `VoxelSample.solid` e `block_is_solid()` derivam daqui. Emenda 2026-11-07. |
+| `BLOCK_DEFINITION_FLAG_CAST_SHADOWS` | 4 | Bit 2 — força projeção de sombra mesmo quando `TRANSPARENT` está ligado (`block_occludes_light` em `common.slang`, VS-31). |
 
 ### 1.7 Fila de trabalho e visíveis (VS-06/VS-08)
 
@@ -213,10 +214,11 @@ Registry global de tipos de bloco (binding 7). Espelha byte a byte o Slang (veri
 | --- | --- | --- | --- |
 | 0 | `mesh_template_index` | `u32` | Template de malha do bloco (0 = cubo default). |
 | 4 | `pbr_texture_index` | `u32` | Camada de PBR (dummy nesta fatia, ADR-B7). |
-| 8 | `flags` | `u32` | Bits `TRANSPARENT` (1) / `NON_SOLID` (2). |
+| 8 | `flags` | `u32` | Bits `TRANSPARENT` (1) / `NON_SOLID` (2) / `CAST_SHADOWS` (4). |
 | 12 | `albedo_faces` | `[6]u32` | Camada de albedo por face, ordem `FACE_NORMALS` (+X,-X,+Y,-Y,+Z,-Z). VS-21 (REQ-TEX-05): substituiu `albedo_texture_index` + paddings. |
 | 36 | `rotation` | `u32` | Rotação yaw padrão (0–3). |
-| 40–44 | `padding_2/3` | `u32` | — |
+| 40 | `emitter_def_index` | `u32` | Índice em `light_emitter_definitions` (`0` = não emissor; VS-31). Reutilizou `padding_2` preservando 80 B. |
+| 44 | `padding_3` | `u32` | — |
 | 48 | `emission_color` | `[3]f32` | Offset múltiplo de 16 (regra de alinhamento float3 do Slang — correção 2026-11-09: sem isso o shader lia o registry desalinhado). |
 | 60 | `base_roughness` | `f32` | — |
 | 64 | `base_metallic` | `f32` | — |
@@ -301,7 +303,13 @@ Push constants de voxel.slang/render.slang/edit.slang. Casar com o pipeline layo
 | 112 | `albedo_mip_level` | `u32` | Nível explícito passado a `SampleLevel` em `rt_sample_triplanar_albedo` (`voxel_gpu.albedo_mip_levels - 1`, ou `0` com `mipmaps=false` — VS-29). |
 | 116–124 | `padding_0..2` | `u32` | Alinhamento final para 128 B. |
 
-### 2.11 Structs CPU-only (não espelhadas no Slang)
+### 2.11 Contratos de emissão unificada (`LightEmitterDefinition` 80 B, `LightInstance` 64 B, `LightGlobals` 176 B — VS-31)
+
+- **`LightEmitterDefinition`** (**80 B**, `#assert(size_of(LightEmitterDefinition) == 80)`, Set 0 binding 40): `color` `[3]f32` @0, `intensity` `f32` @12, `local_offset` `[3]f32` @16, `range` `f32` @28, `direction` `[3]f32` @32, `type_and_flags` `u32` @44 (`bits 0..3` tipo `Point|Spot|Directional|Aura`, `bits 4..15` flags `CAST_SHADOWS`/`LOCAL_ROTATION`/`FLICKER`/`AURA_BOX`), `shape_params` `[4]f32` @48, `anim_params` `[4]f32` @64.
+- **`LightInstance`** (**64 B**, `#assert(size_of(LightInstance) == 64)`, Set 3 bindings 1–2): `position` `[3]f32` @0, `range` `f32` @12, `color_intensity` `[3]f32` @16, `packed_meta` `u32` @28 (`bits 0..3` tipo | `bits 4..11` flags | `bits 12..31` `stable_id` 20 bits), `param_vec` `[3]f32` @32 (direção ou half-extents), `param_scalar` `f32` @44 (softness), `emitter_voxel` `[3]i32` @48 (`ignore_emitter_voxel`), `packed_extra` `u32` @60 (ângulos Q0.16 do Spot ou dimensões Q8.8 do Directional).
+- **`LightGlobals`** (**176 B**, `#assert(size_of(LightGlobals) == 176)`, Set 0 binding 25 UBO dinâmico): substitui os arrays fixos da tocha anterior por `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell` (`64×32×64` células de `8 u`), `entity_grid_dims` e `viewport_and_frame`.
+
+### 2.12 Structs CPU-only (não espelhadas no Slang)
 
 Estas structs nunca cruzam para a GPU — por isso não precisam de espelho nem de asserts. Vivem só no lado Odin.
 

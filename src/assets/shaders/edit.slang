@@ -287,6 +287,7 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         uint part_verts[4] = { 0u, 0u, 0u, 0u };
         uint part_tris[4]  = { 0u, 0u, 0u, 0u };
         bool brick_has_heavy = false;
+        bool brick_has_emitter = false;
         for (uint bit_idx = 0u; bit_idx < VOXELS_PER_BRICK; bit_idx++) {
             int3 coord = brick_coord * BRICK_SIZE + local_coordinate_from_bit_index(bit_idx);
             uint palette_index = read_palette_index_at(slot, shared_edit_plane_count, coord);
@@ -294,6 +295,7 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
             uint block_id = shared_edit_palette[palette_index];
             if (block_id == 0u) { continue; }
             BlockDefinition def = global_block_registry[block_id];
+            if (def.emitter_def_index != 0u) { brick_has_emitter = true; }
             MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
             if ((tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
                 ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&
@@ -316,6 +318,13 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
             InterlockedAnd(occupancy_pool[heavy_addr], ~heavy_mask);
         }
 
+        uint emitter_addr = slot * CHUNK_EMITTER_MASK_WORDS_PER_SLOT + (brick_idx >> 5u);
+        if (brick_has_emitter) {
+            InterlockedOr(chunk_emitter_masks[emitter_addr], heavy_mask);
+        } else {
+            InterlockedAnd(chunk_emitter_masks[emitter_addr], ~heavy_mask);
+        }
+
         uint half_verts  = max(part_verts[0] + part_verts[1], part_verts[2] + part_verts[3]);
         uint half_tris   = max(part_tris[0] + part_tris[1], part_tris[2] + part_tris[3]);
         uint total_verts = part_verts[0] + part_verts[1] + part_verts[2] + part_verts[3];
@@ -330,5 +339,16 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         uint shift = (brick_idx & 15u) * 2u;
         InterlockedAnd(occupancy_pool[addr], ~(3u << shift));
         if (subdivision != 0u) { InterlockedOr(occupancy_pool[addr], subdivision << shift); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (thread < 32u) {
+        uint emitter_base = slot * CHUNK_EMITTER_MASK_WORDS_PER_SLOT;
+        uint word_value = chunk_emitter_masks[emitter_base + thread];
+        uint summary_mask = 1u << thread;
+        if (word_value != 0u) {
+            InterlockedOr(chunk_emitter_masks[emitter_base + 32u], summary_mask);
+        } else {
+            InterlockedAnd(chunk_emitter_masks[emitter_base + 32u], ~summary_mask);
+        }
     }
 }

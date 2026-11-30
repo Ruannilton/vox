@@ -372,8 +372,13 @@ voxel_render_prepare :: proc(
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
 	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
 	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
-	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
+	bound_sets := [4]vk.DescriptorSet{
+		voxel_gpu.descriptor_set,
+		voxel_gpu.descriptor_set_rt,
+		voxel_hiz.descriptor_set,
+		voxel_entity_light.descriptor_set,
+	}
+	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
 	vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
 
 	if !voxel_hiz.pyramid_layout_ready && voxel_hiz.pyramid_image != 0 {
@@ -811,8 +816,13 @@ voxel_render_record :: proc(
 	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
 	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
 	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
-	bound_sets := [3]vk.DescriptorSet{voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set}
-	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
+	bound_sets := [4]vk.DescriptorSet{
+		voxel_gpu.descriptor_set,
+		voxel_gpu.descriptor_set_rt,
+		voxel_hiz.descriptor_set,
+		voxel_entity_light.descriptor_set,
+	}
+	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
 
 	push_constants := VoxelPushConstants {
 		view_projection_matrix = vp,
@@ -984,7 +994,7 @@ voxel_render_record :: proc(
 			},
 		)
 
-		vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 3, &bound_sets[0], 4, &dynamic_offsets[0])
+		vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
 		vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
 
 		if visible_count > 0 {
