@@ -1,0 +1,153 @@
+static const int  CHUNK_SIZE        = 32;
+static const uint CHUNK_VOXEL_COUNT = 32 * 32 * 32;
+
+static const int3 BRICK_SIZE             = int3(4, 2, 4);
+static const uint VOXELS_PER_BRICK       = 32;
+static const int3 BRICKS_PER_CHUNK_AXIS  = int3(8, 16, 8);
+static const uint BRICKS_PER_CHUNK       = 1024;
+
+static const int3 BRICKS_PER_COARSE_CELL      = int3(2, 4, 2);
+static const uint COARSE_CELLS_PER_CHUNK      = 64;
+static const uint COARSE_WORDS_PER_CHUNK      = 2;
+static const uint SUBDIVISION_WORDS_PER_CHUNK = 64;
+
+// Pool de ocupação por chunk:
+//   [0..1024)    = 1 word de ocupação por brick
+//   [1024..1026) = 64 bits de coarse cells
+//   [1026..1090) = 2 bits de subdivisão por brick
+//   [1090..2114) = 1 word de solidez por brick
+//   [2114..3138) = 1 word de opacidade por brick
+//   [3138..3170) = 1 bit por brick: candidato a interseção de raio (heavy ou VMESH && !FULL_CUBE)
+static const uint SUBDIVISION_WORD_BASE       = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK;
+static const uint SOLID_WORD_BASE             = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK;
+static const uint OPAQUE_WORD_BASE            = SOLID_WORD_BASE + BRICKS_PER_CHUNK;
+static const uint HEAVY_BRICK_WORDS_PER_CHUNK = 32;
+static const uint HEAVY_BRICK_WORD_BASE       = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK;
+static const uint OCCUPANCY_WORDS_PER_CHUNK   = 3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
+                                              + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK;
+
+static const uint MATERIAL_PLANE_COUNT_MAXIMUM = 8;
+static const uint MATERIAL_WORDS_PER_CHUNK     = MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK;
+static const uint PALETTE_SIZE_MAXIMUM         = 256;
+static const uint BLOCK_PRESENCE_WORDS         = 2048;
+static const uint PACK_THREADS                 = 128;
+static const uint PRESENCE_WORDS_PER_THREAD    = BLOCK_PRESENCE_WORDS / PACK_THREADS;
+static const uint SPECIAL_RECORDS_PER_CHUNK    = 256;
+
+static const uint CHUNK_FLAG_EMPTY            = 1;
+static const uint CHUNK_FLAG_PALETTE_OVERFLOW = 2;
+
+// Grade coarse 8³ x-contígua: x|z<<3|y<<6
+static const int  COARSE_GRID_SIZE                = 8;
+static const uint COARSE_CELL_COUNT               = 512;
+static const uint COARSE_OCCUPANCY_WORDS_PER_SLOT = 16;
+static const uint COARSE_VOXEL_SCALE              = 4;
+static const int  COARSE_REGION_SIZE              = 2;
+static const uint COARSE_REGIONS_PER_CHUNK        = 64;
+static const uint COARSE_WORK_QUEUE_STATE_WORDS   = 8;
+// Item coarse (u32): bits 0..15 = visible_index | bits 16..21 = região 2³ (0..63)
+//                    | bits 22..23 = flags de transição | bits 24..31 = 0
+static const uint COARSE_ITEM_VISIBLE_MASK     = 0xFFFFu;
+static const uint COARSE_ITEM_REGION_SHIFT     = 16u;
+static const uint COARSE_ITEM_REGION_MASK      = 0x3Fu;
+static const uint COARSE_ITEM_TRANSITION_SHIFT = 22u;
+static const uint COARSE_ITEM_TRANSITION_MASK  = 0x3u;
+
+static const uint MESH_VERTEX_MAXIMUM   = 256;
+static const uint MESH_TRIANGLE_MAXIMUM = 192;
+
+static const uint MAX_TEMPLATE_VERTICES         = 32;
+static const uint MAX_TEMPLATE_TRIANGLES        = 24;
+static const uint TEMPLATE_FLAG_HAS_FLUSH_FACES = 1;
+static const uint TEMPLATE_FLAG_HEAVY           = 2;
+static const uint TEMPLATE_FLAG_FULL_CUBE       = 4;
+static const uint TEMPLATE_FLAG_VMESH           = 8;
+static const uint TEMPLATE_FLAG_SPARSE_PRESENT  = 16;
+static const uint CULL_FACE_NEVER               = 7;
+static const uint CULL_MASK_NEVER_BIT           = 0x40u; // bits 0..5 = faces; bit 6 = nunca cull
+
+// Grade sparse 32³ por template — índice linear x-contíguo: x + 32*(z + 32*y)
+static const uint SPARSE_GRID_SIZE     = 32;
+static const uint SPARSE_BITMASK_WORDS = 1024;
+static const uint SPARSE_PALETTE_MAX   = 256;
+static const uint SPARSE_CELL_COUNT    = 32768;
+
+static const uint HEAVY_MESHLET_MAX_VERTICES  = 64;
+static const uint HEAVY_MESHLET_MAX_TRIANGLES = 126;
+static const uint HEAVY_QUEUE_CAPACITY        = 131072;
+static const uint HEAVY_DISPATCH_STRIDE_X     = 32768;
+
+static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT  = 1;
+static const uint BLOCK_DEFINITION_FLAG_NON_SOLID    = 2;
+static const uint BLOCK_DEFINITION_FLAG_CAST_SHADOWS = 4;
+static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
+
+static const uint LIGHT_EMITTER_CAPACITY                    = 256;
+static const uint CHUNK_EMITTER_MASK_WORDS_PER_SLOT         = 33;
+static const uint LIGHT_TYPE_POINT                          = 0;
+static const uint LIGHT_TYPE_SPOT                           = 1;
+static const uint LIGHT_TYPE_DIRECTIONAL                    = 2;
+static const uint LIGHT_TYPE_AURA                           = 3;
+static const uint LIGHT_FLAG_CAST_SHADOWS                   = 1u << 4u;
+static const uint LIGHT_FLAG_LOCAL_ROTATION                 = 1u << 5u;
+static const uint LIGHT_FLAG_FLICKER                        = 1u << 6u;
+static const uint LIGHT_FLAG_AURA_BOX                       = 1u << 7u;
+static const int  ENTITY_LIGHT_GRID_DIM_X                   = 64;
+static const int  ENTITY_LIGHT_GRID_DIM_Y                   = 32;
+static const int  ENTITY_LIGHT_GRID_DIM_Z                   = 64;
+static const int  ENTITY_LIGHT_GRID_CELL_SIZE               = 8;
+static const uint ENTITY_LIGHT_GRID_CELL_COUNT              = 131072;
+static const uint MAX_ENTITY_LIGHT_GRID_INDICES             = 1048576;
+static const uint MAX_LIGHTS_PER_GRID_CELL                  = 256;
+static const uint LIGHT_ID_TABLE_CAPACITY                   = 65536;
+static const uint MAX_DYNAMIC_ENTITY_LIGHTS                 = 1024;
+static const uint LIGHT_STATE_WORDS_PER_FRAME               = 16;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_ENABLED            = 1u << 0u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR      = 1u << 1u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT = 1u << 2u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID   = 1u << 3u;
+static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG       = 1u << 4u;
+
+static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
+static const uint GRID_SLOT_INVALID     = 0xFFFFu;
+
+static const uint WORK_QUEUE_STATE_WORDS       = 8;
+static const uint WORK_QUEUE_APPEND_COUNT_WORD = 0;
+static const uint WORK_QUEUE_OVERFLOW_WORD     = 1;
+static const uint WORK_QUEUE_INDIRECT_X_WORD   = 2;
+
+static const uint MAX_EDITS_PER_FLUSH           = 4096;
+static const uint MAX_EDIT_JOBS_PER_FLUSH       = 256;
+static const uint MAX_EDITS_PER_CHUNK_PER_FLUSH = 1024;
+
+static const uint EDIT_HASH_CAPACITY                = 512;
+static const uint EDIT_HASH_EMPTY                   = 0xFFFFFFFFu;
+static const uint EDIT_HASH_TOMBSTONE               = 0xFFFFFFFEu;
+static const uint EDIT_REFCLAIMED                   = 0x80000000u;
+static const uint EDIT_SLOT_NOOP                    = 0xFFFFFFFFu;
+static const uint EDIT_SLOT_REJECTED                = 0xFFFFFFFEu;
+static const uint EDIT_COUNTED_FLAG                 = 0x80000000u; // bit alto: refcount já contado na Fase 1
+static const uint EDIT_RESULT_APPLIED               = 0;
+static const uint EDIT_RESULT_NOOP                  = 1;
+static const uint EDIT_RESULT_REJECTED_PALETTE_FULL = 2;
+static const uint EDIT_RESULT_REJECTED_OVERFLOW     = 3;
+
+static const uint HIZ_MAX_MIP_LEVELS           = 16u;
+static const uint HIZ_REJECTED_STATE_WORDS     = 8u;
+static const uint HIZ_FLAG_VALID               = 1u;
+static const uint HIZ_FLAG_USE_MINMAX_SAMPLER  = 2u;
+static const uint HIZ_REJECTED_INDIRECT_X_WORD = 2u;
+static const uint HIZ_P2_INDIRECT_X_WORD       = 5u;
+
+static const int3 FACE_NORMALS[6] = {
+    int3(1, 0, 0), int3(-1, 0, 0),
+    int3(0, 1, 0), int3(0, -1, 0),
+    int3(0, 0, 1), int3(0, 0, -1)
+};
+
+static const uint ROTATED_FACE[24] = {
+    0, 1, 2, 3, 4, 5,
+    5, 4, 2, 3, 0, 1,
+    1, 0, 2, 3, 5, 4,
+    4, 5, 2, 3, 1, 0,
+};

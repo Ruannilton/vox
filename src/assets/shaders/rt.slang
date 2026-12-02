@@ -300,6 +300,91 @@ void rt_denoise_impl(
     destination[pixel] = float4(weighted_sum / weight_sum, center.a);
 }
 
+float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
+    float radius = sqrt(random_values.x);
+    float angle = 6.28318530718 * random_values.y;
+    float3 local_direction = float3(
+        radius * cos(angle),
+        radius * sin(angle),
+        sqrt(max(0.0, 1.0 - random_values.x)));
+    float3 tangent_reference = abs(normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(tangent_reference, normal));
+    float3 bitangent = cross(normal, tangent);
+    return tangent * local_direction.x + bitangent * local_direction.y + normal * local_direction.z;
+}
+
+uint rt_face_index_from_normal(float3 normal) {
+    float3 abs_normal = abs(normal);
+    if (abs_normal.y >= abs_normal.x && abs_normal.y >= abs_normal.z) return normal.y > 0.0 ? 2u : 3u;
+    if (abs_normal.x >= abs_normal.z) return normal.x > 0.0 ? 0u : 1u;
+    return normal.z > 0.0 ? 4u : 5u;
+}
+
+float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer, float mip_level) {
+    float3 blend_weights = abs(world_normal);
+    blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
+    float4 x_projection = block_albedo_textures.SampleLevel(float3(world_position.zy, float(texture_layer)), mip_level);
+    float4 y_projection = block_albedo_textures.SampleLevel(float3(world_position.xz, float(texture_layer)), mip_level);
+    float4 z_projection = block_albedo_textures.SampleLevel(float3(world_position.xy, float(texture_layer)), mip_level);
+    return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
+}
+
+float3 evaluate_secondary_bounce_radiance(RayHit bounce_hit, float3 hit_point, uint seed) {
+    BlockDefinition hit_definition = global_block_registry[bounce_hit.block_id];
+    float3 hit_albedo;
+    if (bounce_hit.has_template_color) {
+        hit_albedo = bounce_hit.template_color;
+    } else {
+        uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
+        hit_albedo = rt_sample_triplanar_albedo(
+            hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index], float(rt_globals.albedo_mip_level));
+    }
+
+    float3 bounce_radiance = hit_definition.emission_color;
+    float3 sun_direction = light_globals.sun_direction.xyz;
+    float ndl = max(dot(bounce_hit.face_normal, sun_direction), 0.0);
+    if (ndl > 0.0) {
+        float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
+        if (!trace_occluded(shadow_origin, sun_direction, light_globals.params.x, bounce_hit.voxel)) {
+            bounce_radiance += light_globals.sun_color.rgb * ndl * hit_albedo;
+        }
+    }
+
+    int cell_index = entity_light_grid_cell_from_world(hit_point);
+    if (cell_index >= 0) {
+        uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
+        uint cell_count = header.y;
+        if (cell_count > 0u) {
+            uint base_offset = header.x & 0xFFFFFu;
+            uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
+            uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
+            uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
+            LightInstance instance = entity_light_instances_ptr()[instance_index];
+            uint packed_sample = 0u;
+            float3 sample_point = resolve_light_sample_point(instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
+            float3 local_radiance;
+            float3 local_direction;
+            float local_distance;
+            evaluate_light_sample(instance, hit_point, bounce_hit.face_normal, sample_point, local_radiance, local_direction, local_distance);
+            if (entity_light_luminance(local_radiance) > 1e-5) {
+                bool visible = true;
+                if ((instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u && shadow_distance_fade(hit_point) > 0.0) {
+                    float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
+                    float ray_limit = min(max(local_distance - 0.02, 0.0), light_globals.params.x);
+                    if (ray_limit > 0.02 && trace_occluded_emitter(shadow_origin, local_direction, ray_limit, bounce_hit.voxel, instance.emitter_voxel)) {
+                        visible = false;
+                    }
+                }
+                if (visible) {
+                    float3 nee_contrib = min(local_radiance * float(cell_count) * hit_albedo, float3(16.0));
+                    bounce_radiance += nee_contrib;
+                }
+            }
+        }
+    }
+    return bounce_radiance;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_accumulate_a(uint3 dispatch_thread_id : SV_DispatchThreadID) {
@@ -348,41 +433,6 @@ void rt_denoise_b3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     rt_denoise_impl(history_b_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
 }
 
-uint rt_pcg_hash(uint value) {
-    uint state = value * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
-    float radius = sqrt(random_values.x);
-    float angle = 6.28318530718 * random_values.y;
-    float3 local_direction = float3(
-        radius * cos(angle),
-        radius * sin(angle),
-        sqrt(max(0.0, 1.0 - random_values.x)));
-    float3 tangent_reference = abs(normal.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(tangent_reference, normal));
-    float3 bitangent = cross(normal, tangent);
-    return tangent * local_direction.x + bitangent * local_direction.y + normal * local_direction.z;
-}
-
-uint rt_face_index_from_normal(float3 normal) {
-    float3 an = abs(normal);
-    if (an.y >= an.x && an.y >= an.z) return normal.y > 0.0 ? 2u : 3u;
-    if (an.x >= an.z) return normal.x > 0.0 ? 0u : 1u;
-    return normal.z > 0.0 ? 4u : 5u;
-}
-
-float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, uint texture_layer, float mip_level) {
-    float3 blend_weights = abs(world_normal);
-    blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
-    float4 x_projection = block_albedo_textures.SampleLevel(float3(world_position.zy, float(texture_layer)), mip_level);
-    float4 y_projection = block_albedo_textures.SampleLevel(float3(world_position.xz, float(texture_layer)), mip_level);
-    float4 z_projection = block_albedo_textures.SampleLevel(float3(world_position.xy, float(texture_layer)), mip_level);
-    return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
@@ -406,8 +456,8 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
     uint frame_index = uint(rt_globals.viewport_and_flags.z);
     uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
-    float u1 = float(rt_pcg_hash(seed)) * (1.0 / 4294967296.0);
-    float u2 = float(rt_pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
+    float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
+    float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
 
     float3 bounce_direction = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
     float3 bounce_origin = world_position + normal * 0.01;
@@ -422,58 +472,7 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                                  bounce_direction.y * 0.5 + 0.5);
     } else {
         float3 hit_point = bounce_origin + bounce_direction * bounce_hit.t;
-        BlockDefinition hit_definition = global_block_registry[bounce_hit.block_id];
-        float3 hit_albedo;
-        if (bounce_hit.has_template_color) {
-            hit_albedo = bounce_hit.template_color;
-        } else {
-            uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
-            hit_albedo = rt_sample_triplanar_albedo(
-                hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index], float(rt_globals.albedo_mip_level));
-        }
-
-        float3 bounce_radiance = hit_definition.emission_color;
-        float3 sun_direction = light_globals.sun_direction.xyz;
-        float ndl = max(dot(bounce_hit.face_normal, sun_direction), 0.0);
-        if (ndl > 0.0) {
-            float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
-            if (!trace_occluded(shadow_origin, sun_direction, light_globals.params.x, bounce_hit.voxel)) {
-                bounce_radiance += light_globals.sun_color.rgb * ndl * hit_albedo;
-            }
-        }
-        int cell_index = entity_light_grid_cell_from_world(hit_point);
-        if (cell_index >= 0) {
-            uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
-            uint cell_count = header.y;
-            if (cell_count > 0u) {
-                uint base_offset = header.x & 0xFFFFFu;
-                uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
-                uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
-                uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
-                LightInstance instance = entity_light_instances_ptr()[instance_index];
-                uint packed_sample = 0u;
-                float3 sample_point = resolve_light_sample_point(instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
-                float3 local_radiance;
-                float3 local_direction;
-                float local_distance;
-                evaluate_light_sample(instance, hit_point, bounce_hit.face_normal, sample_point, local_radiance, local_direction, local_distance);
-                if (entity_light_luminance(local_radiance) > 1e-5) {
-                    bool visible = true;
-                    if ((instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u && shadow_distance_fade(hit_point) > 0.0) {
-                        float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
-                        float ray_limit = min(max(local_distance - 0.02, 0.0), light_globals.params.x);
-                        if (ray_limit > 0.02 && trace_occluded_emitter(shadow_origin, local_direction, ray_limit, bounce_hit.voxel, instance.emitter_voxel)) {
-                            visible = false;
-                        }
-                    }
-                    if (visible) {
-                        float3 nee_contrib = min(local_radiance * float(cell_count) * hit_albedo, float3(16.0));
-                        bounce_radiance += nee_contrib;
-                    }
-                }
-            }
-        }
-        indirect_radiance = bounce_radiance;
+        indirect_radiance = evaluate_secondary_bounce_radiance(bounce_hit, hit_point, seed);
     }
 
     radiance_image[pixel] = float4(indirect_radiance, 1.0);

@@ -1,0 +1,83 @@
+import lib.constants;
+import lib.gpu_types;
+
+[[vk::push_constant]] PushConstants push_constants;
+
+[[vk::binding(0, 0)]]  RWStructuredBuffer<uint>                     temporary_dense_chunks;
+[[vk::binding(1, 0)]]  StructuredBuffer<ChunkGenerationJob>         generation_jobs;
+[[vk::binding(2, 0)]]  RWStructuredBuffer<uint>                     occupancy_pool;
+[[vk::binding(3, 0)]]  RWStructuredBuffer<uint>                     material_plane_pool;
+[[vk::binding(4, 0)]]  RWStructuredBuffer<ChunkHeader>              chunk_headers;
+[[vk::binding(5, 0)]]  RWStructuredBuffer<SpecialVoxelRecord>       special_voxel_records;
+[[vk::binding(6, 0)]]  StructuredBuffer<VisibleChunk>               visible_chunks;
+[[vk::binding(7, 0)]]  StructuredBuffer<BlockDefinition>            global_block_registry;
+[[vk::binding(8, 0)]]  Sampler2DArray                               block_albedo_textures;
+[[vk::binding(9, 0)]]  Sampler2DArray                               block_pbr_textures;
+[[vk::binding(10, 0)]] StructuredBuffer<MeshTemplate>               mesh_templates;
+[[vk::binding(11, 0)]] StructuredBuffer<float4>                     template_vertices;
+[[vk::binding(12, 0)]] StructuredBuffer<uint>                       template_triangles;
+[[vk::binding(13, 0)]] StructuredBuffer<EditChunkJob>               edit_jobs;
+[[vk::binding(14, 0)]] StructuredBuffer<uint>                       voxel_edits;
+[[vk::binding(15, 0)]] RWStructuredBuffer<uint>                     edit_results;
+[[vk::binding(16, 0)]] RWStructuredBuffer<uint16_t>                 mirror_export_ring;
+[[vk::binding(17, 0)]] RWStructuredBuffer<uint>                     work_queue;
+[[vk::binding(18, 0)]] RWStructuredBuffer<uint>                     chunk_result_flags;
+[[vk::binding(19, 0)]] StructuredBuffer<float2>                     template_uvs;
+[[vk::binding(20, 0)]] RWStructuredBuffer<uint16_t>                 mirror_heightmap_ring;
+[[vk::binding(21, 0)]] ConstantBuffer<TargetHighlight>              target_highlight;
+[[vk::binding(22, 0)]] StructuredBuffer<BiomeDefinition>            biome_definitions;
+[[vk::binding(23, 0)]] StructuredBuffer<BiomeNoiseLayer>            biome_noise_layers;
+[[vk::binding(24, 0)]] StructuredBuffer<BiomeGlobals>               biome_globals;
+[[vk::binding(25, 0)]] ConstantBuffer<LightGlobals>                 light_globals;
+// bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index (0xFFFF = inválido)
+[[vk::binding(26, 0)]] StructuredBuffer<uint>                       chunk_grid;
+// Volume RGB de block light: uint16 por voxel, 4 bits por canal.
+[[vk::binding(27, 0)]] RWStructuredBuffer<uint16_t>                 light_pool;
+[[vk::binding(28, 0)]] StructuredBuffer<LightJob>                   light_jobs;
+[[vk::binding(29, 0)]] StructuredBuffer<HeavyTemplate>              heavy_templates;
+[[vk::binding(30, 0)]] StructuredBuffer<TemplateMeshlet>            template_meshlets;
+[[vk::binding(31, 0)]] RWStructuredBuffer<uint>                     heavy_queue_state;
+[[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem>            heavy_queue_items;
+[[vk::binding(33, 0)]] StructuredBuffer<uint>                       template_colors;
+[[vk::binding(34, 0)]] StructuredBuffer<CoarseGenerationJob>        coarse_generation_jobs;
+[[vk::binding(35, 0)]] RWStructuredBuffer<uint>                     coarse_occupancy_pool;
+[[vk::binding(36, 0)]] RWStructuredBuffer<uint16_t>                 coarse_material_pool;
+[[vk::binding(37, 0)]] RWStructuredBuffer<CoarseChunkHeader>          coarse_chunk_headers;
+[[vk::binding(38, 0)]] StructuredBuffer<VisibleCoarseChunk>         coarse_visible_chunks;
+[[vk::binding(39, 0)]] RWStructuredBuffer<uint>                     coarse_work_queue;
+[[vk::binding(40, 0)]] StructuredBuffer<LightEmitterDefinition>     light_emitter_definitions;
+[[vk::binding(41, 0)]] RWStructuredBuffer<uint>                     chunk_emitter_masks;
+// sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).
+[[vk::binding(42, 0)]] StructuredBuffer<SparseTemplateDescriptor>   sparse_template_descriptors;
+[[vk::binding(43, 0)]] StructuredBuffer<uint>                       sparse_bitmasks;
+[[vk::binding(44, 0)]] StructuredBuffer<uint>                       sparse_palettes;
+[[vk::binding(45, 0)]] StructuredBuffer<uint>                       sparse_color_indices;
+
+[[vk::binding(0, 1)]]  RWTexture2D<float4>        gbuffer0_image;
+[[vk::binding(1, 1)]]  RWTexture2D<float4>        gbuffer1_image;
+[[vk::binding(2, 1)]]  RWTexture2D<float4>        gbuffer2_image;
+[[vk::binding(3, 1)]]  RWTexture2D<float4>        radiance_image;
+[[vk::binding(4, 1)]]  RWTexture2D<float4>        history_a_image;
+[[vk::binding(5, 1)]]  RWTexture2D<float4>        history_b_image;
+[[vk::binding(6, 1)]]  RWTexture2D<float4>        filtered_output_image;
+[[vk::binding(7, 1)]]  RWTexture2D<float4>        direct_radiance_image;
+[[vk::binding(8, 1)]]  RWTexture2D<float4>        direct_filtered_image;
+[[vk::binding(9, 1)]]  Sampler2D                  hiz_pyramid_sampled;
+[[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
+[[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
+
+uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
+uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }
+uint* hiz_rejected_coarse_chunks_ptr()  { return (uint*)hiz_globals.rejected_coarse_chunks_address; }
+uint* hiz_rejected_coarse_regions_ptr() { return (uint*)hiz_globals.rejected_coarse_regions_address; }
+uint* hiz_rejected_heavy_chunks_ptr()   { return (uint*)hiz_globals.rejected_heavy_chunks_address; }
+uint* hiz_rejected_heavy_items_ptr()    { return (uint*)hiz_globals.rejected_heavy_items_address; }
+
+uint*          entity_light_state_ptr()        { return (uint*)rt_globals.light_state_address; }
+LightInstance* entity_light_instances_ptr()    { return (LightInstance*)rt_globals.light_instances_address; }
+LightInstance* entity_dynamic_lights_ptr()     { return (LightInstance*)rt_globals.dynamic_entity_lights_address; }
+uint2*         entity_light_id_table_ptr()     { return (uint2*)rt_globals.light_id_table_address; }
+uint2*         entity_light_grid_headers_ptr() { return (uint2*)rt_globals.light_grid_headers_address; }
+uint*          entity_light_grid_indices_ptr() { return (uint*)rt_globals.light_grid_indices_address; }
+uint4*         entity_di_reservoirs_a_ptr()    { return (uint4*)rt_globals.di_reservoirs_a_address; }
+uint4*         entity_di_reservoirs_b_ptr()    { return (uint4*)rt_globals.di_reservoirs_b_address; }

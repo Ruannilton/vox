@@ -1,0 +1,272 @@
+import lib.constants;
+
+struct ChunkGenerationJob {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    int  mirror_ring_slot;
+    uint _padding[3];
+};
+
+struct ChunkHeader {
+    uint palette_size;
+    uint plane_count;
+    uint special_voxel_count;
+    uint flags;
+    uint palette[PALETTE_SIZE_MAXIMUM];
+    uint refcount[PALETTE_SIZE_MAXIMUM];
+};
+
+struct SpecialVoxelRecord {
+    uint voxel_index;
+    uint shape_and_orientation;
+    uint block_identifier;
+};
+
+struct SparseVoxelHeader {
+    uint grid_dimension;
+    uint source_size_x;
+    uint source_size_y;
+    uint source_size_z;
+    uint palette_count;
+    uint occupied_count;
+    uint reserved_0;
+    uint reserved_1;
+};
+
+struct SparseTemplateDescriptor {
+    uint bitmask_word_offset;
+    uint palette_offset;
+    uint color_offset; // em bytes no pool de índices (4 índices u8 por word)
+    uint palette_count;
+    uint source_size_x;
+    uint source_size_y;
+    uint source_size_z;
+    uint reserved;
+};
+
+struct BlockDefinition {
+    uint   mesh_template_index;
+    uint   pbr_texture_index;
+    uint   flags;
+    uint   albedo_faces[6];
+    uint   rotation;
+    uint   emitter_def_index;
+    uint   padding_3;
+    float3 emission_color;
+    float  base_roughness;
+    float  base_metallic;
+    uint   padding_4;
+    uint   padding_5;
+    uint   padding_6;
+};
+
+struct LightEmitterDefinition {
+    float3 color;
+    float  intensity;
+    float3 local_offset;
+    float  range;
+    float3 direction;
+    uint   type_and_flags; // bits 0..3 = light_type | bits 4..15 = flags
+    float4 shape_params;
+    float4 anim_params;
+};
+
+struct LightInstance {
+    float3 position;
+    float  range;
+    float3 color_intensity;
+    uint   packed_meta; // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+    float3 param_vec;
+    float  param_scalar;
+    int3   emitter_voxel;
+    uint   packed_extra;
+};
+
+struct MeshTemplate {
+    uint vertex_offset;
+    uint vertex_count;
+    uint triangle_offset;
+    uint triangle_count;
+    uint worst_case_tris;
+    uint flags;
+    uint uv_offset;
+    uint heavy_index;
+};
+
+struct BiomeGlobals {
+    float2 offset_mundial;
+    uint   semente;
+    uint   num_biomas;
+    uint   num_camadas_total;
+    float  forca_distorcao;
+    float  limiar_transicao;
+    float  frequencia_temperatura;
+    float  frequencia_umidade;
+    uint   _padding[3];
+};
+
+struct BiomeDefinition {
+    float2 centro_climatico;
+    float  altura_base;
+    uint   bloco_superficie;
+    uint   bloco_subsuperficie;
+    uint   bloco_profundo;
+    uint   profundidade_subsuperficie;
+    uint   layer_start;
+    uint   layer_count;
+    uint   flags;
+    uint   _padding[2];
+};
+
+struct BiomeNoiseLayer {
+    float amplitude;
+    float frequencia;
+    uint  oitavas;
+    uint  tipo;
+    uint  operacao;
+    uint  _padding[3];
+};
+
+struct PushConstants {
+    column_major float4x4 view_projection_matrix;
+    float3 camera_position;
+    uint   visible_chunk_offset;
+    uint   batch_job_offset;
+    uint   edit_job_offset;
+    uint   visible_chunk_capacity;
+};
+
+struct VisibleChunk {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z (mesma de FACE_NORMALS)
+    uint transition_flags;  // bits 0..1 = modo dither (0 inativo, 1 saindo, 2 entrando); demais = 0
+    uint transition_param;
+};
+
+struct CoarseChunkHeader {
+    uint flags;
+    uint occupied_count;
+    uint revision;
+    uint reserved;
+};
+
+struct VisibleCoarseChunk {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    uint neighbor_slots[6]; // ordem: +X,-X,+Y,-Y,+Z,-Z; ausente = NEIGHBOR_SLOT_INVALID
+    uint transition_flags;  // bits 0..1 = estado de transição; demais = 0
+    uint transition_param;
+};
+
+struct CoarseGenerationJob {
+    int3 chunk_world_origin;
+    uint storage_slot_index;
+    uint revision;
+    uint generation;
+    uint source_full_slot;
+    uint reserved;
+};
+
+struct EditChunkJob {
+    uint storage_slot_index;
+    uint first_edit;
+    uint edit_count;
+    uint _padding;
+};
+
+struct LightJob {
+    int3 chunk_world_origin;
+    uint packed_slots; // bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index
+};
+
+struct MeshVertex {
+    float4 clip_position  : SV_Position;
+    float3 world_position : WORLD_POSITION;
+    uint   block_id       : BLENDINDICES;
+    float2 uv             : TEXCOORD0;
+    uint   color          : COLOR0;
+    uint   transition     : TEXCOORD1; // bits 0..1 = modo (0/1 sai/2 entra) | bits 8..15 = peso 0..255
+};
+
+struct HeavyTemplate {
+    uint  meshlet_base;
+    uint  meshlet_count;
+    uint  lod_info; // lo16 = índice do LOD, hi16 = total de LODs
+    float lod_error;
+};
+
+struct TemplateMeshlet {
+    uint  vertex_offset;
+    uint  vertex_count;
+    uint  triangle_offset;
+    uint  triangle_count;
+    uint  uv_offset;
+    uint  cull_mask; // bits 0..5 = faces; bit 6 = nunca cull
+    float center_x;
+    float center_y;
+    float center_z;
+    float radius;
+    uint  cone_axis_s8;
+    float cone_cutoff;
+};
+
+struct HeavyWorkItem {
+    uint chunk_voxel; // visible_index (16 bits) | dense_index (15 bits) << 16
+    uint meshlet;
+    uint block_id;
+};
+
+struct HiZGlobals {
+    column_major float4x4 prev_view_projection;
+    uint4    hiz_dims;
+    uint4    full_dims;
+    uint64_t rejected_full_chunks_address;
+    uint64_t rejected_full_bricks_address;
+    uint64_t rejected_coarse_chunks_address;
+    uint64_t rejected_coarse_regions_address;
+    uint64_t rejected_heavy_chunks_address;
+    uint64_t rejected_heavy_items_address;
+    uint64_t padding_0;
+    uint64_t padding_1;
+};
+
+struct RtGlobals {
+    column_major float4x4 previous_view_projection_matrix;
+    // xyzw = width, height, frame_index, flags (bit 0 = GI; bits 1..2 = debug_view; bit 4 = histórico válido)
+    float4   viewport_and_flags;
+    // x: alpha (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: raio máximo de path tracing
+    float4   gi_parameters;
+    float4   previous_camera_position;
+    uint     albedo_mip_level;
+    uint     padding_0;
+    uint     padding_1;
+    uint     padding_2;
+    uint64_t light_state_address;
+    uint64_t light_instances_address;
+    uint64_t dynamic_entity_lights_address;
+    uint64_t light_id_table_address;
+    uint64_t light_grid_headers_address;
+    uint64_t light_grid_indices_address;
+    uint64_t di_reservoirs_a_address;
+    uint64_t di_reservoirs_b_address;
+};
+
+struct TargetHighlight {
+    int3 target_voxel;
+    uint target_valid;
+};
+
+struct LightGlobals {
+    float4 sun_direction;
+    float4 sun_color;
+    float4 sky_zenith;
+    float4 sky_horizon;
+    int4   grid_min_chunk;
+    int4   grid_dim_chunks;
+    float4 params;
+    uint4  counts;
+    int4   entity_grid_origin_cell;
+    uint4  entity_grid_dims;
+    uint4  viewport_and_frame;
+};

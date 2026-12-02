@@ -1,208 +1,297 @@
 import common;
 import lighting;
 import rt;
-
-static const uint ENTITY_LIGHT_COLLECT_OFFSET_X = 9u;
-static const uint ENTITY_LIGHT_COLLECT_OFFSET_Y = 5u;
-static const uint ENTITY_LIGHT_COLLECT_OFFSET_Z = 9u;
-static const uint ENTITY_LIGHT_RESTIR_MAX_M      = 12u;
-static const uint ENTITY_LIGHT_RESTIR_MAX_AGE    = 24u;
-static const uint ENTITY_LIGHT_SPATIAL_MAX_M     = 4u;
-static const uint ENTITY_LIGHT_INITIAL_SAMPLES   = 8u;
-static const uint ENTITY_LIGHT_FALLBACK_TOP_K    = 8u;
-static const uint ENTITY_LIGHT_FALLBACK_SHADOW_K = 4u;
-static const uint ENTITY_LIGHT_SPATIAL_SAMPLES   = 3u;
-static const float ENTITY_LIGHT_SPATIAL_RADIUS   = 10.0;
-static const float ENTITY_LIGHT_WEIGHT_CLAMP     = 10.0;
-static const float ENTITY_LIGHT_RADIANCE_CLAMP   = 16.0;
+import lib.restir_reservoir;
 
 groupshared uint shared_chunk_slot;
 groupshared uint shared_emitter_summary;
 
-struct UnpackedReservoir {
-    uint  stable_id;
-    float weight_y;
-    uint  confidence_m;
-    uint  age;
-    uint  packed_sample;
-};
-
-uint hash_world_voxel(int3 world_voxel) {
-    uint combined = (uint(world_voxel.x) * 73856093u)
-        ^ (uint(world_voxel.y) * 19349663u)
-        ^ (uint(world_voxel.z) * 83492791u);
-    return entity_light_pcg_hash(combined);
-}
-
-uint hash_brick_emitter(int3 brick_world_origin, uint emitter_def_index) {
-    uint combined = (uint(brick_world_origin.x) * 73856093u)
-        ^ (uint(brick_world_origin.y) * 19349663u)
-        ^ (uint(brick_world_origin.z) * 83492791u)
-        ^ (emitter_def_index * 2654435761u);
-    return entity_light_pcg_hash(combined);
-}
-
-float emitter_animation_factor(LightEmitterDefinition emitter_def, uint seed_hash) {
-    if ((emitter_def.type_and_flags & LIGHT_FLAG_FLICKER) == 0u) {
-        return 1.0;
-    }
-    float time_seconds = light_globals.params.w;
-    float phase = float(seed_hash & 0xFFFFu) * (6.28318530718 / 65535.0);
-    float flicker_amplitude = clamp(emitter_def.anim_params.x, 0.0, 0.5);
-    float flicker_hz = emitter_def.anim_params.y;
-    float pulse_amplitude = clamp(emitter_def.anim_params.z, 0.0, 0.5);
-    float pulse_hz = emitter_def.anim_params.w;
-    float flicker_wave = 0.65 * sin(time_seconds * flicker_hz * 6.28318530718 + phase)
-        + 0.35 * sin(time_seconds * flicker_hz * 14.1371669412 + phase * 1.7);
-    float pulse_wave = sin(time_seconds * pulse_hz * 6.28318530718 + phase * 0.5);
-    return max(0.05, 1.0 + flicker_amplitude * flicker_wave + pulse_amplitude * pulse_wave);
-}
-
-void push_light_instance(LightInstance instance) {
-    uint* light_state = entity_light_state_ptr();
-    LightInstance* light_instances = entity_light_instances_ptr();
-    uint frame_slot = light_globals.viewport_and_frame.w;
-    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
-    uint capacity = light_globals.counts.w;
-    uint destination_index = 0u;
-    InterlockedAdd(light_state[state_base + 0u], 1u, destination_index);
-    if (destination_index < capacity) {
-        light_instances[destination_index] = instance;
-    } else {
-        uint previous_overflow = 0u;
-        InterlockedAdd(light_state[state_base + 1u], 1u, previous_overflow);
-    }
-}
-
-void emit_individual_voxel_light(
-    int3 world_voxel,
-    uint rotation,
-    uint emitter_def_index,
-    LightEmitterDefinition emitter_def
+void sample_initial_cell_candidate(
+    int cell_index,
+    float3 surface_position,
+    float3 surface_normal,
+    float shadow_fade,
+    int3 own_voxel,
+    uint pixel_seed,
+    out uint out_stable_id,
+    out uint out_packed_sample,
+    out float out_p_hat,
+    out float out_initial_weight_y
 ) {
-    uint voxel_hash = hash_world_voxel(world_voxel) ^ (emitter_def_index * 0x9E3779B9u);
-    uint light_type = emitter_def.type_and_flags & 0xFu;
-    uint flags = emitter_def.type_and_flags & 0xFF0u;
-    uint yaw = rotation & 3u;
-    bool rotate_local = (flags & LIGHT_FLAG_LOCAL_ROTATION) != 0u;
-
-    float3 local_offset = rotate_local
-        ? rotate_vertex_yaw(emitter_def.local_offset, yaw)
-        : emitter_def.local_offset;
-    float3 world_position = float3(world_voxel) + local_offset;
-
-    float animation_factor = emitter_animation_factor(emitter_def, voxel_hash);
-    float3 color_intensity = emitter_def.color * (emitter_def.intensity * animation_factor);
-
-    float3 param_vec = float3(0.0, 1.0, 0.0);
-    float param_scalar = 0.4;
-    uint packed_extra = 0u;
-
-    if (light_type == LIGHT_TYPE_POINT) {
-        param_scalar = emitter_def.shape_params.y;
-    } else if (light_type == LIGHT_TYPE_SPOT) {
-        param_vec = rotate_local
-            ? normalize(rotate_vector_yaw(emitter_def.direction, yaw))
-            : normalize(emitter_def.direction);
-        param_scalar = emitter_def.shape_params.w;
-        uint q_inner = uint(round(saturate(emitter_def.shape_params.x * 0.5 + 0.5) * 65535.0));
-        uint q_outer = uint(round(saturate(emitter_def.shape_params.y * 0.5 + 0.5) * 65535.0));
-        // bits 0..15 = cos_inner Q0.16 | bits 16..31 = cos_outer Q0.16
-        packed_extra = (q_inner & 0xFFFFu) | ((q_outer & 0xFFFFu) << 16u);
-    } else if (light_type == LIGHT_TYPE_DIRECTIONAL) {
-        param_vec = rotate_local
-            ? normalize(rotate_vector_yaw(emitter_def.direction, yaw))
-            : normalize(emitter_def.direction);
-        param_scalar = emitter_def.shape_params.w;
-        uint q_width = min(uint(round(max(emitter_def.shape_params.x, 0.25) * 256.0)), 65535u);
-        uint q_height = min(uint(round(max(emitter_def.shape_params.y, 0.25) * 256.0)), 65535u);
-        // bits 0..15 = half_width Q8.8 | bits 16..31 = half_height Q8.8
-        packed_extra = q_width | (q_height << 16u);
-    } else if (light_type == LIGHT_TYPE_AURA) {
-        float3 extents = emitter_def.shape_params.xyz;
-        if (rotate_local && (yaw == 1u || yaw == 3u)) {
-            extents = float3(extents.z, extents.y, extents.x);
-        }
-        param_vec = extents;
-        param_scalar = emitter_def.shape_params.w;
+    out_stable_id = 0u;
+    out_packed_sample = 0u;
+    out_p_hat = 0.0;
+    out_initial_weight_y = 0.0;
+    if (cell_index < 0) {
+        return;
     }
 
-    uint stable_id = 2048u + (voxel_hash % 1046527u);
-    LightInstance instance;
-    instance.position = world_position;
-    instance.range = emitter_def.range;
-    instance.color_intensity = color_intensity;
-    // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
-    instance.packed_meta = light_type | flags | (stable_id << 12u);
-    instance.param_vec = param_vec;
-    instance.param_scalar = param_scalar;
-    instance.emitter_voxel = world_voxel;
-    instance.packed_extra = packed_extra;
-    push_light_instance(instance);
+    LightInstance* light_instances = entity_light_instances_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
+    uint* light_grid_indices = entity_light_grid_indices_ptr();
+
+    uint2 cell_header = light_grid_headers[uint(cell_index)];
+    uint base_offset = cell_header.x & 0xFFFFFu;
+    uint capacity = cell_header.x >> 20u;
+    uint cell_count = min(cell_header.y, capacity);
+    if (cell_count == 0u) {
+        return;
+    }
+
+    float weight_sum = 0.0;
+    float3 chosen_direction = float3(0.0, 1.0, 0.0);
+    float chosen_distance = 0.0;
+    uint chosen_flags = 0u;
+    int3 chosen_emitter_voxel = int3(-2147483648, -2147483648, -2147483648);
+
+    bool exhaustively_scanned = cell_count <= ENTITY_LIGHT_INITIAL_SAMPLES;
+    uint candidate_count = exhaustively_scanned ? cell_count : ENTITY_LIGHT_INITIAL_SAMPLES;
+    float importance_multiplier = exhaustively_scanned ? 1.0 : (float(cell_count) / float(candidate_count));
+
+    for (uint candidate_idx = 0u; candidate_idx < candidate_count; candidate_idx++) {
+        uint list_offset = exhaustively_scanned
+            ? candidate_idx
+            : (pcg_hash(pixel_seed ^ (candidate_idx * 0x85EBCA6Bu)) % cell_count);
+        uint instance_index = light_grid_indices[base_offset + list_offset];
+        LightInstance instance = light_instances[instance_index];
+
+        uint candidate_packed_sample = 0u;
+        float3 sample_point = resolve_light_sample_point(
+            instance,
+            surface_position,
+            0u,
+            true,
+            pixel_seed ^ (candidate_idx * 0xC2B2AE35u) ^ 0x517CC1B7u,
+            candidate_packed_sample);
+        float3 radiance;
+        float3 ray_direction;
+        float ray_distance;
+        evaluate_light_sample(
+            instance,
+            surface_position,
+            surface_normal,
+            sample_point,
+            radiance,
+            ray_direction,
+            ray_distance);
+        float p_hat = entity_light_luminance(radiance);
+        float candidate_weight = p_hat * importance_multiplier;
+        if (candidate_weight <= 0.0) {
+            continue;
+        }
+
+        weight_sum += candidate_weight;
+        float random_pick = float(pcg_hash(pixel_seed ^ (candidate_idx * 0x27D4EB2Du))) * (1.0 / 4294967296.0);
+        if (random_pick * weight_sum <= candidate_weight) {
+            out_stable_id = instance.packed_meta >> 12u;
+            out_packed_sample = candidate_packed_sample;
+            out_p_hat = p_hat;
+            chosen_direction = ray_direction;
+            chosen_distance = ray_distance;
+            chosen_flags = instance.packed_meta & 0xFF0u;
+            chosen_emitter_voxel = instance.emitter_voxel;
+        }
+    }
+
+    out_initial_weight_y = out_p_hat > 1e-8 ? (weight_sum / out_p_hat) : 0.0;
+    if (out_stable_id != 0u &&
+        out_initial_weight_y > 0.0 &&
+        shadow_fade > 0.0 &&
+        (chosen_flags & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
+        float3 ray_origin = surface_position + surface_normal * 0.01;
+        float ray_limit = min(max(chosen_distance - 0.02, 0.0), light_globals.params.x);
+        if (ray_limit > 0.02 &&
+            trace_occluded_emitter(ray_origin, chosen_direction, ray_limit, own_voxel, chosen_emitter_voxel)) {
+            out_initial_weight_y *= 1.0 - shadow_fade;
+            if (out_initial_weight_y <= 1e-6) {
+                out_initial_weight_y = 0.0;
+                out_p_hat = 0.0;
+            }
+        }
+    }
 }
 
-bool compute_light_cell_bounds(LightInstance instance, out int3 cell_min, out int3 cell_max) {
-    int3 dims = int3(light_globals.entity_grid_dims.xyz);
-    int3 origin_cell = light_globals.entity_grid_origin_cell.xyz;
-    float cell_size = float(ENTITY_LIGHT_GRID_CELL_SIZE);
-    float3 aabb_min = instance.position - float3(instance.range);
-    float3 aabb_max = instance.position + float3(instance.range);
-    int3 raw_min = int3(floor(aabb_min / cell_size)) - origin_cell;
-    int3 raw_max = int3(floor(aabb_max / cell_size)) - origin_cell;
-    if (raw_max.x < 0 || raw_max.y < 0 || raw_max.z < 0 ||
-        raw_min.x >= dims.x || raw_min.y >= dims.y || raw_min.z >= dims.z) {
-        cell_min = int3(0);
-        cell_max = int3(-1);
+bool try_temporal_reservoir_reuse(
+    int2 pixel,
+    uint viewport_width,
+    uint viewport_height,
+    uint frame_tick,
+    uint pixel_seed,
+    float3 surface_position,
+    float3 surface_normal,
+    float shadow_fade,
+    int3 own_voxel,
+    inout uint out_stable_id,
+    inout uint out_packed_sample,
+    inout float out_p_hat,
+    inout uint out_confidence_m,
+    inout uint out_age,
+    inout float combined_weight_sum,
+    out float out_final_weight_y
+) {
+    out_final_weight_y = 0.0;
+    if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID) == 0u) {
         return false;
     }
-    cell_min = clamp(raw_min, int3(0), dims - int3(1));
-    cell_max = clamp(raw_max, int3(0), dims - int3(1));
+
+    float4 clip_position = mul(rt_globals.previous_view_projection_matrix, float4(surface_position, 1.0));
+    if (clip_position.w <= 0.0) {
+        return false;
+    }
+    float2 uv = (clip_position.xy / clip_position.w) * 0.5 + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        return false;
+    }
+
+    int2 previous_pixel = clamp(
+        int2(uv * float2(float(viewport_width), float(viewport_height))),
+        int2(0, 0),
+        int2(int(viewport_width) - 1, int(viewport_height) - 1));
+    float4 previous_gbuffer0 = gbuffer0_image[previous_pixel];
+    float3 previous_normal = normalize(gbuffer1_image[previous_pixel].xyz);
+    float current_depth = length(surface_position - rt_globals.previous_camera_position.xyz);
+    float previous_depth = length(previous_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
+    bool surface_matches = uint(previous_gbuffer0.w) != 0u &&
+        dot(surface_normal, previous_normal) > 0.9 &&
+        abs(current_depth - previous_depth) <= 0.1 * max(current_depth, 1e-3);
+    if (!surface_matches) {
+        return false;
+    }
+
+    uint previous_linear = uint(previous_pixel.y) * viewport_width + uint(previous_pixel.x);
+    UnpackedReservoir temporal = unpack_reservoir(read_previous_reservoir(previous_linear));
+    uint clamped_m = min(temporal.confidence_m, ENTITY_LIGHT_RESTIR_MAX_M);
+    if (temporal.stable_id == 0u ||
+        clamped_m == 0u ||
+        temporal.weight_y <= 0.0 ||
+        temporal.age >= ENTITY_LIGHT_RESTIR_MAX_AGE) {
+        return false;
+    }
+
+    int moved_index = lookup_light_instance_by_stable_id(temporal.stable_id);
+    if (moved_index < 0) {
+        return false;
+    }
+
+    LightInstance moved_instance = entity_light_instances_ptr()[uint(moved_index)];
+    uint unused_packed = 0u;
+    float3 temporal_point = resolve_light_sample_point(
+        moved_instance,
+        surface_position,
+        temporal.packed_sample,
+        false,
+        pixel_seed,
+        unused_packed);
+    float3 temporal_radiance;
+    float3 temporal_direction;
+    float temporal_distance;
+    evaluate_light_sample(
+        moved_instance,
+        surface_position,
+        surface_normal,
+        temporal_point,
+        temporal_radiance,
+        temporal_direction,
+        temporal_distance);
+    float p_hat_temporal = entity_light_luminance(temporal_radiance);
+    bool validate_ray = ((frame_tick + uint(pixel.x) * 3u + uint(pixel.y) * 5u) & 3u) == 0u ||
+        temporal.weight_y > 5.0;
+    if (p_hat_temporal > 0.0 &&
+        validate_ray &&
+        shadow_fade > 0.0 &&
+        (moved_instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
+        float3 ray_origin = surface_position + surface_normal * 0.01;
+        float ray_limit = min(max(temporal_distance - 0.02, 0.0), light_globals.params.x);
+        if (ray_limit > 0.02 &&
+            trace_occluded_emitter(ray_origin, temporal_direction, ray_limit, own_voxel, moved_instance.emitter_voxel)) {
+            p_hat_temporal *= 1.0 - shadow_fade;
+        }
+    }
+    if (p_hat_temporal <= 1e-8) {
+        return false;
+    }
+
+    float temporal_weight = float(clamped_m) * p_hat_temporal * temporal.weight_y;
+    combined_weight_sum += temporal_weight;
+    uint total_m = 1u + clamped_m;
+    float pick_temporal = float(pcg_hash(pixel_seed ^ 0x1B873593u)) * (1.0 / 4294967296.0);
+    if (pick_temporal * combined_weight_sum <= temporal_weight) {
+        out_stable_id = temporal.stable_id;
+        out_packed_sample = temporal.packed_sample;
+        out_p_hat = p_hat_temporal;
+        out_age = temporal.age + 1u;
+    }
+    out_final_weight_y = out_p_hat > 1e-8
+        ? (combined_weight_sum / (float(total_m) * out_p_hat))
+        : 0.0;
+    out_confidence_m = min(total_m, ENTITY_LIGHT_RESTIR_MAX_M);
     return true;
 }
 
-uint4 read_previous_reservoir(uint pixel_linear) {
-    if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        return entity_di_reservoirs_a_ptr()[pixel_linear];
+void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
+    uint viewport_width = light_globals.viewport_and_frame.x;
+    uint viewport_height = light_globals.viewport_and_frame.y;
+    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
+        return;
     }
-    return entity_di_reservoirs_b_ptr()[pixel_linear];
-}
 
-uint4 read_current_reservoir(uint pixel_linear) {
-    if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        return entity_di_reservoirs_b_ptr()[pixel_linear];
+    float4 center_gbuffer0 = gbuffer0_image[pixel];
+    if (uint(center_gbuffer0.w) == 0u) {
+        if (read_from_radiance) {
+            direct_filtered_image[pixel] = float4(0.0);
+        } else {
+            direct_radiance_image[pixel] = float4(0.0);
+        }
+        return;
     }
-    return entity_di_reservoirs_a_ptr()[pixel_linear];
-}
 
-void write_current_reservoir(uint pixel_linear, uint4 packed_reservoir) {
-    if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        entity_di_reservoirs_b_ptr()[pixel_linear] = packed_reservoir;
+    float3 center_position = center_gbuffer0.xyz;
+    float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
+    float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
+    float  center_luma = entity_light_luminance(center_color);
+
+    static const float ATROUS_KERNEL[3] = { 0.25, 0.5, 0.25 };
+    float3 color_sum = center_color * (ATROUS_KERNEL[1] * ATROUS_KERNEL[1]);
+    float  weight_sum = ATROUS_KERNEL[1] * ATROUS_KERNEL[1];
+
+    for (int offset_y = -1; offset_y <= 1; offset_y++) {
+        for (int offset_x = -1; offset_x <= 1; offset_x++) {
+            if (offset_x == 0 && offset_y == 0) {
+                continue;
+            }
+            int2 tap_pixel = pixel + int2(offset_x * step_width, offset_y * step_width);
+            if (tap_pixel.x < 0 || tap_pixel.y < 0 ||
+                uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
+                continue;
+            }
+            float4 tap_gbuffer0 = gbuffer0_image[tap_pixel];
+            if (uint(tap_gbuffer0.w) == 0u) {
+                continue;
+            }
+
+            float3 tap_normal = normalize(gbuffer1_image[tap_pixel].xyz);
+            float normal_dot = max(dot(center_normal, tap_normal), 0.0);
+            float normal_weight = pow(normal_dot, 32.0);
+            float plane_distance = abs(dot(center_normal, tap_gbuffer0.xyz - center_position));
+            float plane_weight = exp(-plane_distance * 4.0);
+
+            float3 tap_color = read_from_radiance ? direct_radiance_image[tap_pixel].rgb : direct_filtered_image[tap_pixel].rgb;
+            float tap_luma = entity_light_luminance(tap_color);
+            float luma_weight = exp(-abs(center_luma - tap_luma) / (0.5 + 1.5 * center_luma));
+
+            float kernel_weight = ATROUS_KERNEL[offset_x + 1] * ATROUS_KERNEL[offset_y + 1];
+            float weight = kernel_weight * normal_weight * plane_weight * luma_weight;
+            color_sum += tap_color * weight;
+            weight_sum += weight;
+        }
+    }
+
+    float3 filtered = min(color_sum / max(weight_sum, 1e-5), float3(ENTITY_LIGHT_RADIANCE_CLAMP));
+    if (read_from_radiance) {
+        direct_filtered_image[pixel] = float4(filtered, 1.0);
     } else {
-        entity_di_reservoirs_a_ptr()[pixel_linear] = packed_reservoir;
+        direct_radiance_image[pixel] = float4(filtered, 1.0);
     }
-}
-
-UnpackedReservoir unpack_reservoir(uint4 raw) {
-    UnpackedReservoir result;
-    result.stable_id = raw.x;
-    result.weight_y = asfloat(raw.y);
-    result.confidence_m = raw.z & 0xFFFFu;
-    result.age = (raw.z >> 16u) & 0xFFFFu;
-    result.packed_sample = raw.w;
-    if (!isfinite(result.weight_y) || result.weight_y < 0.0) {
-        result.weight_y = 0.0;
-    }
-    return result;
-}
-
-uint4 pack_reservoir(uint stable_id, float weight_y, uint confidence_m, uint age, uint packed_sample) {
-    uint4 packed_value;
-    packed_value.x = stable_id;
-    packed_value.y = asuint(clamp(weight_y, 0.0, ENTITY_LIGHT_WEIGHT_CLAMP));
-    // bits 0..15 = confidence_m | bits 16..31 = age
-    packed_value.z = (min(confidence_m, 65535u) & 0xFFFFu) | ((min(age, 65535u) & 0xFFFFu) << 16u);
-    packed_value.w = packed_sample;
-    return packed_value;
 }
 
 [shader("compute")]
@@ -363,7 +452,7 @@ void light_grid_count(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     LightInstance instance = light_instances[dispatch_thread_id.x];
     uint stable_id = instance.packed_meta >> 12u;
     if (stable_id != 0u) {
-        uint base_slot = entity_light_pcg_hash(stable_id) & (LIGHT_ID_TABLE_CAPACITY - 1u);
+        uint base_slot = pcg_hash(stable_id) & (LIGHT_ID_TABLE_CAPACITY - 1u);
         for (uint probe = 0u; probe < 8u; probe++) {
             uint slot = (base_slot + probe) & (LIGHT_ID_TABLE_CAPACITY - 1u);
             uint previous_key = 0u;
@@ -481,107 +570,6 @@ void light_grid_scatter(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     }
 }
 
-void evaluate_fallback_topk(
-    int cell_index,
-    float3 surface_position,
-    float3 surface_normal,
-    float shadow_fade,
-    int3 own_voxel,
-    out float3 out_radiance
-) {
-    out_radiance = float3(0.0);
-    if (cell_index < 0) {
-        return;
-    }
-
-    LightInstance* light_instances = entity_light_instances_ptr();
-    uint2* light_grid_headers = entity_light_grid_headers_ptr();
-    uint* light_grid_indices = entity_light_grid_indices_ptr();
-    uint2 cell_header = light_grid_headers[uint(cell_index)];
-    uint base_offset = cell_header.x & 0xFFFFFu;
-    uint capacity = cell_header.x >> 20u;
-    uint cell_count = min(cell_header.y, capacity);
-    if (cell_count == 0u) {
-        return;
-    }
-
-    float top_luma[ENTITY_LIGHT_FALLBACK_TOP_K];
-    uint  top_instance[ENTITY_LIGHT_FALLBACK_TOP_K];
-    for (uint k = 0u; k < ENTITY_LIGHT_FALLBACK_TOP_K; k++) {
-        top_luma[k] = 0.0;
-        top_instance[k] = 0u;
-    }
-    uint top_count = 0u;
-
-    for (uint i = 0u; i < cell_count; i++) {
-        uint instance_index = light_grid_indices[base_offset + i];
-        LightInstance instance = light_instances[instance_index];
-        float3 candidate_radiance;
-        float3 candidate_direction;
-        float  candidate_distance;
-        evaluate_light_sample(
-            instance,
-            surface_position,
-            surface_normal,
-            instance.position,
-            candidate_radiance,
-            candidate_direction,
-            candidate_distance);
-        float candidate_luma = entity_light_luminance(candidate_radiance);
-        if (candidate_luma <= 1e-6) {
-            continue;
-        }
-        uint insert_pos = min(top_count, ENTITY_LIGHT_FALLBACK_TOP_K);
-        for (uint slot = 0u; slot < top_count; slot++) {
-            if (candidate_luma > top_luma[slot]) {
-                insert_pos = slot;
-                break;
-            }
-        }
-        if (insert_pos < ENTITY_LIGHT_FALLBACK_TOP_K) {
-            uint limit = min(top_count, ENTITY_LIGHT_FALLBACK_TOP_K - 1u);
-            for (uint shift = limit; shift > insert_pos; shift--) {
-                top_luma[shift] = top_luma[shift - 1u];
-                top_instance[shift] = top_instance[shift - 1u];
-            }
-            top_luma[insert_pos] = candidate_luma;
-            top_instance[insert_pos] = instance_index;
-            if (top_count < ENTITY_LIGHT_FALLBACK_TOP_K) {
-                top_count += 1u;
-            }
-        }
-    }
-
-    float3 ray_origin = surface_position + surface_normal * 0.01;
-    float max_shadow_distance = light_globals.params.x;
-    for (uint k = 0u; k < top_count; k++) {
-        LightInstance instance = light_instances[top_instance[k]];
-        float3 sample_radiance;
-        float3 ray_direction;
-        float  ray_distance;
-        evaluate_light_sample(
-            instance,
-            surface_position,
-            surface_normal,
-            instance.position,
-            sample_radiance,
-            ray_direction,
-            ray_distance);
-        float visibility = 1.0;
-        if (k < ENTITY_LIGHT_FALLBACK_SHADOW_K &&
-            shadow_fade > 0.0 &&
-            (instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-            float ray_limit = min(max(ray_distance - 0.02, 0.0), max_shadow_distance);
-            if (ray_limit > 0.02 &&
-                trace_occluded_emitter(ray_origin, ray_direction, ray_limit, own_voxel, instance.emitter_voxel)) {
-                visibility = 1.0 - shadow_fade;
-            }
-        }
-        out_radiance += sample_radiance * visibility;
-    }
-    out_radiance = min(out_radiance, float3(ENTITY_LIGHT_RADIANCE_CLAMP));
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
@@ -618,185 +606,52 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
 
     uint frame_tick = light_globals.viewport_and_frame.z;
     uint pixel_seed = pixel_linear ^ (frame_tick * 0x9E3779B9u) ^ 0x4CF5AD43u;
-    LightInstance* light_instances = entity_light_instances_ptr();
-    uint2* light_grid_headers = entity_light_grid_headers_ptr();
-    uint* light_grid_indices = entity_light_grid_indices_ptr();
 
-    uint   chosen_stable_id = 0u;
-    uint   chosen_packed_sample = 0u;
-    float  chosen_p_hat = 0.0;
-    float  weight_sum = 0.0;
-    float3 chosen_direction = float3(0.0, 1.0, 0.0);
-    float  chosen_distance = 0.0;
-    uint   chosen_flags = 0u;
-    int3   chosen_emitter_voxel = int3(-2147483648, -2147483648, -2147483648);
+    uint chosen_stable_id;
+    uint chosen_packed_sample;
+    float chosen_p_hat;
+    float initial_weight_y;
+    sample_initial_cell_candidate(
+        cell_index,
+        surface_position,
+        surface_normal,
+        shadow_fade,
+        own_voxel,
+        pixel_seed,
+        chosen_stable_id,
+        chosen_packed_sample,
+        chosen_p_hat,
+        initial_weight_y);
 
-    if (cell_index >= 0) {
-        uint2 cell_header = light_grid_headers[uint(cell_index)];
-        uint base_offset = cell_header.x & 0xFFFFFu;
-        uint capacity = cell_header.x >> 20u;
-        uint cell_count = min(cell_header.y, capacity);
-        if (cell_count > 0u) {
-            bool exhaustively_scanned = cell_count <= ENTITY_LIGHT_INITIAL_SAMPLES;
-            uint candidate_count = exhaustively_scanned ? cell_count : ENTITY_LIGHT_INITIAL_SAMPLES;
-            float importance_multiplier = exhaustively_scanned ? 1.0 : (float(cell_count) / float(candidate_count));
+    uint out_stable_id = chosen_stable_id;
+    uint out_packed_sample = chosen_packed_sample;
+    float out_p_hat = chosen_p_hat;
+    uint out_confidence_m = 1u;
+    uint out_age = 0u;
+    float combined_weight_sum = chosen_p_hat * initial_weight_y;
+    float temporal_weight_y = 0.0;
 
-            for (uint candidate_idx = 0u; candidate_idx < candidate_count; candidate_idx++) {
-                uint list_offset = exhaustively_scanned
-                    ? candidate_idx
-                    : (entity_light_pcg_hash(pixel_seed ^ (candidate_idx * 0x85EBCA6Bu)) % cell_count);
-                uint instance_index = light_grid_indices[base_offset + list_offset];
-                LightInstance instance = light_instances[instance_index];
-
-                uint candidate_packed_sample = 0u;
-                float3 sample_point = resolve_light_sample_point(
-                    instance,
-                    surface_position,
-                    0u,
-                    true,
-                    pixel_seed ^ (candidate_idx * 0xC2B2AE35u) ^ 0x517CC1B7u,
-                    candidate_packed_sample);
-                float3 radiance;
-                float3 ray_direction;
-                float  ray_distance;
-                evaluate_light_sample(
-                    instance,
-                    surface_position,
-                    surface_normal,
-                    sample_point,
-                    radiance,
-                    ray_direction,
-                    ray_distance);
-                float p_hat = entity_light_luminance(radiance);
-                float candidate_weight = p_hat * importance_multiplier;
-                if (candidate_weight <= 0.0) {
-                    continue;
-                }
-
-                weight_sum += candidate_weight;
-                float random_pick = float(entity_light_pcg_hash(pixel_seed ^ (candidate_idx * 0x27D4EB2Du))) * (1.0 / 4294967296.0);
-                if (random_pick * weight_sum <= candidate_weight) {
-                    chosen_stable_id = instance.packed_meta >> 12u;
-                    chosen_packed_sample = candidate_packed_sample;
-                    chosen_p_hat = p_hat;
-                    chosen_direction = ray_direction;
-                    chosen_distance = ray_distance;
-                    chosen_flags = instance.packed_meta & 0xFF0u;
-                    chosen_emitter_voxel = instance.emitter_voxel;
-                }
-            }
-        }
-    }
-
-    float initial_weight_y = chosen_p_hat > 1e-8 ? (weight_sum / chosen_p_hat) : 0.0;
-    if (chosen_stable_id != 0u &&
-        initial_weight_y > 0.0 &&
-        shadow_fade > 0.0 &&
-        (chosen_flags & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-        float3 ray_origin = surface_position + surface_normal * 0.01;
-        float ray_limit = min(max(chosen_distance - 0.02, 0.0), light_globals.params.x);
-        if (ray_limit > 0.02 &&
-            trace_occluded_emitter(ray_origin, chosen_direction, ray_limit, own_voxel, chosen_emitter_voxel)) {
-            initial_weight_y *= 1.0 - shadow_fade;
-            if (initial_weight_y <= 1e-6) {
-                initial_weight_y = 0.0;
-                chosen_p_hat = 0.0;
-            }
-        }
-    }
-
-    uint   out_stable_id = chosen_stable_id;
-    uint   out_packed_sample = chosen_packed_sample;
-    float  out_p_hat = chosen_p_hat;
-    uint   out_confidence_m = 1u;
-    uint   out_age = 0u;
-    float  combined_weight_sum = chosen_p_hat * initial_weight_y;
-
-    if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID) != 0u) {
-        float4 clip_position = mul(rt_globals.previous_view_projection_matrix, float4(surface_position, 1.0));
-        if (clip_position.w > 0.0) {
-            float2 uv = (clip_position.xy / clip_position.w) * 0.5 + 0.5;
-            if (all(uv >= 0.0) && all(uv <= 1.0)) {
-                int2 previous_pixel = clamp(
-                    int2(uv * float2(float(viewport_width), float(viewport_height))),
-                    int2(0, 0),
-                    int2(int(viewport_width) - 1, int(viewport_height) - 1));
-                float4 previous_gbuffer0 = gbuffer0_image[previous_pixel];
-                float3 previous_normal = normalize(gbuffer1_image[previous_pixel].xyz);
-                float current_depth = length(surface_position - rt_globals.previous_camera_position.xyz);
-                float previous_depth = length(previous_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
-                bool surface_matches = uint(previous_gbuffer0.w) != 0u &&
-                    dot(surface_normal, previous_normal) > 0.9 &&
-                    abs(current_depth - previous_depth) <= 0.1 * max(current_depth, 1e-3);
-                if (surface_matches) {
-                    uint previous_linear = uint(previous_pixel.y) * viewport_width + uint(previous_pixel.x);
-                    UnpackedReservoir temporal = unpack_reservoir(read_previous_reservoir(previous_linear));
-                    uint clamped_m = min(temporal.confidence_m, ENTITY_LIGHT_RESTIR_MAX_M);
-                    if (temporal.stable_id != 0u &&
-                        clamped_m > 0u &&
-                        temporal.weight_y > 0.0 &&
-                        temporal.age < ENTITY_LIGHT_RESTIR_MAX_AGE) {
-                        int moved_index = lookup_light_instance_by_stable_id(temporal.stable_id);
-                        if (moved_index >= 0) {
-                            LightInstance moved_instance = light_instances[uint(moved_index)];
-                            uint unused_packed = 0u;
-                            float3 temporal_point = resolve_light_sample_point(
-                                moved_instance,
-                                surface_position,
-                                temporal.packed_sample,
-                                false,
-                                pixel_seed,
-                                unused_packed);
-                            float3 temporal_radiance;
-                            float3 temporal_direction;
-                            float  temporal_distance;
-                            evaluate_light_sample(
-                                moved_instance,
-                                surface_position,
-                                surface_normal,
-                                temporal_point,
-                                temporal_radiance,
-                                temporal_direction,
-                                temporal_distance);
-                            float p_hat_temporal = entity_light_luminance(temporal_radiance);
-                            bool validate_ray = ((frame_tick + uint(pixel.x) * 3u + uint(pixel.y) * 5u) & 3u) == 0u ||
-                                temporal.weight_y > 5.0;
-                            if (p_hat_temporal > 0.0 &&
-                                validate_ray &&
-                                shadow_fade > 0.0 &&
-                                (moved_instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-                                float3 ray_origin = surface_position + surface_normal * 0.01;
-                                float ray_limit = min(max(temporal_distance - 0.02, 0.0), light_globals.params.x);
-                                if (ray_limit > 0.02 &&
-                                    trace_occluded_emitter(ray_origin, temporal_direction, ray_limit, own_voxel, moved_instance.emitter_voxel)) {
-                                    p_hat_temporal *= 1.0 - shadow_fade;
-                                }
-                            }
-                            if (p_hat_temporal > 1e-8) {
-                                float temporal_weight = float(clamped_m) * p_hat_temporal * temporal.weight_y;
-                                combined_weight_sum += temporal_weight;
-                                uint total_m = 1u + clamped_m;
-                                float pick_temporal = float(entity_light_pcg_hash(pixel_seed ^ 0x1B873593u)) * (1.0 / 4294967296.0);
-                                if (pick_temporal * combined_weight_sum <= temporal_weight) {
-                                    out_stable_id = temporal.stable_id;
-                                    out_packed_sample = temporal.packed_sample;
-                                    out_p_hat = p_hat_temporal;
-                                    out_age = temporal.age + 1u;
-                                }
-                                float out_weight_y = out_p_hat > 1e-8
-                                    ? (combined_weight_sum / (float(total_m) * out_p_hat))
-                                    : 0.0;
-                                out_confidence_m = min(total_m, ENTITY_LIGHT_RESTIR_MAX_M);
-                                write_current_reservoir(
-                                    pixel_linear,
-                                    pack_reservoir(out_stable_id, out_weight_y, out_confidence_m, out_age, out_packed_sample));
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if (try_temporal_reservoir_reuse(
+            pixel,
+            viewport_width,
+            viewport_height,
+            frame_tick,
+            pixel_seed,
+            surface_position,
+            surface_normal,
+            shadow_fade,
+            own_voxel,
+            out_stable_id,
+            out_packed_sample,
+            out_p_hat,
+            out_confidence_m,
+            out_age,
+            combined_weight_sum,
+            temporal_weight_y)) {
+        write_current_reservoir(
+            pixel_linear,
+            pack_reservoir(out_stable_id, temporal_weight_y, out_confidence_m, out_age, out_packed_sample));
+        return;
     }
 
     float final_weight_y = out_p_hat > 1e-8 ? (combined_weight_sum / out_p_hat) : 0.0;
@@ -938,7 +793,7 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         }
 
         weight_sum += neighbor_weight;
-        float pick_rand = float(entity_light_pcg_hash(spatial_seed ^ (sample_idx * 0xC2B2AE35u))) * (1.0 / 4294967296.0);
+        float pick_rand = float(pcg_hash(spatial_seed ^ (sample_idx * 0xC2B2AE35u))) * (1.0 / 4294967296.0);
         if (pick_rand * weight_sum <= neighbor_weight) {
             chosen_stable_id = neighbor.stable_id;
             chosen_packed_sample = neighbor.packed_sample;
@@ -985,72 +840,6 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     }
 
     direct_radiance_image[pixel] = float4(output_radiance, 1.0);
-}
-
-void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
-    uint viewport_width = light_globals.viewport_and_frame.x;
-    uint viewport_height = light_globals.viewport_and_frame.y;
-    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
-        return;
-    }
-
-    float4 center_gbuffer0 = gbuffer0_image[pixel];
-    if (uint(center_gbuffer0.w) == 0u) {
-        if (read_from_radiance) {
-            direct_filtered_image[pixel] = float4(0.0);
-        } else {
-            direct_radiance_image[pixel] = float4(0.0);
-        }
-        return;
-    }
-
-    float3 center_position = center_gbuffer0.xyz;
-    float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
-    float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
-    float  center_luma = entity_light_luminance(center_color);
-
-    static const float ATROUS_KERNEL[3] = { 0.25, 0.5, 0.25 };
-    float3 color_sum = center_color * (ATROUS_KERNEL[1] * ATROUS_KERNEL[1]);
-    float  weight_sum = ATROUS_KERNEL[1] * ATROUS_KERNEL[1];
-
-    for (int offset_y = -1; offset_y <= 1; offset_y++) {
-        for (int offset_x = -1; offset_x <= 1; offset_x++) {
-            if (offset_x == 0 && offset_y == 0) {
-                continue;
-            }
-            int2 tap_pixel = pixel + int2(offset_x * step_width, offset_y * step_width);
-            if (tap_pixel.x < 0 || tap_pixel.y < 0 ||
-                uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
-                continue;
-            }
-            float4 tap_gbuffer0 = gbuffer0_image[tap_pixel];
-            if (uint(tap_gbuffer0.w) == 0u) {
-                continue;
-            }
-
-            float3 tap_normal = normalize(gbuffer1_image[tap_pixel].xyz);
-            float normal_dot = max(dot(center_normal, tap_normal), 0.0);
-            float normal_weight = pow(normal_dot, 32.0);
-            float plane_distance = abs(dot(center_normal, tap_gbuffer0.xyz - center_position));
-            float plane_weight = exp(-plane_distance * 4.0);
-
-            float3 tap_color = read_from_radiance ? direct_radiance_image[tap_pixel].rgb : direct_filtered_image[tap_pixel].rgb;
-            float tap_luma = entity_light_luminance(tap_color);
-            float luma_weight = exp(-abs(center_luma - tap_luma) / (0.5 + 1.5 * center_luma));
-
-            float kernel_weight = ATROUS_KERNEL[offset_x + 1] * ATROUS_KERNEL[offset_y + 1];
-            float weight = kernel_weight * normal_weight * plane_weight * luma_weight;
-            color_sum += tap_color * weight;
-            weight_sum += weight;
-        }
-    }
-
-    float3 filtered = min(color_sum / max(weight_sum, 1e-5), float3(ENTITY_LIGHT_RADIANCE_CLAMP));
-    if (read_from_radiance) {
-        direct_filtered_image[pixel] = float4(filtered, 1.0);
-    } else {
-        direct_radiance_image[pixel] = float4(filtered, 1.0);
-    }
 }
 
 [shader("compute")]

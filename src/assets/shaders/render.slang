@@ -9,9 +9,102 @@ groupshared uint shared_surviving_bricks[32];
 groupshared uint shared_chunk_item_total;
 groupshared uint shared_chunk_item_base;
 groupshared uint shared_chunk_rejected;
+groupshared uint shared_vertex_count[VOXELS_PER_BRICK];
+groupshared uint shared_triangle_count[VOXELS_PER_BRICK];
+groupshared uint shared_face_mask[VOXELS_PER_BRICK];
+groupshared uint shared_total_vertices;
+groupshared uint shared_total_triangles;
 
-bool hiz_is_active() {
-    return (hiz_globals.hiz_dims.w & HIZ_FLAG_VALID) != 0u;
+static const uint LOD_BAYER4X4[16] = {
+    0u, 8u, 2u, 10u,
+    12u, 4u, 14u, 6u,
+    3u, 11u, 1u, 9u,
+    15u, 7u, 13u, 5u,
+};
+
+struct AlbedoGradients {
+    float2 uv_ddx;
+    float2 uv_ddy;
+    float3 world_pos_ddx;
+    float3 world_pos_ddy;
+};
+
+struct GBufferOutput {
+    float4 gbuffer0 : SV_Target0;
+    float4 gbuffer1 : SV_Target1;
+    float4 gbuffer2 : SV_Target2;
+};
+
+struct CompositeVertexOutput {
+    float4 clip_position : SV_Position;
+};
+
+AlbedoGradients compute_albedo_gradients(MeshVertex input) {
+    AlbedoGradients gradients;
+    gradients.uv_ddx = ddx(input.uv);
+    gradients.uv_ddy = ddy(input.uv);
+    gradients.world_pos_ddx = ddx(input.world_position);
+    gradients.world_pos_ddy = ddy(input.world_position);
+    return gradients;
+}
+
+float4 sample_triplanar_albedo(float3 world_pos, float3 world_normal, uint texture_index, AlbedoGradients gradients) {
+    float3 blend_weights = abs(world_normal);
+    blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
+
+    float4 x_projection = block_albedo_textures.SampleGrad(float3(world_pos.zy, float(texture_index)), gradients.world_pos_ddx.zy, gradients.world_pos_ddy.zy);
+    float4 y_projection = block_albedo_textures.SampleGrad(float3(world_pos.xz, float(texture_index)), gradients.world_pos_ddx.xz, gradients.world_pos_ddy.xz);
+    float4 z_projection = block_albedo_textures.SampleGrad(float3(world_pos.xy, float(texture_index)), gradients.world_pos_ddx.xy, gradients.world_pos_ddy.xy);
+
+    return x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z;
+}
+
+float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, float3 world_position) {
+    float3 normal = normalize(cross(world_pos_ddx, world_pos_ddy));
+    float3 view_dir = normalize(push_constants.camera_position - world_position);
+    return dot(normal, view_dir) < 0.0 ? -normal : normal;
+}
+
+float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
+    float3 abs_normal = abs(normal);
+    uint face_index;
+    if (abs_normal.y >= abs_normal.x && abs_normal.y >= abs_normal.z) {
+        face_index = normal.y > 0.0 ? 2u : 3u;
+    } else if (abs_normal.x >= abs_normal.z) {
+        face_index = normal.x > 0.0 ? 0u : 1u;
+    } else {
+        face_index = normal.z > 0.0 ? 4u : 5u;
+    }
+    uint albedo_layer = block_definition.albedo_faces[face_index];
+    return input.uv.x >= 0.0
+        ? block_albedo_textures.SampleGrad(float3(input.uv, float(albedo_layer)), gradients.uv_ddx, gradients.uv_ddy)
+        : sample_triplanar_albedo(input.world_position, normal, albedo_layer, gradients);
+}
+
+float4 unpack_rgba8(uint packed_color) {
+    return float4(
+        float(packed_color & 0xFFu),
+        float((packed_color >> 8u) & 0xFFu),
+        float((packed_color >> 16u) & 0xFFu),
+        float((packed_color >> 24u) & 0xFFu)
+    ) / 255.0;
+}
+
+void lod_transition_discard(MeshVertex input) {
+    uint mode = input.transition & 3u;
+    if (mode == 0u) return;
+    uint weight = (input.transition >> 8u) & 0xFFu;
+    uint2 pixel = uint2(uint(input.clip_position.x), uint(input.clip_position.y)) & 3u;
+    uint threshold = LOD_BAYER4X4[pixel.y * 4u + pixel.x] * 16u + 8u;
+    if (mode == 1u) {
+        if (threshold < weight) discard;
+    } else {
+        if (threshold >= weight) discard;
+    }
+}
+
+float4 resolve_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
+    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, block_definition, normal, gradients);
 }
 
 void emit_surviving_bricks_to_work_queue(uint thread, uint visible_index, uint occupancy_base, uint queue_base, uint max_bricks) {
@@ -279,39 +372,6 @@ void finalize_work_queue_p2() {
     work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 2] = 1u;
 }
 
-groupshared uint shared_v_count[VOXELS_PER_BRICK];
-groupshared uint shared_t_count[VOXELS_PER_BRICK];
-groupshared uint shared_face_mask[VOXELS_PER_BRICK];
-groupshared uint shared_total_v;
-groupshared uint shared_total_t;
-
-struct AlbedoGradients {
-    float2 uv_ddx;
-    float2 uv_ddy;
-    float3 world_pos_ddx;
-    float3 world_pos_ddy;
-};
-
-AlbedoGradients compute_albedo_gradients(MeshVertex input) {
-    AlbedoGradients gradients;
-    gradients.uv_ddx = ddx(input.uv);
-    gradients.uv_ddy = ddy(input.uv);
-    gradients.world_pos_ddx = ddx(input.world_position);
-    gradients.world_pos_ddy = ddy(input.world_position);
-    return gradients;
-}
-
-float4 sample_triplanar_albedo(float3 world_pos, float3 world_normal, uint texture_index, AlbedoGradients gradients) {
-    float3 blend_weights = abs(world_normal);
-    blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
-
-    float4 x_projection = block_albedo_textures.SampleGrad(float3(world_pos.zy, float(texture_index)), gradients.world_pos_ddx.zy, gradients.world_pos_ddy.zy);
-    float4 y_projection = block_albedo_textures.SampleGrad(float3(world_pos.xz, float(texture_index)), gradients.world_pos_ddx.xz, gradients.world_pos_ddy.xz);
-    float4 z_projection = block_albedo_textures.SampleGrad(float3(world_pos.xy, float(texture_index)), gradients.world_pos_ddx.xy, gradients.world_pos_ddy.xy);
-
-    return x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z;
-}
-
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
@@ -336,185 +396,120 @@ void build_brick_mesh(
     uint voxel_slot       = part * voxels_in_group + min(local_id.x, voxels_in_group - 1u);
     int3 voxel_coord      = brick_coordinate_from_index(brick_idx) * BRICK_SIZE + local_coordinate_from_bit_index(voxel_slot);
 
-    uint v_cnt = 0u;
-    uint t_cnt = 0u;
+    uint vertex_count = 0u;
+    uint triangle_count = 0u;
     uint face_mask = 0u;
-    MeshTemplate tmpl = {};
-    BlockDefinition def = {};
+    MeshTemplate mesh_template = {};
+    BlockDefinition block_definition = {};
     uint block_id = 0u;
 
     if (active) {
         ChunkHeader header = chunk_headers[slot];
         block_id = read_block_identifier(slot, header, voxel_coord);
-        def = global_block_registry[block_id];
-        tmpl = mesh_templates[def.mesh_template_index];
+        block_definition = global_block_registry[block_id];
+        mesh_template = mesh_templates[block_definition.mesh_template_index];
 
-        if (tmpl.triangle_count > 0u) {
-            if ((tmpl.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
+        if (mesh_template.triangle_count > 0u) {
+            if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
                 face_mask = compute_visible_face_mask(slot, voxel_coord,
                     chunk.chunk_world_origin, push_constants.camera_position,
                     chunk.neighbor_slots);
             }
 
-            for (uint t = 0; t < tmpl.triangle_count; t++) {
-                uint packed_tri = template_triangles[tmpl.triangle_offset + t];
-                if (triangle_survives_culling(packed_tri, def.rotation, face_mask)) {
-                    t_cnt++;
+            for (uint triangle_index = 0; triangle_index < mesh_template.triangle_count; triangle_index++) {
+                uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
+                if (triangle_survives_culling(packed_triangle, block_definition.rotation, face_mask)) {
+                    triangle_count++;
                 }
             }
 
-            if (t_cnt > 0u) v_cnt = tmpl.vertex_count;
+            if (triangle_count > 0u) vertex_count = mesh_template.vertex_count;
         }
     }
 
-    shared_v_count[local_id.x] = v_cnt;
-    shared_t_count[local_id.x] = t_cnt;
+    shared_vertex_count[local_id.x] = vertex_count;
+    shared_triangle_count[local_id.x] = triangle_count;
     shared_face_mask[local_id.x] = face_mask;
     GroupMemoryBarrierWithGroupSync();
 
     if (local_id.x == 0) {
-        uint v_acc = 0u, t_acc = 0u;
-        for (uint i = 0; i < VOXELS_PER_BRICK; i++) {
-            uint vc = shared_v_count[i], tc = shared_t_count[i];
-            shared_v_count[i] = v_acc; shared_t_count[i] = t_acc;
-            v_acc += vc; t_acc += tc;
+        uint vertex_accumulator = 0u;
+        uint triangle_accumulator = 0u;
+        for (uint voxel_index = 0; voxel_index < VOXELS_PER_BRICK; voxel_index++) {
+            uint voxel_vertices = shared_vertex_count[voxel_index];
+            uint voxel_triangles = shared_triangle_count[voxel_index];
+            shared_vertex_count[voxel_index] = vertex_accumulator;
+            shared_triangle_count[voxel_index] = triangle_accumulator;
+            vertex_accumulator += voxel_vertices;
+            triangle_accumulator += voxel_triangles;
         }
-        shared_total_v = v_acc;
-        shared_total_t = t_acc;
+        shared_total_vertices = vertex_accumulator;
+        shared_total_triangles = triangle_accumulator;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint first_v = shared_v_count[local_id.x];
-    uint first_t = shared_t_count[local_id.x];
+    uint first_vertex = shared_vertex_count[local_id.x];
+    uint first_triangle = shared_triangle_count[local_id.x];
 
-    SetMeshOutputCounts(shared_total_v, shared_total_t);
+    SetMeshOutputCounts(shared_total_vertices, shared_total_triangles);
 
-    if (!active || v_cnt == 0u) return;
+    if (!active || vertex_count == 0u) return;
 
-
-    bool has_uvs = tmpl.uv_offset != NO_TEMPLATE_UV_OFFSET;
+    bool has_uvs = mesh_template.uv_offset != NO_TEMPLATE_UV_OFFSET;
     float3 voxel_min_world = float3(chunk.chunk_world_origin + voxel_coord);
-    for (uint i = 0; i < tmpl.vertex_count; i++) {
-        float3 local_pos = template_vertices[tmpl.vertex_offset + i].xyz;
-        local_pos = rotate_vertex_yaw(local_pos, def.rotation);
+    for (uint vertex_index = 0; vertex_index < mesh_template.vertex_count; vertex_index++) {
+        float3 local_position = template_vertices[mesh_template.vertex_offset + vertex_index].xyz;
+        local_position = rotate_vertex_yaw(local_position, block_definition.rotation);
 
-        MeshVertex v;
-        v.world_position = voxel_min_world + local_pos;
-        v.clip_position = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
-        v.block_id = block_id;
-        v.uv = has_uvs ? template_uvs[tmpl.uv_offset + i] : float2(-1.0, -1.0);
-        v.color = template_colors[tmpl.vertex_offset + i];
-        v.transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
-        verts[first_v + i] = v;
+        MeshVertex vertex;
+        vertex.world_position = voxel_min_world + local_position;
+        vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+        vertex.block_id = block_id;
+        vertex.uv = has_uvs ? template_uvs[mesh_template.uv_offset + vertex_index] : float2(-1.0, -1.0);
+        vertex.color = template_colors[mesh_template.vertex_offset + vertex_index];
+        vertex.transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
+        verts[first_vertex + vertex_index] = vertex;
     }
 
     uint mask = shared_face_mask[local_id.x];
-    uint t_cur = first_t;
-    for (uint t = 0; t < tmpl.triangle_count; t++) {
-        uint packed_tri = template_triangles[tmpl.triangle_offset + t];
-        if (!triangle_survives_culling(packed_tri, def.rotation, mask)) continue;
+    uint triangle_cursor = first_triangle;
+    for (uint triangle_index = 0; triangle_index < mesh_template.triangle_count; triangle_index++) {
+        uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
+        if (!triangle_survives_culling(packed_triangle, block_definition.rotation, mask)) continue;
 
-        uint3 tri = uint3(packed_tri & 0xFFu, (packed_tri >> 8u) & 0xFFu, (packed_tri >> 16u) & 0xFFu);
-        tris[t_cur++] = tri + first_v;
+        uint3 triangle_indices = uint3(packed_triangle & 0xFFu, (packed_triangle >> 8u) & 0xFFu, (packed_triangle >> 16u) & 0xFFu);
+        tris[triangle_cursor++] = triangle_indices + first_vertex;
     }
 }
-
-
-float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, float3 world_position) {
-    float3 normal = normalize(cross(world_pos_ddx, world_pos_ddy));
-    float3 view_dir = normalize(push_constants.camera_position - world_position);
-    return dot(normal, view_dir) < 0.0 ? -normal : normal;
-}
-
-
-float4 fetch_albedo(MeshVertex input, BlockDefinition def, float3 normal, AlbedoGradients gradients) {
-    float3 an = abs(normal);
-    uint face_index;
-    if (an.y >= an.x && an.y >= an.z) {
-        face_index = normal.y > 0.0 ? 2u : 3u;
-    } else if (an.x >= an.z) {
-        face_index = normal.x > 0.0 ? 0u : 1u;
-    } else {
-        face_index = normal.z > 0.0 ? 4u : 5u;
-    }
-    uint albedo_layer = def.albedo_faces[face_index];
-    return input.uv.x >= 0.0
-        ? block_albedo_textures.SampleGrad(float3(input.uv, float(albedo_layer)), gradients.uv_ddx, gradients.uv_ddy)
-        : sample_triplanar_albedo(input.world_position, normal, albedo_layer, gradients);
-}
-
-float4 unpack_rgba8(uint c) {
-    return float4(
-        float(c & 0xFFu),
-        float((c >> 8u) & 0xFFu),
-        float((c >> 16u) & 0xFFu),
-        float((c >> 24u) & 0xFFu)
-    ) / 255.0;
-}
-
-static const uint LOD_BAYER4X4[16] = {
-    0u, 8u, 2u, 10u,
-    12u, 4u, 14u, 6u,
-    3u, 11u, 1u, 9u,
-    15u, 7u, 13u, 5u,
-};
-
-void lod_transition_discard(MeshVertex input) {
-    uint mode = input.transition & 3u;
-    if (mode == 0u) return;
-    uint weight = (input.transition >> 8u) & 0xFFu;
-    uint2 pixel = uint2(uint(input.clip_position.x), uint(input.clip_position.y)) & 3u;
-    uint threshold = LOD_BAYER4X4[pixel.y * 4u + pixel.x] * 16u + 8u;
-    if (mode == 1u) {
-        if (threshold < weight) discard;
-    } else {
-        if (threshold >= weight) discard;
-    }
-}
-
-float4 resolve_albedo(MeshVertex input, BlockDefinition def, float3 normal, AlbedoGradients gradients) {
-    return (input.color != 0u) ? unpack_rgba8(input.color) : fetch_albedo(input, def, normal, gradients);
-}
-
-struct GBufferOutput {
-    float4 gbuffer0 : SV_Target0;
-    float4 gbuffer1 : SV_Target1;
-    float4 gbuffer2 : SV_Target2;
-};
 
 [shader("fragment")]
 GBufferOutput shade_voxel(MeshVertex input) {
     AlbedoGradients gradients = compute_albedo_gradients(input);
     float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
     lod_transition_discard(input);
-    BlockDefinition def = global_block_registry[input.block_id];
-    float4 albedo = resolve_albedo(input, def, normal, gradients);
+    BlockDefinition block_definition = global_block_registry[input.block_id];
+    float4 albedo = resolve_albedo(input, block_definition, normal, gradients);
 
-    if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
+    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
         discard;
     }
 
     GBufferOutput output;
     output.gbuffer0 = float4(input.world_position, float(input.block_id));
-    output.gbuffer1 = float4(normal, def.base_metallic);
-    output.gbuffer2 = float4(albedo.rgb, def.base_roughness);
+    output.gbuffer1 = float4(normal, block_definition.base_metallic);
+    output.gbuffer2 = float4(albedo.rgb, block_definition.base_roughness);
     return output;
 }
-
 
 [shader("fragment")]
 void depth_prepass(MeshVertex input) {
     AlbedoGradients gradients = compute_albedo_gradients(input);
     float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
     lod_transition_discard(input);
-    BlockDefinition def = global_block_registry[input.block_id];
-    if ((def.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return;
-    if (resolve_albedo(input, def, normal, gradients).a < 0.5) discard;
+    BlockDefinition block_definition = global_block_registry[input.block_id];
+    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return;
+    if (resolve_albedo(input, block_definition, normal, gradients).a < 0.5) discard;
 }
-
-struct CompositeVertexOutput {
-    float4 clip_position : SV_Position;
-};
 
 [shader("vertex")]
 CompositeVertexOutput composite_vertex(uint vertex_index : SV_VertexID) {

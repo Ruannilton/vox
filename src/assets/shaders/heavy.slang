@@ -6,6 +6,151 @@ static const uint HEAVY_REJECTED_PHASE1_COUNT_WORD = 5u;
 
 groupshared uint shared_heavy_chunk_rejected;
 
+uint heavy_batch_index() {
+    return push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity;
+}
+
+uint heavy_state_base() {
+    return heavy_batch_index() * WORK_QUEUE_STATE_WORDS;
+}
+
+uint heavy_items_base() {
+    return heavy_batch_index() * HEAVY_QUEUE_CAPACITY;
+}
+
+void write_heavy_indirect_dispatch(uint state_base, uint word_offset, uint item_count) {
+    if (item_count == 0u) {
+        heavy_queue_state[state_base + word_offset] = 0u;
+        heavy_queue_state[state_base + word_offset + 1u] = 1u;
+        heavy_queue_state[state_base + word_offset + 2u] = 1u;
+        return;
+    }
+    if (item_count <= HEAVY_DISPATCH_STRIDE_X) {
+        heavy_queue_state[state_base + word_offset] = item_count;
+        heavy_queue_state[state_base + word_offset + 1u] = 1u;
+        heavy_queue_state[state_base + word_offset + 2u] = 1u;
+        return;
+    }
+    uint groups_y = (item_count + HEAVY_DISPATCH_STRIDE_X - 1u) / HEAVY_DISPATCH_STRIDE_X;
+    heavy_queue_state[state_base + word_offset] = HEAVY_DISPATCH_STRIDE_X;
+    heavy_queue_state[state_base + word_offset + 1u] = groups_y;
+    heavy_queue_state[state_base + word_offset + 2u] = 1u;
+}
+
+uint rotate_cull_mask(uint mask, uint rotation) {
+    uint result = mask & CULL_MASK_NEVER_BIT;
+    [unroll]
+    for (uint face = 0u; face < 6u; face++) {
+        if ((mask & (1u << face)) != 0u) {
+            result |= 1u << ROTATED_FACE[(rotation & 3u) * 6u + face];
+        }
+    }
+    return result;
+}
+
+bool meshlet_survives(uint cull_mask, uint rotation, uint face_mask) {
+    if ((cull_mask & CULL_MASK_NEVER_BIT) != 0u) return true;
+    return (rotate_cull_mask(cull_mask, rotation) & face_mask) != 0u;
+}
+
+void append_heavy_work_item(uint state_base, uint items_base, HeavyWorkItem item) {
+    uint position;
+    InterlockedAdd(heavy_queue_state[state_base + WORK_QUEUE_APPEND_COUNT_WORD], 1u, position);
+    if (position < HEAVY_QUEUE_CAPACITY) {
+        heavy_queue_items[items_base + position] = item;
+    } else {
+        InterlockedOr(heavy_queue_state[state_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
+    }
+}
+
+void append_rejected_heavy_item(uint state_base, uint items_base, HeavyWorkItem item) {
+    uint* rejected_items_ptr = hiz_rejected_heavy_items_ptr();
+    uint position;
+    InterlockedAdd(rejected_items_ptr[0u], 1u, position);
+    if (position < HEAVY_QUEUE_CAPACITY) {
+        uint write_word_offset = HIZ_REJECTED_STATE_WORDS + position * 3u;
+        rejected_items_ptr[write_word_offset] = item.chunk_voxel;
+        rejected_items_ptr[write_word_offset + 1u] = item.meshlet;
+        rejected_items_ptr[write_word_offset + 2u] = item.block_id;
+    } else {
+        append_heavy_work_item(state_base, items_base, item);
+    }
+}
+
+void process_heavy_chunk_bricks(
+    uint visible_index,
+    VisibleChunk chunk,
+    uint slot,
+    uint thread_index,
+    float4 planes[6],
+    bool hiz_active,
+    column_major float4x4 hiz_view_projection,
+    bool route_occluded_to_rejected
+) {
+    uint occupancy_base = slot * OCCUPANCY_WORDS_PER_CHUNK;
+    uint state_base = heavy_state_base();
+    uint items_base = heavy_items_base();
+
+    for (uint step = 0u; step < BRICKS_PER_CHUNK / 128u; step++) {
+        uint brick_index = thread_index + step * 128u;
+        uint flagged = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
+        if (((flagged >> (brick_index & 31u)) & 1u) == 0u) continue;
+
+        int3 brick_coordinate = brick_coordinate_from_index(brick_index);
+        float3 brick_min = float3(chunk.chunk_world_origin + brick_coordinate * BRICK_SIZE);
+        if (aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), planes)) continue;
+
+        bool brick_occluded = hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_view_projection);
+        if (brick_occluded && !route_occluded_to_rejected) continue;
+
+        uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
+        for (uint bit = 0u; bit < VOXELS_PER_BRICK; bit++) {
+            if (((occupancy_word >> bit) & 1u) == 0u) continue;
+            int3 coordinate = brick_coordinate * BRICK_SIZE + local_coordinate_from_bit_index(bit);
+
+            uint block_id = read_block_identifier_fast(slot, coordinate);
+            BlockDefinition definition = global_block_registry[block_id];
+            MeshTemplate mesh_template = mesh_templates[definition.mesh_template_index];
+            if ((mesh_template.flags & TEMPLATE_FLAG_HEAVY) == 0u) continue;
+
+            bool voxel_occluded = brick_occluded;
+            if (!voxel_occluded && hiz_active) {
+                float3 voxel_min = float3(chunk.chunk_world_origin + coordinate);
+                voxel_occluded = aabb_occluded_by_hiz(voxel_min, voxel_min + float3(1.0), hiz_view_projection);
+            }
+            if (voxel_occluded && !route_occluded_to_rejected) continue;
+
+            uint face_mask = 0u;
+            if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
+                face_mask = compute_visible_face_mask(
+                    slot,
+                    coordinate,
+                    chunk.chunk_world_origin,
+                    push_constants.camera_position,
+                    chunk.neighbor_slots
+                );
+            }
+
+            HeavyTemplate heavy_template = heavy_templates[mesh_template.heavy_index];
+            for (uint meshlet_offset = 0u; meshlet_offset < heavy_template.meshlet_count; meshlet_offset++) {
+                uint meshlet_index = heavy_template.meshlet_base + meshlet_offset;
+                if (!meshlet_survives(template_meshlets[meshlet_index].cull_mask, definition.rotation, face_mask)) continue;
+
+                HeavyWorkItem item;
+                item.chunk_voxel = (visible_index & 0xFFFFu) | (dense_index_from_coordinate(coordinate) << 16u);
+                item.meshlet = meshlet_index;
+                item.block_id = block_id;
+
+                if (voxel_occluded) {
+                    append_rejected_heavy_item(state_base, items_base, item);
+                } else {
+                    append_heavy_work_item(state_base, items_base, item);
+                }
+            }
+        }
+    }
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void build_heavy_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
@@ -199,154 +344,5 @@ void build_heavy_meshlet(
             (packed_triangle >> 8u) & 0xFFu,
             (packed_triangle >> 16u) & 0xFFu
         );
-    }
-}
-
-void write_heavy_indirect_dispatch(uint state_base, uint word_offset, uint item_count) {
-    if (item_count == 0u) {
-        heavy_queue_state[state_base + word_offset] = 0u;
-        heavy_queue_state[state_base + word_offset + 1u] = 1u;
-        heavy_queue_state[state_base + word_offset + 2u] = 1u;
-        return;
-    }
-    if (item_count <= HEAVY_DISPATCH_STRIDE_X) {
-        heavy_queue_state[state_base + word_offset] = item_count;
-        heavy_queue_state[state_base + word_offset + 1u] = 1u;
-        heavy_queue_state[state_base + word_offset + 2u] = 1u;
-        return;
-    }
-    uint groups_y = (item_count + HEAVY_DISPATCH_STRIDE_X - 1u) / HEAVY_DISPATCH_STRIDE_X;
-    heavy_queue_state[state_base + word_offset] = HEAVY_DISPATCH_STRIDE_X;
-    heavy_queue_state[state_base + word_offset + 1u] = groups_y;
-    heavy_queue_state[state_base + word_offset + 2u] = 1u;
-}
-
-uint heavy_batch_index() {
-    return push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity;
-}
-
-uint heavy_state_base() {
-    return heavy_batch_index() * WORK_QUEUE_STATE_WORDS;
-}
-
-uint heavy_items_base() {
-    return heavy_batch_index() * HEAVY_QUEUE_CAPACITY;
-}
-
-bool hiz_is_active() {
-    return (hiz_globals.hiz_dims.w & HIZ_FLAG_VALID) != 0u;
-}
-
-uint rotate_cull_mask(uint mask, uint rotation) {
-    uint result = mask & CULL_MASK_NEVER_BIT;
-    [unroll]
-    for (uint face = 0u; face < 6u; face++) {
-        if ((mask & (1u << face)) != 0u) {
-            result |= 1u << ROTATED_FACE[(rotation & 3u) * 6u + face];
-        }
-    }
-    return result;
-}
-
-bool meshlet_survives(uint cull_mask, uint rotation, uint face_mask) {
-    if ((cull_mask & CULL_MASK_NEVER_BIT) != 0u) return true;
-    return (rotate_cull_mask(cull_mask, rotation) & face_mask) != 0u;
-}
-
-void append_heavy_work_item(uint state_base, uint items_base, HeavyWorkItem item) {
-    uint position;
-    InterlockedAdd(heavy_queue_state[state_base + WORK_QUEUE_APPEND_COUNT_WORD], 1u, position);
-    if (position < HEAVY_QUEUE_CAPACITY) {
-        heavy_queue_items[items_base + position] = item;
-    } else {
-        InterlockedOr(heavy_queue_state[state_base + WORK_QUEUE_OVERFLOW_WORD], 1u);
-    }
-}
-
-void append_rejected_heavy_item(uint state_base, uint items_base, HeavyWorkItem item) {
-    uint* rejected_items_ptr = hiz_rejected_heavy_items_ptr();
-    uint position;
-    InterlockedAdd(rejected_items_ptr[0u], 1u, position);
-    if (position < HEAVY_QUEUE_CAPACITY) {
-        uint write_word_offset = HIZ_REJECTED_STATE_WORDS + position * 3u;
-        rejected_items_ptr[write_word_offset] = item.chunk_voxel;
-        rejected_items_ptr[write_word_offset + 1u] = item.meshlet;
-        rejected_items_ptr[write_word_offset + 2u] = item.block_id;
-    } else {
-        append_heavy_work_item(state_base, items_base, item);
-    }
-}
-
-void process_heavy_chunk_bricks(
-    uint visible_index,
-    VisibleChunk chunk,
-    uint slot,
-    uint thread_index,
-    float4 planes[6],
-    bool hiz_active,
-    column_major float4x4 hiz_view_projection,
-    bool route_occluded_to_rejected
-) {
-    uint occupancy_base = slot * OCCUPANCY_WORDS_PER_CHUNK;
-    uint state_base = heavy_state_base();
-    uint items_base = heavy_items_base();
-
-    for (uint step = 0u; step < BRICKS_PER_CHUNK / 128u; step++) {
-        uint brick_index = thread_index + step * 128u;
-        uint flagged = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
-        if (((flagged >> (brick_index & 31u)) & 1u) == 0u) continue;
-
-        int3 brick_coordinate = brick_coordinate_from_index(brick_index);
-        float3 brick_min = float3(chunk.chunk_world_origin + brick_coordinate * BRICK_SIZE);
-        if (aabb_outside_frustum(brick_min, brick_min + float3(BRICK_SIZE), planes)) continue;
-
-        bool brick_occluded = hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_view_projection);
-        if (brick_occluded && !route_occluded_to_rejected) continue;
-
-        uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
-        for (uint bit = 0u; bit < VOXELS_PER_BRICK; bit++) {
-            if (((occupancy_word >> bit) & 1u) == 0u) continue;
-            int3 coordinate = brick_coordinate * BRICK_SIZE + local_coordinate_from_bit_index(bit);
-
-            uint block_id = read_block_identifier_fast(slot, coordinate);
-            BlockDefinition definition = global_block_registry[block_id];
-            MeshTemplate mesh_template = mesh_templates[definition.mesh_template_index];
-            if ((mesh_template.flags & TEMPLATE_FLAG_HEAVY) == 0u) continue;
-
-            bool voxel_occluded = brick_occluded;
-            if (!voxel_occluded && hiz_active) {
-                float3 voxel_min = float3(chunk.chunk_world_origin + coordinate);
-                voxel_occluded = aabb_occluded_by_hiz(voxel_min, voxel_min + float3(1.0), hiz_view_projection);
-            }
-            if (voxel_occluded && !route_occluded_to_rejected) continue;
-
-            uint face_mask = 0u;
-            if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
-                face_mask = compute_visible_face_mask(
-                    slot,
-                    coordinate,
-                    chunk.chunk_world_origin,
-                    push_constants.camera_position,
-                    chunk.neighbor_slots
-                );
-            }
-
-            HeavyTemplate heavy_template = heavy_templates[mesh_template.heavy_index];
-            for (uint meshlet_offset = 0u; meshlet_offset < heavy_template.meshlet_count; meshlet_offset++) {
-                uint meshlet_index = heavy_template.meshlet_base + meshlet_offset;
-                if (!meshlet_survives(template_meshlets[meshlet_index].cull_mask, definition.rotation, face_mask)) continue;
-
-                HeavyWorkItem item;
-                item.chunk_voxel = (visible_index & 0xFFFFu) | (dense_index_from_coordinate(coordinate) << 16u);
-                item.meshlet = meshlet_index;
-                item.block_id = block_id;
-
-                if (voxel_occluded) {
-                    append_rejected_heavy_item(state_base, items_base, item);
-                } else {
-                    append_heavy_work_item(state_base, items_base, item);
-                }
-            }
-        }
     }
 }
