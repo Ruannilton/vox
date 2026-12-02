@@ -1,0 +1,5 @@
+{
+  "name": "terra",
+  "mesh": "builtin:cube",
+  "texture": "dirt"
+}

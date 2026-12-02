@@ -1,0 +1,9 @@
+{
+  "name": "podzol",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "podzol_top",
+    "sides": "podzol_side",
+    "bottom": "dirt"
+  }
+}

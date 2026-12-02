@@ -1,0 +1,9 @@
+{
+  "name": "grama",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "grass",
+    "sides": "grass_side",
+    "bottom": "dirt"
+  }
+}

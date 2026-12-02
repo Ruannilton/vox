@@ -108,8 +108,9 @@ uint worldgen_block_at(BiomeDefinition biome, uint height, int3 voxel_world_posi
     if (y > int(height)) {
         if (y == int(height) + 1
             && (biome.flags & BIOME_FLAG_ALLOW_PLANTS) != 0u
+            && biome.plant_block_id != 0u
             && plant_spawns(voxel_world_position.x, voxel_world_position.z)) {
-            block_id = 4;
+            block_id = biome.plant_block_id;
         }
     } else if (y <= int(height) - subsurface_depth) {
         block_id = biome.bloco_profundo;

@@ -1,0 +1,5 @@
+{
+  "name": "pedra",
+  "mesh": "builtin:cube",
+  "texture": "stone"
+}

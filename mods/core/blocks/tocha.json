@@ -1,0 +1,26 @@
+{
+  "name": "tocha",
+  "mesh": "meshes/torch.vmesh",
+  "texture": {
+    "top": "dark_oak_log_top",
+    "bottom": "dark_oak_log_top",
+    "sides": "dark_oak_log"
+  },
+  "solid": false,
+  "emission": [1.0, 0.65, 0.25],
+  "light": {
+    "type": "point",
+    "color": [1.0, 0.72, 0.38],
+    "intensity": 3.0,
+    "range": 7.0,
+    "offset": [0.5, 0.68, 0.5],
+    "source_radius": 0.08,
+    "softness": 0.4,
+    "cast_shadows": true,
+    "flicker": 0.15,
+    "flicker_hz": 3.0
+  },
+  "physics": {
+    "blocking": true
+  }
+}

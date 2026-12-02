@@ -55,6 +55,7 @@ Trinta e três especificações registradas, sendo 32 aprovadas (`VS-00`..`VS-23
 | VS-30 | [[VS-30-oclusao-hiz|Oclusão por Hi-Z em duas fases (Two-Phase Occlusion Culling)]] | `aprovada` | `concluida` | `em-validacao` | VS-06, VS-08, VS-15, VS-16, VS-24, VS-27 | AC-01..03, AC-05..07 verificados (`VS-30_oclusao_hiz.tracy` vs `VS-30_baseline_hiz_off.tracy`: frame médio -20,5%, `depth_prepass` -24..39%, 0 VUIDs, `untracked_frees=0`); inspeção visual A/B manual (AC-04) pendente do mantenedor |
 | VS-31 | [[VS-31-emissores-entidades-luz|Emissão unificada de luz por entidades e Aura]] | `aprovada` | `concluida` | `em-validacao` | VS-03, VS-08, VS-12, VS-15, VS-16, VS-21, VS-23, VS-24, VS-26, VS-27, VS-28 | — (`ADR-L2` aceita; F0–F7 concluídas com 0 VUIDs/`untracked_frees=0`, `-244,35 MiB` VRAM em `VS-31_emissores_entidades_luz.tracy`; inspeção visual A/B `AC-05`/`AC-04` pendente com o mantenedor) |
 | VS-32 | [[VS-32-arquitetura-render-graph|Arquitetura de Render Graph (Frame Graph) declarativo]] | `aprovada` | `concluida` | `verificada` | VS-00, VS-05, VS-08, VS-15, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31 | — (`RG-01`..`RG-18` concluídas, `0 VUIDs`, `untracked_frees=0`, `BLK-38` fechado) |
+| VS-33 | [[VS-33-sistema-mods-vmod-vpack|Sistema de mods com namespaces, pacotes .vmod e compilação AOT .vpack]] | `aprovada` | `concluida` | `verificada` | VS-12, VS-21, VS-22, VS-29, VS-31, VS-32 | — (`ADR-A2` aceita; `vox-mod` + `vox-pack` + `mods/core` + runtime `.vpack` dinâmico, 0 VUIDs, `untracked_frees=0`, `BLK-16` fechado, `BLK-43`/`BLK-44` registrados) |
 
 ## Decisões
 
@@ -100,6 +101,7 @@ O índice completo e suas justificativas estão em [[00-indice|Índice de ADRs]]
 | ADR-HIZ1 | [[ADR-HIZ1-oclusao-hiz-two-phase|Oclusão por Hi-Z em duas fases (Two-Phase Occlusion Culling)]] | `aceita` | VS-30 |
 | ADR-L2 | [[ADR-L2-emissores-entidades-luz|Emissão unificada de luz por entidades e luzes de área (Aura)]] | `aceita` | VS-23, VS-24, VS-26, VS-27, VS-31 |
 | ADR-RG1 | [[ADR-RG1-arquitetura-frame-graph|Arquitetura de Frame Graph (Render Graph) declarativo sobre Vulkan 1.4]] | `aceita` | VS-00, VS-05, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31, VS-32 |
+| ADR-A2 | [[ADR-A2-sistema-mods-vmod-vpack|Arquitetura de mods com namespaces, pacotes .vmod e compilação AOT .vpack]] | `aceita` | VS-12, VS-21, VS-22, VS-29, VS-31, VS-33 |
 
 ## Vocabulário de status
 

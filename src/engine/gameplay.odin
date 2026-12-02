@@ -27,7 +27,7 @@ GameplayManager :: struct {
 	stats_jumps_logged:   u64,
 }
 
-selected_block: u32 = 14
+selected_block: u32 = 1
 
 gameplay_init :: proc(voxel_engine: ^VoxelEngine) {
 	voxel_engine.gameplay = GameplayManager{}
@@ -68,7 +68,7 @@ gameplay_on_scroll :: proc(offset_y: f64) {
 
 @(private="file")
 gameplay_cycle_selected_block :: proc(direction: i32) {
-	max_block_id: i32 = 14
+	max_block_id: i32 = 1
 	if voxel_assets.loaded && len(voxel_assets.block_names) > 1 {
 		for index := len(voxel_assets.block_names) - 1; index >= 1; index -= 1 {
 			if voxel_assets.block_names[index] != "" {

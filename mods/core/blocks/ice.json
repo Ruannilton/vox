@@ -1,0 +1,8 @@
+{
+  "name": "ice",
+  "mesh": "builtin:cube",
+  "texture": "ice",
+  "physics": {
+    "friction": 0.1
+  }
+}

@@ -1,11 +1,6 @@
 @echo off
 setlocal
 
-:: VS-15 (REQ-TRC-01) + VS-16 (REQ-CPU-02): build com Tracy ligado e call
-:: stacks de profundidade 10. Exige vendor\tracy\tracy.lib; se ausente, gere
-:: com tools\build_tracy_client.bat. A UI Tracy fica em
-:: tools\tracy\tracy-profiler.exe; encontrada, o script a abre antes do app.
-
 if not exist ".\vendor\tracy\tracy.lib" goto sem_lib
 goto com_lib
 :sem_lib
@@ -30,7 +25,6 @@ set "OUT_DIR=.\bin"
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
-:: (common.slang, lighting.slang, rt.slang e worldgen.slang são bibliotecas — importadas, não compiladas sozinhas)
 for %%I in ("%IN_DIR%\*.slang") do (
     if /I not "%%~nxI"=="common.slang" (
         if /I not "%%~nxI"=="lighting.slang" (
@@ -48,13 +42,14 @@ echo [BUILD] rt.slang
 slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_trace -entry rt_accumulate_a -entry rt_accumulate_b -entry rt_denoise_a1 -entry rt_denoise_a2 -entry rt_denoise_a3 -entry rt_denoise_b1 -entry rt_denoise_b2 -entry rt_denoise_b3 || exit /b 1
 
 echo.
-echo Copiando assets (VS-12)...
-if not exist ".\assets" mkdir ".\assets"
-xcopy /E /I /Y ".\assets" ".\bin\assets" >nul
+echo Compilando ferramentas de mods e .vpack (VS-33)...
+odin build .\tools\vox_mod -out:./bin/vox-mod.exe || exit /b 1
+odin build .\tools\vox_pack -out:./bin/vox-pack.exe || exit /b 1
+.\bin\vox-mod.exe .\mods\core -o .\bin\mods\core.vmod || exit /b 1
+.\bin\vox-pack.exe .\bin\mods\core.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json || exit /b 1
 
 echo.
-echo Finalizado!
-
+echo Compilando Vox Engine (Tracy)...
 odin build .\src\ -out:./bin/vox.exe -define:TRACY_ENABLE=true -define:TRACY_CALLSTACK=10 || exit /b 1
 chdir ./bin
 vox.exe %*

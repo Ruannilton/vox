@@ -1,0 +1,13 @@
+{
+  "name": "castle",
+  "mesh": "meshes/castle.vmesh",
+  "texture": {
+    "top": "dark_oak_log_top",
+    "bottom": "dark_oak_log_top",
+    "sides": "dark_oak_log"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

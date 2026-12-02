@@ -635,7 +635,7 @@ physics_step :: proc(voxel_engine: ^VoxelEngine, body: ^PhysicsBody) {
 			continue
 		}
 		contact := contacts[len(contacts) - 1]
-		restitution := voxel_physics[u32(contact.block_id)].restitution
+		restitution := block_restitution(u32(contact.block_id))
 		if restitution > 0 && math.abs(body.velocity[axis]) > 1.0 {
 			body.velocity[axis] = -body.velocity[axis] * restitution
 		} else {

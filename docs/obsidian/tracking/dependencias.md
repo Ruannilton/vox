@@ -156,6 +156,7 @@ graph TD
 | [[VS-30-oclusao-hiz|VS-30]] | VS-06, VS-08, VS-15, VS-16, VS-24, VS-27 | ADR-HIZ1 (aceita em 2026-11-29) | — |
 | [[VS-31-emissores-entidades-luz|VS-31]] | VS-03, VS-08, VS-12, VS-15, VS-16, VS-21, VS-23, VS-24, VS-26, VS-27, VS-28 | ADR-L2 (aceita em 2026-11-29; implementação F0–F7 concluída, validação visual pendente) | — |
 | [[VS-32-arquitetura-render-graph|VS-32]] | VS-00, VS-05, VS-08, VS-15, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31 | ADR-RG1 (aceita em 2026-12-01; `RG-01`..`RG-18` concluídas e verificadas) | — |
+| [[VS-33-sistema-mods-vmod-vpack|VS-33]] | VS-12, VS-21, VS-22, VS-29, VS-31, VS-32 | ADR-A2 (aceita em 2026-12-02) | — |
 
 ## Decisões incorporadas
 

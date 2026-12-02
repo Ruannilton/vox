@@ -45,8 +45,10 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | BLK-13 | Emissão/PBR via JSON e **blending** de transparência (cutout na VS-14; emissão/luz data-driven em `assets/blocks.json` fechada na [[VS-31-emissores-entidades-luz|VS-31]] / [[ADR-L2-emissores-entidades-luz|ADR-L2]]; PBR real fica em B7/BLK-02 e blending em BLK-29) | VS-12 não-escopo + BLK-01 | Parcelas de alpha cutout (VS-14) e emissão unificada (`Point`/`Spot`/`Directional`/`Aura` via `"emitters"`, `"emission"`, `"light"`, `"cast_shadows"` na VS-31) concluídas; blending real é BLK-29 e PBR é BLK-02 |
 | BLK-14 | Mipmaps e filtragem trilinear nas texturas de blocos | VS-12 não-escopo | **Implementado na [[VS-29-mipmaps-texturas-blocos|VS-29]]** ([[ADR-T6-mipmaps-texturas-blocos|ADR-T6]] aceita); aguarda validação visual A/B manual (AC-06) e fechamento/commit pelo mantenedor |
 | BLK-15 | Atlas interno por face / texturas por face | VS-12 não-escopo | Depende de BLK-08 (rotação) |
-| BLK-16 | **Worldgen data-driven** — desacoplar o contrato ids 1–4 do `generate` (grama/terra/pedra/planta) | VS-12 não-escopo + VS-14 (ids 1–4) | Hoje o JSON deve definir grama/terra/pedra/planta nos ids fixos |
-| BLK-17 | Hot-reload de assets, pacotes/mods com dependências, formato binário | VS-12 não-escopo | Depende do sistema de mods amadurecer |
+| BLK-16 | ~~**Worldgen data-driven** — desacoplar o contrato ids 1–4 do `generate` (grama/terra/pedra/planta)~~ **FECHADO pela [[VS-33-sistema-mods-vmod-vpack|VS-33]]** (`plant_block_id` em `BiomeDefinition`) | VS-12 não-escopo + VS-14 (ids 1–4) | `worldgen.slang` lê `biome.plant_block_id` resolvido no `.vpack` (48 B preservados) |
+| BLK-17 | Hot-reload de assets, ~~pacotes/mods com dependências, formato binário~~ (pacotes `.vmod`/`.vpack` com dependências e namespaces cobertos pela [[VS-33-sistema-mods-vmod-vpack|VS-33]]; hot-reload permanece em aberto) | VS-12 não-escopo | Parcela de mods/dependências/binário movida para `VS-33` (`ADR-A2`) |
+| BLK-43 | **Shaders customizáveis de geração de terreno por bioma/mod** (ex.: algoritmo de geração específico para um bioma) | VS-33 não-escopo (mantenedor 2026-12-02) | Permitir que um `.vmod` forneça ou selecione lógica Slang customizada por bioma, compilada/ligada na geração do `.vpack` |
+| BLK-44 | **Ferramenta gráfica (GUI) para criação e edição de blocos de um `.vmod`** | VS-33 não-escopo (mantenedor 2026-12-02) | Editor visual de blocos/texturas/física/luz que lê e exporta diretamente o formato `.vmod` (ou diretório-fonte) |
 
 ## Gameplay e input
 

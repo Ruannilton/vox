@@ -1,0 +1,13 @@
+{
+  "name": "montanhoso",
+  "climate": { "temperature": -0.1, "humidity": -0.3 },
+  "base_height": 40,
+  "surface_block": "pedra",
+  "subsurface_block": "pedra",
+  "deep_block": "pedra",
+  "subsurface_depth": 4,
+  "layers": [
+    { "amplitude": 10, "frequency": 0.01, "octaves": 8, "type": "simplex", "op": "add" },
+    { "amplitude": 40, "frequency": 0.001, "octaves": 6, "type": "perlin", "op": "add" }
+  ]
+}

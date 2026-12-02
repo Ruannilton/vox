@@ -6,69 +6,6 @@ import "core:mem"
 import vma "shared:vma"
 import vk "vendor:vulkan"
 
-BLOCK_REGISTRY_CAPACITY :: 256
-MESH_TEMPLATE_CAPACITY :: 256
-
-BUILTIN_CUBE_VERTICES :: [24][3]f32 {
-	{0, 0, 0},
-	{0, 0, 1},
-	{0, 1, 1},
-	{0, 1, 0},
-	{1, 0, 0},
-	{1, 0, 1},
-	{1, 1, 1},
-	{1, 1, 0},
-	{0, 1, 1},
-	{1, 1, 1},
-	{1, 1, 0},
-	{0, 1, 0},
-	{0, 0, 0},
-	{1, 0, 0},
-	{1, 0, 1},
-	{0, 0, 1},
-	{0, 0, 1},
-	{1, 0, 1},
-	{1, 1, 1},
-	{0, 1, 1},
-	{0, 0, 0},
-	{0, 1, 0},
-	{1, 0, 0},
-	{1, 1, 0},
-}
-
-BUILTIN_CUBE_TRIANGLES :: [12][4]u32 {
-	{0, 1, 2, 1},
-	{0, 2, 3, 1},
-	{4, 6, 5, 0},
-	{4, 7, 6, 0},
-	{8, 9, 10, 2},
-	{8, 10, 11, 2},
-	{12, 13, 14, 3},
-	{12, 14, 15, 3},
-	{16, 17, 18, 4},
-	{16, 18, 19, 4},
-	{20, 21, 23, 5},
-	{20, 23, 22, 5},
-}
-
-BUILTIN_PLANT_VERTICES :: [8][3]f32 {
-	{0, 0, 0},
-	{1, 0, 1},
-	{1, 1, 1},
-	{0, 1, 0},
-	{1, 0, 0},
-	{0, 0, 1},
-	{0, 1, 1},
-	{1, 1, 0},
-}
-
-BUILTIN_PLANT_TRIANGLES :: [4][4]u32 {
-	{0, 1, 2, CULL_FACE_NEVER},
-	{0, 2, 3, CULL_FACE_NEVER},
-	{4, 5, 6, CULL_FACE_NEVER},
-	{4, 6, 7, CULL_FACE_NEVER},
-}
-
 VoxelGpu :: struct {
 	scratch:                               GpuBuffer,
 	generation_jobs:                       GpuBuffer,
@@ -256,7 +193,7 @@ voxel_gpu_init :: proc() {
 		"vram/special_voxel_records",
 	)
 	voxel_gpu.block_registry = gpu_buffer_create(
-		vk.DeviceSize(BLOCK_REGISTRY_CAPACITY * size_of(BlockDefinition)),
+		vk.DeviceSize(max(u64(len(voxel_assets.registry)) * size_of(BlockDefinition), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/block_registry",
 	)
@@ -271,38 +208,38 @@ voxel_gpu_init :: proc() {
 	)
 	voxel_gpu.visible_chunks_mapped = cast([^]VisibleChunk)visible_mapped
 	voxel_gpu.mesh_templates = gpu_buffer_create(
-		vk.DeviceSize(MESH_TEMPLATE_CAPACITY * size_of(MeshTemplate)),
+		vk.DeviceSize(max(u64(len(voxel_assets.templates)) * size_of(MeshTemplate), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/mesh_templates",
 	)
 	voxel_gpu.template_vertices = gpu_buffer_create(
-		vk.DeviceSize(VERTEX_POOL_CAPACITY * 4 * size_of(f32)),
+		vk.DeviceSize(max(u64(len(voxel_assets.vertices)) * 4 * size_of(f32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
 		"vram/template_vertices",
 	)
 	voxel_gpu.template_triangles = gpu_buffer_create(
-		vk.DeviceSize(TRIANGLE_POOL_CAPACITY * size_of(u32)),
+		vk.DeviceSize(max(u64(len(voxel_assets.triangles)) * size_of(u32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/template_triangles",
 	)
 
 	voxel_gpu.template_uvs = gpu_buffer_create(
-		vk.DeviceSize(UV_POOL_CAPACITY * 2 * size_of(f32)),
+		vk.DeviceSize(max(u64(len(voxel_assets.uvs)) * 2 * size_of(f32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_SRC, .TRANSFER_DST},
 		"vram/template_uvs",
 	)
 	voxel_gpu.template_colors = gpu_buffer_create(
-		vk.DeviceSize(VERTEX_POOL_CAPACITY * size_of(u32)),
+		vk.DeviceSize(max(u64(len(voxel_assets.colors)) * size_of(u32), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/template_colors",
 	)
 	voxel_gpu.heavy_templates = gpu_buffer_create(
-		vk.DeviceSize(HEAVY_TEMPLATE_POOL_CAPACITY * size_of(HeavyTemplate)),
+		vk.DeviceSize(max(u64(len(voxel_assets.heavy_templates)) * size_of(HeavyTemplate), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/heavy_templates",
 	)
 	voxel_gpu.template_meshlets = gpu_buffer_create(
-		vk.DeviceSize(TEMPLATE_MESHLET_POOL_CAPACITY * size_of(TemplateMeshlet)),
+		vk.DeviceSize(max(u64(len(voxel_assets.meshlets)) * size_of(TemplateMeshlet), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/template_meshlets",
 	)
@@ -418,17 +355,18 @@ voxel_gpu_init :: proc() {
 		voxel_gpu.light_jobs_mapped = cast([^]LightJob)mapped_light_jobs
 	}
 
-	emitter_definitions_bytes := vk.DeviceSize(LIGHT_EMITTER_CAPACITY * size_of(LightEmitterDefinition))
+	emitter_definitions_bytes := vk.DeviceSize(max(u64(len(voxel_assets.emitter_definitions)) * size_of(LightEmitterDefinition), 16))
 	voxel_gpu.light_emitter_definitions = gpu_buffer_create(
 		emitter_definitions_bytes,
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/light_emitter_definitions",
 	)
-	if voxel_assets.loaded {
-		upload_to_device_buffer(&voxel_assets.emitter_definitions, emitter_definitions_bytes, voxel_gpu.light_emitter_definitions.handle)
-	} else {
-		empty_emitters: [LIGHT_EMITTER_CAPACITY]LightEmitterDefinition
-		upload_to_device_buffer(&empty_emitters, emitter_definitions_bytes, voxel_gpu.light_emitter_definitions.handle)
+	if len(voxel_assets.emitter_definitions) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.emitter_definitions),
+			vk.DeviceSize(len(voxel_assets.emitter_definitions) * size_of(LightEmitterDefinition)),
+			voxel_gpu.light_emitter_definitions.handle,
+		)
 	}
 
 	chunk_emitter_masks_bytes := vk.DeviceSize(u64(config.resident_slots) * u64(CHUNK_EMITTER_MASK_WORDS_PER_SLOT) * size_of(u32))
@@ -473,12 +411,12 @@ voxel_gpu_init :: proc() {
 	voxel_gpu.dummy_buffer = gpu_buffer_create(vk.DeviceSize(16), {.STORAGE_BUFFER}, "vram/dummy_buffer")
 
 	voxel_gpu.biome_definitions = gpu_buffer_create(
-		vk.DeviceSize(MAX_BIOMES * size_of(BiomeDefinition)),
+		vk.DeviceSize(max(u64(len(voxel_biomes.biomes)) * size_of(BiomeDefinition), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/biome_definitions",
 	)
 	voxel_gpu.biome_noise_layers = gpu_buffer_create(
-		vk.DeviceSize(MAX_BIOME_LAYERS_TOTAL * size_of(BiomeNoiseLayer)),
+		vk.DeviceSize(max(u64(len(voxel_biomes.layers)) * size_of(BiomeNoiseLayer), 16)),
 		{.STORAGE_BUFFER, .TRANSFER_DST},
 		"vram/biome_noise_layers",
 	)

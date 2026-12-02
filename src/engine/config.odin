@@ -67,10 +67,12 @@ Config :: struct {
 	coarse_resident_slots:        u32,
 	coarse_work_queue_slot_words: u32,
 	provisioned_device_bytes:     u64,
+	pack_path:                    string,
 }
 
 config: Config
 config_path: string
+config_pack_path_storage: [512]u8
 
 config_summary :: proc() -> string {
 	return fmt.tprintf(
@@ -124,6 +126,7 @@ config_load :: proc() {
 		lighting_direct_restir     = true,
 		legacy_block_light         = false,
 		max_light_instances        = 16384,
+		pack_path                  = ASSETS_DEFAULT_PACK_PATH,
 	}
 
 	file_data, read_error := os.read_entire_file_from_path(target_config_path, context.temp_allocator)
@@ -250,7 +253,7 @@ config_device_bytes_required :: proc() -> u64 {
 	light_pool := light_slots * u64(CHUNK_VOXEL_COUNT) * size_of(u16) if config.legacy_block_light else u64(0)
 	chunk_grid := u64(LIGHT_GRID_CELL_COUNT) * size_of(u32)
 	light_jobs := frames * u64(MAX_LIGHT_JOBS_PER_FLUSH) * size_of(LightJob) if config.legacy_block_light else u64(0)
-	emitter_definitions := u64(LIGHT_EMITTER_CAPACITY) * size_of(LightEmitterDefinition)
+	emitter_definitions := max(u64(len(voxel_assets.emitter_definitions)) * size_of(LightEmitterDefinition), 16)
 	chunk_emitter_masks := slots * u64(CHUNK_EMITTER_MASK_WORDS_PER_SLOT) * size_of(u32)
 	pixel_count := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1)
 	entity_light_bytes :=
@@ -280,32 +283,27 @@ config_device_bytes_required :: proc() -> u64 {
 	visible_chunks := frames * visible * size_of(VisibleChunk)
 	generation_jobs := scratch * size_of(ChunkGenerationJob)
 
-	fixed := u64(BLOCK_REGISTRY_CAPACITY) * size_of(BlockDefinition) +
-		u64(MESH_TEMPLATE_CAPACITY) * size_of(MeshTemplate) +
-		u64(HEAVY_TEMPLATE_POOL_CAPACITY) * size_of(HeavyTemplate) +
-		u64(TEMPLATE_MESHLET_POOL_CAPACITY) * size_of(TemplateMeshlet) +
-		u64(VERTEX_POOL_CAPACITY) * 4 * size_of(f32) +
-		u64(VERTEX_POOL_CAPACITY) * size_of(u32) +
-		u64(TRIANGLE_POOL_CAPACITY) * size_of(u32) +
-		u64(UV_POOL_CAPACITY) * 2 * size_of(f32) +
-		u64(MAX_BIOMES) * size_of(BiomeDefinition) +
-		u64(MAX_BIOME_LAYERS_TOTAL) * size_of(BiomeNoiseLayer) +
+	fixed := max(u64(len(voxel_assets.registry)) * size_of(BlockDefinition), 16) +
+		max(u64(len(voxel_assets.templates)) * size_of(MeshTemplate), 16) +
+		max(u64(len(voxel_assets.heavy_templates)) * size_of(HeavyTemplate), 16) +
+		max(u64(len(voxel_assets.meshlets)) * size_of(TemplateMeshlet), 16) +
+		max(u64(len(voxel_assets.vertices)) * 4 * size_of(f32), 16) +
+		max(u64(len(voxel_assets.colors)) * size_of(u32), 16) +
+		max(u64(len(voxel_assets.triangles)) * size_of(u32), 16) +
+		max(u64(len(voxel_assets.uvs)) * 2 * size_of(f32), 16) +
+		max(u64(len(voxel_biomes.biomes)) * size_of(BiomeDefinition), 16) +
+		max(u64(len(voxel_biomes.layers)) * size_of(BiomeNoiseLayer), 16) +
 		size_of(BiomeGlobals) +
 		16
 
-	sparse_pools := u64(MESH_TEMPLATE_CAPACITY) * size_of(SparseTemplateDescriptor) +
+	sparse_pools := max(u64(len(voxel_assets.sparse_descriptors)) * size_of(SparseTemplateDescriptor), 16) +
 		max(u64(len(voxel_assets.sparse_bitmasks)) * size_of(u32), 16) +
 		max(u64(len(voxel_assets.sparse_palettes)) * size_of(u32), 16) +
 		max(u64(len(voxel_assets.sparse_colors)) * size_of(u8), 16)
 
-	albedo_width := u32(ALBEDO_PALETTE_LAYER_SIZE)
-	albedo_height := u32(ALBEDO_PALETTE_LAYER_SIZE)
-	albedo_layers := u32(ALBEDO_PALETTE_LAYERS)
-	if voxel_assets.loaded {
-		albedo_width = voxel_assets.texture_width
-		albedo_height = voxel_assets.texture_height
-		albedo_layers = voxel_assets.texture_layers
-	}
+	albedo_width := max(voxel_assets.texture_width, u32(1))
+	albedo_height := max(voxel_assets.texture_height, u32(1))
+	albedo_layers := max(voxel_assets.texture_layers, u32(1))
 	albedo_mip_levels := texture_mip_chain_level_count(
 		albedo_width,
 		albedo_height,
@@ -689,6 +687,23 @@ config_parse_ini :: proc(text: string, path: string, configuration: ^Config) {
 			continue
 		}
 
+		if section == "assets" {
+			switch key {
+			case "pack":
+				if value_raw == "" {
+					config_fatal("{}:{}: '[assets] pack' não pode ser vazio", path, line_index + 1)
+				}
+				if len(value_raw) > len(config_pack_path_storage) {
+					config_fatal("{}:{}: '[assets] pack' excede {} bytes", path, line_index + 1, len(config_pack_path_storage))
+				}
+				copy(config_pack_path_storage[:], value_raw)
+				configuration.pack_path = string(config_pack_path_storage[:len(value_raw)])
+			case:
+				log.warnf("{}:{}: chave desconhecida '[assets] {}'; ignorada", path, line_index + 1, key)
+			}
+			continue
+		}
+
 		if section == "textures" {
 			switch key {
 			case "mipmaps":
@@ -810,7 +825,8 @@ is_valid_ini_section :: proc "contextless" (section: string) -> bool {
 		section == "lod" ||
 		section == "lighting" ||
 		section == "textures" ||
-		section == "occlusion"
+		section == "occlusion" ||
+		section == "assets"
 }
 
 @(private="file")

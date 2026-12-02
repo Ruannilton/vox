@@ -1,0 +1,14 @@
+{
+  "name": "planicies",
+  "climate": { "temperature": 0.3, "humidity": 0.2 },
+  "base_height": 32,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "plant_block": "bush",
+  "layers": [
+    { "amplitude": 10, "frequency": 0.01, "octaves": 1, "type": "simplex", "op": "add" },
+    { "amplitude": 5, "frequency": 0.01, "octaves": 1, "type": "perlin", "op": "add" }
+  ]
+}

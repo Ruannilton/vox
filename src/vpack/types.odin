@@ -1,0 +1,243 @@
+package vpack
+
+MAX_BLOCK_ID :: 65535
+MAX_ASSET_TEXTURE_DIM :: 256
+
+MAX_TEMPLATE_VERTICES :: 32
+MAX_TEMPLATE_TRIANGLES :: 24
+TEMPLATE_FLAG_HAS_FLUSH_FACES :: u32(1)
+TEMPLATE_FLAG_HEAVY :: u32(2)
+TEMPLATE_FLAG_FULL_CUBE :: u32(4)
+TEMPLATE_FLAG_VMESH :: u32(8)
+TEMPLATE_FLAG_SPARSE_PRESENT :: u32(16)
+CULL_FACE_NEVER :: u32(7)
+CULL_MASK_NEVER_BIT :: u32(0x40)
+NO_TEMPLATE_UV_OFFSET :: u32(0xFFFFFFFF)
+
+HEAVY_MESHLET_MAX_VERTICES :: u32(64)
+HEAVY_MESHLET_MAX_TRIANGLES :: u32(126)
+
+VMESH_MAGIC :: "VMSH"
+VMESH_VERSION :: u32(3)
+
+SPARSE_GRID_SIZE :: u32(32)
+SPARSE_BITMASK_WORDS :: 1024
+SPARSE_PALETTE_MAX :: 256
+SPARSE_CELL_COUNT :: 32768
+
+BLOCK_DEFINITION_FLAG_TRANSPARENT :: u32(1)
+BLOCK_DEFINITION_FLAG_NON_SOLID :: u32(2)
+BLOCK_DEFINITION_FLAG_CAST_SHADOWS :: u32(4)
+
+PHYSICS_FLAG_BLOCKING :: u32(1)
+PHYSICS_FLAG_HITTABLE :: u32(2)
+PHYSICS_FLAG_CLIMBABLE :: u32(4)
+PHYSICS_FLAG_LIQUID :: u32(8)
+PHYSICS_DEFAULT_FRICTION :: f32(0.6)
+PHYSICS_DEFAULT_RESTITUTION :: f32(0.0)
+
+LIGHT_TYPE_POINT :: u32(0)
+LIGHT_TYPE_SPOT :: u32(1)
+LIGHT_TYPE_DIRECTIONAL :: u32(2)
+LIGHT_TYPE_AURA :: u32(3)
+// bits 0..3 = light_type | bits 4..15 = flags
+LIGHT_FLAG_CAST_SHADOWS :: u32(1) << 4
+LIGHT_FLAG_LOCAL_ROTATION :: u32(1) << 5
+LIGHT_FLAG_FLICKER :: u32(1) << 6
+LIGHT_FLAG_AURA_BOX :: u32(1) << 7
+
+BIOME_DEFAULT_SEED :: u32(1337)
+BIOME_DEFAULT_DISTORTION :: f32(24)
+BIOME_DEFAULT_TRANSITION_THRESHOLD :: f32(0.15)
+BIOME_DEFAULT_TEMPERATURE_FREQUENCY :: f32(0.001)
+BIOME_DEFAULT_HUMIDITY_FREQUENCY :: f32(0.002)
+BIOME_DEFAULT_SUBSURFACE_DEPTH :: u32(8)
+
+BIOME_NOISE_TYPE_SIMPLEX :: u32(0)
+BIOME_NOISE_TYPE_PERLIN :: u32(1)
+BIOME_NOISE_TYPE_CELLULAR :: u32(2)
+
+BIOME_NOISE_OP_ADD :: u32(0)
+BIOME_NOISE_OP_SUBTRACT :: u32(1)
+
+BIOME_FLAG_PERMITE_PLANTAS :: u32(1)
+
+BIOME_MIN_HEIGHT :: f32(1)
+BIOME_MAX_HEIGHT :: f32(32767)
+
+VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
+VMOD_VERSION :: u32(1)
+
+VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
+VPCK_VERSION :: u32(1)
+
+TEXTURE_MIP_LEVELS_CAP :: 9
+
+BlockDefinition :: struct {
+	mesh_template_index: u32,
+	pbr_texture_index:   u32,
+	flags:               u32,
+	albedo_faces:        [6]u32,
+	rotation:            u32,
+	emitter_def_index:   u32,
+	padding_3:           u32,
+	emission_color:      [3]f32,
+	base_roughness:      f32,
+	base_metallic:       f32,
+	padding_4:           u32,
+	padding_5:           u32,
+	padding_6:           u32,
+}
+
+PhysicsDefinition :: struct {
+	flags:       u32,
+	friction:    f32,
+	restitution: f32,
+}
+
+LightEmitterDefinition :: struct {
+	color:          [3]f32,
+	intensity:      f32,
+	local_offset:   [3]f32,
+	range:          f32,
+	direction:      [3]f32,
+	type_and_flags: u32, // bits 0..3 = light_type | bits 4..15 = flags
+	shape_params:   [4]f32,
+	anim_params:    [4]f32,
+}
+
+MeshTemplate :: struct {
+	vertex_offset:   u32,
+	vertex_count:    u32,
+	triangle_offset: u32,
+	triangle_count:  u32,
+	worst_case_tris: u32,
+	flags:           u32,
+	uv_offset:       u32,
+	heavy_index:     u32,
+}
+
+VmeshHeader :: struct #packed {
+	magic:          [4]u8,
+	version:        u32,
+	lod_count:      u32,
+	meshlet_count:  u32,
+	vertex_count:   u32,
+	triangle_count: u32,
+	flags:          u32,
+	reserved:       u32,
+}
+
+SparseVoxelHeader :: struct #packed {
+	grid_dimension: u32,
+	source_size_x:  u32,
+	source_size_y:  u32,
+	source_size_z:  u32,
+	palette_count:  u32,
+	occupied_count: u32,
+	reserved_0:     u32,
+	reserved_1:     u32,
+}
+
+SparseTemplateDescriptor :: struct {
+	bitmask_word_offset: u32,
+	palette_offset:      u32,
+	color_offset:        u32,
+	palette_count:       u32,
+	source_size_x:       u32,
+	source_size_y:       u32,
+	source_size_z:       u32,
+	reserved:            u32,
+}
+
+HeavyTemplate :: struct {
+	meshlet_base:  u32,
+	meshlet_count: u32,
+	lod_info:      u32,
+	lod_error:     f32,
+}
+
+TemplateMeshlet :: struct {
+	vertex_offset:   u32,
+	vertex_count:    u32,
+	triangle_offset: u32,
+	triangle_count:  u32,
+	uv_offset:       u32,
+	cull_mask:       u32,
+	center:          [3]f32,
+	radius:          f32,
+	cone_axis_s8:    u32,
+	cone_cutoff:     f32,
+}
+
+BiomeGlobals :: struct {
+	offset_mundial:         [2]f32,
+	semente:                u32,
+	num_biomas:             u32,
+	num_camadas_total:      u32,
+	forca_distorcao:        f32,
+	limiar_transicao:       f32,
+	frequencia_temperatura: f32,
+	frequencia_umidade:     f32,
+	padding:                [3]u32,
+}
+
+BiomeDefinition :: struct {
+	centro_climatico:           [2]f32,
+	altura_base:                f32,
+	bloco_superficie:           u32,
+	bloco_subsuperficie:        u32,
+	bloco_profundo:             u32,
+	profundidade_subsuperficie: u32,
+	layer_start:                u32,
+	layer_count:                u32,
+	flags:                      u32, // bit 0 = permitePlantas
+	plant_block_id:             u32,
+	padding:                    u32,
+}
+
+BiomeNoiseLayer :: struct {
+	amplitude:  f32,
+	frequencia: f32,
+	oitavas:    u32,
+	tipo:       u32,
+	operacao:   u32,
+	padding:    [3]u32,
+}
+
+Texture_Mip_Level_Info :: struct {
+	width:  u32,
+	height: u32,
+	offset: u64,
+	size:   u64,
+}
+
+Texture_Mip_Chain :: struct {
+	pixels:        []u8,
+	levels:        [TEXTURE_MIP_LEVELS_CAP]Texture_Mip_Level_Info,
+	level_count:   u32,
+	width:         u32,
+	height:        u32,
+	layers:        u32,
+	total_bytes:   u64,
+	mip0_bytes:    u64,
+	generation_ms: f64,
+}
+
+#assert(size_of(BlockDefinition) == 80)
+#assert(offset_of(BlockDefinition, albedo_faces) == 12)
+#assert(offset_of(BlockDefinition, emitter_def_index) == 40)
+#assert(offset_of(BlockDefinition, emission_color) == 48)
+#assert(size_of(PhysicsDefinition) == 12)
+#assert(size_of(LightEmitterDefinition) == 80)
+#assert(size_of(MeshTemplate) == 32)
+#assert(size_of(VmeshHeader) == 32)
+#assert(size_of(SparseVoxelHeader) == 32)
+#assert(size_of(SparseTemplateDescriptor) == 32)
+#assert(size_of(HeavyTemplate) == 16)
+#assert(size_of(TemplateMeshlet) == 48)
+#assert(size_of(BiomeGlobals) == 48)
+#assert(size_of(BiomeDefinition) == 48)
+#assert(offset_of(BiomeDefinition, plant_block_id) == 40)
+#assert(size_of(BiomeNoiseLayer) == 32)
+#assert(size_of(Texture_Mip_Level_Info) == 24)

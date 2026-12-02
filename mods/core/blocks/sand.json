@@ -1,0 +1,5 @@
+{
+  "name": "sand",
+  "mesh": "builtin:cube",
+  "texture": "sand"
+}

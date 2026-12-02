@@ -115,7 +115,8 @@ struct BiomeDefinition {
     uint   layer_start;
     uint   layer_count;
     uint   flags;
-    uint   _padding[2];
+    uint   plant_block_id;
+    uint   _padding;
 };
 
 struct BiomeNoiseLayer {

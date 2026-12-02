@@ -1,0 +1,7 @@
+{
+  "name": "poppy",
+  "mesh": "meshes/grass.vmesh",
+  "texture": "plants/poppy",
+  "transparent": true,
+  "solid": false
+}

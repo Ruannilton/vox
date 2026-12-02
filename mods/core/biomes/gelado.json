@@ -1,0 +1,13 @@
+{
+  "name": "gelado",
+  "climate": { "temperature": -0.8, "humidity": 0.0 },
+  "base_height": 36,
+  "surface_block": "snow",
+  "subsurface_block": "ice",
+  "deep_block": "pedra",
+  "subsurface_depth": 4,
+  "layers": [
+    { "amplitude": 8, "frequency": 0.012, "octaves": 3, "type": "perlin", "op": "add" },
+    { "amplitude": 3, "frequency": 0.03, "octaves": 1, "type": "simplex", "op": "add" }
+  ]
+}

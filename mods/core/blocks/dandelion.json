@@ -1,0 +1,7 @@
+{
+  "name": "dandelion",
+  "mesh": "meshes/grass.vmesh",
+  "texture": "plants/dandelion",
+  "transparent": true,
+  "solid": false
+}

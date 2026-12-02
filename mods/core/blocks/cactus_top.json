@@ -1,0 +1,14 @@
+{
+  "name": "cactus_top",
+  "mesh": { "builtin": "inset_cube", "inset": 0.0625 },
+  "texture": {
+    "top": "cactus_top",
+    "sides": "cactus_side",
+    "bottom": "cactus_bottom"
+  },
+  "transparent": true,
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

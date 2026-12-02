@@ -164,6 +164,14 @@ events_init :: proc() {
 				log.error("Flag --config exige um caminho")
 				os.exit(1)
 			}
+		case "--pack":
+			if argument_index + 1 < len(arguments) {
+				pack_path_override = arguments[argument_index + 1]
+				argument_index += 1
+			} else {
+				log.error("Flag --pack exige um caminho")
+				os.exit(1)
+			}
 		}
 	}
 	if record_explicit {

@@ -6,6 +6,13 @@ import tracy "../../vendor/tracy"
 TRACY_ENABLE :: #config(TRACY_ENABLE, false)
 
 when TRACY_ENABLE {
+	when ODIN_OS == .Windows {
+		@(require)
+		foreign import tracy_crt {
+			"system:msvcrt.lib",
+			"system:ucrt.lib",
+		}
+	}
 	ZoneCtx :: tracy.ZoneCtx
 	TracingLock :: struct {
 		ctx:       ^tracy.LockCtx,

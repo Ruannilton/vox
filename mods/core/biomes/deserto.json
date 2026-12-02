@@ -1,0 +1,13 @@
+{
+  "name": "deserto",
+  "climate": { "temperature": 0.8, "humidity": -0.7 },
+  "base_height": 34,
+  "surface_block": "sand",
+  "subsurface_block": "sand",
+  "deep_block": "sand",
+  "subsurface_depth": 4,
+  "layers": [
+    { "amplitude": 6, "frequency": 0.008, "octaves": 1, "type": "simplex", "op": "add" },
+    { "amplitude": 2, "frequency": 0.02, "octaves": 1, "type": "perlin", "op": "add" }
+  ]
+}

@@ -435,29 +435,14 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 
 		gpu_vertices := cast([^][4]f32)vtx_mapped
 		vtx_errors := 0
-		if voxel_assets.loaded {
-			for v, i in voxel_assets.vertices {
-				if gpu_vertices[i] != v {vtx_errors += 1}
-			}
-		} else {
-			for v, i in BUILTIN_CUBE_VERTICES {
-				if gpu_vertices[i].xyz != v {vtx_errors += 1}
-			}
-			for v, i in BUILTIN_PLANT_VERTICES {
-				if gpu_vertices[24 + i].xyz != v {vtx_errors += 1}
-			}
+		for v, i in voxel_assets.vertices {
+			if gpu_vertices[i] != v {vtx_errors += 1}
 		}
 		if vtx_errors == 0 {
-			if voxel_assets.loaded {
-				log.infof(
-					"DEBUG READBACK OK: template_vertices ({} vértices, stride 16) == assets JSON",
-					vertex_count,
-				)
-			} else {
-				log.info(
-					"DEBUG READBACK OK: template_vertices (32 vértices, stride 16) == built-ins (cubo 24 + planta 8)",
-				)
-			}
+			log.infof(
+				"DEBUG READBACK OK: template_vertices ({} vértices, stride 16) == .vpack",
+				vertex_count,
+			)
 		} else {
 			log.errorf(
 				"DEBUG READBACK FALHOU: template_vertices — {} vértices divergentes",

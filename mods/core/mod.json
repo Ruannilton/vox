@@ -1,0 +1,32 @@
+{
+  "id": "core",
+  "name": "Vox Core Content",
+  "version": "1.0.0",
+  "dependencies": [],
+  "block_order": [
+    "grama",
+    "terra",
+    "pedra",
+    "bush",
+    "ice",
+    "snow",
+    "sand",
+    "podzol",
+    "poppy",
+    "dandelion",
+    "oak_log",
+    "cactus_top",
+    "cactus_bottom",
+    "castle",
+    "tocha",
+    "cristal"
+  ],
+  "worldgen": {
+    "seed": 1337,
+    "distortion_strength": 16,
+    "transition_threshold": 0.10,
+    "temperature_frequency": 0.0005,
+    "humidity_frequency": 0.001,
+    "world_offset": [0, 0]
+  }
+}

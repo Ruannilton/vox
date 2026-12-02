@@ -1,6 +1,7 @@
 package engine
 
 import "core:log"
+import vpack "../vpack"
 
 CHUNK_SIZE :: 32
 CHUNK_VOXEL_COUNT :: CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE
@@ -172,32 +173,9 @@ SpecialVoxelRecord :: struct {
 	block_identifier:      u32,
 }
 
-BlockDefinition :: struct {
-	mesh_template_index: u32,
-	pbr_texture_index:   u32,
-	flags:               u32,
-	albedo_faces:        [6]u32,
-	rotation:            u32,
-	emitter_def_index:   u32,
-	padding_3:           u32,
-	emission_color:      [3]f32,
-	base_roughness:      f32,
-	base_metallic:       f32,
-	padding_4:           u32,
-	padding_5:           u32,
-	padding_6:           u32,
-}
-
-LightEmitterDefinition :: struct {
-	color:          [3]f32,
-	intensity:      f32,
-	local_offset:   [3]f32,
-	range:          f32,
-	direction:      [3]f32,
-	type_and_flags: u32, // bits 0..3 = light_type | bits 4..15 = flags
-	shape_params:   [4]f32,
-	anim_params:    [4]f32,
-}
+BlockDefinition :: vpack.BlockDefinition
+PhysicsDefinition :: vpack.PhysicsDefinition
+LightEmitterDefinition :: vpack.LightEmitterDefinition
 
 LightInstance :: struct {
 	position:        [3]f32,
@@ -210,16 +188,7 @@ LightInstance :: struct {
 	packed_extra:    u32,
 }
 
-MeshTemplate :: struct {
-	vertex_offset:   u32,
-	vertex_count:    u32,
-	triangle_offset: u32,
-	triangle_count:  u32,
-	worst_case_tris: u32,
-	flags:           u32,
-	uv_offset:       u32,
-	heavy_index:     u32,
-}
+MeshTemplate :: vpack.MeshTemplate
 
 VisibleChunk :: struct {
 	chunk_world_origin: [3]i32,
@@ -235,58 +204,16 @@ EditChunkJob :: struct {
 	padding:            u32,
 }
 
-VmeshHeader :: struct #packed {
-	magic:          [4]u8,
-	version:        u32,
-	lod_count:      u32,
-	meshlet_count:  u32,
-	vertex_count:   u32,
-	triangle_count: u32,
-	flags:          u32,
-	reserved:       u32,
-}
-
-SparseVoxelHeader :: struct #packed {
-	grid_dimension: u32,
-	source_size_x:  u32,
-	source_size_y:  u32,
-	source_size_z:  u32,
-	palette_count:  u32,
-	occupied_count: u32,
-	reserved_0:     u32,
-	reserved_1:     u32,
-}
-
-SparseTemplateDescriptor :: struct {
-	bitmask_word_offset: u32,
-	palette_offset:      u32,
-	color_offset:        u32,
-	palette_count:       u32,
-	source_size_x:       u32,
-	source_size_y:       u32,
-	source_size_z:       u32,
-	reserved:            u32,
-}
-
-HeavyTemplate :: struct {
-	meshlet_base:  u32,
-	meshlet_count: u32,
-	lod_info:      u32,
-	lod_error:     f32,
-}
-
-TemplateMeshlet :: struct {
-	vertex_offset:   u32,
-	vertex_count:    u32,
-	triangle_offset: u32,
-	triangle_count:  u32,
-	uv_offset:       u32,
-	cull_mask:       u32,
-	center:          [3]f32,
-	radius:          f32,
-	cone_axis_s8:    u32,
-	cone_cutoff:     f32,
-}
+VmeshHeader :: vpack.VmeshHeader
+SparseVoxelHeader :: vpack.SparseVoxelHeader
+SparseTemplateDescriptor :: vpack.SparseTemplateDescriptor
+HeavyTemplate :: vpack.HeavyTemplate
+TemplateMeshlet :: vpack.TemplateMeshlet
+BiomeGlobals :: vpack.BiomeGlobals
+BiomeDefinition :: vpack.BiomeDefinition
+BiomeNoiseLayer :: vpack.BiomeNoiseLayer
+Texture_Mip_Level_Info :: vpack.Texture_Mip_Level_Info
+Texture_Mip_Chain :: vpack.Texture_Mip_Chain
 
 HeavyWorkItem :: struct {
 	chunk_voxel: u32,

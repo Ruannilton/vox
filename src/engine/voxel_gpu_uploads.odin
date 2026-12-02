@@ -9,16 +9,10 @@ import vk "vendor:vulkan"
 
 @(private)
 voxel_gpu_init_uploads :: proc() {
-	if voxel_assets.loaded {
-		upload_asset_templates()
-		upload_asset_registry()
-		upload_asset_textures()
-	} else {
-		upload_builtin_templates()
-		upload_block_registry()
-		upload_palette_textures()
-	}
-
+	assert(voxel_assets.loaded, "assets_load() deve carregar o .vpack antes de voxel_gpu_init_uploads()")
+	upload_asset_templates()
+	upload_asset_registry()
+	upload_asset_textures()
 	upload_sparse_template_pools()
 	upload_biome_tables()
 }
@@ -78,18 +72,26 @@ upload_asset_templates :: proc() {
 
 @(private="file")
 upload_asset_registry :: proc() {
-	upload_to_device_buffer(
-		&voxel_assets.registry,
-		size_of(voxel_assets.registry),
-		voxel_gpu.block_registry.handle,
-	)
+	if len(voxel_assets.registry) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.registry),
+			vk.DeviceSize(len(voxel_assets.registry) * size_of(BlockDefinition)),
+			voxel_gpu.block_registry.handle,
+		)
+	}
 }
 
 @(private="file")
 upload_sparse_template_pools :: proc() {
-	descriptors_size := vk.DeviceSize(MESH_TEMPLATE_CAPACITY * size_of(SparseTemplateDescriptor))
+	descriptors_size := vk.DeviceSize(max(u64(len(voxel_assets.sparse_descriptors)) * size_of(SparseTemplateDescriptor), 16))
 	voxel_gpu.sparse_template_descriptors = gpu_buffer_create(descriptors_size, {.STORAGE_BUFFER, .TRANSFER_DST}, "vram/sparse_template_descriptors")
-	upload_to_device_buffer(&voxel_assets.sparse_descriptors, descriptors_size, voxel_gpu.sparse_template_descriptors.handle)
+	if len(voxel_assets.sparse_descriptors) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_assets.sparse_descriptors),
+			vk.DeviceSize(len(voxel_assets.sparse_descriptors) * size_of(SparseTemplateDescriptor)),
+			voxel_gpu.sparse_template_descriptors.handle,
+		)
+	}
 
 	voxel_gpu.sparse_bitmasks = gpu_buffer_create(
 		vk.DeviceSize(max(len(voxel_assets.sparse_bitmasks) * size_of(u32), 16)),
@@ -131,8 +133,8 @@ upload_sparse_template_pools :: proc() {
 	}
 
 	log.infof(
-		"VS-26: pools sparse publicados — {} descritores | {} words bitmask | {} cores | {} índices",
-		MESH_TEMPLATE_CAPACITY,
+		"VS-26/VS-33: pools sparse publicados — {} descritores | {} words bitmask | {} cores | {} índices",
+		len(voxel_assets.sparse_descriptors),
 		len(voxel_assets.sparse_bitmasks),
 		len(voxel_assets.sparse_palettes),
 		len(voxel_assets.sparse_colors),
@@ -141,16 +143,20 @@ upload_sparse_template_pools :: proc() {
 
 @(private="file")
 upload_biome_tables :: proc() {
-	upload_to_device_buffer(
-		raw_data(&voxel_biomes.biomes),
-		vk.DeviceSize(MAX_BIOMES * size_of(BiomeDefinition)),
-		voxel_gpu.biome_definitions.handle,
-	)
-	upload_to_device_buffer(
-		raw_data(&voxel_biomes.layers),
-		vk.DeviceSize(MAX_BIOME_LAYERS_TOTAL * size_of(BiomeNoiseLayer)),
-		voxel_gpu.biome_noise_layers.handle,
-	)
+	if len(voxel_biomes.biomes) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_biomes.biomes),
+			vk.DeviceSize(len(voxel_biomes.biomes) * size_of(BiomeDefinition)),
+			voxel_gpu.biome_definitions.handle,
+		)
+	}
+	if len(voxel_biomes.layers) > 0 {
+		upload_to_device_buffer(
+			raw_data(voxel_biomes.layers),
+			vk.DeviceSize(len(voxel_biomes.layers) * size_of(BiomeNoiseLayer)),
+			voxel_gpu.biome_noise_layers.handle,
+		)
+	}
 	upload_to_device_buffer(
 		&voxel_biomes.globals,
 		vk.DeviceSize(size_of(BiomeGlobals)),
@@ -160,129 +166,26 @@ upload_biome_tables :: proc() {
 
 @(private="file")
 upload_asset_textures :: proc() {
-	ZoneN("assets_texture_decode")
-	voxel_assets.texture_mip_chain = texture_mip_chain_generate(
-		voxel_assets.texture_pixels,
+	ZoneN("assets_texture_vpack_upload")
+	properties: vk.PhysicalDeviceProperties
+	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &properties)
+	if voxel_assets.texture_layers > properties.limits.maxImageArrayLayers {
+		assets_fatal(
+			"o .vpack requer {} camadas de textura, mas a GPU suporta no máximo {}",
+			voxel_assets.texture_layers,
+			properties.limits.maxImageArrayLayers,
+		)
+	}
+
+	requested_levels := texture_mip_chain_level_count(
 		voxel_assets.texture_width,
 		voxel_assets.texture_height,
-		voxel_assets.texture_layers,
 		config.texture_max_mip_levels,
 		config.texture_mipmaps,
 	)
-	texture_mip_chain_log("JSON", &voxel_assets.texture_mip_chain)
-	upload_albedo_and_dummy_textures(&voxel_assets.texture_mip_chain)
-}
-
-@(private="file")
-upload_builtin_templates :: proc() {
-	cube_tris, plant_tris: [12]u32
-	for t, i in BUILTIN_CUBE_TRIANGLES {
-		cube_tris[i] = pack_template_triangle(t[0], t[1], t[2], t[3])
-	}
-	for t, i in BUILTIN_PLANT_TRIANGLES {
-		plant_tris[i] = pack_template_triangle(t[0], t[1], t[2], t[3])
-	}
-
-	cube_verts := BUILTIN_CUBE_VERTICES
-	plant_verts := BUILTIN_PLANT_VERTICES
-
-	cube_uvs: [24][2]f32 = {
-		{0, 0},
-		{1, 0},
-		{1, 1},
-		{0, 1},
-		{0, 0},
-		{1, 0},
-		{1, 1},
-		{0, 1},
-		{0, 0},
-		{1, 0},
-		{1, 1},
-		{0, 1},
-		{0, 0},
-		{1, 0},
-		{1, 1},
-		{0, 1},
-		{0, 0},
-		{1, 0},
-		{1, 1},
-		{0, 1},
-		{0, 0},
-		{0, 1},
-		{1, 0},
-		{1, 1},
-	}
-	plant_uvs := [8][2]f32{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1}}
-	log.assert(validate_template(cube_verts[:], cube_tris[:]), "template cubo inválido")
-	log.assert(validate_template(plant_verts[:], plant_tris[:4]), "template planta inválido")
-	log.assert(validate_template_uvs(1, cube_uvs[:]), "UVs do template cubo fora de [0,1]²")
-	log.assert(validate_template_uvs(2, plant_uvs[:]), "UVs do template planta fora de [0,1]²")
-
-	templates := [3]MeshTemplate {
-		{uv_offset = NO_TEMPLATE_UV_OFFSET},
-		{
-			vertex_offset   = 0,
-			vertex_count    = 24,
-			triangle_offset = 0,
-			triangle_count  = 12,
-			worst_case_tris = compute_worst_case_tris(cube_tris[:]),
-			flags           = TEMPLATE_FLAG_HAS_FLUSH_FACES | TEMPLATE_FLAG_FULL_CUBE,
-			uv_offset       = 0,
-		},
-		{
-			vertex_offset   = 24,
-			vertex_count    = 8,
-			triangle_offset = 12,
-			triangle_count  = 4,
-			worst_case_tris = compute_worst_case_tris(plant_tris[:4]),
-			flags           = 0,
-			uv_offset       = 24,
-		},
-	}
-
-	vertices: [32][4]f32
-	for v, i in cube_verts do vertices[i] = {v[0], v[1], v[2], 0}
-	for v, i in plant_verts do vertices[24 + i] = {v[0], v[1], v[2], 0}
-	triangles: [16]u32
-	copy(triangles[0:12], cube_tris[:])
-	copy(triangles[12:16], plant_tris[:4])
-	uvs: [32][2]f32
-	copy(uvs[0:24], cube_uvs[:])
-	copy(uvs[24:32], plant_uvs[:])
-
-	upload_to_device_buffer(&templates, size_of(templates), voxel_gpu.mesh_templates.handle)
-	upload_to_device_buffer(&vertices, size_of(vertices), voxel_gpu.template_vertices.handle)
-	upload_to_device_buffer(&triangles, size_of(triangles), voxel_gpu.template_triangles.handle)
-	upload_to_device_buffer(&uvs, size_of(uvs), voxel_gpu.template_uvs.handle)
-}
-
-@(private="file")
-upload_block_registry :: proc() {
-	registry: [BLOCK_REGISTRY_CAPACITY]BlockDefinition
-
-	registry[1] = BlockDefinition {
-		mesh_template_index = 1,
-		albedo_faces        = {2, 2, 1, 2, 2, 2},
-	}
-	registry[2] = BlockDefinition {
-		mesh_template_index = 1,
-		albedo_faces        = {2, 2, 2, 2, 2, 2},
-	}
-	registry[3] = BlockDefinition {
-		mesh_template_index = 1,
-		albedo_faces        = {3, 3, 3, 3, 3, 3},
-	}
-
-	registry[4] = BlockDefinition {
-		mesh_template_index = 2,
-		flags               = BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_NON_SOLID,
-		albedo_faces        = {4, 4, 4, 4, 4, 4},
-	}
-	upload_to_device_buffer(&registry, size_of(registry), voxel_gpu.block_registry.handle)
-	log.infof(
-		"VS-21 fallback grama albedo_faces FACE_NORMALS(+X,-X,+Y,-Y,+Z,-Z) = {} (camadas: 1=grama, 2=terra)",
-		registry[1].albedo_faces,
-	)
+	effective_levels := min(requested_levels, max(voxel_assets.texture_mip_chain.level_count, u32(1)))
+	texture_mip_chain_log("VPACK", &voxel_assets.texture_mip_chain, effective_levels)
+	upload_albedo_and_dummy_textures(&voxel_assets.texture_mip_chain, effective_levels)
 }
 
 @(private="file")
@@ -437,71 +340,30 @@ upload_to_device_image :: proc(
 }
 
 @(private="file")
-upload_palette_textures :: proc() {
-	LAYER :: ALBEDO_PALETTE_LAYER_SIZE
-	LAYERS :: ALBEDO_PALETTE_LAYERS
-
-	colors: [LAYERS][3]u8
-	for &color in colors do color = {128, 128, 128}
-	colors[0] = {0, 0, 0}
-	colors[1] = {89, 191, 64}
-	colors[2] = {128, 89, 51}
-	colors[3] = {140, 140, 148}
-	colors[4] = {60, 160, 60}
-
-	mip0_pixels := make([]u8, LAYERS * LAYER * LAYER * 4, context.allocator)
-	defer delete(mip0_pixels)
-	for layer_index in 0 ..< LAYERS {
-		layer_base := layer_index * LAYER * LAYER * 4
-		layer_color := colors[layer_index]
-		for texel_index in 0 ..< LAYER * LAYER {
-			pixel_offset := layer_base + texel_index * 4
-			mip0_pixels[pixel_offset + 0] = layer_color[0]
-			mip0_pixels[pixel_offset + 1] = layer_color[1]
-			mip0_pixels[pixel_offset + 2] = layer_color[2]
-			mip0_pixels[pixel_offset + 3] = 255
-		}
-	}
-
-	voxel_assets.texture_width = LAYER
-	voxel_assets.texture_height = LAYER
-	voxel_assets.texture_layers = LAYERS
-	voxel_assets.texture_mip_chain = texture_mip_chain_generate(
-		mip0_pixels,
-		LAYER,
-		LAYER,
-		LAYERS,
-		config.texture_max_mip_levels,
-		config.texture_mipmaps,
-	)
-	texture_mip_chain_log("built-in", &voxel_assets.texture_mip_chain)
-	upload_albedo_and_dummy_textures(&voxel_assets.texture_mip_chain)
-}
-
-@(private="file")
-upload_albedo_and_dummy_textures :: proc(chain: ^Texture_Mip_Chain) {
-	voxel_gpu.albedo_mip_levels = chain.level_count
+upload_albedo_and_dummy_textures :: proc(chain: ^Texture_Mip_Chain, effective_levels: u32) {
+	voxel_gpu.albedo_mip_levels = effective_levels
 
 	voxel_gpu.albedo_palette_image, voxel_gpu.albedo_palette_allocation =
-		gpu_image_2d_array_create(chain.width, chain.height, chain.layers, chain.level_count, "vram/albedo_palette")
+		gpu_image_2d_array_create(chain.width, chain.height, chain.layers, effective_levels, "vram/albedo_palette")
 	voxel_gpu.albedo_palette_view = gpu_image_2d_array_view_create(
 		voxel_gpu.albedo_palette_image,
 		chain.layers,
-		chain.level_count,
+		effective_levels,
 	)
 
 	voxel_gpu.pbr_dummy_image, voxel_gpu.pbr_dummy_allocation = gpu_image_2d_array_create(1, 1, 1, 1, "vram/pbr_dummy")
 	voxel_gpu.pbr_dummy_view = gpu_image_2d_array_view_create(voxel_gpu.pbr_dummy_image, 1, 1)
 
-	voxel_gpu.texture_sampler = create_block_texture_sampler(chain.level_count)
+	voxel_gpu.texture_sampler = create_block_texture_sampler(effective_levels)
 
+	upload_bytes := texture_mip_chain_total_bytes(chain.width, chain.height, chain.layers, effective_levels)
 	{
 		ZoneN("assets_texture_mip_upload")
 		upload_to_device_image(
 			raw_data(chain.pixels),
-			vk.DeviceSize(chain.total_bytes),
+			vk.DeviceSize(upload_bytes),
 			voxel_gpu.albedo_palette_image,
-			chain.levels[:chain.level_count],
+			chain.levels[:effective_levels],
 			chain.layers,
 		)
 	}
