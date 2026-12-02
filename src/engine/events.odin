@@ -90,6 +90,7 @@ JsonEvent :: struct {
 }
 
 full_teardown: bool
+disable_async_compute_flag: bool
 
 @(private)
 events_state: struct {
@@ -153,6 +154,8 @@ events_init :: proc() {
 			events_state.exit_after_replay = true
 		case "--full-teardown":
 			full_teardown = true
+		case "--no-async-compute":
+			disable_async_compute_flag = true
 		case "--config":
 			if argument_index + 1 < len(arguments) {
 				config_path = arguments[argument_index + 1]

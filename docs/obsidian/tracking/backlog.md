@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-11-29
+ultima_atualizacao: 2026-12-01
 ---
 
 # Backlog consolidado
@@ -74,7 +74,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | BLK-32 | **Heights do mirror vs denso em chunks abaixo de y=0**: o comparador `int`×`uint` do generate faz esses chunks serem ar no denso, mas o export do heightmap grava `min(altura-base, 31)` — coluna reporta topo 31 onde o denso é ar | ressalva VS-14 (achado na validação) | Artefato pré-existente da VS-13; sem impacto em plantas/ACs; alinhar semântica (export replica o comparador) quando o mirror ganhar consumidor de gameplay |
 | BLK-34 | **Memory profiling Tracy** (mapeamento completo RAM e VRAM em 3 pools) | VS-15/VS-16 não-escopo | Em implementação pela [[VS-28-tracy-memory-ram-vram|VS-28]] (allocator Odin + pools `"VRAM"` e `"VRAM_Blocks"` + plots `RAM/*` e `VRAM/*`); manter aberto até a validação final ser concluída |
 | BLK-37 | ~~Build Tracy trava após `voxel_gpu_init`~~ **FECHADO (2026-11-07)** — fix: lib com `TRACY_MANUAL_LIFETIME` + `TRACY_DELAYED_INIT`, startup manual do profiler após o init Vulkan (`engine.TracingStartup`/`TracingShutdown`); ver histórico da VS-15 | ressalva do fix de sincronização 2026-11-07 | Fechado em 2026-11-07; 8/8 verdes pós-fix vs 5/5 hangs no HEAD |
-| BLK-38 | **THREADING ERROR `vkQueueSubmit2` × `vkDeviceWaitIdle` em threads distintas** durante tempestade de resize/minimize (recreate de swapchain em loop) | ressalva do fix de sincronização 2026-11-07 | Vista 1× sob minimize/restore agressivo repetido; investigar se o recreate drena a fila de outra thread ou se há uso concorrente da fila gráfica |
+| BLK-38 | ~~**THREADING ERROR `vkQueueSubmit2` × `vkDeviceWaitIdle` em threads distintas** durante tempestade de resize/minimize (recreate de swapchain em loop)~~ **FECHADO (2026-12-02): `GpuQueueManager` thread-safe na VS-32** | ressalva do fix de sincronização 2026-11-07 | Fechado na [[VS-32-arquitetura-render-graph|VS-32]] (`RG-08`, `src/engine/gpu_queues.odin`): mutex dedicado por fila em `gpu_queue_submit2`, `gpu_queue_present`, `gpu_device_wait_idle` e `gpu_submit_one_time_commands`. |
 | BLK-39 | ~~**`vkDestroyDevice` leva ~31–60 s no teardown**~~ **FECHADO por decisão do mantenedor (2026-11-08): fast-exit default + `--full-teardown`** | ressalva BLK-37 + VS-15 | Defeito do driver NVIDIA permanece documentado; fast-exit faz flush Tracy CPU e SO reclaim. Smokes/CI usam teardown completo para cobrir VUIDs nos destroys |
 | BLK-40 | ~~VS-18 planejada — migração do ownership do mundo para a worker thread~~ **VIROU SPEC** ([[VS-18-mundo-na-worker|VS-18]], aprovada 2026-11-08) | análise `tracy_view_22.tracy` + decisão do mantenedor 2026-11-07 | — |
 | BLK-42 | **DEVICE_LOST no caminho built-in com paleta 4×4×256 + sampler NEAREST + UV por face em minificação extrema** (visão 22; 5/5 reproduzível) — mitigado com paleta procedural 16×16 (VS-21 correção 2026-11-09; estável 3/3) | validação da correção VS-21 | Sem VUID — GPU fault; causa raiz no driver não isolada; reavaliar com repro mínima (NEAREST/maxLod 0 + imagem 1-mip 4×4 + minificação extrema) antes de reintroduzir texels pequenos no built-in |

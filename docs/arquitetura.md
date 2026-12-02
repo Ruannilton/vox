@@ -255,6 +255,15 @@ O índice consolidado dos itens futuros (bugs, não-escopos de specs e consequê
 
 Detalhes de implementação, estruturas de memória e contratos de carga estão no documento companheiro: **Manual Técnico do Motor de Voxels**.
 
+## 12. Frame Graph Declarativo, Memory Aliasing e Async Compute (VS-32, ADR-RG1)
+
+O pipeline de renderização por frame (~26 passes entre mundo, culling Hi-Z em duas fases, G-Buffer MRT, Light Grid/ReSTIR DI, Path Tracing GI, composite e UI) é declarado e compilado a cada frame pelo pacote desacoplado `src/framegraph/`:
+
+- **DAG declarativo e Pass Culling (`builder.odin`, `compiler.odin`):** passes e recursos são registrados em `context.temp_allocator` com versionamento SSA (`v+1` por escrita) e ordenados por DFS pós-ordem reversa a partir de `swapchain` e passes `has_side_effects`. Recursos/passes inalcançáveis (como GI ou Hi-Z desligados) sofrem Pass Culling automático sem `vkDeviceWaitIdle`.
+- **Barreiras `Synchronization2` e Dynamic Rendering (`barriers.odin`, `executor.odin`):** o compilador infere `VkBufferMemoryBarrier2`/`VkImageMemoryBarrier2` agrupadas por passe, elimina barreiras RAR redundantes sem troca de layout e gerencia `vkCmdBeginRendering`/`EndRendering`, `viewport`/`scissor` e `LOAD` vs `CLEAR` em passes gráficos declarativos.
+- **Pool Transiente Único Compartilhado (`transient_pool.odin`):** os 18 alvos transientes intra-frame (`depth_buffer`, `gbuffer0..2`, `rt_radiance`, `rt_filtered_output`, `direct_radiance`, `direct_filtered`, 6× `hiz_rejected_*` e buffers do Light Grid) compartilham um pool único VMA (`.CAN_ALIAS`, `.DEVICE_LOCAL`) separado por `kind` e `is_depth`, mantendo os Descriptor Sets 1/2/3 estáveis entre toggles e re-empacotando apenas em resize/invalidação.
+- **Async Compute Multi-Fila e Camada Vulkan 1.4 (`gpu_queues.odin`, `render_graph_bridge.odin`, `vulkan14.odin`):** quando há fila dedicada de compute e não há edições no frame (`--no-async-compute` desativa), os 5 passes de construção do Light Grid executam em `.Async_Compute` sobrepostos a `depth_prepass`/`gbuffer_mrt`, com split Pre-Join/Post-Join em `.Graphics` e sincronização via `asyncFrameTimelineSemaphore`. `bufferDeviceAddress` e `pushDescriptor` ficam expostos como opt-in em `vulkan14.odin` sem alterar os 14 shaders Slang atuais.
+
 ## 11. Observabilidade (telemetria VS-05 + Tracy VS-15/VS-16)
 
 Duas camadas independentes e complementares, ambas aditivas ao pipeline (nenhuma altera sincronização, ordem de submits ou comportamento):

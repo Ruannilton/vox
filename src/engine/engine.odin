@@ -24,6 +24,8 @@ VoxEngine :: struct {
 	vkDevice:                               vk.Device,
 	device_sampler_anisotropy_supported:    bool,
 	device_sampler_filter_minmax_supported: bool,
+	device_buffer_device_address_supported: bool,
+	device_push_descriptor_supported:       bool,
 	device_max_sampler_anisotropy:          f32,
 	device_max_sampler_lod_bias:         f32,
 	queues:                              [QueueType]QueueTuple,
@@ -31,10 +33,13 @@ VoxEngine :: struct {
 	vmaAllocator:             vma.Allocator,
 	depthBuffer:              DepthBuffer,
 	frameData:                [MAX_FRAMES_IN_FLIGHT]FrameResource,
-	timelineSemaphore:        vk.Semaphore,
-	computeTimelineSemaphore: vk.Semaphore,
-	currentTimelineValue:     u64,
-	nextTimelineValue:        u64,
+	timelineSemaphore:           vk.Semaphore,
+	computeTimelineSemaphore:    vk.Semaphore,
+	asyncFrameTimelineSemaphore: vk.Semaphore,
+	currentTimelineValue:        u64,
+	nextTimelineValue:           u64,
+	nextAsyncTimelineValue:      u64,
+	async_frame_graph_enabled:   bool,
 	descriptorSetLayout:            vk.DescriptorSetLayout,
 	rtDescriptorSetLayout:          vk.DescriptorSetLayout,
 	hizDescriptorSetLayout:         vk.DescriptorSetLayout,
@@ -57,37 +62,51 @@ CreateEngine :: proc(width: u32 = 800, height: u32 = 600) {
 		windowWidth       = width,
 		windowHeight      = height,
 		runtimeContext    = context,
-		deltaTime         = 0.0,
-		lastFrameTime     = glfw.GetTime(),
-		currentTime       = 0.0,
-		tick              = 0,
-		nextTimelineValue = u64(config.frames_in_flight) + 1,
+		deltaTime              = 0.0,
+		lastFrameTime          = glfw.GetTime(),
+		currentTime            = 0.0,
+		tick                   = 0,
+		nextTimelineValue      = u64(config.frames_in_flight) + 1,
+		nextAsyncTimelineValue = 1,
 	}
 
 	init_glfw()
 	create_vulkan_instance()
 	create_vulkan_surface()
 	create_vulkan_device()
+	gpu_queues_init()
+	app.async_frame_graph_enabled =
+		!disable_async_compute_flag &&
+		!gpu_queue_manager.same_queue_handle &&
+		app.queues[.Graphics].familyIndex != app.queues[.Compute].familyIndex
+	log.infof(
+		"Frame Graph Async Compute: {} (graphics_family={}, compute_family={})",
+		app.async_frame_graph_enabled,
+		app.queues[.Graphics].familyIndex,
+		app.queues[.Compute].familyIndex,
+	)
 	create_vma_allocator()
 	config_validate_machine()
 	create_swap_chain()
-	create_depth_buffer()
+	app.depthBuffer.format = .D32_SFLOAT
 	create_sync_objects()
 	create_frame_data()
 	create_descriptor_layouts()
 	telemetry_init()
+	render_graph_init()
 	log.info("Engine created successfully")
 }
 
 DestroyEngine :: proc() {
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_device_wait_idle()
+	render_graph_destroy()
 	telemetry_destroy()
 	destroy_descriptor_layouts()
 	destroy_frame_data()
 	destroy_sync_objects()
-	destroy_depth_buffer()
 	destroy_swap_chain()
 	destroy_vma_allocator()
+	gpu_queues_destroy()
 	destroy_vulkan_device()
 	destroy_vulkan_surface()
 	destroy_vulkan_instance()
@@ -141,7 +160,6 @@ AcquireFrameResource :: proc() -> ^FrameResource {
 Present :: proc() {
 	current_image_index := app.presentation.imageIndex
 	swapchain_frame := &app.presentation.frames[current_image_index]
-	present_queue := app.queues[QueueType.Graphics].queue
 	present_info := vk.PresentInfoKHR {
 		sType              = .PRESENT_INFO_KHR,
 		waitSemaphoreCount = 1,
@@ -150,7 +168,7 @@ Present :: proc() {
 		pImageIndices      = &current_image_index,
 		swapchainCount     = 1,
 	}
-	present_result := vk.QueuePresentKHR(present_queue, &present_info)
+	present_result := gpu_queue_present(&present_info)
 	if present_result == .ERROR_OUT_OF_DATE_KHR || present_result == .SUBOPTIMAL_KHR {
 		app.swapchainNeedsRecreate = true
 	} else {
@@ -228,11 +246,10 @@ recreate_swapchain :: proc() -> bool {
 		return false
 	}
 	app.swapchainNeedsRecreate = false
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
-	destroy_depth_buffer()
+	gpu_device_wait_idle()
+	render_graph_invalidate(vk.Extent2D{app.presentation.width, app.presentation.height})
 	destroy_swap_chain()
 	create_swap_chain()
-	create_depth_buffer()
 	voxel_rt_resize()
 	voxel_hiz_resize()
 	voxel_entity_light_resize()

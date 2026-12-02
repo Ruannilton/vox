@@ -38,6 +38,7 @@ graph TD
     VS29[VS-29 — Mipmaps e filtragem de minificação]
     VS30[VS-30 — Oclusão por Hi-Z em duas fases]
     VS31[VS-31 — Emissão unificada de luz por entidades e Aura]
+    VS32[VS-32 — Arquitetura de Render Graph]
 
     VS00 --> VS01
     VS01 --> VS02
@@ -105,6 +106,17 @@ graph TD
     VS26 --> VS31
     VS27 --> VS31
     VS28 --> VS31
+    VS00 --> VS32
+    VS05 --> VS32
+    VS08 --> VS32
+    VS15 --> VS32
+    VS16 --> VS32
+    VS24 --> VS32
+    VS25 --> VS32
+    VS27 --> VS32
+    VS28 --> VS32
+    VS30 --> VS32
+    VS31 --> VS32
 ```
 
 ## Registro normativo
@@ -143,6 +155,7 @@ graph TD
 | [[VS-29-mipmaps-texturas-blocos|VS-29]] | VS-08, VS-14, VS-21 (concluídas e verificadas) | ADR-T6 (aceita em 2026-11-29) | — |
 | [[VS-30-oclusao-hiz|VS-30]] | VS-06, VS-08, VS-15, VS-16, VS-24, VS-27 | ADR-HIZ1 (aceita em 2026-11-29) | — |
 | [[VS-31-emissores-entidades-luz|VS-31]] | VS-03, VS-08, VS-12, VS-15, VS-16, VS-21, VS-23, VS-24, VS-26, VS-27, VS-28 | ADR-L2 (aceita em 2026-11-29; implementação F0–F7 concluída, validação visual pendente) | — |
+| [[VS-32-arquitetura-render-graph|VS-32]] | VS-00, VS-05, VS-08, VS-15, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31 | ADR-RG1 (aceita em 2026-12-01; `RG-01`..`RG-18` concluídas e verificadas) | — |
 
 ## Decisões incorporadas
 
@@ -174,6 +187,7 @@ graph TD
 - ADR-T6 (aceita, 2026-11-29): VS-29 implementa cadeia de mipmaps gerada na CPU (box filter REPEAT + cor ponderada por alfa e preservação de cobertura para plantas), sampler configurável em `[textures]` (padrão trilinear + anisotropia 8, mag NEAREST preservado), `SampleGrad` no fragment antes do dither/discard e `SampleLevel` no último nível em `rt.slang`; implementação F0–F6 concluída, aguardando validação visual A/B (AC-06) e commit do mantenedor.
 - ADR-HIZ1 (aceita, 2026-11-29): VS-30 propõe Two-Phase Occlusion Culling com pirâmide Hi-Z `R32_SFLOAT` em meia resolução (`ceil(w/2) × ceil(h/2)`, redução `MAX` 2×2/3×3 para Standard-Z) e `VK_SAMPLER_REDUCTION_MODE_MAX` sobre as 3 filas (full, coarse LOD e heavy), anexando desocluídos da Fase 2 no final da mesma fila para manter um único G-buffer pass.
 - ADR-L2 (aceita, 2026-11-29): VS-31 adota arquitetura híbrida GPU-driven (Opção C) com `LightEmitterDefinition` (80 B, data-driven via `assets/blocks.json`), `LightInstance` (64 B) unificada para blocos/mobs/NPCs/partículas nos perfis `Point`/`Spot`/`Directional`/`Aura`, `chunk_emitter_masks` acoplado ao slot B1, World-Space Light Grid 3D, ReSTIR DI + filtro à-trous (com fallback determinístico), NEE em `rt_trace`, correções de transparência/auto-oclusão/`shadow_max_distance` e desativação padrão do `light_pool` atrás de `legacy_block_light=false`.
+- ADR-RG1 (aceita, 2026-12-01): VS-32 adota Frame Graph declarativo em pacote desacoplado (`src/framegraph/`) com Dynamic Rendering declarativo no Executor (`add_graphics_pass`), migração *Strangler Fig*, versionamento R/W (`physical_id` + `version`), DFS pós-ordem reverso + *Pass Culling*, inferência `Synchronization2` sem barreiras RAR redundantes, `Transient_Resource_Pool` único compartilhado entre frames (Frostbite/Granite) com VMA `CAN_ALIAS` e cache estável sem hitch, `Queue_Manager` thread-safe (`BLK-38`), `light_collect_emitters` + `light_grid_build` em `.Async_Compute` e camada BDA + `VK_KHR_push_descriptor` opt-in para novos passes futuros.
 
 ## Dependências transversais a registrar nas specs
 

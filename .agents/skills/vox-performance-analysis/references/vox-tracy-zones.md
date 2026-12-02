@@ -55,6 +55,8 @@ Ambos os contextos são calibrados via `vkCmdWriteTimestamp2` + `GpuNewContext` 
 - **Contexto 1 (`compute`)**:
   - `generate`, `pack` (`voxel_worker.odin`)
   - `lod_generate` (`voxel_lod.odin`)
+- **Contexto 2 (`async_compute`, `src/engine/render_graph_bridge.odin`)**:
+  - `entity_light_clear`, `light_collect_emitters`, `light_grid_count`, `light_grid_allocate`, `light_grid_scatter` (quando `async_frame_graph_enabled` e `edit_job_count == 0`).
 
 ## 3. Plots Tracy (`PlotInt` e `PlotConfig`)
 
@@ -63,9 +65,10 @@ Todos os plots são emitidos apenas quando `TracingIsConnected()` é verdadeiro:
 - **Memória RAM e VRAM (`src/engine/tracing_memory.odin`, 1×/frame via `tracing_memory_plot_frame`)**:
   - `.Memory`: `RAM/odin_heap`, `RAM/process_working_set`, `RAM/process_private` (amostrados via `GetProcessMemoryInfo` a cada 250 ms), `VRAM/vma_allocations`, `VRAM/vma_blocks`, `VRAM/device_local_used`, `VRAM/device_local_budget` (via `vma.GetHeapBudgets` no heap `DEVICE_LOCAL`)
   - `.Number`: `RAM/odin_alloc_count`, `VRAM/vma_allocation_count`, `VRAM/vma_block_count`
-- **Frame / Fila Gráfica (`src/main.odin`, `src/engine/engine.odin`)**:
+- **Frame / Fila Gráfica (`src/main.odin`, `src/engine/engine.odin`, `src/engine/render_graph_bridge.odin`)**:
   - `wait_timeline_us`, `wait_timeline_delta`, `in_flight_frames`, `gfx_wait_compute_pending`
   - `visible_chunks`, `work_items`, `empty_chunks`
+  - `fg_compile_us`, `fg_passes_total`, `fg_passes_culled`, `fg_barriers_count`, `fg_aliased_vram_saved_bytes`, `fg_transient_blocks`, `fg_transient_aliased_bytes`, `fg_transient_unaliased_bytes`
 - **Worker / Streaming Full & Mirror (`voxel_worker.odin`, `voxel_engine.odin`)**:
   - `full_pending_tasks`, `full_oldest_task_ms`, `full_export_pending`, `full_batches_in_flight`, `full_queue_depth`, `full_batches_submitted`
   - `ram_mirror_pages_live`

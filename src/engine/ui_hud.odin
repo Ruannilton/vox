@@ -30,7 +30,7 @@ ui_hud_init :: proc() {
 
 ui_hud_destroy :: proc() {
 	if ui_hud == nil do return
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_device_wait_idle()
 	ui.destroy(ui_hud)
 	ui_hud = nil
 	delete(ui_hud_state.spirv)
@@ -82,10 +82,10 @@ ui_hud_frame_build :: proc(visible_count, loaded_count: u32) {
 	}
 }
 
-ui_hud_render :: proc(command_buffer: vk.CommandBuffer, frame_index: u32, swapchain_frame: SwapChainFrameData, visible_count: u32) {
+ui_hud_render_in_pass :: proc(command_buffer: vk.CommandBuffer, frame_index: u32, swapchain_frame: SwapChainFrameData) {
 	if ui_hud == nil do return
 	if app.presentation.format != ui_hud_state.color_format {
-		vk_check(vk.DeviceWaitIdle(app.vkDevice))
+		gpu_device_wait_idle()
 		ui.destroy(ui_hud)
 		ui_hud_create_with_format(app.presentation.format)
 	}
@@ -94,21 +94,16 @@ ui_hud_render :: proc(command_buffer: vk.CommandBuffer, frame_index: u32, swapch
 		PlotInt("ui_draw_calls", i64(ui_hud.last_draw_count))
 		PlotInt("ui_overflow", i64(ui_hud.overflowed ? 1 : 0))
 	}
-	tracing_gpu_record_context(command_buffer, TRACING_GPU_CONTEXT_GRAPHICS)
 	render_info := ui.Render_Info {
 		cmd           = command_buffer,
 		frame_index   = frame_index,
 		target_view   = swapchain_frame.image_view,
 		extent        = {app.presentation.width, app.presentation.height},
-		load_existing = visible_count > 0,
+		load_existing = true,
 		clear_color   = {0.02, 0.02, 0.03, 1.0},
 	}
-	{
-		ZoneN("ui_render_record")
-		ui_pass_query := tracing_gpu_zone_begin(command_buffer, TRACING_GPU_CONTEXT_GRAPHICS, "ui_pass")
-		ui.render(ui_hud, render_info)
-		tracing_gpu_zone_end(command_buffer, TRACING_GPU_CONTEXT_GRAPHICS, ui_pass_query)
-	}
+	ZoneN("ui_render_record")
+	ui.render_in_pass(ui_hud, render_info)
 }
 
 @(private)

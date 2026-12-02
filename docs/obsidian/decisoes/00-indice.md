@@ -45,11 +45,12 @@ As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` signif
 | ADR-T6 | [[ADR-T6-mipmaps-texturas-blocos|Mipmaps e filtragem de minificação nas texturas de blocos]] | `aceita` | VS-21, VS-29 |
 | ADR-HIZ1 | [[ADR-HIZ1-oclusao-hiz-two-phase|Oclusão por Hi-Z em duas fases (Two-Phase Occlusion Culling)]] | `aceita` | VS-30 |
 | ADR-L2 | [[ADR-L2-emissores-entidades-luz|Emissão unificada de luz por entidades e luzes de área (Aura)]] | `aceita` | VS-23, VS-24, VS-26, VS-27, VS-31 |
+| ADR-RG1 | [[ADR-RG1-arquitetura-frame-graph|Arquitetura de Frame Graph (Render Graph) declarativo sobre Vulkan 1.4]] | `aceita` | VS-00, VS-05, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31, VS-32 |
 
 ## Resumo
 
-- 39 decisões registradas: 36 aceitas, 2 pendentes e 1 proposta.
-- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29.
+- 40 decisões registradas: 37 aceitas, 2 pendentes e 1 proposta.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29, e ADR-RG1 em 2026-12-01.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios

@@ -563,28 +563,22 @@ coarse_lod_claim_and_submit :: proc(camera_chunk: ChunkCoordinate) {
 			PlotInt("coarse_batches_submitted", i64(coarse_lod.submitted_batch_count))
 		}
 		append(&coarse_lod.submitted_batches, batch)
-		vk_check(
-			vk.QueueSubmit2(
-				app.queues[.Compute].queue,
-				1,
-				&vk.SubmitInfo2 {
-					sType                  = .SUBMIT_INFO_2,
-					commandBufferInfoCount = 1,
-					pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
-						commandBuffer = cmd,
-					},
-					signalSemaphoreInfoCount = 1,
-					pSignalSemaphoreInfos    = &vk.SemaphoreSubmitInfo {
-						sType     = .SEMAPHORE_SUBMIT_INFO,
-						semaphore = voxel_gpu.coarse_timeline_semaphore,
-						value     = batch.compute_timeline_value,
-						stageMask = {.ALL_COMMANDS},
-					},
-				},
-				{},
-			),
-		)
+		coarse_submit_info := vk.SubmitInfo2 {
+			sType                  = .SUBMIT_INFO_2,
+			commandBufferInfoCount = 1,
+			pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+				sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+				commandBuffer = cmd,
+			},
+			signalSemaphoreInfoCount = 1,
+			pSignalSemaphoreInfos    = &vk.SemaphoreSubmitInfo {
+				sType     = .SEMAPHORE_SUBMIT_INFO,
+				semaphore = voxel_gpu.coarse_timeline_semaphore,
+				value     = batch.compute_timeline_value,
+				stageMask = {.ALL_COMMANDS},
+			},
+		}
+		vk_check(gpu_queue_submit2(.Compute, &coarse_submit_info))
 	}
 }
 

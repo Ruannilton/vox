@@ -52,6 +52,7 @@ VoxelHiZ :: struct {
 	previous_camera_position: [3]f32,
 	hiz_valid:                bool,
 	pyramid_layout_ready:     bool,
+	pyramid_current_layout:   vk.ImageLayout,
 	initialized:              bool,
 }
 
@@ -109,40 +110,6 @@ voxel_hiz_init :: proc() {
 		"ram/hiz_globals_ubo",
 	)
 	voxel_hiz.globals_ubo_mapped = cast([^]u8)mapped_globals
-
-	rejected_buffer_usage := vk.BufferUsageFlags{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC}
-	frames_count := u64(config.frames_in_flight)
-
-	voxel_hiz.rejected_full_chunks = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_full_chunks",
-	)
-	voxel_hiz.rejected_full_bricks = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity) * u64(BRICKS_PER_CHUNK)) * size_of(u32)),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_full_bricks",
-	)
-	voxel_hiz.rejected_coarse_chunks = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity)) * size_of(u32)),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_coarse_chunks",
-	)
-	voxel_hiz.rejected_coarse_regions = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity) * u64(COARSE_REGIONS_PER_CHUNK)) * size_of(u32)),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_coarse_regions",
-	)
-	voxel_hiz.rejected_heavy_chunks = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_heavy_chunks",
-	)
-	voxel_hiz.rejected_heavy_items = gpu_buffer_create(
-		vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) * size_of(u32) + u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem))),
-		rejected_buffer_usage,
-		"vram/hiz_rejected_heavy_items",
-	)
 
 	hiz_pyramid_create(app.presentation.width, app.presentation.height)
 
@@ -205,12 +172,6 @@ voxel_hiz_destroy :: proc() {
 		vk.DestroyDescriptorPool(app.vkDevice, voxel_hiz.descriptor_pool, nil)
 	}
 	hiz_pyramid_destroy()
-	gpu_buffer_destroy(&voxel_hiz.rejected_heavy_items)
-	gpu_buffer_destroy(&voxel_hiz.rejected_heavy_chunks)
-	gpu_buffer_destroy(&voxel_hiz.rejected_coarse_regions)
-	gpu_buffer_destroy(&voxel_hiz.rejected_coarse_chunks)
-	gpu_buffer_destroy(&voxel_hiz.rejected_full_bricks)
-	gpu_buffer_destroy(&voxel_hiz.rejected_full_chunks)
 	gpu_buffer_destroy(&voxel_hiz.globals_ubo)
 	if voxel_hiz.minmax_sampler != {} && voxel_hiz.minmax_sampler != voxel_hiz.point_sampler {
 		vk.DestroySampler(app.vkDevice, voxel_hiz.minmax_sampler, nil)
@@ -252,13 +213,8 @@ voxel_hiz_update_globals :: proc(frame_index: u32, hiz_active: bool) {
 	(cast(^HiZGlobals)&slot[0])^ = globals
 }
 
-voxel_hiz_build_pyramid :: proc(cmd: vk.CommandBuffer, frame_index: u32, zone_name: cstring) {
+voxel_hiz_record_mip_chain :: proc(cmd: vk.CommandBuffer, frame_index: u32) {
 	if !voxel_hiz.initialized || voxel_hiz.pyramid_mip_levels == 0 do return
-
-	ZoneN(string(zone_name))
-	tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
-	telemetry_begin_label(cmd, zone_name)
-	pyramid_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, string(zone_name))
 
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
@@ -272,26 +228,6 @@ voxel_hiz_build_pyramid :: proc(cmd: vk.CommandBuffer, frame_index: u32, zone_na
 		voxel_entity_light.descriptor_set,
 	}
 	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
-
-	initial_barrier := vk.ImageMemoryBarrier2 {
-		sType            = .IMAGE_MEMORY_BARRIER_2,
-		image            = voxel_hiz.pyramid_image,
-		subresourceRange = {aspectMask = {.COLOR}, baseMipLevel = 0, levelCount = voxel_hiz.pyramid_mip_levels, layerCount = 1},
-		oldLayout        = .UNDEFINED,
-		newLayout        = .GENERAL,
-		srcStageMask     = {.COMPUTE_SHADER},
-		srcAccessMask    = {},
-		dstStageMask     = {.COMPUTE_SHADER},
-		dstAccessMask    = {.SHADER_WRITE},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType                   = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers    = &initial_barrier,
-		},
-	)
 
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_hiz.build_mip0_pipeline)
 	vk.CmdDispatch(cmd, (voxel_hiz.pyramid_width + 7) / 8, (voxel_hiz.pyramid_height + 7) / 8, 1)
@@ -334,30 +270,7 @@ voxel_hiz_build_pyramid :: proc(cmd: vk.CommandBuffer, frame_index: u32, zone_na
 		source_width = destination_width
 		source_height = destination_height
 	}
-
-	final_barrier := vk.ImageMemoryBarrier2 {
-		sType            = .IMAGE_MEMORY_BARRIER_2,
-		image            = voxel_hiz.pyramid_image,
-		subresourceRange = {aspectMask = {.COLOR}, baseMipLevel = 0, levelCount = voxel_hiz.pyramid_mip_levels, layerCount = 1},
-		oldLayout        = .GENERAL,
-		newLayout        = .SHADER_READ_ONLY_OPTIMAL,
-		srcStageMask     = {.COMPUTE_SHADER},
-		srcAccessMask    = {.SHADER_WRITE},
-		dstStageMask     = {.COMPUTE_SHADER},
-		dstAccessMask    = {.SHADER_READ},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType                   = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers    = &final_barrier,
-		},
-	)
 	voxel_hiz.pyramid_layout_ready = true
-
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, pyramid_query)
-	telemetry_end_label(cmd)
 }
 
 voxel_hiz_rejected_slot_offsets :: proc(frame_index: u32) -> [6]vk.DeviceSize {
@@ -504,6 +417,7 @@ hiz_pyramid_create :: proc(width, height: u32) {
 	voxel_hiz.pyramid_height = pyramid_height
 	voxel_hiz.pyramid_mip_levels = mip_levels
 	voxel_hiz.pyramid_layout_ready = false
+	voxel_hiz.pyramid_current_layout = .UNDEFINED
 }
 
 @(private="file")
@@ -528,11 +442,12 @@ hiz_pyramid_destroy :: proc() {
 	voxel_hiz.pyramid_mip_levels = 0
 }
 
-@(private="file")
+@(private)
 hiz_descriptor_set_write_all :: proc() {
+	depth_view := app.depthBuffer.vkImageView if app.depthBuffer.vkImageView != 0 else voxel_hiz.pyramid_view
 	depth_image_info := vk.DescriptorImageInfo {
 		sampler     = voxel_hiz.point_sampler,
-		imageView   = app.depthBuffer.vkImageView,
+		imageView   = depth_view,
 		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
 	}
 	pyramid_image_info := vk.DescriptorImageInfo {
@@ -553,13 +468,14 @@ hiz_descriptor_set_write_all :: proc() {
 		offset = 0,
 		range  = voxel_hiz.globals_alignment,
 	}
+	fallback_buffer := voxel_gpu.dummy_buffer.handle
 	rejected_buffers := [6]vk.Buffer {
-		voxel_hiz.rejected_full_chunks.handle,
-		voxel_hiz.rejected_full_bricks.handle,
-		voxel_hiz.rejected_coarse_chunks.handle,
-		voxel_hiz.rejected_coarse_regions.handle,
-		voxel_hiz.rejected_heavy_chunks.handle,
-		voxel_hiz.rejected_heavy_items.handle,
+		voxel_hiz.rejected_full_chunks.handle if voxel_hiz.rejected_full_chunks.handle != 0 else fallback_buffer,
+		voxel_hiz.rejected_full_bricks.handle if voxel_hiz.rejected_full_bricks.handle != 0 else fallback_buffer,
+		voxel_hiz.rejected_coarse_chunks.handle if voxel_hiz.rejected_coarse_chunks.handle != 0 else fallback_buffer,
+		voxel_hiz.rejected_coarse_regions.handle if voxel_hiz.rejected_coarse_regions.handle != 0 else fallback_buffer,
+		voxel_hiz.rejected_heavy_chunks.handle if voxel_hiz.rejected_heavy_chunks.handle != 0 else fallback_buffer,
+		voxel_hiz.rejected_heavy_items.handle if voxel_hiz.rejected_heavy_items.handle != 0 else fallback_buffer,
 	}
 	rejected_buffer_infos: [6]vk.DescriptorBufferInfo
 	for buffer_handle, index in rejected_buffers {
@@ -624,9 +540,10 @@ hiz_descriptor_set_write_all :: proc() {
 
 @(private="file")
 hiz_descriptor_set_write_images :: proc() {
+	depth_view := app.depthBuffer.vkImageView if app.depthBuffer.vkImageView != 0 else voxel_hiz.pyramid_view
 	depth_image_info := vk.DescriptorImageInfo {
 		sampler     = voxel_hiz.point_sampler,
-		imageView   = app.depthBuffer.vkImageView,
+		imageView   = depth_view,
 		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
 	}
 	pyramid_image_info := vk.DescriptorImageInfo {

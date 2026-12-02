@@ -1307,7 +1307,7 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		uv_size := vk.DeviceSize(uv_count * 2 * size_of(f32))
 		rb_size := vtx_size + uv_size
 		vtx_rb, vtx_mapped := gpu_buffer_create_host(rb_size, {.TRANSFER_DST})
-		vk_check(vk.DeviceWaitIdle(app.vkDevice))
+		gpu_device_wait_idle()
 		cmd := voxel_gpu.compute_command_buffers[0]
 		vk_check(vk.ResetCommandBuffer(cmd, {}))
 		vk_check(
@@ -1335,22 +1335,16 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 			vk.CmdCopyBuffer(cmd, voxel_gpu.template_uvs.handle, vtx_rb.handle, 1, &uv_copy)
 		}
 		vk_check(vk.EndCommandBuffer(cmd))
-		vk_check(
-			vk.QueueSubmit2(
-				app.queues[.Compute].queue,
-				1,
-				&vk.SubmitInfo2 {
-					sType = .SUBMIT_INFO_2,
-					commandBufferInfoCount = 1,
-					pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-						sType = .COMMAND_BUFFER_SUBMIT_INFO,
-						commandBuffer = cmd,
-					},
-				},
-				{},
-			),
-		)
-		vk_check(vk.DeviceWaitIdle(app.vkDevice))
+		submit_info := vk.SubmitInfo2 {
+			sType = .SUBMIT_INFO_2,
+			commandBufferInfoCount = 1,
+			pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+				sType = .COMMAND_BUFFER_SUBMIT_INFO,
+				commandBuffer = cmd,
+			},
+		}
+		vk_check(gpu_queue_submit2(.Compute, &submit_info))
+		gpu_device_wait_idle()
 
 		gpu_vertices := cast([^][4]f32)vtx_mapped
 		vtx_errors := 0
@@ -1410,7 +1404,7 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 	readback, readback_mapped := gpu_buffer_create_host(total, {.TRANSFER_DST})
 	defer gpu_buffer_destroy(&readback)
 
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_device_wait_idle()
 	cmd := voxel_gpu.compute_command_buffers[0]
 	vk_check(vk.ResetCommandBuffer(cmd, {}))
 	vk_check(
@@ -1452,19 +1446,13 @@ debug_readback_validate :: proc(ve: ^VoxelEngine) {
 		sType         = .COMMAND_BUFFER_SUBMIT_INFO,
 		commandBuffer = cmd,
 	}
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &cmd_info,
-			},
-			{},
-		),
-	)
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	submit_info := vk.SubmitInfo2 {
+		sType = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos = &cmd_info,
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_device_wait_idle()
 
 	header := cast(^ChunkHeader)readback_mapped
 	occupancy := cast([^]u32)mem.ptr_offset(cast(^u8)readback_mapped, int(header_size))
@@ -1642,22 +1630,16 @@ debug_texture_parity :: proc() {
 		},
 	)
 	vk_check(vk.EndCommandBuffer(command_buffer))
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = command_buffer,
-				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
+	submit_info := vk.SubmitInfo2 {
+		sType = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+			sType = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = command_buffer,
+		},
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_queue_wait_idle(.Compute)
 
 	gpu_pixels := (cast([^]u8)mapped)[:int(chain.total_bytes)]
 	total_errors: u64 = 0
@@ -1750,7 +1732,7 @@ debug_readback_decode_voxels :: proc(
 	readback, mapped := gpu_buffer_create_host(total, {.TRANSFER_DST})
 	defer gpu_buffer_destroy(&readback)
 
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_device_wait_idle()
 	cmd := voxel_gpu.compute_command_buffers[0]
 	vk_check(vk.ResetCommandBuffer(cmd, {}))
 	vk_check(
@@ -1773,22 +1755,16 @@ debug_readback_decode_voxels :: proc(
 	vk.CmdCopyBuffer(cmd, voxel_gpu.chunk_headers.handle, readback.handle, 1, &copies[0])
 	vk.CmdCopyBuffer(cmd, voxel_gpu.material_plane_pool.handle, readback.handle, 1, &copies[1])
 	vk_check(vk.EndCommandBuffer(cmd))
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
-				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	submit_info := vk.SubmitInfo2 {
+		sType = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+			sType = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = cmd,
+		},
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_device_wait_idle()
 
 	header := cast(^ChunkHeader)mapped
 	planes := cast([^]u32)mem.ptr_offset(cast(^u8)mapped, int(header_size))
@@ -1835,7 +1811,7 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 	readback, mapped := gpu_buffer_create_host(total, {.TRANSFER_DST})
 	defer gpu_buffer_destroy(&readback)
 
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_device_wait_idle()
 	cmd := voxel_gpu.compute_command_buffers[0]
 	vk_check(vk.ResetCommandBuffer(cmd, {}))
 	vk_check(
@@ -1858,22 +1834,16 @@ debug_mirror_parity :: proc(ve: ^VoxelEngine, chunk_coord: ChunkCoordinate) {
 	vk.CmdCopyBuffer(cmd, voxel_gpu.chunk_headers.handle, readback.handle, 1, &copies[0])
 	vk.CmdCopyBuffer(cmd, voxel_gpu.material_plane_pool.handle, readback.handle, 1, &copies[1])
 	vk_check(vk.EndCommandBuffer(cmd))
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
-				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	submit_info := vk.SubmitInfo2 {
+		sType = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+			sType = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = cmd,
+		},
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_device_wait_idle()
 
 	header := cast(^ChunkHeader)mapped
 	planes := cast([^]u32)mem.ptr_offset(cast(^u8)mapped, int(header_size))
@@ -2204,22 +2174,16 @@ gpu_fill_buffer_zero :: proc(buffer: vk.Buffer, size: vk.DeviceSize) {
 	)
 	vk.CmdFillBuffer(command_buffer, buffer, 0, size, 0)
 	vk_check(vk.EndCommandBuffer(command_buffer))
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType                  = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = command_buffer,
-				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
+	submit_info := vk.SubmitInfo2 {
+		sType                  = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+			sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = command_buffer,
+		},
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_queue_wait_idle(.Compute)
 }
 
 @(private="file")
@@ -2275,11 +2239,17 @@ load_shader_module :: proc(path: string) -> (module: vk.ShaderModule) {
 	mapped: rawptr,
 ) {
 	buffer.size = size
+	families := [2]u32{app.queues[.Graphics].familyIndex, app.queues[.Compute].familyIndex}
 	buffer_info := vk.BufferCreateInfo {
 		sType       = .BUFFER_CREATE_INFO,
 		size        = size,
 		usage       = usage,
 		sharingMode = .EXCLUSIVE,
+	}
+	if families[0] != families[1] {
+		buffer_info.sharingMode = .CONCURRENT
+		buffer_info.queueFamilyIndexCount = 2
+		buffer_info.pQueueFamilyIndices = &families[0]
 	}
 	allocation_info := vma.AllocationCreateInfo {
 		usage = .AUTO,
@@ -2326,8 +2296,8 @@ upload_to_device_buffer :: proc(data: rawptr, size: vk.DeviceSize, dst: vk.Buffe
 		commandBufferInfoCount = 1,
 		pCommandBufferInfos    = &cmd_info,
 	}
-	vk_check(vk.QueueSubmit2(app.queues[.Compute].queue, 1, &submit_info, {}))
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_device_wait_idle()
 }
 
 @(private)
@@ -2469,22 +2439,16 @@ upload_to_device_image :: proc(
 	)
 	vk_check(vk.EndCommandBuffer(command_buffer))
 
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = command_buffer,
-				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	submit_info := vk.SubmitInfo2 {
+		sType = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
+			sType = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = command_buffer,
+		},
+	}
+	vk_check(gpu_queue_submit2(.Compute, &submit_info))
+	gpu_device_wait_idle()
 }
 
 @(private)

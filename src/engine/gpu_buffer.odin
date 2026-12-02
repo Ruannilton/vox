@@ -17,11 +17,21 @@ gpu_buffer_create :: proc(
 ) -> (buffer: GpuBuffer) {
 	buffer.size = size
 
+	resolved_usage := usage
+	if app.device_buffer_device_address_supported && (.STORAGE_BUFFER in resolved_usage) {
+		resolved_usage += {.SHADER_DEVICE_ADDRESS}
+	}
+	families := [2]u32{app.queues[.Graphics].familyIndex, app.queues[.Compute].familyIndex}
 	buffer_info := vk.BufferCreateInfo {
 		sType       = .BUFFER_CREATE_INFO,
 		size        = size,
-		usage       = usage,
+		usage       = resolved_usage,
 		sharingMode = .EXCLUSIVE,
+	}
+	if families[0] != families[1] {
+		buffer_info.sharingMode = .CONCURRENT
+		buffer_info.queueFamilyIndexCount = 2
+		buffer_info.pQueueFamilyIndices = &families[0]
 	}
 
 	allocation_create_info := vma.AllocationCreateInfo {

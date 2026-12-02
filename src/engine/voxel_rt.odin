@@ -108,307 +108,22 @@ voxel_rt_resize :: proc() {
 	voxel_rt.history_valid = false
 }
 
-voxel_rt_record_composite :: proc(
-	cmd: vk.CommandBuffer,
-	swapchain_frame: SwapChainFrameData,
-	frame_index: u32,
-	view_projection: matrix[4, 4]f32,
-	camera_position: [3]f32,
-) {
-	if voxel_rt.history_valid {
-		camera_delta := camera_position - voxel_rt.previous_camera_position
-		camera_delta_squared := camera_delta.x * camera_delta.x + camera_delta.y * camera_delta.y + camera_delta.z * camera_delta.z
-		if camera_delta_squared > RT_CAMERA_CUT_DISTANCE_SQUARED {
-			voxel_rt.history_valid = false
-		}
-	}
-	if TracingIsConnected() {
-		PlotInt("gi_history_valid", i64(1 if voxel_rt.history_valid else 0))
-	}
-	rt_update_globals(frame_index)
-
-	gbuffer_read_barriers := [3]vk.ImageMemoryBarrier2 {
-		{
-			sType = .IMAGE_MEMORY_BARRIER_2,
-			image = voxel_rt.gbuffer0.image,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			oldLayout = .COLOR_ATTACHMENT_OPTIMAL,
-			newLayout = .GENERAL,
-			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-			dstStageMask = {.FRAGMENT_SHADER, .COMPUTE_SHADER},
-			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
-		},
-		{
-			sType = .IMAGE_MEMORY_BARRIER_2,
-			image = voxel_rt.gbuffer1.image,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			oldLayout = .COLOR_ATTACHMENT_OPTIMAL,
-			newLayout = .GENERAL,
-			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-			dstStageMask = {.FRAGMENT_SHADER, .COMPUTE_SHADER},
-			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
-		},
-		{
-			sType = .IMAGE_MEMORY_BARRIER_2,
-			image = voxel_rt.gbuffer2.image,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			oldLayout = .COLOR_ATTACHMENT_OPTIMAL,
-			newLayout = .GENERAL,
-			srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-			dstStageMask = {.FRAGMENT_SHADER, .COMPUTE_SHADER},
-			dstAccessMask = {.SHADER_READ, .SHADER_WRITE},
-		},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = len(gbuffer_read_barriers),
-			pImageMemoryBarriers = &gbuffer_read_barriers[0],
-		},
-	)
-
-	voxel_entity_light_record(cmd, frame_index, view_projection, camera_position)
-
-	tracing_gpu_record_context(cmd, TRACING_GPU_CONTEXT_GRAPHICS)
-	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
-	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
-	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
-	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
-	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
-	bound_sets := [4]vk.DescriptorSet{
-		voxel_gpu.descriptor_set,
-		voxel_gpu.descriptor_set_rt,
-		voxel_hiz.descriptor_set,
-		voxel_entity_light.descriptor_set,
-	}
-
-	telemetry_begin_label(cmd, "rt_trace")
-	ZoneN("rt_trace_record")
-	trace_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_trace")
-	rt_push_constants := VoxelPushConstants {
-		view_projection_matrix = view_projection,
-		camera_position        = camera_position,
-		visible_chunk_offset   = frame_index * config.visible_capacity,
-		batch_job_offset       = frame_index * config.coarse_visible_capacity,
-		edit_job_offset        = frame_index * config.coarse_work_queue_slot_words,
-		visible_chunk_capacity = config.visible_capacity,
-	}
-	vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &rt_push_constants)
-	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.rt_trace_pipeline)
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
-	group_count_x := (app.presentation.width + 7) / 8
-	group_count_y := (app.presentation.height + 7) / 8
-	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, trace_query)
-	telemetry_end_label(cmd)
-
-	history_in_image := voxel_rt.history_b.image
-	history_out_image := voxel_rt.history_a.image
-	if voxel_rt.history_index == 0 {
-		history_in_image = voxel_rt.history_a.image
-		history_out_image = voxel_rt.history_b.image
-	}
-
-	accumulate_input_barriers := [2]vk.ImageMemoryBarrier2 {
-		{
-			sType = .IMAGE_MEMORY_BARRIER_2,
-			image = voxel_rt.radiance.image,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			oldLayout = .GENERAL,
-			newLayout = .GENERAL,
-			srcStageMask = {.COMPUTE_SHADER},
-			srcAccessMask = {.SHADER_WRITE},
-			dstStageMask = {.COMPUTE_SHADER},
-			dstAccessMask = {.SHADER_READ},
-		},
-		{
-			sType = .IMAGE_MEMORY_BARRIER_2,
-			image = history_in_image,
-			subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-			oldLayout = .GENERAL,
-			newLayout = .GENERAL,
-			srcStageMask = {.COMPUTE_SHADER},
-			srcAccessMask = {.SHADER_WRITE},
-			dstStageMask = {.COMPUTE_SHADER},
-			dstAccessMask = {.SHADER_READ},
-		},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = len(accumulate_input_barriers),
-			pImageMemoryBarriers = &accumulate_input_barriers[0],
-		},
-	)
-
-	telemetry_begin_label(cmd, "rt_accumulate")
-	ZoneN("rt_accumulate_record")
-	accumulate_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_accumulate")
-	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.accumulate_pipelines[voxel_rt.history_index])
-	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, accumulate_query)
-	telemetry_end_label(cmd)
-
-	accumulate_output_barrier := vk.ImageMemoryBarrier2 {
-		sType = .IMAGE_MEMORY_BARRIER_2,
-		image = history_out_image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-		oldLayout = .GENERAL,
-		newLayout = .GENERAL,
-		srcStageMask = {.COMPUTE_SHADER},
-		srcAccessMask = {.SHADER_WRITE},
-		dstStageMask = {.COMPUTE_SHADER},
-		dstAccessMask = {.SHADER_READ},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers = &accumulate_output_barrier,
-		},
-	)
-
-	telemetry_begin_label(cmd, "rt_denoise")
-	ZoneN("rt_denoise_record")
-	denoise_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise")
-	denoise_base: u32 = 0
-	if voxel_rt.history_index == 0 do denoise_base = 3
-
-	denoise_pass0_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass0")
-	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base])
-	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass0_query)
-	radiance_scratch_barrier := vk.ImageMemoryBarrier2 {
-		sType = .IMAGE_MEMORY_BARRIER_2,
-		image = voxel_rt.radiance.image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-		oldLayout = .GENERAL,
-		newLayout = .GENERAL,
-		srcStageMask = {.COMPUTE_SHADER},
-		srcAccessMask = {.SHADER_WRITE},
-		dstStageMask = {.COMPUTE_SHADER},
-		dstAccessMask = {.SHADER_READ},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers = &radiance_scratch_barrier,
-		},
-	)
-
-	denoise_pass1_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass1")
-	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base + 1])
-	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass1_query)
-	denoise_scratch_barrier := vk.ImageMemoryBarrier2 {
-		sType = .IMAGE_MEMORY_BARRIER_2,
-		image = history_in_image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-		oldLayout = .GENERAL,
-		newLayout = .GENERAL,
-		srcStageMask = {.COMPUTE_SHADER},
-		srcAccessMask = {.SHADER_WRITE},
-		dstStageMask = {.COMPUTE_SHADER},
-		dstAccessMask = {.SHADER_READ},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers = &denoise_scratch_barrier,
-		},
-	)
-
-	denoise_pass2_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "rt_denoise_pass2")
-	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_rt.denoise_pipelines[denoise_base + 2])
-	vk.CmdDispatch(cmd, group_count_x, group_count_y, 1)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_pass2_query)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, denoise_query)
-	telemetry_end_label(cmd)
-
-	filtered_read_barrier := vk.ImageMemoryBarrier2 {
-		sType = .IMAGE_MEMORY_BARRIER_2,
-		image = voxel_rt.filtered_output.image,
-		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-		oldLayout = .GENERAL,
-		newLayout = .GENERAL,
-		srcStageMask = {.COMPUTE_SHADER},
-		srcAccessMask = {.SHADER_WRITE},
-		dstStageMask = {.FRAGMENT_SHADER},
-		dstAccessMask = {.SHADER_READ},
-	}
-	vk.CmdPipelineBarrier2(
-		cmd,
-		&vk.DependencyInfo {
-			sType = .DEPENDENCY_INFO,
-			imageMemoryBarrierCount = 1,
-			pImageMemoryBarriers = &filtered_read_barrier,
-		},
-	)
-
-	color_attachment := vk.RenderingAttachmentInfo {
-		sType              = .RENDERING_ATTACHMENT_INFO,
-		imageView          = swapchain_frame.image_view,
-		imageLayout        = .COLOR_ATTACHMENT_OPTIMAL,
-		loadOp             = .CLEAR,
-		storeOp            = .STORE,
-		clearValue         = {color = {float32 = {0, 0.2, 0.8, 1}}},
-	}
-	rendering_info := vk.RenderingInfo {
-		sType                = .RENDERING_INFO,
-		renderArea           = {offset = {0, 0}, extent = {app.presentation.width, app.presentation.height}},
-		layerCount           = 1,
-		colorAttachmentCount = 1,
-		pColorAttachments    = &color_attachment,
-	}
-	vk.CmdBeginRendering(cmd, &rendering_info)
-	telemetry_begin_label(cmd, "composite")
-	ZoneN("composite_record")
-	composite_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_GRAPHICS, "composite")
-	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, app.graphicsPipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
-	vk.CmdPushConstants(cmd, app.graphicsPipelineLayout, PUSH_CONSTANT_STAGES_GRAPHICS, 0, PUSH_CONSTANTS_SIZE, &rt_push_constants)
-	vk.CmdBindPipeline(cmd, .GRAPHICS, voxel_rt.composite_pipeline)
-	vk.CmdDraw(cmd, 3, 1, 0, 0)
-	tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_GRAPHICS, composite_query)
-	telemetry_end_label(cmd)
-	vk.CmdEndRendering(cmd)
-
-	voxel_rt.previous_view_projection = view_projection
-	voxel_rt.previous_camera_position = camera_position
-	voxel_rt.history_valid = true
-	voxel_rt.history_index = (voxel_rt.history_index + 1) % 2
-}
-
 @(private)
 rt_screen_images_create :: proc(width, height: u32) {
-	voxel_rt.gbuffer0 = rt_image_create(width, height, RT_GBUFFER0_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer0")
-	voxel_rt.gbuffer1 = rt_image_create(width, height, RT_GBUFFER1_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer1")
-	voxel_rt.gbuffer2 = rt_image_create(width, height, RT_GBUFFER2_FORMAT, RT_IMAGE_USAGE_GBUFFER, "vram/rt_gbuffer2")
-	voxel_rt.radiance = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_radiance")
 	voxel_rt.history_a = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_history_a")
 	voxel_rt.history_b = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_history_b")
-	voxel_rt.filtered_output = rt_image_create(width, height, RT_HDR_FORMAT, RT_IMAGE_USAGE_RT, "vram/rt_filtered_output")
 	rt_clear_hdr_images()
 }
 
 @(private)
 rt_screen_images_destroy :: proc() {
-	rt_image_destroy(&voxel_rt.gbuffer0)
-	rt_image_destroy(&voxel_rt.gbuffer1)
-	rt_image_destroy(&voxel_rt.gbuffer2)
-	rt_image_destroy(&voxel_rt.radiance)
 	rt_image_destroy(&voxel_rt.history_a)
 	rt_image_destroy(&voxel_rt.history_b)
-	rt_image_destroy(&voxel_rt.filtered_output)
+	voxel_rt.gbuffer0 = {}
+	voxel_rt.gbuffer1 = {}
+	voxel_rt.gbuffer2 = {}
+	voxel_rt.radiance = {}
+	voxel_rt.filtered_output = {}
 }
 
 @(private)
@@ -473,82 +188,54 @@ rt_image_destroy :: proc(image: ^RtScreenImage) {
 
 @(private)
 rt_clear_hdr_images :: proc() {
-	hdr_images := [4]vk.Image {
-		voxel_rt.radiance.image,
-		voxel_rt.history_a.image,
-		voxel_rt.history_b.image,
-		voxel_rt.filtered_output.image,
-	}
-	cmd := voxel_gpu.compute_command_buffers[0]
-	vk_check(vk.ResetCommandBuffer(cmd, {}))
-	vk_check(
-		vk.BeginCommandBuffer(
-			cmd,
-			&vk.CommandBufferBeginInfo {
-				sType = .COMMAND_BUFFER_BEGIN_INFO,
-				flags = {.ONE_TIME_SUBMIT},
-			},
-		),
-	)
-	clear_value := vk.ClearColorValue{float32 = {0, 0, 0, 0}}
-	clear_range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
-	for image in hdr_images {
-		to_transfer := vk.ImageMemoryBarrier2 {
-			sType            = .IMAGE_MEMORY_BARRIER_2,
-			image            = image,
-			subresourceRange = clear_range,
-			oldLayout        = .UNDEFINED,
-			newLayout        = .TRANSFER_DST_OPTIMAL,
-			srcStageMask     = {},
-			dstStageMask     = {.CLEAR},
-			dstAccessMask    = {.TRANSFER_WRITE},
+	gpu_submit_one_time_commands(.Compute, proc(command_buffer: vk.CommandBuffer, user_data: rawptr) {
+		hdr_images := [2]vk.Image {
+			voxel_rt.history_a.image,
+			voxel_rt.history_b.image,
 		}
-		vk.CmdPipelineBarrier2(
-			cmd,
-			&vk.DependencyInfo {
-				sType = .DEPENDENCY_INFO,
-				imageMemoryBarrierCount = 1,
-				pImageMemoryBarriers = &to_transfer,
-			},
-		)
-		vk.CmdClearColorImage(cmd, image, .TRANSFER_DST_OPTIMAL, &clear_value, 1, &clear_range)
-		to_general := vk.ImageMemoryBarrier2 {
-			sType            = .IMAGE_MEMORY_BARRIER_2,
-			image            = image,
-			subresourceRange = clear_range,
-			oldLayout        = .TRANSFER_DST_OPTIMAL,
-			newLayout        = .GENERAL,
-			srcStageMask     = {.CLEAR},
-			srcAccessMask    = {.TRANSFER_WRITE},
-			dstStageMask     = {.ALL_COMMANDS},
-			dstAccessMask    = {.SHADER_READ, .SHADER_WRITE},
-		}
-		vk.CmdPipelineBarrier2(
-			cmd,
-			&vk.DependencyInfo {
-				sType = .DEPENDENCY_INFO,
-				imageMemoryBarrierCount = 1,
-				pImageMemoryBarriers = &to_general,
-			},
-		)
-	}
-	vk_check(vk.EndCommandBuffer(cmd))
-	vk_check(
-		vk.QueueSubmit2(
-			app.queues[.Compute].queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos = &vk.CommandBufferSubmitInfo {
-					sType = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = cmd,
+		clear_value := vk.ClearColorValue{float32 = {0, 0, 0, 0}}
+		clear_range := vk.ImageSubresourceRange{aspectMask = {.COLOR}, levelCount = 1, layerCount = 1}
+		for image in hdr_images {
+			to_transfer := vk.ImageMemoryBarrier2 {
+				sType            = .IMAGE_MEMORY_BARRIER_2,
+				image            = image,
+				subresourceRange = clear_range,
+				oldLayout        = .UNDEFINED,
+				newLayout        = .TRANSFER_DST_OPTIMAL,
+				srcStageMask     = {},
+				dstStageMask     = {.CLEAR},
+				dstAccessMask    = {.TRANSFER_WRITE},
+			}
+			vk.CmdPipelineBarrier2(
+				command_buffer,
+				&vk.DependencyInfo {
+					sType                   = .DEPENDENCY_INFO,
+					imageMemoryBarrierCount = 1,
+					pImageMemoryBarriers    = &to_transfer,
 				},
-			},
-			{},
-		),
-	)
-	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
+			)
+			vk.CmdClearColorImage(command_buffer, image, .TRANSFER_DST_OPTIMAL, &clear_value, 1, &clear_range)
+			to_general := vk.ImageMemoryBarrier2 {
+				sType            = .IMAGE_MEMORY_BARRIER_2,
+				image            = image,
+				subresourceRange = clear_range,
+				oldLayout        = .TRANSFER_DST_OPTIMAL,
+				newLayout        = .GENERAL,
+				srcStageMask     = {.CLEAR},
+				srcAccessMask    = {.TRANSFER_WRITE},
+				dstStageMask     = {.ALL_COMMANDS},
+				dstAccessMask    = {.SHADER_READ, .SHADER_WRITE},
+			}
+			vk.CmdPipelineBarrier2(
+				command_buffer,
+				&vk.DependencyInfo {
+					sType                   = .DEPENDENCY_INFO,
+					imageMemoryBarrierCount = 1,
+					pImageMemoryBarriers    = &to_general,
+				},
+			)
+		}
+	})
 }
 
 @(private)
@@ -698,33 +385,34 @@ rt_trace_pipeline_create :: proc() {
 
 @(private)
 rt_descriptor_set_write :: proc() {
+	fallback_view := voxel_rt.history_a.view
 	image_infos := [RT_DESCRIPTOR_BINDING_RT_GLOBALS]vk.DescriptorImageInfo {
 		{
-			imageView = voxel_rt.gbuffer0.view,
+			imageView   = voxel_rt.gbuffer0.view if voxel_rt.gbuffer0.view != 0 else fallback_view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.gbuffer1.view,
+			imageView   = voxel_rt.gbuffer1.view if voxel_rt.gbuffer1.view != 0 else fallback_view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.gbuffer2.view,
+			imageView   = voxel_rt.gbuffer2.view if voxel_rt.gbuffer2.view != 0 else fallback_view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.radiance.view,
+			imageView   = voxel_rt.radiance.view if voxel_rt.radiance.view != 0 else fallback_view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.history_a.view,
+			imageView   = voxel_rt.history_a.view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.history_b.view,
+			imageView   = voxel_rt.history_b.view,
 			imageLayout = .GENERAL,
 		},
 		{
-			imageView = voxel_rt.filtered_output.view,
+			imageView   = voxel_rt.filtered_output.view if voxel_rt.filtered_output.view != 0 else fallback_view,
 			imageLayout = .GENERAL,
 		},
 	}

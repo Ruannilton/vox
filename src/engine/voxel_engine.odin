@@ -246,9 +246,9 @@ voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {
 voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
 	voxel_engine_stop_workers(ve)
 
-	vk_check(vk.QueueWaitIdle(app.queues[.Compute].queue))
-	vk_check(vk.QueueWaitIdle(app.queues[.Graphics].queue))
-	vk_check(vk.DeviceWaitIdle(app.vkDevice))
+	gpu_queue_wait_idle(.Compute)
+	gpu_queue_wait_idle(.Graphics)
+	gpu_device_wait_idle()
 	voxel_gpu_destroy()
 
 	delete(ve.active_chunks)

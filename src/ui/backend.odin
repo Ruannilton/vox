@@ -586,3 +586,36 @@ render :: proc(ui: ^UI, info: Render_Info) {
 
 	vk.CmdEndRendering(command_buffer)
 }
+
+render_in_pass :: proc(ui: ^UI, info: Render_Info) {
+	backend := &ui.backend
+	command_buffer := info.cmd
+
+	if info.frame_index >= ui.setup.frames_in_flight {
+		log.panicf("ui: frame_index {} fora do ring de {} fatias", info.frame_index, ui.setup.frames_in_flight)
+	}
+
+	count := u32(min(len(ui.elements), int(ui.setup.max_elements)))
+	ui.last_draw_count = 0
+	if count == 0 {
+		return
+	}
+
+	slot_offset := vk.DeviceSize(info.frame_index) * backend.slot_stride
+	destination := rawptr(uintptr(backend.mapped) + uintptr(slot_offset))
+	mem.copy(destination, raw_data(ui.elements), int(count) * size_of(UI_Element))
+
+	vk.CmdBindPipeline(command_buffer, .GRAPHICS, backend.pipeline)
+	dynamic_offset := u32(slot_offset)
+	vk.CmdBindDescriptorSets(command_buffer, .GRAPHICS, backend.pipeline_layout, 0, 1, &backend.set, 1, &dynamic_offset)
+
+	push_constants := Push_Constants {
+		screen_size   = {f32(info.extent.width), f32(info.extent.height)},
+		element_count = count,
+		target_srgb   = format_is_srgb(ui.setup.color_format) ? 1 : 0,
+	}
+	vk.CmdPushConstants(command_buffer, backend.pipeline_layout, {.MESH_EXT, .FRAGMENT}, 0, size_of(Push_Constants), &push_constants)
+
+	vk.CmdDrawMeshTasksEXT(command_buffer, (count + 31) / 32, 1, 1)
+	ui.last_draw_count = 1
+}

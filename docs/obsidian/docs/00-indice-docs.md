@@ -37,6 +37,7 @@ Documentação de aprendizado: para quem nunca teve contato com o projeto. Três
 - [[sistema-engine-fundacao|Engine e fundação Vulkan]] — init, janela, swapchain, sincronização de frames.
 - [[sistema-streaming-mundo|Streaming e mundo]] — chunks, worker dona do mundo, cursor incremental, ciclo de vida dos slots.
 - [[sistema-renderizacao|Renderização]] — fila de trabalho, mesh shader, fragment, culling, texturas.
+- [[sistema-frame-graph|Frame Graph]] — DAG declarativo por frame, barreiras Sync2 automáticas, aliasing transiente VMA, Async Compute e camada opt-in Vulkan 1.4.
 - [[sistema-mirror-fisica|Mirror e física]] — o mundo na RAM, edições convergentes, solver de corpos.
 - [[sistema-edicao-eventos|Edição e eventos]] — journal E1, bus de input/comandos, gravação e replay.
 - [[sistema-suporte|Suporte]] — config INI, assets JSON, telemetria, Tracy, versionamento.

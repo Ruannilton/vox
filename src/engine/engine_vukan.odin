@@ -176,6 +176,8 @@ init_device_feature_chain :: proc(
 	chain: ^DeviceFeatureChain,
 	sampler_anisotropy_supported: bool,
 	sampler_filter_minmax_supported: bool,
+	buffer_device_address_supported := false,
+	push_descriptor_supported := false,
 ) {
 	chain.base = {
 		shaderInt16              = true,
@@ -194,6 +196,7 @@ init_device_feature_chain :: proc(
 		timelineSemaphore   = true,
 		scalarBlockLayout   = true,
 		samplerFilterMinmax = b32(sampler_filter_minmax_supported),
+		bufferDeviceAddress = b32(buffer_device_address_supported),
 	}
 	chain.v13 = {
 		sType                          = .PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
@@ -203,8 +206,9 @@ init_device_feature_chain :: proc(
 		shaderDemoteToHelperInvocation = true,
 	}
 	chain.v14 = {
-		sType = .PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
-		pNext = &chain.v13,
+		sType          = .PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
+		pNext          = &chain.v13,
+		pushDescriptor = b32(push_descriptor_supported),
 	}
 	chain.compute_derivatives = {
 		sType                       = .PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
@@ -326,6 +330,8 @@ create_vulkan_device :: proc() {
 	vk.GetPhysicalDeviceProperties(app.vkPhysicalDevice, &physical_device_properties)
 	app.device_sampler_anisotropy_supported = bool(supported_features.base.samplerAnisotropy)
 	app.device_sampler_filter_minmax_supported = bool(supported_features.v12.samplerFilterMinmax)
+	app.device_buffer_device_address_supported = bool(supported_features.v12.bufferDeviceAddress)
+	app.device_push_descriptor_supported = bool(supported_features.v14.pushDescriptor)
 	app.device_max_sampler_anisotropy = physical_device_properties.limits.maxSamplerAnisotropy
 	app.device_max_sampler_lod_bias = physical_device_properties.limits.maxSamplerLodBias
 
@@ -354,6 +360,13 @@ create_vulkan_device :: proc() {
 		&enabled_features,
 		app.device_sampler_anisotropy_supported,
 		app.device_sampler_filter_minmax_supported,
+		app.device_buffer_device_address_supported,
+		app.device_push_descriptor_supported,
+	)
+	log.infof(
+		"Camada Vulkan 1.4 opt-in: bufferDeviceAddress={}, pushDescriptor={}",
+		app.device_buffer_device_address_supported,
+		app.device_push_descriptor_supported,
 	)
 
 	device_create_info := vk.DeviceCreateInfo {
@@ -452,8 +465,12 @@ destroy_swap_chain :: proc() {
 create_vma_allocator :: proc() {
 	log.info("Creating VMA allocator")
 	vma_functions := vma.create_vulkan_functions()
+	vma_flags := vma.AllocatorCreateFlags{.EXT_MEMORY_BUDGET}
+	if app.device_buffer_device_address_supported {
+		vma_flags += {.BUFFER_DEVICE_ADDRESS}
+	}
 	allocator_create_info := vma.AllocatorCreateInfo {
-		flags                  = {.EXT_MEMORY_BUDGET},
+		flags                  = vma_flags,
 		physicalDevice         = app.vkPhysicalDevice,
 		device                 = app.vkDevice,
 		instance               = app.vkInstance,
@@ -555,12 +572,14 @@ create_sync_objects :: proc() {
 	}
 	create_timeline(app.vkDevice, u64(config.frames_in_flight), &app.timelineSemaphore)
 	create_timeline(app.vkDevice, 0, &app.computeTimelineSemaphore)
+	create_timeline(app.vkDevice, 0, &app.asyncFrameTimelineSemaphore)
 	log.info("Sync objects created successfully")
 }
 
 @(private)
 destroy_sync_objects :: proc() {
 	log.info("Destroying sync objects")
+	vk.DestroySemaphore(app.vkDevice, app.asyncFrameTimelineSemaphore, nil)
 	vk.DestroySemaphore(app.vkDevice, app.timelineSemaphore, nil)
 	vk.DestroySemaphore(app.vkDevice, app.computeTimelineSemaphore, nil)
 	log.info("Sync objects destroyed successfully")
@@ -801,9 +820,10 @@ create_frame_data :: proc() {
 			),
 		)
 
+		gfx_buffers: [2]vk.CommandBuffer
 		command_buffer_allocate_info := vk.CommandBufferAllocateInfo {
 			sType              = .COMMAND_BUFFER_ALLOCATE_INFO,
-			commandBufferCount = 1,
+			commandBufferCount = 2,
 			commandPool        = frame.vkCommandPool,
 			level              = .PRIMARY,
 		}
@@ -811,7 +831,36 @@ create_frame_data :: proc() {
 			vk.AllocateCommandBuffers(
 				app.vkDevice,
 				&command_buffer_allocate_info,
-				&frame.vkCommandBuffer,
+				&gfx_buffers[0],
+			),
+		)
+		frame.vkCommandBuffer = gfx_buffers[0]
+		frame.vkPostJoinCommandBuffer = gfx_buffers[1]
+
+		async_pool_create_info := vk.CommandPoolCreateInfo {
+			sType            = .COMMAND_POOL_CREATE_INFO,
+			queueFamilyIndex = app.queues[QueueType.Compute].familyIndex,
+			flags            = {.TRANSIENT},
+		}
+		vk_check(
+			vk.CreateCommandPool(
+				app.vkDevice,
+				&async_pool_create_info,
+				nil,
+				&frame.vkAsyncCommandPool,
+			),
+		)
+		async_buffer_allocate_info := vk.CommandBufferAllocateInfo {
+			sType              = .COMMAND_BUFFER_ALLOCATE_INFO,
+			commandBufferCount = 1,
+			commandPool        = frame.vkAsyncCommandPool,
+			level              = .PRIMARY,
+		}
+		vk_check(
+			vk.AllocateCommandBuffers(
+				app.vkDevice,
+				&async_buffer_allocate_info,
+				&frame.vkAsyncCommandBuffer,
 			),
 		)
 
@@ -835,8 +884,11 @@ destroy_frame_data :: proc() {
 	log.info("Destroying frame data")
 	for &frame in app.frameData {
 		vk.DestroySemaphore(app.vkDevice, frame.vkAcquireSemaphore, nil)
-		vk.FreeCommandBuffers(app.vkDevice, frame.vkCommandPool, 1, &frame.vkCommandBuffer)
+		gfx_buffers := [2]vk.CommandBuffer{frame.vkCommandBuffer, frame.vkPostJoinCommandBuffer}
+		vk.FreeCommandBuffers(app.vkDevice, frame.vkCommandPool, 2, &gfx_buffers[0])
 		vk.DestroyCommandPool(app.vkDevice, frame.vkCommandPool, nil)
+		vk.FreeCommandBuffers(app.vkDevice, frame.vkAsyncCommandPool, 1, &frame.vkAsyncCommandBuffer)
+		vk.DestroyCommandPool(app.vkDevice, frame.vkAsyncCommandPool, nil)
 	}
 	log.info("Frame data destroyed successfully")
 }

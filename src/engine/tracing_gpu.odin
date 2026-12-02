@@ -4,9 +4,10 @@ import "core:log"
 import vk "vendor:vulkan"
 import tracy "../../vendor/tracy"
 
-TRACING_GPU_CONTEXT_GRAPHICS :: 0
-TRACING_GPU_CONTEXT_COMPUTE  :: 1
-TRACING_GPU_CONTEXT_COUNT    :: 2
+TRACING_GPU_CONTEXT_GRAPHICS      :: 0
+TRACING_GPU_CONTEXT_COMPUTE       :: 1
+TRACING_GPU_CONTEXT_ASYNC_COMPUTE :: 2
+TRACING_GPU_CONTEXT_COUNT         :: 3
 
 TRACING_GPU_RING_SIZE       :: 4096
 TRACING_GPU_ZONE_SLOT_FIRST :: 2
@@ -78,15 +79,19 @@ tracing_gpu_init :: proc() {
 
 			fence := create_setup_fence()
 			defer vk.DestroyFence(app.vkDevice, fence, nil)
-			submit_and_wait(queue, command_buffer, fence)
+			queue_type: QueueType = .Graphics if context_index == TRACING_GPU_CONTEXT_GRAPHICS else .Compute
+			submit_and_wait(queue_type, command_buffer, fence)
 
 			calibration_value := read_calibration_value(context_pointer.query_pool)
 			context_identifier := u8(context_index)
 			tracy.GpuNewContext(calibration_value, context_pointer.period_nanoseconds, context_identifier)
-			tracy.GpuContextName(
-				context_identifier == TRACING_GPU_CONTEXT_GRAPHICS ? "graphics" : "compute",
-				context_identifier,
-			)
+			context_name: cstring = "compute"
+			if context_identifier == TRACING_GPU_CONTEXT_GRAPHICS {
+				context_name = "graphics"
+			} else if context_identifier == TRACING_GPU_CONTEXT_ASYNC_COMPUTE {
+				context_name = "async_compute"
+			}
+			tracy.GpuContextName(context_name, context_identifier)
 
 			context_pointer.record_position = TRACING_GPU_ZONE_SLOT_FIRST
 			context_pointer.collect_position = TRACING_GPU_ZONE_SLOT_FIRST
@@ -95,6 +100,7 @@ tracing_gpu_init :: proc() {
 
 		create_context(TRACING_GPU_CONTEXT_GRAPHICS, app.queues[.Graphics].queue, app.queues[.Graphics].familyIndex)
 		create_context(TRACING_GPU_CONTEXT_COMPUTE, app.queues[.Compute].queue, app.queues[.Compute].familyIndex)
+		create_context(TRACING_GPU_CONTEXT_ASYNC_COMPUTE, app.queues[.Compute].queue, app.queues[.Compute].familyIndex)
 		gpu_tracing_state.is_active = true
 	}
 }
@@ -103,7 +109,7 @@ tracing_gpu_shutdown :: proc() {
 	when TRACY_ENABLE {
 		if !gpu_tracing_state.is_active do return
 
-		vk_check(vk.DeviceWaitIdle(app.vkDevice))
+		gpu_device_wait_idle()
 		for context_index in 0 ..< TRACING_GPU_CONTEXT_COUNT {
 			collect_range(u8(context_index), true)
 		}
@@ -197,6 +203,14 @@ tracing_gpu_collect_compute :: proc() {
 		if !gpu_tracing_state.is_active do return
 		gpu_tracing_state.contexts[TRACING_GPU_CONTEXT_COMPUTE].frames_since_synchronization += 1
 		collect_range(TRACING_GPU_CONTEXT_COMPUTE, false)
+	}
+}
+
+tracing_gpu_collect_async_compute :: proc() {
+	when TRACY_ENABLE {
+		if !gpu_tracing_state.is_active do return
+		gpu_tracing_state.contexts[TRACING_GPU_CONTEXT_ASYNC_COMPUTE].frames_since_synchronization += 1
+		collect_range(TRACING_GPU_CONTEXT_ASYNC_COMPUTE, false)
 	}
 }
 
@@ -311,23 +325,17 @@ create_setup_fence :: proc() -> vk.Fence {
 }
 
 @(private)
-submit_and_wait :: proc(queue: vk.Queue, command_buffer: vk.CommandBuffer, fence: vk.Fence) {
+submit_and_wait :: proc(queue_type: QueueType, command_buffer: vk.CommandBuffer, fence: vk.Fence) {
 	fence_handle := fence
-	vk_check(
-		vk.QueueSubmit2(
-			queue,
-			1,
-			&vk.SubmitInfo2 {
-				sType                  = .SUBMIT_INFO_2,
-				commandBufferInfoCount = 1,
-				pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
-					commandBuffer = command_buffer,
-				},
-			},
-			fence_handle,
-		),
-	)
+	submit_info := vk.SubmitInfo2 {
+		sType                  = .SUBMIT_INFO_2,
+		commandBufferInfoCount = 1,
+		pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+			sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+			commandBuffer = command_buffer,
+		},
+	}
+	vk_check(gpu_queue_submit2(queue_type, &submit_info, fence_handle))
 	vk_check(vk.WaitForFences(app.vkDevice, 1, &fence_handle, true, max(u64)))
 }
 

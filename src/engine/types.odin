@@ -15,9 +15,12 @@ QueueTuple :: struct {
 }
 
 FrameResource :: struct {
-	vkCommandPool:      vk.CommandPool,
-	vkCommandBuffer:    vk.CommandBuffer,
-	vkAcquireSemaphore: vk.Semaphore,
+	vkCommandPool:           vk.CommandPool,
+	vkCommandBuffer:         vk.CommandBuffer,
+	vkPostJoinCommandBuffer: vk.CommandBuffer,
+	vkAsyncCommandPool:      vk.CommandPool,
+	vkAsyncCommandBuffer:    vk.CommandBuffer,
+	vkAcquireSemaphore:      vk.Semaphore,
 }
 
 SwapChainFrameData :: struct {

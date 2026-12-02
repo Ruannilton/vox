@@ -318,7 +318,7 @@ config_device_bytes_required :: proc() -> u64 {
 		albedo_layers,
 		albedo_mip_levels,
 	)
-	rt_screen_images := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1) * 64
+	rt_screen_images := max(u64(app.windowWidth), 1) * max(u64(app.windowHeight), 1) * 48
 	ui_ssbo := frames * 1024 * 1024 + 16384
 
 	result_flags := slots * size_of(u32)
@@ -352,7 +352,8 @@ config_device_bytes_required :: proc() -> u64 {
 		u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem) +
 		3 * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)
 	)
-	hiz_bytes := hiz_pyramid_bytes + hiz_rejected_full + hiz_rejected_coarse + hiz_rejected_heavy
+	hiz_rejected_total := max(hiz_rejected_full, max(hiz_rejected_coarse, hiz_rejected_heavy))
+	hiz_bytes := hiz_pyramid_bytes + hiz_rejected_total
 
 	return pools + light_pool + chunk_grid + light_jobs + emitter_definitions + chunk_emitter_masks +
 		entity_light_bytes + edit_rings + mirror_rings + dynamic_ubos +

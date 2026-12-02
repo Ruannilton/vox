@@ -138,8 +138,7 @@ main :: proc() {
 			coarse_compute_wait_value: u64
 			frame_resource: ^engine.FrameResource
 			swapchain_frame: engine.SwapChainFrameData
-			
-			cmd: vk.CommandBuffer
+			submit_plan: engine.RenderGraphSubmitPlan
 			{
 				engine.ZoneN("frame_wait")
 				{
@@ -148,6 +147,7 @@ main :: proc() {
 					signal_value = engine.WaitTimelineSemaphore()
 					engine.telemetry_collect_graphics(engine.app.frameIndex)
 					engine.tracing_gpu_collect_graphics()
+					engine.tracing_gpu_collect_async_compute()
 					if engine.TracingIsConnected() {
 						wait_end := glfw.GetTime()
 						engine.PlotInt("wait_timeline_us", i64((wait_end - wait_start) * 1_000_000))
@@ -209,141 +209,18 @@ main :: proc() {
 
 		{
 			engine.ZoneN("render_record")
-			vk_check(vk.ResetCommandPool(engine.app.vkDevice, frame_resource.vkCommandPool, {}))
-
-			begin_command_info := vk.CommandBufferBeginInfo {
-				sType = .COMMAND_BUFFER_BEGIN_INFO,
-				flags = {.ONE_TIME_SUBMIT},
-			}
-			cmd = frame_resource.vkCommandBuffer
-			vk_check(vk.BeginCommandBuffer(cmd, &begin_command_info))
-
-			gfx_pool := engine.telemetry.gfx_pools[engine.app.frameIndex]
-			engine.telemetry_reset_pool(cmd, gfx_pool, engine.TELEMETRY_GFX_QUERY_COUNT)
-			engine.telemetry_timestamp_begin(cmd, gfx_pool, 0)
-
-			transition_rendering_barrier := [2]vk.ImageMemoryBarrier2 {
-				{
-					sType = .IMAGE_MEMORY_BARRIER_2,
-					image = swapchain_frame.image,
-					subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-					oldLayout = .UNDEFINED,
-					newLayout = .COLOR_ATTACHMENT_OPTIMAL,
-					srcStageMask = {.ALL_COMMANDS},
-					srcAccessMask = {.MEMORY_READ},
-					dstStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-					dstAccessMask = {.COLOR_ATTACHMENT_WRITE},
-				},
-				{
-					sType = .IMAGE_MEMORY_BARRIER_2,
-					image = engine.app.depthBuffer.vkImage,
-					subresourceRange = {aspectMask = {.DEPTH}, levelCount = 1, layerCount = 1},
-					oldLayout = .UNDEFINED,
-					newLayout = .DEPTH_ATTACHMENT_OPTIMAL,
-					srcStageMask = {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
-					srcAccessMask = {.DEPTH_STENCIL_ATTACHMENT_WRITE},
-					dstStageMask = {.EARLY_FRAGMENT_TESTS, .LATE_FRAGMENT_TESTS},
-					dstAccessMask = {.DEPTH_STENCIL_ATTACHMENT_READ, .DEPTH_STENCIL_ATTACHMENT_WRITE},
-				},
-			}
-			vk.CmdPipelineBarrier2(
-				cmd,
-				&vk.DependencyInfo {
-					sType = .DEPENDENCY_INFO,
-					imageMemoryBarrierCount = len(transition_rendering_barrier),
-					pImageMemoryBarriers = raw_data(&transition_rendering_barrier),
-				},
-			)
-
-			engine.voxel_render_prepare(
-				cmd,
+			submit_plan = engine.render_graph_build_and_execute(
+				frame_resource,
 				player.camera.position,
 				visible_count,
 				coarse_visible_count,
 				engine.app.frameIndex,
 				edit_job_count,
 				light_job_count,
+				swapchain_frame,
 			)
-
-			engine.voxel_render_record(cmd,  player.camera.position, visible_count, coarse_visible_count, engine.app.frameIndex, swapchain_frame)
-
-			engine.ui_hud_render(cmd, engine.app.frameIndex, swapchain_frame, visible_count)
-
-			transition_present_barrier := vk.ImageMemoryBarrier2 {
-				sType = .IMAGE_MEMORY_BARRIER_2,
-				image = swapchain_frame.image,
-				subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
-				oldLayout = .COLOR_ATTACHMENT_OPTIMAL,
-				newLayout = .PRESENT_SRC_KHR,
-				srcStageMask = {.COLOR_ATTACHMENT_OUTPUT},
-				srcAccessMask = {.COLOR_ATTACHMENT_WRITE},
-				dstStageMask = {},
-				dstAccessMask = {},
-			}
-			vk.CmdPipelineBarrier2(
-				cmd,
-				&vk.DependencyInfo {
-					sType = .DEPENDENCY_INFO,
-					imageMemoryBarrierCount = 1,
-					pImageMemoryBarriers = &transition_present_barrier,
-				},
-			)
-			engine.telemetry_timestamp_end(cmd, gfx_pool, 1)
-			vk_check(vk.EndCommandBuffer(cmd))
 		}
 
-
-			wait_infos: [3]vk.SemaphoreSubmitInfo
-			wait_infos[0] = vk.SemaphoreSubmitInfo {
-				sType     = .SEMAPHORE_SUBMIT_INFO,
-				semaphore = frame_resource.vkAcquireSemaphore,
-				stageMask = {.COLOR_ATTACHMENT_OUTPUT},
-			}
-			wait_count: u32 = 1
-			if compute_wait_value > 0 {
-				wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
-					sType     = .SEMAPHORE_SUBMIT_INFO,
-					semaphore = engine.app.computeTimelineSemaphore,
-					value     = compute_wait_value,
-					stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
-				}
-				wait_count += 1
-			}
-			if coarse_compute_wait_value > 0 {
-				wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
-					sType     = .SEMAPHORE_SUBMIT_INFO,
-					semaphore = engine.voxel_gpu.coarse_timeline_semaphore,
-					value     = coarse_compute_wait_value,
-					stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
-				}
-				wait_count += 1
-			}
-			semaphore_signals := []vk.SemaphoreSubmitInfo {
-				{
-					sType = .SEMAPHORE_SUBMIT_INFO,
-					semaphore = swapchain_frame.vkPresentSemaphore,
-					stageMask = {.ALL_COMMANDS},
-				},
-				{
-					sType = .SEMAPHORE_SUBMIT_INFO,
-					semaphore = engine.app.timelineSemaphore,
-					value = signal_value,
-					stageMask = {.ALL_COMMANDS},
-				},
-			}
-			command_submit_info := vk.CommandBufferSubmitInfo {
-				sType         = .COMMAND_BUFFER_SUBMIT_INFO,
-				commandBuffer = cmd,
-			}
-			submit_info := vk.SubmitInfo2 {
-				sType                    = .SUBMIT_INFO_2,
-				commandBufferInfoCount   = 1,
-				pCommandBufferInfos      = &command_submit_info,
-				waitSemaphoreInfoCount   = wait_count,
-				pWaitSemaphoreInfos      = &wait_infos[0],
-				signalSemaphoreInfoCount = cast(u32)len(semaphore_signals),
-				pSignalSemaphoreInfos    = raw_data(semaphore_signals),
-			}
 			if engine.TracingIsConnected() {
 				pending_compute: i64 = 0
 				if compute_wait_value > 0 {
@@ -355,9 +232,263 @@ main :: proc() {
 				}
 				engine.PlotInt("gfx_wait_compute_pending", pending_compute)
 			}
-			{
-				engine.ZoneN("gfx_queue_submit")
-				vk_check(vk.QueueSubmit2(engine.app.queues[.Graphics].queue, 1, &submit_info, {}))
+
+			if submit_plan.has_async_compute {
+				async_signal_value := engine.app.nextAsyncTimelineValue
+				engine.app.nextAsyncTimelineValue += 1
+
+				async_waits: [3]vk.SemaphoreSubmitInfo
+				async_wait_count: u32 = 0
+				if compute_wait_value > 0 {
+					async_waits[async_wait_count] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.computeTimelineSemaphore,
+						value     = compute_wait_value,
+						stageMask = {.COMPUTE_SHADER},
+					}
+					async_wait_count += 1
+				}
+				if async_signal_value > 1 {
+					async_waits[async_wait_count] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.asyncFrameTimelineSemaphore,
+						value     = async_signal_value - 1,
+						stageMask = {.COMPUTE_SHADER, .TRANSFER},
+					}
+					async_wait_count += 1
+				}
+				if submit_plan.inter_frame_async_wait_required && signal_value > 1 {
+					async_waits[async_wait_count] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.timelineSemaphore,
+						value     = signal_value - 1,
+						stageMask = {.COMPUTE_SHADER, .TRANSFER},
+					}
+					async_wait_count += 1
+				}
+				async_signal := vk.SemaphoreSubmitInfo {
+					sType     = .SEMAPHORE_SUBMIT_INFO,
+					semaphore = engine.app.asyncFrameTimelineSemaphore,
+					value     = async_signal_value,
+					stageMask = {.COMPUTE_SHADER, .TRANSFER},
+				}
+				async_cmd_submit := vk.CommandBufferSubmitInfo {
+					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+					commandBuffer = frame_resource.vkAsyncCommandBuffer,
+				}
+				async_submit_info := vk.SubmitInfo2 {
+					sType                    = .SUBMIT_INFO_2,
+					commandBufferInfoCount   = 1,
+					pCommandBufferInfos      = &async_cmd_submit,
+					waitSemaphoreInfoCount   = async_wait_count,
+					pWaitSemaphoreInfos      = &async_waits[0] if async_wait_count > 0 else nil,
+					signalSemaphoreInfoCount = 1,
+					pSignalSemaphoreInfos    = &async_signal,
+				}
+				{
+					engine.ZoneN("async_compute_submit")
+					vk_check(engine.gpu_queue_submit2(.Compute, &async_submit_info))
+				}
+
+				if submit_plan.split_graphics {
+					pre_waits: [2]vk.SemaphoreSubmitInfo
+					pre_wait_count: u32 = 0
+					if compute_wait_value > 0 {
+						pre_waits[pre_wait_count] = vk.SemaphoreSubmitInfo {
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.app.computeTimelineSemaphore,
+							value     = compute_wait_value,
+							stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+						}
+						pre_wait_count += 1
+					}
+					if coarse_compute_wait_value > 0 {
+						pre_waits[pre_wait_count] = vk.SemaphoreSubmitInfo {
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.voxel_gpu.coarse_timeline_semaphore,
+							value     = coarse_compute_wait_value,
+							stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+						}
+						pre_wait_count += 1
+					}
+					pre_cmd_submit := vk.CommandBufferSubmitInfo {
+						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+						commandBuffer = frame_resource.vkCommandBuffer,
+					}
+					pre_submit_info := vk.SubmitInfo2 {
+						sType                  = .SUBMIT_INFO_2,
+						commandBufferInfoCount = 1,
+						pCommandBufferInfos    = &pre_cmd_submit,
+						waitSemaphoreInfoCount = pre_wait_count,
+						pWaitSemaphoreInfos    = &pre_waits[0] if pre_wait_count > 0 else nil,
+					}
+					{
+						engine.ZoneN("gfx_prejoin_submit")
+						vk_check(engine.gpu_queue_submit2(.Graphics, &pre_submit_info))
+					}
+
+					post_waits := [2]vk.SemaphoreSubmitInfo {
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = frame_resource.vkAcquireSemaphore,
+							stageMask = {.COLOR_ATTACHMENT_OUTPUT},
+						},
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.app.asyncFrameTimelineSemaphore,
+							value     = async_signal_value,
+							stageMask = {.COMPUTE_SHADER, .TRANSFER},
+						},
+					}
+					post_signals := [2]vk.SemaphoreSubmitInfo {
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = swapchain_frame.vkPresentSemaphore,
+							stageMask = {.ALL_COMMANDS},
+						},
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.app.timelineSemaphore,
+							value     = signal_value,
+							stageMask = {.ALL_COMMANDS},
+						},
+					}
+					post_cmd_submit := vk.CommandBufferSubmitInfo {
+						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+						commandBuffer = frame_resource.vkPostJoinCommandBuffer,
+					}
+					post_submit_info := vk.SubmitInfo2 {
+						sType                    = .SUBMIT_INFO_2,
+						commandBufferInfoCount   = 1,
+						pCommandBufferInfos      = &post_cmd_submit,
+						waitSemaphoreInfoCount   = len(post_waits),
+						pWaitSemaphoreInfos      = &post_waits[0],
+						signalSemaphoreInfoCount = len(post_signals),
+						pSignalSemaphoreInfos    = &post_signals[0],
+					}
+					{
+						engine.ZoneN("gfx_queue_submit")
+						vk_check(engine.gpu_queue_submit2(.Graphics, &post_submit_info))
+					}
+				} else {
+					wait_infos: [4]vk.SemaphoreSubmitInfo
+					wait_infos[0] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = frame_resource.vkAcquireSemaphore,
+						stageMask = {.COLOR_ATTACHMENT_OUTPUT},
+					}
+					wait_infos[1] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.asyncFrameTimelineSemaphore,
+						value     = async_signal_value,
+						stageMask = {.COMPUTE_SHADER, .TRANSFER},
+					}
+					wait_count: u32 = 2
+					if compute_wait_value > 0 {
+						wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.app.computeTimelineSemaphore,
+							value     = compute_wait_value,
+							stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+						}
+						wait_count += 1
+					}
+					if coarse_compute_wait_value > 0 {
+						wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.voxel_gpu.coarse_timeline_semaphore,
+							value     = coarse_compute_wait_value,
+							stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+						}
+						wait_count += 1
+					}
+					semaphore_signals := [2]vk.SemaphoreSubmitInfo {
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = swapchain_frame.vkPresentSemaphore,
+							stageMask = {.ALL_COMMANDS},
+						},
+						{
+							sType     = .SEMAPHORE_SUBMIT_INFO,
+							semaphore = engine.app.timelineSemaphore,
+							value     = signal_value,
+							stageMask = {.ALL_COMMANDS},
+						},
+					}
+					command_submit_info := vk.CommandBufferSubmitInfo {
+						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+						commandBuffer = frame_resource.vkCommandBuffer,
+					}
+					submit_info := vk.SubmitInfo2 {
+						sType                    = .SUBMIT_INFO_2,
+						commandBufferInfoCount   = 1,
+						pCommandBufferInfos      = &command_submit_info,
+						waitSemaphoreInfoCount   = wait_count,
+						pWaitSemaphoreInfos      = &wait_infos[0],
+						signalSemaphoreInfoCount = len(semaphore_signals),
+						pSignalSemaphoreInfos    = &semaphore_signals[0],
+					}
+					{
+						engine.ZoneN("gfx_queue_submit")
+						vk_check(engine.gpu_queue_submit2(.Graphics, &submit_info))
+					}
+				}
+			} else {
+				wait_infos: [3]vk.SemaphoreSubmitInfo
+				wait_infos[0] = vk.SemaphoreSubmitInfo {
+					sType     = .SEMAPHORE_SUBMIT_INFO,
+					semaphore = frame_resource.vkAcquireSemaphore,
+					stageMask = {.COLOR_ATTACHMENT_OUTPUT},
+				}
+				wait_count: u32 = 1
+				if compute_wait_value > 0 {
+					wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.computeTimelineSemaphore,
+						value     = compute_wait_value,
+						stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+					}
+					wait_count += 1
+				}
+				if coarse_compute_wait_value > 0 {
+					wait_infos[wait_count] = vk.SemaphoreSubmitInfo {
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.voxel_gpu.coarse_timeline_semaphore,
+						value     = coarse_compute_wait_value,
+						stageMask = {.COMPUTE_SHADER, .MESH_SHADER_EXT},
+					}
+					wait_count += 1
+				}
+				semaphore_signals := [2]vk.SemaphoreSubmitInfo {
+					{
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = swapchain_frame.vkPresentSemaphore,
+						stageMask = {.ALL_COMMANDS},
+					},
+					{
+						sType     = .SEMAPHORE_SUBMIT_INFO,
+						semaphore = engine.app.timelineSemaphore,
+						value     = signal_value,
+						stageMask = {.ALL_COMMANDS},
+					},
+				}
+				command_submit_info := vk.CommandBufferSubmitInfo {
+					sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+					commandBuffer = frame_resource.vkCommandBuffer,
+				}
+				submit_info := vk.SubmitInfo2 {
+					sType                    = .SUBMIT_INFO_2,
+					commandBufferInfoCount   = 1,
+					pCommandBufferInfos      = &command_submit_info,
+					waitSemaphoreInfoCount   = wait_count,
+					pWaitSemaphoreInfos      = &wait_infos[0],
+					signalSemaphoreInfoCount = len(semaphore_signals),
+					pSignalSemaphoreInfos    = &semaphore_signals[0],
+				}
+				{
+					engine.ZoneN("gfx_queue_submit")
+					vk_check(engine.gpu_queue_submit2(.Graphics, &submit_info))
+				}
 			}
 			engine.telemetry.gfx_slot_submitted[engine.app.frameIndex] = true
 		{

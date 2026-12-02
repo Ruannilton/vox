@@ -235,28 +235,22 @@ worker_try_submit_full_batch :: proc(ve: ^VoxelEngine, submitted_batch_count: ^u
 			PlotInt("full_batches_submitted", i64(submitted_batch_count^))
 		}
 
-		vk_check(
-			vk.QueueSubmit2(
-				app.queues[.Compute].queue,
-				1,
-				&vk.SubmitInfo2 {
-					sType                  = .SUBMIT_INFO_2,
-					commandBufferInfoCount = 1,
-					pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
-						sType         = .COMMAND_BUFFER_SUBMIT_INFO,
-						commandBuffer = cmd,
-					},
-					signalSemaphoreInfoCount = 1,
-					pSignalSemaphoreInfos    = &vk.SemaphoreSubmitInfo {
-						sType     = .SEMAPHORE_SUBMIT_INFO,
-						semaphore = app.computeTimelineSemaphore,
-						value     = assigned_timeline,
-						stageMask = {.ALL_COMMANDS},
-					},
-				},
-				{},
-			),
-		)
+		compute_submit_info := vk.SubmitInfo2 {
+			sType                  = .SUBMIT_INFO_2,
+			commandBufferInfoCount = 1,
+			pCommandBufferInfos    = &vk.CommandBufferSubmitInfo {
+				sType         = .COMMAND_BUFFER_SUBMIT_INFO,
+				commandBuffer = cmd,
+			},
+			signalSemaphoreInfoCount = 1,
+			pSignalSemaphoreInfos    = &vk.SemaphoreSubmitInfo {
+				sType     = .SEMAPHORE_SUBMIT_INFO,
+				semaphore = app.computeTimelineSemaphore,
+				value     = assigned_timeline,
+				stageMask = {.ALL_COMMANDS},
+			},
+		}
+		vk_check(gpu_queue_submit2(.Compute, &compute_submit_info))
 	}
 	return true
 }
