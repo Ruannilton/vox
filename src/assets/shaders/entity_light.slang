@@ -59,6 +59,8 @@ float emitter_animation_factor(LightEmitterDefinition emitter_def, uint seed_has
 }
 
 void push_light_instance(LightInstance instance) {
+    uint* light_state = entity_light_state_ptr();
+    LightInstance* light_instances = entity_light_instances_ptr();
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     uint capacity = light_globals.counts.w;
@@ -160,23 +162,23 @@ bool compute_light_cell_bounds(LightInstance instance, out int3 cell_min, out in
 
 uint4 read_previous_reservoir(uint pixel_linear) {
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        return di_reservoirs_a[pixel_linear];
+        return entity_di_reservoirs_a_ptr()[pixel_linear];
     }
-    return di_reservoirs_b[pixel_linear];
+    return entity_di_reservoirs_b_ptr()[pixel_linear];
 }
 
 uint4 read_current_reservoir(uint pixel_linear) {
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        return di_reservoirs_b[pixel_linear];
+        return entity_di_reservoirs_b_ptr()[pixel_linear];
     }
-    return di_reservoirs_a[pixel_linear];
+    return entity_di_reservoirs_a_ptr()[pixel_linear];
 }
 
 void write_current_reservoir(uint pixel_linear, uint4 packed_reservoir) {
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG) == 0u) {
-        di_reservoirs_b[pixel_linear] = packed_reservoir;
+        entity_di_reservoirs_b_ptr()[pixel_linear] = packed_reservoir;
     } else {
-        di_reservoirs_a[pixel_linear] = packed_reservoir;
+        entity_di_reservoirs_a_ptr()[pixel_linear] = packed_reservoir;
     }
 }
 
@@ -206,6 +208,8 @@ uint4 pack_reservoir(uint stable_id, float weight_y, uint confidence_m, uint age
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void light_collect_dynamic(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint* light_state = entity_light_state_ptr();
+    LightInstance* dynamic_entity_lights = entity_dynamic_lights_ptr();
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     uint dynamic_count = light_globals.counts.x;
@@ -345,6 +349,10 @@ void light_collect_chunks(
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void light_grid_count(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint* light_state = entity_light_state_ptr();
+    LightInstance* light_instances = entity_light_instances_ptr();
+    uint2* light_id_table = entity_light_id_table_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     uint active_count = min(light_state[state_base + 0u], light_globals.counts.w);
@@ -388,6 +396,8 @@ void light_grid_count(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void light_grid_allocate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint* light_state = entity_light_state_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
     uint cell_index = dispatch_thread_id.x;
     if (cell_index >= ENTITY_LIGHT_GRID_CELL_COUNT) {
         return;
@@ -432,6 +442,10 @@ void light_grid_allocate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void light_grid_scatter(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint* light_state = entity_light_state_ptr();
+    LightInstance* light_instances = entity_light_instances_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
+    uint* light_grid_indices = entity_light_grid_indices_ptr();
     uint frame_slot = light_globals.viewport_and_frame.w;
     uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     uint active_count = min(light_state[state_base + 0u], light_globals.counts.w);
@@ -480,6 +494,9 @@ void evaluate_fallback_topk(
         return;
     }
 
+    LightInstance* light_instances = entity_light_instances_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
+    uint* light_grid_indices = entity_light_grid_indices_ptr();
     uint2 cell_header = light_grid_headers[uint(cell_index)];
     uint base_offset = cell_header.x & 0xFFFFFu;
     uint capacity = cell_header.x >> 20u;
@@ -601,6 +618,9 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
 
     uint frame_tick = light_globals.viewport_and_frame.z;
     uint pixel_seed = pixel_linear ^ (frame_tick * 0x9E3779B9u) ^ 0x4CF5AD43u;
+    LightInstance* light_instances = entity_light_instances_ptr();
+    uint2* light_grid_headers = entity_light_grid_headers_ptr();
+    uint* light_grid_indices = entity_light_grid_indices_ptr();
 
     uint   chosen_stable_id = 0u;
     uint   chosen_packed_sample = 0u;
@@ -809,6 +829,7 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint pixel_linear = uint(pixel.y) * viewport_width + uint(pixel.x);
     uint frame_tick = light_globals.viewport_and_frame.z;
     uint spatial_seed = pixel_linear ^ (frame_tick * 0x7F4A7C15u) ^ 0xA3C59AC3u;
+    LightInstance* light_instances = entity_light_instances_ptr();
 
     UnpackedReservoir center_reservoir = unpack_reservoir(read_current_reservoir(pixel_linear));
     uint   chosen_stable_id = 0u;

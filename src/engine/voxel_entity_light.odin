@@ -16,18 +16,10 @@ VoxelEntityLight :: struct {
 	light_state:                      GpuBuffer,
 	light_state_readback:             GpuBuffer,
 	light_state_readback_mapped:      [^]u32,
-	light_instances:                  GpuBuffer,
 	dynamic_entity_lights:            GpuBuffer,
 	dynamic_entity_lights_mapped:     [^]LightInstance,
-	light_id_table:                   GpuBuffer,
-	light_grid_headers:               GpuBuffer,
-	light_grid_indices:               GpuBuffer,
 	di_reservoirs_a:                  GpuBuffer,
 	di_reservoirs_b:                  GpuBuffer,
-	direct_radiance:                  RtScreenImage,
-	direct_filtered:                  RtScreenImage,
-	descriptor_pool:                  vk.DescriptorPool,
-	descriptor_set:                   vk.DescriptorSet,
 	shader_module:                    vk.ShaderModule,
 	collect_dynamic_pipeline:         vk.Pipeline,
 	collect_chunks_pipeline:          vk.Pipeline,
@@ -94,40 +86,6 @@ voxel_entity_light_init :: proc() {
 	voxel_entity_light.dynamic_entity_lights_mapped = cast([^]LightInstance)mapped_dynamic
 
 	entity_light_screen_resources_create(app.presentation.width, app.presentation.height)
-
-	pool_sizes := [2]vk.DescriptorPoolSize {
-		{type = .STORAGE_BUFFER, descriptorCount = ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START},
-		{type = .STORAGE_IMAGE, descriptorCount = ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT - ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START},
-	}
-	vk_check(
-		vk.CreateDescriptorPool(
-			app.vkDevice,
-			&vk.DescriptorPoolCreateInfo {
-				sType         = .DESCRIPTOR_POOL_CREATE_INFO,
-				poolSizeCount = len(pool_sizes),
-				pPoolSizes    = &pool_sizes[0],
-				maxSets       = 1,
-			},
-			nil,
-			&voxel_entity_light.descriptor_pool,
-		),
-	)
-
-	entity_light_set_layout := app.entityLightDescriptorSetLayout
-	vk_check(
-		vk.AllocateDescriptorSets(
-			app.vkDevice,
-			&vk.DescriptorSetAllocateInfo {
-				sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
-				descriptorPool     = voxel_entity_light.descriptor_pool,
-				descriptorSetCount = 1,
-				pSetLayouts        = &entity_light_set_layout,
-			},
-			&voxel_entity_light.descriptor_set,
-		),
-	)
-
-	entity_light_descriptor_set_write()
 	entity_light_pipelines_create()
 
 	voxel_entity_light.history_valid = false
@@ -168,9 +126,6 @@ voxel_entity_light_destroy :: proc() {
 	if voxel_entity_light.shader_module != {} {
 		vk.DestroyShaderModule(app.vkDevice, voxel_entity_light.shader_module, nil)
 	}
-	if voxel_entity_light.descriptor_pool != {} {
-		vk.DestroyDescriptorPool(app.vkDevice, voxel_entity_light.descriptor_pool, nil)
-	}
 	entity_light_screen_resources_destroy()
 	gpu_buffer_destroy(&voxel_entity_light.dynamic_entity_lights)
 	gpu_buffer_destroy(&voxel_entity_light.light_state_readback)
@@ -183,7 +138,6 @@ voxel_entity_light_resize :: proc() {
 	if !voxel_entity_light.initialized do return
 	entity_light_screen_resources_destroy()
 	entity_light_screen_resources_create(app.presentation.width, app.presentation.height)
-	entity_light_descriptor_set_write()
 	voxel_entity_light.history_valid = false
 }
 
@@ -255,8 +209,6 @@ entity_light_screen_resources_create :: proc(width: u32, height: u32) {
 entity_light_screen_resources_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_entity_light.di_reservoirs_b)
 	gpu_buffer_destroy(&voxel_entity_light.di_reservoirs_a)
-	voxel_entity_light.direct_filtered = {}
-	voxel_entity_light.direct_radiance = {}
 }
 
 @(private="file")
@@ -267,62 +219,6 @@ entity_light_clear_screen_resources :: proc(reservoir_bytes: vk.DeviceSize) {
 		vk.CmdFillBuffer(command_buffer, voxel_entity_light.di_reservoirs_a.handle, 0, bytes_value, 0)
 		vk.CmdFillBuffer(command_buffer, voxel_entity_light.di_reservoirs_b.handle, 0, bytes_value, 0)
 	}, &bytes)
-}
-
-@(private)
-entity_light_descriptor_set_write :: proc() {
-	fallback_buffer := voxel_gpu.dummy_buffer.handle
-	fallback_view := voxel_rt.history_a.view
-	buffers := [ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START]vk.Buffer {
-		voxel_entity_light.light_state.handle,
-		voxel_entity_light.light_instances.handle if voxel_entity_light.light_instances.handle != 0 else fallback_buffer,
-		voxel_entity_light.dynamic_entity_lights.handle,
-		voxel_entity_light.light_id_table.handle if voxel_entity_light.light_id_table.handle != 0 else fallback_buffer,
-		voxel_entity_light.light_grid_headers.handle if voxel_entity_light.light_grid_headers.handle != 0 else fallback_buffer,
-		voxel_entity_light.light_grid_indices.handle if voxel_entity_light.light_grid_indices.handle != 0 else fallback_buffer,
-		voxel_entity_light.di_reservoirs_a.handle,
-		voxel_entity_light.di_reservoirs_b.handle,
-	}
-	buffer_infos: [ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START]vk.DescriptorBufferInfo
-	image_infos := [2]vk.DescriptorImageInfo {
-		{imageView = voxel_entity_light.direct_radiance.view if voxel_entity_light.direct_radiance.view != 0 else fallback_view, imageLayout = .GENERAL},
-		{imageView = voxel_entity_light.direct_filtered.view if voxel_entity_light.direct_filtered.view != 0 else fallback_view, imageLayout = .GENERAL},
-	}
-	writes: [ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
-	for buffer, index in buffers {
-		buffer_infos[index] = {
-			buffer = buffer,
-			offset = 0,
-			range  = vk.DeviceSize(vk.WHOLE_SIZE),
-		}
-		writes[index] = {
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_entity_light.descriptor_set,
-			dstBinding      = u32(index),
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_BUFFER,
-			descriptorCount = 1,
-			pBufferInfo     = &buffer_infos[index],
-		}
-	}
-	for index in 0 ..< 2 {
-		writes[ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START + index] = {
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_entity_light.descriptor_set,
-			dstBinding      = u32(ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START + index),
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_IMAGE,
-			descriptorCount = 1,
-			pImageInfo      = &image_infos[index],
-		}
-	}
-	vk.UpdateDescriptorSets(
-		app.vkDevice,
-		ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT,
-		raw_data(&writes),
-		0,
-		nil,
-	)
 }
 
 @(private="file")

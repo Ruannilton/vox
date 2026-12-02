@@ -538,6 +538,7 @@ int entity_light_grid_cell_from_world(float3 world_position) {
 
 int lookup_light_instance_by_stable_id(uint stable_id) {
     if (stable_id == 0u) return -1;
+    uint2* light_id_table = entity_light_id_table_ptr();
     uint slot = entity_light_pcg_hash(stable_id) & (LIGHT_ID_TABLE_CAPACITY - 1u);
     for (uint probe = 0u; probe < 8u; probe++) {
         uint2 entry = light_id_table[(slot + probe) & (LIGHT_ID_TABLE_CAPACITY - 1u)];

@@ -325,6 +325,14 @@ RtGlobals :: struct {
 	padding_0:                       u32,
 	padding_1:                       u32,
 	padding_2:                       u32,
+	light_state_address:             u64,
+	light_instances_address:         u64,
+	dynamic_entity_lights_address:   u64,
+	light_id_table_address:          u64,
+	light_grid_headers_address:      u64,
+	light_grid_indices_address:      u64,
+	di_reservoirs_a_address:         u64,
+	di_reservoirs_b_address:         u64,
 }
 
 MirrorPageState :: enum u8 {
@@ -391,8 +399,9 @@ VoxelPushConstants :: struct {
 #assert(size_of(HeavyWorkItem) == 12)
 #assert(size_of(LightJob) == 16)
 #assert(size_of(LightGlobals) == 176)
-#assert(size_of(RtGlobals) == 128)
+#assert(size_of(RtGlobals) == 192)
 #assert(offset_of(RtGlobals, albedo_mip_level) == 112)
+#assert(offset_of(RtGlobals, light_state_address) == 128)
 
 // Packed em u32: bits [0..15) voxel_index (layout denso x|z<<5|y<<10) | bits [16..32) block_id
 pack_voxel_edit :: proc "contextless" (voxel_index: u32, block_id: u32) -> u32 {

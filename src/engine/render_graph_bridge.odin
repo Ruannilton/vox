@@ -27,14 +27,14 @@ VoxelFrameGraphContext :: struct {
 	has_world:                 bool,
 	swapchain_frame:           SwapChainFrameData,
 	render_extent:             vk.Extent2D,
-	bound_sets:                [4]vk.DescriptorSet,
-	dynamic_offsets:           [4]u32,
+	dynamic_offsets:           [2]u32,
+	rt_globals_offset:         vk.DeviceSize,
+	hiz_globals_offset:        vk.DeviceSize,
 	push_constants:            VoxelPushConstants,
 	coarse_push_constants:     VoxelPushConstants,
 	state_offset:              vk.DeviceSize,
 	heavy_state_offset:        vk.DeviceSize,
 	coarse_state_offset:       vk.DeviceSize,
-	rejected_offsets:          [6]vk.DeviceSize,
 	rt_history_index:          u32,
 	entity_light_state_offset: vk.DeviceSize,
 	entity_light_state_bytes:  vk.DeviceSize,
@@ -92,8 +92,6 @@ RenderGraphHookState :: struct {
 
 @(private)
 render_graph_transient_pool: fg.Transient_Resource_Pool
-@(private)
-render_graph_descriptor_generation: u64
 
 render_graph_init :: proc() {
 	fg.transient_pool_init(
@@ -111,17 +109,14 @@ render_graph_init :: proc() {
 		},
 	)
 	render_graph_transient_pool.cached_extent = vk.Extent2D{app.presentation.width, app.presentation.height}
-	render_graph_descriptor_generation = 0
 }
 
 render_graph_invalidate :: proc(new_extent: vk.Extent2D) {
 	fg.transient_pool_invalidate(&render_graph_transient_pool, new_extent)
-	render_graph_descriptor_generation = 0
 }
 
 render_graph_destroy :: proc() {
 	fg.transient_pool_destroy(&render_graph_transient_pool)
-	render_graph_descriptor_generation = 0
 }
 
 render_graph_build_and_execute :: proc(
@@ -146,7 +141,6 @@ render_graph_build_and_execute :: proc(
 		}
 	}
 	hiz_active := config.occlusion_hiz && voxel_hiz.hiz_valid
-	voxel_hiz_update_globals(frame_index, hiz_active)
 	if TracingIsConnected() {
 		PlotInt("hiz_valid", i64(1 if hiz_active else 0))
 	}
@@ -184,14 +178,13 @@ render_graph_build_and_execute :: proc(
 		if TracingIsConnected() {
 			PlotInt("gi_history_valid", i64(1 if voxel_rt.history_valid else 0))
 		}
-		rt_update_globals(frame_index)
 	}
 
 	frame_slot := frame_index % config.frames_in_flight
 	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
 	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
-	rt_offset := u32(voxel_rt.rt_globals_alignment) * frame_slot
-	hiz_offset := u32(voxel_hiz.globals_alignment) * frame_slot
+	rt_offset := vk.DeviceSize(frame_slot) * voxel_rt.rt_globals_alignment
+	hiz_offset := vk.DeviceSize(frame_slot) * voxel_hiz.globals_alignment
 
 	history_in_image := voxel_rt.history_b
 	history_out_image := voxel_rt.history_a
@@ -216,8 +209,9 @@ render_graph_build_and_execute :: proc(
 		has_world                 = has_world,
 		swapchain_frame           = swapchain_frame,
 		render_extent             = render_extent,
-		bound_sets                = {voxel_gpu.descriptor_set, voxel_gpu.descriptor_set_rt, voxel_hiz.descriptor_set, voxel_entity_light.descriptor_set},
-		dynamic_offsets           = {highlight_offset, light_offset, rt_offset, hiz_offset},
+		dynamic_offsets           = {highlight_offset, light_offset},
+		rt_globals_offset         = rt_offset,
+		hiz_globals_offset        = hiz_offset,
 		push_constants            = {
 			view_projection_matrix = view_projection,
 			camera_position        = camera_position,
@@ -236,7 +230,6 @@ render_graph_build_and_execute :: proc(
 		state_offset              = vk.DeviceSize(frame_index * config.work_queue_slot_words * size_of(u32)),
 		heavy_state_offset        = vk.DeviceSize(u64(frame_index) * u64(WORK_QUEUE_STATE_WORDS) * size_of(u32)),
 		coarse_state_offset       = vk.DeviceSize(u64(frame_index) * u64(config.coarse_work_queue_slot_words) * size_of(u32)),
-		rejected_offsets          = voxel_hiz_rejected_slot_offsets(frame_index),
 		rt_history_index          = voxel_rt.history_index,
 		entity_light_state_offset = vk.DeviceSize(u64(frame_slot) * u64(LIGHT_STATE_WORDS_PER_FRAME) * size_of(u32)),
 		entity_light_state_bytes  = vk.DeviceSize(u64(LIGHT_STATE_WORDS_PER_FRAME) * size_of(u32)),
@@ -261,12 +254,11 @@ render_graph_build_and_execute :: proc(
 	ctx.heavy_queue_readback = fg.frame_graph_import_buffer(&frame_graph, "heavy_queue_readback", voxel_gpu.heavy_queue_readback.handle)
 
 	rejected_buffer_usage := vk.BufferUsageFlags{.STORAGE_BUFFER, .INDIRECT_BUFFER, .TRANSFER_DST, .TRANSFER_SRC}
-	frames_count := u64(config.frames_in_flight)
 	ctx.rejected_full_chunks = fg.frame_graph_create_buffer(
 		&frame_graph,
 		"rejected_full_chunks",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
+			size  = vk.DeviceSize((u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -274,7 +266,7 @@ render_graph_build_and_execute :: proc(
 		&frame_graph,
 		"rejected_full_bricks",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity) * u64(BRICKS_PER_CHUNK)) * size_of(u32)),
+			size  = vk.DeviceSize((u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity) * u64(BRICKS_PER_CHUNK)) * size_of(u32)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -282,7 +274,7 @@ render_graph_build_and_execute :: proc(
 		&frame_graph,
 		"rejected_coarse_chunks",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity)) * size_of(u32)),
+			size  = vk.DeviceSize((u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity)) * size_of(u32)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -290,7 +282,7 @@ render_graph_build_and_execute :: proc(
 		&frame_graph,
 		"rejected_coarse_regions",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity) * u64(COARSE_REGIONS_PER_CHUNK)) * size_of(u32)),
+			size  = vk.DeviceSize((u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity) * u64(COARSE_REGIONS_PER_CHUNK)) * size_of(u32)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -298,7 +290,7 @@ render_graph_build_and_execute :: proc(
 		&frame_graph,
 		"rejected_heavy_chunks",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
+			size  = vk.DeviceSize((u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -306,7 +298,7 @@ render_graph_build_and_execute :: proc(
 		&frame_graph,
 		"rejected_heavy_items",
 		fg.Buffer_Desc {
-			size  = vk.DeviceSize(frames_count * (u64(HIZ_REJECTED_STATE_WORDS) * size_of(u32) + u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem))),
+			size  = vk.DeviceSize(u64(HIZ_REJECTED_STATE_WORDS) * size_of(u32) + u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem)),
 			usage = rejected_buffer_usage,
 		},
 	)
@@ -415,13 +407,30 @@ render_graph_build_and_execute :: proc(
 	}
 	compile_us := i64(time.duration_microseconds(time.tick_since(compile_start)))
 
-	sync_transient_handles(&frame_graph, &ctx)
-	if render_graph_transient_pool.generation != render_graph_descriptor_generation && has_world {
-		gpu_device_wait_idle()
-		rt_descriptor_set_write()
-		hiz_descriptor_set_write_all()
-		entity_light_descriptor_set_write()
-		render_graph_descriptor_generation = render_graph_transient_pool.generation
+	if has_world {
+		rejected_addresses := [6]vk.DeviceAddress {
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_full_chunks),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_full_bricks),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_coarse_chunks),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_coarse_regions),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_heavy_chunks),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.rejected_heavy_items),
+		}
+		voxel_hiz_update_globals(frame_index, hiz_active, rejected_addresses)
+
+		light_addresses := [8]vk.DeviceAddress {
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.entity_light_state),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.entity_light_instances),
+			gpu_buffer_device_address(voxel_entity_light.dynamic_entity_lights.handle),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.entity_light_id_table),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.entity_light_grid_headers),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.entity_light_grid_indices),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.di_reservoirs_a),
+			fg.frame_graph_get_buffer_address(app.vkDevice, &frame_graph, ctx.di_reservoirs_b),
+		}
+		rt_update_globals(frame_index, light_addresses)
+	} else {
+		voxel_hiz_update_globals(frame_index, false, {})
 	}
 
 	if TracingIsConnected() {
@@ -542,9 +551,9 @@ render_graph_bind_compute_descriptors :: proc(command_buffer: vk.CommandBuffer, 
 		.COMPUTE,
 		app.computePipelineLayout,
 		0,
-		4,
-		&ctx.bound_sets[0],
-		4,
+		1,
+		&voxel_gpu.descriptor_set,
+		2,
 		&ctx.dynamic_offsets[0],
 	)
 }
@@ -556,11 +565,271 @@ render_graph_bind_graphics_descriptors :: proc(command_buffer: vk.CommandBuffer,
 		.GRAPHICS,
 		app.graphicsPipelineLayout,
 		0,
-		4,
-		&ctx.bound_sets[0],
-		4,
+		1,
+		&voxel_gpu.descriptor_set,
+		2,
 		&ctx.dynamic_offsets[0],
 	)
+}
+
+@(private)
+render_graph_push_hiz_descriptors :: proc(
+	command_buffer: vk.CommandBuffer,
+	bind_point: vk.PipelineBindPoint,
+	layout: vk.PipelineLayout,
+	ctx: ^VoxelFrameGraphContext,
+) {
+	pyramid_view := voxel_hiz.pyramid_view if voxel_hiz.pyramid_view != 0 else voxel_rt.history_a.view
+	pyramid_sampler := voxel_hiz.minmax_sampler if voxel_hiz.minmax_sampler != 0 else voxel_gpu.texture_sampler
+	pyramid_info := vk.DescriptorImageInfo {
+		sampler     = pyramid_sampler,
+		imageView   = pyramid_view,
+		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+	}
+	hiz_globals_info := vk.DescriptorBufferInfo {
+		buffer = voxel_hiz.globals_ubo.handle,
+		offset = ctx.hiz_globals_offset,
+		range  = vk.DeviceSize(size_of(HiZGlobals)),
+	}
+	writes := [2]vk.WriteDescriptorSet {
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_HIZ_PYRAMID,
+			descriptorType  = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			pImageInfo      = &pyramid_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_HIZ_GLOBALS,
+			descriptorType  = .UNIFORM_BUFFER,
+			descriptorCount = 1,
+			pBufferInfo     = &hiz_globals_info,
+		},
+	}
+	fg.frame_graph_push_descriptors(command_buffer, bind_point, layout, 1, writes[:])
+}
+
+@(private)
+render_graph_push_light_build_descriptors :: proc(
+	command_buffer: vk.CommandBuffer,
+	ctx: ^VoxelFrameGraphContext,
+) {
+	rt_globals_info := vk.DescriptorBufferInfo {
+		buffer = voxel_rt.rt_globals_ubo.handle,
+		offset = ctx.rt_globals_offset,
+		range  = vk.DeviceSize(size_of(RtGlobals)),
+	}
+	writes := [1]vk.WriteDescriptorSet {
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_RT_GLOBALS,
+			descriptorType  = .UNIFORM_BUFFER,
+			descriptorCount = 1,
+			pBufferInfo     = &rt_globals_info,
+		},
+	}
+	fg.frame_graph_push_descriptors(command_buffer, .COMPUTE, app.computePipelineLayout, 1, writes[:])
+}
+
+@(private)
+render_graph_push_light_direct_descriptors :: proc(
+	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
+	ctx: ^VoxelFrameGraphContext,
+) {
+	gbuffer0_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer0),
+		imageLayout = .GENERAL,
+	}
+	gbuffer1_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer1),
+		imageLayout = .GENERAL,
+	}
+	gbuffer2_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer2),
+		imageLayout = .GENERAL,
+	}
+	direct_radiance_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.direct_radiance),
+		imageLayout = .GENERAL,
+	}
+	direct_filtered_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.direct_filtered),
+		imageLayout = .GENERAL,
+	}
+	rt_globals_info := vk.DescriptorBufferInfo {
+		buffer = voxel_rt.rt_globals_ubo.handle,
+		offset = ctx.rt_globals_offset,
+		range  = vk.DeviceSize(size_of(RtGlobals)),
+	}
+	writes := [6]vk.WriteDescriptorSet {
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER0,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer0_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER1,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer1_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER2,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer2_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_DIRECT_RADIANCE,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &direct_radiance_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_DIRECT_FILTERED,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &direct_filtered_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_RT_GLOBALS,
+			descriptorType  = .UNIFORM_BUFFER,
+			descriptorCount = 1,
+			pBufferInfo     = &rt_globals_info,
+		},
+	}
+	fg.frame_graph_push_descriptors(command_buffer, .COMPUTE, app.computePipelineLayout, 1, writes[:])
+}
+
+@(private)
+render_graph_push_rt_descriptors :: proc(
+	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
+	ctx: ^VoxelFrameGraphContext,
+) {
+	image_infos := [7]vk.DescriptorImageInfo {
+		{imageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer0), imageLayout = .GENERAL},
+		{imageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer1), imageLayout = .GENERAL},
+		{imageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer2), imageLayout = .GENERAL},
+		{imageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.rt_radiance), imageLayout = .GENERAL},
+		{imageView = voxel_rt.history_a.view, imageLayout = .GENERAL},
+		{imageView = voxel_rt.history_b.view, imageLayout = .GENERAL},
+		{imageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.rt_filtered_output), imageLayout = .GENERAL},
+	}
+	rt_globals_info := vk.DescriptorBufferInfo {
+		buffer = voxel_rt.rt_globals_ubo.handle,
+		offset = ctx.rt_globals_offset,
+		range  = vk.DeviceSize(size_of(RtGlobals)),
+	}
+	writes: [8]vk.WriteDescriptorSet
+	for binding in 0 ..< 7 {
+		writes[binding] = {
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = u32(binding),
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &image_infos[binding],
+		}
+	}
+	writes[7] = {
+		sType           = .WRITE_DESCRIPTOR_SET,
+		dstBinding      = FRAME_PUSH_BINDING_RT_GLOBALS,
+		descriptorType  = .UNIFORM_BUFFER,
+		descriptorCount = 1,
+		pBufferInfo     = &rt_globals_info,
+	}
+	fg.frame_graph_push_descriptors(command_buffer, .COMPUTE, app.computePipelineLayout, 1, writes[:])
+}
+
+@(private)
+render_graph_push_composite_descriptors :: proc(
+	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
+	ctx: ^VoxelFrameGraphContext,
+) {
+	filtered_view := voxel_rt.history_a.view
+	if ctx.gi_active {
+		filtered_view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.rt_filtered_output)
+	}
+	gbuffer0_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer0),
+		imageLayout = .GENERAL,
+	}
+	gbuffer1_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer1),
+		imageLayout = .GENERAL,
+	}
+	gbuffer2_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer2),
+		imageLayout = .GENERAL,
+	}
+	filtered_output_info := vk.DescriptorImageInfo {
+		imageView   = filtered_view,
+		imageLayout = .GENERAL,
+	}
+	direct_filtered_info := vk.DescriptorImageInfo {
+		imageView   = fg.frame_graph_get_vk_image_view(frame_graph, ctx.direct_filtered),
+		imageLayout = .GENERAL,
+	}
+	rt_globals_info := vk.DescriptorBufferInfo {
+		buffer = voxel_rt.rt_globals_ubo.handle,
+		offset = ctx.rt_globals_offset,
+		range  = vk.DeviceSize(size_of(RtGlobals)),
+	}
+	writes := [6]vk.WriteDescriptorSet {
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER0,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer0_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER1,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer1_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_GBUFFER2,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &gbuffer2_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_FILTERED_OUT,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &filtered_output_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_DIRECT_FILTERED,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &direct_filtered_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = FRAME_PUSH_BINDING_RT_GLOBALS,
+			descriptorType  = .UNIFORM_BUFFER,
+			descriptorCount = 1,
+			pBufferInfo     = &rt_globals_info,
+		},
+	}
+	fg.frame_graph_push_descriptors(command_buffer, .GRAPHICS, app.graphicsPipelineLayout, 1, writes[:])
 }
 
 @(private="file")
@@ -624,37 +893,4 @@ on_transient_vram_alloc :: proc(allocation_pointer: rawptr, memory_size: u64) {
 @(private="file")
 on_transient_vram_free :: proc(allocation_pointer: rawptr) {
 	tracing_vram_free(allocation_pointer)
-}
-
-@(private="file")
-sync_transient_handles :: proc(frame_graph: ^fg.Frame_Graph, ctx: ^VoxelFrameGraphContext) {
-	app.depthBuffer.vkImage = fg.frame_graph_get_vk_image(frame_graph, ctx.depth_buffer)
-	app.depthBuffer.vkImageView = fg.frame_graph_get_vk_image_view(frame_graph, ctx.depth_buffer)
-
-	voxel_rt.gbuffer0.image = fg.frame_graph_get_vk_image(frame_graph, ctx.gbuffer0)
-	voxel_rt.gbuffer0.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer0)
-	voxel_rt.gbuffer1.image = fg.frame_graph_get_vk_image(frame_graph, ctx.gbuffer1)
-	voxel_rt.gbuffer1.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer1)
-	voxel_rt.gbuffer2.image = fg.frame_graph_get_vk_image(frame_graph, ctx.gbuffer2)
-	voxel_rt.gbuffer2.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.gbuffer2)
-	voxel_rt.radiance.image = fg.frame_graph_get_vk_image(frame_graph, ctx.rt_radiance)
-	voxel_rt.radiance.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.rt_radiance)
-	voxel_rt.filtered_output.image = fg.frame_graph_get_vk_image(frame_graph, ctx.rt_filtered_output)
-	voxel_rt.filtered_output.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.rt_filtered_output)
-
-	voxel_hiz.rejected_full_chunks.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_full_chunks)
-	voxel_hiz.rejected_full_bricks.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_full_bricks)
-	voxel_hiz.rejected_coarse_chunks.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_coarse_chunks)
-	voxel_hiz.rejected_coarse_regions.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_coarse_regions)
-	voxel_hiz.rejected_heavy_chunks.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_heavy_chunks)
-	voxel_hiz.rejected_heavy_items.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.rejected_heavy_items)
-
-	voxel_entity_light.light_instances.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.entity_light_instances)
-	voxel_entity_light.light_id_table.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.entity_light_id_table)
-	voxel_entity_light.light_grid_headers.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.entity_light_grid_headers)
-	voxel_entity_light.light_grid_indices.handle = fg.frame_graph_get_vk_buffer(frame_graph, ctx.entity_light_grid_indices)
-	voxel_entity_light.direct_radiance.image = fg.frame_graph_get_vk_image(frame_graph, ctx.direct_radiance)
-	voxel_entity_light.direct_radiance.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.direct_radiance)
-	voxel_entity_light.direct_filtered.image = fg.frame_graph_get_vk_image(frame_graph, ctx.direct_filtered)
-	voxel_entity_light.direct_filtered.view = fg.frame_graph_get_vk_image_view(frame_graph, ctx.direct_filtered)
 }

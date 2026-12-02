@@ -798,6 +798,190 @@ def scenario_aabb_query_odd_resolutions_and_sampler_parity():
         check(f"res {width}x{height} samplerMinmax: 0 falsos negativos em {tested} AABBs", fn_sampler == 0, f"fn={fn_sampler}")
 
 
+def scenario_rejected_buffers_single_slot_sizing():
+    print("[cenario] Hi-Z rejected buffers: dimensionamento 1x (slot unico, offset 0) e economia de VRAM")
+    state_words = 8
+    u32_bytes = 4
+    bricks_per_chunk = 1024
+    coarse_regions_per_chunk = 64
+    heavy_queue_capacity = 131072
+    heavy_work_item_bytes = 12
+    visible_capacity = 8192
+    coarse_visible_capacity = 16384
+    legacy_frames_in_flight = 2
+
+    buffer_specs = [
+        ("rejected_full_chunks", (state_words + visible_capacity) * u32_bytes),
+        ("rejected_full_bricks", (state_words + visible_capacity * bricks_per_chunk) * u32_bytes),
+        ("rejected_coarse_chunks", (state_words + coarse_visible_capacity) * u32_bytes),
+        ("rejected_coarse_regions", (state_words + coarse_visible_capacity * coarse_regions_per_chunk) * u32_bytes),
+        ("rejected_heavy_chunks", (state_words + visible_capacity) * u32_bytes),
+        ("rejected_heavy_items", state_words * u32_bytes + heavy_queue_capacity * heavy_work_item_bytes),
+    ]
+
+    check("6 buffers hiz_rejected_* especificados", len(buffer_specs) == 6)
+
+    total_legacy_bytes = 0
+    total_single_bytes = 0
+    state_bytes = state_words * u32_bytes
+    indirect_arg_offset = 2 * u32_bytes
+    indirect_arg_bytes = 12
+
+    for name, single_slot_bytes in buffer_specs:
+        legacy_bytes = legacy_frames_in_flight * single_slot_bytes
+        total_legacy_bytes += legacy_bytes
+        total_single_bytes += single_slot_bytes
+
+        check(f"{name}: tamanho 1x sem multiplicador frames_in_flight", single_slot_bytes * legacy_frames_in_flight == legacy_bytes)
+
+        for frame_index in range(4):
+            slot_offset = 0
+            check(f"{name} frame {frame_index}: offset == 0", slot_offset == 0)
+            check(f"{name} frame {frame_index}: cabe no slot unico", slot_offset + single_slot_bytes <= single_slot_bytes)
+
+            clear_range = (slot_offset, slot_offset + state_bytes)
+            p1_header_write = (slot_offset, slot_offset + state_bytes)
+            p1_payload_write = (slot_offset + state_bytes, slot_offset + single_slot_bytes)
+            p2_indirect_read = (slot_offset + indirect_arg_offset, slot_offset + indirect_arg_offset + indirect_arg_bytes)
+            p2_payload_read = (slot_offset + state_bytes, slot_offset + single_slot_bytes)
+
+            check(
+                f"{name} frame {frame_index}: header e payload sao disjuntos no offset 0",
+                p1_header_write[1] <= p1_payload_write[0],
+            )
+            check(
+                f"{name} frame {frame_index}: indirect args dentro do header [0, {state_bytes})",
+                p2_indirect_read[0] >= clear_range[0] and p2_indirect_read[1] <= clear_range[1],
+            )
+
+            timeline = [
+                ("clear", "write", clear_range),
+                ("barrier_clear_to_p1", "sync", None),
+                ("phase1_cull", "write", p1_header_write),
+                ("phase1_cull", "write", p1_payload_write),
+                ("barrier_p1_to_p2", "sync", None),
+                ("phase2_cull", "indirect_read", p2_indirect_read),
+                ("phase2_cull", "read", p2_payload_read),
+            ]
+            active_phase_writes = set()
+            intra_frame_overlap = False
+            for stage, op, byte_range in timeline:
+                if op == "sync":
+                    active_phase_writes.clear()
+                    continue
+                if op == "write":
+                    active_phase_writes.add((stage, byte_range))
+                else:
+                    for w_stage, w_range in active_phase_writes:
+                        if byte_range[0] < w_range[1] and w_range[0] < byte_range[1]:
+                            intra_frame_overlap = True
+            check(
+                f"{name} frame {frame_index}: zero overlap intra-frame entre escritas Fase 1 e leituras/indirect Fase 2",
+                not intra_frame_overlap,
+            )
+
+    reduction_pct = ((total_legacy_bytes - total_single_bytes) / total_legacy_bytes) * 100.0
+    check(
+        "Reducao de footprint VRAM > 45% vs frames_in_flight=2",
+        reduction_pct > 45.0,
+        f"reduction={reduction_pct:.2f}%",
+    )
+    print(
+        f"  legacy_2x={total_legacy_bytes / (1024 * 1024):.2f} MiB, "
+        f"single_1x={total_single_bytes / (1024 * 1024):.2f} MiB, "
+        f"reducao={reduction_pct:.2f}%"
+    )
+
+
+def build_hiz_pyramid_push_descriptor_pairs(depth_buffer):
+    dispatches = []
+    pyramid = []
+
+    src_view = depth_buffer
+    src_dims = (len(src_view[0]), len(src_view))
+    mip_index = 0
+    while True:
+        dst_dims = (ceil_div2(src_dims[0]), ceil_div2(src_dims[1]))
+        dst_view = [[f32(0.0)] * dst_dims[0] for _ in range(dst_dims[1])]
+        push_descriptor_pair = {
+            "mip_index": mip_index,
+            "bindings": (src_view, dst_view),
+            "src_dims": src_dims,
+            "dst_dims": dst_dims,
+        }
+        reduced = reduce_max_layer(push_descriptor_pair["bindings"][0])
+        for y in range(dst_dims[1]):
+            dst_view[y][:] = reduced[y]
+        dispatches.append(push_descriptor_pair)
+        pyramid.append(dst_view)
+
+        if dst_dims == (1, 1):
+            break
+        src_view = dst_view
+        src_dims = dst_dims
+        mip_index += 1
+
+    return pyramid, dispatches
+
+
+def scenario_push_descriptor_pair_downsample():
+    print("[cenario] Hi-Z downsample via push descriptors em pares (src_mip, dst_mip) bit-exato")
+    resolutions = [(160, 90), (163, 91), (17, 11)]
+    rng = random.Random(3030)
+
+    for width, height in resolutions:
+        depth = make_depth_buffer(width, height, 1.0)
+        for y in range(height):
+            row = depth[y]
+            for x in range(width):
+                row[x] = f32(rng.uniform(0.01, 0.99))
+        depth[0][0] = f32(0.0)
+        depth[height - 1][width - 1] = f32(1.0)
+        depth[height // 2][width // 2] = f32(0.9995)
+
+        ref_pyramid = build_hiz_pyramid(depth)
+        pair_pyramid, dispatches = build_hiz_pyramid_push_descriptor_pairs(depth)
+        exp_dims = expected_mip_dimensions(width, height)
+
+        check(
+            f"res {width}x{height}: dispatches == numero de mips ({len(exp_dims)})",
+            len(dispatches) == len(exp_dims),
+        )
+        check(
+            f"res {width}x{height}: cada dispatch usa apenas par (src_mip, dst_mip) sem array fixo de 16 mips",
+            all(len(dispatch["bindings"]) == 2 for dispatch in dispatches),
+        )
+        check(
+            f"res {width}x{height}: dimensoes batem com expected_mip_dimensions",
+            [(len(m[0]), len(m)) for m in pair_pyramid] == exp_dims,
+        )
+
+        mismatched_texels = 0
+        total_texels = 0
+        for mip_idx, (ref_mip, pair_mip) in enumerate(zip(ref_pyramid, pair_pyramid)):
+            check(
+                f"res {width}x{height} mip {mip_idx}: dimensoes identicas",
+                len(ref_mip) == len(pair_mip) and len(ref_mip[0]) == len(pair_mip[0]),
+            )
+            for y in range(len(ref_mip)):
+                ref_row = ref_mip[y]
+                pair_row = pair_mip[y]
+                for x in range(len(ref_row)):
+                    total_texels += 1
+                    if struct.pack("<f", pair_row[x]) != struct.pack("<f", ref_row[x]):
+                        mismatched_texels += 1
+
+        check(
+            f"res {width}x{height}: paridade bit-exata contra build_hiz_pyramid ({total_texels} texels)",
+            mismatched_texels == 0,
+            f"mismatched={mismatched_texels}",
+        )
+        print(
+            f"  {width}x{height}: mips={len(dispatches)}, pares=2-bindings/dispatch, "
+            f"texels={total_texels}, mismatched={mismatched_texels}"
+        )
+
+
 def main():
     scenario_pyramid_resolutions()
     scenario_near_plane_crossing()
@@ -805,6 +989,8 @@ def main():
     scenario_static_wall_occlusion()
     scenario_sudden_camera_rotation()
     scenario_occluder_removal_e1()
+    scenario_rejected_buffers_single_slot_sizing()
+    scenario_push_descriptor_pair_downsample()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

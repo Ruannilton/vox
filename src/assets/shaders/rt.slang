@@ -11,29 +11,6 @@ struct RayHit {
     bool   has_template_color;
 };
 
-struct RtGlobals {
-    column_major float4x4 previous_view_projection_matrix;
-    // xyzw = width, height, frame_index, flags
-    // flags (máscara de bits): bit 0 = GI ativa; bits 1..2 = debug_view (0 normal, 1 direto, 2 indireto); bit 4 = histórico válido
-    float4 viewport_and_flags;
-    // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: distância máxima de path tracing (u; 0 = desativado)
-    float4 gi_parameters;
-    float4 previous_camera_position;
-    uint   albedo_mip_level;
-    uint   padding_0;
-    uint   padding_1;
-    uint   padding_2;
-};
-
-[[vk::binding(0, 1)]] RWTexture2D<float4> gbuffer0_image;
-[[vk::binding(1, 1)]] RWTexture2D<float4> gbuffer1_image;
-[[vk::binding(2, 1)]] RWTexture2D<float4> gbuffer2_image;
-[[vk::binding(3, 1)]] RWTexture2D<float4> radiance_image;
-[[vk::binding(4, 1)]] RWTexture2D<float4> history_a_image;
-[[vk::binding(5, 1)]] RWTexture2D<float4> history_b_image;
-[[vk::binding(6, 1)]] RWTexture2D<float4> filtered_output_image;
-[[vk::binding(7, 1)]] ConstantBuffer<RtGlobals> rt_globals;
-
 static const uint RT_TRACE_ITERATION_LIMIT = 192;
 static const float RT_RAY_EPSILON          = 1e-3;
 static const float RT_STEP_EPSILON         = 1e-4;
@@ -466,14 +443,14 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         }
         int cell_index = entity_light_grid_cell_from_world(hit_point);
         if (cell_index >= 0) {
-            uint2 header = light_grid_headers[uint(cell_index)];
+            uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
             uint cell_count = header.y;
             if (cell_count > 0u) {
                 uint base_offset = header.x & 0xFFFFFu;
                 uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
                 uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
-                uint instance_index = light_grid_indices[base_offset + pick];
-                LightInstance instance = light_instances[instance_index];
+                uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
+                LightInstance instance = entity_light_instances_ptr()[instance_index];
                 uint packed_sample = 0u;
                 float3 sample_point = resolve_light_sample_point(instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
                 float3 local_radiance;

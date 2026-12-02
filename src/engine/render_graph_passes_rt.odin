@@ -77,7 +77,7 @@ render_graph_add_rt_passes :: proc(frame_graph: ^fg.Frame_Graph, ctx: ^VoxelFram
 @(private="file")
 execute_rt_trace_pass :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^fg.Frame_Graph, user_data: rawptr) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
-	dispatch_rt_compute_pass(command_buffer, frame_context, voxel_rt.rt_trace_pipeline)
+	dispatch_rt_compute_pass(command_buffer, frame_graph, frame_context, voxel_rt.rt_trace_pipeline)
 }
 
 @(private="file")
@@ -85,6 +85,7 @@ execute_rt_accumulate_pass :: proc(command_buffer: vk.CommandBuffer, frame_graph
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_rt_compute_pass(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_rt.accumulate_pipelines[frame_context.rt_history_index],
 	)
@@ -93,25 +94,26 @@ execute_rt_accumulate_pass :: proc(command_buffer: vk.CommandBuffer, frame_graph
 @(private="file")
 execute_rt_denoise_pass0 :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^fg.Frame_Graph, user_data: rawptr) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
-	dispatch_rt_denoise_pass(command_buffer, frame_context, 0)
+	dispatch_rt_denoise_pass(command_buffer, frame_graph, frame_context, 0)
 }
 
 @(private="file")
 execute_rt_denoise_pass1 :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^fg.Frame_Graph, user_data: rawptr) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
-	dispatch_rt_denoise_pass(command_buffer, frame_context, 1)
+	dispatch_rt_denoise_pass(command_buffer, frame_graph, frame_context, 1)
 }
 
 @(private="file")
 execute_rt_denoise_pass2 :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^fg.Frame_Graph, user_data: rawptr) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
-	dispatch_rt_denoise_pass(command_buffer, frame_context, 2)
+	dispatch_rt_denoise_pass(command_buffer, frame_graph, frame_context, 2)
 }
 
 @(private="file")
 execute_composite_pass :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^fg.Frame_Graph, user_data: rawptr) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	render_graph_bind_graphics_descriptors(command_buffer, frame_context)
+	render_graph_push_composite_descriptors(command_buffer, frame_graph, frame_context)
 	vk.CmdPushConstants(
 		command_buffer,
 		app.graphicsPipelineLayout,
@@ -127,20 +129,23 @@ execute_composite_pass :: proc(command_buffer: vk.CommandBuffer, frame_graph: ^f
 @(private="file")
 dispatch_rt_denoise_pass :: proc(
 	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
 	frame_context: ^VoxelFrameGraphContext,
 	pass_offset: u32,
 ) {
 	denoise_base := u32(3) if frame_context.rt_history_index == 0 else u32(0)
-	dispatch_rt_compute_pass(command_buffer, frame_context, voxel_rt.denoise_pipelines[denoise_base + pass_offset])
+	dispatch_rt_compute_pass(command_buffer, frame_graph, frame_context, voxel_rt.denoise_pipelines[denoise_base + pass_offset])
 }
 
 @(private="file")
 dispatch_rt_compute_pass :: proc(
 	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
 	frame_context: ^VoxelFrameGraphContext,
 	pipeline: vk.Pipeline,
 ) {
 	render_graph_bind_compute_descriptors(command_buffer, frame_context)
+	render_graph_push_rt_descriptors(command_buffer, frame_graph, frame_context)
 	vk.CmdPushConstants(
 		command_buffer,
 		app.computePipelineLayout,

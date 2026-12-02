@@ -59,3 +59,15 @@ gpu_buffer_destroy :: proc(buffer: ^GpuBuffer) {
 	vma.DestroyBuffer(app.vmaAllocator, buffer.handle, buffer.allocation)
 	buffer^ = {}
 }
+
+@(private)
+gpu_buffer_device_address :: proc(buffer: vk.Buffer) -> vk.DeviceAddress {
+	if buffer == 0 || app.vkDevice == nil || !app.device_buffer_device_address_supported {
+		return 0
+	}
+	address_info := vk.BufferDeviceAddressInfo {
+		sType  = .BUFFER_DEVICE_ADDRESS_INFO,
+		buffer = buffer,
+	}
+	return vk.GetBufferDeviceAddress(app.vkDevice, &address_info)
+}

@@ -1,16 +1,27 @@
-import common;
+struct HiZPushConstants {
+    uint source_width;
+    uint source_height;
+    uint destination_width;
+    uint destination_height;
+};
+
+[[vk::push_constant]] HiZPushConstants hiz_push;
+
+[[vk::binding(0, 0)]] Sampler2D depth_buffer_sampled;
+[[vk::binding(1, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hiz_src_mip;
+[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hiz_dst_mip;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void hiz_build_mip0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    uint2 destination_size = hiz_globals.hiz_dims.xy;
+    uint2 destination_size = uint2(hiz_push.destination_width, hiz_push.destination_height);
     if (dispatch_thread_id.x >= destination_size.x || dispatch_thread_id.y >= destination_size.y) {
         return;
     }
 
-    uint2 source_size = hiz_globals.full_dims.xy;
+    uint2 source_size = uint2(hiz_push.source_width, hiz_push.source_height);
     if (source_size.x == 0u || source_size.y == 0u) {
-        hiz_mips[0][int2(dispatch_thread_id.xy)] = 1.0;
+        hiz_dst_mip[int2(dispatch_thread_id.xy)] = 1.0;
         return;
     }
 
@@ -32,19 +43,16 @@ void hiz_build_mip0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         }
     }
 
-    hiz_mips[0][int2(dispatch_thread_id.xy)] = max_depth;
+    hiz_dst_mip[int2(dispatch_thread_id.xy)] = max_depth;
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void hiz_downsample(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    uint source_mip = push_constants.visible_chunk_offset;
-    uint destination_mip = push_constants.batch_job_offset;
-    uint source_width = push_constants.edit_job_offset;
-    uint source_height = push_constants.visible_chunk_capacity;
-
-    uint destination_width = max(1u, (source_width + 1u) >> 1u);
-    uint destination_height = max(1u, (source_height + 1u) >> 1u);
+    uint source_width = hiz_push.source_width;
+    uint source_height = hiz_push.source_height;
+    uint destination_width = hiz_push.destination_width;
+    uint destination_height = hiz_push.destination_height;
     if (dispatch_thread_id.x >= destination_width || dispatch_thread_id.y >= destination_height) {
         return;
     }
@@ -62,10 +70,10 @@ void hiz_downsample(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     float max_depth = 0.0;
     for (int source_y = start_y; source_y <= end_y; source_y++) {
         for (int source_x = start_x; source_x <= end_x; source_x++) {
-            float sample_depth = hiz_read_mip(source_mip, int2(source_x, source_y));
+            float sample_depth = hiz_src_mip[int2(source_x, source_y)];
             max_depth = max(max_depth, sample_depth);
         }
     }
 
-    hiz_write_mip(destination_mip, int2(dispatch_thread_id.xy), max_depth);
+    hiz_dst_mip[int2(dispatch_thread_id.xy)] = max_depth;
 }

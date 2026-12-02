@@ -31,13 +31,8 @@ RtScreenImage :: struct {
 }
 
 VoxelRt :: struct {
-	gbuffer0:                 RtScreenImage,
-	gbuffer1:                 RtScreenImage,
-	gbuffer2:                 RtScreenImage,
-	radiance:                 RtScreenImage,
 	history_a:                RtScreenImage,
 	history_b:                RtScreenImage,
-	filtered_output:          RtScreenImage,
 	rt_globals_ubo:           GpuBuffer,
 	rt_globals_ubo_mapped:    [^]u8,
 	rt_globals_alignment:     vk.DeviceSize,
@@ -80,7 +75,6 @@ voxel_rt_init :: proc() {
 
 	rt_composite_pipeline_create()
 	rt_trace_pipeline_create()
-	rt_descriptor_set_write()
 	voxel_rt.initialized = true
 	log.info("Recursos RT/GI inicializados")
 }
@@ -104,7 +98,6 @@ voxel_rt_resize :: proc() {
 	if !voxel_rt.initialized do return
 	rt_screen_images_destroy()
 	rt_screen_images_create(app.presentation.width, app.presentation.height)
-	rt_descriptor_set_write()
 	voxel_rt.history_valid = false
 }
 
@@ -119,11 +112,6 @@ rt_screen_images_create :: proc(width, height: u32) {
 rt_screen_images_destroy :: proc() {
 	rt_image_destroy(&voxel_rt.history_a)
 	rt_image_destroy(&voxel_rt.history_b)
-	voxel_rt.gbuffer0 = {}
-	voxel_rt.gbuffer1 = {}
-	voxel_rt.gbuffer2 = {}
-	voxel_rt.radiance = {}
-	voxel_rt.filtered_output = {}
 }
 
 @(private)
@@ -384,99 +372,7 @@ rt_trace_pipeline_create :: proc() {
 }
 
 @(private)
-rt_descriptor_set_write :: proc() {
-	fallback_view := voxel_rt.history_a.view
-	image_infos := [RT_DESCRIPTOR_BINDING_RT_GLOBALS]vk.DescriptorImageInfo {
-		{
-			imageView   = voxel_rt.gbuffer0.view if voxel_rt.gbuffer0.view != 0 else fallback_view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.gbuffer1.view if voxel_rt.gbuffer1.view != 0 else fallback_view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.gbuffer2.view if voxel_rt.gbuffer2.view != 0 else fallback_view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.radiance.view if voxel_rt.radiance.view != 0 else fallback_view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.history_a.view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.history_b.view,
-			imageLayout = .GENERAL,
-		},
-		{
-			imageView   = voxel_rt.filtered_output.view if voxel_rt.filtered_output.view != 0 else fallback_view,
-			imageLayout = .GENERAL,
-		},
-	}
-	writes: [RT_DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
-	for binding in 0 ..< RT_DESCRIPTOR_BINDING_RT_GLOBALS {
-		writes[binding] = {
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_gpu.descriptor_set_rt,
-			dstBinding      = u32(binding),
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_IMAGE,
-			descriptorCount = 1,
-			pImageInfo      = &image_infos[binding],
-		}
-	}
-	buffer_info := vk.DescriptorBufferInfo {
-		buffer = voxel_rt.rt_globals_ubo.handle,
-		offset = 0,
-		range  = voxel_rt.rt_globals_alignment,
-	}
-	writes[RT_DESCRIPTOR_BINDING_RT_GLOBALS] = {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstSet          = voxel_gpu.descriptor_set_rt,
-		dstBinding      = RT_DESCRIPTOR_BINDING_RT_GLOBALS,
-		dstArrayElement = 0,
-		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
-		descriptorCount = 1,
-		pBufferInfo     = &buffer_info,
-	}
-
-	sparse_buffers := [4]vk.Buffer {
-		voxel_gpu.sparse_template_descriptors.handle,
-		voxel_gpu.sparse_bitmasks.handle,
-		voxel_gpu.sparse_palettes.handle,
-		voxel_gpu.sparse_color_indices.handle,
-	}
-	sparse_buffer_infos: [4]vk.DescriptorBufferInfo
-	for buffer, index in sparse_buffers {
-		sparse_buffer_infos[index] = {
-			buffer = buffer,
-			offset = 0,
-			range  = vk.DeviceSize(vk.WHOLE_SIZE),
-		}
-		writes[RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS + index] = {
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_gpu.descriptor_set_rt,
-			dstBinding      = u32(RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS + index),
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_BUFFER,
-			descriptorCount = 1,
-			pBufferInfo     = &sparse_buffer_infos[index],
-		}
-	}
-	vk.UpdateDescriptorSets(
-		app.vkDevice,
-		RT_DESCRIPTOR_SET_BINDING_COUNT,
-		raw_data(&writes),
-		0,
-		nil,
-	)
-}
-
-@(private)
-rt_update_globals :: proc(frame_index: u32) {
+rt_update_globals :: proc(frame_index: u32, light_addresses: [8]vk.DeviceAddress) {
 	flags: u32 = 0
 	if voxel_rt.gi_enabled do flags |= RT_FLAG_GI_ENABLED
 	flags |= (voxel_rt.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT
@@ -500,7 +396,15 @@ rt_update_globals :: proc(frame_index: u32) {
 			voxel_rt.previous_camera_position.z,
 			0,
 		},
-		albedo_mip_level = albedo_mip_level,
+		albedo_mip_level              = albedo_mip_level,
+		light_state_address           = u64(light_addresses[0]),
+		light_instances_address       = u64(light_addresses[1]),
+		dynamic_entity_lights_address = u64(light_addresses[2]),
+		light_id_table_address        = u64(light_addresses[3]),
+		light_grid_headers_address    = u64(light_addresses[4]),
+		light_grid_indices_address    = u64(light_addresses[5]),
+		di_reservoirs_a_address       = u64(light_addresses[6]),
+		di_reservoirs_b_address       = u64(light_addresses[7]),
 	}
 	slot := voxel_rt.rt_globals_ubo_mapped[int(frame_index % config.frames_in_flight) *
 	int(voxel_rt.rt_globals_alignment):]

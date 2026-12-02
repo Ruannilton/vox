@@ -10,18 +10,6 @@ groupshared uint shared_chunk_item_total;
 groupshared uint shared_chunk_item_base;
 groupshared uint shared_chunk_rejected;
 
-uint hiz_frame_index() {
-    return push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity;
-}
-
-uint hiz_rejected_chunks_base_words() {
-    return hiz_frame_index() * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity);
-}
-
-uint hiz_rejected_bricks_base_words() {
-    return hiz_frame_index() * (HIZ_REJECTED_STATE_WORDS + push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK);
-}
-
 bool hiz_is_active() {
     return (hiz_globals.hiz_dims.w & HIZ_FLAG_VALID) != 0u;
 }
@@ -90,14 +78,14 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         return;
     }
 
-    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
+    uint* rejected_chunks = hiz_rejected_full_chunks_ptr();
     bool hiz_active = hiz_is_active();
     if (hiz_active && aabb_occluded_by_hiz(chunk_min, chunk_min + float3(CHUNK_SIZE), hiz_globals.prev_view_projection)) {
         if (thread == 0u) {
             uint rejected_position = 0u;
-            InterlockedAdd(hiz_rejected_full_chunks[rejected_chunks_base], 1u, rejected_position);
+            InterlockedAdd(rejected_chunks[0u], 1u, rejected_position);
             if (rejected_position < push_constants.visible_chunk_capacity) {
-                hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + rejected_position] = visible_index;
+                rejected_chunks[HIZ_REJECTED_STATE_WORDS + rejected_position] = visible_index;
                 shared_chunk_rejected = 1u;
             } else {
                 shared_chunk_rejected = 0u;
@@ -116,7 +104,7 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
 
     uint occupancy_base = chunk.storage_slot_index * OCCUPANCY_WORDS_PER_CHUNK;
     uint queue_base = work_queue_base_words();
-    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
     uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
     uint step_count = BRICKS_PER_CHUNK / 128u;
 
@@ -131,9 +119,9 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
             bool rejected_by_hiz = false;
             if (hiz_active && aabb_occluded_by_hiz(brick_min, brick_min + float3(BRICK_SIZE), hiz_globals.prev_view_projection)) {
                 uint rejected_position = 0u;
-                InterlockedAdd(hiz_rejected_full_bricks[rejected_bricks_base], 1u, rejected_position);
+                InterlockedAdd(rejected_bricks[0u], 1u, rejected_position);
                 if (rejected_position < max_bricks) {
-                    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_STATE_WORDS + rejected_position] =
+                    rejected_bricks[HIZ_REJECTED_STATE_WORDS + rejected_position] =
                         (visible_index & 0xFFFFu) | (brick_index << 16u);
                     rejected_by_hiz = true;
                 }
@@ -155,8 +143,8 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
 [numthreads(1, 1, 1)]
 void finalize_work_queue() {
     uint queue_base = work_queue_base_words();
-    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
-    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint* rejected_chunks_ptr = hiz_rejected_full_chunks_ptr();
+    uint* rejected_bricks_ptr = hiz_rejected_full_bricks_ptr();
     uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
 
     uint phase1_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
@@ -164,25 +152,25 @@ void finalize_work_queue() {
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 1] = 1u;
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD + 2] = 1u;
 
-    hiz_rejected_full_bricks[rejected_bricks_base + 5u] = phase1_count;
+    rejected_bricks_ptr[5u] = phase1_count;
 
-    uint rejected_chunks = min(hiz_rejected_full_chunks[rejected_chunks_base], push_constants.visible_chunk_capacity);
-    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD]     = rejected_chunks;
-    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
-    hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+    uint rejected_chunks = min(rejected_chunks_ptr[0u], push_constants.visible_chunk_capacity);
+    rejected_chunks_ptr[HIZ_REJECTED_INDIRECT_X_WORD]     = rejected_chunks;
+    rejected_chunks_ptr[HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    rejected_chunks_ptr[HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
 
-    uint rejected_bricks = min(hiz_rejected_full_bricks[rejected_bricks_base], max_bricks);
-    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD]     = (rejected_bricks + 63u) >> 6u;
-    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
-    hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
+    uint rejected_bricks = min(rejected_bricks_ptr[0u], max_bricks);
+    rejected_bricks_ptr[HIZ_REJECTED_INDIRECT_X_WORD]     = (rejected_bricks + 63u) >> 6u;
+    rejected_bricks_ptr[HIZ_REJECTED_INDIRECT_X_WORD + 1] = 1u;
+    rejected_bricks_ptr[HIZ_REJECTED_INDIRECT_X_WORD + 2] = 1u;
 }
 
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
     uint thread = local_id.x;
-    uint rejected_chunks_base = hiz_rejected_chunks_base_words();
-    uint visible_index = hiz_rejected_full_chunks[rejected_chunks_base + HIZ_REJECTED_STATE_WORDS + group_id.x];
+    uint* rejected_chunks = hiz_rejected_full_chunks_ptr();
+    uint visible_index = rejected_chunks[HIZ_REJECTED_STATE_WORDS + group_id.x];
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
 
     float3 chunk_min = float3(chunk.chunk_world_origin);
@@ -228,13 +216,13 @@ void build_work_queue_p2_chunks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
     uint rejected_index = group_id.x * 64u + local_id.x;
     uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
-    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
-    uint rejected_count = min(hiz_rejected_full_bricks[rejected_bricks_base], max_bricks);
+    uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
+    uint rejected_count = min(rejected_bricks[0u], max_bricks);
     if (rejected_index >= rejected_count) {
         return;
     }
 
-    uint packed_brick = hiz_rejected_full_bricks[rejected_bricks_base + HIZ_REJECTED_STATE_WORDS + rejected_index];
+    uint packed_brick = rejected_bricks[HIZ_REJECTED_STATE_WORDS + rejected_index];
     uint visible_index = packed_brick & 0xFFFFu;
     uint brick_index = (packed_brick >> 16u) & 1023u;
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
@@ -275,11 +263,11 @@ void build_work_queue_p2_bricks(uint3 group_id : SV_GroupID, uint3 local_id : SV
 [numthreads(1, 1, 1)]
 void finalize_work_queue_p2() {
     uint queue_base = work_queue_base_words();
-    uint rejected_bricks_base = hiz_rejected_bricks_base_words();
+    uint* rejected_bricks = hiz_rejected_full_bricks_ptr();
     uint max_bricks = push_constants.visible_chunk_capacity * BRICKS_PER_CHUNK;
 
     uint total_count = min(work_queue[queue_base + WORK_QUEUE_APPEND_COUNT_WORD], max_bricks);
-    uint phase1_count = hiz_rejected_full_bricks[rejected_bricks_base + 5u];
+    uint phase1_count = rejected_bricks[5u];
     uint phase2_count = total_count > phase1_count ? (total_count - phase1_count) : 0u;
 
     work_queue[queue_base + WORK_QUEUE_INDIRECT_X_WORD]     = total_count;
@@ -333,7 +321,7 @@ void build_brick_mesh(
     out indices uint3 tris[MESH_TRIANGLE_MAXIMUM],
     out vertices MeshVertex verts[MESH_VERTEX_MAXIMUM]
 ) {
-    uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_full_bricks[hiz_rejected_bricks_base_words() + 5u];
+    uint base_item = (MESH_PASS_PHASE == 0u) ? 0u : hiz_rejected_full_bricks_ptr()[5u];
     uint item             = work_queue[work_queue_base_words() + WORK_QUEUE_STATE_WORDS + base_item + group_id.x];
     uint visible_index    = item & 0xFFFFu;
     uint brick_idx        = (item >> 16u) & 1023u;

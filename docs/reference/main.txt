@@ -1,9 +1,9 @@
 package main
 	constants
-		VERSION_BUILD :: 55
+		VERSION_BUILD :: 56
 		VERSION_MAJOR :: 0
 		VERSION_MINOR :: 1
-		VERSION_STRING :: "0.1.55"
+		VERSION_STRING :: "0.1.56"
 
 	variables
 		debug_light_mode: u32 = 0
@@ -12,7 +12,7 @@ package main
 		voxel_engine: ^engine.VoxelEngine 
 
 	procedures
-		main :: proc() {...} /* main:main.odin!335 */
+		main :: proc() {...} /* main:main.odin!308 */
 		vk_check :: proc(result: vk.Result, location := #caller_location) {...} /* main:utils.odin!76 */
 
 

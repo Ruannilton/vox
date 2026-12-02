@@ -179,7 +179,7 @@ bind_compute_descriptors_and_push_constants :: proc(
 }
 
 @(private="file")
-dispatch_compute_pipeline :: proc(
+dispatch_build_compute_pipeline :: proc(
 	command_buffer: vk.CommandBuffer,
 	frame_context: ^VoxelFrameGraphContext,
 	pipeline: vk.Pipeline,
@@ -188,6 +188,7 @@ dispatch_compute_pipeline :: proc(
 	group_count_z: u32,
 ) {
 	bind_compute_descriptors_and_push_constants(command_buffer, frame_context)
+	render_graph_push_light_build_descriptors(command_buffer, frame_context)
 	vk.CmdBindPipeline(command_buffer, .COMPUTE, pipeline)
 	vk.CmdDispatch(command_buffer, group_count_x, group_count_y, group_count_z)
 }
@@ -195,12 +196,16 @@ dispatch_compute_pipeline :: proc(
 @(private="file")
 dispatch_screen_compute_pipeline :: proc(
 	command_buffer: vk.CommandBuffer,
+	frame_graph: ^fg.Frame_Graph,
 	frame_context: ^VoxelFrameGraphContext,
 	pipeline: vk.Pipeline,
 ) {
+	bind_compute_descriptors_and_push_constants(command_buffer, frame_context)
+	render_graph_push_light_direct_descriptors(command_buffer, frame_graph, frame_context)
+	vk.CmdBindPipeline(command_buffer, .COMPUTE, pipeline)
 	group_count_x := (frame_context.render_extent.width + 7) / 8
 	group_count_y := (frame_context.render_extent.height + 7) / 8
-	dispatch_compute_pipeline(command_buffer, frame_context, pipeline, group_count_x, group_count_y, 1)
+	vk.CmdDispatch(command_buffer, group_count_x, group_count_y, 1)
 }
 
 @(private="file")
@@ -241,6 +246,7 @@ execute_light_collect_emitters :: proc(
 ) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	bind_compute_descriptors_and_push_constants(command_buffer, frame_context)
+	render_graph_push_light_build_descriptors(command_buffer, frame_context)
 
 	frame_slot := frame_context.frame_index % config.frames_in_flight
 	dynamic_count := voxel_entity_light.submitted_entity_count[frame_slot]
@@ -266,7 +272,7 @@ execute_light_grid_count :: proc(
 ) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	instance_groups := (config.max_light_instances + 63) / 64
-	dispatch_compute_pipeline(
+	dispatch_build_compute_pipeline(
 		command_buffer,
 		frame_context,
 		voxel_entity_light.grid_count_pipeline,
@@ -283,7 +289,7 @@ execute_light_grid_allocate :: proc(
 	user_data: rawptr,
 ) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
-	dispatch_compute_pipeline(
+	dispatch_build_compute_pipeline(
 		command_buffer,
 		frame_context,
 		voxel_entity_light.grid_allocate_pipeline,
@@ -301,7 +307,7 @@ execute_light_grid_scatter :: proc(
 ) {
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	instance_groups := (config.max_light_instances + 63) / 64
-	dispatch_compute_pipeline(
+	dispatch_build_compute_pipeline(
 		command_buffer,
 		frame_context,
 		voxel_entity_light.grid_scatter_pipeline,
@@ -320,6 +326,7 @@ execute_light_direct_initial_temporal :: proc(
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_screen_compute_pipeline(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_entity_light.direct_initial_temporal_pipeline,
 	)
@@ -334,6 +341,7 @@ execute_light_direct_spatial :: proc(
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_screen_compute_pipeline(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_entity_light.direct_spatial_pipeline,
 	)
@@ -348,6 +356,7 @@ execute_light_direct_atrous_0 :: proc(
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_screen_compute_pipeline(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_entity_light.direct_atrous_pipelines[0],
 	)
@@ -362,6 +371,7 @@ execute_light_direct_atrous_1 :: proc(
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_screen_compute_pipeline(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_entity_light.direct_atrous_pipelines[1],
 	)
@@ -376,6 +386,7 @@ execute_light_direct_atrous_2 :: proc(
 	frame_context := cast(^VoxelFrameGraphContext)user_data
 	dispatch_screen_compute_pipeline(
 		command_buffer,
+		frame_graph,
 		frame_context,
 		voxel_entity_light.direct_atrous_pipelines[2],
 	)

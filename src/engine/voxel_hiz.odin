@@ -4,6 +4,7 @@ import "core:c"
 import "core:log"
 import vma "shared:vma"
 import vk "vendor:vulkan"
+import fg "../framegraph"
 
 HIZ_MAX_MIP_LEVELS :: 16
 HIZ_REJECTED_STATE_WORDS :: 8
@@ -12,17 +13,33 @@ HIZ_FLAG_USE_MINMAX_SAMPLER :: u32(2)
 HIZ_REJECTED_INDIRECT_X_WORD :: 2
 HIZ_P2_INDIRECT_X_WORD :: 5
 
-HiZGlobals :: struct {
-	prev_view_projection: matrix[4, 4]f32,
-	hiz_dims:             [4]u32,
-	full_dims:            [4]u32,
-	reserved:             [2][4]u32,
+HiZPushConstants :: struct {
+	source_width:       u32,
+	source_height:      u32,
+	destination_width:  u32,
+	destination_height: u32,
 }
 
-#assert(size_of(HiZGlobals) == 128)
+#assert(size_of(HiZPushConstants) == 16)
+
+HiZGlobals :: struct {
+	prev_view_projection:             matrix[4, 4]f32,
+	hiz_dims:                         [4]u32,
+	full_dims:                        [4]u32,
+	rejected_full_chunks_address:     u64,
+	rejected_full_bricks_address:     u64,
+	rejected_coarse_chunks_address:   u64,
+	rejected_coarse_regions_address:  u64,
+	rejected_heavy_chunks_address:    u64,
+	rejected_heavy_items_address:     u64,
+	padding_0:                        u64,
+	padding_1:                        u64,
+}
+
+#assert(size_of(HiZGlobals) == 160)
 #assert(offset_of(HiZGlobals, hiz_dims) == 64)
 #assert(offset_of(HiZGlobals, full_dims) == 80)
-#assert(offset_of(HiZGlobals, reserved) == 96)
+#assert(offset_of(HiZGlobals, rejected_full_chunks_address) == 96)
 
 VoxelHiZ :: struct {
 	pyramid_image:            vk.Image,
@@ -37,14 +54,6 @@ VoxelHiZ :: struct {
 	globals_ubo:              GpuBuffer,
 	globals_ubo_mapped:       [^]u8,
 	globals_alignment:        vk.DeviceSize,
-	rejected_full_chunks:     GpuBuffer,
-	rejected_full_bricks:     GpuBuffer,
-	rejected_coarse_chunks:   GpuBuffer,
-	rejected_coarse_regions:  GpuBuffer,
-	rejected_heavy_chunks:    GpuBuffer,
-	rejected_heavy_items:     GpuBuffer,
-	descriptor_pool:          vk.DescriptorPool,
-	descriptor_set:           vk.DescriptorSet,
 	hiz_shader_module:        vk.ShaderModule,
 	build_mip0_pipeline:      vk.Pipeline,
 	downsample_pipeline:      vk.Pipeline,
@@ -113,42 +122,6 @@ voxel_hiz_init :: proc() {
 
 	hiz_pyramid_create(app.presentation.width, app.presentation.height)
 
-	pool_sizes := [4]vk.DescriptorPoolSize {
-		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 2},
-		{type = .STORAGE_IMAGE, descriptorCount = HIZ_MAX_MIP_LEVELS},
-		{type = .UNIFORM_BUFFER_DYNAMIC, descriptorCount = 1},
-		{type = .STORAGE_BUFFER, descriptorCount = 6},
-	}
-	vk_check(
-		vk.CreateDescriptorPool(
-			app.vkDevice,
-			&vk.DescriptorPoolCreateInfo {
-				sType         = .DESCRIPTOR_POOL_CREATE_INFO,
-				poolSizeCount = len(pool_sizes),
-				pPoolSizes    = &pool_sizes[0],
-				maxSets       = 1,
-			},
-			nil,
-			&voxel_hiz.descriptor_pool,
-		),
-	)
-
-	hiz_set_layout := app.hizDescriptorSetLayout
-	vk_check(
-		vk.AllocateDescriptorSets(
-			app.vkDevice,
-			&vk.DescriptorSetAllocateInfo {
-				sType              = .DESCRIPTOR_SET_ALLOCATE_INFO,
-				descriptorPool     = voxel_hiz.descriptor_pool,
-				descriptorSetCount = 1,
-				pSetLayouts        = &hiz_set_layout,
-			},
-			&voxel_hiz.descriptor_set,
-		),
-	)
-
-	hiz_descriptor_set_write_all()
-
 	voxel_hiz.previous_view_projection = 1
 	voxel_hiz.previous_camera_position = {}
 	voxel_hiz.hiz_valid = false
@@ -168,9 +141,6 @@ voxel_hiz_destroy :: proc() {
 	if voxel_hiz.hiz_shader_module != {} {
 		vk.DestroyShaderModule(app.vkDevice, voxel_hiz.hiz_shader_module, nil)
 	}
-	if voxel_hiz.descriptor_pool != {} {
-		vk.DestroyDescriptorPool(app.vkDevice, voxel_hiz.descriptor_pool, nil)
-	}
 	hiz_pyramid_destroy()
 	gpu_buffer_destroy(&voxel_hiz.globals_ubo)
 	if voxel_hiz.minmax_sampler != {} && voxel_hiz.minmax_sampler != voxel_hiz.point_sampler {
@@ -186,7 +156,6 @@ voxel_hiz_resize :: proc() {
 	if !voxel_hiz.initialized do return
 	hiz_pyramid_destroy()
 	hiz_pyramid_create(app.presentation.width, app.presentation.height)
-	hiz_descriptor_set_write_images()
 	voxel_hiz.hiz_valid = false
 }
 
@@ -194,7 +163,7 @@ voxel_hiz_invalidate :: proc() {
 	voxel_hiz.hiz_valid = false
 }
 
-voxel_hiz_update_globals :: proc(frame_index: u32, hiz_active: bool) {
+voxel_hiz_update_globals :: proc(frame_index: u32, hiz_active: bool, rejected_addresses: [6]vk.DeviceAddress) {
 	if !voxel_hiz.initialized do return
 	flags: u32 = 0
 	if hiz_active && voxel_hiz.hiz_valid {
@@ -204,31 +173,59 @@ voxel_hiz_update_globals :: proc(frame_index: u32, hiz_active: bool) {
 		flags |= HIZ_FLAG_USE_MINMAX_SAMPLER
 	}
 	globals := HiZGlobals {
-		prev_view_projection = voxel_hiz.previous_view_projection,
-		hiz_dims             = {voxel_hiz.pyramid_width, voxel_hiz.pyramid_height, voxel_hiz.pyramid_mip_levels, flags},
-		full_dims            = {app.presentation.width, app.presentation.height, 0, 0},
+		prev_view_projection            = voxel_hiz.previous_view_projection,
+		hiz_dims                        = {voxel_hiz.pyramid_width, voxel_hiz.pyramid_height, voxel_hiz.pyramid_mip_levels, flags},
+		full_dims                       = {app.presentation.width, app.presentation.height, 0, 0},
+		rejected_full_chunks_address    = u64(rejected_addresses[0]),
+		rejected_full_bricks_address    = u64(rejected_addresses[1]),
+		rejected_coarse_chunks_address  = u64(rejected_addresses[2]),
+		rejected_coarse_regions_address = u64(rejected_addresses[3]),
+		rejected_heavy_chunks_address   = u64(rejected_addresses[4]),
+		rejected_heavy_items_address    = u64(rejected_addresses[5]),
 	}
 	slot_index := int(frame_index % config.frames_in_flight)
 	slot := voxel_hiz.globals_ubo_mapped[slot_index * int(voxel_hiz.globals_alignment):]
 	(cast(^HiZGlobals)&slot[0])^ = globals
 }
 
-voxel_hiz_record_mip_chain :: proc(cmd: vk.CommandBuffer, frame_index: u32) {
+voxel_hiz_record_mip_chain :: proc(cmd: vk.CommandBuffer, depth_view: vk.ImageView) {
 	if !voxel_hiz.initialized || voxel_hiz.pyramid_mip_levels == 0 do return
 
-	highlight_offset := u32(voxel_gpu.target_highlight_alignment) * frame_index
-	light_offset := u32(voxel_gpu.light_globals_alignment) * frame_index
-	rt_offset := u32(voxel_rt.rt_globals_alignment) * (frame_index % config.frames_in_flight)
-	hiz_offset := u32(voxel_hiz.globals_alignment) * (frame_index % config.frames_in_flight)
-	dynamic_offsets := [4]u32{highlight_offset, light_offset, rt_offset, hiz_offset}
-	bound_sets := [4]vk.DescriptorSet{
-		voxel_gpu.descriptor_set,
-		voxel_gpu.descriptor_set_rt,
-		voxel_hiz.descriptor_set,
-		voxel_entity_light.descriptor_set,
+	resolved_depth_view := depth_view if depth_view != 0 else voxel_hiz.pyramid_view
+	depth_image_info := vk.DescriptorImageInfo {
+		sampler     = voxel_hiz.point_sampler,
+		imageView   = resolved_depth_view,
+		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
 	}
-	vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 4, &bound_sets[0], 4, &dynamic_offsets[0])
+	mip0_image_info := vk.DescriptorImageInfo {
+		imageView   = voxel_hiz.pyramid_mip_views[0],
+		imageLayout = .GENERAL,
+	}
+	mip0_writes := [2]vk.WriteDescriptorSet {
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = 0,
+			descriptorType  = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			pImageInfo      = &depth_image_info,
+		},
+		{
+			sType           = .WRITE_DESCRIPTOR_SET,
+			dstBinding      = 2,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			pImageInfo      = &mip0_image_info,
+		},
+	}
+	fg.frame_graph_push_descriptors(cmd, .COMPUTE, app.hizPipelineLayout, 0, mip0_writes[:])
 
+	mip0_push := HiZPushConstants {
+		source_width       = app.presentation.width,
+		source_height      = app.presentation.height,
+		destination_width  = voxel_hiz.pyramid_width,
+		destination_height = voxel_hiz.pyramid_height,
+	}
+	vk.CmdPushConstants(cmd, app.hizPipelineLayout, {.COMPUTE}, 0, size_of(HiZPushConstants), &mip0_push)
 	vk.CmdBindPipeline(cmd, .COMPUTE, voxel_hiz.build_mip0_pipeline)
 	vk.CmdDispatch(cmd, (voxel_hiz.pyramid_width + 7) / 8, (voxel_hiz.pyramid_height + 7) / 8, 1)
 
@@ -257,13 +254,39 @@ voxel_hiz_record_mip_chain :: proc(cmd: vk.CommandBuffer, frame_index: u32) {
 
 		destination_width := max(u32(1), (source_width + 1) / 2)
 		destination_height := max(u32(1), (source_height + 1) / 2)
-		downsample_push := VoxelPushConstants {
-			visible_chunk_offset   = destination_mip - 1,
-			batch_job_offset       = destination_mip,
-			edit_job_offset        = source_width,
-			visible_chunk_capacity = source_height,
+		source_mip_info := vk.DescriptorImageInfo {
+			imageView   = voxel_hiz.pyramid_mip_views[destination_mip - 1],
+			imageLayout = .GENERAL,
 		}
-		vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &downsample_push)
+		destination_mip_info := vk.DescriptorImageInfo {
+			imageView   = voxel_hiz.pyramid_mip_views[destination_mip],
+			imageLayout = .GENERAL,
+		}
+		downsample_writes := [2]vk.WriteDescriptorSet {
+			{
+				sType           = .WRITE_DESCRIPTOR_SET,
+				dstBinding      = 1,
+				descriptorType  = .STORAGE_IMAGE,
+				descriptorCount = 1,
+				pImageInfo      = &source_mip_info,
+			},
+			{
+				sType           = .WRITE_DESCRIPTOR_SET,
+				dstBinding      = 2,
+				descriptorType  = .STORAGE_IMAGE,
+				descriptorCount = 1,
+				pImageInfo      = &destination_mip_info,
+			},
+		}
+		fg.frame_graph_push_descriptors(cmd, .COMPUTE, app.hizPipelineLayout, 0, downsample_writes[:])
+
+		downsample_push := HiZPushConstants {
+			source_width       = source_width,
+			source_height      = source_height,
+			destination_width  = destination_width,
+			destination_height = destination_height,
+		}
+		vk.CmdPushConstants(cmd, app.hizPipelineLayout, {.COMPUTE}, 0, size_of(HiZPushConstants), &downsample_push)
 		vk.CmdBindPipeline(cmd, .COMPUTE, voxel_hiz.downsample_pipeline)
 		vk.CmdDispatch(cmd, (destination_width + 7) / 8, (destination_height + 7) / 8, 1)
 
@@ -271,18 +294,6 @@ voxel_hiz_record_mip_chain :: proc(cmd: vk.CommandBuffer, frame_index: u32) {
 		source_height = destination_height
 	}
 	voxel_hiz.pyramid_layout_ready = true
-}
-
-voxel_hiz_rejected_slot_offsets :: proc(frame_index: u32) -> [6]vk.DeviceSize {
-	slot_index := u64(frame_index % config.frames_in_flight)
-	return [6]vk.DeviceSize {
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity) * u64(BRICKS_PER_CHUNK)) * size_of(u32)),
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity)) * size_of(u32)),
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.coarse_visible_capacity) * u64(COARSE_REGIONS_PER_CHUNK)) * size_of(u32)),
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) + u64(config.visible_capacity)) * size_of(u32)),
-		vk.DeviceSize(slot_index * (u64(HIZ_REJECTED_STATE_WORDS) * size_of(u32) + u64(HEAVY_QUEUE_CAPACITY) * size_of(HeavyWorkItem))),
-	}
 }
 
 @(private="file")
@@ -322,7 +333,7 @@ voxel_hiz_pipelines_create :: proc() {
 			&vk.ComputePipelineCreateInfo {
 				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
 				stage  = build_mip0_stage,
-				layout = app.computePipelineLayout,
+				layout = app.hizPipelineLayout,
 			},
 			nil,
 			&voxel_hiz.build_mip0_pipeline,
@@ -336,7 +347,7 @@ voxel_hiz_pipelines_create :: proc() {
 			&vk.ComputePipelineCreateInfo {
 				sType  = .COMPUTE_PIPELINE_CREATE_INFO,
 				stage  = downsample_stage,
-				layout = app.computePipelineLayout,
+				layout = app.hizPipelineLayout,
 			},
 			nil,
 			&voxel_hiz.downsample_pipeline,
@@ -440,155 +451,4 @@ hiz_pyramid_destroy :: proc() {
 	voxel_hiz.pyramid_width = 0
 	voxel_hiz.pyramid_height = 0
 	voxel_hiz.pyramid_mip_levels = 0
-}
-
-@(private)
-hiz_descriptor_set_write_all :: proc() {
-	depth_view := app.depthBuffer.vkImageView if app.depthBuffer.vkImageView != 0 else voxel_hiz.pyramid_view
-	depth_image_info := vk.DescriptorImageInfo {
-		sampler     = voxel_hiz.point_sampler,
-		imageView   = depth_view,
-		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
-	}
-	pyramid_image_info := vk.DescriptorImageInfo {
-		sampler     = voxel_hiz.minmax_sampler,
-		imageView   = voxel_hiz.pyramid_view,
-		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
-	}
-	mip_image_infos: [HIZ_MAX_MIP_LEVELS]vk.DescriptorImageInfo
-	for mip_index in 0 ..< HIZ_MAX_MIP_LEVELS {
-		mip_view := voxel_hiz.pyramid_mip_views[mip_index] if u32(mip_index) < voxel_hiz.pyramid_mip_levels else voxel_hiz.pyramid_mip_views[0]
-		mip_image_infos[mip_index] = {
-			imageView   = mip_view,
-			imageLayout = .GENERAL,
-		}
-	}
-	globals_buffer_info := vk.DescriptorBufferInfo {
-		buffer = voxel_hiz.globals_ubo.handle,
-		offset = 0,
-		range  = voxel_hiz.globals_alignment,
-	}
-	fallback_buffer := voxel_gpu.dummy_buffer.handle
-	rejected_buffers := [6]vk.Buffer {
-		voxel_hiz.rejected_full_chunks.handle if voxel_hiz.rejected_full_chunks.handle != 0 else fallback_buffer,
-		voxel_hiz.rejected_full_bricks.handle if voxel_hiz.rejected_full_bricks.handle != 0 else fallback_buffer,
-		voxel_hiz.rejected_coarse_chunks.handle if voxel_hiz.rejected_coarse_chunks.handle != 0 else fallback_buffer,
-		voxel_hiz.rejected_coarse_regions.handle if voxel_hiz.rejected_coarse_regions.handle != 0 else fallback_buffer,
-		voxel_hiz.rejected_heavy_chunks.handle if voxel_hiz.rejected_heavy_chunks.handle != 0 else fallback_buffer,
-		voxel_hiz.rejected_heavy_items.handle if voxel_hiz.rejected_heavy_items.handle != 0 else fallback_buffer,
-	}
-	rejected_buffer_infos: [6]vk.DescriptorBufferInfo
-	for buffer_handle, index in rejected_buffers {
-		rejected_buffer_infos[index] = {
-			buffer = buffer_handle,
-			offset = 0,
-			range  = vk.DeviceSize(vk.WHOLE_SIZE),
-		}
-	}
-
-	descriptor_writes: [HIZ_DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet
-	descriptor_writes[HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED] = {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstSet          = voxel_hiz.descriptor_set,
-		dstBinding      = HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED,
-		dstArrayElement = 0,
-		descriptorType  = .COMBINED_IMAGE_SAMPLER,
-		descriptorCount = 1,
-		pImageInfo      = &depth_image_info,
-	}
-	descriptor_writes[HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED] = {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstSet          = voxel_hiz.descriptor_set,
-		dstBinding      = HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED,
-		dstArrayElement = 0,
-		descriptorType  = .COMBINED_IMAGE_SAMPLER,
-		descriptorCount = 1,
-		pImageInfo      = &pyramid_image_info,
-	}
-	descriptor_writes[HIZ_DESCRIPTOR_BINDING_MIPS] = {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstSet          = voxel_hiz.descriptor_set,
-		dstBinding      = HIZ_DESCRIPTOR_BINDING_MIPS,
-		dstArrayElement = 0,
-		descriptorType  = .STORAGE_IMAGE,
-		descriptorCount = HIZ_MAX_MIP_LEVELS,
-		pImageInfo      = &mip_image_infos[0],
-	}
-	descriptor_writes[HIZ_DESCRIPTOR_BINDING_GLOBALS] = {
-		sType           = .WRITE_DESCRIPTOR_SET,
-		dstSet          = voxel_hiz.descriptor_set,
-		dstBinding      = HIZ_DESCRIPTOR_BINDING_GLOBALS,
-		dstArrayElement = 0,
-		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
-		descriptorCount = 1,
-		pBufferInfo     = &globals_buffer_info,
-	}
-	for index in 0 ..< 6 {
-		descriptor_writes[HIZ_DESCRIPTOR_BINDING_REJECTED_START + index] = {
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_hiz.descriptor_set,
-			dstBinding      = u32(HIZ_DESCRIPTOR_BINDING_REJECTED_START + index),
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_BUFFER,
-			descriptorCount = 1,
-			pBufferInfo     = &rejected_buffer_infos[index],
-		}
-	}
-
-	vk.UpdateDescriptorSets(app.vkDevice, u32(len(descriptor_writes)), raw_data(&descriptor_writes), 0, nil)
-}
-
-@(private="file")
-hiz_descriptor_set_write_images :: proc() {
-	depth_view := app.depthBuffer.vkImageView if app.depthBuffer.vkImageView != 0 else voxel_hiz.pyramid_view
-	depth_image_info := vk.DescriptorImageInfo {
-		sampler     = voxel_hiz.point_sampler,
-		imageView   = depth_view,
-		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
-	}
-	pyramid_image_info := vk.DescriptorImageInfo {
-		sampler     = voxel_hiz.minmax_sampler,
-		imageView   = voxel_hiz.pyramid_view,
-		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
-	}
-	mip_image_infos: [HIZ_MAX_MIP_LEVELS]vk.DescriptorImageInfo
-	for mip_index in 0 ..< HIZ_MAX_MIP_LEVELS {
-		mip_view := voxel_hiz.pyramid_mip_views[mip_index] if u32(mip_index) < voxel_hiz.pyramid_mip_levels else voxel_hiz.pyramid_mip_views[0]
-		mip_image_infos[mip_index] = {
-			imageView   = mip_view,
-			imageLayout = .GENERAL,
-		}
-	}
-
-	descriptor_writes := [3]vk.WriteDescriptorSet {
-		{
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_hiz.descriptor_set,
-			dstBinding      = HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED,
-			dstArrayElement = 0,
-			descriptorType  = .COMBINED_IMAGE_SAMPLER,
-			descriptorCount = 1,
-			pImageInfo      = &depth_image_info,
-		},
-		{
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_hiz.descriptor_set,
-			dstBinding      = HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED,
-			dstArrayElement = 0,
-			descriptorType  = .COMBINED_IMAGE_SAMPLER,
-			descriptorCount = 1,
-			pImageInfo      = &pyramid_image_info,
-		},
-		{
-			sType           = .WRITE_DESCRIPTOR_SET,
-			dstSet          = voxel_hiz.descriptor_set,
-			dstBinding      = HIZ_DESCRIPTOR_BINDING_MIPS,
-			dstArrayElement = 0,
-			descriptorType  = .STORAGE_IMAGE,
-			descriptorCount = HIZ_MAX_MIP_LEVELS,
-			pImageInfo      = &mip_image_infos[0],
-		},
-	}
-
-	vk.UpdateDescriptorSets(app.vkDevice, u32(len(descriptor_writes)), raw_data(&descriptor_writes), 0, nil)
 }

@@ -494,9 +494,9 @@ A saída do fragment deixou de ser a cor final: o pass principal escreve um **G-
 
 Alpha-test, UVs, fallback triplanar, `template_colors`, normais por derivadas, depth pre-pass e comparação `LESS_OR_EQUAL` são preservados; metallic/roughness vêm de `base_metallic`/`base_roughness` (textura PBR real fica para a evolução B7). O céu é marcado por `block_id == 0` no G-buffer 0 (slot AR nunca é renderizado nem reciclado) — o composite o pinta com a cor de clear da baseline. Highlight da mira aplicado no composite por `floor(world_position)`.
 
-### 16.2 Descriptor set 1 e RtGlobals
+### 16.2 Set 1 (Push Descriptors) e `RtGlobals`
 
-Sem nenhum binding novo no set 0 (0..33 ocupados). O set 1 é dedicado ao RT/GI, stages COMPUTE|FRAGMENT, com imagens de tela como STORAGE_IMAGE em layout GENERAL: bindings 0..2 = G-buffer 0/1/2, 3 = radiância, 4/5 = histórico A/B (ping-pong RGBA16F), 6 = saída filtrada, 7 = UBO `RtGlobals` dinâmico por frame em voo. `RtGlobals` (**128 B**, `#assert(size_of(RtGlobals) == 128)`) carrega: VP anterior, `viewport_and_flags` (bit 0 = GI, bits 1..2 = debug composite, bit 4 = histórico válido), `gi_parameters` (alpha 0,05, `t_max` secundário 64 u, reset de histórico, distância máxima de path tracing), `previous_camera_position`, `albedo_mip_level` (`u32` @ offset 112 — último mip da cadeia, VS-29) e 3 palavras de padding. Push constants permanecem em 92 B.
+O **Set 1** (`framePushDescriptorSetLayout`, `VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT`, 12 bindings `0..11`) substituiu os antigos Sets 1, 2 e 3 estáticos: bindings `0..6` = G-buffer 0/1/2, `radiance`, `history_a`/`history_b` (ping-pong RGBA16F) e `filtered_output`; bindings `7..8` = `direct_radiance`/`direct_filtered` (`RGBA16F`); binding `9` = `hiz_pyramid_sampled`; binding `10` = `rt_globals` (`UNIFORM_BUFFER` com offset por frame); binding `11` = `hiz_globals` (`UNIFORM_BUFFER` com offset por frame). Os 4 buffers persistentes `sparse_*` ficam em Set 0 (`42..45`, `DESCRIPTOR_SET_BINDING_COUNT = 46`). `RtGlobals` (**192 B**, `#assert(size_of(RtGlobals) == 192)`) carrega: VP anterior, `viewport_and_flags`, `gi_parameters`, `previous_camera_position`, `albedo_mip_level` (`u32` @ offset 112), 3 palavras de padding e os 8 endereços BDA (`uint64_t` @ 128..184) de `light_state`, `light_instances`, `dynamic_entity_lights`, `light_id_table`, `light_grid_headers`, `light_grid_indices`, `di_reservoirs_a` e `di_reservoirs_b` (requer `shaderInt64 = true` e `bufferDeviceAddress = true`). Push constants permanecem em 92 B.
 
 ### 16.3 Passes RT (todos dispatch 8×8 no command buffer gráfico)
 
@@ -545,29 +545,14 @@ Zones CPU: `lod_streaming`, `lod_claim_batch`, `lod_completion`, `lod_publish`, 
 
 Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e paredes sem introduzir pop-in de 1 frame em rotações rápidas ou edições E1, os três pipelines de raster (`full`, `coarse` e `heavy`) executam **Two-Phase Occlusion Culling** usando uma pirâmide Hi-Z em `R32_SFLOAT` (`MAX`, Standard-Z `LESS`, clear `1.0`).
 
-### 18.1 Descriptor Set 2 e `HiZGlobals`
+### 18.1 Push Descriptors Hi-Z, `HiZGlobals` (160 B) e Buffers `hiz_rejected_*` 1×
 
-`app.hizDescriptorSetLayout` (`src/engine/engine_vukan.odin`) expõe o Set 2 para `COMPUTE | MESH_EXT | FRAGMENT` nos layouts gráfico e de compute, mantendo `PushConstants` em **92 B** (4 offsets dinâmicos no bind: `target_highlight`, `light_globals`, `rt_globals`, `hiz_globals`):
-
-| Binding | Recurso (`voxel_hiz.odin` / `common.slang`) | Tipo Vulkan | Papel |
-|---|---|---|---|
-| 0 | `depth_buffer_sampled` | `COMBINED_IMAGE_SAMPLER` | Depth buffer `D32_SFLOAT` (`USAGE_SAMPLED`) com `point_sampler` (`NEAREST`, `CLAMP_TO_EDGE`) |
-| 1 | `hiz_pyramid_sampled` | `COMBINED_IMAGE_SAMPLER` | Pirâmide `R32_SFLOAT` com `minmax_sampler` (`VK_SAMPLER_REDUCTION_MODE_MAX` quando `samplerFilterMinmax` ativo; fallback `point_sampler`) |
-| 2 | `hiz_mips[16]` | `STORAGE_IMAGE` (`r32f`) | Array de `ImageView`s por mip (`HIZ_MAX_MIP_LEVELS = 16`, layout `GENERAL` durante build) |
-| 3 | `hiz_globals` | `UNIFORM_BUFFER_DYNAMIC` | `HiZGlobals` (128 B × `frames_in_flight`, alinhado a `max(256, minUniformBufferOffsetAlignment)`) |
-| 4 | `hiz_rejected_full_chunks` | `STORAGE_BUFFER` | Estado (8 words) + índices de chunks full rejeitados na Fase 1 (`visible_capacity`) |
-| 5 | `hiz_rejected_full_bricks` | `STORAGE_BUFFER` | Estado (8 words, word 5 = `phase1_count`) + bricks full rejeitados (`visible_capacity × 1024`) |
-| 6 | `hiz_rejected_coarse_chunks` | `STORAGE_BUFFER` | Estado (8 words) + chunks coarse rejeitados (`coarse_visible_capacity`) |
-| 7 | `hiz_rejected_coarse_regions` | `STORAGE_BUFFER` | Estado (8 words, word 5 = `phase1_count`) + regiões coarse rejeitadas (`coarse_visible_capacity × 64`) |
-| 8 | `hiz_rejected_heavy_chunks` | `STORAGE_BUFFER` | Estado (8 words) + chunks heavy rejeitados (`visible_capacity`) |
-| 9 | `hiz_rejected_heavy_items` | `STORAGE_BUFFER` | Estado (8 words, word 5 = `phase1_count`) + `HeavyWorkItem`s rejeitados (`HEAVY_QUEUE_CAPACITY × 3` words) |
-
-`HiZGlobals` (**128 B**, `#assert(size_of(HiZGlobals) == 128)` em `src/engine/voxel_hiz.odin`): `prev_view_projection` (`float4x4` @0), `hiz_dims` (`pyramid_width, pyramid_height, pyramid_mip_levels, flags` @64 — `HIZ_FLAG_VALID = 1`, `HIZ_FLAG_USE_MINMAX_SAMPLER = 2`), `full_dims` (`presentation.width, presentation.height, 0, 0` @80) e `reserved[2]` @96.
+`app.hizPushDescriptorSetLayout` / `app.hizPipelineLayout` (`src/engine/engine_vukan.odin`) são dedicados ao `hiz.slang` standalone (3 Push Descriptors: `0` = `depth_buffer_sampled`, `1` = `hiz_src_mip`, `2` = `hiz_dst_mip`; push constants de **16 B** `HiZPushConstants`). Nos shaders de culling/raster (`render.slang`, `lod.slang`, `heavy.slang`), `hiz_pyramid_sampled` (binding `9`) e `hiz_globals` (binding `11`) são enviados via Set 1 Push Descriptors, enquanto os 6 buffers transientes `hiz_rejected_*` são alocados em **1×** (slot único por frame, offset `0`, economizando **32,14 MiB** de VRAM transiente) e acessados via **BDA (`uint*`)** a partir de `HiZGlobals` (**160 B**, `#assert(size_of(HiZGlobals) == 160)`): `prev_view_projection` (@0), `hiz_dims` (@64), `full_dims` (@80) e os 6 endereços `uint64_t` `rejected_*_address` (@96..136).
 
 ### 18.2 Pirâmide `R32_SFLOAT` e teste conservador (`hiz.slang` / `common.slang`)
 
 - **Dimensões:** `pyramid_width = max(1, (width + 1) / 2)`, `pyramid_height = max(1, (height + 1) / 2)`, cadeia completa até `1×1` (`<= 16` mips).
-- **Construção (`src/assets/shaders/hiz.slang`, `numthreads(8, 8, 1)`):** `hiz_build_mip0` lê `depth_buffer_sampled` e grava o `max` no mip 0; `hiz_downsample` reduz mip `k-1` → mip `k` via `hiz_read_mip`/`hiz_write_mip` usando push constants para índices/dimensões. Quando a dimensão fonte é ímpar, a pegada amplia conservadoramente para `3×3` (`start = base - 1`) para não descartar texels de borda.
+- **Construção (`src/assets/shaders/hiz.slang`, `numthreads(8, 8, 1)`):** `hiz_build_mip0` lê `depth_buffer_sampled` e grava o `max` no mip 0 (`hiz_dst_mip`); `hiz_downsample` reduz par `(hiz_src_mip, hiz_dst_mip)` via Push Descriptors (bindings 1 e 2) e `HiZPushConstants` (16 B). Quando a dimensão fonte é ímpar, a pegada amplia conservadoramente para `3×3` (`start = base - 1`) para não descartar texels de borda.
 - **Teste AABB (`aabb_occluded_by_hiz` em `common.slang`):** projeta os 8 cantos do AABB; se qualquer canto tiver `clip.w <= 0` ou `clip.z <= 0`, retorna `false` (conservador). Calcula UV clampado em `[0, 1]²`, `minimum_depth`, seleciona `mip_level = clamp(ceil(log2(max(rect_w, rect_h))), 0, mip_count - 1)` (elevando `+1` se o footprint ainda exceder 2×2 texels) e lê `hiz_maximum_depth` via `SampleLevel` com sampler `MAX` (ou fallback determinístico 4× `Load` quando `!app.device_sampler_filter_minmax_supported`). O AABB só é ocluído se `minimum_depth > hiz_maximum_depth`.
 
 ### 18.3 Orquestração Two-Phase, `[occlusion]` e controles
@@ -597,18 +582,9 @@ Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e p
 - **Coleta e coalescência (`src/assets/shaders/entity_light.slang`):** `light_collect_dynamic` copia `dynamic_entity_lights` (`MAX_DYNAMIC_ENTITY_LIGHTS = 1024`) para `light_instances[]`; `light_collect_chunks` (`19×11×19` workgroups de 32 threads) descarta chunks fora de `chunk_grid`, `EMPTY` ou com `sumário == 0` em 1 leitura, aplica flicker/pulso em GPU e coalesce `>= 2` blocos `Aura` idênticos no mesmo brick em 1 instância box (`intensity × sqrt(N)`), respeitando `max_light_instances` com contador de overflow explícito.
 - **Light Grid 3D (`64×32×64` células de `8×8×8 u`):** `light_grid_count` preenche contagens por célula e insere `(stable_id, idx + 1)` na tabela hash aberta `light_id_table` (`65.536` slots); `light_grid_allocate` reserva até `MAX_LIGHTS_PER_GRID_CELL = 256` por célula (`<= 1.048.576` índices); `light_grid_scatter` compacta os índices.
 
-### 19.3 Descriptor Set 3, Solver ReSTIR DI, Visibilidade e NEE
+### 19.3 Recursos via BDA / Push Descriptors, Solver ReSTIR DI, Visibilidade e NEE
 
-| Binding (Set 3) | Recurso (`voxel_entity_light.odin`) | Tipo Vulkan | Papel |
-|---|---|---|---|
-| 0 | `light_state` | `STORAGE_BUFFER` | Contadores por frame (instâncias, overflows, índices, células não vazias, entidades dinâmicas) + readback host |
-| 1 | `light_instances` | `STORAGE_BUFFER` | `LightInstance[]` coletadas no frame (`max_light_instances`) |
-| 2 | `dynamic_entity_lights` | `STORAGE_BUFFER` | Ring `frames_in_flight × 1024` preenchido na CPU |
-| 3 | `light_id_table` | `STORAGE_BUFFER` | Hash aberta `65.536 × uint2` (`stable_id → idx + 1`) |
-| 4 | `light_grid_headers` | `STORAGE_BUFFER` | `131.072 × uint2` (`base_offset|capacity`, `count`) |
-| 5 | `light_grid_indices` | `STORAGE_BUFFER` | Até `1.048.576` índices `u32` em `light_instances` |
-| 6 / 7 | `di_reservoirs_a` / `di_reservoirs_b` | `STORAGE_BUFFER` | Reservatórios ReSTIR DI `16 B/px` em ping-pong |
-| 8 / 9 | `direct_radiance_image` / `direct_filtered_image` | `STORAGE_IMAGE` (`RGBA16F`) | Saída espacial + filtragem à-trous consumida por `shade_surface` |
+Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_entity_lights`, `light_id_table`, `light_grid_headers`, `light_grid_indices`, `di_reservoirs_a`, `di_reservoirs_b`) são endereçados via **BDA (`uint64_t` em `RtGlobals`)**, enquanto `direct_radiance_image` (binding `7`) e `direct_filtered_image` (binding `8`) são enviados por **Push Descriptors no Set 1**.
 
 - **Solver direto:** quando `[lighting] direct_restir=true` (**F3**), `light_direct_initial_temporal` executa RIS na célula (varredura exata se `<= 8` luzes; `8` amostras caso contrário) + reuso temporal validado via `previous_view_projection_matrix` e `lookup_light_instance_by_stable_id` (zero ghosting em luzes móveis e remoção em 1 frame após E1); `light_direct_spatial` (3 vizinhos num raio de 10 px, somente leitura do reservatório atual) traça 1 shadow ray final; `light_direct_atrous_1..3` (passos `1/2/4` guiados por normal e plano tangente) produzem `direct_filtered_image`. Quando `direct_restir=false`, `light_direct_initial_temporal` avalia o fallback determinístico Top-8 (Top-4 com sombra) diretamente em `direct_filtered_image`.
 - **Visibilidade e GI NEE:** `trace_occluded_emitter` (`lighting.slang`) e `trace_ray` (`rt.slang`) checam `block_occludes_light` (`!TRANSPARENT || CAST_SHADOWS`), ignoram `ignore_emitter_voxel` e aplicam `shadow_distance_fade` (`shadow_max_distance` incluído em `desired_full_vision`, coarse `VS-27` sem raios). `rt_trace` amostra 1 luz da célula no hit secundário (NEE).
@@ -618,8 +594,8 @@ Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e p
 
 - **Pacote `src/framegraph/`:** `types.odin`, `builder.odin`, `compiler.odin`, `barriers.odin`, `executor.odin`, `transient_pool.odin`, `vulkan14.odin` (zero imports de `engine` ou `vendor:glfw`).
 - **Gerenciador de Filas (`src/engine/gpu_queues.odin`):** `GpuQueueManager` com mutex dedicado por fila (`gpu_queue_submit2`, `gpu_queue_present`, `gpu_queue_wait_idle`, `gpu_device_wait_idle`, `gpu_submit_one_time_commands`).
-- **Ponte da Engine (`src/engine/render_graph_bridge.odin` + `render_graph_passes_*.odin`):** `render_graph_build_and_execute` retorna `RenderGraphSubmitPlan` (`has_async_compute`, `split_graphics`, `inter_frame_async_wait_required`) para `src/main.odin`, emitindo os plots Tracy `fg_compile_us`, `fg_passes_total`, `fg_passes_culled`, `fg_barriers_count`, `fg_aliased_vram_saved_bytes`, `fg_transient_blocks`, `fg_transient_aliased_bytes`, `fg_transient_unaliased_bytes` e preservando 1:1 os timestamps `VS-05` do `telemetry_*.csv`.
-- **Camada Opt-in Vulkan 1.4:** `frame_graph_get_buffer_address` (`VK_KHR_buffer_device_address` / Vulkan 1.2) e `frame_graph_push_descriptors` (`vkCmdPushDescriptorSet` / Vulkan 1.4).
+- **Ponte da Engine (`src/engine/render_graph_bridge.odin` + `src/engine/frame_submit.odin` + `render_graph_passes_*.odin`):** `render_graph_build_and_execute` retorna `RenderGraphSubmitPlan` para `render_graph_submit_frame` (mantendo `src/main.odin` livre de `vendor:vulkan`), emitindo os plots Tracy `fg_compile_us`, `fg_passes_total`, `fg_passes_culled`, `fg_barriers_count`, `fg_aliased_vram_saved_bytes`, `fg_transient_blocks`, `fg_transient_aliased_bytes`, `fg_transient_unaliased_bytes` e preservando 1:1 os timestamps `VS-05` do `telemetry_*.csv`. Os passes de mundo e GPU foram modularizados em `render_graph_passes_{world,culling,raster}.odin` e `voxel_gpu{,_pipelines,_uploads,_debug}.odin`.
+- **Vulkan 1.4 Nativo (`Push Descriptors` + `BDA`):** `frame_graph_get_buffer_address` (`VK_KHR_buffer_device_address` / Vulkan 1.2 + `shaderInt64`) e `frame_graph_push_descriptors` (`vkCmdPushDescriptorSet` / Vulkan 1.4) alimentam Set 1 (`framePushDescriptorSetLayout`, 12 bindings) e `hizPipelineLayout` (3 bindings), eliminando pools estáticos de RT/Hi-Z/Entity Light, `sync_transient_handles()` e `gpu_device_wait_idle()` em troca de geração do pool. Na captura `VS-32_vulkan14_cleanup.tracy`, o corte 1× dos buffers `hiz_rejected_*` reduziu `fg_transient_unaliased_bytes` de `102,04 MiB` para `69,89 MiB` (**−32,14 MiB**).
 
 ## 12. Versionamento e saídas de debug
 

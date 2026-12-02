@@ -362,9 +362,38 @@ struct HeavyWorkItem {
 
 struct HiZGlobals {
     column_major float4x4 prev_view_projection;
-    uint4 hiz_dims;
-    uint4 full_dims;
-    uint4 reserved[2];
+    uint4    hiz_dims;
+    uint4    full_dims;
+    uint64_t rejected_full_chunks_address;
+    uint64_t rejected_full_bricks_address;
+    uint64_t rejected_coarse_chunks_address;
+    uint64_t rejected_coarse_regions_address;
+    uint64_t rejected_heavy_chunks_address;
+    uint64_t rejected_heavy_items_address;
+    uint64_t padding_0;
+    uint64_t padding_1;
+};
+
+struct RtGlobals {
+    column_major float4x4 previous_view_projection_matrix;
+    // xyzw = width, height, frame_index, flags
+    // flags (máscara de bits): bit 0 = GI ativa; bits 1..2 = debug_view (0 normal, 1 direto, 2 indireto); bit 4 = histórico válido
+    float4   viewport_and_flags;
+    // x: alpha de acumulação (0.05); y: t_max secundário (64 u); z: histórico inválido (1 = reset); w: distância máxima de path tracing (u; 0 = desativado)
+    float4   gi_parameters;
+    float4   previous_camera_position;
+    uint     albedo_mip_level;
+    uint     padding_0;
+    uint     padding_1;
+    uint     padding_2;
+    uint64_t light_state_address;
+    uint64_t light_instances_address;
+    uint64_t dynamic_entity_lights_address;
+    uint64_t light_id_table_address;
+    uint64_t light_grid_headers_address;
+    uint64_t light_grid_indices_address;
+    uint64_t di_reservoirs_a_address;
+    uint64_t di_reservoirs_b_address;
 };
 
 
@@ -438,33 +467,40 @@ struct LightGlobals {
 [[vk::binding(40, 0)]] StructuredBuffer<LightEmitterDefinition> light_emitter_definitions;
 [[vk::binding(41, 0)]] RWStructuredBuffer<uint>              chunk_emitter_masks;
 
-[[vk::binding(0, 3)]] RWStructuredBuffer<uint>               light_state;
-[[vk::binding(1, 3)]] RWStructuredBuffer<LightInstance>      light_instances;
-[[vk::binding(2, 3)]] StructuredBuffer<LightInstance>        dynamic_entity_lights;
-[[vk::binding(3, 3)]] RWStructuredBuffer<uint2>              light_id_table;
-[[vk::binding(4, 3)]] RWStructuredBuffer<uint2>              light_grid_headers;
-[[vk::binding(5, 3)]] RWStructuredBuffer<uint>               light_grid_indices;
-[[vk::binding(6, 3)]] RWStructuredBuffer<uint4>              di_reservoirs_a;
-[[vk::binding(7, 3)]] RWStructuredBuffer<uint4>              di_reservoirs_b;
-[[vk::binding(8, 3)]] RWTexture2D<float4>                    direct_radiance_image;
-[[vk::binding(9, 3)]] RWTexture2D<float4>                    direct_filtered_image;
-
 // sparse_color_indices: 4 índices u8 por word (byte baixo = menor índice linear).
-[[vk::binding(8, 1)]] StructuredBuffer<SparseTemplateDescriptor> sparse_template_descriptors;
-[[vk::binding(9, 1)]] StructuredBuffer<uint>                     sparse_bitmasks;
-[[vk::binding(10, 1)]] StructuredBuffer<uint>                    sparse_palettes;
-[[vk::binding(11, 1)]] StructuredBuffer<uint>                    sparse_color_indices;
+[[vk::binding(42, 0)]] StructuredBuffer<SparseTemplateDescriptor> sparse_template_descriptors;
+[[vk::binding(43, 0)]] StructuredBuffer<uint>                     sparse_bitmasks;
+[[vk::binding(44, 0)]] StructuredBuffer<uint>                     sparse_palettes;
+[[vk::binding(45, 0)]] StructuredBuffer<uint>                     sparse_color_indices;
 
-[[vk::binding(0, 2)]] Sampler2D depth_buffer_sampled;
-[[vk::binding(1, 2)]] Sampler2D hiz_pyramid_sampled;
-[[vk::binding(2, 2)]] [[vk::image_format("r32f")]] RWTexture2D<float> hiz_mips[HIZ_MAX_MIP_LEVELS];
-[[vk::binding(3, 2)]] ConstantBuffer<HiZGlobals> hiz_globals;
-[[vk::binding(4, 2)]] RWStructuredBuffer<uint> hiz_rejected_full_chunks;
-[[vk::binding(5, 2)]] RWStructuredBuffer<uint> hiz_rejected_full_bricks;
-[[vk::binding(6, 2)]] RWStructuredBuffer<uint> hiz_rejected_coarse_chunks;
-[[vk::binding(7, 2)]] RWStructuredBuffer<uint> hiz_rejected_coarse_regions;
-[[vk::binding(8, 2)]] RWStructuredBuffer<uint> hiz_rejected_heavy_chunks;
-[[vk::binding(9, 2)]] RWStructuredBuffer<uint> hiz_rejected_heavy_items;
+[[vk::binding(0, 1)]] RWTexture2D<float4>         gbuffer0_image;
+[[vk::binding(1, 1)]] RWTexture2D<float4>         gbuffer1_image;
+[[vk::binding(2, 1)]] RWTexture2D<float4>         gbuffer2_image;
+[[vk::binding(3, 1)]] RWTexture2D<float4>         radiance_image;
+[[vk::binding(4, 1)]] RWTexture2D<float4>         history_a_image;
+[[vk::binding(5, 1)]] RWTexture2D<float4>         history_b_image;
+[[vk::binding(6, 1)]] RWTexture2D<float4>         filtered_output_image;
+[[vk::binding(7, 1)]] RWTexture2D<float4>         direct_radiance_image;
+[[vk::binding(8, 1)]] RWTexture2D<float4>         direct_filtered_image;
+[[vk::binding(9, 1)]] Sampler2D                   hiz_pyramid_sampled;
+[[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
+[[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
+
+uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
+uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }
+uint* hiz_rejected_coarse_chunks_ptr()  { return (uint*)hiz_globals.rejected_coarse_chunks_address; }
+uint* hiz_rejected_coarse_regions_ptr() { return (uint*)hiz_globals.rejected_coarse_regions_address; }
+uint* hiz_rejected_heavy_chunks_ptr()   { return (uint*)hiz_globals.rejected_heavy_chunks_address; }
+uint* hiz_rejected_heavy_items_ptr()    { return (uint*)hiz_globals.rejected_heavy_items_address; }
+
+uint*          entity_light_state_ptr()        { return (uint*)rt_globals.light_state_address; }
+LightInstance* entity_light_instances_ptr()    { return (LightInstance*)rt_globals.light_instances_address; }
+LightInstance* entity_dynamic_lights_ptr()     { return (LightInstance*)rt_globals.dynamic_entity_lights_address; }
+uint2*         entity_light_id_table_ptr()     { return (uint2*)rt_globals.light_id_table_address; }
+uint2*         entity_light_grid_headers_ptr() { return (uint2*)rt_globals.light_grid_headers_address; }
+uint*          entity_light_grid_indices_ptr() { return (uint*)rt_globals.light_grid_indices_address; }
+uint4*         entity_di_reservoirs_a_ptr()    { return (uint4*)rt_globals.di_reservoirs_a_address; }
+uint4*         entity_di_reservoirs_b_ptr()    { return (uint4*)rt_globals.di_reservoirs_b_address; }
 
 uint work_queue_base_words() {
     return (push_constants.visible_chunk_offset / push_constants.visible_chunk_capacity) *
@@ -724,48 +760,6 @@ uint read_block_identifier_fast(uint slot, int3 coord) {
     uint palette_size = chunk_headers[slot].palette_size;
     uint idx = read_palette_index_at(slot, plane_count, coord);
     return chunk_headers[slot].palette[min(idx, max(palette_size, 1u) - 1u)];
-}
-
-float hiz_read_mip(uint mip_level, int2 texel_coord) {
-    switch (mip_level) {
-    case 0u:  return hiz_mips[0][texel_coord];
-    case 1u:  return hiz_mips[1][texel_coord];
-    case 2u:  return hiz_mips[2][texel_coord];
-    case 3u:  return hiz_mips[3][texel_coord];
-    case 4u:  return hiz_mips[4][texel_coord];
-    case 5u:  return hiz_mips[5][texel_coord];
-    case 6u:  return hiz_mips[6][texel_coord];
-    case 7u:  return hiz_mips[7][texel_coord];
-    case 8u:  return hiz_mips[8][texel_coord];
-    case 9u:  return hiz_mips[9][texel_coord];
-    case 10u: return hiz_mips[10][texel_coord];
-    case 11u: return hiz_mips[11][texel_coord];
-    case 12u: return hiz_mips[12][texel_coord];
-    case 13u: return hiz_mips[13][texel_coord];
-    case 14u: return hiz_mips[14][texel_coord];
-    default:  return hiz_mips[15][texel_coord];
-    }
-}
-
-void hiz_write_mip(uint mip_level, int2 texel_coord, float depth_value) {
-    switch (mip_level) {
-    case 0u:  hiz_mips[0][texel_coord]  = depth_value; break;
-    case 1u:  hiz_mips[1][texel_coord]  = depth_value; break;
-    case 2u:  hiz_mips[2][texel_coord]  = depth_value; break;
-    case 3u:  hiz_mips[3][texel_coord]  = depth_value; break;
-    case 4u:  hiz_mips[4][texel_coord]  = depth_value; break;
-    case 5u:  hiz_mips[5][texel_coord]  = depth_value; break;
-    case 6u:  hiz_mips[6][texel_coord]  = depth_value; break;
-    case 7u:  hiz_mips[7][texel_coord]  = depth_value; break;
-    case 8u:  hiz_mips[8][texel_coord]  = depth_value; break;
-    case 9u:  hiz_mips[9][texel_coord]  = depth_value; break;
-    case 10u: hiz_mips[10][texel_coord] = depth_value; break;
-    case 11u: hiz_mips[11][texel_coord] = depth_value; break;
-    case 12u: hiz_mips[12][texel_coord] = depth_value; break;
-    case 13u: hiz_mips[13][texel_coord] = depth_value; break;
-    case 14u: hiz_mips[14][texel_coord] = depth_value; break;
-    default:  hiz_mips[15][texel_coord] = depth_value; break;
-    }
 }
 
 bool aabb_occluded_by_hiz(float3 box_min, float3 box_max, column_major float4x4 view_projection) {

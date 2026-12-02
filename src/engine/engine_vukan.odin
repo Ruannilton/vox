@@ -10,29 +10,22 @@ import vma "shared:vma"
 import "vendor:glfw"
 import vk "vendor:vulkan"
 
-DESCRIPTOR_SET_BINDING_COUNT :: 42
+DESCRIPTOR_SET_BINDING_COUNT :: 46
 PUSH_CONSTANTS_SIZE :: 92
 
-ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT :: 10
-ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START :: 8
-
-RT_DESCRIPTOR_SET_BINDING_COUNT :: 12
-RT_DESCRIPTOR_BINDING_RADIANCE     :: 3
-RT_DESCRIPTOR_BINDING_HISTORY_A    :: 4
-RT_DESCRIPTOR_BINDING_HISTORY_B    :: 5
-RT_DESCRIPTOR_BINDING_FILTERED_OUT :: 6
-RT_DESCRIPTOR_BINDING_RT_GLOBALS   :: 7
-RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS    :: 8
-RT_DESCRIPTOR_BINDING_SPARSE_BITMASKS       :: 9
-RT_DESCRIPTOR_BINDING_SPARSE_PALETTES       :: 10
-RT_DESCRIPTOR_BINDING_SPARSE_COLOR_INDICES  :: 11
-
-HIZ_DESCRIPTOR_SET_BINDING_COUNT        :: 10
-HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED    :: 0
-HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED  :: 1
-HIZ_DESCRIPTOR_BINDING_MIPS             :: 2
-HIZ_DESCRIPTOR_BINDING_GLOBALS          :: 3
-HIZ_DESCRIPTOR_BINDING_REJECTED_START   :: 4
+FRAME_PUSH_DESCRIPTOR_BINDING_COUNT :: 12
+FRAME_PUSH_BINDING_GBUFFER0         :: 0
+FRAME_PUSH_BINDING_GBUFFER1         :: 1
+FRAME_PUSH_BINDING_GBUFFER2         :: 2
+FRAME_PUSH_BINDING_RADIANCE         :: 3
+FRAME_PUSH_BINDING_HISTORY_A        :: 4
+FRAME_PUSH_BINDING_HISTORY_B        :: 5
+FRAME_PUSH_BINDING_FILTERED_OUT     :: 6
+FRAME_PUSH_BINDING_DIRECT_RADIANCE  :: 7
+FRAME_PUSH_BINDING_DIRECT_FILTERED  :: 8
+FRAME_PUSH_BINDING_HIZ_PYRAMID      :: 9
+FRAME_PUSH_BINDING_RT_GLOBALS       :: 10
+FRAME_PUSH_BINDING_HIZ_GLOBALS      :: 11
 
 REQUIRED_DEVICE_EXTENSIONS :: []cstring {
 	vk.KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -181,6 +174,7 @@ init_device_feature_chain :: proc(
 ) {
 	chain.base = {
 		shaderInt16              = true,
+		shaderInt64              = true,
 		fragmentStoresAndAtomics = true,
 		samplerAnisotropy        = b32(sampler_anisotropy_supported),
 	}
@@ -231,6 +225,7 @@ init_device_feature_chain :: proc(
 @(private)
 collect_missing_features :: proc(chain: ^DeviceFeatureChain, missing_features: ^[dynamic]string) {
 	if !chain.base.shaderInt16 do append(missing_features, "shaderInt16")
+	if !chain.base.shaderInt64 do append(missing_features, "shaderInt64")
 	if !chain.base.fragmentStoresAndAtomics do append(missing_features, "fragmentStoresAndAtomics")
 	if !chain.v11.shaderDrawParameters do append(missing_features, "shaderDrawParameters")
 	if !chain.v11.storageBuffer16BitAccess do append(missing_features, "storageBuffer16BitAccess")
@@ -605,9 +600,15 @@ create_descriptor_layouts :: proc() {
 			PUSH_CONSTANTS_SIZE,
 		)
 	}
-	if device_properties.limits.maxBoundDescriptorSets < 4 {
+	if !app.device_push_descriptor_supported {
+		log.panic("Dispositivo não suporta VK_KHR_push_descriptor / Vulkan 1.4 Push Descriptors")
+	}
+	if !app.device_buffer_device_address_supported {
+		log.panic("Dispositivo não suporta Buffer Device Address")
+	}
+	if device_properties.limits.maxBoundDescriptorSets < 2 {
 		log.panicf(
-			"Dispositivo suporta apenas {} descriptor sets simultâneos (necessários 4)",
+			"Dispositivo suporta apenas {} descriptor sets simultâneos (necessários 2)",
 			device_properties.limits.maxBoundDescriptorSets,
 		)
 	}
@@ -647,114 +648,78 @@ create_descriptor_layouts :: proc() {
 		vk.CreateDescriptorSetLayout(app.vkDevice, &set_layout_info, nil, &app.descriptorSetLayout),
 	)
 
-	rt_shader_stages := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
-	rt_bindings: [RT_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
-	for &binding, binding_index in rt_bindings[0:RT_DESCRIPTOR_BINDING_RT_GLOBALS] {
-		binding = {
+	frame_push_compute_fragment := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
+	frame_push_all := vk.ShaderStageFlags{.COMPUTE, .MESH_EXT, .FRAGMENT}
+	frame_push_bindings: [FRAME_PUSH_DESCRIPTOR_BINDING_COUNT]vk.DescriptorSetLayoutBinding
+	for binding_index in 0 ..< FRAME_PUSH_BINDING_HIZ_PYRAMID {
+		frame_push_bindings[binding_index] = {
 			binding         = u32(binding_index),
 			descriptorType  = .STORAGE_IMAGE,
 			descriptorCount = 1,
-			stageFlags      = rt_shader_stages,
+			stageFlags      = frame_push_compute_fragment,
 		}
 	}
-	rt_bindings[RT_DESCRIPTOR_BINDING_RT_GLOBALS] = {
-		binding         = RT_DESCRIPTOR_BINDING_RT_GLOBALS,
-		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
-		descriptorCount = 1,
-		stageFlags      = rt_shader_stages,
-	}
-	for binding_index in RT_DESCRIPTOR_BINDING_SPARSE_DESCRIPTORS ..< RT_DESCRIPTOR_SET_BINDING_COUNT {
-		rt_bindings[binding_index] = {
-			binding         = u32(binding_index),
-			descriptorType  = .STORAGE_BUFFER,
-			descriptorCount = 1,
-			stageFlags      = rt_shader_stages,
-		}
-	}
-	rt_layout_info := vk.DescriptorSetLayoutCreateInfo {
-		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		bindingCount = len(rt_bindings),
-		pBindings    = raw_data(&rt_bindings),
-	}
-	vk_check(
-		vk.CreateDescriptorSetLayout(app.vkDevice, &rt_layout_info, nil, &app.rtDescriptorSetLayout),
-	)
-
-	hiz_shader_stages := vk.ShaderStageFlags{.COMPUTE, .MESH_EXT, .FRAGMENT}
-	hiz_bindings: [HIZ_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
-	hiz_bindings[HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED] = {
-		binding         = HIZ_DESCRIPTOR_BINDING_DEPTH_SAMPLED,
+	frame_push_bindings[FRAME_PUSH_BINDING_HIZ_PYRAMID] = {
+		binding         = FRAME_PUSH_BINDING_HIZ_PYRAMID,
 		descriptorType  = .COMBINED_IMAGE_SAMPLER,
 		descriptorCount = 1,
-		stageFlags      = hiz_shader_stages,
+		stageFlags      = frame_push_all,
 	}
-	hiz_bindings[HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED] = {
-		binding         = HIZ_DESCRIPTOR_BINDING_PYRAMID_SAMPLED,
-		descriptorType  = .COMBINED_IMAGE_SAMPLER,
+	frame_push_bindings[FRAME_PUSH_BINDING_RT_GLOBALS] = {
+		binding         = FRAME_PUSH_BINDING_RT_GLOBALS,
+		descriptorType  = .UNIFORM_BUFFER,
 		descriptorCount = 1,
-		stageFlags      = hiz_shader_stages,
+		stageFlags      = frame_push_compute_fragment,
 	}
-	hiz_bindings[HIZ_DESCRIPTOR_BINDING_MIPS] = {
-		binding         = HIZ_DESCRIPTOR_BINDING_MIPS,
-		descriptorType  = .STORAGE_IMAGE,
-		descriptorCount = HIZ_MAX_MIP_LEVELS,
-		stageFlags      = hiz_shader_stages,
-	}
-	hiz_bindings[HIZ_DESCRIPTOR_BINDING_GLOBALS] = {
-		binding         = HIZ_DESCRIPTOR_BINDING_GLOBALS,
-		descriptorType  = .UNIFORM_BUFFER_DYNAMIC,
+	frame_push_bindings[FRAME_PUSH_BINDING_HIZ_GLOBALS] = {
+		binding         = FRAME_PUSH_BINDING_HIZ_GLOBALS,
+		descriptorType  = .UNIFORM_BUFFER,
 		descriptorCount = 1,
-		stageFlags      = hiz_shader_stages,
+		stageFlags      = frame_push_all,
 	}
-	for binding_index in HIZ_DESCRIPTOR_BINDING_REJECTED_START ..< HIZ_DESCRIPTOR_SET_BINDING_COUNT {
-		hiz_bindings[binding_index] = {
-			binding         = u32(binding_index),
-			descriptorType  = .STORAGE_BUFFER,
-			descriptorCount = 1,
-			stageFlags      = hiz_shader_stages,
-		}
-	}
-	hiz_layout_info := vk.DescriptorSetLayoutCreateInfo {
+	frame_push_layout_info := vk.DescriptorSetLayoutCreateInfo {
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		bindingCount = len(hiz_bindings),
-		pBindings    = raw_data(&hiz_bindings),
+		flags        = {.PUSH_DESCRIPTOR},
+		bindingCount = len(frame_push_bindings),
+		pBindings    = raw_data(&frame_push_bindings),
 	}
 	vk_check(
-		vk.CreateDescriptorSetLayout(app.vkDevice, &hiz_layout_info, nil, &app.hizDescriptorSetLayout),
+		vk.CreateDescriptorSetLayout(app.vkDevice, &frame_push_layout_info, nil, &app.framePushDescriptorSetLayout),
 	)
 
-	entity_light_stages := vk.ShaderStageFlags{.COMPUTE, .FRAGMENT}
-	entity_light_bindings: [ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorSetLayoutBinding
-	for binding_index in 0 ..< ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START {
-		entity_light_bindings[binding_index] = {
-			binding         = u32(binding_index),
-			descriptorType  = .STORAGE_BUFFER,
+	hiz_push_bindings := [3]vk.DescriptorSetLayoutBinding {
+		{
+			binding         = 0,
+			descriptorType  = .COMBINED_IMAGE_SAMPLER,
 			descriptorCount = 1,
-			stageFlags      = entity_light_stages,
-		}
-	}
-	for binding_index in ENTITY_LIGHT_DESCRIPTOR_BINDING_IMAGE_START ..< ENTITY_LIGHT_DESCRIPTOR_SET_BINDING_COUNT {
-		entity_light_bindings[binding_index] = {
-			binding         = u32(binding_index),
+			stageFlags      = {.COMPUTE},
+		},
+		{
+			binding         = 1,
 			descriptorType  = .STORAGE_IMAGE,
 			descriptorCount = 1,
-			stageFlags      = entity_light_stages,
-		}
+			stageFlags      = {.COMPUTE},
+		},
+		{
+			binding         = 2,
+			descriptorType  = .STORAGE_IMAGE,
+			descriptorCount = 1,
+			stageFlags      = {.COMPUTE},
+		},
 	}
-	entity_light_layout_info := vk.DescriptorSetLayoutCreateInfo {
+	hiz_push_layout_info := vk.DescriptorSetLayoutCreateInfo {
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-		bindingCount = len(entity_light_bindings),
-		pBindings    = raw_data(&entity_light_bindings),
+		flags        = {.PUSH_DESCRIPTOR},
+		bindingCount = len(hiz_push_bindings),
+		pBindings    = &hiz_push_bindings[0],
 	}
 	vk_check(
-		vk.CreateDescriptorSetLayout(app.vkDevice, &entity_light_layout_info, nil, &app.entityLightDescriptorSetLayout),
+		vk.CreateDescriptorSetLayout(app.vkDevice, &hiz_push_layout_info, nil, &app.hizPushDescriptorSetLayout),
 	)
 
-	set_layouts := [4]vk.DescriptorSetLayout{
+	set_layouts := [2]vk.DescriptorSetLayout{
 		app.descriptorSetLayout,
-		app.rtDescriptorSetLayout,
-		app.hizDescriptorSetLayout,
-		app.entityLightDescriptorSetLayout,
+		app.framePushDescriptorSetLayout,
 	}
 	graphics_push_range := vk.PushConstantRange {
 		stageFlags = {.MESH_EXT, .FRAGMENT},
@@ -787,17 +752,33 @@ create_descriptor_layouts :: proc() {
 	vk_check(
 		vk.CreatePipelineLayout(app.vkDevice, &compute_layout_info, nil, &app.computePipelineLayout),
 	)
+
+	hiz_push_range := vk.PushConstantRange {
+		stageFlags = {.COMPUTE},
+		offset     = 0,
+		size       = size_of(HiZPushConstants),
+	}
+	hiz_pipeline_layout_info := vk.PipelineLayoutCreateInfo {
+		sType                  = .PIPELINE_LAYOUT_CREATE_INFO,
+		setLayoutCount         = 1,
+		pSetLayouts            = &app.hizPushDescriptorSetLayout,
+		pushConstantRangeCount = 1,
+		pPushConstantRanges    = &hiz_push_range,
+	}
+	vk_check(
+		vk.CreatePipelineLayout(app.vkDevice, &hiz_pipeline_layout_info, nil, &app.hizPipelineLayout),
+	)
 	log.info("Descriptor set and pipeline layouts created successfully")
 }
 
 @(private)
 destroy_descriptor_layouts :: proc() {
 	log.info("Destroying descriptor set and pipeline layouts")
+	vk.DestroyPipelineLayout(app.vkDevice, app.hizPipelineLayout, nil)
 	vk.DestroyPipelineLayout(app.vkDevice, app.computePipelineLayout, nil)
 	vk.DestroyPipelineLayout(app.vkDevice, app.graphicsPipelineLayout, nil)
-	vk.DestroyDescriptorSetLayout(app.vkDevice, app.entityLightDescriptorSetLayout, nil)
-	vk.DestroyDescriptorSetLayout(app.vkDevice, app.hizDescriptorSetLayout, nil)
-	vk.DestroyDescriptorSetLayout(app.vkDevice, app.rtDescriptorSetLayout, nil)
+	vk.DestroyDescriptorSetLayout(app.vkDevice, app.hizPushDescriptorSetLayout, nil)
+	vk.DestroyDescriptorSetLayout(app.vkDevice, app.framePushDescriptorSetLayout, nil)
 	vk.DestroyDescriptorSetLayout(app.vkDevice, app.descriptorSetLayout, nil)
 	log.info("Descriptor set and pipeline layouts destroyed successfully")
 }
