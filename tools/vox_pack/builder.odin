@@ -39,6 +39,24 @@ DecodedTextureLayer :: struct {
 	rgba_pixels:    []u8,
 }
 
+JsonCustomMesh :: struct {
+	name:      string   `json:"name"`,
+	vertices:  [][3]f64 `json:"vertices"`,
+	triangles: [][3]i64 `json:"triangles"`,
+	cull_tags: []i64    `json:"cull_tags"`,
+	uvs:       [][2]f64 `json:"uvs"`,
+}
+
+BuiltStructures :: struct {
+	definitions:     []vpack.StructureDefinition,
+	names:           []string,
+	handlers:        []string,
+	voxels:          []u32,
+	palette_entries: []vpack.StructurePaletteEntry,
+	params:          []vpack.StructureParam,
+	index_by_name:   map[string]u32,
+}
+
 build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.VpackData {
 	state: BuilderState
 	state.templates = make([dynamic]vpack.MeshTemplate, 0, 32)
@@ -176,10 +194,21 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		block_physics[block_id] = parse_physics_object(context_label, physics_val, default_physics_flags)
 	}
 
-	biomes, biome_layers := build_biomes(resolved)
+	built_structures := build_structures(resolved)
+
+	biomes, biome_layers, biome_structures := build_biomes(resolved, built_structures.index_by_name)
 	biome_globals := resolved.worldgen
 	biome_globals.num_biomas = u32(len(biomes))
 	biome_globals.num_camadas_total = u32(len(biome_layers))
+
+	validate_built_structures_and_biomes(
+		built_structures.definitions,
+		built_structures.voxels,
+		built_structures.palette_entries,
+		built_structures.params,
+		biomes,
+		biome_structures,
+	)
 
 	texture_mip_chain := build_texture_mip_chain(&state, max_mip_levels)
 
@@ -192,26 +221,33 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	}
 
 	return vpack.VpackData {
-		mods                = mods_copy,
-		block_names         = block_names,
-		block_registry      = block_registry,
-		block_physics       = block_physics,
-		mesh_templates      = state.templates[:],
-		heavy_templates     = state.heavy_templates[:],
-		template_meshlets   = state.meshlets[:],
-		template_vertices   = state.vertices[:],
-		template_colors     = state.colors[:],
-		template_triangles  = state.triangles[:],
-		template_uvs        = state.uvs[:],
-		sparse_descriptors  = state.sparse_descriptors[:],
-		sparse_bitmasks     = state.sparse_bitmasks[:],
-		sparse_palettes     = state.sparse_palettes[:],
-		sparse_colors       = state.sparse_colors[:],
-		emitter_definitions = state.emitters[:],
-		biome_globals       = biome_globals,
-		biome_definitions   = biomes,
-		biome_noise_layers  = biome_layers,
-		texture_mip_chain   = texture_mip_chain,
+		mods                      = mods_copy,
+		block_names               = block_names,
+		block_registry            = block_registry,
+		block_physics             = block_physics,
+		mesh_templates            = state.templates[:],
+		heavy_templates           = state.heavy_templates[:],
+		template_meshlets         = state.meshlets[:],
+		template_vertices         = state.vertices[:],
+		template_colors           = state.colors[:],
+		template_triangles        = state.triangles[:],
+		template_uvs              = state.uvs[:],
+		sparse_descriptors        = state.sparse_descriptors[:],
+		sparse_bitmasks           = state.sparse_bitmasks[:],
+		sparse_palettes           = state.sparse_palettes[:],
+		sparse_colors             = state.sparse_colors[:],
+		emitter_definitions       = state.emitters[:],
+		biome_globals             = biome_globals,
+		biome_definitions         = biomes,
+		biome_noise_layers        = biome_layers,
+		texture_mip_chain         = texture_mip_chain,
+		structure_definitions     = built_structures.definitions,
+		structure_names           = built_structures.names,
+		structure_handlers        = built_structures.handlers,
+		structure_voxels          = built_structures.voxels,
+		structure_palette_entries = built_structures.palette_entries,
+		structure_params          = built_structures.params,
+		biome_structures          = biome_structures,
 	}
 }
 
@@ -373,14 +409,6 @@ append_vmesh_bytes :: proc(state: ^BuilderState, context_label: string, raw_byte
 		heavy_index = heavy_index,
 	})
 	return template_index
-}
-
-JsonCustomMesh :: struct {
-	name:      string     `json:"name"`,
-	vertices:  [][3]f64   `json:"vertices"`,
-	triangles: [][3]i64   `json:"triangles"`,
-	cull_tags: []i64      `json:"cull_tags"`,
-	uvs:       [][2]f64   `json:"uvs"`,
 }
 
 @(private="file")
@@ -612,13 +640,524 @@ build_texture_mip_chain :: proc(state: ^BuilderState, max_mip_levels: u32) -> vp
 }
 
 @(private="file")
-build_biomes :: proc(resolved: ^ResolvedPack) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer) {
+build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
+	structure_count := len(resolved.structures)
+	index_by_name := make(map[string]u32, max(structure_count, 1), context.temp_allocator)
+	if structure_count == 0 {
+		return BuiltStructures{index_by_name = index_by_name}
+	}
+
+	definitions := make([]vpack.StructureDefinition, structure_count)
+	names := make([]string, structure_count)
+	handlers := make([]string, structure_count)
+	voxel_list := make([dynamic]u32)
+	palette_list := make([dynamic]vpack.StructurePaletteEntry)
+	param_list := make([dynamic]vpack.StructureParam)
+
+	for entry, structure_index in resolved.structures {
+		context_label := fmt.tprintf("estrutura '{}'", entry.canonical_name)
+		fields := entry.fields
+		index_by_name[entry.canonical_name] = u32(structure_index)
+
+		kind_value, has_kind := fields["kind"]
+		kind_string, is_kind_string := kind_value.(string)
+		if !has_kind || !is_kind_string {
+			fatal("{}: campo 'kind' obrigatório", context_label)
+		}
+
+		kind_code: u32
+		switch kind_string {
+		case "static":
+			kind_code = vpack.STRUCTURE_KIND_STATIC
+		case "procedural":
+			kind_code = vpack.STRUCTURE_KIND_PROCEDURAL
+		case:
+			fatal("{}: 'kind' inválido '{}' (esperado 'static' ou 'procedural')", context_label, kind_string)
+		}
+
+		flags: u32 = 0
+		if random_yaw_value, has_random_yaw := fields["random_yaw"]; has_random_yaw {
+			random_yaw, is_bool := random_yaw_value.(bool)
+			if !is_bool {
+				fatal("{}: 'random_yaw' deve ser booleano", context_label)
+			}
+			if random_yaw {
+				flags |= vpack.STRUCTURE_FLAG_RANDOM_YAW
+			}
+		}
+
+		event_mask := vpack.STRUCTURE_EVENT_NONE
+		if events_value, has_events := fields["events"]; has_events {
+			events_array, is_events_array := events_value.(json.Array)
+			if !is_events_array {
+				fatal("{}: 'events' deve ser array", context_label)
+			}
+			for event_value, event_index in events_array {
+				event_name, is_event_string := event_value.(string)
+				if !is_event_string {
+					fatal("{}: events[{}] deve ser string", context_label, event_index)
+				}
+				switch event_name {
+				case "on_spawn":
+					event_mask |= vpack.STRUCTURE_EVENT_ON_SPAWN
+				case "on_broken":
+					event_mask |= vpack.STRUCTURE_EVENT_ON_BROKEN
+				case "on_replaced":
+					event_mask |= vpack.STRUCTURE_EVENT_ON_REPLACED
+				case "on_tick":
+					event_mask |= vpack.STRUCTURE_EVENT_ON_TICK
+				case:
+					fatal("{}: evento desconhecido '{}'", context_label, event_name)
+				}
+			}
+		}
+
+		tick_interval_ms: u32 = 0
+		if tick_value, has_tick := fields["tick_interval_ms"]; has_tick {
+			tick_integer, is_int := json_integer(tick_value)
+			if !is_int || tick_integer < 0 || tick_integer > i64(max(u32)) {
+				fatal("{}: 'tick_interval_ms' inválido", context_label)
+			}
+			tick_interval_ms = u32(tick_integer)
+		}
+		if (event_mask & vpack.STRUCTURE_EVENT_ON_TICK) != 0 && tick_interval_ms == 0 {
+			fatal("{}: evento 'on_tick' exige 'tick_interval_ms' > 0", context_label)
+		}
+
+		anchor_offset := [3]i32{0, 0, 0}
+		if anchor_value, has_anchor := fields["anchor_offset"]; has_anchor {
+			anchor_offset = parse_structure_builder_ivec3(context_label, "anchor_offset", anchor_value)
+		}
+
+		palette_offset := u32(len(palette_list))
+		palette_count: u32 = 0
+		local_palette := make(map[string]u32, 16, context.temp_allocator)
+		if palette_value, has_palette := fields["palette"]; has_palette && palette_value != nil {
+			palette_object, is_palette_object := palette_value.(json.Object)
+			if !is_palette_object {
+				fatal("{}: 'palette' deve ser objeto JSON", context_label)
+			}
+			sorted_keys := make([dynamic]string, 0, len(palette_object), context.temp_allocator)
+			for palette_key in palette_object {
+				append(&sorted_keys, palette_key)
+			}
+			slice.sort(sorted_keys[:])
+
+			for palette_key in sorted_keys {
+				encoded_key, encoded_length, key_ok := vpack.structure_key_encode(palette_key)
+				if !key_ok {
+					fatal("{}: chave de 'palette' '{}' inválida (1..{} bytes)", context_label, palette_key, vpack.STRUCTURE_KEY_CAPACITY)
+				}
+				block_value := palette_object[palette_key]
+				block_name, is_block_string := block_value.(string)
+				if !is_block_string || block_name == "" {
+					fatal("{}: 'palette[\"{}\"]' deve ser string não vazia", context_label, palette_key)
+				}
+				resolved_block_id := resolve_structure_block_id(
+					resolved,
+					context_label,
+					fmt.tprintf("palette[\"{}\"]", palette_key),
+					block_name,
+				)
+				local_palette[palette_key] = resolved_block_id
+				append(&palette_list, vpack.StructurePaletteEntry {
+					key        = encoded_key,
+					key_length = encoded_length,
+					block_id   = resolved_block_id,
+				})
+				palette_count += 1
+			}
+		}
+
+		param_offset := u32(len(param_list))
+		param_count: u32 = 0
+		if params_value, has_params := fields["params"]; has_params && params_value != nil {
+			params_object, is_params_object := params_value.(json.Object)
+			if !is_params_object {
+				fatal("{}: 'params' deve ser objeto JSON", context_label)
+			}
+			sorted_keys := make([dynamic]string, 0, len(params_object), context.temp_allocator)
+			for param_key in params_object {
+				append(&sorted_keys, param_key)
+			}
+			slice.sort(sorted_keys[:])
+
+			for param_key in sorted_keys {
+				encoded_key, encoded_length, key_ok := vpack.structure_key_encode(param_key)
+				if !key_ok {
+					fatal("{}: chave de 'params' '{}' inválida (1..{} bytes)", context_label, param_key, vpack.STRUCTURE_KEY_CAPACITY)
+				}
+				param_number, ok_number := json_number(params_object[param_key])
+				if !ok_number {
+					fatal("{}: 'params[\"{}\"]' deve ser numérico", context_label, param_key)
+				}
+				append(&param_list, vpack.StructureParam {
+					key        = encoded_key,
+					key_length = encoded_length,
+					value      = f32(param_number),
+				})
+				param_count += 1
+			}
+		}
+
+		size := [3]u32{0, 0, 0}
+		voxel_offset: u32 = 0
+		handler_name := ""
+
+		if kind_code == vpack.STRUCTURE_KIND_STATIC {
+			if _, has_handler := fields["handler"]; has_handler {
+				fatal("{}: estrutura 'static' não deve declarar 'handler'", context_label)
+			}
+			if _, has_max_extents := fields["max_extents"]; has_max_extents {
+				fatal("{}: estrutura 'static' não deve declarar 'max_extents'", context_label)
+			}
+
+			size_value, has_size := fields["size"]
+			if !has_size {
+				fatal("{}: estrutura 'static' exige campo 'size'", context_label)
+			}
+			raw_size := parse_structure_builder_ivec3(context_label, "size", size_value)
+			if raw_size[0] <= 0 || raw_size[1] <= 0 || raw_size[2] <= 0 {
+				fatal("{}: 'size' {} deve ter dimensões positivas", context_label, raw_size)
+			}
+			if raw_size[0] > vpack.MAX_STRUCTURE_EXTENT_XZ ||
+			   raw_size[2] > vpack.MAX_STRUCTURE_EXTENT_XZ ||
+			   raw_size[1] > vpack.MAX_STRUCTURE_EXTENT_Y {
+				fatal("{}: 'size' {} excede limites máximos", context_label, raw_size)
+			}
+			size = {u32(raw_size[0]), u32(raw_size[1]), u32(raw_size[2])}
+
+			layers_value, has_layers := fields["layers_y"]
+			voxels_value, has_voxels := fields["voxels"]
+			if has_layers == has_voxels {
+				fatal("{}: estrutura 'static' deve declarar exatamente um entre 'layers_y' ou 'voxels'", context_label)
+			}
+
+			voxel_offset = u32(len(voxel_list))
+			voxel_total := int(size[0]) * int(size[1]) * int(size[2])
+			voxel_grid := make([]u32, voxel_total, context.temp_allocator)
+
+			if has_layers {
+				fill_static_grid_from_layers_y(resolved, local_palette, context_label, size, layers_value, voxel_grid)
+			} else {
+				fill_static_grid_from_voxels(resolved, local_palette, context_label, size, voxels_value, voxel_grid)
+			}
+
+			append(&voxel_list, ..voxel_grid)
+		} else {
+			if _, has_layers := fields["layers_y"]; has_layers {
+				fatal("{}: estrutura 'procedural' não deve declarar 'layers_y'", context_label)
+			}
+			if _, has_voxels := fields["voxels"]; has_voxels {
+				fatal("{}: estrutura 'procedural' não deve declarar 'voxels'", context_label)
+			}
+			if _, has_size := fields["size"]; has_size {
+				fatal("{}: estrutura 'procedural' não deve declarar 'size'", context_label)
+			}
+
+			handler_value, has_handler := fields["handler"]
+			parsed_handler, is_handler_string := handler_value.(string)
+			if !has_handler || !is_handler_string || parsed_handler == "" {
+				fatal("{}: estrutura 'procedural' exige campo 'handler'", context_label)
+			}
+			handler_name = strings.clone(parsed_handler)
+
+			extents_value, has_extents := fields["max_extents"]
+			if !has_extents {
+				fatal("{}: estrutura 'procedural' exige campo 'max_extents'", context_label)
+			}
+			raw_extents := parse_structure_builder_ivec3(context_label, "max_extents", extents_value)
+			if raw_extents[0] <= 0 || raw_extents[1] <= 0 || raw_extents[2] <= 0 {
+				fatal("{}: 'max_extents' {} deve ter dimensões positivas", context_label, raw_extents)
+			}
+			if raw_extents[0] > vpack.MAX_STRUCTURE_EXTENT_XZ ||
+			   raw_extents[2] > vpack.MAX_STRUCTURE_EXTENT_XZ ||
+			   raw_extents[1] > vpack.MAX_STRUCTURE_EXTENT_Y {
+				fatal("{}: 'max_extents' {} excede limites máximos", context_label, raw_extents)
+			}
+			size = {u32(raw_extents[0]), u32(raw_extents[1]), u32(raw_extents[2])}
+		}
+
+		definitions[structure_index] = vpack.StructureDefinition {
+			kind             = kind_code,
+			flags            = flags,
+			event_mask       = event_mask,
+			tick_interval_ms = tick_interval_ms,
+			size             = size,
+			anchor_offset    = anchor_offset,
+			voxel_offset     = voxel_offset,
+			palette_offset   = palette_offset,
+			palette_count    = palette_count,
+			param_offset     = param_offset,
+			param_count      = param_count,
+		}
+		names[structure_index] = strings.clone(entry.canonical_name)
+		handlers[structure_index] = handler_name
+	}
+
+	voxels_slice: []u32 = nil
+	if len(voxel_list) > 0 {
+		voxels_slice = voxel_list[:]
+	} else {
+		delete(voxel_list)
+	}
+
+	palette_slice: []vpack.StructurePaletteEntry = nil
+	if len(palette_list) > 0 {
+		palette_slice = palette_list[:]
+	} else {
+		delete(palette_list)
+	}
+
+	params_slice: []vpack.StructureParam = nil
+	if len(param_list) > 0 {
+		params_slice = param_list[:]
+	} else {
+		delete(param_list)
+	}
+
+	return BuiltStructures {
+		definitions     = definitions,
+		names           = names,
+		handlers        = handlers,
+		voxels          = voxels_slice,
+		palette_entries = palette_slice,
+		params          = params_slice,
+		index_by_name   = index_by_name,
+	}
+}
+
+@(private="file")
+parse_structure_builder_ivec3 :: proc(context_label: string, field_name: string, value: json.Value) -> [3]i32 {
+	array, is_array := value.(json.Array)
+	if !is_array || len(array) != 3 {
+		fatal("{}: '{}' deve ser array [x, y, z]", context_label, field_name)
+	}
+	result: [3]i32
+	for component_index in 0 ..< 3 {
+		integer_value, is_int := json_integer(array[component_index])
+		if !is_int || integer_value < i64(min(i32)) || integer_value > i64(max(i32)) {
+			fatal("{}: '{}[{}]' deve ser inteiro válido", context_label, field_name, component_index)
+		}
+		result[component_index] = i32(integer_value)
+	}
+	return result
+}
+
+@(private="file")
+resolve_structure_block_id :: proc(
+	resolved: ^ResolvedPack,
+	context_label: string,
+	field_label: string,
+	block_name: string,
+) -> u32 {
+	if block_name == "" || block_name == "." || block_name == "air" || block_name == "core:air" {
+		return 0
+	}
+	block_index_found, found := resolved.block_index[block_name]
+	if !found {
+		fatal("{}: bloco '{}' referenciado em '{}' não encontrado", context_label, block_name, field_label)
+	}
+	return resolved.blocks[block_index_found].assigned_id
+}
+
+@(private="file")
+resolve_structure_voxel_token :: proc(
+	resolved: ^ResolvedPack,
+	local_palette: map[string]u32,
+	context_label: string,
+	field_label: string,
+	token: string,
+) -> u32 {
+	if block_id, in_palette := local_palette[token]; in_palette {
+		return block_id
+	}
+	return resolve_structure_block_id(resolved, context_label, field_label, token)
+}
+
+@(private="file")
+fill_static_grid_from_layers_y :: proc(
+	resolved: ^ResolvedPack,
+	local_palette: map[string]u32,
+	context_label: string,
+	size: [3]u32,
+	layers_value: json.Value,
+	voxel_grid: []u32,
+) {
+	layers_array, is_layers_array := layers_value.(json.Array)
+	if !is_layers_array || len(layers_array) != int(size[1]) {
+		fatal("{}: 'layers_y' deve ter comprimento {} (size.y)", context_label, size[1])
+	}
+	for layer_y_index in 0 ..< int(size[1]) {
+		rows_array, is_rows_array := layers_array[layer_y_index].(json.Array)
+		if !is_rows_array || len(rows_array) != int(size[2]) {
+			fatal("{}: 'layers_y[{}]' deve ter comprimento {} (size.z)", context_label, layer_y_index, size[2])
+		}
+		for row_z_index in 0 ..< int(size[2]) {
+			row_value := rows_array[row_z_index]
+			if row_string, is_row_string := row_value.(string); is_row_string {
+				if len(row_string) != int(size[0]) {
+					fatal("{}: 'layers_y[{}][{}]' tem comprimento {} (esperado {})", context_label, layer_y_index, row_z_index, len(row_string), size[0])
+				}
+				for column_x_index in 0 ..< int(size[0]) {
+					symbol := row_string[column_x_index : column_x_index + 1]
+					block_id: u32 = 0
+					if palette_block_id, in_palette := local_palette[symbol]; in_palette {
+						block_id = palette_block_id
+					} else if symbol != " " && symbol != "." {
+						fatal(
+							"{}: símbolo '{}' em 'layers_y[{}][{}][{}]' não encontrado em 'palette'",
+							context_label, symbol, layer_y_index, row_z_index, column_x_index,
+						)
+					}
+					linear_index := (layer_y_index * int(size[2]) + row_z_index) * int(size[0]) + column_x_index
+					voxel_grid[linear_index] = block_id
+				}
+			} else if row_cells, is_row_array := row_value.(json.Array); is_row_array {
+				if len(row_cells) != int(size[0]) {
+					fatal("{}: 'layers_y[{}][{}]' tem {} células (esperado {})", context_label, layer_y_index, row_z_index, len(row_cells), size[0])
+				}
+				for column_x_index in 0 ..< int(size[0]) {
+					cell_token, is_string := row_cells[column_x_index].(string)
+					if !is_string {
+						fatal("{}: 'layers_y[{}][{}][{}]' deve ser string", context_label, layer_y_index, row_z_index, column_x_index)
+					}
+					block_id := resolve_structure_voxel_token(
+						resolved,
+						local_palette,
+						context_label,
+						fmt.tprintf("layers_y[{}][{}][{}]", layer_y_index, row_z_index, column_x_index),
+						cell_token,
+					)
+					linear_index := (layer_y_index * int(size[2]) + row_z_index) * int(size[0]) + column_x_index
+					voxel_grid[linear_index] = block_id
+				}
+			} else {
+				fatal("{}: 'layers_y[{}][{}]' deve ser string ou array de strings", context_label, layer_y_index, row_z_index)
+			}
+		}
+	}
+}
+
+@(private="file")
+fill_static_grid_from_voxels :: proc(
+	resolved: ^ResolvedPack,
+	local_palette: map[string]u32,
+	context_label: string,
+	size: [3]u32,
+	voxels_value: json.Value,
+	voxel_grid: []u32,
+) {
+	voxels_array, is_array := voxels_value.(json.Array)
+	if !is_array {
+		fatal("{}: 'voxels' deve ser array", context_label)
+	}
+	for voxel_entry, voxel_index in voxels_array {
+		voxel_object, is_object := voxel_entry.(json.Object)
+		if !is_object {
+			fatal("{}: 'voxels[{}]' deve ser objeto JSON", context_label, voxel_index)
+		}
+
+		coordinate: [3]i32
+		if pos_value, has_pos := voxel_object["pos"]; has_pos {
+			coordinate = parse_structure_builder_ivec3(context_label, fmt.tprintf("voxels[{}].pos", voxel_index), pos_value)
+		} else {
+			x_value, has_x := voxel_object["x"]
+			y_value, has_y := voxel_object["y"]
+			z_value, has_z := voxel_object["z"]
+			if !has_x || !has_y || !has_z {
+				fatal("{}: 'voxels[{}]' deve declarar 'pos' ou ('x', 'y', 'z')", context_label, voxel_index)
+			}
+			coord_x, ok_x := json_integer(x_value)
+			coord_y, ok_y := json_integer(y_value)
+			coord_z, ok_z := json_integer(z_value)
+			if !ok_x || !ok_y || !ok_z ||
+			   coord_x < i64(min(i32)) || coord_x > i64(max(i32)) ||
+			   coord_y < i64(min(i32)) || coord_y > i64(max(i32)) ||
+			   coord_z < i64(min(i32)) || coord_z > i64(max(i32)) {
+				fatal("{}: coordenadas em 'voxels[{}]' devem ser inteiros", context_label, voxel_index)
+			}
+			coordinate = {i32(coord_x), i32(coord_y), i32(coord_z)}
+		}
+
+		if coordinate[0] < 0 || coordinate[0] >= i32(size[0]) ||
+		   coordinate[1] < 0 || coordinate[1] >= i32(size[1]) ||
+		   coordinate[2] < 0 || coordinate[2] >= i32(size[2]) {
+			fatal("{}: coordenada {} em 'voxels[{}]' fora dos limites {}", context_label, coordinate, voxel_index, size)
+		}
+
+		block_value, has_block := voxel_object["block"]
+		block_token, is_string := block_value.(string)
+		if !has_block || !is_string || block_token == "" {
+			fatal("{}: 'voxels[{}]' exige campo 'block' string não vazio", context_label, voxel_index)
+		}
+
+		block_id := resolve_structure_voxel_token(
+			resolved,
+			local_palette,
+			context_label,
+			fmt.tprintf("voxels[{}].block", voxel_index),
+			block_token,
+		)
+		linear_index := (int(coordinate[1]) * int(size[2]) + int(coordinate[2])) * int(size[0]) + int(coordinate[0])
+		voxel_grid[linear_index] = block_id
+	}
+}
+
+@(private="file")
+validate_built_structures_and_biomes :: proc(
+	structure_definitions: []vpack.StructureDefinition,
+	structure_voxels: []u32,
+	structure_palette_entries: []vpack.StructurePaletteEntry,
+	structure_params: []vpack.StructureParam,
+	biomes: []vpack.BiomeDefinition,
+	biome_structures: []vpack.BiomeStructureEntry,
+) {
+	for definition, structure_index in structure_definitions {
+		if definition.kind == vpack.STRUCTURE_KIND_STATIC {
+			if definition.size[0] == 0 || definition.size[1] == 0 || definition.size[2] == 0 {
+				fatal("estrutura [{}] estática possui dimensão nula {}", structure_index, definition.size)
+			}
+			voxel_count := u64(definition.size[0]) * u64(definition.size[1]) * u64(definition.size[2])
+			if u64(definition.voxel_offset) + voxel_count > u64(len(structure_voxels)) {
+				fatal("estrutura [{}]: intervalo de voxels fora dos limites", structure_index)
+			}
+		}
+		if u64(definition.palette_offset) + u64(definition.palette_count) > u64(len(structure_palette_entries)) {
+			fatal("estrutura [{}]: intervalo de palette fora dos limites", structure_index)
+		}
+		if u64(definition.param_offset) + u64(definition.param_count) > u64(len(structure_params)) {
+			fatal("estrutura [{}]: intervalo de params fora dos limites", structure_index)
+		}
+	}
+
+	for entry, entry_index in biome_structures {
+		if int(entry.structure_index) >= len(structure_definitions) {
+			fatal("biome_structures[{}]: structure_index {} fora dos limites ({})", entry_index, entry.structure_index, len(structure_definitions))
+		}
+	}
+
+	for biome, biome_index in biomes {
+		first_entry := u64(biome.packed_structures & 0xFFFF)
+		entry_count := u64(biome.packed_structures >> 16)
+		if first_entry + entry_count > u64(len(biome_structures)) {
+			fatal("bioma [{}]: intervalo packed_structures ({}+{}) fora de biome_structures ({})", biome_index, first_entry, entry_count, len(biome_structures))
+		}
+	}
+}
+
+@(private="file")
+build_biomes :: proc(
+	resolved: ^ResolvedPack,
+	structure_index_by_name: map[string]u32,
+) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer, []vpack.BiomeStructureEntry) {
 	if len(resolved.biomes) == 0 {
 		fatal("nenhum bioma definido nos mods carregados")
 	}
 
 	biomes := make([]vpack.BiomeDefinition, len(resolved.biomes))
 	layers := make([dynamic]vpack.BiomeNoiseLayer, 0, len(resolved.biomes) * 2)
+	biome_structures := make([dynamic]vpack.BiomeStructureEntry)
 
 	for biome_entry, biome_index in resolved.biomes {
 		context_label := fmt.tprintf("bioma '{}'", biome_entry.canonical_name)
@@ -679,6 +1218,73 @@ build_biomes :: proc(resolved: ^ResolvedPack) -> ([]vpack.BiomeDefinition, []vpa
 			}
 		}
 
+		first_structure_entry := u32(len(biome_structures))
+		structure_entry_count: u32 = 0
+		if structures_value, has_structures := fields["structures"]; has_structures && structures_value != nil {
+			structures_array, is_structures_array := structures_value.(json.Array)
+			if !is_structures_array {
+				fatal("{}: 'structures' deve ser array", context_label)
+			}
+			for structure_entry_value, structure_entry_index in structures_array {
+				structure_object, is_object := structure_entry_value.(json.Object)
+				if !is_object {
+					fatal("{}: structures[{}] deve ser objeto", context_label, structure_entry_index)
+				}
+				entry_label := fmt.tprintf("{}: structures[{}]", context_label, structure_entry_index)
+
+				name_value, has_name := structure_object["structure"]
+				structure_name, is_name_string := name_value.(string)
+				if !has_name || !is_name_string || structure_name == "" {
+					fatal("{}: campo 'structure' obrigatório", entry_label)
+				}
+				resolved_structure_index, structure_found := structure_index_by_name[structure_name]
+				if !structure_found {
+					fatal("{}: estrutura '{}' não encontrada", entry_label, structure_name)
+				}
+
+				chance_value, has_chance := structure_object["chance_per_mille"]
+				chance_integer, is_chance_int := json_integer(chance_value)
+				if !has_chance || !is_chance_int || chance_integer < 0 || chance_integer > 1000 {
+					fatal("{}: 'chance_per_mille' deve ser inteiro em [0, 1000]", entry_label)
+				}
+
+				min_terrain_y: i32 = 1
+				if min_value, has_min := structure_object["min_terrain_y"]; has_min {
+					min_integer, is_min_int := json_integer(min_value)
+					if !is_min_int || min_integer < i64(min(i32)) || min_integer > i64(max(i32)) {
+						fatal("{}: 'min_terrain_y' deve ser inteiro válido", entry_label)
+					}
+					min_terrain_y = i32(min_integer)
+				}
+
+				max_terrain_y: i32 = 32767
+				if max_value, has_max := structure_object["max_terrain_y"]; has_max {
+					max_integer, is_max_int := json_integer(max_value)
+					if !is_max_int || max_integer < i64(min(i32)) || max_integer > i64(max(i32)) {
+						fatal("{}: 'max_terrain_y' deve ser inteiro válido", entry_label)
+					}
+					max_terrain_y = i32(max_integer)
+				}
+
+				if min_terrain_y > max_terrain_y {
+					fatal("{}: min_terrain_y ({}) > max_terrain_y ({})", entry_label, min_terrain_y, max_terrain_y)
+				}
+
+				append(&biome_structures, vpack.BiomeStructureEntry {
+					structure_index        = resolved_structure_index,
+					spawn_chance_per_mille = u32(chance_integer),
+					min_terrain_y          = min_terrain_y,
+					max_terrain_y          = max_terrain_y,
+				})
+				structure_entry_count += 1
+			}
+		}
+
+		if first_structure_entry > 0xFFFF || structure_entry_count > 0xFFFF {
+			fatal("{}: quantidade de entradas em 'structures' excede 16 bits", context_label)
+		}
+		packed_structures := (first_structure_entry & 0xFFFF) | ((structure_entry_count & 0xFFFF) << 16)
+
 		biomes[biome_index] = vpack.BiomeDefinition {
 			centro_climatico           = {f32(temperature), f32(humidity)},
 			altura_base                = clamp(f32(base_height_val), vpack.BIOME_MIN_HEIGHT, vpack.BIOME_MAX_HEIGHT),
@@ -690,10 +1296,18 @@ build_biomes :: proc(resolved: ^ResolvedPack) -> ([]vpack.BiomeDefinition, []vpa
 			layer_count                = layer_count,
 			flags                      = flags,
 			plant_block_id             = plant_block_id,
+			packed_structures          = packed_structures,
 		}
 	}
 
-	return biomes, layers[:]
+	biome_structures_slice: []vpack.BiomeStructureEntry = nil
+	if len(biome_structures) > 0 {
+		biome_structures_slice = biome_structures[:]
+	} else {
+		delete(biome_structures)
+	}
+
+	return biomes, layers[:], biome_structures_slice
 }
 
 @(private="file")
@@ -985,5 +1599,18 @@ parse_light_object :: proc(context_label: string, object: json.Object) -> vpack.
 json_number :: proc(value: json.Value) -> (f64, bool) {
 	if f, ok := value.(f64); ok do return f, true
 	if i, ok := value.(i64); ok do return f64(i), true
+	return 0, false
+}
+
+@(private="file")
+json_integer :: proc(value: json.Value) -> (i64, bool) {
+	if integer_value, is_int := value.(i64); is_int {
+		return integer_value, true
+	}
+	if float_value, is_float := value.(f64); is_float {
+		if float_value >= -9007199254740992.0 && float_value <= 9007199254740992.0 && math.trunc(float_value) == float_value {
+			return i64(float_value), true
+		}
+	}
 	return 0, false
 }

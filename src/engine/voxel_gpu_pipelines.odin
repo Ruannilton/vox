@@ -52,6 +52,7 @@ voxel_gpu_init_pipelines_and_descriptors :: proc() {
 			&voxel_gpu.packing_pipeline,
 		),
 	)
+	voxel_gpu.stamp_pipeline = create_compute_pipeline(voxel_gpu.shader_module, "stamp_chunk_voxels")
 
 	build_queue_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -184,6 +185,7 @@ voxel_gpu_init_pipelines_and_descriptors :: proc() {
 			&voxel_gpu.lod_generate_pipeline,
 		),
 	)
+	voxel_gpu.coarse_stamp_pipeline = create_compute_pipeline(voxel_gpu.lod_shader_module, "lod_stamp_cells")
 	coarse_build_queue_stage := vk.PipelineShaderStageCreateInfo {
 		sType  = .PIPELINE_SHADER_STAGE_CREATE_INFO,
 		stage  = {.COMPUTE},
@@ -345,6 +347,10 @@ voxel_gpu_init_pipelines_and_descriptors :: proc() {
 		43 = voxel_gpu.sparse_bitmasks.handle,
 		44 = voxel_gpu.sparse_palettes.handle,
 		45 = voxel_gpu.sparse_color_indices.handle,
+		46 = voxel_gpu.full_stamp_jobs.handle,
+		47 = voxel_gpu.full_stamp_edits.handle,
+		48 = voxel_gpu.coarse_stamp_jobs.handle,
+		49 = voxel_gpu.coarse_stamp_cells.handle,
 	}
 	buffer_infos: [DESCRIPTOR_SET_BINDING_COUNT]vk.DescriptorBufferInfo
 	writes: [DESCRIPTOR_SET_BINDING_COUNT]vk.WriteDescriptorSet

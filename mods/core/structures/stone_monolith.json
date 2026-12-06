@@ -1,0 +1,44 @@
+{
+  "name": "stone_monolith",
+  "kind": "static",
+  "random_yaw": true,
+  "size": [3, 6, 3],
+  "anchor_offset": [-1, 0, -1],
+  "palette": {
+    ".": "core:air",
+    "S": "pedra",
+    "C": "cristal"
+  },
+  "layers_y": [
+    [
+      "SSS",
+      "SSS",
+      "SSS"
+    ],
+    [
+      ".S.",
+      "SSS",
+      ".S."
+    ],
+    [
+      "...",
+      ".S.",
+      "..."
+    ],
+    [
+      "...",
+      ".S.",
+      "..."
+    ],
+    [
+      "...",
+      ".S.",
+      "..."
+    ],
+    [
+      "...",
+      ".C.",
+      "..."
+    ]
+  ]
+}

@@ -1,0 +1,14 @@
+{"t": 0.200, "type": "Wait", "seconds": 1.8}
+{"t": 2.050, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
+{"t": 2.150, "type": "AddBlock", "position": [32, 53, 46], "block_id": 3}
+{"t": 2.250, "type": "Wait", "seconds": 0.7}
+{"t": 3.000, "type": "RemoveBlock", "position": [32, 53, 46]}
+{"t": 3.100, "type": "Wait", "seconds": 0.6}
+{"t": 3.750, "type": "TeleportTo", "position": [2048.0, 96.0, 2048.0]}
+{"t": 3.850, "type": "Wait", "seconds": 1.6}
+{"t": 5.500, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
+{"t": 5.600, "type": "Wait", "seconds": 1.4}
+{"t": 7.050, "type": "AddBlock", "position": [32, 53, 46], "block_id": 16}
+{"t": 7.150, "type": "RemoveBlock", "position": [32, 53, 46]}
+{"t": 7.250, "type": "Wait", "seconds": 0.6}
+{"t": 7.900, "type": "CloseRequested"}

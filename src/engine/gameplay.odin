@@ -54,8 +54,9 @@ gameplay_update_target :: proc(voxel_engine: ^VoxelEngine, frame_index: u32, ori
 	slot_pointer^ = highlight
 }
 
-gameplay_update :: proc() {
+gameplay_update :: proc(voxel_engine: ^VoxelEngine) {
 	if events_is_pressed(glfw.KEY_TAB) && !ui_hud_capture_keyboard() do gameplay_cycle_selected_block(1)
+	multiblock_gameplay_update(voxel_engine)
 }
 
 gameplay_on_scroll :: proc(offset_y: f64) {

@@ -1,0 +1,4 @@
+{"t": 0.100, "type": "Wait", "seconds": 1.2}
+{"t": 1.400, "type": "MouseMove", "dx": 40.0, "dy": 0.0}
+{"t": 1.500, "type": "Wait", "seconds": 0.5}
+{"t": 2.100, "type": "CloseRequested"}

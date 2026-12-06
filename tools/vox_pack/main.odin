@@ -62,7 +62,7 @@ main :: proc() {
 	}
 
 	fmt.printfln(
-		"vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas",
+		"vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos)",
 		options.output_path,
 		len(encoded_bytes),
 		len(pack_data.mods),
@@ -75,6 +75,8 @@ main :: proc() {
 		pack_data.texture_mip_chain.level_count,
 		len(pack_data.emitter_definitions) - 1,
 		len(pack_data.biome_definitions),
+		len(pack_data.structure_definitions),
+		len(pack_data.biome_structures),
 	)
 }
 

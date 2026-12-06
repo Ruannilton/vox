@@ -104,6 +104,46 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
     }
 }
 
+groupshared uint shared_stamp_added_count;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void lod_stamp_cells(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    if (group_id.x >= push_constants.stamp_job_count) return;
+
+    if (local_id.x == 0u) {
+        shared_stamp_added_count = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    CoarseStampJob job = coarse_stamp_jobs[push_constants.edit_job_offset + group_id.x];
+    uint slot = job.storage_slot_index;
+    uint occupancy_base = slot * COARSE_OCCUPANCY_WORDS_PER_SLOT;
+    uint material_base = slot * COARSE_CELL_COUNT;
+
+    for (uint i = local_id.x; i < job.cell_count; i += 64u) {
+        uint cell_word = coarse_stamp_cells[job.first_cell + i];
+        uint cell_index = cell_word & COARSE_STAMP_CELL_INDEX_MASK;
+        uint block_id = cell_word >> 16u;
+        if (block_id == 0u) continue;
+
+        coarse_material_pool[material_base + cell_index] = uint16_t(block_id);
+
+        uint bit_mask = 1u << (cell_index & 31u);
+        uint prev_word = 0u;
+        InterlockedOr(coarse_occupancy_pool[occupancy_base + (cell_index >> 5u)], bit_mask, prev_word);
+        if ((prev_word & bit_mask) == 0u) {
+            InterlockedAdd(shared_stamp_added_count, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (local_id.x == 0u && shared_stamp_added_count > 0u) {
+        InterlockedAdd(coarse_chunk_headers[slot].occupied_count, shared_stamp_added_count);
+        InterlockedAnd(coarse_chunk_headers[slot].flags, ~CHUNK_FLAG_EMPTY);
+    }
+}
+
 bool coarse_cell_occupied_local(uint slot, int3 cell) {
     uint linear = uint(cell.x) | (uint(cell.z) << 3u) | (uint(cell.y) << 6u);
     return ((coarse_occupancy_pool[slot * COARSE_OCCUPANCY_WORDS_PER_SLOT + (linear >> 5u)] >> (linear & 31u)) & 1u) != 0u;

@@ -7,14 +7,15 @@ import "core:slice"
 import "core:strings"
 
 VmodEntryKind :: enum u32 {
-	MANIFEST      = 0,
-	BLOCK_JSON    = 1,
-	OVERRIDE_JSON = 2,
-	BIOME_JSON    = 3,
-	EMITTER_JSON  = 4,
-	MESH_JSON     = 5,
-	MESH_VMESH    = 6,
-	TEXTURE_PNG   = 7,
+	MANIFEST       = 0,
+	BLOCK_JSON     = 1,
+	OVERRIDE_JSON  = 2,
+	BIOME_JSON     = 3,
+	EMITTER_JSON   = 4,
+	MESH_JSON      = 5,
+	MESH_VMESH     = 6,
+	TEXTURE_PNG    = 7,
+	STRUCTURE_JSON = 8,
 }
 
 VmodHeader :: struct #packed {

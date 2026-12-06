@@ -10,6 +10,10 @@ VoxelGpu :: struct {
 	scratch:                               GpuBuffer,
 	generation_jobs:                       GpuBuffer,
 	generation_jobs_mapped:                [^]ChunkGenerationJob,
+	full_stamp_jobs:                       GpuBuffer,
+	full_stamp_jobs_mapped:                [^]StampChunkJob,
+	full_stamp_edits:                      GpuBuffer,
+	full_stamp_edits_mapped:               [^]u32,
 	occupancy_pool:                        GpuBuffer,
 	material_plane_pool:                   GpuBuffer,
 	chunk_headers:                         GpuBuffer,
@@ -57,6 +61,10 @@ VoxelGpu :: struct {
 	sparse_color_indices:                  GpuBuffer,
 	coarse_generation_jobs:                GpuBuffer,
 	coarse_generation_jobs_mapped:         [^]CoarseGenerationJob,
+	coarse_stamp_jobs:                     GpuBuffer,
+	coarse_stamp_jobs_mapped:              [^]CoarseStampJob,
+	coarse_stamp_cells:                    GpuBuffer,
+	coarse_stamp_cells_mapped:             [^]u32,
 	coarse_occupancy_pool:                 GpuBuffer,
 	coarse_material_pool:                  GpuBuffer,
 	coarse_chunk_headers:                  GpuBuffer,
@@ -67,6 +75,7 @@ VoxelGpu :: struct {
 	coarse_command_buffers:                []vk.CommandBuffer,
 	lod_shader_module:                     vk.ShaderModule,
 	lod_generate_pipeline:                 vk.Pipeline,
+	coarse_stamp_pipeline:                 vk.Pipeline,
 	coarse_build_queue_pipeline:           vk.Pipeline,
 	coarse_finalize_queue_pipeline:        vk.Pipeline,
 	coarse_build_queue_p2_chunks_pipeline: vk.Pipeline,
@@ -100,6 +109,7 @@ VoxelGpu :: struct {
 	rt_shader_module:                      vk.ShaderModule,
 	generation_pipeline:                   vk.Pipeline,
 	packing_pipeline:                      vk.Pipeline,
+	stamp_pipeline:                        vk.Pipeline,
 	build_work_queue_pipeline:             vk.Pipeline,
 	finalize_work_queue_pipeline:          vk.Pipeline,
 	build_work_queue_p2_chunks_pipeline:   vk.Pipeline,
@@ -169,6 +179,22 @@ voxel_gpu_init :: proc() {
 		"vram/generation_jobs",
 	)
 	voxel_gpu.generation_jobs_mapped = cast([^]ChunkGenerationJob)mapped_jobs
+
+	mapped_full_stamp_jobs: rawptr
+	voxel_gpu.full_stamp_jobs, mapped_full_stamp_jobs = gpu_buffer_create_host(
+		vk.DeviceSize(u64(config.scratch_chunks) * size_of(StampChunkJob)),
+		{.STORAGE_BUFFER},
+		"vram/full_stamp_jobs",
+	)
+	voxel_gpu.full_stamp_jobs_mapped = cast([^]StampChunkJob)mapped_full_stamp_jobs
+
+	mapped_full_stamp_edits: rawptr
+	voxel_gpu.full_stamp_edits, mapped_full_stamp_edits = gpu_buffer_create_host(
+		vk.DeviceSize(u64(config.batches_in_flight) * u64(MAX_STAMP_EDITS_PER_BATCH) * size_of(u32)),
+		{.STORAGE_BUFFER},
+		"vram/full_stamp_edits",
+	)
+	voxel_gpu.full_stamp_edits_mapped = cast([^]u32)mapped_full_stamp_edits
 
 	voxel_gpu.occupancy_pool = gpu_buffer_create(
 		vk.DeviceSize(u64(config.resident_slots) * u64(OCCUPANCY_WORDS_PER_CHUNK) * size_of(u32)),
@@ -450,6 +476,22 @@ voxel_gpu_init :: proc() {
 		"vram/coarse_generation_jobs",
 	)
 	voxel_gpu.coarse_generation_jobs_mapped = cast([^]CoarseGenerationJob)mapped_coarse_jobs
+
+	mapped_coarse_stamp_jobs: rawptr
+	voxel_gpu.coarse_stamp_jobs, mapped_coarse_stamp_jobs = gpu_buffer_create_host(
+		vk.DeviceSize(COARSE_BATCHES_IN_FLIGHT) * vk.DeviceSize(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseStampJob),
+		{.STORAGE_BUFFER},
+		"vram/coarse_stamp_jobs",
+	)
+	voxel_gpu.coarse_stamp_jobs_mapped = cast([^]CoarseStampJob)mapped_coarse_stamp_jobs
+
+	mapped_coarse_stamp_cells: rawptr
+	voxel_gpu.coarse_stamp_cells, mapped_coarse_stamp_cells = gpu_buffer_create_host(
+		vk.DeviceSize(COARSE_BATCHES_IN_FLIGHT) * vk.DeviceSize(MAX_COARSE_STAMP_CELLS_PER_BATCH) * size_of(u32),
+		{.STORAGE_BUFFER},
+		"vram/coarse_stamp_cells",
+	)
+	voxel_gpu.coarse_stamp_cells_mapped = cast([^]u32)mapped_coarse_stamp_cells
 	mapped_coarse_visible: rawptr
 	voxel_gpu.coarse_visible_chunks, mapped_coarse_visible = gpu_buffer_create_host(
 		vk.DeviceSize(config.frames_in_flight) * vk.DeviceSize(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk),
@@ -638,6 +680,36 @@ voxel_gpu_init :: proc() {
 		.PIPELINE,
 		"pipeline_heavy_mesh_prepass",
 	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.full_stamp_jobs.handle,
+		.BUFFER,
+		"full_stamp_jobs",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.full_stamp_edits.handle,
+		.BUFFER,
+		"full_stamp_edits",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.coarse_stamp_jobs.handle,
+		.BUFFER,
+		"coarse_stamp_jobs",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.coarse_stamp_cells.handle,
+		.BUFFER,
+		"coarse_stamp_cells",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.stamp_pipeline,
+		.PIPELINE,
+		"pipeline_stamp_chunk_voxels",
+	)
+	telemetry_name_object(
+		cast(u64)cast(uintptr)voxel_gpu.coarse_stamp_pipeline,
+		.PIPELINE,
+		"pipeline_lod_stamp_cells",
+	)
 
 	debug_texture_parity()
 	assets_release_upload_staging()
@@ -659,6 +731,7 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_p2_chunks_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_finalize_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_build_queue_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.coarse_stamp_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.lod_generate_pipeline, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.lod_shader_module, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.mesh_prepass_p2_pipeline, nil)
@@ -682,6 +755,7 @@ voxel_gpu_destroy :: proc() {
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_p2_chunks_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.finalize_work_queue_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.build_work_queue_pipeline, nil)
+	vk.DestroyPipeline(app.vkDevice, voxel_gpu.stamp_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.packing_pipeline, nil)
 	vk.DestroyPipeline(app.vkDevice, voxel_gpu.generation_pipeline, nil)
 	vk.DestroyShaderModule(app.vkDevice, voxel_gpu.rt_shader_module, nil)
@@ -721,6 +795,8 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.coarse_chunk_headers)
 	gpu_buffer_destroy(&voxel_gpu.coarse_material_pool)
 	gpu_buffer_destroy(&voxel_gpu.coarse_occupancy_pool)
+	gpu_buffer_destroy(&voxel_gpu.coarse_stamp_cells)
+	gpu_buffer_destroy(&voxel_gpu.coarse_stamp_jobs)
 	gpu_buffer_destroy(&voxel_gpu.coarse_generation_jobs)
 	gpu_buffer_destroy(&voxel_gpu.sparse_color_indices)
 	gpu_buffer_destroy(&voxel_gpu.sparse_palettes)
@@ -753,6 +829,8 @@ voxel_gpu_destroy :: proc() {
 	gpu_buffer_destroy(&voxel_gpu.chunk_headers)
 	gpu_buffer_destroy(&voxel_gpu.material_plane_pool)
 	gpu_buffer_destroy(&voxel_gpu.occupancy_pool)
+	gpu_buffer_destroy(&voxel_gpu.full_stamp_edits)
+	gpu_buffer_destroy(&voxel_gpu.full_stamp_jobs)
 	gpu_buffer_destroy(&voxel_gpu.generation_jobs)
 	gpu_buffer_destroy(&voxel_gpu.scratch)
 	voxel_gpu = {}

@@ -109,6 +109,7 @@ VoxelEngine :: struct {
 	mirror:                         MirrorManager,
 	physics:                        PhysicsManager, 
 	gameplay:                       GameplayManager, 
+	multiblock:                     MultiblockRegistry,
 	light_dirty:                    map[ChunkCoordinate]struct{},
 	light_slots:                    map[ChunkCoordinate]u32,
 	free_light_slots:               [dynamic]u32,
@@ -214,6 +215,7 @@ voxel_engine_init :: proc() -> ^VoxelEngine {
 	mirror_init(ve)
 	physics_init(ve)
 	gameplay_init(ve)
+	multiblock_init(ve)
 	light_manager_init(ve)
 	streaming_cursor_init(ve)
 	coarse_lod_init()
@@ -274,6 +276,7 @@ voxel_engine_destroy :: proc(ve: ^VoxelEngine) {
 	mirror_destroy(ve)
 	physics_destroy(ve)
 	gameplay_destroy(ve)
+	multiblock_destroy(ve)
 	light_manager_destroy(ve)
 	coarse_lod_destroy()
 	active_ve = nil
@@ -286,6 +289,7 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 		vk_check(vk.GetSemaphoreCounterValue(app.vkDevice, app.computeTimelineSemaphore, &completed_compute))
 
 		if len(ve.submitted_batches) > 0 && ve.submitted_batches[0].compute_timeline_value <= completed_compute {
+			activated_coords := make([dynamic]ChunkCoordinate, context.temp_allocator)
 			tracing_mutex_lock(&ve.queue_mutex, &tracing_queue_lock)
 
 			vk_check(
@@ -301,6 +305,7 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 				if b.compute_timeline_value > completed_compute do break
 				for task in b.tasks {
 					to_empty := false
+					activated := false
 					if task.coordinate in ve.active_chunks {
 						rec := &ve.active_chunks[task.coordinate]
 						if rec.state == .GENERATING &&
@@ -310,8 +315,10 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 							_, has_pending := ve.edit.pending[task.coordinate]
 							if (flags & CHUNK_FLAG_EMPTY) != 0 && !has_pending {
 								to_empty = true
+								activated = true
 							} else {
 								rec.state = .CACHED
+								activated = true
 								full_link_slot_neighbors(ve, task.coordinate, task.storage_slot_index)
 								light_radius2 := i64(config.light_radius) * i64(config.light_radius)
 								if calculate_squared_distance(ve.last_camera_chunk, task.coordinate) <= light_radius2 {
@@ -341,6 +348,10 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 						ve.empty_chunks_active += 1
 						ve.slots_saved_total += 1
 					}
+
+					if activated {
+						append(&activated_coords, task.coordinate)
+					}
 				}
 				ve.highest_completed_compute_value = max(ve.highest_completed_compute_value, b.compute_timeline_value)
 				completed_count += 1
@@ -351,6 +362,10 @@ voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {
 			remove_range(&ve.submitted_batches, 0, completed_count)
 			if completed_count > 0 do ve.world_revision += 1
 			tracing_mutex_unlock(&ve.queue_mutex, &tracing_queue_lock)
+
+			for coord in activated_coords {
+				multiblock_on_chunk_activated(ve, coord)
+			}
 		}
 
 		for i := len(ve.retiring_compute_slots) - 1; i >= 0; i -= 1 {
@@ -682,6 +697,7 @@ streaming_unload_chunk :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate) {
 		append(&ve.retiring_slots, RetiringSlot{record.storage_slot_index, safe_frame + u64(config.frames_in_flight)})
 	}
 	visible_set_remove(ve, coord)
+	multiblock_on_chunk_unloaded(ve, coord)
 	delete_key(&ve.active_chunks, coord)
 }
 

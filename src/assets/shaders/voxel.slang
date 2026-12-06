@@ -46,6 +46,28 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_
     }
 }
 
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void stamp_chunk_voxels(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
+    if (group_id.x >= push_constants.stamp_job_count) return;
+
+    StampChunkJob job = stamp_jobs[push_constants.edit_job_offset + group_id.x];
+    uint dense_base = (push_constants.batch_job_offset + job.batch_chunk_index) * CHUNK_VOXEL_COUNT;
+
+    for (uint i = local_id.x; i < job.edit_count; i += 64u) {
+        uint packed_edit = stamp_edits[job.first_edit + i];
+        uint dense_index = packed_edit & STAMP_VOXEL_INDEX_MASK;
+        uint block_id    = packed_edit >> 16u;
+
+        temporary_dense_chunks[dense_base + dense_index] = block_id;
+
+        if (job.mirror_ring_slot >= 0) {
+            int3 coord = coordinate_from_dense_index(dense_index);
+            mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(block_id);
+        }
+    }
+}
+
 groupshared uint shared_block_presence[BLOCK_PRESENCE_WORDS];
 groupshared uint shared_presence_prefix[BLOCK_PRESENCE_WORDS];
 groupshared uint shared_block_partials[PACK_THREADS];

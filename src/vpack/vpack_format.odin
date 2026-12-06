@@ -6,29 +6,36 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 20
+VPACK_SECTION_COUNT :: 27
 
 VpackSectionId :: enum u32 {
-	MOD_MANIFESTS      = 0,
-	BLOCK_NAMES        = 1,
-	BLOCK_REGISTRY     = 2,
-	BLOCK_PHYSICS      = 3,
-	MESH_TEMPLATES     = 4,
-	HEAVY_TEMPLATES    = 5,
-	TEMPLATE_MESHLETS  = 6,
-	TEMPLATE_VERTICES  = 7,
-	TEMPLATE_COLORS    = 8,
-	TEMPLATE_TRIANGLES = 9,
-	TEMPLATE_UVS       = 10,
-	SPARSE_DESCRIPTORS = 11,
-	SPARSE_BITMASKS    = 12,
-	SPARSE_PALETTES    = 13,
-	SPARSE_COLORS      = 14,
-	LIGHT_EMITTERS     = 15,
-	BIOME_GLOBALS      = 16,
-	BIOME_DEFINITIONS  = 17,
-	BIOME_NOISE_LAYERS = 18,
-	TEXTURE_MIPS_RGBA8 = 19,
+	MOD_MANIFESTS             = 0,
+	BLOCK_NAMES               = 1,
+	BLOCK_REGISTRY            = 2,
+	BLOCK_PHYSICS             = 3,
+	MESH_TEMPLATES            = 4,
+	HEAVY_TEMPLATES           = 5,
+	TEMPLATE_MESHLETS         = 6,
+	TEMPLATE_VERTICES         = 7,
+	TEMPLATE_COLORS           = 8,
+	TEMPLATE_TRIANGLES        = 9,
+	TEMPLATE_UVS              = 10,
+	SPARSE_DESCRIPTORS        = 11,
+	SPARSE_BITMASKS           = 12,
+	SPARSE_PALETTES           = 13,
+	SPARSE_COLORS             = 14,
+	LIGHT_EMITTERS            = 15,
+	BIOME_GLOBALS             = 16,
+	BIOME_DEFINITIONS         = 17,
+	BIOME_NOISE_LAYERS        = 18,
+	TEXTURE_MIPS_RGBA8        = 19,
+	STRUCTURE_DEFINITIONS     = 20,
+	STRUCTURE_NAMES           = 21,
+	STRUCTURE_HANDLERS        = 22,
+	STRUCTURE_VOXELS          = 23,
+	STRUCTURE_PALETTE_ENTRIES = 24,
+	STRUCTURE_PARAMS          = 25,
+	BIOME_STRUCTURES          = 26,
 }
 
 VpackSection :: struct #packed {
@@ -56,6 +63,11 @@ VpackHeader :: struct #packed {
 	emitter_count:              u32,
 	biome_count:                u32,
 	biome_layer_count:          u32,
+	structure_count:            u32,
+	structure_voxel_count:      u32,
+	structure_palette_count:    u32,
+	structure_param_count:      u32,
+	biome_structure_count:      u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -71,26 +83,33 @@ VpackModInfo :: struct {
 }
 
 VpackData :: struct {
-	mods:                []VpackModInfo,
-	block_names:         []string,
-	block_registry:      []BlockDefinition,
-	block_physics:       []PhysicsDefinition,
-	mesh_templates:      []MeshTemplate,
-	heavy_templates:     []HeavyTemplate,
-	template_meshlets:   []TemplateMeshlet,
-	template_vertices:   [][4]f32,
-	template_colors:     []u32,
-	template_triangles:  []u32,
-	template_uvs:        [][2]f32,
-	sparse_descriptors:  []SparseTemplateDescriptor,
-	sparse_bitmasks:     []u32,
-	sparse_palettes:     []u32,
-	sparse_colors:       []u8,
-	emitter_definitions: []LightEmitterDefinition,
-	biome_globals:       BiomeGlobals,
-	biome_definitions:   []BiomeDefinition,
-	biome_noise_layers:  []BiomeNoiseLayer,
-	texture_mip_chain:   Texture_Mip_Chain,
+	mods:                      []VpackModInfo,
+	block_names:               []string,
+	block_registry:            []BlockDefinition,
+	block_physics:             []PhysicsDefinition,
+	mesh_templates:            []MeshTemplate,
+	heavy_templates:           []HeavyTemplate,
+	template_meshlets:         []TemplateMeshlet,
+	template_vertices:         [][4]f32,
+	template_colors:           []u32,
+	template_triangles:        []u32,
+	template_uvs:              [][2]f32,
+	sparse_descriptors:        []SparseTemplateDescriptor,
+	sparse_bitmasks:           []u32,
+	sparse_palettes:           []u32,
+	sparse_colors:             []u8,
+	emitter_definitions:       []LightEmitterDefinition,
+	biome_globals:             BiomeGlobals,
+	biome_definitions:         []BiomeDefinition,
+	biome_noise_layers:        []BiomeNoiseLayer,
+	texture_mip_chain:         Texture_Mip_Chain,
+	structure_definitions:     []StructureDefinition,
+	structure_names:           []string,
+	structure_handlers:        []string,
+	structure_voxels:          []u32,
+	structure_palette_entries: []StructurePaletteEntry,
+	structure_params:          []StructureParam,
+	biome_structures:          []BiomeStructureEntry,
 }
 
 #assert(size_of(VpackSection) == 16)
@@ -111,9 +130,17 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	if len(data.template_colors) != len(data.template_vertices) {
 		return nil, "vpack_encode: template_colors deve ter mesmo tamanho que template_vertices"
 	}
+	if len(data.structure_names) != len(data.structure_definitions) {
+		return nil, "vpack_encode: structure_names deve ter mesmo tamanho que structure_definitions"
+	}
+	if len(data.structure_handlers) != len(data.structure_definitions) {
+		return nil, "vpack_encode: structure_handlers deve ter mesmo tamanho que structure_definitions"
+	}
 
 	mod_manifests_bytes := encode_mod_manifests(data.mods, context.temp_allocator)
 	block_names_bytes := encode_string_table(data.block_names, context.temp_allocator)
+	structure_names_bytes := encode_string_table(data.structure_names, context.temp_allocator)
+	structure_handlers_bytes := encode_string_table(data.structure_handlers, context.temp_allocator)
 
 	section_payloads: [VPACK_SECTION_COUNT][]u8
 	section_payloads[VpackSectionId.MOD_MANIFESTS] = mod_manifests_bytes
@@ -137,6 +164,13 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.BIOME_DEFINITIONS] = slice.to_bytes(data.biome_definitions)
 	section_payloads[VpackSectionId.BIOME_NOISE_LAYERS] = slice.to_bytes(data.biome_noise_layers)
 	section_payloads[VpackSectionId.TEXTURE_MIPS_RGBA8] = data.texture_mip_chain.pixels
+	section_payloads[VpackSectionId.STRUCTURE_DEFINITIONS] = slice.to_bytes(data.structure_definitions)
+	section_payloads[VpackSectionId.STRUCTURE_NAMES] = structure_names_bytes
+	section_payloads[VpackSectionId.STRUCTURE_HANDLERS] = structure_handlers_bytes
+	section_payloads[VpackSectionId.STRUCTURE_VOXELS] = slice.to_bytes(data.structure_voxels)
+	section_payloads[VpackSectionId.STRUCTURE_PALETTE_ENTRIES] = slice.to_bytes(data.structure_palette_entries)
+	section_payloads[VpackSectionId.STRUCTURE_PARAMS] = slice.to_bytes(data.structure_params)
+	section_payloads[VpackSectionId.BIOME_STRUCTURES] = slice.to_bytes(data.biome_structures)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -157,6 +191,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		emitter_count             = u32(len(data.emitter_definitions)),
 		biome_count               = u32(len(data.biome_definitions)),
 		biome_layer_count         = u32(len(data.biome_noise_layers)),
+		structure_count           = u32(len(data.structure_definitions)),
+		structure_voxel_count     = u32(len(data.structure_voxels)),
+		structure_palette_count   = u32(len(data.structure_palette_entries)),
+		structure_param_count     = u32(len(data.structure_params)),
+		biome_structure_count     = u32(len(data.biome_structures)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -252,7 +291,12 @@ vpack_decode :: proc(
 	   !validate_section_size(&header, .BIOME_GLOBALS, size_of(BiomeGlobals)) ||
 	   !validate_section_size(&header, .BIOME_DEFINITIONS, u64(header.biome_count) * size_of(BiomeDefinition)) ||
 	   !validate_section_size(&header, .BIOME_NOISE_LAYERS, u64(header.biome_layer_count) * size_of(BiomeNoiseLayer)) ||
-	   !validate_section_size(&header, .TEXTURE_MIPS_RGBA8, header.texture_total_bytes) {
+	   !validate_section_size(&header, .TEXTURE_MIPS_RGBA8, header.texture_total_bytes) ||
+	   !validate_section_size(&header, .STRUCTURE_DEFINITIONS, u64(header.structure_count) * size_of(StructureDefinition)) ||
+	   !validate_section_size(&header, .STRUCTURE_VOXELS, u64(header.structure_voxel_count) * size_of(u32)) ||
+	   !validate_section_size(&header, .STRUCTURE_PALETTE_ENTRIES, u64(header.structure_palette_count) * size_of(StructurePaletteEntry)) ||
+	   !validate_section_size(&header, .STRUCTURE_PARAMS, u64(header.structure_param_count) * size_of(StructureParam)) ||
+	   !validate_section_size(&header, .BIOME_STRUCTURES, u64(header.biome_structure_count) * size_of(BiomeStructureEntry)) {
 		return {}, "tamanho de seção inconsistente com os contadores do header .vpack"
 	}
 
@@ -276,6 +320,38 @@ vpack_decode :: proc(
 		return {}, names_err
 	}
 
+	structure_names, structure_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .STRUCTURE_NAMES), int(header.structure_count), allocator)
+	if structure_names_err != "" {
+		for name in block_names {
+			if name != "" do delete(name, allocator)
+		}
+		delete(block_names, allocator)
+		for mod_info in mods {
+			delete(mod_info.mod_id, allocator)
+			delete(mod_info.mod_version, allocator)
+		}
+		delete(mods, allocator)
+		return {}, structure_names_err
+	}
+
+	structure_handlers, structure_handlers_err := decode_string_table(section_bytes(raw_data_bytes, &header, .STRUCTURE_HANDLERS), int(header.structure_count), allocator)
+	if structure_handlers_err != "" {
+		for name in structure_names {
+			if name != "" do delete(name, allocator)
+		}
+		delete(structure_names, allocator)
+		for name in block_names {
+			if name != "" do delete(name, allocator)
+		}
+		delete(block_names, allocator)
+		for mod_info in mods {
+			delete(mod_info.mod_id, allocator)
+			delete(mod_info.mod_version, allocator)
+		}
+		delete(mods, allocator)
+		return {}, structure_handlers_err
+	}
+
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
 	mem.copy(&biome_globals, raw_data(biome_globals_bytes), size_of(BiomeGlobals))
@@ -284,26 +360,33 @@ vpack_decode :: proc(
 	texture_pixels := slice.clone(section_bytes(raw_data_bytes, &header, .TEXTURE_MIPS_RGBA8), allocator)
 
 	result := VpackData {
-		mods                = mods,
-		block_names         = block_names,
-		block_registry      = clone_typed_section(BlockDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_REGISTRY), int(header.block_count), allocator),
-		block_physics       = clone_typed_section(PhysicsDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_PHYSICS), int(header.block_count), allocator),
-		mesh_templates      = clone_typed_section(MeshTemplate, section_bytes(raw_data_bytes, &header, .MESH_TEMPLATES), int(header.template_count), allocator),
-		heavy_templates     = clone_typed_section(HeavyTemplate, section_bytes(raw_data_bytes, &header, .HEAVY_TEMPLATES), int(header.heavy_template_count), allocator),
-		template_meshlets   = clone_typed_section(TemplateMeshlet, section_bytes(raw_data_bytes, &header, .TEMPLATE_MESHLETS), int(header.meshlet_count), allocator),
-		template_vertices   = clone_typed_section([4]f32, section_bytes(raw_data_bytes, &header, .TEMPLATE_VERTICES), int(header.vertex_count), allocator),
-		template_colors     = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .TEMPLATE_COLORS), int(header.vertex_count), allocator),
-		template_triangles  = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .TEMPLATE_TRIANGLES), int(header.triangle_count), allocator),
-		template_uvs        = clone_typed_section([2]f32, section_bytes(raw_data_bytes, &header, .TEMPLATE_UVS), int(header.uv_count), allocator),
-		sparse_descriptors  = clone_typed_section(SparseTemplateDescriptor, section_bytes(raw_data_bytes, &header, .SPARSE_DESCRIPTORS), int(header.template_count), allocator),
-		sparse_bitmasks     = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .SPARSE_BITMASKS), int(header.sparse_bitmask_word_count), allocator),
-		sparse_palettes     = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .SPARSE_PALETTES), int(header.sparse_palette_count), allocator),
-		sparse_colors       = slice.clone(section_bytes(raw_data_bytes, &header, .SPARSE_COLORS), allocator),
-		emitter_definitions = clone_typed_section(LightEmitterDefinition, section_bytes(raw_data_bytes, &header, .LIGHT_EMITTERS), int(header.emitter_count), allocator),
-		biome_globals       = biome_globals,
-		biome_definitions   = clone_typed_section(BiomeDefinition, section_bytes(raw_data_bytes, &header, .BIOME_DEFINITIONS), int(header.biome_count), allocator),
-		biome_noise_layers  = clone_typed_section(BiomeNoiseLayer, section_bytes(raw_data_bytes, &header, .BIOME_NOISE_LAYERS), int(header.biome_layer_count), allocator),
-		texture_mip_chain   = Texture_Mip_Chain {
+		mods                      = mods,
+		block_names               = block_names,
+		block_registry            = clone_typed_section(BlockDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_REGISTRY), int(header.block_count), allocator),
+		block_physics             = clone_typed_section(PhysicsDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_PHYSICS), int(header.block_count), allocator),
+		mesh_templates            = clone_typed_section(MeshTemplate, section_bytes(raw_data_bytes, &header, .MESH_TEMPLATES), int(header.template_count), allocator),
+		heavy_templates           = clone_typed_section(HeavyTemplate, section_bytes(raw_data_bytes, &header, .HEAVY_TEMPLATES), int(header.heavy_template_count), allocator),
+		template_meshlets         = clone_typed_section(TemplateMeshlet, section_bytes(raw_data_bytes, &header, .TEMPLATE_MESHLETS), int(header.meshlet_count), allocator),
+		template_vertices         = clone_typed_section([4]f32, section_bytes(raw_data_bytes, &header, .TEMPLATE_VERTICES), int(header.vertex_count), allocator),
+		template_colors           = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .TEMPLATE_COLORS), int(header.vertex_count), allocator),
+		template_triangles        = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .TEMPLATE_TRIANGLES), int(header.triangle_count), allocator),
+		template_uvs              = clone_typed_section([2]f32, section_bytes(raw_data_bytes, &header, .TEMPLATE_UVS), int(header.uv_count), allocator),
+		sparse_descriptors        = clone_typed_section(SparseTemplateDescriptor, section_bytes(raw_data_bytes, &header, .SPARSE_DESCRIPTORS), int(header.template_count), allocator),
+		sparse_bitmasks           = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .SPARSE_BITMASKS), int(header.sparse_bitmask_word_count), allocator),
+		sparse_palettes           = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .SPARSE_PALETTES), int(header.sparse_palette_count), allocator),
+		sparse_colors             = slice.clone(section_bytes(raw_data_bytes, &header, .SPARSE_COLORS), allocator),
+		emitter_definitions       = clone_typed_section(LightEmitterDefinition, section_bytes(raw_data_bytes, &header, .LIGHT_EMITTERS), int(header.emitter_count), allocator),
+		biome_globals             = biome_globals,
+		biome_definitions         = clone_typed_section(BiomeDefinition, section_bytes(raw_data_bytes, &header, .BIOME_DEFINITIONS), int(header.biome_count), allocator),
+		biome_noise_layers        = clone_typed_section(BiomeNoiseLayer, section_bytes(raw_data_bytes, &header, .BIOME_NOISE_LAYERS), int(header.biome_layer_count), allocator),
+		structure_definitions     = clone_typed_section(StructureDefinition, section_bytes(raw_data_bytes, &header, .STRUCTURE_DEFINITIONS), int(header.structure_count), allocator),
+		structure_names           = structure_names,
+		structure_handlers        = structure_handlers,
+		structure_voxels          = clone_typed_section(u32, section_bytes(raw_data_bytes, &header, .STRUCTURE_VOXELS), int(header.structure_voxel_count), allocator),
+		structure_palette_entries = clone_typed_section(StructurePaletteEntry, section_bytes(raw_data_bytes, &header, .STRUCTURE_PALETTE_ENTRIES), int(header.structure_palette_count), allocator),
+		structure_params          = clone_typed_section(StructureParam, section_bytes(raw_data_bytes, &header, .STRUCTURE_PARAMS), int(header.structure_param_count), allocator),
+		biome_structures          = clone_typed_section(BiomeStructureEntry, section_bytes(raw_data_bytes, &header, .BIOME_STRUCTURES), int(header.biome_structure_count), allocator),
+		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
 			level_count = header.texture_mip_levels,
@@ -344,8 +427,54 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	delete(data.emitter_definitions, allocator)
 	delete(data.biome_definitions, allocator)
 	delete(data.biome_noise_layers, allocator)
+	for name in data.structure_names {
+		if name != "" do delete(name, allocator)
+	}
+	delete(data.structure_names, allocator)
+	for handler_name in data.structure_handlers {
+		if handler_name != "" do delete(handler_name, allocator)
+	}
+	delete(data.structure_handlers, allocator)
+	delete(data.structure_definitions, allocator)
+	delete(data.structure_voxels, allocator)
+	delete(data.structure_palette_entries, allocator)
+	delete(data.structure_params, allocator)
+	delete(data.biome_structures, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
+}
+
+structure_key_encode :: proc(key: string) -> (buffer: [STRUCTURE_KEY_CAPACITY]u8, length: u32, ok: bool) {
+	if len(key) == 0 || len(key) > STRUCTURE_KEY_CAPACITY {
+		return {}, 0, false
+	}
+	mem.copy(raw_data(buffer[:]), raw_data(key), len(key))
+	return buffer, u32(len(key)), true
+}
+
+structure_key_equals :: proc "contextless" (buffer: ^[STRUCTURE_KEY_CAPACITY]u8, length: u32, key: string) -> bool {
+	if int(length) != len(key) || int(length) > STRUCTURE_KEY_CAPACITY {
+		return false
+	}
+	return string(buffer[:int(length)]) == key
+}
+
+structure_palette_lookup :: proc "contextless" (entries: []StructurePaletteEntry, key: string) -> (block_id: u32, found: bool) {
+	for &entry in entries {
+		if structure_key_equals(&entry.key, entry.key_length, key) {
+			return entry.block_id, true
+		}
+	}
+	return 0, false
+}
+
+structure_param_lookup :: proc "contextless" (params: []StructureParam, key: string, default_value: f32) -> f32 {
+	for &param in params {
+		if structure_key_equals(&param.key, param.key_length, key) {
+			return param.value
+		}
+	}
+	return default_value
 }
 
 @(private="file")

@@ -282,6 +282,8 @@ config_device_bytes_required :: proc() -> u64 {
 	scratch_bytes := scratch * u64(CHUNK_VOXEL_COUNT) * size_of(u32)
 	visible_chunks := frames * visible * size_of(VisibleChunk)
 	generation_jobs := scratch * size_of(ChunkGenerationJob)
+	stamp_rings := scratch * size_of(StampChunkJob) +
+		u64(config.batches_in_flight) * u64(MAX_STAMP_EDITS_PER_BATCH) * size_of(u32)
 
 	fixed := max(u64(len(voxel_assets.registry)) * size_of(BlockDefinition), 16) +
 		max(u64(len(voxel_assets.templates)) * size_of(MeshTemplate), 16) +
@@ -330,6 +332,10 @@ config_device_bytes_required :: proc() -> u64 {
 	coarse_work_queue := frames * u64(config.coarse_work_queue_slot_words) * size_of(u32)
 	coarse_visible_ring := frames * u64(config.coarse_visible_capacity) * size_of(VisibleCoarseChunk)
 	coarse_jobs := u64(COARSE_BATCHES_IN_FLIGHT) * u64(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseGenerationJob)
+	coarse_stamp_rings := u64(COARSE_BATCHES_IN_FLIGHT) * (
+		u64(COARSE_CHUNKS_PER_BATCH) * size_of(CoarseStampJob) +
+		u64(MAX_COARSE_STAMP_CELLS_PER_BATCH) * size_of(u32)
+	)
 
 	hiz_width := max(u64(1), (max(u64(app.windowWidth), 1) + 1) / 2)
 	hiz_height := max(u64(1), (max(u64(app.windowHeight), 1) + 1) / 2)
@@ -355,9 +361,9 @@ config_device_bytes_required :: proc() -> u64 {
 
 	return pools + light_pool + chunk_grid + light_jobs + emitter_definitions + chunk_emitter_masks +
 		entity_light_bytes + edit_rings + mirror_rings + dynamic_ubos +
-		work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + fixed +
+		work_queue + heavy_work_queue + scratch_bytes + visible_chunks + generation_jobs + stamp_rings + fixed +
 		sparse_pools + albedo_bytes + rt_screen_images + ui_ssbo + result_flags +
-		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs + hiz_bytes
+		coarse_pools + coarse_work_queue + coarse_visible_ring + coarse_jobs + coarse_stamp_rings + hiz_bytes
 }
 
 @(private)

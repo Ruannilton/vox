@@ -119,6 +119,8 @@ static const uint WORK_QUEUE_INDIRECT_X_WORD   = 2;
 static const uint MAX_EDITS_PER_FLUSH           = 4096;
 static const uint MAX_EDIT_JOBS_PER_FLUSH       = 256;
 static const uint MAX_EDITS_PER_CHUNK_PER_FLUSH = 1024;
+static const uint STAMP_VOXEL_INDEX_MASK        = 0x7FFFu;
+static const uint COARSE_STAMP_CELL_INDEX_MASK  = 0x1FFu;
 
 static const uint EDIT_HASH_CAPACITY                = 512;
 static const uint EDIT_HASH_EMPTY                   = 0xFFFFFFFFu;

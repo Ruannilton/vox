@@ -604,3 +604,11 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 Com cwd em `bin/`, `debug_paths_init` cria `debug/<VERSION_STRING>/` e suas subpastas. Log, telemetria e eventos ficam respectivamente em `log.txt`, `telemetry/` (CSV/JSON) e `events/` (JSONL); captures Tracy ficam em `tracy/`. Futuros smokes/ACs devem procurar esses caminhos versionados em vez dos antigos `bin/telemetry/` e `bin/events/` (históricos antigos permanecem como registrados). `tools/sim/` permanece reservado a ferramentas, não a saídas de runtime.
 
 **Saída (BLK-39):** fast-exit é o padrão porque `vkDestroyDevice` no driver NVIDIA pode bloquear 30–60 s mesmo com as filas ociosas. O app executa `TracingShutdown(false)` — flush CPU do trace, sem coleta final GPU nem APIs Vulkan — e `os.exit(0)`, deixando worker/GLFW/Vulkan para reclaim do SO. `--full-teardown` mantém stop/join, waits, coleta GPU final e todos os destroys; smokes de VUIDs e CI devem usar essa flag para cobrir inclusive o fim do log. O trace fast-exit preserva as zonas até o fim da sessão pelo flush do client.
+
+
+## Contratos VS-34 — Sistema Geral de Multiblocos e Estruturas (ADR-MB1)
+
+- **`.vmod` / `.vpack` v2 (`src/vpack/`):** `VPCK_VERSION :: 2`, `VPACK_SECTION_COUNT :: 27`, `VmodEntryKind.STRUCTURE_JSON = 8`. Structs: `StructureDefinition` (64 B), `BiomeStructureEntry` (16 B), `StampChunkJob` (16 B), `CoarseStampJob` (16 B), `BiomeDefinition.packed_structures` (offset 44, 48 B preservados).
+- **Bindings GPU (Set 0, `DESCRIPTOR_SET_BINDING_COUNT = 50`):** `46 = stamp_jobs`, `47 = stamp_edits`, `48 = coarse_stamp_jobs`, `49 = coarse_stamp_cells`. `VoxelPushConstants` = **96 B** (`stamp_job_count: u32`).
+- **Pipelines:** `stamp_pipeline` (`voxel.spv:stamp_chunk_voxels`, entre `generate_voxels` e `pack_chunk`, inclusive em `export_only`) e `coarse_stamp_pipeline` (`lod.spv:lod_stamp_cells`, após `lod_generate` para chunks coarse-only).
+- **Framework CPU (`src/engine/voxel_multiblock.odin`):** `MultiblockRegistry`, `MultiblockHeader`, `StructureHandler` (`on_generate`/`on_event`/`on_unload`), `multiblock_spawn`, `multiblock_set_voxel`, `multiblock_remove_voxel`, `multiblock_find_disconnected_bfs6`, `pending_chunk_mutations`, `tracing_multiblock_lock` e plots Tracy `mb_active_instances`, `mb_tracked_voxels`, `mb_pending_chunk_mutations`.

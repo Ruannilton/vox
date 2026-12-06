@@ -1,0 +1,7 @@
+{"t": 0.200, "type": "Wait", "seconds": 2.2}
+{"t": 2.500, "type": "MouseMove", "dx": 80.0, "dy": 15.0}
+{"t": 2.700, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 1.0}
+{"t": 3.800, "type": "Wait", "seconds": 0.8}
+{"t": 4.650, "type": "TelemetrySnapshot"}
+{"t": 4.800, "type": "Wait", "seconds": 0.4}
+{"t": 5.250, "type": "CloseRequested"}

@@ -1,0 +1,17 @@
+{"t": 0.200, "type": "Wait", "seconds": 2.0}
+{"t": 2.250, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
+{"t": 2.300, "type": "LookAt", "target": [32.0, 53.0, 46.0]}
+{"t": 2.400, "type": "Wait", "seconds": 0.6}
+{"t": 3.050, "type": "AddBlock", "position": [31, 53, 46], "block_id": 3}
+{"t": 3.150, "type": "AddBlock", "position": [32, 53, 46], "block_id": 3}
+{"t": 3.250, "type": "AddBlock", "position": [32, 54, 46], "block_id": 16}
+{"t": 3.350, "type": "MouseButton", "button": 0, "action": "press"}
+{"t": 3.400, "type": "MouseButton", "button": 0, "action": "release"}
+{"t": 3.500, "type": "Wait", "seconds": 0.8}
+{"t": 4.350, "type": "RemoveBlock", "position": [32, 54, 46]}
+{"t": 4.450, "type": "RemoveBlock", "position": [32, 53, 46]}
+{"t": 4.550, "type": "RemoveBlock", "position": [31, 53, 46]}
+{"t": 4.650, "type": "MouseButton", "button": 1, "action": "press"}
+{"t": 4.700, "type": "MouseButton", "button": 1, "action": "release"}
+{"t": 4.800, "type": "Wait", "seconds": 0.8}
+{"t": 5.650, "type": "CloseRequested"}

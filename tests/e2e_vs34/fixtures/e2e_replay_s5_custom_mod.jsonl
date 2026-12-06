@@ -1,0 +1,6 @@
+{"t": 0.200, "type": "Wait", "seconds": 1.8}
+{"t": 2.050, "type": "MouseMove", "dx": 50.0, "dy": 15.0}
+{"t": 2.150, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 1.0}
+{"t": 3.200, "type": "TeleportTo", "position": [160.0, 80.0, 160.0]}
+{"t": 3.300, "type": "Wait", "seconds": 1.2}
+{"t": 4.550, "type": "CloseRequested"}

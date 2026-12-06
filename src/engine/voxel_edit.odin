@@ -36,12 +36,18 @@ EditManager :: struct {
 // Mundo -> (chunk, índice denso do voxel). Layout denso igual ao Slang:
 // x | z<<5 | y<<10.
 
-ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {
+ve_request_voxel_edit_internal :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {
 	if block_id > 65535 do return
 	tracing_mutex_lock(&ve.edit.mutex, &tracing_edit_lock)
 	edit_enqueue(ve, VoxelEditRequest{world_voxel, block_id})
 	tracing_mutex_unlock(&ve.edit.mutex, &tracing_edit_lock)
 	worker_wake(ve)
+}
+
+ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {
+	if block_id > 65535 do return
+	ve_request_voxel_edit_internal(ve, world_voxel, block_id)
+	multiblock_on_external_voxel_edit(ve, world_voxel, block_id)
 }
 
 

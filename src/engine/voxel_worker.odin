@@ -152,6 +152,8 @@ worker_try_submit_full_batch :: proc(ve: ^VoxelEngine, submitted_batch_count: ^u
 			}
 		}
 
+		stamp_job_count := multiblock_build_full_batch_stamps(ve, ring_index, claimed_batch.tasks[:])
+
 		cmd := voxel_gpu.compute_command_buffers[ring_index]
 		vk_check(vk.ResetCommandBuffer(cmd, {}))
 		vk_check(
@@ -178,7 +180,9 @@ worker_try_submit_full_batch :: proc(ve: ^VoxelEngine, submitted_batch_count: ^u
 
 		push_constants := VoxelPushConstants {
 			batch_job_offset       = u32(job_offset),
+			edit_job_offset        = u32(job_offset),
 			visible_chunk_capacity = config.visible_capacity,
+			stamp_job_count        = stamp_job_count,
 		}
 		vk.CmdPushConstants(
 			cmd,
@@ -201,6 +205,29 @@ worker_try_submit_full_batch :: proc(ve: ^VoxelEngine, submitted_batch_count: ^u
 		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_COMPUTE, generate_query)
 		telemetry_end_label(cmd)
 		telemetry_timestamp_end(cmd, compute_pool, 1)
+
+		if stamp_job_count > 0 {
+			vk.CmdPipelineBarrier2(
+				cmd,
+				&vk.DependencyInfo {
+					sType              = .DEPENDENCY_INFO,
+					memoryBarrierCount = 1,
+					pMemoryBarriers    = &vk.MemoryBarrier2 {
+						sType         = .MEMORY_BARRIER_2,
+						srcStageMask  = {.COMPUTE_SHADER},
+						srcAccessMask = {.SHADER_STORAGE_WRITE},
+						dstStageMask  = {.COMPUTE_SHADER},
+						dstAccessMask = {.SHADER_STORAGE_READ, .SHADER_STORAGE_WRITE},
+					},
+				},
+			)
+			telemetry_begin_label(cmd, "stamp_voxels")
+			stamp_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_COMPUTE, "stamp_voxels")
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.stamp_pipeline)
+			vk.CmdDispatch(cmd, stamp_job_count, 1, 1)
+			tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_COMPUTE, stamp_query)
+			telemetry_end_label(cmd)
+		}
 
 		if !export_only {
 			vk.CmdPipelineBarrier2(

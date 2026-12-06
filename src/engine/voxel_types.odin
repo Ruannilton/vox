@@ -124,6 +124,8 @@ COARSE_WORK_QUEUE_STATE_WORDS   :: 8
 COARSE_CHUNKS_PER_BATCH         :: 64
 COARSE_BATCHES_IN_FLIGHT        :: 4
 COARSE_SURFACE_BAND_Y           :: 4
+MAX_STAMP_EDITS_PER_BATCH        :: 65536
+MAX_COARSE_STAMP_CELLS_PER_BATCH :: COARSE_CHUNKS_PER_BATCH * COARSE_CELL_COUNT
 
 CoarseChunkHeader :: struct {
 	flags:          u32,
@@ -212,6 +214,12 @@ TemplateMeshlet :: vpack.TemplateMeshlet
 BiomeGlobals :: vpack.BiomeGlobals
 BiomeDefinition :: vpack.BiomeDefinition
 BiomeNoiseLayer :: vpack.BiomeNoiseLayer
+StructureDefinition :: vpack.StructureDefinition
+BiomeStructureEntry :: vpack.BiomeStructureEntry
+StampChunkJob :: vpack.StampChunkJob
+CoarseStampJob :: vpack.CoarseStampJob
+StructurePaletteEntry :: vpack.StructurePaletteEntry
+StructureParam :: vpack.StructureParam
 Texture_Mip_Level_Info :: vpack.Texture_Mip_Level_Info
 Texture_Mip_Chain :: vpack.Texture_Mip_Chain
 
@@ -298,6 +306,7 @@ VoxelPushConstants :: struct {
 	batch_job_offset:       u32,
 	edit_job_offset:        u32,
 	visible_chunk_capacity: u32,
+	stamp_job_count:        u32,
 }
 
 #assert(size_of(MirrorChunkPage) == 71824)
@@ -312,7 +321,11 @@ VoxelPushConstants :: struct {
 #assert(size_of(MeshTemplate) == 32)
 #assert(size_of(VisibleChunk) == 48)
 #assert(size_of(EditChunkJob) == 16)
-#assert(size_of(VoxelPushConstants) == 92)
+#assert(size_of(VoxelPushConstants) == 96)
+#assert(size_of(StampChunkJob) == 16)
+#assert(size_of(CoarseStampJob) == 16)
+#assert(size_of(StructureDefinition) == 64)
+#assert(size_of(BiomeStructureEntry) == 16)
 #assert(OPAQUE_WORD_BASE == 2114)
 #assert(OCCUPANCY_WORDS_PER_CHUNK == 3170)
 #assert(size_of(VmeshHeader) == 32)

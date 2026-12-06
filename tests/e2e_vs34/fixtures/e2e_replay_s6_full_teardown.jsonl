@@ -1,0 +1,15 @@
+{"t": 0.200, "type": "Wait", "seconds": 1.8}
+{"t": 2.050, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 1.0}
+{"t": 2.200, "type": "MouseMove", "dx": 64.0, "dy": 0.0}
+{"t": 3.100, "type": "TeleportTo", "position": [32.0, 56.0, 50.0]}
+{"t": 3.200, "type": "AddBlock", "position": [33, 53, 46], "block_id": 3}
+{"t": 3.300, "type": "AddBlock", "position": [33, 54, 46], "block_id": 16}
+{"t": 3.400, "type": "Wait", "seconds": 0.7}
+{"t": 4.150, "type": "RemoveBlock", "position": [33, 54, 46]}
+{"t": 4.250, "type": "RemoveBlock", "position": [33, 53, 46]}
+{"t": 4.350, "type": "Wait", "seconds": 0.5}
+{"t": 4.900, "type": "TeleportTo", "position": [1024.0, 90.0, 1024.0]}
+{"t": 5.000, "type": "Wait", "seconds": 1.2}
+{"t": 6.250, "type": "TelemetrySnapshot"}
+{"t": 6.350, "type": "Wait", "seconds": 0.4}
+{"t": 6.800, "type": "CloseRequested"}

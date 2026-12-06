@@ -116,7 +116,7 @@ struct BiomeDefinition {
     uint   layer_count;
     uint   flags;
     uint   plant_block_id;
-    uint   _padding;
+    uint   packed_structures; // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
 };
 
 struct BiomeNoiseLayer {
@@ -135,6 +135,7 @@ struct PushConstants {
     uint   batch_job_offset;
     uint   edit_job_offset;
     uint   visible_chunk_capacity;
+    uint   stamp_job_count;
 };
 
 struct VisibleChunk {
@@ -173,6 +174,20 @@ struct EditChunkJob {
     uint storage_slot_index;
     uint first_edit;
     uint edit_count;
+    uint _padding;
+};
+
+struct StampChunkJob {
+    uint batch_chunk_index;
+    int  mirror_ring_slot;
+    uint first_edit;
+    uint edit_count;
+};
+
+struct CoarseStampJob {
+    uint storage_slot_index;
+    uint first_cell;
+    uint cell_count;
     uint _padding;
 };
 

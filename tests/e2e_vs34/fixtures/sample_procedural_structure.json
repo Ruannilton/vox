@@ -1,0 +1,18 @@
+{
+  "name": "e2e_proc_beacon",
+  "kind": "procedural",
+  "handler": "e2e_proc_beacon_handler",
+  "random_yaw": true,
+  "events": ["on_spawn", "on_broken", "on_tick"],
+  "tick_interval_ms": 500,
+  "max_extents": [7, 16, 7],
+  "anchor_offset": [3, 0, 3],
+  "palette": {
+    "base": "core:pedra",
+    "core": "core:cristal"
+  },
+  "params": {
+    "height": 8.0,
+    "pulse_radius": 2.0
+  }
+}

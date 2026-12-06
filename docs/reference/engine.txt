@@ -35,7 +35,7 @@ package engine
 		CONFIG_DEFAULT_PATH :: "vox.ini"
 		CULL_FACE_NEVER :: 7
 		CULL_MASK_NEVER_BIT :: 0x40
-		DESCRIPTOR_SET_BINDING_COUNT :: 46
+		DESCRIPTOR_SET_BINDING_COUNT :: 50
 		EDIT_FLUSH_INTERVAL_MS :: 100.0
 		EDIT_RESULT_APPLIED :: 0
 		EDIT_RESULT_NOOP :: 1
@@ -114,6 +114,7 @@ package engine
 		LIGHT_TYPE_SPOT :: 1
 		MATERIAL_PLANE_COUNT_MAXIMUM :: 8
 		MATERIAL_WORDS_PER_CHUNK :: MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK
+		MAX_COARSE_STAMP_CELLS_PER_BATCH :: COARSE_CHUNKS_PER_BATCH * COARSE_CELL_COUNT
 		MAX_DYNAMIC_ENTITY_LIGHTS :: 1024
 		MAX_EDITS_PER_CHUNK_PER_FLUSH :: 1024
 		MAX_EDITS_PER_FLUSH :: 4096
@@ -122,12 +123,14 @@ package engine
 		MAX_FRAMES_IN_FLIGHT :: 4
 		MAX_LIGHTS_PER_GRID_CELL :: 256
 		MAX_LIGHT_JOBS_PER_FLUSH :: 1024
+		MAX_STAMP_EDITS_PER_BATCH :: 65536
 		MAX_TEMPLATE_TRIANGLES :: 24
 		MAX_TEMPLATE_VERTICES :: 32
 		MESH_TRIANGLE_MAXIMUM :: 192
 		MESH_VERTEX_MAXIMUM :: 256
 		MIRROR_PAGE_FACTOR_DENOMINATOR :: 2
 		MIRROR_PAGE_FACTOR_NUMERATOR :: 3
+		MULTIBLOCK_HANDLE_INVALID :: MultiblockHandle{index = max(u32), generation = 0}
 		NEIGHBOR_OFFSETS :: [6]ChunkCoordinate{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
 		NEIGHBOR_SLOT_INVALID :: max(u32)
 		NO_TEMPLATE_UV_OFFSET :: 0xFFFFFFFF
@@ -160,7 +163,7 @@ package engine
 		PLAYER_SPRINT_FACTOR :: f32(2.0)
 		PLAYER_WALK_SPEED :: f32(6.0)
 		PUBLISH_SNAPSHOT_SLOT_COUNT :: 3
-		PUSH_CONSTANTS_SIZE :: 92
+		PUSH_CONSTANTS_SIZE :: 96
 		PUSH_CONSTANT_STAGES_GRAPHICS :: vk.ShaderStageFlags{.MESH_EXT, .FRAGMENT}
 		REQUIRED_DEVICE_EXTENSIONS :: []cstring{vk.KHR_SWAPCHAIN_EXTENSION_NAME, vk.EXT_MESH_SHADER_EXTENSION_NAME, vk.EXT_SHADER_OBJECT_EXTENSION_NAME, vk.EXT_MEMORY_BUDGET_EXTENSION_NAME, vk.KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME}
 		RT_ACCUMULATION_ALPHA :: f32(0.05)
@@ -186,6 +189,7 @@ package engine
 		STREAMING_TICK_INTERVAL :: 64
 		STRESS_ITERATIONS_PER_THREAD :: 1000
 		STRESS_THREAD_COUNT :: 4
+		STRUCTURE_HANDLER_INVALID :: StructureHandlerId(max(u32))
 		SUBDIVISION_WORDS_PER_CHUNK :: 64
 		SUBDIVISION_WORD_BASE :: BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK
 		TARGET_HIGHLIGHT_TINT :: 1.4
@@ -260,6 +264,7 @@ package engine
 		tracing_frame_lock: TracingLock 
 		tracing_light_lock: TracingLock 
 		tracing_mirror_lock: TracingLock 
+		tracing_multiblock_lock: TracingLock 
 		tracing_queue_lock: TracingLock 
 		tracing_results_lock: TracingLock 
 		tracy_output_directory: string 
@@ -276,60 +281,60 @@ package engine
 	procedures
 		AcquireFrameResource :: proc() -> ^FrameResource {...} /* engine:engine.odin!4871 */
 		AcquireNextImage :: proc() -> (frame: SwapChainFrameData, ok: bool) {...} /* engine:engine.odin!4075 */
-		AppInfo :: proc(text: string) {...} /* engine:tracing.odin!3662 */
+		AppInfo :: proc(text: string) {...} /* engine:tracing.odin!3935 */
 		CancelFrameReservation :: proc() {...} /* engine:engine.odin!5635 */
 		CreateEngine :: proc(width: u32 = 800, height: u32 = 600) {...} /* engine:engine.odin!2139 */
 		DestroyEngine :: proc() {...} /* engine:engine.odin!3320 */
-		FrameMark :: proc() {...} /* engine:tracing.odin!3041 */
-		Message :: proc(text: string) {...} /* engine:tracing.odin!3560 */
-		PlotConfig :: proc(name: cstring, format: tracy.TracyPlotFormatEnum, step, fill: b32, color: u32) {...} /* engine:tracing.odin!3250 */
-		PlotInt :: proc(name: cstring, value: i64) {...} /* engine:tracing.odin!3128 */
+		FrameMark :: proc() {...} /* engine:tracing.odin!3314 */
+		Message :: proc(text: string) {...} /* engine:tracing.odin!3833 */
+		PlotConfig :: proc(name: cstring, format: tracy.TracyPlotFormatEnum, step, fill: b32, color: u32) {...} /* engine:tracing.odin!3523 */
+		PlotInt :: proc(name: cstring, value: i64) {...} /* engine:tracing.odin!3401 */
 		Present :: proc() {...} /* engine:engine.odin!4955 */
-		SetThreadName :: proc(name: cstring) {...} /* engine:tracing.odin!3452 */
-		TracingIsConnected :: proc() -> bool {...} /* engine:tracing.odin!3774 */
-		TracingShutdown :: proc(full_teardown := true) {...} /* engine:tracing.odin!4090 */
-		TracingStartup :: proc() {...} /* engine:tracing.odin!3912 */
+		SetThreadName :: proc(name: cstring) {...} /* engine:tracing.odin!3725 */
+		TracingIsConnected :: proc() -> bool {...} /* engine:tracing.odin!4047 */
+		TracingShutdown :: proc(full_teardown := true) {...} /* engine:tracing.odin!4390 */
+		TracingStartup :: proc() {...} /* engine:tracing.odin!4212 */
 		Update :: proc() {...} /* engine:engine.odin!3705 */
 		WaitTimelineSemaphore :: proc() -> u64 {...} /* engine:engine.odin!5828 */
-		Zone :: proc(name: string = "", active := true) -> (ctx: ZoneCtx) {...} /* engine:tracing.odin!2934 */
-		ZoneN :: proc(name: string, active := true) -> (ctx: ZoneCtx) {...} /* engine:tracing.odin!2812 */
-		assets_destroy :: proc() {...} /* engine:voxel_assets.odin!4599 */
-		assets_load :: proc() {...} /* engine:voxel_assets.odin!1452 */
+		Zone :: proc(name: string = "", active := true) -> (ctx: ZoneCtx) {...} /* engine:tracing.odin!3207 */
+		ZoneN :: proc(name: string, active := true) -> (ctx: ZoneCtx) {...} /* engine:tracing.odin!3085 */
+		assets_destroy :: proc() {...} /* engine:voxel_assets.odin!5685 */
+		assets_load :: proc() {...} /* engine:voxel_assets.odin!1795 */
 		biomes_destroy :: proc() {...} /* engine:voxel_biomes.odin!197 */
-		block_is_blocking :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!5582 */
-		block_is_hittable :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!5779 */
-		block_is_solid :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!5324 */
-		block_restitution :: proc(block_id: u32) -> f32 {...} /* engine:voxel_assets.odin!5976 */
-		calculate_squared_distance :: proc(a, b: ChunkCoordinate) -> i64 {...} /* engine:voxel_engine.odin!4920 */
+		block_is_blocking :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!7184 */
+		block_is_hittable :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!7381 */
+		block_is_solid :: proc(block_id: u32) -> bool {...} /* engine:voxel_assets.odin!6926 */
+		block_restitution :: proc(block_id: u32) -> f32 {...} /* engine:voxel_assets.odin!7578 */
+		calculate_squared_distance :: proc(a, b: ChunkCoordinate) -> i64 {...} /* engine:voxel_engine.odin!4974 */
 		camera_create :: proc(position: glm.vec3, rotation: glm.vec3, field_of_view: f32) -> Camera {...} /* engine:camera.odin!424 */
 		camera_get_view_projection :: proc(camera: ^Camera) -> glm.mat4 {...} /* engine:camera.odin!2558 */
 		camera_look_at :: proc(camera: ^Camera, target_position: glm.vec3) {...} /* engine:camera.odin!1508 */
 		camera_move :: proc(camera: ^Camera, forward_amount: f32, right_amount: f32) {...} /* engine:camera.odin!1263 */
 		camera_rotate :: proc(camera: ^Camera, delta_rotation: glm.vec3) {...} /* engine:camera.odin!1819 */
 		camera_view :: proc(camera: ^Camera) -> glm.mat4 {...} /* engine:camera.odin!1139 */
-		chunk_coordinate_from_world :: proc(position: [3]f32) -> ChunkCoordinate {...} /* engine:voxel_engine.odin!24658 */
-		coarse_lod_coarse_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!32923 */
+		chunk_coordinate_from_world :: proc(position: [3]f32) -> ChunkCoordinate {...} /* engine:voxel_engine.odin!25128 */
+		coarse_lod_coarse_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!33911 */
 		coarse_lod_destroy :: proc() {...} /* engine:voxel_lod.odin!6713 */
-		coarse_lod_full_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!32621 */
-		coarse_lod_has_work :: proc(camera_chunk: ChunkCoordinate) -> bool {...} /* engine:voxel_lod.odin!35835 */
+		coarse_lod_full_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!33609 */
+		coarse_lod_has_work :: proc(camera_chunk: ChunkCoordinate) -> bool {...} /* engine:voxel_lod.odin!36823 */
 		coarse_lod_init :: proc() {...} /* engine:voxel_lod.odin!3614 */
-		coarse_lod_is_coarse_level :: proc(coord: ChunkCoordinate, distance2: i64) -> bool {...} /* engine:voxel_lod.odin!23874 */
-		coarse_lod_mark_dirty :: proc(coord: ChunkCoordinate, full_slot: u32) {...} /* engine:voxel_lod.odin!25086 */
-		coarse_lod_note_coarse_only_edits :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_lod.odin!25594 */
-		coarse_lod_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleCoarseChunk, camera_chunk: ChunkCoordinate) -> u32 {...} /* engine:voxel_lod.odin!33223 */
-		coarse_lod_ready :: proc(coord: ChunkCoordinate) -> bool {...} /* engine:voxel_lod.odin!24905 */
-		coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_lod.odin!27572 */
+		coarse_lod_is_coarse_level :: proc(coord: ChunkCoordinate, distance2: i64) -> bool {...} /* engine:voxel_lod.odin!24862 */
+		coarse_lod_mark_dirty :: proc(coord: ChunkCoordinate, full_slot: u32) {...} /* engine:voxel_lod.odin!26074 */
+		coarse_lod_note_coarse_only_edits :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_lod.odin!26582 */
+		coarse_lod_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleCoarseChunk, camera_chunk: ChunkCoordinate) -> u32 {...} /* engine:voxel_lod.odin!34211 */
+		coarse_lod_ready :: proc(coord: ChunkCoordinate) -> bool {...} /* engine:voxel_lod.odin!25893 */
+		coarse_lod_update_transitions :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_lod.odin!28560 */
 		coarse_lod_worker_service :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_lod.odin!7886 */
-		compute_worst_case_tris :: proc(packed_triangles: []u32) -> u32 {...} /* engine:voxel_types.odin!10924 */
+		compute_worst_case_tris :: proc(packed_triangles: []u32) -> u32 {...} /* engine:voxel_types.odin!11520 */
 		config_load :: proc() {...} /* engine:config.odin!2919 */
 		config_summary :: proc() -> string {...} /* engine:config.odin!2296 */
 		config_validate_machine :: proc() {...} /* engine:config.odin!4549 */
 		debug_heights_parity :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_mirror.odin!12290 */
 		debug_paths_init :: proc(version: string) {...} /* engine:debug_paths.odin!204 */
 		debug_validate_run :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_gpu_debug.odin!107 */
-		edit_log_stats :: proc(ve: ^VoxelEngine, prefix: string) {...} /* engine:voxel_edit.odin!3726 */
-		edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32, signal_value: u64) -> u32 {...} /* engine:voxel_edit.odin!2333 */
-		edit_update :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_edit.odin!3451 */
+		edit_log_stats :: proc(ve: ^VoxelEngine, prefix: string) {...} /* engine:voxel_edit.odin!3982 */
+		edit_ring_write :: proc(ve: ^VoxelEngine, frame_index: u32, signal_value: u64) -> u32 {...} /* engine:voxel_edit.odin!2589 */
+		edit_update :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_edit.odin!3707 */
 		events_destroy :: proc() {...} /* engine:events.odin!4603 */
 		events_drain :: proc() {...} /* engine:events.odin!5726 */
 		events_emit :: proc(type: EventType, payload: EventPayload) {...} /* engine:events.odin!5341 */
@@ -343,15 +348,15 @@ package engine
 		events_reset_clock :: proc() {...} /* engine:events.odin!4974 */
 		events_should_exit_after_replay :: proc() -> bool {...} /* engine:events.odin!8522 */
 		events_time_now :: proc() -> f64 {...} /* engine:events.odin!5282 */
-		floor_div_i32 :: proc(value, divisor: i32) -> i32 {...} /* engine:voxel_engine.odin!5116 */
-		gameplay_aabb_intersects_voxel :: proc(body_minimum: [3]f32, body_size: [3]f32, voxel_coordinate: [3]i32) -> bool {...} /* engine:gameplay.odin!4736 */
-		gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!2468 */
+		floor_div_i32 :: proc(value, divisor: i32) -> i32 {...} /* engine:voxel_engine.odin!5170 */
+		gameplay_aabb_intersects_voxel :: proc(body_minimum: [3]f32, body_size: [3]f32, voxel_coordinate: [3]i32) -> bool {...} /* engine:gameplay.odin!4805 */
+		gameplay_clear_target :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!2537 */
 		gameplay_destroy :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!759 */
 		gameplay_init :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!654 */
-		gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!4245 */
-		gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!2569 */
-		gameplay_on_scroll :: proc(offset_y: f64) {...} /* engine:gameplay.odin!1764 */
-		gameplay_update :: proc() {...} /* engine:gameplay.odin!1624 */
+		gameplay_jump :: proc(voxel_engine: ^VoxelEngine, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!4314 */
+		gameplay_mouse_press :: proc(voxel_engine: ^VoxelEngine, button_index: i32, player_body_handle: PhysicsHandle) {...} /* engine:gameplay.odin!2638 */
+		gameplay_on_scroll :: proc(offset_y: f64) {...} /* engine:gameplay.odin!1833 */
+		gameplay_update :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:gameplay.odin!1624 */
 		gameplay_update_target :: proc(voxel_engine: ^VoxelEngine, frame_index: u32, origin: [3]f32, direction: [3]f32) {...} /* engine:gameplay.odin!824 */
 		gpu_buffer_create :: proc(size: vk.DeviceSize, usage: vk.BufferUsageFlags, name: cstring = "vram/buffer") -> (buffer: GpuBuffer) {...} /* engine:gpu_buffer.odin!222 */
 		gpu_buffer_destroy :: proc(buffer: ^GpuBuffer) {...} /* engine:gpu_buffer.odin!1381 */
@@ -377,10 +382,29 @@ package engine
 		mirror_request_page :: proc(ve: ^VoxelEngine, coord: ChunkCoordinate, record: ChunkRecord) {...} /* engine:voxel_mirror.odin!16470 */
 		mirror_service_retries :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_mirror.odin!1213 */
 		mirror_update_bubble :: proc(ve: ^VoxelEngine, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_mirror.odin!10813 */
-		pack_template_triangle :: proc(v0: u32, v1: u32, v2: u32, cull_face: u32) -> u32 {...} /* engine:voxel_types.odin!10729 */
+		multiblock_build_coarse_batch_stamps :: proc(voxel_engine: ^VoxelEngine, ring_index: int, tasks: []CoarseTask) -> u32 {...} /* engine:voxel_multiblock.odin!24987 */
+		multiblock_build_full_batch_stamps :: proc(voxel_engine: ^VoxelEngine, ring_index: int, tasks: []GenerationTask) -> u32 {...} /* engine:voxel_multiblock.odin!22502 */
+		multiblock_destroy :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:voxel_multiblock.odin!4603 */
+		multiblock_emit_voxel :: proc(ctx: ^MultiblockContext, relative_offset: [3]i32, block_id: u16) {...} /* engine:voxel_multiblock.odin!6102 */
+		multiblock_find_disconnected_bfs6 :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle, root_voxels: [][3]i32, allocator := context.temp_allocator) -> [dynamic][3]i32 {...} /* engine:voxel_multiblock.odin!14107 */
+		multiblock_gameplay_update :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:voxel_multiblock.odin!15468 */
+		multiblock_get_voxel :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle, world_voxel: [3]i32) -> (block_id: u16, found: bool) {...} /* engine:voxel_multiblock.odin!11315 */
+		multiblock_header_state :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle) -> (state_words: ^[4]u64, ok: bool) {...} /* engine:voxel_multiblock.odin!11820 */
+		multiblock_init :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:voxel_multiblock.odin!3572 */
+		multiblock_on_chunk_activated :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {...} /* engine:voxel_multiblock.odin!17892 */
+		multiblock_on_chunk_unloaded :: proc(voxel_engine: ^VoxelEngine, coordinate: ChunkCoordinate) {...} /* engine:voxel_multiblock.odin!19088 */
+		multiblock_on_external_voxel_edit :: proc(voxel_engine: ^VoxelEngine, world_voxel: [3]i32, new_block_id: u32) {...} /* engine:voxel_multiblock.odin!20932 */
+		multiblock_palette_block :: proc(definition_index: u32, key: string) -> (block_id: u16, ok: bool) {...} /* engine:voxel_multiblock.odin!12305 */
+		multiblock_param :: proc(definition_index: u32, key: string, default_value: f32) -> f32 {...} /* engine:voxel_multiblock.odin!12965 */
+		multiblock_register_handler :: proc(voxel_engine: ^VoxelEngine, name: string, handler: StructureHandler) -> StructureHandlerId {...} /* engine:voxel_multiblock.odin!5504 */
+		multiblock_remove_voxel :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle, world_voxel: [3]i32) -> bool {...} /* engine:voxel_multiblock.odin!11125 */
+		multiblock_schedule_tick :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle, delay_ms: u32) {...} /* engine:voxel_multiblock.odin!13610 */
+		multiblock_set_voxel :: proc(voxel_engine: ^VoxelEngine, handle: MultiblockHandle, world_voxel: [3]i32, block_id: u16) -> bool {...} /* engine:voxel_multiblock.odin!9347 */
+		multiblock_spawn :: proc(voxel_engine: ^VoxelEngine, definition_index: u32, anchor: [3]i32, rotation_yaw: u32, instance_seed: u32, handler_override: StructureHandlerId = STRUCTURE_HANDLER_INVALID) -> MultiblockHandle {...} /* engine:voxel_multiblock.odin!6411 */
+		pack_template_triangle :: proc(v0: u32, v1: u32, v2: u32, cull_face: u32) -> u32 {...} /* engine:voxel_types.odin!11325 */
 			Packed em u32: bits [0..8) v0 | bits [8..16) v1 | bits [16..24) v2 | bits [24..27) cull_face
 
-		pack_voxel_edit :: proc(voxel_index: u32, block_id: u32) -> u32 {...} /* engine:voxel_types.odin!10487 */
+		pack_voxel_edit :: proc(voxel_index: u32, block_id: u32) -> u32 {...} /* engine:voxel_types.odin!11083 */
 			Packed em u32: bits [0..15) voxel_index (layout denso x|z<<5|y<<10) | bits [16..32) block_id
 
 		physics_body_create :: proc(voxel_engine: ^VoxelEngine, position: [3]f32, size: [3]f32, allow_step_up := true) -> PhysicsHandle {...} /* engine:physics.odin!3258 */
@@ -411,7 +435,7 @@ package engine
 		render_graph_invalidate :: proc(new_extent: vk.Extent2D) {...} /* engine:render_graph_bridge.odin!4393 */
 		render_graph_submit_frame :: proc(frame_resource: ^FrameResource, swapchain_frame: SwapChainFrameData, submit_plan: RenderGraphSubmitPlan, signal_value: u64, compute_wait_value: u64, coarse_compute_wait_value: u64) {...} /* engine:frame_submit.odin!467 */
 		setup_glfw_callbacks :: proc() {...} /* engine:glfw_callbacks.odin!191 */
-		task_matches :: proc(task: GenerationTask, coord: ChunkCoordinate, record: ChunkRecord) -> bool {...} /* engine:voxel_engine.odin!5296 */
+		task_matches :: proc(task: GenerationTask, coord: ChunkCoordinate, record: ChunkRecord) -> bool {...} /* engine:voxel_engine.odin!5350 */
 		telemetry_begin_label :: proc(command_buffer: vk.CommandBuffer, label_name: cstring) {...} /* engine:telemetry.odin!4359 */
 		telemetry_collect_compute :: proc(ring_index: int) {...} /* engine:telemetry.odin!6856 */
 		telemetry_collect_graphics :: proc(frame_index: u32) {...} /* engine:telemetry.odin!5955 */
@@ -426,6 +450,11 @@ package engine
 		telemetry_timestamp_begin :: proc(command_buffer: vk.CommandBuffer, query_pool: vk.QueryPool, query_index: u32) {...} /* engine:telemetry.odin!5177 */
 		telemetry_timestamp_end :: proc(command_buffer: vk.CommandBuffer, query_pool: vk.QueryPool, query_index: u32) {...} /* engine:telemetry.odin!5440 */
 		telemetry_toggle :: proc() {...} /* engine:telemetry.odin!3866 */
+		test_multiblock_bfs6_disconnection :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!7524 */
+		test_multiblock_inactive_chunk_pending_mutations :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!6076 */
+		test_multiblock_procedural_cross_chunk_and_stamps :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!2503 */
+		test_multiblock_pubsub_selective :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!3876 */
+		test_multiblock_unload_cleanup_no_leaks :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!8869 */
 		test_tracing_memory_concurrent_stress :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!5298 */
 		test_tracing_memory_failed_resize_preserves_entry :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!3560 */
 		test_tracing_memory_prestartup_lifecycle :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!487 */
@@ -440,12 +469,12 @@ package engine
 		tracing_gpu_shutdown :: proc() {...} /* engine:tracing_gpu.odin!3854 */
 		tracing_gpu_zone_begin :: proc(command_buffer: vk.CommandBuffer, context_index: u8, name: string, location := #caller_location) -> u16 {...} /* engine:tracing_gpu.odin!5447 */
 		tracing_gpu_zone_end :: proc(command_buffer: vk.CommandBuffer, context_index: u8, query_id: u16) {...} /* engine:tracing_gpu.odin!6755 */
-		tracing_locks_init :: proc() {...} /* engine:tracing.odin!4280 */
+		tracing_locks_init :: proc() {...} /* engine:tracing.odin!4580 */
 		tracing_memory_destroy :: proc() {...} /* engine:tracing_memory.odin!2237 */
 		tracing_memory_init :: proc(backing_allocator: mem.Allocator) -> mem.Allocator {...} /* engine:tracing_memory.odin!1529 */
 		tracing_memory_plot_frame :: proc() {...} /* engine:tracing_memory.odin!3499 */
-		tracing_mutex_lock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {...} /* engine:tracing.odin!5160 */
-		tracing_mutex_unlock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {...} /* engine:tracing.odin!5469 */
+		tracing_mutex_lock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {...} /* engine:tracing.odin!5590 */
+		tracing_mutex_unlock :: proc(mutex: ^sync.Mutex, lock: ^TracingLock) {...} /* engine:tracing.odin!5899 */
 		tracing_plot_wait_timeline :: proc(wait_seconds: f64) {...} /* engine:frame_submit.odin!77 */
 		ui_hud_capture_keyboard :: proc() -> bool {...} /* engine:ui_hud.odin!1082 */
 		ui_hud_capture_mouse :: proc() -> bool {...} /* engine:ui_hud.odin!955 */
@@ -456,25 +485,26 @@ package engine
 		ui_hud_on_scroll :: proc(offset_x, offset_y: f64) {...} /* engine:ui_hud.odin!1705 */
 		ui_hud_render_in_pass :: proc(command_buffer: vk.CommandBuffer, frame_index: u32, swapchain_frame: SwapChainFrameData) {...} /* engine:ui_hud.odin!2179 */
 		ui_hud_toggle_mode :: proc() {...} /* engine:ui_hud.odin!1207 */
-		validate_template :: proc(vertices: [][3]f32, packed_triangles: []u32) -> bool {...} /* engine:voxel_types.odin!11358 */
-		validate_template_uvs :: proc(template_index: int, uvs: [][2]f32) -> bool {...} /* engine:voxel_types.odin!11756 */
-		ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!982 */
-		ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!2037 */
-		ve_retry_empty_edits :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_edit.odin!1301 */
-		voxel_engine_consume_snapshot :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) -> WorldSnapshotMeta {...} /* engine:voxel_engine.odin!12874 */
-		voxel_engine_destroy :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7775 */
-		voxel_engine_init :: proc() -> ^VoxelEngine {...} /* engine:voxel_engine.odin!5556 */
-		voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChunk) -> u32 {...} /* engine:voxel_engine.odin!14696 */
-		voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_engine.odin!12481 */
-		voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!8706 */
-		voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {...} /* engine:voxel_engine.odin!18140 */
-		voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7331 */
-		voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {...} /* engine:voxel_engine.odin!17089 */
+		validate_template :: proc(vertices: [][3]f32, packed_triangles: []u32) -> bool {...} /* engine:voxel_types.odin!11954 */
+		validate_template_uvs :: proc(template_index: int, uvs: [][2]f32) -> bool {...} /* engine:voxel_types.odin!12352 */
+		ve_request_voxel_edit :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!1309 */
+		ve_request_voxel_edit_internal :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!991 */
+		ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!2293 */
+		ve_retry_empty_edits :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_edit.odin!1557 */
+		voxel_engine_consume_snapshot :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) -> WorldSnapshotMeta {...} /* engine:voxel_engine.odin!13302 */
+		voxel_engine_destroy :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7851 */
+		voxel_engine_init :: proc() -> ^VoxelEngine {...} /* engine:voxel_engine.odin!5610 */
+		voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChunk) -> u32 {...} /* engine:voxel_engine.odin!15124 */
+		voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_engine.odin!12909 */
+		voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!8807 */
+		voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {...} /* engine:voxel_engine.odin!18568 */
+		voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7407 */
+		voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {...} /* engine:voxel_engine.odin!17517 */
 		voxel_entity_light_invalidate :: proc() {...} /* engine:voxel_entity_light.odin!2121 */
 		voxel_get :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (sample: VoxelSample, ok: bool) {...} /* engine:voxel_mirror.odin!5939 */
 		voxel_get_locked :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (sample: VoxelSample, ok: bool) {...} /* engine:voxel_mirror.odin!6219 */
-		voxel_gpu_destroy :: proc() {...} /* engine:voxel_gpu.odin!24653 */
-		voxel_gpu_init :: proc() {...} /* engine:voxel_gpu.odin!6400 */
+		voxel_gpu_destroy :: proc() {...} /* engine:voxel_gpu.odin!27343 */
+		voxel_gpu_init :: proc() {...} /* engine:voxel_gpu.odin!6933 */
 		voxel_hiz_destroy :: proc() {...} /* engine:voxel_hiz.odin!4288 */
 		voxel_hiz_init :: proc() {...} /* engine:voxel_hiz.odin!2116 */
 		voxel_hiz_invalidate :: proc() {...} /* engine:voxel_hiz.odin!5274 */
@@ -490,11 +520,14 @@ package engine
 		worker_thread_process :: proc(worker_thread: ^thread.Thread) {...} /* engine:voxel_worker.odin!157 */
 
 	types
+		AabbI32 :: struct {min_point: [3]i32, max_point: [3]i32}
 		BiomeDefinition :: vpack.BiomeDefinition
 		BiomeGlobals :: vpack.BiomeGlobals
 		BiomeNoiseLayer :: vpack.BiomeNoiseLayer
+		BiomeStructureEntry :: vpack.BiomeStructureEntry
 		BlockDefinition :: vpack.BlockDefinition
 		Camera :: struct {position: glm.vec3, rotation: glm.vec3, fov: f32, target: glm.vec3, direction: glm.vec3, up: glm.vec3, right: glm.vec3, projection: glm.mat4}
+		CellBlueprint :: struct {has_structure: bool, definition_index: u32, anchor: [3]i32, rotation_yaw: u32, instance_seed: u32, bounds: AabbI32, voxels: [dynamic]MultiblockVoxelEntry, full_stamps: map[ChunkCoordinate][dynamic]u32, coarse_stamps: map[ChunkCoordinate][dynamic]u32, intersecting_chunks: [dynamic]ChunkCoordinate}
 		ChunkCoordinate :: [3]i32
 		ChunkGenerationJob :: struct {chunk_world_origin: [3]i32, storage_slot_index: u32, mirror_ring_slot: i32, padding: [3]u32}
 		ChunkHeader :: struct {palette_size: u32, plane_count: u32, special_voxel_count: u32, flags: u32, palette: [PALETTE_SIZE_MAXIMUM]u32, refcount: [PALETTE_SIZE_MAXIMUM]u32}
@@ -508,6 +541,7 @@ package engine
 		CoarseLodManager :: struct {records: map[ChunkCoordinate]CoarseChunkRecord, cached_entries: [dynamic]CoarseCachedEntry, cached_index: map[ChunkCoordinate]int, slot_neighbors: [][6]u32, free_slots: [dynamic]u32, slot_generations: []u32, retiring_compute_slots: [dynamic]CoarseRetiringSlot, retiring_graphics_slots: [dynamic]CoarseRetiringGraphicsSlot, level_sticky: map[ChunkCoordinate]u32, transitions: map[ChunkCoordinate]CoarseTransition, last_drawn: map[ChunkCoordinate]u32, dirty_retry: [dynamic]ChunkCoordinate, stale_notified: map[ChunkCoordinate]struct {}, stale_edit_count: u64, last_now_ms: u32, last_camera: ChunkCoordinate, last_camera_initialized: bool, init_tick: time.Tick, priority_tasks: [dynamic]CoarseTask, priority_task_head: int, task_buckets: [COARSE_TASK_BUCKET_COUNT][dynamic]CoarseTask, task_bucket_heads: [COARSE_TASK_BUCKET_COUNT]int, pending_task_count: int, task_bucket_center: ChunkCoordinate, task_bucket_initialized: bool, submitted_batches: [dynamic]CoarseSubmittedBatch, submitted_batch_count: u64, highest_completed_value: u64, world_revision: u64, slots_starved: bool, stale_count: u64, last_published_count: u32, visible_cache: [dynamic]VisibleCoarseChunk, visible_cache_coordinates: [dynamic]ChunkCoordinate, visible_cache_index: map[ChunkCoordinate]int, visible_cache_dirty: map[ChunkCoordinate]struct {}, visible_cache_camera: ChunkCoordinate, visible_cache_initialized: bool, visible_cache_had_transitions: bool, last_log_time: time.Tick, last_plot_time: time.Tick, cursor: CoarseStreamingCursor, initialized: bool}
 		CoarseRetiringGraphicsSlot :: struct {storage_slot_index: u32, release_frame_value: u64}
 		CoarseRetiringSlot :: struct {storage_slot_index: u32, release_timeline_value: u64}
+		CoarseStampJob :: vpack.CoarseStampJob
 		CoarseStreamingCursor :: struct {offsets: [dynamic]ChunkCoordinate, position: int, pending_unload: [dynamic]ChunkCoordinate, center: ChunkCoordinate, center_initialized: bool}
 		CoarseSubmittedBatch :: struct {compute_timeline_value: u64, tasks: [dynamic]CoarseTask}
 		CoarseTask :: struct {coordinate: ChunkCoordinate, storage_slot_index: u32, generation: u32, revision: u32, source_full_slot: u32, enqueued_tick: time.Tick}
@@ -546,6 +580,14 @@ package engine
 		MockFailingResizeState :: struct {inner_allocator: mem.Allocator}
 		MouseButtonPayload :: struct {button: i32, press: bool}
 		MouseMovePayload :: struct {dx: f32, dy: f32}
+		MultiblockContext :: struct {engine: ^VoxelEngine, handle: MultiblockHandle, definition_index: u32, anchor: [3]i32, rotation_yaw: u32, instance_seed: u32, is_generating: bool, emit_buffer: ^[dynamic]MultiblockVoxelEntry}
+		MultiblockEvent :: struct {kind: MultiblockEventKind, handle: MultiblockHandle, world_voxel: [3]i32, old_block_id: u16, new_block_id: u16}
+		MultiblockEventKind :: enum u8 {SPAWNED, VOXEL_BROKEN, VOXEL_REPLACED, TICK}
+		MultiblockHandle :: struct {index: u32, generation: u32}
+		MultiblockHeader :: struct {generation: u32, active: bool, definition_index: u32, handler_id: StructureHandlerId, event_mask: u32, flags: u32, anchor: [3]i32, rotation_yaw: u32, instance_seed: u32, cell_coord: [2]i32, has_cell_coord: bool, bounds: AabbI32, voxel_count: u32, active_chunk_count: u32, next_tick_ms: u64, tick_interval_ms: u32, state_words: [4]u64, state_blob: []u8, occupancy_bits: [dynamic]u64, local_blocks: map[[3]i32]u16, intersecting_chunks: [dynamic]ChunkCoordinate}
+		MultiblockRegistry :: struct {initialized: bool, mutex: sync.Mutex, init_tick: time.Tick, instances: [dynamic]MultiblockHeader, free_indices: [dynamic]u32, voxel_to_mb: map[[3]i32]MultiblockHandle, chunk_to_mbs: map[ChunkCoordinate][dynamic]MultiblockHandle, active_chunks_set: map[ChunkCoordinate]struct {}, pending_chunk_mutations: map[ChunkCoordinate][dynamic]PendingVoxelMutation, cell_blueprints: map[[2]i32]CellBlueprint, cell_to_handle: map[[2]i32]MultiblockHandle, event_queue: [dynamic]MultiblockEvent, handlers: [dynamic]StructureHandler, handler_names: map[string]StructureHandlerId, bfs_queue: [dynamic][3]i32, bfs_visited: map[[3]i32]struct {}, active_instance_count: i64, pending_mutation_count: i64}
+		MultiblockVoxelEntry :: struct {world_voxel: [3]i32, block_id: u16}
+		PendingVoxelMutation :: struct {world_voxel: [3]i32, block_id: u16}
 		PhysicsBody :: struct {position: [3]f32, size: [3]f32, velocity: [3]f32, grounded: bool, frozen: bool, allow_step_up: bool, frozen_materialized_snapshot: u64}
 		PhysicsBodySnapshot :: struct {position: [3]f32, previous_position: [3]f32, velocity: [3]f32, size: [3]f32, grounded: bool, frozen: bool, last_step_tick: time.Tick}
 		PhysicsCommand :: struct {type: PhysicsCommandType, handle: PhysicsHandle, vector: [3]f32}
@@ -570,8 +612,17 @@ package engine
 		SparseTemplateDescriptor :: vpack.SparseTemplateDescriptor
 		SparseVoxelHeader :: vpack.SparseVoxelHeader
 		SpecialVoxelRecord :: struct {voxel_index: u32, shape_and_orientation: u32, block_identifier: u32}
+		StampChunkJob :: vpack.StampChunkJob
 		StreamingCursor :: struct {center: ChunkCoordinate, offsets: [dynamic]ChunkCoordinate, position: int, pending_unload: [dynamic]ChunkCoordinate, center_initialized: bool}
 		StressWorkerData :: struct {traced_allocator: mem.Allocator, worker_index: int}
+		StructureDefinition :: vpack.StructureDefinition
+		StructureEventProc :: #type proc(ctx: ^MultiblockContext, event: MultiblockEvent)
+		StructureGenerateProc :: #type proc(ctx: ^MultiblockContext)
+		StructureHandler :: struct {on_generate: StructureGenerateProc, on_event: StructureEventProc, on_unload: StructureUnloadProc}
+		StructureHandlerId :: distinct u32
+		StructurePaletteEntry :: vpack.StructurePaletteEntry
+		StructureParam :: vpack.StructureParam
+		StructureUnloadProc :: #type proc(ctx: ^MultiblockContext)
 		SubmittedBatch :: struct {compute_timeline_value: u64, tasks: [dynamic]GenerationTask}
 		SwapChainFrameData :: struct {vkPresentSemaphore: vk.Semaphore, image: vk.Image, image_view: vk.ImageView}
 		TargetHighlight :: struct {target_voxel: [3]i32, target_valid: u32}
@@ -591,15 +642,15 @@ package engine
 		VisibleSetEntry :: struct {coordinate: ChunkCoordinate, storage_slot_index: u32}
 		VmeshHeader :: vpack.VmeshHeader
 		VoxEngine :: struct {runtimeContext: runtime.Context, glfwWindow: glfw.WindowHandle, windowWidth: u32, windowHeight: u32, vkInstance: vk.Instance, vkDebugMessenger: vk.DebugUtilsMessengerEXT, vkSurface: vk.SurfaceKHR, vkPhysicalDevice: vk.PhysicalDevice, vkDevice: vk.Device, device_sampler_anisotropy_supported: bool, device_sampler_filter_minmax_supported: bool, device_buffer_device_address_supported: bool, device_push_descriptor_supported: bool, device_max_sampler_anisotropy: f32, device_max_sampler_lod_bias: f32, queues: [QueueType]QueueTuple, presentation: PresentationInfo, vmaAllocator: vma.Allocator, depthBuffer: DepthBuffer, frameData: [MAX_FRAMES_IN_FLIGHT]FrameResource, timelineSemaphore: vk.Semaphore, computeTimelineSemaphore: vk.Semaphore, asyncFrameTimelineSemaphore: vk.Semaphore, currentTimelineValue: u64, nextTimelineValue: u64, nextAsyncTimelineValue: u64, async_frame_graph_enabled: bool, descriptorSetLayout: vk.DescriptorSetLayout, framePushDescriptorSetLayout: vk.DescriptorSetLayout, hizPushDescriptorSetLayout: vk.DescriptorSetLayout, graphicsPipelineLayout: vk.PipelineLayout, computePipelineLayout: vk.PipelineLayout, hizPipelineLayout: vk.PipelineLayout, validationLayersEnabled: bool, swapchainNeedsRecreate: bool, deltaTime: f64, lastFrameTime: f64, currentTime: f64, tick: u64, frameIndex: u32}
-		VoxelAssets :: struct {loaded: bool, pack_path: string, mods: []vpack.VpackModInfo, templates: []MeshTemplate, heavy_templates: []HeavyTemplate, meshlets: []TemplateMeshlet, vertices: [][4]f32, colors: []u32, triangles: []u32, uvs: [][2]f32, registry: []BlockDefinition, block_names: []string, texture_width: u32, texture_height: u32, texture_layers: u32, texture_mip_chain: Texture_Mip_Chain, sparse_descriptors: []SparseTemplateDescriptor, sparse_bitmasks: []u32, sparse_palettes: []u32, sparse_colors: []u8, emitter_definitions: []LightEmitterDefinition, emitter_count: u32, stats_load_ms: f64, stats_file_bytes: u64}
+		VoxelAssets :: struct {loaded: bool, pack_path: string, mods: []vpack.VpackModInfo, templates: []MeshTemplate, heavy_templates: []HeavyTemplate, meshlets: []TemplateMeshlet, vertices: [][4]f32, colors: []u32, triangles: []u32, uvs: [][2]f32, registry: []BlockDefinition, block_names: []string, texture_width: u32, texture_height: u32, texture_layers: u32, texture_mip_chain: Texture_Mip_Chain, sparse_descriptors: []SparseTemplateDescriptor, sparse_bitmasks: []u32, sparse_palettes: []u32, sparse_colors: []u8, emitter_definitions: []LightEmitterDefinition, emitter_count: u32, structure_definitions: []StructureDefinition, structure_names: []string, structure_handlers: []string, structure_voxels: []u32, structure_palette_entries: []StructurePaletteEntry, structure_params: []StructureParam, biome_structures: []BiomeStructureEntry, stats_load_ms: f64, stats_file_bytes: u64}
 		VoxelBiomes :: struct {loaded: bool, globals: BiomeGlobals, biomes: []BiomeDefinition, layers: []BiomeNoiseLayer}
 		VoxelEditRequest :: struct {world_voxel: [3]i32, block_id: u32}
-		VoxelEngine :: struct {active_chunks: map[ChunkCoordinate]ChunkRecord, free_storage_slots: [dynamic]u32, retiring_slots: [dynamic]RetiringSlot, retiring_compute_slots: [dynamic]RetiringComputeSlot, slot_generations: []u32, last_camera_chunk: ChunkCoordinate, streaming_cursor: StreamingCursor, visible_set: [dynamic]VisibleSetEntry, visible_membership: map[ChunkCoordinate]int, visible_set_camera: ChunkCoordinate, visible_set_initialized: bool, update_appended_tasks: int, slots_starved: bool, first_update: bool, highest_completed_compute_value: u64, empty_chunks_active: int, slots_saved_total: u64, last_empty_log_time: time.Tick, edit: EditManager, mirror: MirrorManager, physics: PhysicsManager, gameplay: GameplayManager, light_dirty: map[ChunkCoordinate]struct {}, light_slots: map[ChunkCoordinate]u32, free_light_slots: [dynamic]u32, retiring_light_slots: [dynamic]RetiringLightSlot, last_light_camera_chunk: ChunkCoordinate, light_slots_starved: bool, light_grid_min: ChunkCoordinate, light_stage_mutex: sync.Mutex, staged_light_jobs: [dynamic]LightJob, last_mirror_camera_chunk: ChunkCoordinate, last_mirror_world_revision: u64, slot_neighbors: [][6]u32, view_camera: ^Camera, queue_mutex: sync.Mutex, queue_condition: sync.Cond, task_buckets: [TASK_DISTANCE_BUCKET_COUNT][dynamic]GenerationTask, pending_task_count: int, task_bucket_center: ChunkCoordinate, task_bucket_initialized: bool, pending_export_tasks: [dynamic]GenerationTask, submitted_batches: [dynamic]SubmittedBatch, priority_camera_chunk: ChunkCoordinate, worker_stop_requested: u32, worker_wake_pending: u32, worker_sleeping: u32, worker: ^thread.Thread, frame_mutex: sync.Mutex, publish_slots: [PUBLISH_SNAPSHOT_SLOT_COUNT]PublishSnapshotSlot, latest_snapshot_slot: int, next_publish_id: u64, gpu_ring_publish_id: [MAX_FRAMES_IN_FLIGHT]u64, requested_camera_packed: u64, requested_frame: u64, last_published_request_frame: u64, published_camera_chunk: ChunkCoordinate, world_revision: u64, published_revision: u64, published_coarse_revision: u64, has_published: bool, publish_bump: u64, consumed_publish_bump: u64}
+		VoxelEngine :: struct {active_chunks: map[ChunkCoordinate]ChunkRecord, free_storage_slots: [dynamic]u32, retiring_slots: [dynamic]RetiringSlot, retiring_compute_slots: [dynamic]RetiringComputeSlot, slot_generations: []u32, last_camera_chunk: ChunkCoordinate, streaming_cursor: StreamingCursor, visible_set: [dynamic]VisibleSetEntry, visible_membership: map[ChunkCoordinate]int, visible_set_camera: ChunkCoordinate, visible_set_initialized: bool, update_appended_tasks: int, slots_starved: bool, first_update: bool, highest_completed_compute_value: u64, empty_chunks_active: int, slots_saved_total: u64, last_empty_log_time: time.Tick, edit: EditManager, mirror: MirrorManager, physics: PhysicsManager, gameplay: GameplayManager, multiblock: MultiblockRegistry, light_dirty: map[ChunkCoordinate]struct {}, light_slots: map[ChunkCoordinate]u32, free_light_slots: [dynamic]u32, retiring_light_slots: [dynamic]RetiringLightSlot, last_light_camera_chunk: ChunkCoordinate, light_slots_starved: bool, light_grid_min: ChunkCoordinate, light_stage_mutex: sync.Mutex, staged_light_jobs: [dynamic]LightJob, last_mirror_camera_chunk: ChunkCoordinate, last_mirror_world_revision: u64, slot_neighbors: [][6]u32, view_camera: ^Camera, queue_mutex: sync.Mutex, queue_condition: sync.Cond, task_buckets: [TASK_DISTANCE_BUCKET_COUNT][dynamic]GenerationTask, pending_task_count: int, task_bucket_center: ChunkCoordinate, task_bucket_initialized: bool, pending_export_tasks: [dynamic]GenerationTask, submitted_batches: [dynamic]SubmittedBatch, priority_camera_chunk: ChunkCoordinate, worker_stop_requested: u32, worker_wake_pending: u32, worker_sleeping: u32, worker: ^thread.Thread, frame_mutex: sync.Mutex, publish_slots: [PUBLISH_SNAPSHOT_SLOT_COUNT]PublishSnapshotSlot, latest_snapshot_slot: int, next_publish_id: u64, gpu_ring_publish_id: [MAX_FRAMES_IN_FLIGHT]u64, requested_camera_packed: u64, requested_frame: u64, last_published_request_frame: u64, published_camera_chunk: ChunkCoordinate, world_revision: u64, published_revision: u64, published_coarse_revision: u64, has_published: bool, publish_bump: u64, consumed_publish_bump: u64}
 		VoxelEntityLight :: struct {light_state: GpuBuffer, light_state_readback: GpuBuffer, light_state_readback_mapped: [^]u32, dynamic_entity_lights: GpuBuffer, dynamic_entity_lights_mapped: [^]LightInstance, di_reservoirs_a: GpuBuffer, di_reservoirs_b: GpuBuffer, shader_module: vk.ShaderModule, collect_dynamic_pipeline: vk.Pipeline, collect_chunks_pipeline: vk.Pipeline, grid_count_pipeline: vk.Pipeline, grid_allocate_pipeline: vk.Pipeline, grid_scatter_pipeline: vk.Pipeline, direct_initial_temporal_pipeline: vk.Pipeline, direct_spatial_pipeline: vk.Pipeline, direct_atrous_pipelines: [3]vk.Pipeline, submitted_entity_count: [MAX_FRAMES_IN_FLIGHT]u32, active_frame_slot: u32, previous_camera_position: [3]f32, history_valid: bool, history_index: u32, frames_recorded: u64, overflow_logged: bool, initialized: bool}
 		VoxelFrameGraphContext :: struct {frame_index: u32, camera_position: [3]f32, view_projection: matrix[4, 4]f32, visible_count: u32, coarse_visible_count: u32, edit_job_count: u32, light_job_count: u32, hiz_active: bool, gi_active: bool, has_world: bool, swapchain_frame: SwapChainFrameData, render_extent: vk.Extent2D, dynamic_offsets: [2]u32, rt_globals_offset: vk.DeviceSize, hiz_globals_offset: vk.DeviceSize, push_constants: VoxelPushConstants, coarse_push_constants: VoxelPushConstants, state_offset: vk.DeviceSize, heavy_state_offset: vk.DeviceSize, coarse_state_offset: vk.DeviceSize, rt_history_index: u32, entity_light_state_offset: vk.DeviceSize, entity_light_state_bytes: vk.DeviceSize, occupancy_pool: fg.Resource_Handle, material_plane_pool: fg.Resource_Handle, chunk_headers: fg.Resource_Handle, special_voxel_records: fg.Resource_Handle, chunk_emitter_masks: fg.Resource_Handle, edit_results: fg.Resource_Handle, light_pool: fg.Resource_Handle, work_queue: fg.Resource_Handle, coarse_work_queue: fg.Resource_Handle, heavy_queue_state: fg.Resource_Handle, heavy_queue_items: fg.Resource_Handle, heavy_queue_readback: fg.Resource_Handle, rejected_full_chunks: fg.Resource_Handle, rejected_full_bricks: fg.Resource_Handle, rejected_coarse_chunks: fg.Resource_Handle, rejected_coarse_regions: fg.Resource_Handle, rejected_heavy_chunks: fg.Resource_Handle, rejected_heavy_items: fg.Resource_Handle, hiz_pyramid: fg.Resource_Handle, depth_buffer: fg.Resource_Handle, gbuffer0: fg.Resource_Handle, gbuffer1: fg.Resource_Handle, gbuffer2: fg.Resource_Handle, rt_radiance: fg.Resource_Handle, rt_history_in: fg.Resource_Handle, rt_history_out: fg.Resource_Handle, rt_filtered_output: fg.Resource_Handle, direct_radiance: fg.Resource_Handle, direct_filtered: fg.Resource_Handle, swapchain: fg.Resource_Handle, entity_light_state: fg.Resource_Handle, entity_light_readback: fg.Resource_Handle, entity_light_instances: fg.Resource_Handle, entity_light_id_table: fg.Resource_Handle, entity_light_grid_headers: fg.Resource_Handle, entity_light_grid_indices: fg.Resource_Handle, di_reservoirs_a: fg.Resource_Handle, di_reservoirs_b: fg.Resource_Handle}
-		VoxelGpu :: struct {scratch: GpuBuffer, generation_jobs: GpuBuffer, generation_jobs_mapped: [^]ChunkGenerationJob, occupancy_pool: GpuBuffer, material_plane_pool: GpuBuffer, chunk_headers: GpuBuffer, special_voxel_records: GpuBuffer, block_registry: GpuBuffer, visible_chunks: GpuBuffer, visible_chunks_mapped: [^]VisibleChunk, mesh_templates: GpuBuffer, template_vertices: GpuBuffer, template_triangles: GpuBuffer, template_uvs: GpuBuffer, template_colors: GpuBuffer, heavy_templates: GpuBuffer, template_meshlets: GpuBuffer, heavy_queue_state: GpuBuffer, heavy_queue_items: GpuBuffer, heavy_queue_readback: GpuBuffer, heavy_queue_readback_mapped: [^]u32, heavy_queue_overflowed: bool, heavy_queue_overflow_logged: bool, work_queue: GpuBuffer, edit_jobs: GpuBuffer, edit_jobs_mapped: [^]EditChunkJob, voxel_edits: GpuBuffer, voxel_edits_mapped: [^]u32, edit_results: GpuBuffer, edit_results_mapped: [^]u32, mirror_export_ring: GpuBuffer, mirror_export_ring_mapped: [^]u16, mirror_heightmap_ring: GpuBuffer, mirror_heightmap_ring_mapped: [^]u16, chunk_result_flags: GpuBuffer, chunk_result_flags_mapped: [^]u32, biome_definitions: GpuBuffer, biome_noise_layers: GpuBuffer, biome_globals: GpuBuffer, target_highlight_ubo: GpuBuffer, target_highlight_ubo_mapped: [^]u8, target_highlight_alignment: vk.DeviceSize, chunk_grid: GpuBuffer, chunk_grid_mapped: [^]u32, sparse_template_descriptors: GpuBuffer, sparse_bitmasks: GpuBuffer, sparse_palettes: GpuBuffer, sparse_color_indices: GpuBuffer, coarse_generation_jobs: GpuBuffer, coarse_generation_jobs_mapped: [^]CoarseGenerationJob, coarse_occupancy_pool: GpuBuffer, coarse_material_pool: GpuBuffer, coarse_chunk_headers: GpuBuffer, coarse_visible_chunks: GpuBuffer, coarse_visible_chunks_mapped: [^]VisibleCoarseChunk, coarse_work_queue: GpuBuffer, coarse_timeline_semaphore: vk.Semaphore, coarse_command_buffers: []vk.CommandBuffer, lod_shader_module: vk.ShaderModule, lod_generate_pipeline: vk.Pipeline, coarse_build_queue_pipeline: vk.Pipeline, coarse_finalize_queue_pipeline: vk.Pipeline, coarse_build_queue_p2_chunks_pipeline: vk.Pipeline, coarse_build_queue_p2_regions_pipeline: vk.Pipeline, coarse_finalize_queue_p2_pipeline: vk.Pipeline, coarse_mesh_pipeline: vk.Pipeline, coarse_mesh_prepass_pipeline: vk.Pipeline, coarse_mesh_prepass_p2_pipeline: vk.Pipeline, light_globals_ubo: GpuBuffer, light_globals_ubo_mapped: [^]u8, light_globals_alignment: vk.DeviceSize, light_pool: GpuBuffer, light_jobs: GpuBuffer, light_jobs_mapped: [^]LightJob, light_emitter_definitions: GpuBuffer, chunk_emitter_masks: GpuBuffer, dummy_buffer: GpuBuffer, albedo_palette_image: vk.Image, albedo_palette_allocation: vma.Allocation, albedo_palette_view: vk.ImageView, albedo_mip_levels: u32, pbr_dummy_image: vk.Image, pbr_dummy_allocation: vma.Allocation, pbr_dummy_view: vk.ImageView, texture_sampler: vk.Sampler, descriptor_pool: vk.DescriptorPool, descriptor_set: vk.DescriptorSet, shader_module: vk.ShaderModule, edit_shader_module: vk.ShaderModule, render_shader_module: vk.ShaderModule, rt_shader_module: vk.ShaderModule, generation_pipeline: vk.Pipeline, packing_pipeline: vk.Pipeline, build_work_queue_pipeline: vk.Pipeline, finalize_work_queue_pipeline: vk.Pipeline, build_work_queue_p2_chunks_pipeline: vk.Pipeline, build_work_queue_p2_bricks_pipeline: vk.Pipeline, finalize_work_queue_p2_pipeline: vk.Pipeline, edit_pipeline: vk.Pipeline, mesh_pipeline: vk.Pipeline, mesh_prepass_pipeline: vk.Pipeline, mesh_prepass_p2_pipeline: vk.Pipeline, light_shader_module: vk.ShaderModule, heavy_shader_module: vk.ShaderModule, build_heavy_queue_pipeline: vk.Pipeline, finalize_heavy_queue_pipeline: vk.Pipeline, build_heavy_queue_p2_chunks_pipeline: vk.Pipeline, build_heavy_queue_p2_items_pipeline: vk.Pipeline, finalize_heavy_queue_p2_pipeline: vk.Pipeline, heavy_mesh_pipeline: vk.Pipeline, heavy_mesh_prepass_pipeline: vk.Pipeline, heavy_mesh_prepass_p2_pipeline: vk.Pipeline, light_seed_pipeline: vk.Pipeline, light_propagate_pipeline: vk.Pipeline, compute_command_pool: vk.CommandPool, compute_command_buffers: []vk.CommandBuffer}
+		VoxelGpu :: struct {scratch: GpuBuffer, generation_jobs: GpuBuffer, generation_jobs_mapped: [^]ChunkGenerationJob, full_stamp_jobs: GpuBuffer, full_stamp_jobs_mapped: [^]StampChunkJob, full_stamp_edits: GpuBuffer, full_stamp_edits_mapped: [^]u32, occupancy_pool: GpuBuffer, material_plane_pool: GpuBuffer, chunk_headers: GpuBuffer, special_voxel_records: GpuBuffer, block_registry: GpuBuffer, visible_chunks: GpuBuffer, visible_chunks_mapped: [^]VisibleChunk, mesh_templates: GpuBuffer, template_vertices: GpuBuffer, template_triangles: GpuBuffer, template_uvs: GpuBuffer, template_colors: GpuBuffer, heavy_templates: GpuBuffer, template_meshlets: GpuBuffer, heavy_queue_state: GpuBuffer, heavy_queue_items: GpuBuffer, heavy_queue_readback: GpuBuffer, heavy_queue_readback_mapped: [^]u32, heavy_queue_overflowed: bool, heavy_queue_overflow_logged: bool, work_queue: GpuBuffer, edit_jobs: GpuBuffer, edit_jobs_mapped: [^]EditChunkJob, voxel_edits: GpuBuffer, voxel_edits_mapped: [^]u32, edit_results: GpuBuffer, edit_results_mapped: [^]u32, mirror_export_ring: GpuBuffer, mirror_export_ring_mapped: [^]u16, mirror_heightmap_ring: GpuBuffer, mirror_heightmap_ring_mapped: [^]u16, chunk_result_flags: GpuBuffer, chunk_result_flags_mapped: [^]u32, biome_definitions: GpuBuffer, biome_noise_layers: GpuBuffer, biome_globals: GpuBuffer, target_highlight_ubo: GpuBuffer, target_highlight_ubo_mapped: [^]u8, target_highlight_alignment: vk.DeviceSize, chunk_grid: GpuBuffer, chunk_grid_mapped: [^]u32, sparse_template_descriptors: GpuBuffer, sparse_bitmasks: GpuBuffer, sparse_palettes: GpuBuffer, sparse_color_indices: GpuBuffer, coarse_generation_jobs: GpuBuffer, coarse_generation_jobs_mapped: [^]CoarseGenerationJob, coarse_stamp_jobs: GpuBuffer, coarse_stamp_jobs_mapped: [^]CoarseStampJob, coarse_stamp_cells: GpuBuffer, coarse_stamp_cells_mapped: [^]u32, coarse_occupancy_pool: GpuBuffer, coarse_material_pool: GpuBuffer, coarse_chunk_headers: GpuBuffer, coarse_visible_chunks: GpuBuffer, coarse_visible_chunks_mapped: [^]VisibleCoarseChunk, coarse_work_queue: GpuBuffer, coarse_timeline_semaphore: vk.Semaphore, coarse_command_buffers: []vk.CommandBuffer, lod_shader_module: vk.ShaderModule, lod_generate_pipeline: vk.Pipeline, coarse_stamp_pipeline: vk.Pipeline, coarse_build_queue_pipeline: vk.Pipeline, coarse_finalize_queue_pipeline: vk.Pipeline, coarse_build_queue_p2_chunks_pipeline: vk.Pipeline, coarse_build_queue_p2_regions_pipeline: vk.Pipeline, coarse_finalize_queue_p2_pipeline: vk.Pipeline, coarse_mesh_pipeline: vk.Pipeline, coarse_mesh_prepass_pipeline: vk.Pipeline, coarse_mesh_prepass_p2_pipeline: vk.Pipeline, light_globals_ubo: GpuBuffer, light_globals_ubo_mapped: [^]u8, light_globals_alignment: vk.DeviceSize, light_pool: GpuBuffer, light_jobs: GpuBuffer, light_jobs_mapped: [^]LightJob, light_emitter_definitions: GpuBuffer, chunk_emitter_masks: GpuBuffer, dummy_buffer: GpuBuffer, albedo_palette_image: vk.Image, albedo_palette_allocation: vma.Allocation, albedo_palette_view: vk.ImageView, albedo_mip_levels: u32, pbr_dummy_image: vk.Image, pbr_dummy_allocation: vma.Allocation, pbr_dummy_view: vk.ImageView, texture_sampler: vk.Sampler, descriptor_pool: vk.DescriptorPool, descriptor_set: vk.DescriptorSet, shader_module: vk.ShaderModule, edit_shader_module: vk.ShaderModule, render_shader_module: vk.ShaderModule, rt_shader_module: vk.ShaderModule, generation_pipeline: vk.Pipeline, packing_pipeline: vk.Pipeline, stamp_pipeline: vk.Pipeline, build_work_queue_pipeline: vk.Pipeline, finalize_work_queue_pipeline: vk.Pipeline, build_work_queue_p2_chunks_pipeline: vk.Pipeline, build_work_queue_p2_bricks_pipeline: vk.Pipeline, finalize_work_queue_p2_pipeline: vk.Pipeline, edit_pipeline: vk.Pipeline, mesh_pipeline: vk.Pipeline, mesh_prepass_pipeline: vk.Pipeline, mesh_prepass_p2_pipeline: vk.Pipeline, light_shader_module: vk.ShaderModule, heavy_shader_module: vk.ShaderModule, build_heavy_queue_pipeline: vk.Pipeline, finalize_heavy_queue_pipeline: vk.Pipeline, build_heavy_queue_p2_chunks_pipeline: vk.Pipeline, build_heavy_queue_p2_items_pipeline: vk.Pipeline, finalize_heavy_queue_p2_pipeline: vk.Pipeline, heavy_mesh_pipeline: vk.Pipeline, heavy_mesh_prepass_pipeline: vk.Pipeline, heavy_mesh_prepass_p2_pipeline: vk.Pipeline, light_seed_pipeline: vk.Pipeline, light_propagate_pipeline: vk.Pipeline, compute_command_pool: vk.CommandPool, compute_command_buffers: []vk.CommandBuffer}
 		VoxelHiZ :: struct {pyramid_image: vk.Image, pyramid_allocation: vma.Allocation, pyramid_view: vk.ImageView, pyramid_mip_views: [HIZ_MAX_MIP_LEVELS]vk.ImageView, pyramid_width: u32, pyramid_height: u32, pyramid_mip_levels: u32, point_sampler: vk.Sampler, minmax_sampler: vk.Sampler, globals_ubo: GpuBuffer, globals_ubo_mapped: [^]u8, globals_alignment: vk.DeviceSize, hiz_shader_module: vk.ShaderModule, build_mip0_pipeline: vk.Pipeline, downsample_pipeline: vk.Pipeline, previous_view_projection: matrix[4, 4]f32, previous_camera_position: [3]f32, hiz_valid: bool, pyramid_layout_ready: bool, pyramid_current_layout: vk.ImageLayout, initialized: bool}
-		VoxelPushConstants :: struct {view_projection_matrix: matrix[4, 4]f32, camera_position: [3]f32, visible_chunk_offset: u32, batch_job_offset: u32, edit_job_offset: u32, visible_chunk_capacity: u32}
+		VoxelPushConstants :: struct {view_projection_matrix: matrix[4, 4]f32, camera_position: [3]f32, visible_chunk_offset: u32, batch_job_offset: u32, edit_job_offset: u32, visible_chunk_capacity: u32, stamp_job_count: u32}
 		VoxelRt :: struct {history_a: RtScreenImage, history_b: RtScreenImage, rt_globals_ubo: GpuBuffer, rt_globals_ubo_mapped: [^]u8, rt_globals_alignment: vk.DeviceSize, composite_pipeline: vk.Pipeline, rt_trace_pipeline: vk.Pipeline, accumulate_pipelines: [2]vk.Pipeline, denoise_pipelines: [6]vk.Pipeline, previous_view_projection: matrix[4, 4]f32, previous_camera_position: [3]f32, history_index: u32, gi_enabled: bool, gi_debug_view: u32, history_valid: bool, initialized: bool}
 		VoxelSample :: struct {block_id: u16, solid: bool}
 		WaitPayload :: struct {seconds: f64}
@@ -621,6 +672,7 @@ package engine
 		glfw_callbacks.odin
 		gpu_buffer.odin
 		gpu_queues.odin
+		multiblock_test.odin
 		physics.odin
 		player.odin
 		render_graph_bridge.odin
@@ -651,6 +703,7 @@ package engine
 		voxel_light.odin
 		voxel_lod.odin
 		voxel_mirror.odin
+		voxel_multiblock.odin
 		voxel_render.odin
 		voxel_rt.odin
 		voxel_types.odin

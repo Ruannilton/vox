@@ -1,0 +1,7 @@
+{"t": 0.200, "type": "Wait", "seconds": 2.0}
+{"t": 2.250, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 1.5}
+{"t": 2.250, "type": "KeyPress", "key": 340, "key_name": "LEFT_SHIFT", "duration": 1.5}
+{"t": 2.500, "type": "MouseMove", "dx": 60.0, "dy": 10.0}
+{"t": 3.000, "type": "MouseMove", "dx": -60.0, "dy": -10.0}
+{"t": 3.800, "type": "Wait", "seconds": 0.7}
+{"t": 4.600, "type": "CloseRequested"}

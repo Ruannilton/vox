@@ -39,6 +39,8 @@ graph TD
     VS30[VS-30 — Oclusão por Hi-Z em duas fases]
     VS31[VS-31 — Emissão unificada de luz por entidades e Aura]
     VS32[VS-32 — Arquitetura de Render Graph]
+    VS33[VS-33 — Sistema de mods .vmod e .vpack]
+    VS34[VS-34 — Sistema geral de multiblocos e estruturas]
 
     VS00 --> VS01
     VS01 --> VS02
@@ -117,6 +119,22 @@ graph TD
     VS28 --> VS32
     VS30 --> VS32
     VS31 --> VS32
+    VS12 --> VS33
+    VS21 --> VS33
+    VS22 --> VS33
+    VS29 --> VS33
+    VS31 --> VS33
+    VS32 --> VS33
+    VS01 --> VS34
+    VS03 --> VS34
+    VS04 --> VS34
+    VS18 --> VS34
+    VS20 --> VS34
+    VS22 --> VS34
+    VS27 --> VS34
+    VS31 --> VS34
+    VS32 --> VS34
+    VS33 --> VS34
 ```
 
 ## Registro normativo
@@ -156,7 +174,8 @@ graph TD
 | [[VS-30-oclusao-hiz|VS-30]] | VS-06, VS-08, VS-15, VS-16, VS-24, VS-27 | ADR-HIZ1 (aceita em 2026-11-29) | — |
 | [[VS-31-emissores-entidades-luz|VS-31]] | VS-03, VS-08, VS-12, VS-15, VS-16, VS-21, VS-23, VS-24, VS-26, VS-27, VS-28 | ADR-L2 (aceita em 2026-11-29; implementação F0–F7 concluída, validação visual pendente) | — |
 | [[VS-32-arquitetura-render-graph|VS-32]] | VS-00, VS-05, VS-08, VS-15, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31 | ADR-RG1 (aceita em 2026-12-01; `RG-01`..`RG-18` concluídas e verificadas) | — |
-| [[VS-33-sistema-mods-vmod-vpack|VS-33]] | VS-12, VS-21, VS-22, VS-29, VS-31, VS-32 | ADR-A2 (aceita em 2026-12-02) | — |
+| [[VS-33-sistema-mods-vmod-vpack|VS-33]] | VS-12, VS-21, VS-22, VS-29, VS-31, VS-32 | ADR-A2 (aceita em 2026-12-02) | VS-34 |
+| [[VS-34-sistema-multiblocos-estruturas|VS-34]] | VS-01, VS-03, VS-04, VS-18, VS-20, VS-22, VS-27, VS-31, VS-32, VS-33 | ADR-MB1 (aceita em 2026-12-03) | — |
 
 ## Decisões incorporadas
 
@@ -189,6 +208,8 @@ graph TD
 - ADR-HIZ1 (aceita, 2026-11-29): VS-30 propõe Two-Phase Occlusion Culling com pirâmide Hi-Z `R32_SFLOAT` em meia resolução (`ceil(w/2) × ceil(h/2)`, redução `MAX` 2×2/3×3 para Standard-Z) e `VK_SAMPLER_REDUCTION_MODE_MAX` sobre as 3 filas (full, coarse LOD e heavy), anexando desocluídos da Fase 2 no final da mesma fila para manter um único G-buffer pass.
 - ADR-L2 (aceita, 2026-11-29): VS-31 adota arquitetura híbrida GPU-driven (Opção C) com `LightEmitterDefinition` (80 B, data-driven via `assets/blocks.json`), `LightInstance` (64 B) unificada para blocos/mobs/NPCs/partículas nos perfis `Point`/`Spot`/`Directional`/`Aura`, `chunk_emitter_masks` acoplado ao slot B1, World-Space Light Grid 3D, ReSTIR DI + filtro à-trous (com fallback determinístico), NEE em `rt_trace`, correções de transparência/auto-oclusão/`shadow_max_distance` e desativação padrão do `light_pool` atrás de `legacy_block_light=false`.
 - ADR-RG1 (aceita, 2026-12-01): VS-32 adota Frame Graph declarativo em pacote desacoplado (`src/framegraph/`) com Dynamic Rendering declarativo no Executor (`add_graphics_pass`), migração *Strangler Fig*, versionamento R/W (`physical_id` + `version`), DFS pós-ordem reverso + *Pass Culling*, inferência `Synchronization2` sem barreiras RAR redundantes, `Transient_Resource_Pool` único compartilhado entre frames (Frostbite/Granite) com VMA `CAN_ALIAS` e cache estável sem hitch, `Queue_Manager` thread-safe (`BLK-38`), `light_collect_emitters` + `light_grid_build` em `.Async_Compute` e camada BDA + `VK_KHR_push_descriptor` opt-in para novos passes futuros.
+- ADR-A2 (aceita, 2026-12-02): VS-33 introduz pipeline AOT em dois estágios (`vox-mod` → `.vmod` e `vox-pack` → `.vpack`) com pacote compartilhado `src/vpack/`, namespaces `mod_id:recurso`, overrides explícitos (`patch`/`replace`), atribuição dinâmica de IDs (`1..65535`), migração de `assets/` para `mods/core/` e buffers GPU dimensionados pelo `.vpack`.
+- ADR-MB1 (aceita, 2026-12-03): VS-34 adota desacoplamento físico×lógico (`MultiblockRegistry` / `MultiblockHeader`), Stamp Buffer unificado Full (`stamp_chunk_voxels`) + Coarse `8³` (`lod_stamp_cells`) sob disciplina de ring, `worldgen_cpu.odin` paritário ao Slang, `VPCK_VERSION :: 2` (`VPACK_SECTION_COUNT :: 27`), `VmodEntryKind.STRUCTURE_JSON = 8`, Pub/Sub seletivo em `gameplay_update`, ativação *any-chunk*, cache `pending_chunk_mutations` e unload `TODO(BLK-22)`.
 
 ## Dependências transversais a registrar nas specs
 

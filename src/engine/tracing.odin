@@ -30,6 +30,7 @@ tracing_command_lock: TracingLock
 tracing_mirror_lock: TracingLock
 tracing_edit_lock: TracingLock
 tracing_light_lock: TracingLock
+tracing_multiblock_lock: TracingLock
 
 when TRACY_ENABLE {
 	@(private)
@@ -95,6 +96,15 @@ when TRACY_ENABLE {
 		color    = 0,
 	}
 
+	@(private)
+	multiblock_lock_source_location := tracy.SourceLocationData {
+		name     = "multiblock_mutex",
+		function = "multiblock_mutex",
+		file     = "src/engine/voxel_multiblock.odin",
+		line     = 0,
+		color    = 0,
+	}
+
 	@(deferred_out=zone_end)
 	ZoneN :: #force_inline proc(name: string, active := true, location := #caller_location) -> (ctx: ZoneCtx) {
 		if !tracy.ProfilerStarted() do return
@@ -156,7 +166,7 @@ AppInfo :: #force_inline proc(text: string) {
 
 TracingIsConnected :: #force_inline proc() -> bool {
 	when TRACY_ENABLE {
-		return tracy.IsConnected()
+		return tracy.ProfilerStarted() && tracy.IsConnected()
 	} else {
 		return false
 	}
@@ -188,6 +198,7 @@ tracing_locks_init :: proc() {
 		tracing_mirror_lock.ctx = tracy.LockAnnounce(&mirror_lock_source_location)
 		tracing_edit_lock.ctx = tracy.LockAnnounce(&edit_lock_source_location)
 		tracing_light_lock.ctx = tracy.LockAnnounce(&light_lock_source_location)
+		tracing_multiblock_lock.ctx = tracy.LockAnnounce(&multiblock_lock_source_location)
 		tracing_queue_lock.announced = true
 		tracing_results_lock.announced = true
 		tracing_frame_lock.announced = true
@@ -195,6 +206,7 @@ tracing_locks_init :: proc() {
 		tracing_mirror_lock.announced = true
 		tracing_edit_lock.announced = true
 		tracing_light_lock.announced = true
+		tracing_multiblock_lock.announced = true
 	}
 }
 

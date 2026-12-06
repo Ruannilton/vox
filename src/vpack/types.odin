@@ -69,9 +69,25 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(1)
+VPCK_VERSION :: u32(2)
 
 TEXTURE_MIP_LEVELS_CAP :: 9
+
+STRUCTURE_CELL_SIZE :: 16
+MAX_STRUCTURE_EXTENT_XZ :: 32
+MAX_STRUCTURE_EXTENT_Y :: 64
+STRUCTURE_KEY_CAPACITY :: 56
+
+STRUCTURE_KIND_STATIC :: u32(0)
+STRUCTURE_KIND_PROCEDURAL :: u32(1)
+
+STRUCTURE_EVENT_NONE :: u32(0)
+STRUCTURE_EVENT_ON_SPAWN :: u32(1) << 0
+STRUCTURE_EVENT_ON_BROKEN :: u32(1) << 1
+STRUCTURE_EVENT_ON_REPLACED :: u32(1) << 2
+STRUCTURE_EVENT_ON_TICK :: u32(1) << 3
+
+STRUCTURE_FLAG_RANDOM_YAW :: u32(1) << 0
 
 BlockDefinition :: struct {
 	mesh_template_index: u32,
@@ -193,7 +209,7 @@ BiomeDefinition :: struct {
 	layer_count:                u32,
 	flags:                      u32, // bit 0 = permitePlantas
 	plant_block_id:             u32,
-	padding:                    u32,
+	packed_structures:          u32, // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
 }
 
 BiomeNoiseLayer :: struct {
@@ -224,6 +240,54 @@ Texture_Mip_Chain :: struct {
 	generation_ms: f64,
 }
 
+StructureDefinition :: struct {
+	kind:             u32,
+	flags:            u32,
+	event_mask:       u32,
+	tick_interval_ms: u32,
+	size:             [3]u32,
+	anchor_offset:    [3]i32,
+	voxel_offset:     u32,
+	palette_offset:   u32,
+	palette_count:    u32,
+	param_offset:     u32,
+	param_count:      u32,
+	reserved:         u32,
+}
+
+BiomeStructureEntry :: struct {
+	structure_index:        u32,
+	spawn_chance_per_mille: u32,
+	min_terrain_y:          i32,
+	max_terrain_y:          i32,
+}
+
+StampChunkJob :: struct {
+	batch_chunk_index: u32,
+	mirror_ring_slot:  i32,
+	first_edit:        u32,
+	edit_count:        u32,
+}
+
+CoarseStampJob :: struct {
+	storage_slot_index: u32,
+	first_cell:         u32,
+	cell_count:         u32,
+	padding:            u32,
+}
+
+StructurePaletteEntry :: struct {
+	key:        [STRUCTURE_KEY_CAPACITY]u8,
+	key_length: u32,
+	block_id:   u32,
+}
+
+StructureParam :: struct {
+	key:        [STRUCTURE_KEY_CAPACITY]u8,
+	key_length: u32,
+	value:      f32,
+}
+
 #assert(size_of(BlockDefinition) == 80)
 #assert(offset_of(BlockDefinition, albedo_faces) == 12)
 #assert(offset_of(BlockDefinition, emitter_def_index) == 40)
@@ -239,5 +303,12 @@ Texture_Mip_Chain :: struct {
 #assert(size_of(BiomeGlobals) == 48)
 #assert(size_of(BiomeDefinition) == 48)
 #assert(offset_of(BiomeDefinition, plant_block_id) == 40)
+#assert(offset_of(BiomeDefinition, packed_structures) == 44)
 #assert(size_of(BiomeNoiseLayer) == 32)
 #assert(size_of(Texture_Mip_Level_Info) == 24)
+#assert(size_of(StructureDefinition) == 64)
+#assert(size_of(BiomeStructureEntry) == 16)
+#assert(size_of(StampChunkJob) == 16)
+#assert(size_of(CoarseStampJob) == 16)
+#assert(size_of(StructurePaletteEntry) == 64)
+#assert(size_of(StructureParam) == 64)

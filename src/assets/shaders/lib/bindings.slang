@@ -52,6 +52,10 @@ import lib.gpu_types;
 [[vk::binding(43, 0)]] StructuredBuffer<uint>                       sparse_bitmasks;
 [[vk::binding(44, 0)]] StructuredBuffer<uint>                       sparse_palettes;
 [[vk::binding(45, 0)]] StructuredBuffer<uint>                       sparse_color_indices;
+[[vk::binding(46, 0)]] StructuredBuffer<StampChunkJob>              stamp_jobs;
+[[vk::binding(47, 0)]] StructuredBuffer<uint>                       stamp_edits;
+[[vk::binding(48, 0)]] StructuredBuffer<CoarseStampJob>             coarse_stamp_jobs;
+[[vk::binding(49, 0)]] StructuredBuffer<uint>                       coarse_stamp_cells;
 
 [[vk::binding(0, 1)]]  RWTexture2D<float4>        gbuffer0_image;
 [[vk::binding(1, 1)]]  RWTexture2D<float4>        gbuffer1_image;

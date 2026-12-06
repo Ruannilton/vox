@@ -532,6 +532,8 @@ coarse_lod_claim_and_submit :: proc(camera_chunk: ChunkCoordinate) {
 			}
 		}
 
+		coarse_stamp_job_count := multiblock_build_coarse_batch_stamps(active_ve, ring_index, batch.tasks[:])
+
 		cmd := voxel_gpu.coarse_command_buffers[ring_index]
 		vk_check(vk.ResetCommandBuffer(cmd, {}))
 		vk_check(
@@ -547,7 +549,9 @@ coarse_lod_claim_and_submit :: proc(camera_chunk: ChunkCoordinate) {
 		vk.CmdBindDescriptorSets(cmd, .COMPUTE, app.computePipelineLayout, 0, 1, &voxel_gpu.descriptor_set, 2, &dynamic_offsets[0])
 		push_constants := VoxelPushConstants {
 			batch_job_offset       = u32(job_offset),
+			edit_job_offset        = u32(job_offset),
 			visible_chunk_capacity = config.visible_capacity,
+			stamp_job_count        = coarse_stamp_job_count,
 		}
 		vk.CmdPushConstants(cmd, app.computePipelineLayout, {.COMPUTE}, 0, PUSH_CONSTANTS_SIZE, &push_constants)
 
@@ -556,6 +560,27 @@ coarse_lod_claim_and_submit :: proc(camera_chunk: ChunkCoordinate) {
 		vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.lod_generate_pipeline)
 		vk.CmdDispatch(cmd, u32(len(batch.tasks)), 1, 1)
 		tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_COMPUTE, generate_query)
+
+		if coarse_stamp_job_count > 0 {
+			vk.CmdPipelineBarrier2(
+				cmd,
+				&vk.DependencyInfo {
+					sType              = .DEPENDENCY_INFO,
+					memoryBarrierCount = 1,
+					pMemoryBarriers    = &vk.MemoryBarrier2 {
+						sType         = .MEMORY_BARRIER_2,
+						srcStageMask  = {.COMPUTE_SHADER},
+						srcAccessMask = {.SHADER_STORAGE_WRITE},
+						dstStageMask  = {.COMPUTE_SHADER},
+						dstAccessMask = {.SHADER_STORAGE_READ, .SHADER_STORAGE_WRITE},
+					},
+				},
+			)
+			stamp_query := tracing_gpu_zone_begin(cmd, TRACING_GPU_CONTEXT_COMPUTE, "lod_stamp")
+			vk.CmdBindPipeline(cmd, .COMPUTE, voxel_gpu.coarse_stamp_pipeline)
+			vk.CmdDispatch(cmd, coarse_stamp_job_count, 1, 1)
+			tracing_gpu_zone_end(cmd, TRACING_GPU_CONTEXT_COMPUTE, stamp_query)
+		}
 		vk_check(vk.EndCommandBuffer(cmd))
 
 		coarse_lod.submitted_batch_count += 1

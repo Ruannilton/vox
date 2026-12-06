@@ -3,6 +3,7 @@ package main
 import "core:c"
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -93,7 +94,7 @@ inspect_vmod :: proc(file_path: string) {
 
 	fmt.printfln("VMOD '{}' v{} ({} entradas, {} bytes)", archive.mod_id, archive.mod_version, len(archive.entries), len(raw_bytes))
 	for entry in archive.entries {
-		fmt.printfln("  [%-13v] %-40s %8d B  hash=0x%016X", entry.kind, entry.path, len(entry.data), entry.content_hash)
+		fmt.printfln("  [%-14v] %-40s %8d B  hash=0x%016X", entry.kind, entry.path, len(entry.data), entry.content_hash)
 	}
 }
 
@@ -147,6 +148,7 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "overrides", ".json", .OVERRIDE_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "biomes", ".json", .BIOME_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "emitters", ".json", .EMITTER_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "structures", ".json", .STRUCTURE_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".json", .MESH_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".vmesh", .MESH_VMESH, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "textures", ".png", .TEXTURE_PNG, &entries, &owned_buffers, &owned_paths)
@@ -250,6 +252,8 @@ validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []
 				fatal("{}: override deve declarar '\"override\": \"namespace:nome\"'", logical_path)
 			}
 		}
+	case .STRUCTURE_JSON:
+		validate_structure_json(logical_path, data)
 	case .MESH_VMESH:
 		_, parse_error := vpack.vmesh_parse_bytes(logical_path, data)
 		if parse_error != "" {
@@ -264,4 +268,316 @@ validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []
 			fatal("{}: dimensões inválidas {}x{} (máximo {}x{})", logical_path, width, height, vpack.MAX_ASSET_TEXTURE_DIM, vpack.MAX_ASSET_TEXTURE_DIM)
 		}
 	}
+}
+
+@(private="file")
+validate_structure_json :: proc(logical_path: string, data: []u8) {
+	parsed_value, parse_error := json.parse(data, allocator = context.temp_allocator)
+	if parse_error != .None {
+		fatal("{}: JSON inválido ({})", logical_path, parse_error)
+	}
+	object, is_object := parsed_value.(json.Object)
+	if !is_object {
+		fatal("{}: estrutura deve ser um objeto JSON", logical_path)
+	}
+
+	name_value, has_name := object["name"]
+	structure_name, is_name_string := name_value.(string)
+	if !has_name || !is_name_string || structure_name == "" {
+		fatal("{}: estrutura deve declarar campo 'name' não vazio", logical_path)
+	}
+	if strings.contains_rune(structure_name, ':') {
+		fatal("{}: 'name' de estrutura ('{}') não pode conter ':' (use overrides/)", logical_path, structure_name)
+	}
+
+	kind_value, has_kind := object["kind"]
+	kind_name, is_kind_string := kind_value.(string)
+	if !has_kind || !is_kind_string || (kind_name != "static" && kind_name != "procedural") {
+		fatal("{}: campo 'kind' deve ser 'static' ou 'procedural'", logical_path)
+	}
+
+	if anchor_value, has_anchor := object["anchor_offset"]; has_anchor {
+		_ = parse_structure_ivec3(logical_path, "anchor_offset", anchor_value)
+	}
+
+	if random_yaw_value, has_random_yaw := object["random_yaw"]; has_random_yaw {
+		_, is_bool := random_yaw_value.(bool)
+		if !is_bool {
+			fatal("{}: campo 'random_yaw' deve ser booleano", logical_path)
+		}
+	}
+
+	has_on_tick := false
+	if events_value, has_events := object["events"]; has_events {
+		events_array, is_array := events_value.(json.Array)
+		if !is_array {
+			fatal("{}: campo 'events' deve ser array", logical_path)
+		}
+		for event_entry, event_index in events_array {
+			event_name, is_string := event_entry.(string)
+			if !is_string {
+				fatal("{}: events[{}] deve ser string", logical_path, event_index)
+			}
+			switch event_name {
+			case "on_spawn", "on_broken", "on_replaced":
+			case "on_tick":
+				has_on_tick = true
+			case:
+				fatal("{}: evento desconhecido '{}' em 'events'", logical_path, event_name)
+			}
+		}
+	}
+
+	tick_interval_ms: i64 = 0
+	has_tick_interval := false
+	if tick_value, has_tick := object["tick_interval_ms"]; has_tick {
+		parsed_tick, is_int := json_integer(tick_value)
+		if !is_int || parsed_tick < 0 || parsed_tick > i64(max(u32)) {
+			fatal("{}: 'tick_interval_ms' deve ser inteiro em [0, {}]", logical_path, max(u32))
+		}
+		tick_interval_ms = parsed_tick
+		has_tick_interval = true
+	}
+	if has_on_tick && (!has_tick_interval || tick_interval_ms <= 0) {
+		fatal("{}: evento 'on_tick' exige 'tick_interval_ms' > 0", logical_path)
+	}
+
+	palette_object: json.Object = nil
+	if palette_value, has_palette := object["palette"]; has_palette {
+		parsed_palette, is_palette_object := palette_value.(json.Object)
+		if !is_palette_object {
+			fatal("{}: campo 'palette' deve ser objeto JSON", logical_path)
+		}
+		for palette_key, palette_entry in parsed_palette {
+			if len(palette_key) == 0 || len(palette_key) > vpack.STRUCTURE_KEY_CAPACITY {
+				fatal("{}: chave de 'palette' '{}' deve ter entre 1 e {} bytes", logical_path, palette_key, vpack.STRUCTURE_KEY_CAPACITY)
+			}
+			block_name, is_string := palette_entry.(string)
+			if !is_string || block_name == "" {
+				fatal("{}: 'palette[\"{}\"]' deve ser string não vazia", logical_path, palette_key)
+			}
+		}
+		palette_object = parsed_palette
+	}
+
+	if params_value, has_params := object["params"]; has_params {
+		params_object, is_params_object := params_value.(json.Object)
+		if !is_params_object {
+			fatal("{}: campo 'params' deve ser objeto JSON", logical_path)
+		}
+		for param_key, param_entry in params_object {
+			if len(param_key) == 0 || len(param_key) > vpack.STRUCTURE_KEY_CAPACITY {
+				fatal("{}: chave de 'params' '{}' deve ter entre 1 e {} bytes", logical_path, param_key, vpack.STRUCTURE_KEY_CAPACITY)
+			}
+			_, is_float := param_entry.(f64)
+			_, is_int := param_entry.(i64)
+			if !is_float && !is_int {
+				fatal("{}: 'params[\"{}\"]' deve ser numérico", logical_path, param_key)
+			}
+		}
+	}
+
+	if kind_name == "static" {
+		if _, has_handler := object["handler"]; has_handler {
+			fatal("{}: estrutura 'static' não deve declarar 'handler'", logical_path)
+		}
+		if _, has_max_extents := object["max_extents"]; has_max_extents {
+			fatal("{}: estrutura 'static' não deve declarar 'max_extents'", logical_path)
+		}
+
+		size_value, has_size := object["size"]
+		if !has_size {
+			fatal("{}: estrutura 'static' exige campo 'size'", logical_path)
+		}
+		size := parse_structure_ivec3(logical_path, "size", size_value)
+		if size[0] <= 0 || size[1] <= 0 || size[2] <= 0 {
+			fatal("{}: 'size' {} deve ter dimensões positivas", logical_path, size)
+		}
+		if size[0] > vpack.MAX_STRUCTURE_EXTENT_XZ || size[2] > vpack.MAX_STRUCTURE_EXTENT_XZ || size[1] > vpack.MAX_STRUCTURE_EXTENT_Y {
+			fatal(
+				"{}: 'size' {} excede limite máximo [{}, {}, {}]",
+				logical_path, size, vpack.MAX_STRUCTURE_EXTENT_XZ, vpack.MAX_STRUCTURE_EXTENT_Y, vpack.MAX_STRUCTURE_EXTENT_XZ,
+			)
+		}
+
+		layers_value, has_layers := object["layers_y"]
+		voxels_value, has_voxels := object["voxels"]
+		if has_layers == has_voxels {
+			fatal("{}: estrutura 'static' deve declarar exatamente um entre 'layers_y' ou 'voxels'", logical_path)
+		}
+
+		if has_layers {
+			validate_structure_layers_y(logical_path, size, layers_value, palette_object)
+		} else {
+			validate_structure_voxels(logical_path, size, voxels_value)
+		}
+	} else {
+		if _, has_layers := object["layers_y"]; has_layers {
+			fatal("{}: estrutura 'procedural' não deve declarar 'layers_y'", logical_path)
+		}
+		if _, has_voxels := object["voxels"]; has_voxels {
+			fatal("{}: estrutura 'procedural' não deve declarar 'voxels'", logical_path)
+		}
+		if _, has_size := object["size"]; has_size {
+			fatal("{}: estrutura 'procedural' não deve declarar 'size' (use 'max_extents')", logical_path)
+		}
+
+		handler_value, has_handler := object["handler"]
+		handler_name, is_handler_string := handler_value.(string)
+		if !has_handler || !is_handler_string || handler_name == "" {
+			fatal("{}: estrutura 'procedural' exige campo 'handler' não vazio", logical_path)
+		}
+
+		extents_value, has_extents := object["max_extents"]
+		if !has_extents {
+			fatal("{}: estrutura 'procedural' exige campo 'max_extents'", logical_path)
+		}
+		max_extents := parse_structure_ivec3(logical_path, "max_extents", extents_value)
+		if max_extents[0] <= 0 || max_extents[1] <= 0 || max_extents[2] <= 0 {
+			fatal("{}: 'max_extents' {} deve ter dimensões positivas", logical_path, max_extents)
+		}
+		if max_extents[0] > vpack.MAX_STRUCTURE_EXTENT_XZ || max_extents[2] > vpack.MAX_STRUCTURE_EXTENT_XZ || max_extents[1] > vpack.MAX_STRUCTURE_EXTENT_Y {
+			fatal(
+				"{}: 'max_extents' {} excede limite máximo [{}, {}, {}]",
+				logical_path, max_extents, vpack.MAX_STRUCTURE_EXTENT_XZ, vpack.MAX_STRUCTURE_EXTENT_Y, vpack.MAX_STRUCTURE_EXTENT_XZ,
+			)
+		}
+	}
+}
+
+@(private="file")
+parse_structure_ivec3 :: proc(logical_path: string, field_name: string, value: json.Value) -> [3]i32 {
+	array, is_array := value.(json.Array)
+	if !is_array || len(array) != 3 {
+		fatal("{}: campo '{}' deve ser array [x, y, z] de 3 inteiros", logical_path, field_name)
+	}
+	result: [3]i32
+	for component_index in 0 ..< 3 {
+		integer_value, is_int := json_integer(array[component_index])
+		if !is_int || integer_value < i64(min(i32)) || integer_value > i64(max(i32)) {
+			fatal("{}: '{}[{}]' deve ser inteiro válido", logical_path, field_name, component_index)
+		}
+		result[component_index] = i32(integer_value)
+	}
+	return result
+}
+
+@(private="file")
+validate_structure_layers_y :: proc(
+	logical_path: string,
+	size: [3]i32,
+	layers_value: json.Value,
+	palette_object: json.Object,
+) {
+	layers_array, is_layers_array := layers_value.(json.Array)
+	if !is_layers_array || len(layers_array) != int(size[1]) {
+		fatal("{}: 'layers_y' deve ser array com comprimento {} (size.y)", logical_path, size[1])
+	}
+	for layer_value, layer_y_index in layers_array {
+		rows_array, is_rows_array := layer_value.(json.Array)
+		if !is_rows_array || len(rows_array) != int(size[2]) {
+			fatal("{}: 'layers_y[{}]' deve ser array com comprimento {} (size.z)", logical_path, layer_y_index, size[2])
+		}
+		for row_value, row_z_index in rows_array {
+			if row_string, is_row_string := row_value.(string); is_row_string {
+				if len(row_string) != int(size[0]) {
+					fatal(
+						"{}: 'layers_y[{}][{}]' tem comprimento {} (esperado size.x = {})",
+						logical_path, layer_y_index, row_z_index, len(row_string), size[0],
+					)
+				}
+				for column_x_index in 0 ..< int(size[0]) {
+					symbol := row_string[column_x_index : column_x_index + 1]
+					if symbol == " " || symbol == "." {
+						continue
+					}
+					if palette_object == nil || !(symbol in palette_object) {
+						fatal(
+							"{}: símbolo '{}' em 'layers_y[{}][{}][{}]' não declarado em 'palette'",
+							logical_path, symbol, layer_y_index, row_z_index, column_x_index,
+						)
+					}
+				}
+			} else if row_cells, is_row_array := row_value.(json.Array); is_row_array {
+				if len(row_cells) != int(size[0]) {
+					fatal(
+						"{}: 'layers_y[{}][{}]' tem {} células (esperado size.x = {})",
+						logical_path, layer_y_index, row_z_index, len(row_cells), size[0],
+					)
+				}
+				for cell_value, column_x_index in row_cells {
+					_, is_cell_string := cell_value.(string)
+					if !is_cell_string {
+						fatal(
+							"{}: 'layers_y[{}][{}][{}]' deve ser string",
+							logical_path, layer_y_index, row_z_index, column_x_index,
+						)
+					}
+				}
+			} else {
+				fatal("{}: 'layers_y[{}][{}]' deve ser string ou array de strings", logical_path, layer_y_index, row_z_index)
+			}
+		}
+	}
+}
+
+@(private="file")
+validate_structure_voxels :: proc(logical_path: string, size: [3]i32, voxels_value: json.Value) {
+	voxels_array, is_array := voxels_value.(json.Array)
+	if !is_array {
+		fatal("{}: campo 'voxels' deve ser array", logical_path)
+	}
+	for voxel_entry, voxel_index in voxels_array {
+		voxel_object, is_object := voxel_entry.(json.Object)
+		if !is_object {
+			fatal("{}: 'voxels[{}]' deve ser objeto JSON", logical_path, voxel_index)
+		}
+
+		coordinate: [3]i32
+		if pos_value, has_pos := voxel_object["pos"]; has_pos {
+			coordinate = parse_structure_ivec3(logical_path, fmt.tprintf("voxels[{}].pos", voxel_index), pos_value)
+		} else {
+			x_value, has_x := voxel_object["x"]
+			y_value, has_y := voxel_object["y"]
+			z_value, has_z := voxel_object["z"]
+			if !has_x || !has_y || !has_z {
+				fatal("{}: 'voxels[{}]' deve declarar 'pos' ou ('x', 'y', 'z')", logical_path, voxel_index)
+			}
+			coord_x, ok_x := json_integer(x_value)
+			coord_y, ok_y := json_integer(y_value)
+			coord_z, ok_z := json_integer(z_value)
+			if !ok_x || !ok_y || !ok_z ||
+			   coord_x < i64(min(i32)) || coord_x > i64(max(i32)) ||
+			   coord_y < i64(min(i32)) || coord_y > i64(max(i32)) ||
+			   coord_z < i64(min(i32)) || coord_z > i64(max(i32)) {
+				fatal("{}: coordenadas em 'voxels[{}]' devem ser inteiros", logical_path, voxel_index)
+			}
+			coordinate = {i32(coord_x), i32(coord_y), i32(coord_z)}
+		}
+
+		if coordinate[0] < 0 || coordinate[0] >= size[0] ||
+		   coordinate[1] < 0 || coordinate[1] >= size[1] ||
+		   coordinate[2] < 0 || coordinate[2] >= size[2] {
+			fatal("{}: coordenada {} em 'voxels[{}]' fora dos limites de 'size' {}", logical_path, coordinate, voxel_index, size)
+		}
+
+		block_value, has_block := voxel_object["block"]
+		block_name, is_block_string := block_value.(string)
+		if !has_block || !is_block_string || block_name == "" {
+			fatal("{}: 'voxels[{}]' exige campo 'block' string não vazio", logical_path, voxel_index)
+		}
+	}
+}
+
+@(private="file")
+json_integer :: proc(value: json.Value) -> (i64, bool) {
+	if integer_value, is_int := value.(i64); is_int {
+		return integer_value, true
+	}
+	if float_value, is_float := value.(f64); is_float {
+		if float_value >= -9007199254740992.0 && float_value <= 9007199254740992.0 && math.trunc(float_value) == float_value {
+			return i64(float_value), true
+		}
+	}
+	return 0, false
 }

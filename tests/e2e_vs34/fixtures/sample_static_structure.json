@@ -1,0 +1,33 @@
+{
+  "name": "e2e_obelisk",
+  "kind": "static",
+  "random_yaw": true,
+  "size": [3, 4, 3],
+  "anchor_offset": [1, 0, 1],
+  "palette": {
+    "S": "core:pedra",
+    "C": "core:cristal"
+  },
+  "layers_y": [
+    [
+      ".S.",
+      "SSS",
+      ".S."
+    ],
+    [
+      "...",
+      ".S.",
+      "..."
+    ],
+    [
+      "...",
+      ".S.",
+      "..."
+    ],
+    [
+      "...",
+      ".C.",
+      "..."
+    ]
+  ]
+}

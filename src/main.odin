@@ -106,7 +106,7 @@ update_engine :: proc() {
 	engine.player_track_jump_apex(&player, voxel_engine)
 	engine.player_sync_camera(&player)
 
-	engine.gameplay_update()
+	engine.gameplay_update(voxel_engine)
 	engine.gameplay_update_target(
 		voxel_engine,
 		engine.app.frameIndex,

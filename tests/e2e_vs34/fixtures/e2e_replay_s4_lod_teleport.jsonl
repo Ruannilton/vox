@@ -1,0 +1,10 @@
+{"t": 0.200, "type": "Wait", "seconds": 2.2}
+{"t": 2.450, "type": "TeleportTo", "position": [416.0, 85.0, 416.0]}
+{"t": 2.500, "type": "LookAt", "target": [448.0, 64.0, 448.0]}
+{"t": 2.600, "type": "Wait", "seconds": 2.0}
+{"t": 4.650, "type": "MouseMove", "dx": 90.0, "dy": 0.0}
+{"t": 4.750, "type": "KeyPress", "key": 87, "key_name": "W", "duration": 1.0}
+{"t": 5.800, "type": "TeleportTo", "position": [32.0, 75.0, 60.0]}
+{"t": 5.850, "type": "LookAt", "target": [64.0, 56.0, 60.0]}
+{"t": 5.950, "type": "Wait", "seconds": 1.5}
+{"t": 7.500, "type": "CloseRequested"}

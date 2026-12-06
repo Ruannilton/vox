@@ -63,17 +63,25 @@ ResolvedEmitterEntry :: struct {
 	fields:         json.Object,
 }
 
+ResolvedStructureEntry :: struct {
+	canonical_name: string,
+	owner_mod:      string,
+	fields:         json.Object,
+}
+
 ResolvedPack :: struct {
-	mods:           []vpack.VpackModInfo,
-	worldgen:       vpack.BiomeGlobals,
-	textures:       map[string]ResolvedTextureEntry,
-	meshes:         map[string]ResolvedMeshEntry,
-	emitters:       map[string]ResolvedEmitterEntry,
-	blocks:         [dynamic]ResolvedBlockEntry,
-	block_index:    map[string]int,
-	biomes:         [dynamic]ResolvedBiomeEntry,
-	biome_index:    map[string]int,
-	block_id_order: [dynamic]int,
+	mods:            []vpack.VpackModInfo,
+	worldgen:        vpack.BiomeGlobals,
+	textures:        map[string]ResolvedTextureEntry,
+	meshes:          map[string]ResolvedMeshEntry,
+	emitters:        map[string]ResolvedEmitterEntry,
+	blocks:          [dynamic]ResolvedBlockEntry,
+	block_index:     map[string]int,
+	biomes:          [dynamic]ResolvedBiomeEntry,
+	biome_index:     map[string]int,
+	structures:      [dynamic]ResolvedStructureEntry,
+	structure_index: map[string]int,
+	block_id_order:  [dynamic]int,
 }
 
 load_all_vmods :: proc(vmod_paths: []string) -> []LoadedMod {
@@ -138,6 +146,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.block_index = make(map[string]int, 64)
 	resolved.biomes = make([dynamic]ResolvedBiomeEntry, 0, 16)
 	resolved.biome_index = make(map[string]int, 16)
+	resolved.structures = make([dynamic]ResolvedStructureEntry, 0, 16)
+	resolved.structure_index = make(map[string]int, 16)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -178,6 +188,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_blocks(&resolved, mod_id, entry)
 			case .BIOME_JSON:
 				register_biomes(&resolved, mod_id, entry)
+			case .STRUCTURE_JSON:
+				register_structures(&resolved, mod_id, entry)
 			}
 		}
 		for entry in mod_entry.archive.entries {
@@ -204,6 +216,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.block_index)
 	delete(resolved.biomes)
 	delete(resolved.biome_index)
+	delete(resolved.structures)
+	delete(resolved.structure_index)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }
@@ -441,6 +455,46 @@ register_biomes :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.Vm
 }
 
 @(private="file")
+register_structures :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
+	if parse_error != .None {
+		fatal("{}:{}: JSON inválido", mod_id, entry.path)
+	}
+	object, is_object := parsed.(json.Object)
+	if !is_object {
+		fatal("{}:{}: estrutura deve ser objeto JSON", mod_id, entry.path)
+	}
+	name_value, has_name := object["name"]
+	structure_name, is_string := name_value.(string)
+	if !has_name || !is_string || structure_name == "" {
+		fatal("{}:{}: estrutura sem campo 'name'", mod_id, entry.path)
+	}
+	if strings.contains_rune(structure_name, ':') {
+		fatal(
+			"{}:{}: nome de estrutura '{}' não deve conter ':' (use pasta overrides/ para modificar outro mod)",
+			mod_id, entry.path, structure_name,
+		)
+	}
+	canonical := vpack.canonicalize_resource_id(mod_id, structure_name, context.temp_allocator)
+	if existing_index, exists := resolved.structure_index[canonical]; exists {
+		existing := resolved.structures[existing_index]
+		fatal(
+			"colisão acidental de estrutura '{}': definida por '{}' e novamente por '{}' (use override explícito em overrides/)",
+			canonical, existing.owner_mod, mod_id,
+		)
+	}
+
+	normalized := qualify_structure_object(mod_id, object, nil)
+	index := len(resolved.structures)
+	append(&resolved.structures, ResolvedStructureEntry {
+		canonical_name = canonical,
+		owner_mod      = mod_id,
+		fields         = normalized,
+	})
+	resolved.structure_index[canonical] = index
+}
+
+@(private="file")
 apply_override :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
 	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
 	if parse_error != .None {
@@ -485,6 +539,29 @@ apply_override :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.Vmo
 			resolved.biomes[biome_idx].fields = qualified_patch
 		} else {
 			resolved.biomes[biome_idx].fields = merge_json_objects(resolved.biomes[biome_idx].fields, qualified_patch)
+		}
+		return
+	}
+
+	if structure_index_found, is_structure := resolved.structure_index[target_name]; is_structure {
+		fallback_palette: json.Object = nil
+		if mode == "patch" {
+			if base_palette_value, has_base_palette := resolved.structures[structure_index_found].fields["palette"]; has_base_palette {
+				if base_palette_object, is_palette_object := base_palette_value.(json.Object); is_palette_object {
+					fallback_palette = base_palette_object
+				}
+			}
+		}
+		qualified_patch := qualify_structure_object(mod_id, object, fallback_palette)
+		delete_key(&qualified_patch, "override")
+		delete_key(&qualified_patch, "mode")
+		if mode == "replace" {
+			resolved.structures[structure_index_found].fields = qualified_patch
+		} else {
+			resolved.structures[structure_index_found].fields = merge_json_objects(
+				resolved.structures[structure_index_found].fields,
+				qualified_patch,
+			)
 		}
 		return
 	}
@@ -544,6 +621,161 @@ qualify_biome_object :: proc(mod_id: string, source: json.Object) -> json.Object
 		case "surface_block", "subsurface_block", "deep_block", "plant_block":
 			if block_string, is_string := value.(string); is_string && block_string != "" {
 				result[key] = vpack.canonicalize_resource_id(mod_id, block_string, context.temp_allocator)
+			} else {
+				result[key] = value
+			}
+		case "structures":
+			if structures_array, is_array := value.(json.Array); is_array {
+				qualified_structures := make(json.Array, len(structures_array), context.temp_allocator)
+				for item, item_index in structures_array {
+					if item_object, is_item_object := item.(json.Object); is_item_object {
+						qualified_item := make(json.Object, len(item_object), context.temp_allocator)
+						for item_key, item_value in item_object {
+							if item_key == "structure" {
+								if structure_string, is_string := item_value.(string); is_string && structure_string != "" {
+									qualified_item[item_key] = vpack.canonicalize_resource_id(mod_id, structure_string, context.temp_allocator)
+								} else {
+									qualified_item[item_key] = item_value
+								}
+							} else {
+								qualified_item[item_key] = item_value
+							}
+						}
+						qualified_structures[item_index] = qualified_item
+					} else {
+						qualified_structures[item_index] = item
+					}
+				}
+				result[key] = qualified_structures
+			} else {
+				result[key] = value
+			}
+		case:
+			result[key] = value
+		}
+	}
+	return result
+}
+
+@(private="file")
+qualify_structure_block_reference :: proc(mod_id: string, raw_name: string) -> string {
+	if raw_name == "" || raw_name == "." {
+		return raw_name
+	}
+	if raw_name == "air" || raw_name == "core:air" {
+		return "core:air"
+	}
+	return vpack.canonicalize_resource_id(mod_id, raw_name, context.temp_allocator)
+}
+
+@(private="file")
+is_structure_palette_key :: proc(token: string, active_palette: json.Object, fallback_palette: json.Object) -> bool {
+	if active_palette != nil && (token in active_palette) {
+		return true
+	}
+	if fallback_palette != nil && (token in fallback_palette) {
+		return true
+	}
+	return false
+}
+
+@(private="file")
+qualify_structure_object :: proc(
+	mod_id: string,
+	source: json.Object,
+	fallback_palette: json.Object,
+) -> json.Object {
+	active_palette: json.Object = nil
+	if palette_value, has_palette := source["palette"]; has_palette {
+		if palette_object, is_palette_object := palette_value.(json.Object); is_palette_object {
+			active_palette = palette_object
+		}
+	}
+
+	result := make(json.Object, len(source), context.temp_allocator)
+	for key, value in source {
+		switch key {
+		case "handler":
+			if handler_string, is_string := value.(string); is_string && handler_string != "" {
+				result[key] = vpack.canonicalize_resource_id(mod_id, handler_string, context.temp_allocator)
+			} else {
+				result[key] = value
+			}
+		case "palette":
+			if palette_object, is_palette_object := value.(json.Object); is_palette_object {
+				qualified_palette := make(json.Object, len(palette_object), context.temp_allocator)
+				for palette_key, palette_entry in palette_object {
+					if block_string, is_string := palette_entry.(string); is_string {
+						qualified_palette[palette_key] = qualify_structure_block_reference(mod_id, block_string)
+					} else {
+						qualified_palette[palette_key] = palette_entry
+					}
+				}
+				result[key] = qualified_palette
+			} else {
+				result[key] = value
+			}
+		case "voxels":
+			if voxels_array, is_voxels_array := value.(json.Array); is_voxels_array {
+				qualified_voxels := make(json.Array, len(voxels_array), context.temp_allocator)
+				for voxel_value, voxel_index in voxels_array {
+					if voxel_object, is_voxel_object := voxel_value.(json.Object); is_voxel_object {
+						qualified_voxel := make(json.Object, len(voxel_object), context.temp_allocator)
+						for voxel_key, voxel_field in voxel_object {
+							if voxel_key == "block" {
+								if block_string, is_string := voxel_field.(string); is_string {
+									if !is_structure_palette_key(block_string, active_palette, fallback_palette) {
+										qualified_voxel[voxel_key] = qualify_structure_block_reference(mod_id, block_string)
+									} else {
+										qualified_voxel[voxel_key] = voxel_field
+									}
+								} else {
+									qualified_voxel[voxel_key] = voxel_field
+								}
+							} else {
+								qualified_voxel[voxel_key] = voxel_field
+							}
+						}
+						qualified_voxels[voxel_index] = qualified_voxel
+					} else {
+						qualified_voxels[voxel_index] = voxel_value
+					}
+				}
+				result[key] = qualified_voxels
+			} else {
+				result[key] = value
+			}
+		case "layers_y":
+			if layers_array, is_layers_array := value.(json.Array); is_layers_array {
+				qualified_layers := make(json.Array, len(layers_array), context.temp_allocator)
+				for layer_value, layer_index in layers_array {
+					if rows_array, is_rows_array := layer_value.(json.Array); is_rows_array {
+						qualified_rows := make(json.Array, len(rows_array), context.temp_allocator)
+						for row_value, row_index in rows_array {
+							if cells_array, is_cells_array := row_value.(json.Array); is_cells_array {
+								qualified_cells := make(json.Array, len(cells_array), context.temp_allocator)
+								for cell_value, cell_index in cells_array {
+									if cell_string, is_string := cell_value.(string); is_string {
+										if !is_structure_palette_key(cell_string, active_palette, fallback_palette) {
+											qualified_cells[cell_index] = qualify_structure_block_reference(mod_id, cell_string)
+										} else {
+											qualified_cells[cell_index] = cell_value
+										}
+									} else {
+										qualified_cells[cell_index] = cell_value
+									}
+								}
+								qualified_rows[row_index] = qualified_cells
+							} else {
+								qualified_rows[row_index] = row_value
+							}
+						}
+						qualified_layers[layer_index] = qualified_rows
+					} else {
+						qualified_layers[layer_index] = layer_value
+					}
+				}
+				result[key] = qualified_layers
 			} else {
 				result[key] = value
 			}

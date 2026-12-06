@@ -1,9 +1,9 @@
 package main
 	constants
-		VERSION_BUILD :: 59
+		VERSION_BUILD :: 60
 		VERSION_MAJOR :: 0
 		VERSION_MINOR :: 1
-		VERSION_STRING :: "0.1.59"
+		VERSION_STRING :: "0.1.60"
 
 	variables
 		debug_light_mode: u32 = 0
@@ -12,13 +12,13 @@ package main
 		voxel_engine: ^engine.VoxelEngine 
 
 	procedures
-		emit_telemetry :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!6089 */
-		exit_application :: proc() {...} /* main:main.odin!5632 */
+		emit_telemetry :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!6101 */
+		exit_application :: proc() {...} /* main:main.odin!5644 */
 		main :: proc() {...} /* main:main.odin!299 */
-		prepare_frame :: proc() -> (frame_plan: engine.FramePlan) {...} /* main:main.odin!2624 */
-		render_graph_submit :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!4642 */
+		prepare_frame :: proc() -> (frame_plan: engine.FramePlan) {...} /* main:main.odin!2636 */
+		render_graph_submit :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!4654 */
 		setup_events :: proc() {...} /* main:event_handlers.odin!94 */
-		setup_player :: proc() {...} /* main:main.odin!5417 */
+		setup_player :: proc() {...} /* main:main.odin!5429 */
 		update_engine :: proc() {...} /* main:main.odin!1978 */
 		vk_check :: proc(result: vk.Result, location := #caller_location) {...} /* main:utils.odin!76 */
 

@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-01
+ultima_atualizacao: 2026-12-03
 ---
 
 # Backlog consolidado
@@ -49,6 +49,7 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | BLK-17 | Hot-reload de assets, ~~pacotes/mods com dependências, formato binário~~ (pacotes `.vmod`/`.vpack` com dependências e namespaces cobertos pela [[VS-33-sistema-mods-vmod-vpack|VS-33]]; hot-reload permanece em aberto) | VS-12 não-escopo | Parcela de mods/dependências/binário movida para `VS-33` (`ADR-A2`) |
 | BLK-43 | **Shaders customizáveis de geração de terreno por bioma/mod** (ex.: algoritmo de geração específico para um bioma) | VS-33 não-escopo (mantenedor 2026-12-02) | Permitir que um `.vmod` forneça ou selecione lógica Slang customizada por bioma, compilada/ligada na geração do `.vpack` |
 | BLK-44 | **Ferramenta gráfica (GUI) para criação e edição de blocos de um `.vmod`** | VS-33 não-escopo (mantenedor 2026-12-02) | Editor visual de blocos/texturas/física/luz que lê e exporta diretamente o formato `.vmod` (ou diretório-fonte) |
+| BLK-46 | **Ferramenta visual (GUI) de montagem de estruturas estáticas para `.vmod`** | VS-34 não-escopo (ADR-MB1 / mantenedor 2026-12-03) | Editor visual para montar e exportar descritores `structures/*.json` (`layers_y` / esparso `voxels`) diretamente em pacotes `.vmod` (complementar a `BLK-44`) |
 
 ## Gameplay e input
 
@@ -58,7 +59,8 @@ Legenda de origem: `VS-xx não-escopo` · `ADR-xx consequência` · `arquitetura
 | BLK-19 | Console interativo na janela (comandos em runtime) | VS-07 não-escopo | O bus de eventos já é o ponto de entrada |
 | BLK-20 | Gamepad e scroll de mouse; coalescência/compressão de MouseMove | VS-07 não-escopo | Volume de gravação cresce rápido com mouse livre |
 | BLK-21 | Comandos de sensibilidade (`SetMouseSensitivity`, `SetMoveSpeed`) | VS-07 questão aberta | Hoje hardcoded (0.07 / 10 u/s) |
-| BLK-22 | **Save/serialização** — mundo, edições; chunks `EMPTY` tratados como "sem dados" | VS-10 não-escopo | Sistema inexistente hoje; journal append-only é a base |
+| BLK-22 | **Save/serialização** — mundo, edições; chunks `EMPTY` tratados como "sem dados" | VS-10 não-escopo | Sistema inexistente hoje; journal append-only é a base; inclui persistência futura de estruturas e `pending_chunk_mutations` no unload da [[VS-34-sistema-multiblocos-estruturas|VS-34]] (`TODO(BLK-22)`) |
+| BLK-45 | **Entidades Voxel Dinâmicas com queda livre e rotação 3D** | VS-34 não-escopo (ADR-MB1 / mantenedor 2026-12-03) | Corpos físicos desacoplados da grade alinhada aos chunks (ex.: sub-estruturas desconectadas via `multiblock_find_disconnected_bfs6` com queda livre, colisão e rotação 3D) |
 
 ## Telemetria e observabilidade
 
