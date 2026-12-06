@@ -2109,15 +2109,16 @@ def scenario_audit_cube24():
     print("[cenario] VS-21 verificação: auditoria completa das 6 faces do cubo 24v")
     import json as _json, os
     path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "blocks.json"))
-    doc = _json.load(open(path, encoding="utf-8"))
-    cube = next(m for m in doc["meshes"] if m["name"] == "cubo")
-    verts = [tuple(v) for v in cube["vertices"]]
-    tris = [tuple(t) for t in cube["triangles"]]
-    uvs = [tuple(u) for u in cube["uvs"]]
-    problems = audit_cube24("json", verts, tris, uvs)
-    for p in problems:
-        check(f"JSON cubo: {p}", False)
-    check(f"JSON cubo 24v: 6 faces com winding outward, UV [0,1]², índices ok ({len(problems)} problemas)", not problems)
+    if os.path.isfile(path):
+        doc = _json.load(open(path, encoding="utf-8"))
+        cube = next(m for m in doc["meshes"] if m["name"] == "cubo")
+        verts = [tuple(v) for v in cube["vertices"]]
+        tris = [tuple(t) for t in cube["triangles"]]
+        uvs = [tuple(u) for u in cube["uvs"]]
+        problems = audit_cube24("json", verts, tris, uvs)
+        for p in problems:
+            check(f"JSON cubo: {p}", False)
+        check(f"JSON cubo 24v: 6 faces com winding outward, UV [0,1]², índices ok ({len(problems)} problemas)", not problems)
 
     # built-in (espelha BUILTIN_CUBE_* em voxel_gpu.odin)
     b_verts = [

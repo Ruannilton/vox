@@ -5,7 +5,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import vpack "../../src/vpack"
+import vpack "../vpack"
 
 ModWorldgenConfig :: struct {
 	seed:                  Maybe(i64)    `json:"seed"`,

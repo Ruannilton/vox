@@ -1,11 +1,23 @@
 @echo off
 setlocal
 
+set "CARGO_EXE=cargo"
+where cargo >nul 2>&1
+if errorlevel 1 (
+    if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+        set "CARGO_EXE=%USERPROFILE%\.cargo\bin\cargo.exe"
+    ) else (
+        echo ERRO: cargo nao encontrado no PATH nem em "%USERPROFILE%\.cargo\bin\cargo.exe".
+        exit /b 1
+    )
+)
+
 echo Compilando shaders...
 set "IN_DIR=.\src\assets\shaders"
 set "OUT_DIR=.\bin"
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
+if not exist "%OUT_DIR%\mods" mkdir "%OUT_DIR%\mods"
 
 for %%I in ("%IN_DIR%\*.slang") do (
     if /I not "%%~nxI"=="common.slang" (
@@ -31,7 +43,9 @@ odin build .\tools\vox_pack -out:./bin/vox-pack.exe || exit /b 1
 .\bin\vox-pack.exe .\bin\mods\core.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json || exit /b 1
 
 echo.
-echo Compilando Vox Engine...
-odin build .\src\ -out:./bin/vox.exe || exit /b 1
+echo Compilando Vox Engine (Rust)...
+"%CARGO_EXE%" build --bin vox || exit /b 1
+copy /Y ".\target\debug\vox.exe" ".\bin\vox.exe" >nul || exit /b 1
+
 chdir ./bin
 start vox.exe

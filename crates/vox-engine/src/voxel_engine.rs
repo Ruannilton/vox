@@ -1,0 +1,801 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
+
+use ash::vk;
+use parking_lot::{Condvar, Mutex};
+use tracing::info;
+
+use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
+use crate::physics::{
+    BlockPhysicsTables, PhysicsBodySnapshot, PhysicsHandle, PhysicsManager, PhysicsRayHit,
+};
+use crate::structure_tree::structure_tree_register;
+use crate::voxel_assets::VoxelAssets;
+use crate::voxel_edit::EditManager;
+use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_lod::CoarseLodManager;
+use crate::voxel_mirror::{MirrorManager, VoxelSample};
+use crate::voxel_multiblock::{MultiblockAssetsView, MultiblockRegistry};
+use crate::voxel_types::{
+    CHUNK_SIZE, ChunkCoordinate, ChunkGenerationJob, CoarseGenerationJob, CoarseStampJob,
+    EditChunkJob, LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z,
+    NEIGHBOR_OFFSETS, NEIGHBOR_SLOT_INVALID, StampChunkJob, VisibleChunk, VisibleCoarseChunk,
+};
+use crate::voxel_worker::worker_thread_process;
+use crate::vulkan::GpuContext;
+
+pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
+pub const STREAMING_TICK_INTERVAL: usize = 64;
+pub const PUBLISH_SNAPSHOT_SLOT_COUNT: usize = 3;
+pub const TASK_DISTANCE_BUCKET_COUNT: usize = 64;
+pub const TASK_DISTANCE_BUCKET_SHIFT: u32 = 4;
+pub const OPPOSITE_NEIGHBOR_INDEX: [usize; 6] = [1, 0, 3, 2, 5, 4];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChunkState {
+    Generating,
+    Cached,
+    Renderable,
+    Empty,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ChunkRecord {
+    pub state: ChunkState,
+    pub storage_slot_index: u32,
+    pub generation: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VisibleSetEntry {
+    pub coordinate: ChunkCoordinate,
+    pub storage_slot_index: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorldSnapshotMeta {
+    pub publish_id: u64,
+    pub published_frame: u64,
+    pub visible_count: u32,
+    pub coarse_visible_count: u32,
+    pub loaded_count: u32,
+    pub compute_value: u64,
+    pub coarse_compute_value: u64,
+    pub camera_chunk: ChunkCoordinate,
+    pub light_grid_min: ChunkCoordinate,
+    pub world_revision: u64,
+}
+
+impl Default for WorldSnapshotMeta {
+    fn default() -> Self {
+        Self {
+            publish_id: 0,
+            published_frame: 0,
+            visible_count: 0,
+            coarse_visible_count: 0,
+            loaded_count: 0,
+            compute_value: 0,
+            coarse_compute_value: 0,
+            camera_chunk: [0, 0, 0],
+            light_grid_min: [i32::MAX, i32::MAX, i32::MAX],
+            world_revision: 0,
+        }
+    }
+}
+
+pub struct PublishSnapshotSlot {
+    pub meta: WorldSnapshotMeta,
+    pub visible_entries: Vec<VisibleChunk>,
+    pub coarse_visible_entries: Vec<VisibleCoarseChunk>,
+    pub active_leases: AtomicI32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GenerationTask {
+    pub coordinate: ChunkCoordinate,
+    pub storage_slot_index: u32,
+    pub generation: u32,
+    pub mirror_ring_slot: i32,
+    pub export_only: bool,
+    pub enqueued_instant: Instant,
+}
+
+pub struct SubmittedBatch {
+    pub compute_timeline_value: u64,
+    pub tasks: Vec<GenerationTask>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RetiringSlot {
+    pub storage_slot_index: u32,
+    pub release_frame_value: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RetiringComputeSlot {
+    pub storage_slot_index: u32,
+    pub release_timeline_value: u64,
+}
+
+pub struct StreamingCursor {
+    pub center: ChunkCoordinate,
+    pub offsets: Vec<ChunkCoordinate>,
+    pub position: usize,
+    pub pending_unload: Vec<ChunkCoordinate>,
+    pub center_initialized: bool,
+}
+
+pub struct WorkerGpuHandles {
+    pub gpu: Arc<GpuContext>,
+    pub descriptor_set: vk::DescriptorSet,
+    pub generation_pipeline: vk::Pipeline,
+    pub packing_pipeline: vk::Pipeline,
+    pub stamp_pipeline: vk::Pipeline,
+    pub lod_generate_pipeline: vk::Pipeline,
+    pub coarse_stamp_pipeline: vk::Pipeline,
+    pub compute_command_buffers: Vec<vk::CommandBuffer>,
+    pub coarse_command_buffers: Vec<vk::CommandBuffer>,
+    pub generation_jobs_ptr: *mut ChunkGenerationJob,
+    pub coarse_generation_jobs_ptr: *mut CoarseGenerationJob,
+    pub full_stamp_jobs_ptr: *mut StampChunkJob,
+    pub full_stamp_edits_ptr: *mut u32,
+    pub coarse_stamp_jobs_ptr: *mut CoarseStampJob,
+    pub coarse_stamp_cells_ptr: *mut u32,
+    pub chunk_result_flags_ptr: *const u32,
+    pub chunk_grid_ptr: *mut u32,
+    pub chunk_result_flags_size: usize,
+    pub mirror_export_ring_ptr: *const u16,
+    pub edit_results_ptr: *const u32,
+    pub edit_jobs_ptr: *const EditChunkJob,
+    pub voxel_edits_ptr: *const u32,
+}
+
+unsafe impl Send for WorkerGpuHandles {}
+unsafe impl Sync for WorkerGpuHandles {}
+
+pub(crate) struct VoxelEngineShared {
+    pub(crate) requested_camera_packed: AtomicU64,
+    pub(crate) requested_frame: AtomicU64,
+    pub(crate) publish_bump: AtomicU64,
+    pub(crate) worker_stop_requested: AtomicBool,
+    pub(crate) worker_wake_pending: AtomicBool,
+    pub(crate) worker_sleeping: AtomicBool,
+    pub(crate) wake_mutex: Mutex<()>,
+    pub(crate) wake_condvar: Condvar,
+    pub(crate) frame_mutex: Mutex<Option<usize>>,
+    pub(crate) publish_slots: [Mutex<PublishSnapshotSlot>; PUBLISH_SNAPSHOT_SLOT_COUNT],
+    pub(crate) mirror: Arc<Mutex<MirrorManager>>,
+    pub(crate) edit: Mutex<EditManager>,
+    pub(crate) multiblock: Mutex<MultiblockRegistry>,
+    pub(crate) solid_table: Arc<Vec<bool>>,
+    pub(crate) physics_chunk_requests: Mutex<Vec<ChunkCoordinate>>,
+}
+
+pub(crate) struct WorkerState {
+    pub(crate) config: Config,
+    pub(crate) active_chunks: HashMap<ChunkCoordinate, ChunkRecord>,
+    pub(crate) free_storage_slots: Vec<u32>,
+    pub(crate) retiring_slots: Vec<RetiringSlot>,
+    pub(crate) retiring_compute_slots: Vec<RetiringComputeSlot>,
+    pub(crate) slot_generations: Vec<u32>,
+    pub(crate) slot_neighbors: Vec<[u32; 6]>,
+    pub(crate) last_camera_chunk: ChunkCoordinate,
+    pub(crate) streaming_cursor: StreamingCursor,
+    pub(crate) visible_set: Vec<VisibleSetEntry>,
+    pub(crate) visible_membership: HashMap<ChunkCoordinate, usize>,
+    pub(crate) visible_set_camera: ChunkCoordinate,
+    pub(crate) visible_set_initialized: bool,
+    pub(crate) slots_starved: bool,
+    pub(crate) highest_completed_compute_value: u64,
+    pub(crate) empty_chunks_active: usize,
+    pub(crate) slots_saved_total: u64,
+    pub(crate) last_empty_log_instant: Instant,
+    pub(crate) light_grid_min: ChunkCoordinate,
+    pub(crate) task_buckets: [Vec<GenerationTask>; TASK_DISTANCE_BUCKET_COUNT],
+    pub(crate) pending_task_count: usize,
+    pub(crate) task_bucket_center: ChunkCoordinate,
+    pub(crate) task_bucket_initialized: bool,
+    pub(crate) pending_export_tasks: Vec<GenerationTask>,
+    pub(crate) submitted_batches: VecDeque<SubmittedBatch>,
+    pub(crate) last_mirror_camera_chunk: ChunkCoordinate,
+    pub(crate) last_mirror_world_revision: u64,
+    pub(crate) next_publish_id: u64,
+    pub(crate) last_published_request_frame: u64,
+    pub(crate) published_camera_chunk: ChunkCoordinate,
+    pub(crate) world_revision: u64,
+    pub(crate) published_revision: u64,
+    pub(crate) published_coarse_revision: u64,
+    pub(crate) has_published: bool,
+    pub(crate) consumed_publish_bump: u64,
+    pub(crate) coarse_lod: CoarseLodManager,
+}
+
+pub struct VoxelEngine {
+    shared: Arc<VoxelEngineShared>,
+    physics: PhysicsManager,
+    worker: Option<JoinHandle<()>>,
+    gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
+    frames_in_flight: u32,
+}
+
+impl VoxelEngine {
+    pub fn start(
+        gpu: Arc<GpuContext>,
+        voxel_gpu: &VoxelGpu,
+        config: &Config,
+        assets: &VoxelAssets,
+    ) -> Self {
+        let visible_capacity = config.visible_capacity as usize;
+        let coarse_visible_capacity = config.coarse_visible_capacity as usize;
+        let publish_slots = std::array::from_fn(|_| {
+            Mutex::new(PublishSnapshotSlot {
+                meta: WorldSnapshotMeta::default(),
+                visible_entries: vec![VisibleChunk::default(); visible_capacity],
+                coarse_visible_entries: vec![VisibleCoarseChunk::default(); coarse_visible_capacity],
+                active_leases: AtomicI32::new(0),
+            })
+        });
+
+        let tables = Arc::new(BlockPhysicsTables::from_assets(assets));
+        let solid_table = Arc::new(tables.solid.clone());
+        let mirror = Arc::new(Mutex::new(MirrorManager::new(
+            config.mirror_pages,
+            config.mirror_ring_slots,
+        )));
+        let physics = PhysicsManager::start(Arc::clone(&mirror), tables);
+
+        let mut multiblock_registry =
+            MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(assets));
+        structure_tree_register(&mut multiblock_registry);
+
+        let shared = Arc::new(VoxelEngineShared {
+            requested_camera_packed: AtomicU64::new(pack_chunk_coordinate([
+                i16::MAX as i32,
+                i16::MAX as i32,
+                i16::MAX as i32,
+            ])),
+            requested_frame: AtomicU64::new(0),
+            publish_bump: AtomicU64::new(0),
+            worker_stop_requested: AtomicBool::new(false),
+            worker_wake_pending: AtomicBool::new(false),
+            worker_sleeping: AtomicBool::new(false),
+            wake_mutex: Mutex::new(()),
+            wake_condvar: Condvar::new(),
+            frame_mutex: Mutex::new(None),
+            publish_slots,
+            mirror,
+            edit: Mutex::new(EditManager::new()),
+            multiblock: Mutex::new(multiblock_registry),
+            solid_table,
+            physics_chunk_requests: Mutex::new(Vec::new()),
+        });
+
+        let handles = WorkerGpuHandles {
+            gpu,
+            descriptor_set: voxel_gpu.descriptor_set,
+            generation_pipeline: voxel_gpu.generation_pipeline,
+            packing_pipeline: voxel_gpu.packing_pipeline,
+            stamp_pipeline: voxel_gpu.stamp_pipeline,
+            lod_generate_pipeline: voxel_gpu.lod_generate_pipeline,
+            coarse_stamp_pipeline: voxel_gpu.coarse_stamp_pipeline,
+            compute_command_buffers: voxel_gpu.compute_command_buffers.clone(),
+            coarse_command_buffers: voxel_gpu.coarse_command_buffers.clone(),
+            generation_jobs_ptr: voxel_gpu.generation_jobs.mapped_ptr as *mut ChunkGenerationJob,
+            coarse_generation_jobs_ptr: voxel_gpu.coarse_generation_jobs.mapped_ptr
+                as *mut CoarseGenerationJob,
+            full_stamp_jobs_ptr: voxel_gpu.full_stamp_jobs.mapped_ptr as *mut StampChunkJob,
+            full_stamp_edits_ptr: voxel_gpu.full_stamp_edits.mapped_ptr as *mut u32,
+            coarse_stamp_jobs_ptr: voxel_gpu.coarse_stamp_jobs.mapped_ptr as *mut CoarseStampJob,
+            coarse_stamp_cells_ptr: voxel_gpu.coarse_stamp_cells.mapped_ptr as *mut u32,
+            chunk_result_flags_ptr: voxel_gpu.chunk_result_flags.mapped_ptr as *const u32,
+            chunk_grid_ptr: voxel_gpu.chunk_grid.mapped_ptr as *mut u32,
+            chunk_result_flags_size: voxel_gpu.chunk_result_flags.size as usize,
+            mirror_export_ring_ptr: voxel_gpu.mirror_export_ring.mapped_ptr as *const u16,
+            edit_results_ptr: voxel_gpu.edit_results.mapped_ptr as *const u32,
+            edit_jobs_ptr: voxel_gpu.edit_jobs.mapped_ptr as *const EditChunkJob,
+            voxel_edits_ptr: voxel_gpu.voxel_edits.mapped_ptr as *const u32,
+        };
+
+        let resident_slots = config.resident_slots as usize;
+        let mut free_storage_slots = Vec::with_capacity(resident_slots);
+        for slot_index in 0..config.resident_slots {
+            free_storage_slots.push(slot_index);
+        }
+
+        let worker_state = WorkerState {
+            config: config.clone(),
+            active_chunks: HashMap::new(),
+            free_storage_slots,
+            retiring_slots: Vec::new(),
+            retiring_compute_slots: Vec::new(),
+            slot_generations: vec![0; resident_slots],
+            slot_neighbors: vec![[NEIGHBOR_SLOT_INVALID; 6]; resident_slots],
+            last_camera_chunk: [i32::MAX, i32::MAX, i32::MAX],
+            streaming_cursor: build_streaming_cursor(config.full_radius_unload as i32),
+            visible_set: Vec::new(),
+            visible_membership: HashMap::new(),
+            visible_set_camera: [i32::MAX, i32::MAX, i32::MAX],
+            visible_set_initialized: false,
+            slots_starved: false,
+            highest_completed_compute_value: 0,
+            empty_chunks_active: 0,
+            slots_saved_total: 0,
+            last_empty_log_instant: Instant::now(),
+            light_grid_min: [i32::MAX, i32::MAX, i32::MAX],
+            task_buckets: std::array::from_fn(|_| Vec::new()),
+            pending_task_count: 0,
+            task_bucket_center: [0, 0, 0],
+            task_bucket_initialized: false,
+            pending_export_tasks: Vec::new(),
+            submitted_batches: VecDeque::new(),
+            last_mirror_camera_chunk: [i32::MAX, i32::MAX, i32::MAX],
+            last_mirror_world_revision: u64::MAX,
+            next_publish_id: 1,
+            last_published_request_frame: 0,
+            published_camera_chunk: [i32::MAX, i32::MAX, i32::MAX],
+            world_revision: 0,
+            published_revision: 0,
+            published_coarse_revision: 0,
+            has_published: false,
+            consumed_publish_bump: 0,
+            coarse_lod: CoarseLodManager::new(config),
+        };
+
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("voxel_worker".to_owned())
+            .spawn(move || {
+                worker_thread_process(worker_shared, handles, worker_state);
+            })
+            .expect("falha ao iniciar thread voxel_worker");
+
+        info!(
+            "Voxel engine inicializada: {} slots de chunk",
+            config.resident_slots
+        );
+
+        Self {
+            shared,
+            physics,
+            worker: Some(worker),
+            gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
+            frames_in_flight: config.frames_in_flight,
+        }
+    }
+
+    pub fn request_voxel_edit(&self, world_voxel: [i32; 3], block_id: u32) {
+        self.shared
+            .multiblock
+            .lock()
+            .on_external_voxel_edit(world_voxel, block_id);
+        self.shared.edit.lock().enqueue(world_voxel, block_id);
+        worker_wake(&self.shared);
+    }
+
+    pub fn multiblock_gameplay_update(&self) {
+        let events = self.shared.multiblock.lock().drain_gameplay_events();
+        for (callback, context, event) in events {
+            callback(&context, event);
+        }
+    }
+
+    pub fn edit_ring_write(
+        &self,
+        frame_index: u32,
+        signal_value: u64,
+        edit_jobs_ptr: *mut EditChunkJob,
+        voxel_edits_ptr: *mut u32,
+    ) -> u32 {
+        let count = self.shared.edit.lock().write_ring(
+            frame_index,
+            self.frames_in_flight,
+            signal_value,
+            edit_jobs_ptr,
+            voxel_edits_ptr,
+        );
+        if count > 0 {
+            worker_wake(&self.shared);
+        }
+        count
+    }
+
+    pub fn edit_stats(&self) -> (u64, u64, u64, u64) {
+        let guard = self.shared.edit.lock();
+        (
+            guard.stats_applied,
+            guard.stats_noop,
+            guard.stats_rejected,
+            guard.stats_deferred,
+        )
+    }
+
+    pub fn voxel_get(&self, world_voxel: [i32; 3]) -> Option<VoxelSample> {
+        self.shared.mirror.lock().voxel_get(world_voxel)
+    }
+
+    pub fn physics_body_create(
+        &self,
+        position: [f32; 3],
+        size: [f32; 3],
+        allow_step_up: bool,
+    ) -> PhysicsHandle {
+        self.physics.body_create(position, size, allow_step_up)
+    }
+
+    pub fn physics_body_remove(&self, handle: PhysicsHandle) {
+        self.physics.body_remove(handle);
+    }
+
+    pub fn physics_body_snapshot(&self, handle: PhysicsHandle) -> PhysicsBodySnapshot {
+        self.physics.body_snapshot(handle)
+    }
+
+    pub fn physics_command_set_velocity_xz(
+        &self,
+        handle: PhysicsHandle,
+        velocity_x: f32,
+        velocity_z: f32,
+    ) {
+        self.physics
+            .command_set_velocity_xz(handle, velocity_x, velocity_z);
+    }
+
+    pub fn physics_command_set_position(&self, handle: PhysicsHandle, position: [f32; 3]) {
+        self.physics.command_set_position(handle, position);
+    }
+
+    pub fn physics_command_jump(&self, handle: PhysicsHandle) {
+        self.physics.command_jump(handle);
+    }
+
+    pub fn raycast(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+    ) -> PhysicsRayHit {
+        self.physics
+            .raycast(&self.shared.mirror, origin, direction, max_distance)
+    }
+
+    pub fn pump_physics_chunk_requests(&self) {
+        let drained = self.physics.drain_requested_chunks();
+        if !drained.is_empty() {
+            self.shared.physics_chunk_requests.lock().extend(drained);
+            worker_wake(&self.shared);
+        }
+    }
+
+    pub fn request_frame(&self, frame_value: u64, camera_chunk: ChunkCoordinate) {
+        let packed_camera = pack_chunk_coordinate(camera_chunk);
+        let previous_camera = self
+            .shared
+            .requested_camera_packed
+            .swap(packed_camera, Ordering::AcqRel);
+        self.shared
+            .requested_frame
+            .store(frame_value + 1, Ordering::Release);
+        if previous_camera != packed_camera {
+            worker_wake(&self.shared);
+        }
+    }
+
+    pub fn consume_snapshot(
+        &mut self,
+        frame_value: u64,
+        frame_index: u32,
+        camera_chunk: ChunkCoordinate,
+        visible_chunks_ptr: *mut VisibleChunk,
+        visible_capacity: u32,
+        coarse_visible_chunks_ptr: *mut VisibleCoarseChunk,
+        coarse_visible_capacity: u32,
+    ) -> WorldSnapshotMeta {
+        let slot_index = {
+            let _zone = vox_tracy::zone_span("wait_published_lock");
+            let latest_guard = self.shared.frame_mutex.lock();
+            let chosen = *latest_guard;
+            if let Some(index) = chosen {
+                let slot_guard = self.shared.publish_slots[index].lock();
+                slot_guard.active_leases.fetch_add(1, Ordering::AcqRel);
+            }
+            chosen
+        };
+
+        let Some(index) = slot_index else {
+            return WorldSnapshotMeta::default();
+        };
+
+        let meta = {
+            let slot_guard = self.shared.publish_slots[index].lock();
+            let meta = slot_guard.meta;
+            if meta.camera_chunk != camera_chunk || frame_value > meta.published_frame + 2 {
+                self.shared.publish_bump.fetch_add(1, Ordering::AcqRel);
+                worker_wake(&self.shared);
+            }
+
+            let ring_slot = (frame_index % self.frames_in_flight) as usize;
+            if self.gpu_ring_publish_id[ring_slot] != meta.publish_id {
+                let _copy_zone = vox_tracy::zone_span("copy_published_ring");
+                let count = (meta.visible_count as usize).min(visible_capacity as usize);
+                if count > 0 {
+                    let destination_offset = ring_slot * (visible_capacity as usize);
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            slot_guard.visible_entries.as_ptr(),
+                            visible_chunks_ptr.add(destination_offset),
+                            count,
+                        );
+                    }
+                }
+                let coarse_count =
+                    (meta.coarse_visible_count as usize).min(coarse_visible_capacity as usize);
+                if coarse_count > 0 {
+                    let coarse_destination_offset = ring_slot * (coarse_visible_capacity as usize);
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            slot_guard.coarse_visible_entries.as_ptr(),
+                            coarse_visible_chunks_ptr.add(coarse_destination_offset),
+                            coarse_count,
+                        );
+                    }
+                }
+                self.gpu_ring_publish_id[ring_slot] = meta.publish_id;
+            }
+            slot_guard.active_leases.fetch_sub(1, Ordering::AcqRel);
+            meta
+        };
+        meta
+    }
+
+    pub fn stop_workers(&mut self) {
+        self.physics.stop_worker();
+        if let Some(handle) = self.worker.take() {
+            self.shared
+                .worker_stop_requested
+                .store(true, Ordering::Release);
+            worker_wake(&self.shared);
+            let _guard = self.shared.wake_mutex.lock();
+            self.shared.wake_condvar.notify_all();
+            drop(_guard);
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for VoxelEngine {
+    fn drop(&mut self) {
+        self.stop_workers();
+    }
+}
+
+pub fn calculate_squared_distance(a: ChunkCoordinate, b: ChunkCoordinate) -> i64 {
+    let delta_x = a[0] as i64 - b[0] as i64;
+    let delta_y = a[1] as i64 - b[1] as i64;
+    let delta_z = a[2] as i64 - b[2] as i64;
+    delta_x * delta_x + delta_y * delta_y + delta_z * delta_z
+}
+
+pub fn floor_div_i32(value: i32, divisor: i32) -> i32 {
+    let mut quotient = value / divisor;
+    if value % divisor != 0 && (value < 0) != (divisor < 0) {
+        quotient -= 1;
+    }
+    quotient
+}
+
+pub fn chunk_coordinate_from_world(position: [f32; 3]) -> ChunkCoordinate {
+    [
+        floor_div_i32(position[0].floor() as i32, CHUNK_SIZE),
+        floor_div_i32(position[1].floor() as i32, CHUNK_SIZE),
+        floor_div_i32(position[2].floor() as i32, CHUNK_SIZE),
+    ]
+}
+
+// bits 0..15 = x (i16) | bits 16..31 = y (i16) | bits 32..47 = z (i16)
+pub fn pack_chunk_coordinate(coordinate: ChunkCoordinate) -> u64 {
+    (coordinate[0] as i16 as u16 as u64)
+        | ((coordinate[1] as i16 as u16 as u64) << 16)
+        | ((coordinate[2] as i16 as u16 as u64) << 32)
+}
+
+// bits 0..15 = x (i16) | bits 16..31 = y (i16) | bits 32..47 = z (i16)
+pub fn unpack_chunk_coordinate(packed: u64) -> ChunkCoordinate {
+    [
+        (packed as u16 as i16) as i32,
+        ((packed >> 16) as u16 as i16) as i32,
+        ((packed >> 32) as u16 as i16) as i32,
+    ]
+}
+
+pub(crate) fn worker_wake(shared: &VoxelEngineShared) {
+    shared.worker_wake_pending.store(true, Ordering::Release);
+    if shared.worker_sleeping.load(Ordering::Acquire) {
+        let _guard = shared.wake_mutex.lock();
+        shared.wake_condvar.notify_one();
+    }
+}
+
+pub(crate) fn task_bucket_index(coordinate: ChunkCoordinate, center: ChunkCoordinate) -> usize {
+    let distance_squared = calculate_squared_distance(coordinate, center);
+    let bucket = (distance_squared >> TASK_DISTANCE_BUCKET_SHIFT) as usize;
+    bucket.min(TASK_DISTANCE_BUCKET_COUNT - 1)
+}
+
+pub(crate) fn task_matches(
+    task: &GenerationTask,
+    coordinate: ChunkCoordinate,
+    record: &ChunkRecord,
+) -> bool {
+    task.coordinate == coordinate
+        && task.storage_slot_index == record.storage_slot_index
+        && task.generation == record.generation
+}
+
+pub(crate) fn full_link_slot_neighbors(
+    state: &mut WorkerState,
+    coordinate: ChunkCoordinate,
+    slot_index: u32,
+) {
+    state.slot_neighbors[slot_index as usize] = [NEIGHBOR_SLOT_INVALID; 6];
+    for (direction, offset) in NEIGHBOR_OFFSETS.iter().enumerate() {
+        let neighbor_coordinate = [
+            coordinate[0] + offset[0],
+            coordinate[1] + offset[1],
+            coordinate[2] + offset[2],
+        ];
+        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate) {
+            if neighbor_record.state == ChunkState::Cached
+                || neighbor_record.state == ChunkState::Renderable
+            {
+                state.slot_neighbors[slot_index as usize][direction] =
+                    neighbor_record.storage_slot_index;
+                state.slot_neighbors[neighbor_record.storage_slot_index as usize]
+                    [OPPOSITE_NEIGHBOR_INDEX[direction]] = slot_index;
+            }
+        }
+    }
+}
+
+pub(crate) fn full_unlink_slot_neighbors(
+    state: &mut WorkerState,
+    coordinate: ChunkCoordinate,
+    slot_index: u32,
+) {
+    for (direction, offset) in NEIGHBOR_OFFSETS.iter().enumerate() {
+        let neighbor_coordinate = [
+            coordinate[0] + offset[0],
+            coordinate[1] + offset[1],
+            coordinate[2] + offset[2],
+        ];
+        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate) {
+            if neighbor_record.state == ChunkState::Cached
+                || neighbor_record.state == ChunkState::Renderable
+            {
+                let opposite_direction = OPPOSITE_NEIGHBOR_INDEX[direction];
+                if state.slot_neighbors[neighbor_record.storage_slot_index as usize]
+                    [opposite_direction]
+                    == slot_index
+                {
+                    state.slot_neighbors[neighbor_record.storage_slot_index as usize]
+                        [opposite_direction] = NEIGHBOR_SLOT_INVALID;
+                }
+            }
+        }
+    }
+    state.slot_neighbors[slot_index as usize] = [NEIGHBOR_SLOT_INVALID; 6];
+}
+
+pub(crate) fn light_grid_publish(
+    light_grid_min: ChunkCoordinate,
+    chunk_grid_ptr: *mut u32,
+    coordinate: ChunkCoordinate,
+    storage_slot_index: u32,
+) {
+    if light_grid_min[0] == i32::MAX {
+        return;
+    }
+    let local_x = coordinate[0] - light_grid_min[0];
+    let local_y = coordinate[1] - light_grid_min[1];
+    let local_z = coordinate[2] - light_grid_min[2];
+    if local_x < 0
+        || local_x >= LIGHT_GRID_DIM_X
+        || local_y < 0
+        || local_y >= LIGHT_GRID_DIM_Y
+        || local_z < 0
+        || local_z >= LIGHT_GRID_DIM_Z
+    {
+        return;
+    }
+    let cell_index = (local_x as usize)
+        + (local_z as usize) * (LIGHT_GRID_DIM_X as usize)
+        + (local_y as usize) * (LIGHT_GRID_DIM_X as usize) * (LIGHT_GRID_DIM_Z as usize);
+    if cell_index < LIGHT_GRID_CELL_COUNT {
+        unsafe {
+            *chunk_grid_ptr.add(cell_index) = storage_slot_index;
+        }
+    }
+}
+
+pub(crate) fn light_grid_recenter(
+    state: &mut WorkerState,
+    chunk_grid_ptr: *mut u32,
+    camera_chunk: ChunkCoordinate,
+) {
+    let desired_min = [
+        camera_chunk[0] - LIGHT_GRID_DIM_X / 2,
+        camera_chunk[1] - LIGHT_GRID_DIM_Y / 2,
+        camera_chunk[2] - LIGHT_GRID_DIM_Z / 2,
+    ];
+    if state.light_grid_min == desired_min {
+        return;
+    }
+    state.light_grid_min = desired_min;
+    unsafe {
+        let grid_slice = std::slice::from_raw_parts_mut(chunk_grid_ptr, LIGHT_GRID_CELL_COUNT);
+        grid_slice.fill(NEIGHBOR_SLOT_INVALID);
+    }
+    for (&coordinate, &record) in &state.active_chunks {
+        if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
+            light_grid_publish(
+                state.light_grid_min,
+                chunk_grid_ptr,
+                coordinate,
+                record.storage_slot_index,
+            );
+        }
+    }
+}
+
+pub(crate) fn build_streaming_cursor(radius: i32) -> StreamingCursor {
+    let mut offsets = Vec::new();
+    for x in -radius..=radius {
+        for y in -radius..=radius {
+            for z in -radius..=radius {
+                offsets.push([x, y, z]);
+            }
+        }
+    }
+    offsets.sort_by(|left, right| {
+        let distance_left = calculate_squared_distance([0, 0, 0], *left);
+        let distance_right = calculate_squared_distance([0, 0, 0], *right);
+        distance_left
+            .cmp(&distance_right)
+            .then_with(|| left[0].cmp(&right[0]))
+            .then_with(|| left[1].cmp(&right[1]))
+            .then_with(|| left[2].cmp(&right[2]))
+    });
+    StreamingCursor {
+        center: [0, 0, 0],
+        offsets,
+        position: 0,
+        pending_unload: Vec::new(),
+        center_initialized: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_chunk_coordinate_pack_and_floor_div() {
+        let samples = [
+            [0, 0, 0],
+            [12, -3, 45],
+            [-128, -1, -512],
+            [1024, 64, -2048],
+        ];
+        for coordinate in samples {
+            assert_eq!(unpack_chunk_coordinate(pack_chunk_coordinate(coordinate)), coordinate);
+        }
+        assert_eq!(floor_div_i32(-1, 32), -1);
+        assert_eq!(floor_div_i32(-32, 32), -1);
+        assert_eq!(floor_div_i32(-33, 32), -2);
+        assert_eq!(chunk_coordinate_from_world([-0.1, 31.9, 32.0]), [-1, 0, 1]);
+        assert_eq!(task_bucket_index([0, 0, 0], [0, 0, 0]), 0);
+        assert_eq!(task_bucket_index([1000, 0, 0], [0, 0, 0]), TASK_DISTANCE_BUCKET_COUNT - 1);
+    }
+}

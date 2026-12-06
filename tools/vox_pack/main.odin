@@ -5,7 +5,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
-import vpack "../../src/vpack"
+import vpack "../vpack"
 
 ModsListFile :: struct {
 	mods: []string `json:"mods"`,

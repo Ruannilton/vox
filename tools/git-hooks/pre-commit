@@ -1,34 +1,37 @@
 #!/usr/bin/env bash
 
-file="src/version.odin"
+file="Cargo.toml"
 warn() {
     echo "pre-commit: versionamento nao atualizado: $1" >&2
     exit 0
 }
 
-# --- Atualização de Versão ---
-[ -f "$file" ] || warn "arquivo ausente"
-build=$(sed -n -E 's/.*VERSION_BUILD :: ([0-9]+).*/\1/p' "$file" | head -n 1)
+[ -f "$file" ] || warn "arquivo Cargo.toml ausente"
+version_line=$(sed -n -E 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([0-9]+)\.([0-9]+)\.([0-9]+)".*/\1 \2 \3/p' "$file" | head -n 1)
+read -r major minor build <<< "$version_line"
 case "$build" in
-    ''|*[!0-9]*) warn "VERSION_BUILD invalido" ;;
+    ''|*[!0-9]*) warn "versao invalida em Cargo.toml" ;;
 esac
 next=$((build + 1)) || warn "falha ao calcular proximo build"
 temporary="$file.tmp"
-sed -E "s/VERSION_BUILD :: [0-9]+/VERSION_BUILD :: $next/; s/VERSION_STRING :: \"[0-9]+\.[0-9]+\.[0-9]+\"/VERSION_STRING :: \"0.1.$next\"/" "$file" > "$temporary" || warn "falha ao gerar arquivo"
+sed -E "0,/^[[:space:]]*version[[:space:]]*=[[:space:]]*\"[0-9]+\.[0-9]+\.[0-9]+\"/s//version = \"${major}.${minor}.${next}\"/" "$file" > "$temporary" || warn "falha ao gerar arquivo"
 mv "$temporary" "$file" || warn "falha ao substituir arquivo"
 git add -- "$file" || warn "falha no git add"
 
-# --- Geração de Documentação ---
-echo "pre-commit: gerando documentacao da engine e modulo principal..."
+echo "pre-commit: verificando documentacao Rust (cargo doc --workspace --no-deps)..."
+cargo_exe="cargo"
+if ! command -v "$cargo_exe" >/dev/null 2>&1; then
+    if [ -n "${USERPROFILE:-}" ] && [ -x "${USERPROFILE}/.cargo/bin/cargo.exe" ]; then
+        cargo_exe="${USERPROFILE}/.cargo/bin/cargo.exe"
+    elif [ -x "${HOME}/.cargo/bin/cargo" ]; then
+        cargo_exe="${HOME}/.cargo/bin/cargo"
+    fi
+fi
 
-# Garante que o diretório de destino exista
-mkdir -p docs/reference
-
-# Gera os arquivos texto com a documentação do Odin
-odin doc src/engine/ > docs/reference/engine.txt
-odin doc src/ > docs/reference/main.txt
-
-# Adiciona a documentação gerada ao commit atual
-git add docs/reference/engine.txt docs/reference/main.txt || echo "pre-commit: aviso - falha ao adicionar documentacao no git" >&2
+if command -v "$cargo_exe" >/dev/null 2>&1 || [ -x "$cargo_exe" ]; then
+    "$cargo_exe" doc --workspace --no-deps || echo "pre-commit: aviso - cargo doc retornou erro" >&2
+else
+    echo "pre-commit: aviso - cargo nao encontrado para gerar documentacao" >&2
+fi
 
 echo "pre-commit: finalizado com sucesso."

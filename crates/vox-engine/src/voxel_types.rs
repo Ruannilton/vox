@@ -1,0 +1,441 @@
+use bytemuck::{Pod, Zeroable};
+
+pub use vox_vpack::{
+    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockDefinition,
+    CoarseStampJob, HeavyTemplate, LightEmitterDefinition, MeshTemplate, PhysicsDefinition,
+    SparseTemplateDescriptor, StampChunkJob, StructureDefinition, StructurePaletteEntry,
+    StructureParam, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VmeshHeader,
+    VpackData, VpackModInfo,
+};
+
+pub const CHUNK_SIZE: i32 = 32;
+pub const CHUNK_VOXEL_COUNT: usize = 32 * 32 * 32;
+
+pub const BRICKS_PER_CHUNK: usize = 1024;
+pub const VOXELS_PER_BRICK: usize = 32;
+
+pub const COARSE_WORDS_PER_CHUNK: usize = 2;
+pub const SUBDIVISION_WORDS_PER_CHUNK: usize = 64;
+pub const HEAVY_BRICK_WORDS_PER_CHUNK: usize = 32;
+
+pub const SUBDIVISION_WORD_BASE: usize = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK;
+pub const SOLID_WORD_BASE: usize = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK;
+pub const OPAQUE_WORD_BASE: usize = SOLID_WORD_BASE + BRICKS_PER_CHUNK;
+pub const HEAVY_BRICK_WORD_BASE: usize = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK;
+pub const OCCUPANCY_WORDS_PER_CHUNK: usize =
+    3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK;
+
+pub const MATERIAL_PLANE_COUNT_MAXIMUM: usize = 8;
+pub const MATERIAL_WORDS_PER_CHUNK: usize = MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK;
+pub const PALETTE_SIZE_MAXIMUM: usize = 256;
+pub const SPECIAL_RECORDS_PER_CHUNK: usize = 256;
+
+pub const CHUNK_FLAG_EMPTY: u32 = 1;
+pub const CHUNK_FLAG_PALETTE_OVERFLOW: u32 = 2;
+
+pub const MESH_VERTEX_MAXIMUM: usize = 256;
+pub const MESH_TRIANGLE_MAXIMUM: usize = 192;
+
+pub const MAX_TEMPLATE_VERTICES: usize = 32;
+pub const MAX_TEMPLATE_TRIANGLES: usize = 24;
+pub const TEMPLATE_FLAG_HAS_FLUSH_FACES: u32 = 1;
+pub const TEMPLATE_FLAG_HEAVY: u32 = 2;
+pub const TEMPLATE_FLAG_FULL_CUBE: u32 = 4;
+pub const TEMPLATE_FLAG_VMESH: u32 = 8;
+pub const TEMPLATE_FLAG_SPARSE_PRESENT: u32 = 16;
+pub const CULL_FACE_NEVER: u32 = 7;
+pub const CULL_MASK_NEVER_BIT: u32 = 0x40;
+
+pub const HEAVY_MESHLET_MAX_VERTICES: usize = 64;
+pub const HEAVY_MESHLET_MAX_TRIANGLES: usize = 126;
+pub const HEAVY_QUEUE_CAPACITY: usize = 131072;
+
+pub const BLOCK_DEFINITION_FLAG_TRANSPARENT: u32 = 1;
+pub const BLOCK_DEFINITION_FLAG_NON_SOLID: u32 = 2;
+pub const BLOCK_DEFINITION_FLAG_CAST_SHADOWS: u32 = 4;
+
+pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 50;
+pub const PUSH_CONSTANTS_SIZE: u32 = 96;
+
+pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 12;
+pub const FRAME_PUSH_BINDING_GBUFFER0: u32 = 0;
+pub const FRAME_PUSH_BINDING_GBUFFER1: u32 = 1;
+pub const FRAME_PUSH_BINDING_GBUFFER2: u32 = 2;
+pub const FRAME_PUSH_BINDING_RADIANCE: u32 = 3;
+pub const FRAME_PUSH_BINDING_HISTORY_A: u32 = 4;
+pub const FRAME_PUSH_BINDING_HISTORY_B: u32 = 5;
+pub const FRAME_PUSH_BINDING_FILTERED_OUT: u32 = 6;
+pub const FRAME_PUSH_BINDING_DIRECT_RADIANCE: u32 = 7;
+pub const FRAME_PUSH_BINDING_DIRECT_FILTERED: u32 = 8;
+pub const FRAME_PUSH_BINDING_HIZ_PYRAMID: u32 = 9;
+pub const FRAME_PUSH_BINDING_RT_GLOBALS: u32 = 10;
+pub const FRAME_PUSH_BINDING_HIZ_GLOBALS: u32 = 11;
+
+pub const CHUNK_EMITTER_MASK_WORDS_PER_SLOT: usize = 33;
+pub const ENTITY_LIGHT_GRID_DIM_X: u32 = 64;
+pub const ENTITY_LIGHT_GRID_DIM_Y: u32 = 32;
+pub const ENTITY_LIGHT_GRID_DIM_Z: u32 = 64;
+pub const ENTITY_LIGHT_GRID_CELL_COUNT: usize = 64 * 32 * 64;
+pub const MAX_ENTITY_LIGHT_GRID_INDICES: usize = 1048576;
+pub const LIGHT_ID_TABLE_CAPACITY: usize = 65536;
+pub const MAX_DYNAMIC_ENTITY_LIGHTS: usize = 1024;
+pub const LIGHT_STATE_WORDS_PER_FRAME: usize = 16;
+
+pub const NEIGHBOR_SLOT_INVALID: u32 = u32::MAX;
+pub const GRID_SLOT_INVALID: u32 = 0xFFFF;
+pub const SLOT_INDEX_INVALID: u32 = u32::MAX;
+
+pub const WORK_QUEUE_STATE_WORDS: usize = 8;
+pub const WORK_QUEUE_APPEND_COUNT_WORD: usize = 0;
+pub const WORK_QUEUE_OVERFLOW_WORD: usize = 1;
+pub const WORK_QUEUE_INDIRECT_X_WORD: usize = 2;
+
+pub const NEIGHBOR_OFFSETS: [ChunkCoordinate; 6] = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+];
+
+pub const MAX_EDITS_PER_FLUSH: usize = 4096;
+pub const MAX_EDIT_JOBS_PER_FLUSH: usize = 256;
+pub const MAX_EDITS_PER_CHUNK_PER_FLUSH: usize = 1024;
+
+pub const EDIT_RESULT_APPLIED: u32 = 0;
+pub const EDIT_RESULT_NOOP: u32 = 1;
+pub const EDIT_RESULT_REJECTED_PALETTE_FULL: u32 = 2;
+pub const EDIT_RESULT_REJECTED_OVERFLOW: u32 = 3;
+
+pub const LIGHT_GRID_DIM_X: i32 = 64;
+pub const LIGHT_GRID_DIM_Y: i32 = 16;
+pub const LIGHT_GRID_DIM_Z: i32 = 64;
+pub const LIGHT_GRID_CELL_COUNT: usize = 64 * 16 * 64;
+pub const MAX_LIGHT_JOBS_PER_FLUSH: usize = 1024;
+pub const LIGHT_PROPAGATION_PASSES: usize = 15;
+
+pub const LIGHT_SUN_DIRECTION: [f32; 4] = [0.5016, 0.8025, 0.3010, 0.0];
+pub const LIGHT_SUN_COLOR: [f32; 4] = [1.0, 0.98, 0.92, 0.0];
+pub const LIGHT_SKY_ZENITH: [f32; 4] = [0.35, 0.5, 0.8, 0.0];
+pub const LIGHT_SKY_HORIZON: [f32; 4] = [0.22, 0.22, 0.24, 0.0];
+
+pub const COARSE_GRID_SIZE: usize = 8;
+pub const COARSE_CELL_COUNT: usize = 512;
+pub const COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
+pub const COARSE_VOXEL_SCALE: usize = 4;
+pub const COARSE_REGION_SIZE: usize = 2;
+pub const COARSE_REGIONS_PER_CHUNK: usize = 64;
+pub const COARSE_WORK_QUEUE_STATE_WORDS: usize = 8;
+pub const COARSE_CHUNKS_PER_BATCH: usize = 64;
+pub const COARSE_BATCHES_IN_FLIGHT: usize = 4;
+pub const COARSE_SURFACE_BAND_Y: i32 = 4;
+pub const MAX_STAMP_EDITS_PER_BATCH: usize = 65536;
+pub const MAX_COARSE_STAMP_CELLS_PER_BATCH: usize = COARSE_CHUNKS_PER_BATCH * COARSE_CELL_COUNT;
+
+pub const HIZ_REJECTED_STATE_WORDS: usize = 8;
+pub const HIZ_P2_INDIRECT_X_WORD: usize = 5;
+
+pub type ChunkCoordinate = [i32; 3];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct CoarseChunkHeader {
+    pub flags: u32,
+    pub occupied_count: u32,
+    pub revision: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct VisibleCoarseChunk {
+    pub chunk_world_origin: [i32; 3],
+    pub storage_slot_index: u32,
+    pub neighbor_slots: [u32; 6],
+    pub transition_flags: u32,
+    pub transition_param: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct CoarseGenerationJob {
+    pub chunk_world_origin: [i32; 3],
+    pub storage_slot_index: u32,
+    pub revision: u32,
+    pub generation: u32,
+    pub source_full_slot: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct ChunkGenerationJob {
+    pub chunk_world_origin: [i32; 3],
+    pub storage_slot_index: u32,
+    pub mirror_ring_slot: i32,
+    pub padding: [u32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct ChunkHeader {
+    pub palette_size: u32,
+    pub plane_count: u32,
+    pub special_voxel_count: u32,
+    pub flags: u32,
+    pub palette: [u32; PALETTE_SIZE_MAXIMUM],
+    pub refcount: [u32; PALETTE_SIZE_MAXIMUM],
+}
+
+impl Default for ChunkHeader {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SpecialVoxelRecord {
+    pub voxel_index: u32,
+    pub shape_and_orientation: u32,
+    pub block_identifier: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct VisibleChunk {
+    pub chunk_world_origin: [i32; 3],
+    pub storage_slot_index: u32,
+    pub neighbor_slots: [u32; 6],
+    pub padding: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct EditChunkJob {
+    pub storage_slot_index: u32,
+    pub first_edit: u32,
+    pub edit_count: u32,
+    pub padding: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct HeavyWorkItem {
+    pub chunk_voxel: u32,
+    pub meshlet: u32,
+    pub block_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LightJob {
+    pub chunk_world_origin: [i32; 3],
+    // bits 0..15 = storage_slot_index | bits 16..31 = light_slot_index (0xFFFF = invalid)
+    pub packed_slots: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LightInstance {
+    pub position: [f32; 3],
+    pub range: f32,
+    pub color_intensity: [f32; 3],
+    // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+    pub packed_meta: u32,
+    pub param_vec: [f32; 3],
+    pub param_scalar: f32,
+    pub emitter_voxel: [i32; 3],
+    pub packed_extra: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LightGlobals {
+    pub sun_direction: [f32; 4],
+    pub sun_color: [f32; 4],
+    pub sky_zenith: [f32; 4],
+    pub sky_horizon: [f32; 4],
+    pub grid_min_chunk: [i32; 4],
+    pub grid_dim_chunks: [i32; 4],
+    pub params: [f32; 4],
+    pub counts: [u32; 4],
+    pub entity_grid_origin_cell: [i32; 4],
+    pub entity_grid_dims: [u32; 4],
+    pub viewport_and_frame: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct RtGlobals {
+    pub previous_view_projection_matrix: [[f32; 4]; 4],
+    // xy: viewport dimensions | z: frame_index | w: flags (bit 0 GI, bits 1..2 debug, bit 4 history valid)
+    pub viewport_and_flags: [f32; 4],
+    // x: accumulation alpha | y: secondary t_max | z: history invalid | w: max path tracing distance
+    pub gi_parameters: [f32; 4],
+    pub previous_camera_position: [f32; 4],
+    pub albedo_mip_level: u32,
+    pub padding_0: u32,
+    pub padding_1: u32,
+    pub padding_2: u32,
+    pub light_state_address: u64,
+    pub light_instances_address: u64,
+    pub dynamic_entity_lights_address: u64,
+    pub light_id_table_address: u64,
+    pub light_grid_headers_address: u64,
+    pub light_grid_indices_address: u64,
+    pub di_reservoirs_a_address: u64,
+    pub di_reservoirs_b_address: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct HiZGlobals {
+    pub prev_view_projection: [[f32; 4]; 4],
+    pub hiz_dims: [u32; 4],
+    pub full_dims: [u32; 4],
+    pub rejected_full_chunks_address: u64,
+    pub rejected_full_bricks_address: u64,
+    pub rejected_coarse_chunks_address: u64,
+    pub rejected_coarse_regions_address: u64,
+    pub rejected_heavy_chunks_address: u64,
+    pub rejected_heavy_items_address: u64,
+    pub padding_0: u64,
+    pub padding_1: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct HiZPushConstants {
+    pub source_width: u32,
+    pub source_height: u32,
+    pub destination_width: u32,
+    pub destination_height: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct TargetHighlightUbo {
+    pub target_voxel: [i32; 3],
+    pub target_valid: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct VoxelPushConstants {
+    pub view_projection_matrix: [[f32; 4]; 4],
+    pub camera_position: [f32; 3],
+    pub visible_chunk_offset: u32,
+    pub batch_job_offset: u32,
+    pub edit_job_offset: u32,
+    pub visible_chunk_capacity: u32,
+    pub stamp_job_count: u32,
+}
+
+// bits 0..15 = voxel_index (x|z<<5|y<<10) | bits 16..32 = block_id
+pub const fn pack_voxel_edit(voxel_index: u32, block_id: u32) -> u32 {
+    (voxel_index & 0x7FFF) | (block_id << 16)
+}
+
+// bits 0..8 = v0 | bits 8..16 = v1 | bits 16..24 = v2 | bits 24..27 = cull_face
+pub const fn pack_template_triangle(
+    vertex_0: u32,
+    vertex_1: u32,
+    vertex_2: u32,
+    cull_face: u32,
+) -> u32 {
+    (vertex_0 & 0xFF)
+        | ((vertex_1 & 0xFF) << 8)
+        | ((vertex_2 & 0xFF) << 16)
+        | ((cull_face & 7) << 24)
+}
+
+pub fn compute_worst_case_tris(packed_triangles: &[u32]) -> u32 {
+    let mut never_culled_count: u32 = 0;
+    let mut face_count = [0u32; 6];
+    for &triangle in packed_triangles {
+        let face = (triangle >> 24) & 7;
+        if face == CULL_FACE_NEVER {
+            never_culled_count += 1;
+        } else if (face as usize) < 6 {
+            face_count[face as usize] += 1;
+        }
+    }
+    never_culled_count
+        + face_count[0].max(face_count[1])
+        + face_count[2].max(face_count[3])
+        + face_count[4].max(face_count[5])
+}
+
+pub fn validate_template(vertices: &[[f32; 3]], packed_triangles: &[u32]) -> bool {
+    if vertices.len() > MAX_TEMPLATE_VERTICES {
+        return false;
+    }
+    if compute_worst_case_tris(packed_triangles) as usize > MAX_TEMPLATE_TRIANGLES {
+        return false;
+    }
+    for vertex in vertices {
+        if vertex[0] < 0.0
+            || vertex[0] > 1.0
+            || vertex[1] < 0.0
+            || vertex[1] > 1.0
+            || vertex[2] < 0.0
+            || vertex[2] > 1.0
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::{offset_of, size_of};
+
+    use super::*;
+
+    #[test]
+    fn test_gpu_struct_abi_layouts() {
+        assert_eq!(OPAQUE_WORD_BASE, 2114);
+        assert_eq!(OCCUPANCY_WORDS_PER_CHUNK, 3170);
+        assert_eq!(size_of::<ChunkGenerationJob>(), 32);
+        assert_eq!(size_of::<ChunkHeader>(), 2064);
+        assert_eq!(size_of::<SpecialVoxelRecord>(), 12);
+        assert_eq!(size_of::<BlockDefinition>(), 80);
+        assert_eq!(offset_of!(BlockDefinition, albedo_faces), 12);
+        assert_eq!(offset_of!(BlockDefinition, emitter_def_index), 40);
+        assert_eq!(offset_of!(BlockDefinition, emission_color), 48);
+        assert_eq!(size_of::<LightEmitterDefinition>(), 80);
+        assert_eq!(size_of::<LightInstance>(), 64);
+        assert_eq!(size_of::<MeshTemplate>(), 32);
+        assert_eq!(size_of::<VisibleChunk>(), 48);
+        assert_eq!(size_of::<EditChunkJob>(), 16);
+        assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 50);
+        assert!(size_of::<VoxelPushConstants>() <= 128);
+        assert_eq!(size_of::<VoxelPushConstants>(), 96);
+        assert_eq!(size_of::<StampChunkJob>(), 16);
+        assert_eq!(size_of::<CoarseStampJob>(), 16);
+        assert_eq!(size_of::<StructureDefinition>(), 64);
+        assert_eq!(size_of::<BiomeStructureEntry>(), 16);
+        assert_eq!(size_of::<VmeshHeader>(), 32);
+        assert_eq!(size_of::<SparseTemplateDescriptor>(), 32);
+        assert_eq!(size_of::<CoarseChunkHeader>(), 16);
+        assert_eq!(size_of::<VisibleCoarseChunk>(), 48);
+        assert_eq!(size_of::<CoarseGenerationJob>(), 32);
+        assert_eq!(size_of::<HeavyTemplate>(), 16);
+        assert_eq!(size_of::<TemplateMeshlet>(), 48);
+        assert_eq!(size_of::<HeavyWorkItem>(), 12);
+        assert_eq!(size_of::<LightJob>(), 16);
+        assert_eq!(size_of::<LightGlobals>(), 176);
+        assert_eq!(size_of::<RtGlobals>(), 192);
+        assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
+        assert_eq!(offset_of!(RtGlobals, light_state_address), 128);
+        assert_eq!(size_of::<HiZGlobals>(), 160);
+        assert_eq!(offset_of!(HiZGlobals, hiz_dims), 64);
+        assert_eq!(offset_of!(HiZGlobals, full_dims), 80);
+        assert_eq!(offset_of!(HiZGlobals, rejected_full_chunks_address), 96);
+        assert_eq!(size_of::<HiZPushConstants>(), 16);
+        assert_eq!(size_of::<TargetHighlightUbo>(), 16);
+    }
+}

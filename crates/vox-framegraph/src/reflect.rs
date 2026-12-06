@@ -1,0 +1,96 @@
+use rspirv_reflect::{DescriptorType, Reflection};
+use thiserror::Error;
+
+const SPIRV_HEADER_WORDS: usize = 5;
+const OP_EXT_INST: u16 = 12;
+const OP_FUNCTION: u16 = 54;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReflectedBinding {
+    pub set: u32,
+    pub binding: u32,
+    pub descriptor_type: DescriptorType,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SpirvReflectionSummary {
+    pub bindings: Vec<ReflectedBinding>,
+    pub push_constant_size: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum ReflectionError {
+    #[error("Falha na reflexao SPIR-V: {0}")]
+    Reflect(String),
+}
+
+pub fn reflect_spirv(spirv_bytes: &[u8]) -> Result<SpirvReflectionSummary, ReflectionError> {
+    let sanitized = strip_module_level_ext_inst(spirv_bytes);
+    let reflection = Reflection::new_from_spirv(&sanitized)
+        .map_err(|err| ReflectionError::Reflect(format!("{err:?}")))?;
+
+    let descriptor_sets = reflection
+        .get_descriptor_sets()
+        .map_err(|err| ReflectionError::Reflect(format!("{err:?}")))?;
+
+    let mut bindings = Vec::new();
+    for (set_index, set_bindings) in descriptor_sets {
+        for (binding_index, info) in set_bindings {
+            bindings.push(ReflectedBinding {
+                set: set_index,
+                binding: binding_index,
+                descriptor_type: info.ty,
+            });
+        }
+    }
+    bindings.sort_by_key(|entry| (entry.set, entry.binding));
+
+    let push_constant_size = reflection
+        .get_push_constant_range()
+        .map_err(|err| ReflectionError::Reflect(format!("{err:?}")))?
+        .map(|range| range.size)
+        .unwrap_or(0);
+
+    Ok(SpirvReflectionSummary {
+        bindings,
+        push_constant_size,
+    })
+}
+
+fn strip_module_level_ext_inst(spirv_bytes: &[u8]) -> Vec<u8> {
+    if spirv_bytes.len() < SPIRV_HEADER_WORDS * 4 || !spirv_bytes.len().is_multiple_of(4) {
+        return spirv_bytes.to_vec();
+    }
+    let words: Vec<u32> = spirv_bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+        .collect();
+    let mut output_words: Vec<u32> = Vec::with_capacity(words.len());
+    output_words.extend_from_slice(&words[..SPIRV_HEADER_WORDS]);
+
+    let mut cursor = SPIRV_HEADER_WORDS;
+    let mut in_functions = false;
+    while cursor < words.len() {
+        let header = words[cursor];
+        let word_count = (header >> 16) as usize;
+        let opcode = (header & 0xFFFF) as u16;
+        if word_count == 0 || cursor + word_count > words.len() {
+            return spirv_bytes.to_vec();
+        }
+        if opcode == OP_FUNCTION {
+            in_functions = true;
+        }
+        if !in_functions && opcode == OP_EXT_INST {
+            cursor += word_count;
+            continue;
+        }
+        output_words.extend_from_slice(&words[cursor..cursor + word_count]);
+        cursor += word_count;
+    }
+
+    let mut output_bytes = Vec::with_capacity(output_words.len() * 4);
+    for word in output_words {
+        output_bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    output_bytes
+}

@@ -7,3 +7,4 @@ debug/
 .obsidian/
 
 !tools/tracy/*.exe
+target/

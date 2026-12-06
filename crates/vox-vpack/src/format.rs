@@ -1,0 +1,682 @@
+use core::mem::size_of;
+
+use bytemuck::Pod;
+use thiserror::Error;
+
+use crate::types::{
+    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockDefinition,
+    HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate, PhysicsDefinition,
+    STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
+    StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo,
+    VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, VPCK_MAGIC, VPCK_VERSION,
+};
+
+const TEXTURE_MIP_FNV1A_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
+const TEXTURE_MIP_FNV1A_PRIME: u64 = 0x0000_0100_0000_01B3;
+
+#[repr(usize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VpackSectionId {
+    ModManifests = 0,
+    BlockNames = 1,
+    BlockRegistry = 2,
+    BlockPhysics = 3,
+    MeshTemplates = 4,
+    HeavyTemplates = 5,
+    TemplateMeshlets = 6,
+    TemplateVertices = 7,
+    TemplateColors = 8,
+    TemplateTriangles = 9,
+    TemplateUvs = 10,
+    SparseDescriptors = 11,
+    SparseBitmasks = 12,
+    SparsePalettes = 13,
+    SparseColors = 14,
+    LightEmitters = 15,
+    BiomeGlobals = 16,
+    BiomeDefinitions = 17,
+    BiomeNoiseLayers = 18,
+    TextureMipsRgba8 = 19,
+    StructureDefinitions = 20,
+    StructureNames = 21,
+    StructureHandlers = 22,
+    StructureVoxels = 23,
+    StructurePaletteEntries = 24,
+    StructureParams = 25,
+    BiomeStructures = 26,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VpackSection {
+    pub offset: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VpackHeader {
+    pub magic: [u8; 4],
+    pub version: u32,
+    pub flags: u32,
+    pub payload_crc32: u32,
+    pub total_size: u64,
+    pub mod_count: u32,
+    pub block_count: u32,
+    pub template_count: u32,
+    pub heavy_template_count: u32,
+    pub meshlet_count: u32,
+    pub vertex_count: u32,
+    pub triangle_count: u32,
+    pub uv_count: u32,
+    pub sparse_bitmask_word_count: u32,
+    pub sparse_palette_count: u32,
+    pub sparse_color_count: u32,
+    pub emitter_count: u32,
+    pub biome_count: u32,
+    pub biome_layer_count: u32,
+    pub structure_count: u32,
+    pub structure_voxel_count: u32,
+    pub structure_palette_count: u32,
+    pub structure_param_count: u32,
+    pub biome_structure_count: u32,
+    pub texture_width: u32,
+    pub texture_height: u32,
+    pub texture_layers: u32,
+    pub texture_mip_levels: u32,
+    pub texture_total_bytes: u64,
+    pub texture_mip_levels_info: [TextureMipLevelInfo; TEXTURE_MIP_LEVELS_CAP],
+    pub sections: [VpackSection; VPACK_SECTION_COUNT],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackModInfo {
+    pub mod_id: String,
+    pub mod_version: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VpackData {
+    pub mods: Vec<VpackModInfo>,
+    pub block_names: Vec<String>,
+    pub block_registry: Vec<BlockDefinition>,
+    pub block_physics: Vec<PhysicsDefinition>,
+    pub mesh_templates: Vec<MeshTemplate>,
+    pub heavy_templates: Vec<HeavyTemplate>,
+    pub template_meshlets: Vec<TemplateMeshlet>,
+    pub template_vertices: Vec<[f32; 4]>,
+    pub template_colors: Vec<u32>,
+    pub template_triangles: Vec<u32>,
+    pub template_uvs: Vec<[f32; 2]>,
+    pub sparse_descriptors: Vec<SparseTemplateDescriptor>,
+    pub sparse_bitmasks: Vec<u32>,
+    pub sparse_palettes: Vec<u32>,
+    pub sparse_colors: Vec<u8>,
+    pub emitter_definitions: Vec<LightEmitterDefinition>,
+    pub biome_globals: BiomeGlobals,
+    pub biome_definitions: Vec<BiomeDefinition>,
+    pub biome_noise_layers: Vec<BiomeNoiseLayer>,
+    pub texture_mip_chain: TextureMipChain,
+    pub structure_definitions: Vec<StructureDefinition>,
+    pub structure_names: Vec<String>,
+    pub structure_handlers: Vec<String>,
+    pub structure_voxels: Vec<u32>,
+    pub structure_palette_entries: Vec<StructurePaletteEntry>,
+    pub structure_params: Vec<StructureParam>,
+    pub biome_structures: Vec<BiomeStructureEntry>,
+}
+
+#[derive(Debug, Error)]
+pub enum VpackError {
+    #[error("arquivo .vpack truncado (menor que o header de {expected} bytes)")]
+    TruncatedHeader { expected: usize },
+    #[error("magic .vpack invalido: {found:?}")]
+    InvalidMagic { found: [u8; 4] },
+    #[error("versao .vpack nao suportada: {found} (esperado {expected})")]
+    UnsupportedVersion { found: u32, expected: u32 },
+    #[error("tamanho .vpack divergente: arquivo={actual} header={declared}")]
+    SizeMismatch { actual: usize, declared: u64 },
+    #[error("CRC32 .vpack invalido: calculado=0x{computed:08X} esperado=0x{expected:08X}")]
+    CrcMismatch { computed: u32, expected: u32 },
+    #[error("block_count invalido no .vpack: {count}")]
+    InvalidBlockCount { count: u32 },
+    #[error("texture_mip_levels invalido no .vpack: {levels}")]
+    InvalidMipLevels { levels: u32 },
+    #[error("secao {section_index} fora dos limites do .vpack")]
+    SectionOutOfBounds { section_index: usize },
+    #[error("tamanho de secao inconsistente com os contadores do header .vpack")]
+    SectionSizeMismatch,
+    #[error("tabela de strings truncada ou fora dos limites no .vpack")]
+    MalformedStringTable,
+    #[error("UTF-8 invalido na tabela de strings do .vpack")]
+    InvalidUtf8,
+}
+
+struct ByteCursor<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> ByteCursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, offset: 0 }
+    }
+
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], VpackError> {
+        let end = self
+            .offset
+            .checked_add(N)
+            .ok_or(VpackError::TruncatedHeader {
+                expected: VPACK_HEADER_BYTES,
+            })?;
+        if end > self.bytes.len() {
+            return Err(VpackError::TruncatedHeader {
+                expected: VPACK_HEADER_BYTES,
+            });
+        }
+        let mut output = [0u8; N];
+        output.copy_from_slice(&self.bytes[self.offset..end]);
+        self.offset = end;
+        Ok(output)
+    }
+
+    fn read_u32(&mut self) -> Result<u32, VpackError> {
+        Ok(u32::from_le_bytes(self.read_array::<4>()?))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, VpackError> {
+        Ok(u64::from_le_bytes(self.read_array::<8>()?))
+    }
+}
+
+pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> {
+    if raw_bytes.len() < VPACK_HEADER_BYTES {
+        return Err(VpackError::TruncatedHeader {
+            expected: VPACK_HEADER_BYTES,
+        });
+    }
+
+    let mut cursor = ByteCursor::new(&raw_bytes[..VPACK_HEADER_BYTES]);
+    let magic = cursor.read_array::<4>()?;
+    let version = cursor.read_u32()?;
+    let flags = cursor.read_u32()?;
+    let payload_crc32 = cursor.read_u32()?;
+    let total_size = cursor.read_u64()?;
+    let mod_count = cursor.read_u32()?;
+    let block_count = cursor.read_u32()?;
+    let template_count = cursor.read_u32()?;
+    let heavy_template_count = cursor.read_u32()?;
+    let meshlet_count = cursor.read_u32()?;
+    let vertex_count = cursor.read_u32()?;
+    let triangle_count = cursor.read_u32()?;
+    let uv_count = cursor.read_u32()?;
+    let sparse_bitmask_word_count = cursor.read_u32()?;
+    let sparse_palette_count = cursor.read_u32()?;
+    let sparse_color_count = cursor.read_u32()?;
+    let emitter_count = cursor.read_u32()?;
+    let biome_count = cursor.read_u32()?;
+    let biome_layer_count = cursor.read_u32()?;
+    let structure_count = cursor.read_u32()?;
+    let structure_voxel_count = cursor.read_u32()?;
+    let structure_palette_count = cursor.read_u32()?;
+    let structure_param_count = cursor.read_u32()?;
+    let biome_structure_count = cursor.read_u32()?;
+    let texture_width = cursor.read_u32()?;
+    let texture_height = cursor.read_u32()?;
+    let texture_layers = cursor.read_u32()?;
+    let texture_mip_levels = cursor.read_u32()?;
+    let texture_total_bytes = cursor.read_u64()?;
+
+    let mut texture_mip_levels_info = [TextureMipLevelInfo::default(); TEXTURE_MIP_LEVELS_CAP];
+    for level_info in &mut texture_mip_levels_info {
+        *level_info = TextureMipLevelInfo {
+            width: cursor.read_u32()?,
+            height: cursor.read_u32()?,
+            offset: cursor.read_u64()?,
+            size: cursor.read_u64()?,
+        };
+    }
+
+    let mut sections = [VpackSection::default(); VPACK_SECTION_COUNT];
+    for section in &mut sections {
+        *section = VpackSection {
+            offset: cursor.read_u64()?,
+            size: cursor.read_u64()?,
+        };
+    }
+
+    debug_assert_eq!(cursor.offset, VPACK_HEADER_BYTES);
+
+    Ok(VpackHeader {
+        magic,
+        version,
+        flags,
+        payload_crc32,
+        total_size,
+        mod_count,
+        block_count,
+        template_count,
+        heavy_template_count,
+        meshlet_count,
+        vertex_count,
+        triangle_count,
+        uv_count,
+        sparse_bitmask_word_count,
+        sparse_palette_count,
+        sparse_color_count,
+        emitter_count,
+        biome_count,
+        biome_layer_count,
+        structure_count,
+        structure_voxel_count,
+        structure_palette_count,
+        structure_param_count,
+        biome_structure_count,
+        texture_width,
+        texture_height,
+        texture_layers,
+        texture_mip_levels,
+        texture_total_bytes,
+        texture_mip_levels_info,
+        sections,
+    })
+}
+
+pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
+    let header = decode_vpack_header(raw_bytes)?;
+
+    if header.magic != VPCK_MAGIC {
+        return Err(VpackError::InvalidMagic {
+            found: header.magic,
+        });
+    }
+    if header.version != VPCK_VERSION {
+        return Err(VpackError::UnsupportedVersion {
+            found: header.version,
+            expected: VPCK_VERSION,
+        });
+    }
+    if header.total_size != raw_bytes.len() as u64 {
+        return Err(VpackError::SizeMismatch {
+            actual: raw_bytes.len(),
+            declared: header.total_size,
+        });
+    }
+
+    let computed_crc = crc32fast::hash(&raw_bytes[VPACK_HEADER_BYTES..]);
+    if computed_crc != header.payload_crc32 {
+        return Err(VpackError::CrcMismatch {
+            computed: computed_crc,
+            expected: header.payload_crc32,
+        });
+    }
+
+    if header.block_count == 0 || (header.block_count as usize) > MAX_BLOCK_ID + 1 {
+        return Err(VpackError::InvalidBlockCount {
+            count: header.block_count,
+        });
+    }
+    if (header.texture_mip_levels as usize) > TEXTURE_MIP_LEVELS_CAP {
+        return Err(VpackError::InvalidMipLevels {
+            levels: header.texture_mip_levels,
+        });
+    }
+
+    for (section_index, section_info) in header.sections.iter().enumerate() {
+        if !range_within_bounds(section_info.offset, section_info.size, header.total_size) {
+            return Err(VpackError::SectionOutOfBounds { section_index });
+        }
+    }
+
+    if !validate_section_size(
+        &header,
+        VpackSectionId::BlockRegistry,
+        header.block_count as u64 * size_of::<BlockDefinition>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::BlockPhysics,
+        header.block_count as u64 * size_of::<PhysicsDefinition>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::MeshTemplates,
+        header.template_count as u64 * size_of::<MeshTemplate>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::HeavyTemplates,
+        header.heavy_template_count as u64 * size_of::<HeavyTemplate>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TemplateMeshlets,
+        header.meshlet_count as u64 * size_of::<TemplateMeshlet>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TemplateVertices,
+        header.vertex_count as u64 * size_of::<[f32; 4]>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TemplateColors,
+        header.vertex_count as u64 * size_of::<u32>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TemplateTriangles,
+        header.triangle_count as u64 * size_of::<u32>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TemplateUvs,
+        header.uv_count as u64 * size_of::<[f32; 2]>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::SparseDescriptors,
+        header.template_count as u64 * size_of::<SparseTemplateDescriptor>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::SparseBitmasks,
+        header.sparse_bitmask_word_count as u64 * size_of::<u32>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::SparsePalettes,
+        header.sparse_palette_count as u64 * size_of::<u32>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::SparseColors,
+        header.sparse_color_count as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::LightEmitters,
+        header.emitter_count as u64 * size_of::<LightEmitterDefinition>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::BiomeGlobals,
+        size_of::<BiomeGlobals>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::BiomeDefinitions,
+        header.biome_count as u64 * size_of::<BiomeDefinition>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::BiomeNoiseLayers,
+        header.biome_layer_count as u64 * size_of::<BiomeNoiseLayer>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::TextureMipsRgba8,
+        header.texture_total_bytes,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::StructureDefinitions,
+        header.structure_count as u64 * size_of::<StructureDefinition>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::StructureVoxels,
+        header.structure_voxel_count as u64 * size_of::<u32>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::StructurePaletteEntries,
+        header.structure_palette_count as u64 * size_of::<StructurePaletteEntry>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::StructureParams,
+        header.structure_param_count as u64 * size_of::<StructureParam>() as u64,
+    ) || !validate_section_size(
+        &header,
+        VpackSectionId::BiomeStructures,
+        header.biome_structure_count as u64 * size_of::<BiomeStructureEntry>() as u64,
+    ) {
+        return Err(VpackError::SectionSizeMismatch);
+    }
+
+    let mods = decode_mod_manifests(
+        section_bytes(raw_bytes, &header, VpackSectionId::ModManifests),
+        header.mod_count as usize,
+    )?;
+    let block_names = decode_string_table(
+        section_bytes(raw_bytes, &header, VpackSectionId::BlockNames),
+        header.block_count as usize,
+    )?;
+    let structure_names = decode_string_table(
+        section_bytes(raw_bytes, &header, VpackSectionId::StructureNames),
+        header.structure_count as usize,
+    )?;
+    let structure_handlers = decode_string_table(
+        section_bytes(raw_bytes, &header, VpackSectionId::StructureHandlers),
+        header.structure_count as usize,
+    )?;
+
+    let biome_globals: BiomeGlobals = bytemuck::pod_read_unaligned(section_bytes(
+        raw_bytes,
+        &header,
+        VpackSectionId::BiomeGlobals,
+    ));
+
+    let mip0_bytes = (header.texture_width as u64)
+        * (header.texture_height as u64)
+        * (header.texture_layers as u64)
+        * 4;
+
+    Ok(VpackData {
+        mods,
+        block_names,
+        block_registry: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BlockRegistry),
+            header.block_count as usize,
+        ),
+        block_physics: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BlockPhysics),
+            header.block_count as usize,
+        ),
+        mesh_templates: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::MeshTemplates),
+            header.template_count as usize,
+        ),
+        heavy_templates: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::HeavyTemplates),
+            header.heavy_template_count as usize,
+        ),
+        template_meshlets: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::TemplateMeshlets),
+            header.meshlet_count as usize,
+        ),
+        template_vertices: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::TemplateVertices),
+            header.vertex_count as usize,
+        ),
+        template_colors: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::TemplateColors),
+            header.vertex_count as usize,
+        ),
+        template_triangles: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::TemplateTriangles),
+            header.triangle_count as usize,
+        ),
+        template_uvs: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::TemplateUvs),
+            header.uv_count as usize,
+        ),
+        sparse_descriptors: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::SparseDescriptors),
+            header.template_count as usize,
+        ),
+        sparse_bitmasks: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::SparseBitmasks),
+            header.sparse_bitmask_word_count as usize,
+        ),
+        sparse_palettes: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::SparsePalettes),
+            header.sparse_palette_count as usize,
+        ),
+        sparse_colors: section_bytes(raw_bytes, &header, VpackSectionId::SparseColors).to_vec(),
+        emitter_definitions: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::LightEmitters),
+            header.emitter_count as usize,
+        ),
+        biome_globals,
+        biome_definitions: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
+            header.biome_count as usize,
+        ),
+        biome_noise_layers: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeNoiseLayers),
+            header.biome_layer_count as usize,
+        ),
+        texture_mip_chain: TextureMipChain {
+            pixels: section_bytes(raw_bytes, &header, VpackSectionId::TextureMipsRgba8).to_vec(),
+            levels: header.texture_mip_levels_info,
+            level_count: header.texture_mip_levels,
+            width: header.texture_width,
+            height: header.texture_height,
+            layers: header.texture_layers,
+            total_bytes: header.texture_total_bytes,
+            mip0_bytes,
+        },
+        structure_definitions: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::StructureDefinitions),
+            header.structure_count as usize,
+        ),
+        structure_names,
+        structure_handlers,
+        structure_voxels: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::StructureVoxels),
+            header.structure_voxel_count as usize,
+        ),
+        structure_palette_entries: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::StructurePaletteEntries),
+            header.structure_palette_count as usize,
+        ),
+        structure_params: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::StructureParams),
+            header.structure_param_count as usize,
+        ),
+        biome_structures: clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeStructures),
+            header.biome_structure_count as usize,
+        ),
+    })
+}
+
+pub fn structure_key_equals(buffer: &[u8; STRUCTURE_KEY_CAPACITY], length: u32, key: &str) -> bool {
+    let key_length = length as usize;
+    if key_length != key.len() || key_length > STRUCTURE_KEY_CAPACITY {
+        return false;
+    }
+    &buffer[..key_length] == key.as_bytes()
+}
+
+pub fn structure_palette_lookup(entries: &[StructurePaletteEntry], key: &str) -> Option<u32> {
+    for entry in entries {
+        if structure_key_equals(&entry.key, entry.key_length, key) {
+            return Some(entry.block_id);
+        }
+    }
+    None
+}
+
+pub fn structure_param_lookup(params: &[StructureParam], key: &str, default_value: f32) -> f32 {
+    for param in params {
+        if structure_key_equals(&param.key, param.key_length, key) {
+            return param.value;
+        }
+    }
+    default_value
+}
+
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash_value = TEXTURE_MIP_FNV1A_OFFSET_BASIS;
+    for &byte_value in bytes {
+        hash_value ^= byte_value as u64;
+        hash_value = hash_value.wrapping_mul(TEXTURE_MIP_FNV1A_PRIME);
+    }
+    hash_value
+}
+
+fn range_within_bounds(offset: u64, size: u64, total_size: u64) -> bool {
+    offset
+        .checked_add(size)
+        .is_some_and(|end| end <= total_size)
+}
+
+fn validate_section_size(header: &VpackHeader, section_id: VpackSectionId, expected_bytes: u64) -> bool {
+    header.sections[section_id as usize].size == expected_bytes
+}
+
+fn section_bytes<'a>(raw_bytes: &'a [u8], header: &VpackHeader, section_id: VpackSectionId) -> &'a [u8] {
+    let section_info = header.sections[section_id as usize];
+    let start = section_info.offset as usize;
+    let end = start + section_info.size as usize;
+    &raw_bytes[start..end]
+}
+
+fn clone_typed_section<T: Pod>(raw_bytes: &[u8], count: usize) -> Vec<T> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let item_size = size_of::<T>();
+    let mut output = Vec::with_capacity(count);
+    for index in 0..count {
+        let start = index * item_size;
+        let end = start + item_size;
+        output.push(bytemuck::pod_read_unaligned(&raw_bytes[start..end]));
+    }
+    output
+}
+
+fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<String>, VpackError> {
+    let mut output = Vec::with_capacity(expected_count);
+    let mut offset = 0usize;
+    for _ in 0..expected_count {
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedStringTable);
+        }
+        let length_value =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + length_value > raw_bytes.len() {
+            return Err(VpackError::MalformedStringTable);
+        }
+        let text = std::str::from_utf8(&raw_bytes[offset..offset + length_value])
+            .map_err(|_| VpackError::InvalidUtf8)?;
+        output.push(text.to_owned());
+        offset += length_value;
+    }
+    Ok(output)
+}
+
+fn decode_mod_manifests(raw_bytes: &[u8], mod_count: usize) -> Result<Vec<VpackModInfo>, VpackError> {
+    let pairs = decode_string_table(raw_bytes, mod_count * 2)?;
+    let mut output = Vec::with_capacity(mod_count);
+    for index in 0..mod_count {
+        output.push(VpackModInfo {
+            mod_id: pairs[index * 2].clone(),
+            mod_version: pairs[index * 2 + 1].clone(),
+        });
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn decode_real_game_vpack_and_reject_crc_corruption() {
+        let pack_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let mut raw_bytes = std::fs::read(&pack_path).expect("bin/game.vpack deve existir");
+        let decoded = decode_vpack(&raw_bytes).expect("decode_vpack deve decodificar bin/game.vpack");
+
+        assert_eq!(decoded.mods.len(), 1);
+        assert_eq!(decoded.mods[0].mod_id, "core");
+        assert!(decoded.block_registry.len() >= 17);
+        assert_eq!(decoded.block_names.len(), decoded.block_registry.len());
+        assert_eq!(decoded.block_names[0], "core:air");
+        assert!(decoded.mesh_templates.len() >= 5);
+        assert_eq!(decoded.biome_definitions.len(), 5);
+        assert!(decoded.structure_definitions.len() >= 2);
+        assert_eq!(decoded.texture_mip_chain.level_count, 5);
+        assert_eq!(
+            decoded.texture_mip_chain.pixels.len() as u64,
+            decoded.texture_mip_chain.total_bytes
+        );
+
+        let last_index = raw_bytes.len() - 1;
+        raw_bytes[last_index] ^= 0x55;
+        let corrupt_result = decode_vpack(&raw_bytes);
+        assert!(matches!(corrupt_result, Err(VpackError::CrcMismatch { .. })));
+    }
+}

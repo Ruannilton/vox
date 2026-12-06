@@ -1,18 +1,20 @@
 @echo off
 setlocal
 
-if not exist ".\vendor\tracy\tracy.lib" goto sem_lib
-goto com_lib
-:sem_lib
-echo ERRO: vendor\tracy\tracy.lib ausente.
-echo Gere a biblioteca com: tools\build_tracy_client.bat
-exit /b 1
-:com_lib
+set "CARGO_EXE=cargo"
+where cargo >nul 2>&1
+if errorlevel 1 (
+    if exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+        set "CARGO_EXE=%USERPROFILE%\.cargo\bin\cargo.exe"
+    ) else (
+        echo ERRO: cargo nao encontrado no PATH nem em "%USERPROFILE%\.cargo\bin\cargo.exe".
+        exit /b 1
+    )
+)
 
 if exist ".\tools\tracy\tracy-profiler.exe" goto com_ui
 echo UI Tracy nao encontrada em tools\tracy\tracy-profiler.exe.
-echo Baixe o pacote Windows de https://github.com/wolfpld/tracy/releases/tag/v0.14.1
-echo e extraia para tools\tracy\ - ou abra a UI manualmente e de Connect.
+echo Baixe o pacote Windows compativel com o crate tracy-client e extraia para tools\tracy\ - ou abra a UI manualmente e de Connect.
 goto pos_ui
 :com_ui
 echo Abrindo Tracy Profiler: tools\tracy\tracy-profiler.exe
@@ -24,6 +26,7 @@ set "IN_DIR=.\src\assets\shaders"
 set "OUT_DIR=.\bin"
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
+if not exist "%OUT_DIR%\mods" mkdir "%OUT_DIR%\mods"
 
 for %%I in ("%IN_DIR%\*.slang") do (
     if /I not "%%~nxI"=="common.slang" (
@@ -49,7 +52,9 @@ odin build .\tools\vox_pack -out:./bin/vox-pack.exe || exit /b 1
 .\bin\vox-pack.exe .\bin\mods\core.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json || exit /b 1
 
 echo.
-echo Compilando Vox Engine (Tracy)...
-odin build .\src\ -out:./bin/vox.exe -define:TRACY_ENABLE=true -define:TRACY_CALLSTACK=10 || exit /b 1
+echo Compilando Vox Engine (Rust + tracy-client)...
+"%CARGO_EXE%" build --bin vox --features tracy || exit /b 1
+copy /Y ".\target\debug\vox.exe" ".\bin\vox.exe" >nul || exit /b 1
+
 chdir ./bin
 vox.exe %*

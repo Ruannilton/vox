@@ -1,0 +1,31 @@
+[package]
+name = "vox-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+tracy = ["vox-tracy/tracy", "vox-framegraph/tracy"]
+glsl-runtime = ["dep:shaderc"]
+
+[dependencies]
+vox-vpack.workspace = true
+vox-tracy.workspace = true
+vox-framegraph.workspace = true
+winit.workspace = true
+raw-window-handle.workspace = true
+ash.workspace = true
+ash-window.workspace = true
+vk-mem.workspace = true
+bevy_ecs.workspace = true
+glam.workspace = true
+egui.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+shaderc = { workspace = true, optional = true }

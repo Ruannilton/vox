@@ -1,0 +1,518 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use parking_lot::Mutex;
+
+#[cfg(feature = "tracy")]
+const TRACY_POOL_VRAM: &[u8] = b"VRAM\0";
+#[cfg(feature = "tracy")]
+const TRACY_POOL_VRAM_BLOCKS: &[u8] = b"VRAM_Blocks\0";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolSnapshot {
+    pub live_bytes: u64,
+    pub live_count: u64,
+    pub untracked_frees: u64,
+    pub tracked_entries: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemorySummary {
+    pub ram: PoolSnapshot,
+    pub vram: PoolSnapshot,
+    pub vram_blocks: PoolSnapshot,
+}
+
+#[derive(Default)]
+struct ShadowPoolState {
+    allocations: HashMap<usize, usize>,
+    live_bytes: u64,
+    live_count: u64,
+    untracked_frees: u64,
+}
+
+pub struct MemoryShadowPool {
+    state: Mutex<ShadowPoolState>,
+}
+
+impl MemoryShadowPool {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(ShadowPoolState::default()),
+        }
+    }
+
+    pub fn record_alloc(&self, pointer: usize, size: usize) {
+        if pointer == 0 || size == 0 {
+            return;
+        }
+        let mut guard = self.state.lock();
+        if let Some(previous_size) = guard.allocations.insert(pointer, size) {
+            guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
+        } else {
+            guard.live_count = guard.live_count.saturating_add(1);
+        }
+        guard.live_bytes = guard.live_bytes.saturating_add(size as u64);
+    }
+
+    pub fn record_free(&self, pointer: usize) -> Option<usize> {
+        if pointer == 0 {
+            return None;
+        }
+        let mut guard = self.state.lock();
+        if let Some(previous_size) = guard.allocations.remove(&pointer) {
+            guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
+            guard.live_count = guard.live_count.saturating_sub(1);
+            Some(previous_size)
+        } else {
+            guard.untracked_frees = guard.untracked_frees.saturating_add(1);
+            None
+        }
+    }
+
+    pub fn record_realloc(&self, old_pointer: usize, new_pointer: usize, new_size: usize) {
+        if new_pointer == 0 {
+            return;
+        }
+        let mut guard = self.state.lock();
+        if let Some(previous_size) = guard.allocations.remove(&old_pointer) {
+            guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
+            guard.live_count = guard.live_count.saturating_sub(1);
+        } else if old_pointer != 0 {
+            guard.untracked_frees = guard.untracked_frees.saturating_add(1);
+        }
+        if new_size > 0 {
+            if let Some(existing_size) = guard.allocations.insert(new_pointer, new_size) {
+                guard.live_bytes = guard.live_bytes.saturating_sub(existing_size as u64);
+            } else {
+                guard.live_count = guard.live_count.saturating_add(1);
+            }
+            guard.live_bytes = guard.live_bytes.saturating_add(new_size as u64);
+        }
+    }
+
+    pub fn snapshot(&self) -> PoolSnapshot {
+        let guard = self.state.lock();
+        PoolSnapshot {
+            live_bytes: guard.live_bytes,
+            live_count: guard.live_count,
+            untracked_frees: guard.untracked_frees,
+            tracked_entries: guard.allocations.len(),
+        }
+    }
+
+    pub fn clear(&self) {
+        let mut guard = self.state.lock();
+        guard.allocations.clear();
+        guard.live_bytes = 0;
+        guard.live_count = 0;
+        guard.untracked_frees = 0;
+    }
+}
+
+impl Default for MemoryShadowPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct MemoryRegistry {
+    profiler_ready: AtomicBool,
+    ram_pool: MemoryShadowPool,
+    vram_pool: MemoryShadowPool,
+    vram_block_pool: MemoryShadowPool,
+}
+
+impl MemoryRegistry {
+    fn new() -> Self {
+        Self {
+            profiler_ready: AtomicBool::new(false),
+            ram_pool: MemoryShadowPool::new(),
+            vram_pool: MemoryShadowPool::new(),
+            vram_block_pool: MemoryShadowPool::new(),
+        }
+    }
+}
+
+pub struct TracingGlobalAllocator;
+
+impl TracingGlobalAllocator {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+thread_local! {
+    static IN_ALLOCATOR_GUARD: Cell<bool> = const { Cell::new(false) };
+}
+
+static MEMORY_REGISTRY: OnceLock<MemoryRegistry> = OnceLock::new();
+
+fn registry() -> &'static MemoryRegistry {
+    MEMORY_REGISTRY.get_or_init(MemoryRegistry::new)
+}
+
+unsafe impl GlobalAlloc for TracingGlobalAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let pointer = unsafe { System.alloc(layout) };
+        if !pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                current_registry
+                    .ram_pool
+                    .record_alloc(pointer as usize, layout.size());
+                emit_tracy_ram_alloc(current_registry, pointer, layout.size());
+            });
+        }
+        pointer
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let pointer = unsafe { System.alloc_zeroed(layout) };
+        if !pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                current_registry
+                    .ram_pool
+                    .record_alloc(pointer as usize, layout.size());
+                emit_tracy_ram_alloc(current_registry, pointer, layout.size());
+            });
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        if !pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                if current_registry.ram_pool.record_free(pointer as usize).is_some() {
+                    emit_tracy_ram_free(current_registry, pointer);
+                }
+            });
+        }
+        unsafe { System.dealloc(pointer, layout) };
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if !pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                emit_tracy_ram_free(current_registry, pointer);
+            });
+        }
+        let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
+        if !new_pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                current_registry.ram_pool.record_realloc(
+                    pointer as usize,
+                    new_pointer as usize,
+                    new_size,
+                );
+                emit_tracy_ram_alloc(current_registry, new_pointer, new_size);
+            });
+        } else if !pointer.is_null() {
+            with_reentrancy_guard(|| {
+                let current_registry = registry();
+                emit_tracy_ram_alloc(current_registry, pointer, layout.size());
+            });
+        }
+        new_pointer
+    }
+}
+
+pub fn set_profiler_ready(ready: bool) {
+    registry().profiler_ready.store(ready, Ordering::Release);
+}
+
+pub fn vram_alloc(pointer: usize, size: usize) {
+    with_reentrancy_guard(|| {
+        let current_registry = registry();
+        current_registry.vram_pool.record_alloc(pointer, size);
+        emit_tracy_named_alloc(current_registry, pointer, size, false);
+    });
+}
+
+pub fn vram_free(pointer: usize) {
+    with_reentrancy_guard(|| {
+        let current_registry = registry();
+        if current_registry.vram_pool.record_free(pointer).is_some() {
+            emit_tracy_named_free(current_registry, pointer, false);
+        }
+    });
+}
+
+pub fn vram_block_alloc(pointer: usize, size: usize) {
+    with_reentrancy_guard(|| {
+        let current_registry = registry();
+        current_registry.vram_block_pool.record_alloc(pointer, size);
+        emit_tracy_named_alloc(current_registry, pointer, size, true);
+    });
+}
+
+pub fn vram_block_free(pointer: usize) {
+    with_reentrancy_guard(|| {
+        let current_registry = registry();
+        if current_registry.vram_block_pool.record_free(pointer).is_some() {
+            emit_tracy_named_free(current_registry, pointer, true);
+        }
+    });
+}
+
+pub fn memory_summary() -> MemorySummary {
+    let current_registry = registry();
+    MemorySummary {
+        ram: current_registry.ram_pool.snapshot(),
+        vram: current_registry.vram_pool.snapshot(),
+        vram_blocks: current_registry.vram_block_pool.snapshot(),
+    }
+}
+
+pub fn untracked_frees_counts() -> (u64, u64, u64) {
+    let summary = memory_summary();
+    (
+        summary.ram.untracked_frees,
+        summary.vram.untracked_frees,
+        summary.vram_blocks.untracked_frees,
+    )
+}
+
+pub fn sample_process_memory_bytes() -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use core::mem::size_of;
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { core::mem::zeroed() };
+        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let success = unsafe {
+            K32GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+                counters.cb,
+            )
+        };
+        if success != 0 {
+            let working_set = counters.WorkingSetSize as u64;
+            let private_usage = counters.PrivateUsage as u64;
+            crate::plot_f64("RAM/WorkingSetMiB", working_set as f64 / (1024.0 * 1024.0));
+            crate::plot_f64("RAM/PrivateMiB", private_usage as f64 / (1024.0 * 1024.0));
+            return Some((working_set, private_usage));
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn with_reentrancy_guard(callback: impl FnOnce()) {
+    let entered = IN_ALLOCATOR_GUARD.try_with(|flag| {
+        if flag.get() {
+            false
+        } else {
+            flag.set(true);
+            true
+        }
+    });
+    if matches!(entered, Ok(true)) {
+        callback();
+        let _ = IN_ALLOCATOR_GUARD.try_with(|flag| flag.set(false));
+    }
+}
+
+#[cfg(feature = "tracy")]
+fn emit_tracy_ram_alloc(current_registry: &MemoryRegistry, pointer: *mut u8, size: usize) {
+    if !current_registry.profiler_ready.load(Ordering::Acquire) {
+        return;
+    }
+    unsafe {
+        tracy_client::sys::___tracy_emit_memory_alloc(pointer.cast(), size);
+    }
+}
+
+#[cfg(not(feature = "tracy"))]
+fn emit_tracy_ram_alloc(_current_registry: &MemoryRegistry, _pointer: *mut u8, _size: usize) {}
+
+#[cfg(feature = "tracy")]
+fn emit_tracy_ram_free(current_registry: &MemoryRegistry, pointer: *mut u8) {
+    if !current_registry.profiler_ready.load(Ordering::Acquire) {
+        return;
+    }
+    unsafe {
+        tracy_client::sys::___tracy_emit_memory_free(pointer.cast());
+    }
+}
+
+#[cfg(not(feature = "tracy"))]
+fn emit_tracy_ram_free(_current_registry: &MemoryRegistry, _pointer: *mut u8) {}
+
+#[cfg(feature = "tracy")]
+fn emit_tracy_named_alloc(
+    current_registry: &MemoryRegistry,
+    pointer: usize,
+    size: usize,
+    is_block_pool: bool,
+) {
+    if !current_registry.profiler_ready.load(Ordering::Acquire) {
+        return;
+    }
+    let pool_name = if is_block_pool {
+        TRACY_POOL_VRAM_BLOCKS
+    } else {
+        TRACY_POOL_VRAM
+    };
+    unsafe {
+        tracy_client::sys::___tracy_emit_memory_alloc_named(
+            pointer as *const core::ffi::c_void,
+            size,
+            pool_name.as_ptr().cast(),
+        );
+    }
+}
+
+#[cfg(not(feature = "tracy"))]
+fn emit_tracy_named_alloc(
+    _current_registry: &MemoryRegistry,
+    _pointer: usize,
+    _size: usize,
+    _is_block_pool: bool,
+) {
+}
+
+#[cfg(feature = "tracy")]
+fn emit_tracy_named_free(
+    current_registry: &MemoryRegistry,
+    pointer: usize,
+    is_block_pool: bool,
+) {
+    if !current_registry.profiler_ready.load(Ordering::Acquire) {
+        return;
+    }
+    let pool_name = if is_block_pool {
+        TRACY_POOL_VRAM_BLOCKS
+    } else {
+        TRACY_POOL_VRAM
+    };
+    unsafe {
+        tracy_client::sys::___tracy_emit_memory_free_named(
+            pointer as *const core::ffi::c_void,
+            pool_name.as_ptr().cast(),
+        );
+    }
+}
+
+#[cfg(not(feature = "tracy"))]
+fn emit_tracy_named_free(
+    _current_registry: &MemoryRegistry,
+    _pointer: usize,
+    _is_block_pool: bool,
+) {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+
+    const STRESS_THREAD_COUNT: usize = 4;
+    const STRESS_ITERATIONS_PER_THREAD: usize = 1000;
+
+    #[test]
+    fn test_tracing_memory_prestartup_lifecycle() {
+        let pool = MemoryShadowPool::new();
+        pool.record_alloc(0x1000, 128);
+        assert_eq!(pool.snapshot().live_bytes, 128);
+        assert_eq!(pool.snapshot().live_count, 1);
+
+        pool.record_alloc(0x2000, 256);
+        assert_eq!(pool.snapshot().live_bytes, 384);
+        assert_eq!(pool.snapshot().live_count, 2);
+
+        pool.record_realloc(0x1000, 0x3000, 512);
+        assert_eq!(pool.snapshot().live_bytes, 768);
+        assert_eq!(pool.snapshot().live_count, 2);
+
+        assert_eq!(pool.record_free(0x2000), Some(256));
+        assert_eq!(pool.snapshot().live_bytes, 512);
+        assert_eq!(pool.snapshot().live_count, 1);
+
+        assert_eq!(pool.record_free(0x3000), Some(512));
+        let final_snapshot = pool.snapshot();
+        assert_eq!(final_snapshot.live_bytes, 0);
+        assert_eq!(final_snapshot.live_count, 0);
+        assert_eq!(final_snapshot.untracked_frees, 0);
+    }
+
+    #[test]
+    fn test_tracing_memory_unmatched_free() {
+        let pool = MemoryShadowPool::new();
+        assert_eq!(pool.record_free(0xDEAD_BEEF), None);
+        let snapshot = pool.snapshot();
+        assert_eq!(snapshot.untracked_frees, 1);
+        assert_eq!(snapshot.live_bytes, 0);
+        assert_eq!(snapshot.live_count, 0);
+    }
+
+    #[test]
+    fn test_tracing_memory_failed_resize_preserves_entry() {
+        let pool = MemoryShadowPool::new();
+        pool.record_alloc(0x4000, 64);
+        pool.record_realloc(0x4000, 0, 4096);
+        let snapshot = pool.snapshot();
+        assert_eq!(snapshot.live_bytes, 64);
+        assert_eq!(snapshot.live_count, 1);
+        assert_eq!(snapshot.untracked_frees, 0);
+
+        assert_eq!(pool.record_free(0x4000), Some(64));
+        assert_eq!(pool.snapshot().live_bytes, 0);
+        assert_eq!(pool.snapshot().untracked_frees, 0);
+    }
+
+    #[test]
+    fn test_tracing_memory_concurrent_stress() {
+        let pool = Arc::new(MemoryShadowPool::new());
+        let mut handles = Vec::with_capacity(STRESS_THREAD_COUNT);
+        for worker_index in 0..STRESS_THREAD_COUNT {
+            let shared_pool = Arc::clone(&pool);
+            handles.push(thread::spawn(move || {
+                let base_address = (worker_index + 1) * 0x10_0000;
+                for iteration in 0..STRESS_ITERATIONS_PER_THREAD {
+                    let pointer = base_address + iteration * 64;
+                    shared_pool.record_alloc(pointer, 64 + (iteration % 128));
+                    let freed = shared_pool.record_free(pointer);
+                    assert!(freed.is_some());
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("worker thread must finish cleanly");
+        }
+        let snapshot = pool.snapshot();
+        assert_eq!(snapshot.live_bytes, 0);
+        assert_eq!(snapshot.live_count, 0);
+        assert_eq!(snapshot.untracked_frees, 0);
+        assert_eq!(snapshot.tracked_entries, 0);
+    }
+
+    #[test]
+    fn test_vram_and_block_pool_parity() {
+        let pointer_vram = 0x7000_0001usize;
+        let pointer_block = 0x8000_0001usize;
+        vram_alloc(pointer_vram, 4096);
+        vram_block_alloc(pointer_block, 1_048_576);
+        vram_free(pointer_vram);
+        vram_block_free(pointer_block);
+        let (_, vram_untracked, block_untracked) = untracked_frees_counts();
+        assert_eq!(vram_untracked, 0);
+        assert_eq!(block_untracked, 0);
+    }
+}

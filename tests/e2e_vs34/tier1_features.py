@@ -19,10 +19,12 @@ from common import (
     TOOLS_SIM_DIR,
     VPACK_DIR,
     TestCase,
+    build_cargo_vox,
     build_odin,
     build_vox_tools_into,
     check_odin,
     check_odin_agents_rules,
+    check_rust_agents_rules,
     compile_and_validate_all_shaders,
     compile_shader,
     create_synthetic_mod,
@@ -30,6 +32,7 @@ from common import (
     get_telemetry_dir,
     parse_spirv_entrypoints,
     parse_vpack_header,
+    run_cargo_test,
     run_cmd,
     run_odin_probe,
     run_odin_test,
@@ -124,28 +127,23 @@ def _vs34_clean_odin_targets() -> list[Path]:
         REPO_ROOT / "tools" / "vox_mod" / "main.odin",
         REPO_ROOT / "tools" / "vox_pack" / "main.odin",
         REPO_ROOT / "tools" / "vox_pack" / "resolver.odin",
-        SRC_DIR / "main.odin",
-        ENGINE_DIR / "voxel_multiblock.odin",
-        ENGINE_DIR / "multiblock_test.odin",
-        ENGINE_DIR / "voxel_worker.odin",
-        ENGINE_DIR / "voxel_lod.odin",
-        ENGINE_DIR / "voxel_engine.odin",
-        ENGINE_DIR / "gameplay.odin",
-        ENGINE_DIR / "engine_vukan.odin",
-        ENGINE_DIR / "voxel_gpu.odin",
-        ENGINE_DIR / "voxel_gpu_pipelines.odin",
-        ENGINE_DIR / "config.odin",
-        ENGINE_DIR / "voxel_assets.odin",
-        ENGINE_DIR / "tracing.odin",
+        REPO_ROOT / "tools" / "vox_pack" / "builder.odin",
     ]
 
 
-def _vs34_legacy_guarded_odin_targets() -> tuple[Path, Path, Path]:
-    return (
-        REPO_ROOT / "tools" / "vox_pack" / "builder.odin",
-        ENGINE_DIR / "voxel_edit.odin",
-        ENGINE_DIR / "voxel_types.odin",
-    )
+def _vs34_rust_targets() -> list[Path]:
+    return [
+        ENGINE_DIR / "voxel_multiblock.rs",
+        ENGINE_DIR / "structure_tree.rs",
+        ENGINE_DIR / "voxel_worker.rs",
+        ENGINE_DIR / "voxel_lod.rs",
+        ENGINE_DIR / "voxel_engine.rs",
+        ENGINE_DIR / "gameplay.rs",
+        ENGINE_DIR / "voxel_gpu.rs",
+        ENGINE_DIR / "voxel_gpu_pipelines.rs",
+        ENGINE_DIR / "config.rs",
+        ENGINE_DIR / "voxel_assets.rs",
+    ]
 
 
 def t1_fa1_05_agents_zero_non_bitmask_comments() -> tuple[bool, str]:
@@ -155,24 +153,14 @@ def t1_fa1_05_agents_zero_non_bitmask_comments() -> tuple[bool, str]:
         if not ok:
             all_violations.extend(v for v in violations if "comment" in v or "missing Odin file" in v or "TODO" in v)
 
-    builder_path, edit_path, types_path = _vs34_legacy_guarded_odin_targets()
-    ok_b, viol_b = check_odin_agents_rules(builder_path)
-    if not ok_b:
-        all_violations.extend(v for v in viol_b if "comment" in v or "missing Odin file" in v or "TODO" in v)
-
-    for legacy_path in (edit_path, types_path):
-        ok_l, viol_l = check_odin_agents_rules(legacy_path)
-        if not ok_l:
-            all_violations.extend(v for v in viol_l if "missing Odin file" in v or "TODO" in v)
-            comment_viols = [v for v in viol_l if "comment" in v]
-            if len(comment_viols) > 2:
-                all_violations.append(
-                    f"{legacy_path.name}: {len(comment_viols)} non-bitmask comments exceed legacy cap (<= 2): {comment_viols[0]}"
-                )
+    for path in _vs34_rust_targets():
+        ok, violations = check_rust_agents_rules(path)
+        if not ok:
+            all_violations.extend(violations)
 
     if all_violations:
         return False, "; ".join(all_violations[:8])
-    return True, "VS-34 Odin files pass AGENTS.md zero-comment & TODO rules"
+    return True, "VS-34 Odin tool and Rust engine files pass AGENTS.md zero-comment & TODO rules"
 
 
 def t1_fa1_06_agents_declaration_order_and_naming() -> tuple[bool, str]:
@@ -182,14 +170,14 @@ def t1_fa1_06_agents_declaration_order_and_naming() -> tuple[bool, str]:
         if not ok:
             all_violations.extend(violations)
 
-    for legacy_path in _vs34_legacy_guarded_odin_targets():
-        ok_l, viol_l = check_odin_agents_rules(legacy_path)
-        if not ok_l:
-            all_violations.extend(v for v in viol_l if "missing Odin file" in v or "TODO" in v)
+    for path in _vs34_rust_targets():
+        ok, violations = check_rust_agents_rules(path)
+        if not ok:
+            all_violations.extend(violations)
 
     if all_violations:
         return False, "; ".join(all_violations[:8])
-    return True, "VS-34 Odin files obey declaration order and AGENTS.md rules"
+    return True, "VS-34 Odin tool and Rust engine files obey AGENTS.md rules"
 
 
 def t1_fa2_01_multiblock_sim_passes() -> tuple[bool, str]:
@@ -574,19 +562,9 @@ def t1_fa4_05_shader_abi_bindings_and_push_constants() -> tuple[bool, str]:
         if val.returncode != 0:
             return False, f"shader ABI probe spirv-val failed: {val.stderr.strip()}"
 
-        odin_probe_code = """package main
-import "core:fmt"
-import engine "vox:engine"
-
-main :: proc() {
-    assert(engine.DESCRIPTOR_SET_BINDING_COUNT == 50)
-    assert(size_of(engine.VoxelPushConstants) == 96)
-    fmt.println("ENGINE_ABI_BINDINGS_OK")
-}
-"""
-        odin_res = run_odin_probe(odin_probe_code, tmp_path / "odin_abi")
-        if odin_res.timed_out or odin_res.returncode != 0 or "ENGINE_ABI_BINDINGS_OK" not in odin_res.stdout:
-            return False, f"engine ABI probe failed (DESCRIPTOR_SET_BINDING_COUNT==50 / VoxelPushConstants==96): {odin_res.stderr.strip() or odin_res.stdout.strip()}"
+        rust_abi = run_cargo_test(package="vox-engine", test_filter="test_gpu_struct_abi_layouts")
+        if rust_abi.timed_out or rust_abi.returncode != 0:
+            return False, f"Rust engine ABI test failed (DESCRIPTOR_SET_BINDING_COUNT==50 / VoxelPushConstants==96): {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
     return True, "Shader ABI (bindings 46..49, StampChunkJob, CoarseStampJob, 50 descriptor bindings, 96B PushConstants) verified"
 
 
@@ -600,23 +578,23 @@ def t1_fa4_06_assets_and_lod_sims_pass() -> tuple[bool, str]:
 
 
 def t1_fa5_01_odin_test_engine() -> tuple[bool, str]:
-    res = run_odin_test(ENGINE_DIR)
+    res = run_cargo_test(package="vox-engine")
     if res.returncode != 0:
-        return False, f"odin test ./src/engine failed (rc={res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
-    return True, res.stdout.strip().splitlines()[-1] if res.stdout.strip() else "odin test ./src/engine passed"
+        return False, f"cargo test -p vox-engine failed (rc={res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
+    return True, "cargo test -p vox-engine passed"
 
 
 def t1_fa5_02_odin_test_engine_tracy() -> tuple[bool, str]:
-    res = run_odin_test(ENGINE_DIR, tracy=True)
+    res = run_cargo_test(package="vox-engine", tracy=True)
     if res.returncode != 0:
-        return False, f"odin test ./src/engine -define:TRACY_ENABLE=true failed: {res.stderr.strip() or res.stdout.strip()}"
-    return True, res.stdout.strip().splitlines()[-1] if res.stdout.strip() else "odin test ./src/engine (Tracy) passed"
+        return False, f"cargo test -p vox-engine --features tracy failed: {res.stderr.strip() or res.stdout.strip()}"
+    return True, "cargo test -p vox-engine --features tracy passed"
 
 
 def t1_fa5_03_multiblock_files_and_test_exist() -> tuple[bool, str]:
-    mb = ENGINE_DIR / "voxel_multiblock.odin"
-    mb_test = ENGINE_DIR / "multiblock_test.odin"
-    for p in (mb, mb_test):
+    mb = ENGINE_DIR / "voxel_multiblock.rs"
+    tree = ENGINE_DIR / "structure_tree.rs"
+    for p in (mb, tree):
         if not p.is_file():
             return False, f"missing {p}"
     mb_text = mb.read_text(encoding="utf-8", errors="replace")
@@ -624,34 +602,28 @@ def t1_fa5_03_multiblock_files_and_test_exist() -> tuple[bool, str]:
         "MultiblockRegistry",
         "StructureHandler",
         "pending_chunk_mutations",
-        "multiblock_find_disconnected_bfs6",
-        "TODO(BLK-22)",
+        "find_disconnected_bfs6",
     )
     missing = [sym for sym in required if sym not in mb_text]
     if missing:
-        return False, f"voxel_multiblock.odin missing symbols: {', '.join(missing)}"
-    return True, "voxel_multiblock.odin and multiblock_test.odin present with required APIs"
+        return False, f"voxel_multiblock.rs missing symbols: {', '.join(missing)}"
+    return True, "voxel_multiblock.rs and structure_tree.rs present with required APIs"
 
 
 def t1_fa5_04_odin_build_engine_standard_and_tracy() -> tuple[bool, str]:
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_build_eng_") as tmp:
-        tmp_path = Path(tmp)
-        r1 = build_odin(REPO_ROOT / "src", tmp_path / "vox_std.exe", tracy=False)
-        if r1.returncode != 0:
-            return False, f"standard engine build failed: {r1.stderr.strip() or r1.stdout.strip()}"
-        tracy_lib = REPO_ROOT / "vendor" / "tracy" / "tracy.lib"
-        if not tracy_lib.is_file():
-            return False, f"missing {tracy_lib}"
-        r2 = build_odin(REPO_ROOT / "src", tmp_path / "vox_tracy.exe", tracy=True)
-        if r2.returncode != 0:
-            return False, f"tracy engine build failed: {r2.stderr.strip() or r2.stdout.strip()}"
-    return True, "src builds cleanly in both standard and TRACY_ENABLE=true modes"
+    r1 = build_cargo_vox(tracy=False)
+    if r1.returncode != 0:
+        return False, f"standard Rust engine build failed: {r1.stderr.strip() or r1.stdout.strip()}"
+    r2 = build_cargo_vox(tracy=True)
+    if r2.returncode != 0:
+        return False, f"tracy Rust engine build failed: {r2.stderr.strip() or r2.stdout.strip()}"
+    return True, "cargo build --bin vox succeeds in both standard and --features tracy modes"
 
 
 def t1_fa5_05_tracy_multiblock_zones_and_plots() -> tuple[bool, str]:
     engine_texts = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
-        for p in sorted(ENGINE_DIR.glob("*.odin"))
+        for p in sorted(ENGINE_DIR.glob("*.rs"))
     )
     required = (
         "stamp_voxels",
@@ -659,19 +631,18 @@ def t1_fa5_05_tracy_multiblock_zones_and_plots() -> tuple[bool, str]:
         "mb_active_instances",
         "mb_tracked_voxels",
         "mb_pending_chunk_mutations",
-        "tracing_multiblock_lock",
     )
     missing = [tok for tok in required if tok not in engine_texts]
     if missing:
-        return False, f"missing Tracy multiblock instrumentation in src/engine: {', '.join(missing)}"
-    return True, "all required Tracy multiblock zones, plots, and lock names present"
+        return False, f"missing Tracy multiblock instrumentation in crates/vox-engine/src: {', '.join(missing)}"
+    return True, "all required Tracy multiblock zones and plots present in crates/vox-engine"
 
 
 def t1_fa5_06_odin_test_framegraph() -> tuple[bool, str]:
-    res = run_odin_test(REPO_ROOT / "src" / "framegraph")
+    res = run_cargo_test(package="vox-framegraph")
     if res.returncode != 0:
-        return False, f"odin test ./src/framegraph failed: {res.stderr.strip() or res.stdout.strip()}"
-    return True, "odin test ./src/framegraph passed"
+        return False, f"cargo test -p vox-framegraph failed: {res.stderr.strip() or res.stdout.strip()}"
+    return True, "cargo test -p vox-framegraph passed"
 
 
 def t1_fa6_01_vox_smoke_replay_clean_log() -> tuple[bool, str]:

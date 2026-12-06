@@ -4,8 +4,8 @@ param(
     [string]$ConfigPath = "",
     [switch]$SkipBuild,
     [switch]$DisableValidation,
-    [ValidateSet("none", "speed")]
-    [string]$OdinOptimization = "none",
+    [ValidateSet("dev", "release")]
+    [string]$BuildProfile = "dev",
     [switch]$KillExisting,
     [int]$TimeoutSeconds = 90
 )
@@ -21,15 +21,22 @@ $binDirectory = Join-Path $workspaceRoot "bin"
 $shadersInputDirectory = Join-Path $workspaceRoot "src\assets\shaders"
 $assetsInputDirectory = Join-Path $workspaceRoot "assets"
 $assetsOutputDirectory = Join-Path $binDirectory "assets"
-$tracyLibPath = Join-Path $workspaceRoot "vendor\tracy\tracy.lib"
 $tracyCaptureExecutable = Join-Path $workspaceRoot "tools\tracy\tracy-capture.exe"
 $eventsCheckScript = Join-Path $workspaceRoot "tools\sim\events_check.py"
-$versionFilePath = Join-Path $workspaceRoot "src\version.odin"
+$cargoManifestPath = Join-Path $workspaceRoot "Cargo.toml"
 $voxTracyExecutable = Join-Path $binDirectory "vox_tracy.exe"
 
-if (-not (Test-Path $tracyLibPath)) {
-    Write-Error "Arquivo obrigatorio ausente: $tracyLibPath. Execute tools\build_tracy_client.bat."
-    exit 1
+$cargoCommand = Get-Command cargo -ErrorAction SilentlyContinue
+if ($null -ne $cargoCommand) {
+    $cargoExecutable = $cargoCommand.Source
+} else {
+    $cargoFallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+    if (Test-Path $cargoFallback) {
+        $cargoExecutable = $cargoFallback
+    } else {
+        Write-Error "cargo nao encontrado no PATH nem em $cargoFallback."
+        exit 1
+    }
 }
 
 if (-not (Test-Path $tracyCaptureExecutable)) {
@@ -37,8 +44,8 @@ if (-not (Test-Path $tracyCaptureExecutable)) {
     exit 1
 }
 
-if (-not (Test-Path $versionFilePath)) {
-    Write-Error "Arquivo de versao ausente: $versionFilePath."
+if (-not (Test-Path $cargoManifestPath) -and -not (Test-Path $legacyVersionFilePath)) {
+    Write-Error "Arquivo de versao ausente: $cargoManifestPath (ou fallback $legacyVersionFilePath)."
     exit 1
 }
 
@@ -146,32 +153,69 @@ if (-not $SkipBuild) {
         exit $LASTEXITCODE
     }
 
-    if (-not (Test-Path $assetsInputDirectory)) {
-        New-Item -ItemType Directory -Path $assetsInputDirectory | Out-Null
-    }
-    if (-not (Test-Path $assetsOutputDirectory)) {
-        New-Item -ItemType Directory -Path $assetsOutputDirectory | Out-Null
-    }
-    Write-Output "[PERF] Copiando assets -> bin\assets..."
-    Copy-Item -Path (Join-Path $assetsInputDirectory "*") -Destination $assetsOutputDirectory -Recurse -Force
-
-    $odinArguments = @(
-        "build",
-        (Join-Path $workspaceRoot "src"),
-        "-out:$voxTracyExecutable",
-        "-define:TRACY_ENABLE=true",
-        "-define:TRACY_CALLSTACK=10"
-    )
-    if ($OdinOptimization -eq "speed") {
-        $odinArguments += "-o:speed"
+    if (Test-Path $assetsInputDirectory) {
+        if (-not (Test-Path $assetsOutputDirectory)) {
+            New-Item -ItemType Directory -Path $assetsOutputDirectory | Out-Null
+        }
+        Write-Output "[PERF] Copiando assets -> bin\assets..."
+        Copy-Item -Path (Join-Path $assetsInputDirectory "*") -Destination $assetsOutputDirectory -Recurse -Force
     }
 
-    Write-Output "[PERF] Compilando $voxTracyExecutable (TRACY_ENABLE=true, TRACY_CALLSTACK=10, optimization=$OdinOptimization)..."
-    & odin @odinArguments
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Falha na compilacao Odin do vox_tracy.exe."
-        exit $LASTEXITCODE
+    $voxModDir = Join-Path $workspaceRoot "tools\vox_mod"
+    $voxPackDir = Join-Path $workspaceRoot "tools\vox_pack"
+    if ((Test-Path $voxModDir) -and (Test-Path $voxPackDir)) {
+        $modsOutputDirectory = Join-Path $binDirectory "mods"
+        if (-not (Test-Path $modsOutputDirectory)) {
+            New-Item -ItemType Directory -Path $modsOutputDirectory | Out-Null
+        }
+        Write-Output "[PERF] Compilando ferramentas de mods e .vpack (Odin)..."
+        & odin build $voxModDir ("-out:" + (Join-Path $binDirectory "vox-mod.exe"))
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Falha na compilacao Odin de vox-mod.exe."
+            exit $LASTEXITCODE
+        }
+        & odin build $voxPackDir ("-out:" + (Join-Path $binDirectory "vox-pack.exe"))
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Falha na compilacao Odin de vox-pack.exe."
+            exit $LASTEXITCODE
+        }
+        & (Join-Path $binDirectory "vox-mod.exe") (Join-Path $workspaceRoot "mods\core") -o (Join-Path $modsOutputDirectory "core.vmod")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Falha ao empacotar core.vmod."
+            exit $LASTEXITCODE
+        }
+        & (Join-Path $binDirectory "vox-pack.exe") (Join-Path $modsOutputDirectory "core.vmod") -o (Join-Path $binDirectory "game.vpack") --idmap-out (Join-Path $binDirectory "game.idmap.json")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Falha ao compilar game.vpack."
+            exit $LASTEXITCODE
+        }
     }
+
+    $cargoArguments = @("build", "--bin", "vox", "--features", "tracy")
+    $targetSubdir = "debug"
+    if ($BuildProfile -eq "release") {
+        $cargoArguments += "--release"
+        $targetSubdir = "release"
+    }
+
+    Write-Output "[PERF] Compilando $voxTracyExecutable via Cargo (features=tracy, profile=$BuildProfile)..."
+    Push-Location $workspaceRoot
+    try {
+        & $cargoExecutable @cargoArguments
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Falha na compilacao Cargo do binario vox (features=tracy)."
+            exit $LASTEXITCODE
+        }
+    } finally {
+        Pop-Location
+    }
+
+    $builtExecutablePath = Join-Path $workspaceRoot "target\$targetSubdir\vox.exe"
+    if (-not (Test-Path $builtExecutablePath)) {
+        Write-Error "Binario Cargo nao encontrado apos compilacao: $builtExecutablePath."
+        exit 1
+    }
+    Copy-Item -Path $builtExecutablePath -Destination $voxTracyExecutable -Force
 }
 
 if (-not (Test-Path $voxTracyExecutable)) {
@@ -179,13 +223,18 @@ if (-not (Test-Path $voxTracyExecutable)) {
     exit 1
 }
 
-$versionContent = Get-Content -Path $versionFilePath -Raw
-$versionMatch = [regex]::Match($versionContent, 'VERSION_STRING\s*::\s*"([^"]+)"')
-if (-not $versionMatch.Success) {
-    Write-Error "Nao foi possivel extrair VERSION_STRING de $versionFilePath."
+$engineVersion = $null
+if (Test-Path $cargoManifestPath) {
+    $cargoContent = Get-Content -Path $cargoManifestPath -Raw
+    $cargoVersionMatch = [regex]::Match($cargoContent, '(?m)^\s*version\s*=\s*"([^"]+)"')
+    if ($cargoVersionMatch.Success) {
+        $engineVersion = $cargoVersionMatch.Groups[1].Value
+    }
+}
+if ([string]::IsNullOrWhiteSpace($engineVersion)) {
+    Write-Error "Nao foi possivel extrair a versao de $cargoManifestPath."
     exit 1
 }
-$engineVersion = $versionMatch.Groups[1].Value
 
 $debugVersionDirectory = Join-Path $binDirectory ("debug\" + $engineVersion)
 $tracyOutputDirectory = Join-Path $debugVersionDirectory "tracy"

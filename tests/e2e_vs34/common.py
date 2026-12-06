@@ -19,8 +19,9 @@ from typing import Callable
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BIN_DIR = REPO_ROOT / "bin"
 SRC_DIR = REPO_ROOT / "src"
-VPACK_DIR = SRC_DIR / "vpack"
-ENGINE_DIR = SRC_DIR / "engine"
+VPACK_DIR = REPO_ROOT / "tools" / "vpack"
+CRATES_DIR = REPO_ROOT / "crates"
+ENGINE_DIR = CRATES_DIR / "vox-engine" / "src"
 MODS_CORE_DIR = REPO_ROOT / "mods" / "core"
 SHADERS_DIR = SRC_DIR / "assets" / "shaders"
 DOCS_DIR = REPO_ROOT / "docs"
@@ -89,12 +90,12 @@ class VoxRunResult:
 
 
 def read_version_string() -> str:
-    version_file = SRC_DIR / "version.odin"
-    text = version_file.read_text(encoding="utf-8")
-    match = re.search(r'VERSION_STRING\s*::\s*"([^"]+)"', text)
-    if not match:
-        raise RuntimeError(f"Could not parse VERSION_STRING from {version_file}")
-    return match.group(1)
+    cargo_file = REPO_ROOT / "Cargo.toml"
+    cargo_text = cargo_file.read_text(encoding="utf-8")
+    cargo_match = re.search(r'(?m)^\s*version\s*=\s*"([^"]+)"', cargo_text)
+    if not cargo_match:
+        raise RuntimeError(f"Could not parse version from {cargo_file}")
+    return cargo_match.group(1)
 
 
 def get_debug_dir(version: str | None = None) -> Path:
@@ -118,6 +119,8 @@ def find_tool(name: str) -> str | None:
     candidates: list[str] = []
     if name == "odin":
         candidates.append(r"D:\Dev\tools\odin\dist\odin.exe")
+    elif name == "cargo":
+        candidates.append(str(Path.home() / ".cargo" / "bin" / "cargo.exe"))
     elif name in ("slangc", "spirv-val", "spirv-dis"):
         candidates.extend(sorted(glob.glob(rf"C:\VulkanSDK\*\Bin\{name}.exe"), reverse=True))
     for cand in candidates:
@@ -220,13 +223,66 @@ def run_odin_probe(code: str, tmp_dir: Path, timeout: int = 120) -> CmdResult:
         return CmdResult(-1, "", "odin executable not found", False, "odin run")
     probe_dir = tmp_dir / "probe"
     probe_dir.mkdir(parents=True, exist_ok=True)
-    (probe_dir / "probe.odin").write_text(code, encoding="utf-8")
-    src_collection = str(SRC_DIR).replace("\\", "/")
+    rewritten_code = code.replace('"vox:vpack"', '"vox_tools:vpack"')
+    (probe_dir / "probe.odin").write_text(rewritten_code, encoding="utf-8")
+    tools_collection = str(REPO_ROOT / "tools").replace("\\", "/")
     return run_cmd(
-        [odin, "run", str(probe_dir), f"-collection:vox={src_collection}"],
+        [
+            odin,
+            "run",
+            str(probe_dir),
+            f"-collection:vox_tools={tools_collection}",
+        ],
         cwd=REPO_ROOT,
         timeout=timeout,
     )
+
+
+def run_cargo_test(
+    package: str | None = None,
+    tracy: bool = False,
+    test_filter: str | None = None,
+    timeout: int = 240,
+) -> CmdResult:
+    cargo = find_tool("cargo")
+    if not cargo:
+        return CmdResult(-1, "", "cargo executable not found", False, "cargo test")
+    cmd = [cargo, "test"]
+    if package:
+        cmd.extend(["-p", package])
+    else:
+        cmd.append("--workspace")
+    if tracy:
+        cmd.extend(["--features", "tracy"])
+    if test_filter:
+        cmd.append(test_filter)
+    return run_cmd(cmd, cwd=REPO_ROOT, timeout=timeout)
+
+
+def build_cargo_vox(tracy: bool = False, timeout: int = 240) -> CmdResult:
+    cargo = find_tool("cargo")
+    if not cargo:
+        return CmdResult(-1, "", "cargo executable not found", False, "cargo build")
+    cmd = [cargo, "build", "--bin", "vox"]
+    if tracy:
+        cmd.extend(["--features", "tracy"])
+    return run_cmd(cmd, cwd=REPO_ROOT, timeout=timeout)
+
+
+def check_rust_agents_rules(path: Path) -> tuple[bool, list[str]]:
+    if not path.is_file():
+        return False, [f"missing Rust file: {path}"]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    violations: list[str] = []
+    allowed_bitmask = re.compile(r"(bit|bits|mask|<<|0x[0-9a-fA-F]+|TODO\((VS|BLK)-\d+\))", re.IGNORECASE)
+    for line_no, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("//"):
+            if "TODO" in stripped and not re.search(r"TODO\((VS|BLK)-\d+\)", stripped):
+                violations.append(f"{path.name}:{line_no}: untagged TODO comment: {stripped[:60]}")
+            elif not allowed_bitmask.search(stripped):
+                violations.append(f"{path.name}:{line_no}: non-bitmask comment: {stripped[:60]}")
+    return len(violations) == 0, violations
 
 
 def compile_shader(

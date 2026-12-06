@@ -1,0 +1,462 @@
+use std::ptr;
+
+use ash::vk;
+use vk_mem::Alloc;
+
+use crate::vulkan::context::GpuContext;
+
+pub struct GpuBuffer {
+    pub handle: vk::Buffer,
+    pub allocation: Option<vk_mem::Allocation>,
+    pub size: vk::DeviceSize,
+    pub mapped_ptr: *mut u8,
+}
+
+pub struct GpuImage {
+    pub image: vk::Image,
+    pub view: vk::ImageView,
+    pub allocation: Option<vk_mem::Allocation>,
+    pub format: vk::Format,
+    pub extent: vk::Extent3D,
+    pub mip_levels: u32,
+    pub array_layers: u32,
+}
+
+impl Default for GpuBuffer {
+    fn default() -> Self {
+        Self {
+            handle: vk::Buffer::null(),
+            allocation: None,
+            size: 0,
+            mapped_ptr: ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for GpuImage {
+    fn default() -> Self {
+        Self {
+            image: vk::Image::null(),
+            view: vk::ImageView::null(),
+            allocation: None,
+            format: vk::Format::UNDEFINED,
+            extent: vk::Extent3D::default(),
+            mip_levels: 0,
+            array_layers: 0,
+        }
+    }
+}
+
+impl GpuBuffer {
+    pub fn create(
+        context: &GpuContext,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_buffer_internal(context, size, usage, vk_mem::AllocationCreateFlags::empty())
+    }
+
+    pub fn create_host_sequential(
+        context: &GpuContext,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_buffer_internal(
+            context,
+            size,
+            usage,
+            vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
+                | vk_mem::AllocationCreateFlags::MAPPED,
+        )
+    }
+
+    pub fn create_host_random(
+        context: &GpuContext,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_buffer_internal(
+            context,
+            size,
+            usage,
+            vk_mem::AllocationCreateFlags::HOST_ACCESS_RANDOM
+                | vk_mem::AllocationCreateFlags::MAPPED,
+        )
+    }
+
+    pub fn invalidate_allocation(&self, context: &GpuContext) -> ash::prelude::VkResult<()> {
+        let Some(allocation) = self.allocation.as_ref() else {
+            return Ok(());
+        };
+        let allocator_guard = context.allocator.lock();
+        if let Some(allocator) = allocator_guard.as_ref() {
+            allocator.invalidate_allocation(allocation, 0, self.size)?;
+        }
+        Ok(())
+    }
+
+    pub fn flush_allocation(&self, context: &GpuContext) -> ash::prelude::VkResult<()> {
+        let Some(allocation) = self.allocation.as_ref() else {
+            return Ok(());
+        };
+        let allocator_guard = context.allocator.lock();
+        if let Some(allocator) = allocator_guard.as_ref() {
+            allocator.flush_allocation(allocation, 0, self.size)?;
+        }
+        Ok(())
+    }
+
+    pub fn destroy(&mut self, context: &GpuContext) {
+        if let Some(mut allocation) = self.allocation.take() {
+            vox_tracy::vram_free(allocation_tracking_key(&allocation));
+            let allocator_guard = context.allocator.lock();
+            if let Some(allocator) = allocator_guard.as_ref() {
+                unsafe { allocator.destroy_buffer(self.handle, &mut allocation) };
+            }
+        }
+        self.handle = vk::Buffer::null();
+        self.size = 0;
+        self.mapped_ptr = ptr::null_mut();
+    }
+
+    pub fn device_address(&self, context: &GpuContext) -> vk::DeviceAddress {
+        if self.handle == vk::Buffer::null() || !context.device_buffer_device_address_supported {
+            return 0;
+        }
+        let address_info = vk::BufferDeviceAddressInfo::default().buffer(self.handle);
+        unsafe { context.device.get_buffer_device_address(&address_info) }
+    }
+}
+
+impl GpuImage {
+    pub fn create_2d(
+        context: &GpuContext,
+        width: u32,
+        height: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_image_internal(
+            context,
+            width,
+            height,
+            1,
+            1,
+            format,
+            usage,
+            aspect,
+            vk::ImageViewType::TYPE_2D,
+        )
+    }
+
+    pub fn create_2d_mips(
+        context: &GpuContext,
+        width: u32,
+        height: u32,
+        mip_levels: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_image_internal(
+            context,
+            width,
+            height,
+            1,
+            mip_levels,
+            format,
+            usage,
+            aspect,
+            vk::ImageViewType::TYPE_2D,
+        )
+    }
+
+    pub fn create_2d_array(
+        context: &GpuContext,
+        width: u32,
+        height: u32,
+        layers: u32,
+        mip_levels: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_image_internal(
+            context,
+            width,
+            height,
+            layers,
+            mip_levels,
+            format,
+            usage,
+            aspect,
+            vk::ImageViewType::TYPE_2D_ARRAY,
+        )
+    }
+
+    pub fn destroy(&mut self, context: &GpuContext) {
+        if self.view != vk::ImageView::null() {
+            unsafe { context.device.destroy_image_view(self.view, None) };
+            self.view = vk::ImageView::null();
+        }
+        if let Some(mut allocation) = self.allocation.take() {
+            vox_tracy::vram_free(allocation_tracking_key(&allocation));
+            let allocator_guard = context.allocator.lock();
+            if let Some(allocator) = allocator_guard.as_ref() {
+                unsafe { allocator.destroy_image(self.image, &mut allocation) };
+            }
+        }
+        self.image = vk::Image::null();
+        self.format = vk::Format::UNDEFINED;
+        self.extent = vk::Extent3D::default();
+        self.mip_levels = 0;
+        self.array_layers = 0;
+    }
+}
+
+pub fn upload_bytes_to_device_buffer(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    source_bytes: &[u8],
+    destination_buffer: vk::Buffer,
+) -> ash::prelude::VkResult<()> {
+    if source_bytes.is_empty() {
+        return Ok(());
+    }
+    let byte_size = source_bytes.len() as vk::DeviceSize;
+    let mut staging = GpuBuffer::create_host_sequential(
+        context,
+        byte_size,
+        vk::BufferUsageFlags::TRANSFER_SRC,
+    )?;
+    unsafe {
+        ptr::copy_nonoverlapping(source_bytes.as_ptr(), staging.mapped_ptr, source_bytes.len());
+    }
+    let copy_result = submit_one_time_compute(context, command_buffer, |device, cmd| {
+        let region = vk::BufferCopy::default().size(byte_size);
+        unsafe { device.cmd_copy_buffer(cmd, staging.handle, destination_buffer, &[region]) };
+    });
+    staging.destroy(context);
+    copy_result
+}
+
+pub fn fill_buffer_zero(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    destination_buffer: vk::Buffer,
+    size: vk::DeviceSize,
+) -> ash::prelude::VkResult<()> {
+    if size == 0 {
+        return Ok(());
+    }
+    submit_one_time_compute(context, command_buffer, |device, cmd| {
+        unsafe { device.cmd_fill_buffer(cmd, destination_buffer, 0, size, 0) };
+    })
+}
+
+pub fn submit_one_time_graphics<F>(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    record: F,
+) -> ash::prelude::VkResult<()>
+where
+    F: FnOnce(&ash::Device, vk::CommandBuffer),
+{
+    unsafe {
+        context
+            .device
+            .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())?;
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        context
+            .device
+            .begin_command_buffer(command_buffer, &begin_info)?;
+    }
+    record(&context.device, command_buffer);
+    unsafe {
+        context.device.end_command_buffer(command_buffer)?;
+    }
+    let command_info = [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer)];
+    let submit_info = [vk::SubmitInfo2::default().command_buffer_infos(&command_info)];
+    context
+        .queues
+        .submit_graphics(&context.device, &submit_info, vk::Fence::null())?;
+    unsafe {
+        context.device.device_wait_idle()?;
+    }
+    Ok(())
+}
+
+pub fn submit_one_time_compute<F>(
+    context: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    record: F,
+) -> ash::prelude::VkResult<()>
+where
+    F: FnOnce(&ash::Device, vk::CommandBuffer),
+{
+    unsafe {
+        context
+            .device
+            .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())?;
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        context
+            .device
+            .begin_command_buffer(command_buffer, &begin_info)?;
+    }
+    record(&context.device, command_buffer);
+    unsafe {
+        context.device.end_command_buffer(command_buffer)?;
+    }
+    let command_info = [vk::CommandBufferSubmitInfo::default().command_buffer(command_buffer)];
+    let submit_info = [vk::SubmitInfo2::default().command_buffer_infos(&command_info)];
+    context
+        .queues
+        .submit_compute(&context.device, &submit_info, vk::Fence::null())?;
+    unsafe {
+        context.device.device_wait_idle()?;
+    }
+    Ok(())
+}
+
+fn create_buffer_internal(
+    context: &GpuContext,
+    size: vk::DeviceSize,
+    usage: vk::BufferUsageFlags,
+    allocation_flags: vk_mem::AllocationCreateFlags,
+) -> ash::prelude::VkResult<GpuBuffer> {
+    let mut resolved_usage = usage;
+    if context.device_buffer_device_address_supported
+        && resolved_usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER)
+    {
+        resolved_usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+    }
+
+    let families = [
+        context.queues.graphics.family_index,
+        context.queues.compute.family_index,
+    ];
+    let mut buffer_info = vk::BufferCreateInfo::default()
+        .size(size)
+        .usage(resolved_usage)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    if families[0] != families[1] {
+        buffer_info = buffer_info
+            .sharing_mode(vk::SharingMode::CONCURRENT)
+            .queue_family_indices(&families);
+    }
+
+    let allocation_create_info = vk_mem::AllocationCreateInfo {
+        usage: vk_mem::MemoryUsage::Auto,
+        flags: allocation_flags,
+        ..Default::default()
+    };
+
+    let allocator_guard = context.allocator.lock();
+    let allocator = allocator_guard
+        .as_ref()
+        .expect("allocator Vulkan nao inicializado");
+    let (handle, allocation) =
+        unsafe { allocator.create_buffer(&buffer_info, &allocation_create_info)? };
+    let allocation_info = allocator.get_allocation_info(&allocation);
+    vox_tracy::vram_alloc(
+        allocation_tracking_key(&allocation),
+        allocation_info.size as usize,
+    );
+
+    Ok(GpuBuffer {
+        handle,
+        allocation: Some(allocation),
+        size,
+        mapped_ptr: allocation_info.mapped_data as *mut u8,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_image_internal(
+    context: &GpuContext,
+    width: u32,
+    height: u32,
+    layers: u32,
+    mip_levels: u32,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+    aspect: vk::ImageAspectFlags,
+    view_type: vk::ImageViewType,
+) -> ash::prelude::VkResult<GpuImage> {
+    let families = [
+        context.queues.graphics.family_index,
+        context.queues.compute.family_index,
+    ];
+    let extent = vk::Extent3D {
+        width: width.max(1),
+        height: height.max(1),
+        depth: 1,
+    };
+    let mut image_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(format)
+        .extent(extent)
+        .mip_levels(mip_levels.max(1))
+        .array_layers(layers.max(1))
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(usage)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    if families[0] != families[1] {
+        image_info = image_info
+            .sharing_mode(vk::SharingMode::CONCURRENT)
+            .queue_family_indices(&families);
+    }
+
+    let allocation_create_info = vk_mem::AllocationCreateInfo {
+        usage: vk_mem::MemoryUsage::Auto,
+        ..Default::default()
+    };
+
+    let (image, allocation) = {
+        let allocator_guard = context.allocator.lock();
+        let allocator = allocator_guard
+            .as_ref()
+            .expect("allocator Vulkan nao inicializado");
+        let (image, allocation) =
+            unsafe { allocator.create_image(&image_info, &allocation_create_info)? };
+        let allocation_info = allocator.get_allocation_info(&allocation);
+        vox_tracy::vram_alloc(
+            allocation_tracking_key(&allocation),
+            allocation_info.size as usize,
+        );
+        (image, allocation)
+    };
+
+    let view_info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(view_type)
+        .format(format)
+        .subresource_range(
+            vk::ImageSubresourceRange::default()
+                .aspect_mask(aspect)
+                .base_mip_level(0)
+                .level_count(mip_levels.max(1))
+                .base_array_layer(0)
+                .layer_count(layers.max(1)),
+        );
+    let view = unsafe { context.device.create_image_view(&view_info, None)? };
+
+    Ok(GpuImage {
+        image,
+        view,
+        allocation: Some(allocation),
+        format,
+        extent,
+        mip_levels: mip_levels.max(1),
+        array_layers: layers.max(1),
+    })
+}
+
+fn allocation_tracking_key(allocation: &vk_mem::Allocation) -> usize {
+    let raw_ptr: *const vk_mem::Allocation = allocation;
+    unsafe { *(raw_ptr as *const usize) }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "vox-vpack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+crc32fast.workspace = true
+thiserror.workspace = true

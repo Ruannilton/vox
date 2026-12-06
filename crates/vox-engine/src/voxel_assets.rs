@@ -1,0 +1,432 @@
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+use thiserror::Error;
+use tracing::info;
+use vox_vpack::{
+    MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, PHYSICS_DEFAULT_RESTITUTION,
+    PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE, STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL,
+    STRUCTURE_KIND_STATIC, VpackData, decode_vpack,
+};
+
+use crate::voxel_types::{
+    BLOCK_DEFINITION_FLAG_NON_SOLID, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
+    BiomeStructureEntry, BlockDefinition, HeavyTemplate, LightEmitterDefinition, MeshTemplate,
+    PhysicsDefinition, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
+    StructureParam, TemplateMeshlet, TextureMipChain, VpackModInfo,
+};
+
+pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
+
+#[derive(Debug, Error)]
+pub enum AssetsError {
+    #[error("arquivo .vpack nao encontrado em '{path}': {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path}: falha ao decodificar .vpack: {message}")]
+    Decode { path: String, message: String },
+    #[error("{path}: validacao de estrutura/bioma falhou: {message}")]
+    Validation { path: String, message: String },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VoxelBiomes {
+    pub loaded: bool,
+    pub globals: BiomeGlobals,
+    pub biomes: Vec<BiomeDefinition>,
+    pub layers: Vec<BiomeNoiseLayer>,
+}
+
+#[derive(Debug, Default)]
+pub struct VoxelAssets {
+    pub loaded: bool,
+    pub pack_path: String,
+    pub mods: Vec<VpackModInfo>,
+    pub templates: Vec<MeshTemplate>,
+    pub heavy_templates: Vec<HeavyTemplate>,
+    pub meshlets: Vec<TemplateMeshlet>,
+    pub vertices: Vec<[f32; 4]>,
+    pub colors: Vec<u32>,
+    pub triangles: Vec<u32>,
+    pub uvs: Vec<[f32; 2]>,
+    pub registry: Vec<BlockDefinition>,
+    pub block_names: Vec<String>,
+    pub block_physics: Vec<PhysicsDefinition>,
+    pub texture_width: u32,
+    pub texture_height: u32,
+    pub texture_layers: u32,
+    pub texture_mip_chain: TextureMipChain,
+    pub sparse_descriptors: Vec<SparseTemplateDescriptor>,
+    pub sparse_bitmasks: Vec<u32>,
+    pub sparse_palettes: Vec<u32>,
+    pub sparse_colors: Vec<u8>,
+    pub emitter_definitions: Vec<LightEmitterDefinition>,
+    pub emitter_count: u32,
+    pub structure_definitions: Vec<StructureDefinition>,
+    pub structure_names: Vec<String>,
+    pub structure_handlers: Vec<String>,
+    pub structure_voxels: Vec<u32>,
+    pub structure_palette_entries: Vec<StructurePaletteEntry>,
+    pub structure_params: Vec<StructureParam>,
+    pub biome_structures: Vec<BiomeStructureEntry>,
+    pub biomes: VoxelBiomes,
+    pub stats_load_ms: f64,
+    pub stats_file_bytes: u64,
+}
+
+impl VoxelAssets {
+    pub fn load(path: &Path) -> Result<Self, AssetsError> {
+        let _zone = vox_tracy::zone_span("vpack_load");
+        let load_start = Instant::now();
+        let target_path = path.to_string_lossy().into_owned();
+
+        let raw_bytes = fs::read(path).map_err(|source| AssetsError::Io {
+            path: target_path.clone(),
+            source,
+        })?;
+
+        let decoded = {
+            let _validate_zone = vox_tracy::zone_span("vpack_validate");
+            decode_vpack(&raw_bytes).map_err(|error| AssetsError::Decode {
+                path: target_path.clone(),
+                message: error.to_string(),
+            })?
+        };
+        validate_vpack_structure_bounds(&decoded, &target_path)?;
+
+        if let Some(air_physics) = decoded.block_physics.first() {
+            if air_physics.flags != 0 {
+                return Err(AssetsError::Validation {
+                    path: target_path,
+                    message: "tabela fisica: id 0 (AR) deve ser nao-bloqueante e nao-atingivel"
+                        .to_owned(),
+                });
+            }
+        }
+
+        let stats_load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+        let stats_file_bytes = raw_bytes.len() as u64;
+        let texture_width = decoded.texture_mip_chain.width;
+        let texture_height = decoded.texture_mip_chain.height;
+        let texture_layers = decoded.texture_mip_chain.layers;
+        let emitter_count = decoded.emitter_definitions.len() as u32;
+
+        let biomes = VoxelBiomes {
+            loaded: true,
+            globals: decoded.biome_globals,
+            biomes: decoded.biome_definitions,
+            layers: decoded.biome_noise_layers,
+        };
+
+        let assets = Self {
+            loaded: true,
+            pack_path: target_path.clone(),
+            mods: decoded.mods,
+            templates: decoded.mesh_templates,
+            heavy_templates: decoded.heavy_templates,
+            meshlets: decoded.template_meshlets,
+            vertices: decoded.template_vertices,
+            colors: decoded.template_colors,
+            triangles: decoded.template_triangles,
+            uvs: decoded.template_uvs,
+            registry: decoded.block_registry,
+            block_names: decoded.block_names,
+            block_physics: decoded.block_physics,
+            texture_width,
+            texture_height,
+            texture_layers,
+            texture_mip_chain: decoded.texture_mip_chain,
+            sparse_descriptors: decoded.sparse_descriptors,
+            sparse_bitmasks: decoded.sparse_bitmasks,
+            sparse_palettes: decoded.sparse_palettes,
+            sparse_colors: decoded.sparse_colors,
+            emitter_definitions: decoded.emitter_definitions,
+            emitter_count,
+            structure_definitions: decoded.structure_definitions,
+            structure_names: decoded.structure_names,
+            structure_handlers: decoded.structure_handlers,
+            structure_voxels: decoded.structure_voxels,
+            structure_palette_entries: decoded.structure_palette_entries,
+            structure_params: decoded.structure_params,
+            biome_structures: decoded.biome_structures,
+            biomes,
+            stats_load_ms,
+            stats_file_bytes,
+        };
+
+        info!(
+            "VS-34: .vpack carregado de '{}' ({} bytes em {:.2} ms) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips pre-gerados), {} emissores, {} biomas ({} camadas), {} estruturas ({} entradas de bioma)",
+            target_path,
+            assets.stats_file_bytes,
+            assets.stats_load_ms,
+            assets.mods.len(),
+            assets.registry.len().saturating_sub(1),
+            assets.templates.len().saturating_sub(1),
+            assets.texture_layers,
+            assets.texture_width,
+            assets.texture_height,
+            assets.texture_layers,
+            assets.texture_mip_chain.level_count,
+            assets.emitter_definitions.len().saturating_sub(1),
+            assets.biomes.biomes.len(),
+            assets.biomes.layers.len(),
+            assets.structure_definitions.len(),
+            assets.biome_structures.len()
+        );
+
+        Ok(assets)
+    }
+
+    pub fn block_is_solid(&self, block_id: u32) -> bool {
+        if block_id == 0 {
+            return false;
+        }
+        self.registry
+            .get(block_id as usize)
+            .map(|definition| (definition.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0)
+            .unwrap_or(false)
+    }
+
+    pub fn block_is_blocking(&self, block_id: u32) -> bool {
+        self.block_physics
+            .get(block_id as usize)
+            .map(|physics| (physics.flags & PHYSICS_FLAG_BLOCKING) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn block_is_hittable(&self, block_id: u32) -> bool {
+        self.block_physics
+            .get(block_id as usize)
+            .map(|physics| (physics.flags & PHYSICS_FLAG_HITTABLE) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn block_restitution(&self, block_id: u32) -> f32 {
+        self.block_physics
+            .get(block_id as usize)
+            .map(|physics| physics.restitution)
+            .unwrap_or(PHYSICS_DEFAULT_RESTITUTION)
+    }
+
+    pub fn release_upload_staging(&mut self) {
+        self.heavy_templates.clear();
+        self.heavy_templates.shrink_to_fit();
+        self.meshlets.clear();
+        self.meshlets.shrink_to_fit();
+        self.colors.clear();
+        self.colors.shrink_to_fit();
+        self.triangles.clear();
+        self.triangles.shrink_to_fit();
+        self.sparse_bitmasks.clear();
+        self.sparse_bitmasks.shrink_to_fit();
+        self.sparse_palettes.clear();
+        self.sparse_palettes.shrink_to_fit();
+        self.sparse_colors.clear();
+        self.sparse_colors.shrink_to_fit();
+    }
+}
+
+fn validate_vpack_structure_bounds(
+    decoded: &VpackData,
+    target_path: &str,
+) -> Result<(), AssetsError> {
+    if decoded.structure_names.len() != decoded.structure_definitions.len()
+        || decoded.structure_handlers.len() != decoded.structure_definitions.len()
+    {
+        return Err(AssetsError::Validation {
+            path: target_path.to_owned(),
+            message: "tabelas de nomes/handlers de estruturas inconsistentes no .vpack".to_owned(),
+        });
+    }
+
+    let block_count = decoded.block_registry.len() as u32;
+    for (structure_index, definition) in decoded.structure_definitions.iter().enumerate() {
+        if definition.kind != STRUCTURE_KIND_STATIC && definition.kind != STRUCTURE_KIND_PROCEDURAL
+        {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!(
+                    "estrutura {} possui kind invalido ({})",
+                    structure_index, definition.kind
+                ),
+            });
+        }
+
+        let palette_end = definition.palette_offset as u64 + definition.palette_count as u64;
+        if palette_end > decoded.structure_palette_entries.len() as u64 {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!("estrutura {} excede limites da paleta", structure_index),
+            });
+        }
+        for entry in
+            &decoded.structure_palette_entries[definition.palette_offset as usize..palette_end as usize]
+        {
+            if entry.key_length as usize > STRUCTURE_KEY_CAPACITY || entry.block_id >= block_count {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!("estrutura {} possui entrada de paleta invalida", structure_index),
+                });
+            }
+        }
+
+        let param_end = definition.param_offset as u64 + definition.param_count as u64;
+        if param_end > decoded.structure_params.len() as u64 {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!("estrutura {} excede limites de parametros", structure_index),
+            });
+        }
+        for param in &decoded.structure_params[definition.param_offset as usize..param_end as usize]
+        {
+            if param.key_length as usize > STRUCTURE_KEY_CAPACITY {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!(
+                        "estrutura {} possui parametro com key_length invalido",
+                        structure_index
+                    ),
+                });
+            }
+        }
+
+        if definition.kind == STRUCTURE_KIND_STATIC {
+            if definition.size[0] == 0
+                || definition.size[0] > MAX_STRUCTURE_EXTENT_XZ
+                || definition.size[1] == 0
+                || definition.size[1] > MAX_STRUCTURE_EXTENT_Y
+                || definition.size[2] == 0
+                || definition.size[2] > MAX_STRUCTURE_EXTENT_XZ
+            {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!(
+                        "estrutura estatica {} com dimensoes invalidas",
+                        structure_index
+                    ),
+                });
+            }
+            let voxel_count =
+                definition.size[0] as u64 * definition.size[1] as u64 * definition.size[2] as u64;
+            let voxel_end = definition.voxel_offset as u64 + voxel_count;
+            if voxel_end > decoded.structure_voxels.len() as u64 {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!(
+                        "estrutura estatica {} excede limites de structure_voxels",
+                        structure_index
+                    ),
+                });
+            }
+            for &block_id in
+                &decoded.structure_voxels[definition.voxel_offset as usize..voxel_end as usize]
+            {
+                if block_id >= block_count {
+                    return Err(AssetsError::Validation {
+                        path: target_path.to_owned(),
+                        message: format!(
+                            "estrutura estatica {} referencia block_id invalido ({})",
+                            structure_index, block_id
+                        ),
+                    });
+                }
+            }
+        } else {
+            if decoded.structure_handlers[structure_index].is_empty() {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!("estrutura procedural {} sem handler", structure_index),
+                });
+            }
+            if definition.size[0] > MAX_STRUCTURE_EXTENT_XZ
+                || definition.size[1] > MAX_STRUCTURE_EXTENT_Y
+                || definition.size[2] > MAX_STRUCTURE_EXTENT_XZ
+            {
+                return Err(AssetsError::Validation {
+                    path: target_path.to_owned(),
+                    message: format!(
+                        "estrutura procedural {} excede max_extents",
+                        structure_index
+                    ),
+                });
+            }
+        }
+    }
+
+    for (biome_index, biome) in decoded.biome_definitions.iter().enumerate() {
+        if biome.layer_start as u64 + biome.layer_count as u64
+            > decoded.biome_noise_layers.len() as u64
+        {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!(
+                    "bioma {} excede limites de biome_noise_layers",
+                    biome_index
+                ),
+            });
+        }
+        let first_structure = biome.packed_structures & 0xFFFF;
+        let structure_entry_count = (biome.packed_structures >> 16) & 0xFFFF;
+        if first_structure as u64 + structure_entry_count as u64
+            > decoded.biome_structures.len() as u64
+        {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!("bioma {} excede limites de biome_structures", biome_index),
+            });
+        }
+    }
+
+    for (entry_index, biome_entry) in decoded.biome_structures.iter().enumerate() {
+        if biome_entry.structure_index >= decoded.structure_definitions.len() as u32 {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!(
+                    "entrada biome_structures[{}] referencia structure_index invalido",
+                    entry_index
+                ),
+            });
+        }
+        if biome_entry.min_terrain_y > biome_entry.max_terrain_y {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!(
+                    "entrada biome_structures[{}] possui min_terrain_y > max_terrain_y",
+                    entry_index
+                ),
+            });
+        }
+        if biome_entry.spawn_chance_per_mille > 1000 {
+            return Err(AssetsError::Validation {
+                path: target_path.to_owned(),
+                message: format!(
+                    "entrada biome_structures[{}] possui spawn_chance_per_mille > 1000",
+                    entry_index
+                ),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn test_load_real_game_vpack() {
+        let pack_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let assets = VoxelAssets::load(&pack_path).expect("game.vpack deve carregar com sucesso");
+        assert!(assets.loaded);
+        assert!(!assets.block_is_solid(0));
+        assert!(!assets.registry.is_empty());
+        assert!(!assets.biomes.biomes.is_empty());
+    }
+}

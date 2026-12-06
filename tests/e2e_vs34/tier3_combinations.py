@@ -15,6 +15,7 @@ from common import (
     TOOLS_SIM_DIR,
     VPACK_DIR,
     TestCase,
+    build_cargo_vox,
     build_odin,
     build_vox_tools_into,
     compile_shader,
@@ -23,6 +24,7 @@ from common import (
     get_telemetry_dir,
     parse_spirv_entrypoints,
     parse_vpack_header,
+    run_cargo_test,
     run_cmd,
     run_odin_probe,
     run_odin_test,
@@ -184,12 +186,12 @@ def t3_03_full_stamp_mirror_and_coarse_lod_transition() -> tuple[bool, str]:
 
 
 def t3_04_external_edits_unload_and_reload() -> tuple[bool, str]:
-    mb = ENGINE_DIR / "voxel_multiblock.odin"
+    mb = ENGINE_DIR / "voxel_multiblock.rs"
     if not mb.is_file():
         return False, f"missing {mb}"
-    ut = run_odin_test(ENGINE_DIR)
+    ut = run_cargo_test(package="vox-engine")
     if ut.returncode != 0:
-        return False, f"odin test ./src/engine failed: {ut.stderr.strip() or ut.stdout.strip()}"
+        return False, f"cargo test -p vox-engine failed: {ut.stderr.strip() or ut.stdout.strip()}"
 
     res = run_vox_replay(
         BIN_DIR / "vox.exe",
@@ -207,7 +209,7 @@ def t3_05_cpu_worldgen_sim_and_shader_abi_parity() -> tuple[bool, str]:
 
     ut = run_odin_test(VPACK_DIR)
     if ut.returncode != 0:
-        return False, f"odin test ./src/vpack failed: {ut.stderr.strip() or ut.stdout.strip()}"
+        return False, f"odin test ./tools/vpack failed: {ut.stderr.strip() or ut.stdout.strip()}"
 
     with tempfile.TemporaryDirectory(prefix="vox_e2e_t3_05_") as tmp:
         tmp_path = Path(tmp)
@@ -223,7 +225,6 @@ def t3_05_cpu_worldgen_sim_and_shader_abi_parity() -> tuple[bool, str]:
         probe_code = """package main
 import "core:fmt"
 import vpack "vox:vpack"
-import engine "vox:engine"
 
 main :: proc() {
     assert(vpack.VPCK_VERSION == 2)
@@ -231,35 +232,34 @@ main :: proc() {
     assert(size_of(vpack.StampChunkJob) == 16)
     assert(size_of(vpack.CoarseStampJob) == 16)
     assert(size_of(vpack.BiomeDefinition) == 48)
-    assert(engine.DESCRIPTOR_SET_BINDING_COUNT == 50)
-    assert(size_of(engine.VoxelPushConstants) == 96)
     fmt.println("CROSS_ABI_PARITY_OK")
 }
 """
         pr = run_odin_probe(probe_code, tmp_path)
         if pr.returncode != 0 or "CROSS_ABI_PARITY_OK" not in pr.stdout:
-            return False, f"cross-module ABI probe failed: {pr.stderr.strip() or pr.stdout.strip()}"
-    return True, "multiblock_sim + vpack tests + voxel/lod SPIR-V + Odin/Shader ABI parity passed"
+            return False, f"vpack ABI probe failed: {pr.stderr.strip() or pr.stdout.strip()}"
+        rust_abi = run_cargo_test(package="vox-engine", test_filter="test_gpu_struct_abi_layouts")
+        if rust_abi.returncode != 0:
+            return False, f"Rust ABI parity test failed: {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
+    return True, "multiblock_sim + vpack tests + voxel/lod SPIR-V + Rust/Shader ABI parity passed"
 
 
 def t3_06_tracy_build_unit_tests_and_full_teardown() -> tuple[bool, str]:
-    tracy_lib = REPO_ROOT / "vendor" / "tracy" / "tracy.lib"
-    if not tracy_lib.is_file():
-        return False, f"missing {tracy_lib}"
-    ut = run_odin_test(ENGINE_DIR, tracy=True)
+    ut = run_cargo_test(tracy=True)
     if ut.returncode != 0:
-        return False, f"odin test ./src/engine -define:TRACY_ENABLE=true failed: {ut.stderr.strip() or ut.stdout.strip()}"
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_t3_06_") as tmp:
-        tracy_exe = Path(tmp) / "vox_tracy_e2e.exe"
-        bld = build_odin(REPO_ROOT / "src", tracy_exe, tracy=True)
-        if bld.timed_out or bld.returncode != 0:
-            return False, f"tracy build failed: {bld.stderr.strip() or bld.stdout.strip()}"
-        res = run_vox_replay(
-            tracy_exe,
-            FIXTURES_DIR / "e2e_base.ini",
-            FIXTURES_DIR / "e2e_replay_smoke.jsonl",
-            full_teardown=True,
-        )
+        return False, f"cargo test --workspace --features tracy failed: {ut.stderr.strip() or ut.stdout.strip()}"
+    bld = build_cargo_vox(tracy=True)
+    if bld.timed_out or bld.returncode != 0:
+        return False, f"Rust tracy build failed: {bld.stderr.strip() or bld.stdout.strip()}"
+    tracy_exe = REPO_ROOT / "target" / "debug" / "vox.exe"
+    if not tracy_exe.is_file():
+        return False, f"missing built binary {tracy_exe}"
+    res = run_vox_replay(
+        tracy_exe,
+        FIXTURES_DIR / "e2e_base.ini",
+        FIXTURES_DIR / "e2e_replay_smoke.jsonl",
+        full_teardown=True,
+    )
     return validate_vox_run(res, expect_teardown=True, expect_replay_clean=True)
 
 

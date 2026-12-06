@@ -1,0 +1,16 @@
+[package]
+name = "vox-tracy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+tracy = ["dep:tracy-client"]
+
+[dependencies]
+parking_lot.workspace = true
+tracy-client = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

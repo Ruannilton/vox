@@ -1,0 +1,15 @@
+[package]
+name = "vox-framegraph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+tracy = []
+
+[dependencies]
+ash.workspace = true
+vk-mem.workspace = true
+rspirv-reflect.workspace = true
+thiserror.workspace = true

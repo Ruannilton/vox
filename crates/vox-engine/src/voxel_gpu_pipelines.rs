@@ -1,0 +1,587 @@
+use std::ffi::CStr;
+use std::fs;
+use std::path::Path;
+
+use ash::vk;
+use tracing::info;
+
+use crate::config::Config;
+use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_types::DESCRIPTOR_SET_BINDING_COUNT;
+use crate::vulkan::GpuContext;
+
+pub const RT_GBUFFER0_FORMAT: vk::Format = vk::Format::R32G32B32A32_SFLOAT;
+pub const RT_GBUFFER1_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+pub const RT_GBUFFER2_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+pub(crate) fn init_pipelines_and_descriptors(
+    gpu: &GpuContext,
+    config: &Config,
+    swapchain_format: vk::Format,
+    shader_dir: &Path,
+    voxel_gpu: &mut VoxelGpu,
+) -> ash::prelude::VkResult<()> {
+    voxel_gpu.shader_module = load_shader_module(&gpu.device, &shader_dir.join("voxel.spv"))?;
+    voxel_gpu.edit_shader_module = load_shader_module(&gpu.device, &shader_dir.join("edit.spv"))?;
+    voxel_gpu.render_shader_module =
+        load_shader_module(&gpu.device, &shader_dir.join("render.spv"))?;
+    voxel_gpu.heavy_shader_module =
+        load_shader_module(&gpu.device, &shader_dir.join("heavy.spv"))?;
+    voxel_gpu.lod_shader_module = load_shader_module(&gpu.device, &shader_dir.join("lod.spv"))?;
+    voxel_gpu.light_shader_module =
+        load_shader_module(&gpu.device, &shader_dir.join("light.spv"))?;
+
+    voxel_gpu.generation_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.shader_module,
+        c"generate_voxels",
+    )?;
+    voxel_gpu.packing_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.shader_module,
+        c"pack_chunk",
+    )?;
+    voxel_gpu.stamp_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.shader_module,
+        c"stamp_chunk_voxels",
+    )?;
+    voxel_gpu.edit_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.edit_shader_module,
+        c"main",
+    )?;
+
+    voxel_gpu.build_work_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_work_queue",
+    )?;
+    voxel_gpu.finalize_work_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"finalize_work_queue",
+    )?;
+    voxel_gpu.build_work_queue_p2_chunks_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_work_queue_p2_chunks",
+    )?;
+    voxel_gpu.build_work_queue_p2_bricks_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_work_queue_p2_bricks",
+    )?;
+    voxel_gpu.finalize_work_queue_p2_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"finalize_work_queue_p2",
+    )?;
+
+    voxel_gpu.build_heavy_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_queue",
+    )?;
+    voxel_gpu.finalize_heavy_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"finalize_heavy_queue",
+    )?;
+    voxel_gpu.build_heavy_queue_p2_chunks_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_queue_p2_chunks",
+    )?;
+    voxel_gpu.build_heavy_queue_p2_items_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_queue_p2_items",
+    )?;
+    voxel_gpu.finalize_heavy_queue_p2_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"finalize_heavy_queue_p2",
+    )?;
+
+    voxel_gpu.lod_generate_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"lod_generate",
+    )?;
+    voxel_gpu.coarse_stamp_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"lod_stamp_cells",
+    )?;
+    voxel_gpu.coarse_build_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_work_queue",
+    )?;
+    voxel_gpu.coarse_finalize_queue_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"finalize_coarse_work_queue",
+    )?;
+    voxel_gpu.coarse_build_queue_p2_chunks_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_work_queue_p2_chunks",
+    )?;
+    voxel_gpu.coarse_build_queue_p2_regions_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_work_queue_p2_regions",
+    )?;
+    voxel_gpu.coarse_finalize_queue_p2_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"finalize_coarse_work_queue_p2",
+    )?;
+
+    voxel_gpu.light_seed_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.light_shader_module,
+        c"light_seed",
+    )?;
+    voxel_gpu.light_propagate_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.light_shader_module,
+        c"light_propagate",
+    )?;
+
+    voxel_gpu.mesh_prepass_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_brick_mesh",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        false,
+    )?;
+    voxel_gpu.mesh_prepass_p2_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_brick_mesh",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        true,
+    )?;
+    voxel_gpu.mesh_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_brick_mesh",
+        voxel_gpu.render_shader_module,
+        c"shade_voxel",
+        false,
+        false,
+    )?;
+    voxel_gpu.heavy_mesh_prepass_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_meshlet",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        false,
+    )?;
+    voxel_gpu.heavy_mesh_prepass_p2_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_meshlet",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        true,
+    )?;
+    voxel_gpu.heavy_mesh_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_meshlet",
+        voxel_gpu.render_shader_module,
+        c"shade_voxel",
+        false,
+        false,
+    )?;
+    voxel_gpu.coarse_mesh_prepass_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_region_mesh",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        false,
+    )?;
+    voxel_gpu.coarse_mesh_prepass_p2_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_region_mesh",
+        voxel_gpu.render_shader_module,
+        c"depth_prepass",
+        true,
+        true,
+    )?;
+    voxel_gpu.coarse_mesh_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_region_mesh",
+        voxel_gpu.render_shader_module,
+        c"shade_voxel",
+        false,
+        false,
+    )?;
+
+    voxel_gpu.composite_pipeline =
+        create_composite_pipeline(gpu, voxel_gpu.render_shader_module, swapchain_format)?;
+
+    create_and_update_descriptor_set(gpu, config, voxel_gpu)?;
+    info!("Pipelines e descriptor set do voxel engine criados");
+    Ok(())
+}
+
+pub(crate) fn create_composite_pipeline(
+    gpu: &GpuContext,
+    render_shader_module: vk::ShaderModule,
+    swapchain_format: vk::Format,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(render_shader_module)
+            .name(c"composite_vertex"),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(render_shader_module)
+            .name(c"composite_image"),
+    ];
+    let color_formats = [swapchain_format];
+    let mut rendering_info =
+        vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA)];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+
+    let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+        .push_next(&mut rendering_info)
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(gpu.graphics_pipeline_layout);
+
+    let pipelines = unsafe {
+        gpu.device
+            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
+}
+
+pub(crate) fn load_shader_module(
+    device: &ash::Device,
+    path: &Path,
+) -> ash::prelude::VkResult<vk::ShaderModule> {
+    let bytes = fs::read(path).unwrap_or_else(|err| {
+        panic!(
+            "falha ao ler shader SPIR-V '{}': {}",
+            path.display(),
+            err
+        )
+    });
+    assert_eq!(bytes.len() % 4, 0, "SPIR-V invalido em {}", path.display());
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
+    unsafe { device.create_shader_module(&create_info, None) }
+}
+
+pub(crate) fn create_compute_pipeline(
+    gpu: &GpuContext,
+    shader_module: vk::ShaderModule,
+    entry_point: &CStr,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let stage = vk::PipelineShaderStageCreateInfo::default()
+        .stage(vk::ShaderStageFlags::COMPUTE)
+        .module(shader_module)
+        .name(entry_point);
+    let create_info = vk::ComputePipelineCreateInfo::default()
+        .stage(stage)
+        .layout(gpu.compute_pipeline_layout);
+    let pipelines = unsafe {
+        gpu.device
+            .create_compute_pipelines(vk::PipelineCache::null(), &[create_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
+}
+
+fn create_mesh_pipeline(
+    gpu: &GpuContext,
+    mesh_module: vk::ShaderModule,
+    mesh_entry: &CStr,
+    fragment_module: vk::ShaderModule,
+    fragment_entry: &CStr,
+    depth_only: bool,
+    phase_two: bool,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let phase_two_bytes = 1u32.to_ne_bytes();
+    let phase_two_map = [vk::SpecializationMapEntry::default()
+        .constant_id(0)
+        .offset(0)
+        .size(std::mem::size_of::<u32>())];
+    let phase_two_spec = vk::SpecializationInfo::default()
+        .map_entries(&phase_two_map)
+        .data(&phase_two_bytes);
+
+    let mut mesh_stage = vk::PipelineShaderStageCreateInfo::default()
+        .stage(vk::ShaderStageFlags::MESH_EXT)
+        .module(mesh_module)
+        .name(mesh_entry);
+    if phase_two {
+        mesh_stage = mesh_stage.specialization_info(&phase_two_spec);
+    }
+
+    let stages = [
+        mesh_stage,
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(fragment_module)
+            .name(fragment_entry),
+    ];
+
+    let gbuffer_formats = [RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT];
+    let mut rendering_info = if depth_only {
+        vk::PipelineRenderingCreateInfo::default().depth_attachment_format(gpu.depth_format)
+    } else {
+        vk::PipelineRenderingCreateInfo::default()
+            .color_attachment_formats(&gbuffer_formats)
+            .depth_attachment_format(gpu.depth_format)
+    };
+
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = if depth_only {
+        vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(true)
+            .depth_write_enable(true)
+            .depth_compare_op(vk::CompareOp::LESS)
+    } else {
+        vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(true)
+            .depth_write_enable(false)
+            .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL)
+    };
+    let blend_attachments = [
+        vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+        vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+        vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+    ];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+
+    let mut pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+        .push_next(&mut rendering_info)
+        .stages(&stages)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth_stencil)
+        .dynamic_state(&dynamic_state)
+        .layout(gpu.graphics_pipeline_layout);
+    if !depth_only {
+        pipeline_info = pipeline_info.color_blend_state(&color_blend);
+    }
+
+    let pipelines = unsafe {
+        gpu.device
+            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
+}
+
+fn create_and_update_descriptor_set(
+    gpu: &GpuContext,
+    config: &Config,
+    voxel_gpu: &mut VoxelGpu,
+) -> ash::prelude::VkResult<()> {
+    let pool_sizes = [
+        vk::DescriptorPoolSize::default()
+            .ty(vk::DescriptorType::STORAGE_BUFFER)
+            .descriptor_count(DESCRIPTOR_SET_BINDING_COUNT as u32),
+        vk::DescriptorPoolSize::default()
+            .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .descriptor_count(2),
+        vk::DescriptorPoolSize::default()
+            .ty(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+            .descriptor_count(2),
+    ];
+    let pool_info = vk::DescriptorPoolCreateInfo::default()
+        .pool_sizes(&pool_sizes)
+        .max_sets(1);
+    voxel_gpu.descriptor_pool = unsafe { gpu.device.create_descriptor_pool(&pool_info, None)? };
+
+    let set_layouts = [gpu.voxel_set_layout];
+    let allocate_info = vk::DescriptorSetAllocateInfo::default()
+        .descriptor_pool(voxel_gpu.descriptor_pool)
+        .set_layouts(&set_layouts);
+    voxel_gpu.descriptor_set = unsafe { gpu.device.allocate_descriptor_sets(&allocate_info)? }[0];
+
+    let light_pool_handle = if config.legacy_block_light {
+        voxel_gpu.light_pool.handle
+    } else {
+        voxel_gpu.dummy_buffer.handle
+    };
+    let light_jobs_handle = if config.legacy_block_light {
+        voxel_gpu.light_jobs.handle
+    } else {
+        voxel_gpu.dummy_buffer.handle
+    };
+
+    let mut binding_buffers = [voxel_gpu.dummy_buffer.handle; DESCRIPTOR_SET_BINDING_COUNT];
+    binding_buffers[0] = voxel_gpu.scratch.handle;
+    binding_buffers[1] = voxel_gpu.generation_jobs.handle;
+    binding_buffers[2] = voxel_gpu.occupancy_pool.handle;
+    binding_buffers[3] = voxel_gpu.material_plane_pool.handle;
+    binding_buffers[4] = voxel_gpu.chunk_headers.handle;
+    binding_buffers[5] = voxel_gpu.special_voxel_records.handle;
+    binding_buffers[6] = voxel_gpu.visible_chunks.handle;
+    binding_buffers[7] = voxel_gpu.block_registry.handle;
+    binding_buffers[10] = voxel_gpu.mesh_templates.handle;
+    binding_buffers[11] = voxel_gpu.template_vertices.handle;
+    binding_buffers[12] = voxel_gpu.template_triangles.handle;
+    binding_buffers[13] = voxel_gpu.edit_jobs.handle;
+    binding_buffers[14] = voxel_gpu.voxel_edits.handle;
+    binding_buffers[15] = voxel_gpu.edit_results.handle;
+    binding_buffers[16] = voxel_gpu.mirror_export_ring.handle;
+    binding_buffers[17] = voxel_gpu.work_queue.handle;
+    binding_buffers[18] = voxel_gpu.chunk_result_flags.handle;
+    binding_buffers[19] = voxel_gpu.template_uvs.handle;
+    binding_buffers[20] = voxel_gpu.mirror_heightmap_ring.handle;
+    binding_buffers[21] = voxel_gpu.target_highlight_ubo.handle;
+    binding_buffers[22] = voxel_gpu.biome_definitions.handle;
+    binding_buffers[23] = voxel_gpu.biome_noise_layers.handle;
+    binding_buffers[24] = voxel_gpu.biome_globals.handle;
+    binding_buffers[26] = voxel_gpu.chunk_grid.handle;
+    binding_buffers[27] = light_pool_handle;
+    binding_buffers[28] = light_jobs_handle;
+    binding_buffers[29] = voxel_gpu.heavy_templates.handle;
+    binding_buffers[30] = voxel_gpu.template_meshlets.handle;
+    binding_buffers[31] = voxel_gpu.heavy_queue_state.handle;
+    binding_buffers[32] = voxel_gpu.heavy_queue_items.handle;
+    binding_buffers[33] = voxel_gpu.template_colors.handle;
+    binding_buffers[34] = voxel_gpu.coarse_generation_jobs.handle;
+    binding_buffers[35] = voxel_gpu.coarse_occupancy_pool.handle;
+    binding_buffers[36] = voxel_gpu.coarse_material_pool.handle;
+    binding_buffers[37] = voxel_gpu.coarse_chunk_headers.handle;
+    binding_buffers[38] = voxel_gpu.coarse_visible_chunks.handle;
+    binding_buffers[39] = voxel_gpu.coarse_work_queue.handle;
+    binding_buffers[40] = voxel_gpu.light_emitter_definitions.handle;
+    binding_buffers[41] = voxel_gpu.chunk_emitter_masks.handle;
+    binding_buffers[42] = voxel_gpu.sparse_template_descriptors.handle;
+    binding_buffers[43] = voxel_gpu.sparse_bitmasks.handle;
+    binding_buffers[44] = voxel_gpu.sparse_palettes.handle;
+    binding_buffers[45] = voxel_gpu.sparse_color_indices.handle;
+    binding_buffers[46] = voxel_gpu.full_stamp_jobs.handle;
+    binding_buffers[47] = voxel_gpu.full_stamp_edits.handle;
+    binding_buffers[48] = voxel_gpu.coarse_stamp_jobs.handle;
+    binding_buffers[49] = voxel_gpu.coarse_stamp_cells.handle;
+
+    let mut buffer_infos = [vk::DescriptorBufferInfo::default(); DESCRIPTOR_SET_BINDING_COUNT];
+    for (index, &buffer_handle) in binding_buffers.iter().enumerate() {
+        buffer_infos[index] = vk::DescriptorBufferInfo::default()
+            .buffer(buffer_handle)
+            .offset(0)
+            .range(vk::WHOLE_SIZE);
+    }
+    buffer_infos[21] = vk::DescriptorBufferInfo::default()
+        .buffer(voxel_gpu.target_highlight_ubo.handle)
+        .offset(0)
+        .range(voxel_gpu.target_highlight_alignment);
+    buffer_infos[25] = vk::DescriptorBufferInfo::default()
+        .buffer(voxel_gpu.light_globals_ubo.handle)
+        .offset(0)
+        .range(voxel_gpu.light_globals_alignment);
+
+    let image_infos = [
+        vk::DescriptorImageInfo::default()
+            .sampler(voxel_gpu.texture_sampler)
+            .image_view(voxel_gpu.albedo_palette.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+        vk::DescriptorImageInfo::default()
+            .sampler(voxel_gpu.texture_sampler)
+            .image_view(voxel_gpu.pbr_dummy.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+    ];
+
+    let mut writes = Vec::with_capacity(DESCRIPTOR_SET_BINDING_COUNT);
+    for binding_index in 0..DESCRIPTOR_SET_BINDING_COUNT {
+        if binding_index == 8 || binding_index == 9 {
+            writes.push(
+                vk::WriteDescriptorSet::default()
+                    .dst_set(voxel_gpu.descriptor_set)
+                    .dst_binding(binding_index as u32)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&image_infos[binding_index - 8..binding_index - 7]),
+            );
+        } else if binding_index == 21 || binding_index == 25 {
+            writes.push(
+                vk::WriteDescriptorSet::default()
+                    .dst_set(voxel_gpu.descriptor_set)
+                    .dst_binding(binding_index as u32)
+                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+                    .buffer_info(&buffer_infos[binding_index..binding_index + 1]),
+            );
+        } else {
+            writes.push(
+                vk::WriteDescriptorSet::default()
+                    .dst_set(voxel_gpu.descriptor_set)
+                    .dst_binding(binding_index as u32)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&buffer_infos[binding_index..binding_index + 1]),
+            );
+        }
+    }
+
+    unsafe {
+        gpu.device.update_descriptor_sets(&writes, &[]);
+    }
+    Ok(())
+}

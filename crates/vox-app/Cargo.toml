@@ -1,0 +1,29 @@
+[package]
+name = "vulkan-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vox"
+path = "src/main.rs"
+
+[features]
+default = []
+tracy = ["vox-engine/tracy", "vox-tracy/tracy", "vox-framegraph/tracy"]
+glsl-runtime = ["vox-engine/glsl-runtime"]
+
+[dependencies]
+ash.workspace = true
+egui.workspace = true
+glam.workspace = true
+tracing.workspace = true
+vox-engine.workspace = true
+vox-framegraph.workspace = true
+vox-tracy.workspace = true
+vox-ui.workspace = true
+vox-vpack.workspace = true
+winit.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_SystemInformation"] }

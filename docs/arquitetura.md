@@ -1,10 +1,10 @@
 # Motor de Voxels Next-Gen
 
-## Arquitetura Data-Driven com Vulkan 1.4, Compute Assíncrono e Mesh Shaders
+## Arquitetura Data-Driven com Rust (Edition 2024), Vulkan 1.4, Compute Assíncrono e Mesh Shaders
 
-**Versão 3.0 — novembro de 2026** · incorpora a edição de voxels (E1) e o mirror CPU-side (C2)
+**Versão 3.1 — dezembro de 2026** · runtime migrado para Rust (`crates/vox-vpack`, `crates/vox-tracy`, `crates/vox-framegraph`, `crates/vox-ui`, `crates/vox-engine`, `crates/vox-app`) sobre `ash`, `vk-mem`, `winit`, `bevy_ecs`, `glam`, `bytemuck`, `rspirv-reflect`, `egui` e `tracy-client`, mantendo shaders Slang (`src/assets/shaders/`), ferramentas auxiliares Odin (`tools/vpack`, `tools/vox_mod`, `tools/vox_pack`) e C++ (`tools/vox2vmesh`), e simuladores/E2E Python (`tools/sim/`, `tests/e2e_vs34/`).
 
-**Resumo executivo:** este motor inverte o paradigma clássico. Para renderizar, a CPU não sabe o que há dentro de um bloco — ela apenas orquestra onde os dados devem ir. A geometria não é armazenada em memória; ela é fabricada instantaneamente no silício da placa de vídeo, usando Task/Mesh Shaders que leem dicionários de blocos e templates de malha. A v3.0 completa o desenho com o verso dessa moeda: tudo que não é desenho — física, IA de NPCs, ferramentas, persistência — passa a ter onde morar, num mirror CPU-side do mundo (C2). As duas pontas deixam de ser cópias que precisam se reconciliar: a verdade é a função de geração mais o journal de edições (E1), e GPU e RAM são views materializadas dessa mesma fonte. Dois princípios continuam governando tudo: **GPU-driven** (a GPU decide o que existe e o que é desenhado) e **data-driven** (geometria e materiais são dados, não código).
+**Resumo executivo:** este motor inverte o paradigma clássico. Para renderizar, a CPU não sabe o que há dentro de um bloco — ela apenas orquestra onde os dados devem ir. A geometria não é armazenada em memória; ela é fabricada instantaneamente no silício da placa de vídeo, usando Task/Mesh Shaders que leem dicionários de blocos e templates de malha. A v3.0+ completa o desenho com o verso dessa moeda: tudo que não é desenho — física, IA de NPCs, ferramentas, persistência — passa a ter onde morar, num mirror CPU-side do mundo (C2). As duas pontas deixam de ser cópias que precisam se reconciliar: a verdade é a função de geração mais o journal de edições (E1), e GPU e RAM são views materializadas dessa mesma fonte. Dois princípios continuam governando tudo: **GPU-driven** (a GPU decide o que existe e o que é desenhado) e **data-driven** (geometria e materiais são dados, não código).
 
 ## 1. Visão geral do pipeline (macro)
 

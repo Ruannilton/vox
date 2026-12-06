@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vox-vpack",
+    "crates/vox-tracy",
+    "crates/vox-framegraph",
+    "crates/vox-ui",
+    "crates/vox-engine",
+    "crates/vox-app",
+]
+
+[workspace.package]
+version = "0.1.62"
+edition = "2024"
+rust-version = "1.100.1"
+
+[workspace.dependencies]
+winit = "0.30"
+raw-window-handle = "0.6"
+ash = "0.38"
+ash-window = "0.13"
+vk-mem = "0.5"
+
+bevy_ecs = { version = "0.20", default-features = false, features = ["multi_threaded"] }
+glam = { version = "0.29", features = ["bytemuck"] }
+bytemuck = { version = "1.19", features = ["derive", "min_const_generics"] }
+
+rspirv-reflect = "0.9"
+shaderc = "0.9"
+
+egui = "0.31"
+egui-winit = "0.31"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+crc32fast = "1.4"
+parking_lot = "0.12"
+tracy-client = { version = "0.18", default-features = false, features = ["enable", "manual-lifetime", "delayed-init", "ondemand"] }
+windows-sys = { version = "0.59", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+vox-vpack = { path = "crates/vox-vpack" }
+vox-tracy = { path = "crates/vox-tracy" }
+vox-framegraph = { path = "crates/vox-framegraph" }
+vox-ui = { path = "crates/vox-ui" }
+vox-engine = { path = "crates/vox-engine" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+debug = true

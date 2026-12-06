@@ -8,6 +8,7 @@ from pathlib import Path
 
 from common import (
     BIN_DIR,
+    CRATES_DIR,
     DOCS_DIR,
     ENGINE_DIR,
     FIXTURES_DIR,
@@ -22,12 +23,15 @@ from common import (
     _scan_odin_comments_and_strings,
     build_vox_tools_into,
     check_odin_agents_rules,
+    check_rust_agents_rules,
     compile_shader,
     create_synthetic_mod,
     disassemble_spirv,
     find_tool,
+    run_cargo_test,
     run_cmd,
     run_odin_probe,
+    run_odin_test,
     run_vox_replay,
     validate_spirv,
     validate_vox_run,
@@ -107,7 +111,7 @@ def _parse_simple_frontmatter(text: str) -> dict[str, object]:
 
 
 def t2_fa1_01_vs34_odin_files_and_repo_todos_agents_rules() -> tuple[bool, str]:
-    vs34_targets = [
+    vs34_odin_targets = [
         VPACK_DIR / "types.odin",
         VPACK_DIR / "vmod_format.odin",
         VPACK_DIR / "vpack_format.odin",
@@ -117,21 +121,25 @@ def t2_fa1_01_vs34_odin_files_and_repo_todos_agents_rules() -> tuple[bool, str]:
         REPO_ROOT / "tools" / "vox_pack" / "main.odin",
         REPO_ROOT / "tools" / "vox_pack" / "resolver.odin",
         REPO_ROOT / "tools" / "vox_pack" / "builder.odin",
-        ENGINE_DIR / "voxel_multiblock.odin",
-        ENGINE_DIR / "multiblock_test.odin",
+    ]
+    vs34_rust_targets = [
+        ENGINE_DIR / "voxel_multiblock.rs",
+        ENGINE_DIR / "structure_tree.rs",
     ]
     violations: list[str] = []
-    for path in vs34_targets:
+    for path in vs34_odin_targets:
         ok, file_viols = check_odin_agents_rules(path)
+        if not ok:
+            violations.extend(file_viols)
+    for path in vs34_rust_targets:
+        ok, file_viols = check_rust_agents_rules(path)
         if not ok:
             violations.extend(file_viols)
 
     untagged_todos: list[str] = []
-    scan_roots = [SRC_DIR, REPO_ROOT / "tools"]
-    for root in scan_roots:
-        if not root.is_dir():
-            continue
-        for odin_file in sorted(root.rglob("*.odin")):
+    tools_root = REPO_ROOT / "tools"
+    if tools_root.is_dir():
+        for odin_file in sorted(tools_root.rglob("*.odin")):
             rel = odin_file.relative_to(REPO_ROOT)
             text = odin_file.read_text(encoding="utf-8", errors="replace")
             comments, stripped_code = _scan_odin_comments_and_strings(text)
@@ -141,12 +149,19 @@ def t2_fa1_01_vs34_odin_files_and_repo_todos_agents_rules() -> tuple[bool, str]:
             for line_no, raw_line in enumerate(stripped_code.splitlines(), 1):
                 if re.search(r"\bTODO\b", raw_line) and not re.search(r"TODO\((VS|BLK)-\d+\)", raw_line):
                     untagged_todos.append(f"{rel}:{line_no}: {raw_line.strip()[:60]}")
+    if CRATES_DIR.is_dir():
+        for rs_file in sorted(CRATES_DIR.rglob("*.rs")):
+            rel = rs_file.relative_to(REPO_ROOT)
+            text = rs_file.read_text(encoding="utf-8", errors="replace")
+            for line_no, raw_line in enumerate(text.splitlines(), 1):
+                if re.search(r"\bTODO\b", raw_line) and not re.search(r"TODO\((VS|BLK)-\d+\)", raw_line):
+                    untagged_todos.append(f"{rel}:{line_no}: {raw_line.strip()[:60]}")
 
     if untagged_todos:
         violations.extend(f"untagged TODO in {u}" for u in untagged_todos[:5])
     if violations:
         return False, "; ".join(violations[:8])
-    return True, f"verified {len(vs34_targets)} VS-34 Odin files and 0 untagged TODOs across src/ and tools/"
+    return True, f"verified {len(vs34_odin_targets)} Odin tool files, {len(vs34_rust_targets)} Rust engine files, and 0 untagged TODOs"
 
 
 def t2_fa1_02_obsidian_frontmatter_enums_counts_and_wikilinks() -> tuple[bool, str]:
@@ -739,11 +754,8 @@ def t2_fa4_03_push_constants_within_128_byte_vulkan_minimum() -> tuple[bool, str
     code = """package main
 import "core:fmt"
 import vpack "vox:vpack"
-import engine "vox:engine"
 
 main :: proc() {
-    assert(size_of(engine.VoxelPushConstants) <= 128)
-    assert(size_of(engine.VoxelPushConstants) == 96)
     assert(size_of(vpack.StampChunkJob) == 16)
     assert(size_of(vpack.CoarseStampJob) == 16)
     fmt.println("PUSH_CONST_ABI_OK")
@@ -754,7 +766,10 @@ main :: proc() {
     if res.timed_out:
         return False, "PushConstants ABI probe timed out"
     if res.returncode != 0 or "PUSH_CONST_ABI_OK" not in res.stdout:
-        return False, f"PushConstants / StampJob ABI probe failed: {res.stderr.strip() or res.stdout.strip()}"
+        return False, f"vpack StampJob ABI probe failed: {res.stderr.strip() or res.stdout.strip()}"
+    rust_abi = run_cargo_test(package="vox-engine", test_filter="test_gpu_struct_abi_layouts")
+    if rust_abi.timed_out or rust_abi.returncode != 0:
+        return False, f"Rust VoxelPushConstants ABI test failed: {rust_abi.stderr.strip() or rust_abi.stdout.strip()}"
     return True, "VoxelPushConstants == 96 B (<= 128 B Vulkan minimum) and StampJob == 16 B verified"
 
 
@@ -866,280 +881,37 @@ def t2_fa4_05_lod_stamp_cells_bounds_and_empty_flag_contract() -> tuple[bool, st
 
 
 def t2_fa5_01_event_mask_zero_no_dispatch() -> tuple[bool, str]:
-    code = """package main
-import "core:fmt"
-import engine "vox:engine"
-
-silent_events := 0
-subscribed_events := 0
-
-silent_on_event :: proc(ve: ^engine.VoxelEngine, handle: engine.MultiblockHandle, event: engine.MultiblockEvent) {
-    silent_events += 1
-}
-
-sub_on_event :: proc(ve: ^engine.VoxelEngine, handle: engine.MultiblockHandle, event: engine.MultiblockEvent) {
-    subscribed_events += 1
-}
-
-main :: proc() {
-    ve := new(engine.VoxelEngine)
-    defer free(ve)
-    engine.multiblock_init(ve)
-    defer engine.multiblock_destroy(ve)
-
-    engine.multiblock_register_handler(ve, "e2e_silent", engine.StructureHandler{on_event = silent_on_event})
-    engine.multiblock_register_handler(ve, "e2e_sub", engine.StructureHandler{on_event = sub_on_event})
-
-    silent_h := engine.multiblock_spawn(ve, 0, {4, 30, 4}, 0, 1, "e2e_silent", 0)
-    sub_h := engine.multiblock_spawn(
-        ve,
-        0,
-        {12, 30, 4},
-        0,
-        2,
-        "e2e_sub",
-        engine.STRUCTURE_EVENT_ON_SPAWN | engine.STRUCTURE_EVENT_ON_BROKEN | engine.STRUCTURE_EVENT_ON_TICK,
-    )
-    engine.multiblock_emit_voxel(ve, silent_h, {4, 30, 4}, 3)
-    engine.multiblock_emit_voxel(ve, sub_h, {12, 30, 4}, 3)
-
-    ve.active_chunks[engine.ChunkCoordinate{0, 0, 0}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {0, 0, 0})
-    engine.multiblock_on_external_voxel_edit(ve, {4, 30, 4}, 3, 0)
-    engine.multiblock_on_external_voxel_edit(ve, {12, 30, 4}, 3, 0)
-    engine.multiblock_gameplay_update(ve, 1000)
-
-    _, still_occupied := engine.multiblock_get_voxel(ve, silent_h, {4, 30, 4})
-    assert(!still_occupied)
-    assert(silent_events == 0)
-    assert(subscribed_events >= 1)
-    fmt.println("FA5_EVENT_MASK_ZERO_OK")
-}
-"""
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_fa5_01_") as tmp:
-        res = run_odin_probe(code, Path(tmp))
-    if res.timed_out:
-        return False, "event_mask == 0 probe timed out"
-    if res.returncode != 0 or "FA5_EVENT_MASK_ZERO_OK" not in res.stdout:
-        return False, f"event_mask == 0 probe failed: {res.stderr.strip() or res.stdout.strip()}"
+    res = run_cargo_test(package="vox-engine", test_filter="test_multiblock_pubsub_selective")
+    if res.timed_out or res.returncode != 0:
+        return False, f"event_mask == 0 test failed: {res.stderr.strip() or res.stdout.strip()}"
     return True, "event_mask == 0 zero-dispatch selective Pub/Sub boundary verified"
 
 
 def t2_fa5_02_active_chunk_count_zero_unload_cleanup() -> tuple[bool, str]:
-    code = """package main
-import "core:fmt"
-import "core:mem"
-import engine "vox:engine"
-
-unload_calls := 0
-
-track_on_unload :: proc(ve: ^engine.VoxelEngine, handle: engine.MultiblockHandle) {
-    unload_calls += 1
-}
-
-main :: proc() {
-    tracker: mem.Tracking_Allocator
-    mem.tracking_allocator_init(&tracker, context.allocator)
-    defer mem.tracking_allocator_destroy(&tracker)
-    context.allocator = mem.tracking_allocator(&tracker)
-
-    ve := new(engine.VoxelEngine)
-    defer free(ve)
-    engine.multiblock_init(ve)
-    engine.multiblock_register_handler(ve, "e2e_unload", engine.StructureHandler{on_unload = track_on_unload})
-
-    h := engine.multiblock_spawn(ve, 0, {30, 30, 5}, 0, 11, "e2e_unload", 0)
-    engine.multiblock_emit_voxel(ve, h, {30, 30, 5}, 3)
-    engine.multiblock_emit_voxel(ve, h, {33, 30, 5}, 3)
-    engine.multiblock_set_voxel(ve, h, {66, 30, 5}, 16)
-
-    ve.active_chunks[engine.ChunkCoordinate{0, 0, 0}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {0, 0, 0})
-    ve.active_chunks[engine.ChunkCoordinate{1, 0, 0}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {1, 0, 0})
-
-    hdr := engine.multiblock_get_header(ve, h)
-    assert(hdr != nil && hdr.active_chunk_count == 2)
-
-    delete_key(&ve.active_chunks, engine.ChunkCoordinate{0, 0, 0})
-    engine.multiblock_on_chunk_unloaded(ve, {0, 0, 0})
-    assert(unload_calls == 0)
-    hdr = engine.multiblock_get_header(ve, h)
-    assert(hdr != nil && hdr.active_chunk_count == 1)
-
-    delete_key(&ve.active_chunks, engine.ChunkCoordinate{1, 0, 0})
-    engine.multiblock_on_chunk_unloaded(ve, {1, 0, 0})
-    assert(unload_calls == 1)
-    assert(engine.multiblock_get_header(ve, h) == nil)
-    assert(len(ve.multiblock.pending_chunk_mutations) == 0)
-
-    engine.multiblock_destroy(ve)
-    delete(ve.active_chunks)
-    for _, q in ve.edit.pending {
-        delete(q)
-    }
-    delete(ve.edit.pending)
-    delete(ve.edit.queue)
-    delete(ve.edit.lookup)
-
-    assert(len(tracker.allocation_map) == 0)
-    assert(tracker.current_memory_allocated == 0)
-    fmt.println("FA5_UNLOAD_ZERO_LEAK_OK")
-}
-"""
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_fa5_02_") as tmp:
-        res = run_odin_probe(code, Path(tmp))
-    if res.timed_out:
-        return False, "unload cleanup probe timed out"
-    if res.returncode != 0 or "FA5_UNLOAD_ZERO_LEAK_OK" not in res.stdout:
-        return False, f"active_chunk_count == 0 unload cleanup probe failed: {res.stderr.strip() or res.stdout.strip()}"
+    res = run_cargo_test(package="vox-engine", test_filter="test_multiblock_unload_cleanup_no_leaks")
+    if res.timed_out or res.returncode != 0:
+        return False, f"active_chunk_count == 0 unload cleanup test failed: {res.stderr.strip() or res.stdout.strip()}"
     return True, "active_chunk_count == 0 unload cleanup and zero-leak tracking verified"
 
 
 def t2_fa5_03_inactive_chunk_pending_mutations_drain() -> tuple[bool, str]:
-    code = """package main
-import "core:fmt"
-import engine "vox:engine"
-
-main :: proc() {
-    ve := new(engine.VoxelEngine)
-    defer free(ve)
-    engine.multiblock_init(ve)
-    defer engine.multiblock_destroy(ve)
-
-    h := engine.multiblock_spawn(ve, 0, {30, 10, 10}, 0, 22, "", 0)
-    engine.multiblock_emit_voxel(ve, h, {30, 10, 10}, 3)
-    engine.multiblock_emit_voxel(ve, h, {35, 10, 10}, 3)
-
-    ve.active_chunks[engine.ChunkCoordinate{0, 0, 0}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {0, 0, 0})
-
-    engine.multiblock_set_voxel(ve, h, {35, 10, 10}, 16)
-    assert(engine.ChunkCoordinate{1, 0, 0} in ve.multiblock.pending_chunk_mutations)
-    assert(len(ve.edit.queue) == 0)
-
-    blk, occ := engine.multiblock_get_voxel(ve, h, {35, 10, 10})
-    assert(occ && blk == 16)
-
-    ve.active_chunks[engine.ChunkCoordinate{1, 0, 0}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {1, 0, 0})
-
-    assert(!(engine.ChunkCoordinate{1, 0, 0} in ve.multiblock.pending_chunk_mutations))
-    assert(len(ve.edit.queue) == 1)
-    assert(ve.edit.queue[0].world_voxel == [3]i32{35, 10, 10} && ve.edit.queue[0].block_id == 16)
-    fmt.println("FA5_PENDING_DRAIN_OK")
-}
-"""
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_fa5_03_") as tmp:
-        res = run_odin_probe(code, Path(tmp))
-    if res.timed_out:
-        return False, "pending_chunk_mutations probe timed out"
-    if res.returncode != 0 or "FA5_PENDING_DRAIN_OK" not in res.stdout:
-        return False, f"pending_chunk_mutations drain probe failed: {res.stderr.strip() or res.stdout.strip()}"
+    res = run_cargo_test(package="vox-engine", test_filter="test_multiblock_inactive_chunk_pending_mutations")
+    if res.timed_out or res.returncode != 0:
+        return False, f"pending_chunk_mutations drain test failed: {res.stderr.strip() or res.stdout.strip()}"
     return True, "inactive chunk pending_chunk_mutations queue & activation drain verified"
 
 
 def t2_fa5_04_bfs6_empty_roots_and_single_voxel_boundary() -> tuple[bool, str]:
-    code = """package main
-import "core:fmt"
-import engine "vox:engine"
-
-main :: proc() {
-    ve := new(engine.VoxelEngine)
-    defer free(ve)
-    engine.multiblock_init(ve)
-    defer engine.multiblock_destroy(ve)
-
-    h := engine.multiblock_spawn(ve, 0, {0, 0, 0}, 0, 33, "", 0)
-    engine.multiblock_emit_voxel(ve, h, {0, 0, 0}, 3)
-    engine.multiblock_emit_voxel(ve, h, {1, 0, 0}, 3)
-    engine.multiblock_emit_voxel(ve, h, {2, 0, 0}, 3)
-    engine.multiblock_emit_voxel(ve, h, {1, 1, 0}, 3)
-
-    hdr := engine.multiblock_get_header(ve, h)
-    assert(hdr != nil)
-
-    disconnected: [dynamic][3]i32
-    defer delete(disconnected)
-
-    engine.multiblock_find_disconnected_bfs6(&ve.multiblock, hdr, nil, &disconnected)
-    assert(len(disconnected) == 4)
-
-    h_single := engine.multiblock_spawn(ve, 0, {10, 0, 0}, 0, 34, "", 0)
-    engine.multiblock_emit_voxel(ve, h_single, {10, 0, 0}, 3)
-    hdr_single := engine.multiblock_get_header(ve, h_single)
-    clear(&disconnected)
-    engine.multiblock_find_disconnected_bfs6(&ve.multiblock, hdr_single, [][3]i32{{10, 0, 0}}, &disconnected)
-    assert(len(disconnected) == 0)
-    clear(&disconnected)
-    engine.multiblock_find_disconnected_bfs6(&ve.multiblock, hdr_single, [][3]i32{{11, 0, 0}}, &disconnected)
-    assert(len(disconnected) == 1)
-
-    engine.multiblock_remove_voxel(ve, h, {1, 0, 0})
-    hdr = engine.multiblock_get_header(ve, h)
-    clear(&disconnected)
-    engine.multiblock_find_disconnected_bfs6(&ve.multiblock, hdr, [][3]i32{{0, 0, 0}}, &disconnected)
-    assert(len(disconnected) == 2)
-    fmt.println("FA5_BFS6_BOUNDARY_OK")
-}
-"""
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_fa5_04_") as tmp:
-        res = run_odin_probe(code, Path(tmp))
-    if res.timed_out:
-        return False, "BFS6 probe timed out"
-    if res.returncode != 0 or "FA5_BFS6_BOUNDARY_OK" not in res.stdout:
-        return False, f"BFS6 boundary probe failed: {res.stderr.strip() or res.stdout.strip()}"
-    return True, "multiblock_find_disconnected_bfs6 empty-roots, single-voxel, and cut-chain boundaries verified"
+    res = run_cargo_test(package="vox-engine", test_filter="test_multiblock_bfs6_disconnection")
+    if res.timed_out or res.returncode != 0:
+        return False, f"BFS6 boundary test failed: {res.stderr.strip() or res.stdout.strip()}"
+    return True, "find_disconnected_bfs6 empty-roots, single-voxel, and cut-chain boundaries verified"
 
 
 def t2_fa5_05_negative_world_coords_multiblock_chunk_split() -> tuple[bool, str]:
-    code = """package main
-import "core:fmt"
-import engine "vox:engine"
-
-main :: proc() {
-    ve := new(engine.VoxelEngine)
-    defer free(ve)
-    engine.multiblock_init(ve)
-    defer engine.multiblock_destroy(ve)
-
-    coords := [][3]i32{{-1, 30, -1}, {0, 30, -1}, {-1, 30, 0}, {0, 30, 0}, {-33, 30, -33}}
-    h := engine.multiblock_spawn(ve, 0, {-1, 30, -1}, 0, 44, "", 0)
-    for c in coords {
-        engine.multiblock_emit_voxel(ve, h, c, 3)
-    }
-
-    ve.active_chunks[engine.ChunkCoordinate{-1, 0, -1}] = engine.ChunkRecord{state = .RENDERABLE}
-    engine.multiblock_on_chunk_activated(ve, {-1, 0, -1})
-
-    hdr := engine.multiblock_get_header(ve, h)
-    assert(hdr != nil)
-    assert(hdr.active_chunk_count == 1)
-    assert(hdr.bounds.min == [3]i32{-33, 30, -33})
-    assert(hdr.bounds.max == [3]i32{0, 30, 0})
-
-    for c in coords {
-        blk, occ := engine.multiblock_get_voxel(ve, h, c)
-        assert(occ && blk == 3)
-    }
-
-    engine.multiblock_set_voxel(ve, h, {-33, 30, -33}, 16)
-    engine.multiblock_set_voxel(ve, h, {0, 30, 0}, 16)
-    assert(engine.ChunkCoordinate{-2, 0, -2} in ve.multiblock.pending_chunk_mutations)
-    assert(engine.ChunkCoordinate{0, 0, 0} in ve.multiblock.pending_chunk_mutations)
-
-    delete_key(&ve.active_chunks, engine.ChunkCoordinate{-1, 0, -1})
-    engine.multiblock_on_chunk_unloaded(ve, {-1, 0, -1})
-    assert(engine.multiblock_get_header(ve, h) == nil)
-    fmt.println("FA5_NEG_SPLIT_OK")
-}
-"""
-    with tempfile.TemporaryDirectory(prefix="vox_e2e_fa5_05_") as tmp:
-        res = run_odin_probe(code, Path(tmp))
-    if res.timed_out:
-        return False, "negative world-coords split probe timed out"
-    if res.returncode != 0 or "FA5_NEG_SPLIT_OK" not in res.stdout:
-        return False, f"negative world-coords split probe failed: {res.stderr.strip() or res.stdout.strip()}"
+    res = run_cargo_test(package="vox-engine", test_filter="test_multiblock_negative_world_coords_chunk_split")
+    if res.timed_out or res.returncode != 0:
+        return False, f"negative world-coords split test failed: {res.stderr.strip() or res.stdout.strip()}"
     return True, "negative world-coordinate multi-chunk multiblock split verified"
 
 

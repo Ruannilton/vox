@@ -1,0 +1,151 @@
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliOptions {
+    pub record_enabled: bool,
+    pub record_path: Option<PathBuf>,
+    pub replay_path: Option<PathBuf>,
+    pub exit_after_replay: bool,
+    pub full_teardown: bool,
+    pub disable_async_compute: bool,
+    pub config_path: Option<PathBuf>,
+    pub pack_path_override: Option<PathBuf>,
+    pub conflicting_record_flags: bool,
+}
+
+impl Default for CliOptions {
+    fn default() -> Self {
+        Self {
+            record_enabled: true,
+            record_path: None,
+            replay_path: None,
+            exit_after_replay: false,
+            full_teardown: false,
+            disable_async_compute: false,
+            config_path: None,
+            pack_path_override: None,
+            conflicting_record_flags: false,
+        }
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum CliError {
+    #[error("Flag {flag} exige um caminho")]
+    MissingPathArgument { flag: &'static str },
+}
+
+impl CliOptions {
+    pub fn parse_env() -> Result<Self, CliError> {
+        Self::parse_from_args(std::env::args().skip(1))
+    }
+
+    pub fn parse_from_args<I: IntoIterator<Item = String>>(args: I) -> Result<Self, CliError> {
+        let arguments: Vec<String> = args.into_iter().collect();
+        let mut options = CliOptions::default();
+        let mut record_explicit = false;
+        let mut index = 0usize;
+
+        while index < arguments.len() {
+            match arguments[index].as_str() {
+                "--record" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument { flag: "--record" })?;
+                    options.record_path = Some(PathBuf::from(value));
+                    record_explicit = true;
+                }
+                "--no-record" => {
+                    options.record_enabled = false;
+                }
+                "--replay" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument { flag: "--replay" })?;
+                    options.replay_path = Some(PathBuf::from(value));
+                }
+                "--exit-after-replay" => {
+                    options.exit_after_replay = true;
+                }
+                "--full-teardown" => {
+                    options.full_teardown = true;
+                }
+                "--no-async-compute" | "--disable-async-compute" => {
+                    options.disable_async_compute = true;
+                }
+                "--config" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument { flag: "--config" })?;
+                    options.config_path = Some(PathBuf::from(value));
+                }
+                "--pack" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
+                    options.pack_path_override = Some(PathBuf::from(value));
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+
+        if record_explicit {
+            if !options.record_enabled {
+                options.conflicting_record_flags = true;
+            }
+            options.record_enabled = true;
+        }
+
+        Ok(options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_all_flags_and_record_conflict_rule() {
+        let args = vec![
+            "--no-record",
+            "--record",
+            "out.jsonl",
+            "--replay",
+            "in.jsonl",
+            "--exit-after-replay",
+            "--full-teardown",
+            "--no-async-compute",
+            "--config",
+            "custom.ini",
+            "--pack",
+            "custom.vpack",
+        ]
+        .into_iter()
+        .map(String::from);
+
+        let parsed = CliOptions::parse_from_args(args).expect("parse deve suceder");
+        assert!(parsed.record_enabled);
+        assert!(parsed.conflicting_record_flags);
+        assert_eq!(parsed.record_path, Some(PathBuf::from("out.jsonl")));
+        assert_eq!(parsed.replay_path, Some(PathBuf::from("in.jsonl")));
+        assert!(parsed.exit_after_replay);
+        assert!(parsed.full_teardown);
+        assert!(parsed.disable_async_compute);
+        assert_eq!(parsed.config_path, Some(PathBuf::from("custom.ini")));
+        assert_eq!(parsed.pack_path_override, Some(PathBuf::from("custom.vpack")));
+    }
+
+    #[test]
+    fn cli_rejects_missing_path_arguments() {
+        let err = CliOptions::parse_from_args(vec!["--config".to_owned()])
+            .expect_err("esperado erro de argumento faltando");
+        assert_eq!(err, CliError::MissingPathArgument { flag: "--config" });
+    }
+}

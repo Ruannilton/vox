@@ -1,0 +1,866 @@
+use std::mem::size_of;
+use std::path::Path;
+use std::ptr;
+
+use ash::vk;
+use tracing::info;
+
+use crate::config::Config;
+use crate::voxel_assets::VoxelAssets;
+use crate::voxel_gpu_pipelines::{create_composite_pipeline, init_pipelines_and_descriptors};
+use crate::voxel_gpu_uploads::upload_initial_assets;
+use crate::voxel_types::{
+    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition, CHUNK_EMITTER_MASK_WORDS_PER_SLOT,
+    CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT, COARSE_CELL_COUNT,
+    COARSE_CHUNKS_PER_BATCH, COARSE_OCCUPANCY_WORDS_PER_SLOT, ChunkGenerationJob, ChunkHeader,
+    CoarseChunkHeader, CoarseGenerationJob, CoarseStampJob, EditChunkJob, HEAVY_QUEUE_CAPACITY,
+    HeavyTemplate, HeavyWorkItem, HiZGlobals, LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X,
+    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR,
+    LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals, LightJob, MATERIAL_WORDS_PER_CHUNK,
+    MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_FLUSH,
+    MAX_LIGHT_JOBS_PER_FLUSH, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, NEIGHBOR_SLOT_INVALID,
+    OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK, SparseTemplateDescriptor,
+    SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo, TemplateMeshlet, VisibleChunk,
+    VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
+};
+use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, fill_buffer_zero};
+
+pub struct VoxelGpu {
+    pub scratch: GpuBuffer,
+    pub generation_jobs: GpuBuffer,
+    pub full_stamp_jobs: GpuBuffer,
+    pub full_stamp_edits: GpuBuffer,
+    pub occupancy_pool: GpuBuffer,
+    pub material_plane_pool: GpuBuffer,
+    pub chunk_headers: GpuBuffer,
+    pub special_voxel_records: GpuBuffer,
+    pub block_registry: GpuBuffer,
+    pub visible_chunks: GpuBuffer,
+    pub mesh_templates: GpuBuffer,
+    pub template_vertices: GpuBuffer,
+    pub template_triangles: GpuBuffer,
+    pub template_uvs: GpuBuffer,
+    pub template_colors: GpuBuffer,
+    pub heavy_templates: GpuBuffer,
+    pub template_meshlets: GpuBuffer,
+    pub heavy_queue_state: GpuBuffer,
+    pub heavy_queue_items: GpuBuffer,
+    pub heavy_queue_readback: GpuBuffer,
+    pub work_queue: GpuBuffer,
+    pub edit_jobs: GpuBuffer,
+    pub voxel_edits: GpuBuffer,
+    pub edit_results: GpuBuffer,
+    pub mirror_export_ring: GpuBuffer,
+    pub mirror_heightmap_ring: GpuBuffer,
+    pub chunk_result_flags: GpuBuffer,
+    pub biome_definitions: GpuBuffer,
+    pub biome_noise_layers: GpuBuffer,
+    pub biome_globals: GpuBuffer,
+    pub target_highlight_ubo: GpuBuffer,
+    pub target_highlight_alignment: vk::DeviceSize,
+    pub chunk_grid: GpuBuffer,
+    pub sparse_template_descriptors: GpuBuffer,
+    pub sparse_bitmasks: GpuBuffer,
+    pub sparse_palettes: GpuBuffer,
+    pub sparse_color_indices: GpuBuffer,
+    pub coarse_generation_jobs: GpuBuffer,
+    pub coarse_stamp_jobs: GpuBuffer,
+    pub coarse_stamp_cells: GpuBuffer,
+    pub coarse_occupancy_pool: GpuBuffer,
+    pub coarse_material_pool: GpuBuffer,
+    pub coarse_chunk_headers: GpuBuffer,
+    pub coarse_visible_chunks: GpuBuffer,
+    pub coarse_work_queue: GpuBuffer,
+    pub light_globals_ubo: GpuBuffer,
+    pub light_globals_alignment: vk::DeviceSize,
+    pub light_pool: GpuBuffer,
+    pub light_jobs: GpuBuffer,
+    pub light_emitter_definitions: GpuBuffer,
+    pub chunk_emitter_masks: GpuBuffer,
+    pub dummy_buffer: GpuBuffer,
+    pub rt_globals_ubo: GpuBuffer,
+    pub rt_globals_alignment: vk::DeviceSize,
+    pub hiz_globals_ubo: GpuBuffer,
+    pub hiz_globals_alignment: vk::DeviceSize,
+    pub hiz_rejected_dummy: GpuBuffer,
+    pub albedo_palette: GpuImage,
+    pub albedo_mip_levels: u32,
+    pub pbr_dummy: GpuImage,
+    pub texture_sampler: vk::Sampler,
+    pub descriptor_pool: vk::DescriptorPool,
+    pub descriptor_set: vk::DescriptorSet,
+    pub shader_module: vk::ShaderModule,
+    pub edit_shader_module: vk::ShaderModule,
+    pub render_shader_module: vk::ShaderModule,
+    pub heavy_shader_module: vk::ShaderModule,
+    pub lod_shader_module: vk::ShaderModule,
+    pub light_shader_module: vk::ShaderModule,
+    pub generation_pipeline: vk::Pipeline,
+    pub packing_pipeline: vk::Pipeline,
+    pub stamp_pipeline: vk::Pipeline,
+    pub edit_pipeline: vk::Pipeline,
+    pub build_work_queue_pipeline: vk::Pipeline,
+    pub finalize_work_queue_pipeline: vk::Pipeline,
+    pub build_work_queue_p2_chunks_pipeline: vk::Pipeline,
+    pub build_work_queue_p2_bricks_pipeline: vk::Pipeline,
+    pub finalize_work_queue_p2_pipeline: vk::Pipeline,
+    pub build_heavy_queue_pipeline: vk::Pipeline,
+    pub finalize_heavy_queue_pipeline: vk::Pipeline,
+    pub build_heavy_queue_p2_chunks_pipeline: vk::Pipeline,
+    pub build_heavy_queue_p2_items_pipeline: vk::Pipeline,
+    pub finalize_heavy_queue_p2_pipeline: vk::Pipeline,
+    pub lod_generate_pipeline: vk::Pipeline,
+    pub coarse_stamp_pipeline: vk::Pipeline,
+    pub coarse_build_queue_pipeline: vk::Pipeline,
+    pub coarse_finalize_queue_pipeline: vk::Pipeline,
+    pub coarse_build_queue_p2_chunks_pipeline: vk::Pipeline,
+    pub coarse_build_queue_p2_regions_pipeline: vk::Pipeline,
+    pub coarse_finalize_queue_p2_pipeline: vk::Pipeline,
+    pub light_seed_pipeline: vk::Pipeline,
+    pub light_propagate_pipeline: vk::Pipeline,
+    pub mesh_pipeline: vk::Pipeline,
+    pub mesh_prepass_pipeline: vk::Pipeline,
+    pub mesh_prepass_p2_pipeline: vk::Pipeline,
+    pub heavy_mesh_pipeline: vk::Pipeline,
+    pub heavy_mesh_prepass_pipeline: vk::Pipeline,
+    pub heavy_mesh_prepass_p2_pipeline: vk::Pipeline,
+    pub coarse_mesh_pipeline: vk::Pipeline,
+    pub coarse_mesh_prepass_pipeline: vk::Pipeline,
+    pub coarse_mesh_prepass_p2_pipeline: vk::Pipeline,
+    pub composite_pipeline: vk::Pipeline,
+    pub compute_command_pool: vk::CommandPool,
+    pub compute_command_buffers: Vec<vk::CommandBuffer>,
+    pub coarse_command_pool: vk::CommandPool,
+    pub coarse_command_buffers: Vec<vk::CommandBuffer>,
+}
+
+impl VoxelGpu {
+    pub fn create(
+        gpu: &GpuContext,
+        config: &Config,
+        assets: &VoxelAssets,
+        swapchain_format: vk::Format,
+        shader_dir: &Path,
+    ) -> ash::prelude::VkResult<Self> {
+        info!("Inicializando recursos GPU do voxel engine");
+
+        let pool_info = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(gpu.queues.compute.family_index)
+            .flags(
+                vk::CommandPoolCreateFlags::TRANSIENT
+                    | vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
+            );
+        let compute_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+        let allocate_info = vk::CommandBufferAllocateInfo::default()
+            .command_pool(compute_command_pool)
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_buffer_count(config.batches_in_flight);
+        let compute_command_buffers =
+            unsafe { gpu.device.allocate_command_buffers(&allocate_info)? };
+
+        let coarse_command_pool = unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+        let coarse_allocate_info = vk::CommandBufferAllocateInfo::default()
+            .command_pool(coarse_command_pool)
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_buffer_count(COARSE_BATCHES_IN_FLIGHT as u32);
+        let coarse_command_buffers =
+            unsafe { gpu.device.allocate_command_buffers(&coarse_allocate_info)? };
+
+        let alignment = (256 as vk::DeviceSize).max(gpu.min_uniform_buffer_offset_alignment);
+
+        let scratch = GpuBuffer::create(
+            gpu,
+            (config.scratch_chunks as u64) * (CHUNK_VOXEL_COUNT as u64) * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let generation_jobs = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.scratch_chunks as u64) * (size_of::<ChunkGenerationJob>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let full_stamp_jobs = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.scratch_chunks as u64) * (size_of::<StampChunkJob>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let full_stamp_edits = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.batches_in_flight as u64)
+                * (MAX_STAMP_EDITS_PER_BATCH as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let occupancy_pool = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (OCCUPANCY_WORDS_PER_CHUNK as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_SRC
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let material_plane_pool = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (MATERIAL_WORDS_PER_CHUNK as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let chunk_headers = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64) * (size_of::<ChunkHeader>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let special_voxel_records = GpuBuffer::create(
+            gpu,
+            (config.resident_slots as u64)
+                * (SPECIAL_RECORDS_PER_CHUNK as u64)
+                * (size_of::<SpecialVoxelRecord>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let block_registry = GpuBuffer::create(
+            gpu,
+            ((assets.registry.len() as u64) * (size_of::<BlockDefinition>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let visible_chunks = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.visible_capacity as u64)
+                * (size_of::<VisibleChunk>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let mesh_templates = GpuBuffer::create(
+            gpu,
+            ((assets.templates.len() as u64) * (size_of::<MeshTemplate>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let template_vertices = GpuBuffer::create(
+            gpu,
+            ((assets.vertices.len() as u64) * (size_of::<[f32; 4]>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_SRC
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let template_triangles = GpuBuffer::create(
+            gpu,
+            ((assets.triangles.len() as u64) * (size_of::<u32>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let template_uvs = GpuBuffer::create(
+            gpu,
+            ((assets.uvs.len() as u64) * (size_of::<[f32; 2]>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_SRC
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let template_colors = GpuBuffer::create(
+            gpu,
+            ((assets.colors.len() as u64) * (size_of::<u32>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let heavy_templates = GpuBuffer::create(
+            gpu,
+            ((assets.heavy_templates.len() as u64) * (size_of::<HeavyTemplate>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let template_meshlets = GpuBuffer::create(
+            gpu,
+            ((assets.meshlets.len() as u64) * (size_of::<TemplateMeshlet>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let heavy_queue_state = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (WORK_QUEUE_STATE_WORDS as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let heavy_queue_items = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (HEAVY_QUEUE_CAPACITY as u64)
+                * (size_of::<HeavyWorkItem>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let heavy_queue_readback = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (WORK_QUEUE_STATE_WORDS as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let work_queue = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.work_queue_slot_words as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let edit_jobs = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (MAX_EDIT_JOBS_PER_FLUSH as u64)
+                * (size_of::<EditChunkJob>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let voxel_edits = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (MAX_EDITS_PER_FLUSH as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let edit_results = GpuBuffer::create_host_random(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (MAX_EDITS_PER_FLUSH as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let mirror_export_ring = GpuBuffer::create_host_random(
+            gpu,
+            (config.mirror_ring_slots as u64)
+                * (CHUNK_VOXEL_COUNT as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let mirror_heightmap_ring = GpuBuffer::create_host_random(
+            gpu,
+            (config.mirror_ring_slots as u64)
+                * (CHUNK_SIZE as u64)
+                * (CHUNK_SIZE as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let chunk_result_flags = GpuBuffer::create_host_random(
+            gpu,
+            (config.resident_slots as u64) * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let chunk_grid = GpuBuffer::create_host_random(
+            gpu,
+            (LIGHT_GRID_CELL_COUNT as u64) * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        unsafe {
+            let slice =
+                std::slice::from_raw_parts_mut(chunk_grid.mapped_ptr as *mut u32, LIGHT_GRID_CELL_COUNT);
+            slice.fill(NEIGHBOR_SLOT_INVALID);
+        }
+
+        let (light_pool, light_jobs) = if config.legacy_block_light {
+            (
+                GpuBuffer::create(
+                    gpu,
+                    (config.light_resident_slots as u64)
+                        * (CHUNK_VOXEL_COUNT as u64)
+                        * (size_of::<u16>() as u64),
+                    vk::BufferUsageFlags::STORAGE_BUFFER,
+                )?,
+                GpuBuffer::create_host_sequential(
+                    gpu,
+                    (config.frames_in_flight as u64)
+                        * (MAX_LIGHT_JOBS_PER_FLUSH as u64)
+                        * (size_of::<LightJob>() as u64),
+                    vk::BufferUsageFlags::STORAGE_BUFFER,
+                )?,
+            )
+        } else {
+            (GpuBuffer::default(), GpuBuffer::default())
+        };
+
+        let light_emitter_definitions = GpuBuffer::create(
+            gpu,
+            ((assets.emitter_definitions.len() as u64) * (size_of::<LightEmitterDefinition>() as u64))
+                .max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let chunk_emitter_masks_bytes = (config.resident_slots as u64)
+            * (CHUNK_EMITTER_MASK_WORDS_PER_SLOT as u64)
+            * (size_of::<u32>() as u64);
+        let chunk_emitter_masks = GpuBuffer::create(
+            gpu,
+            chunk_emitter_masks_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        fill_buffer_zero(
+            gpu,
+            compute_command_buffers[0],
+            chunk_emitter_masks.handle,
+            chunk_emitter_masks_bytes,
+        )?;
+
+        let target_highlight_ubo = GpuBuffer::create_host_random(
+            gpu,
+            (config.frames_in_flight as u64) * alignment,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        unsafe {
+            ptr::write_bytes(
+                target_highlight_ubo.mapped_ptr,
+                0,
+                (config.frames_in_flight as usize) * (alignment as usize),
+            );
+            for frame_slot in 0..config.frames_in_flight as usize {
+                let target_ptr = target_highlight_ubo
+                    .mapped_ptr
+                    .add(frame_slot * alignment as usize)
+                    as *mut TargetHighlightUbo;
+                *target_ptr = TargetHighlightUbo::default();
+            }
+        }
+
+        let light_globals_ubo = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64) * alignment,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        for frame_slot in 0..config.frames_in_flight as usize {
+            let defaults = LightGlobals {
+                sun_direction: LIGHT_SUN_DIRECTION,
+                sun_color: LIGHT_SUN_COLOR,
+                sky_zenith: LIGHT_SKY_ZENITH,
+                sky_horizon: LIGHT_SKY_HORIZON,
+                grid_min_chunk: [i32::MAX, i32::MAX, i32::MAX, 0],
+                grid_dim_chunks: [LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, 0],
+                params: [
+                    (config.shadow_distance as f32) * (CHUNK_SIZE as f32),
+                    1.0,
+                    0.0,
+                    (config.shadow_distance as f32) * (CHUNK_SIZE as f32),
+                ],
+                ..Default::default()
+            };
+            unsafe {
+                let dst = light_globals_ubo
+                    .mapped_ptr
+                    .add(frame_slot * alignment as usize) as *mut LightGlobals;
+                *dst = defaults;
+            }
+        }
+
+        let rt_globals_ubo = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64) * alignment,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        unsafe {
+            ptr::write_bytes(
+                rt_globals_ubo.mapped_ptr,
+                0,
+                (config.frames_in_flight as usize) * (alignment as usize),
+            );
+            for frame_slot in 0..config.frames_in_flight as usize {
+                let dst = rt_globals_ubo
+                    .mapped_ptr
+                    .add(frame_slot * alignment as usize) as *mut RtGlobals;
+                *dst = RtGlobals::default();
+            }
+        }
+
+        let hiz_rejected_dummy = GpuBuffer::create(
+            gpu,
+            256,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        fill_buffer_zero(gpu, compute_command_buffers[0], hiz_rejected_dummy.handle, 256)?;
+        let rejected_base_address = hiz_rejected_dummy.device_address(gpu);
+
+        let hiz_globals_ubo = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64) * alignment,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        unsafe {
+            ptr::write_bytes(
+                hiz_globals_ubo.mapped_ptr,
+                0,
+                (config.frames_in_flight as usize) * (alignment as usize),
+            );
+            for frame_slot in 0..config.frames_in_flight as usize {
+                let dst = hiz_globals_ubo
+                    .mapped_ptr
+                    .add(frame_slot * alignment as usize) as *mut HiZGlobals;
+                *dst = HiZGlobals {
+                    rejected_full_chunks_address: rejected_base_address,
+                    rejected_full_bricks_address: rejected_base_address + 32,
+                    rejected_coarse_chunks_address: rejected_base_address + 64,
+                    rejected_coarse_regions_address: rejected_base_address + 96,
+                    rejected_heavy_chunks_address: rejected_base_address + 128,
+                    rejected_heavy_items_address: rejected_base_address + 160,
+                    ..Default::default()
+                };
+            }
+        }
+
+        let dummy_buffer = GpuBuffer::create(gpu, 16, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+
+        let biome_definitions = GpuBuffer::create(
+            gpu,
+            ((assets.biomes.biomes.len() as u64) * (size_of::<BiomeDefinition>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let biome_noise_layers = GpuBuffer::create(
+            gpu,
+            ((assets.biomes.layers.len() as u64) * (size_of::<BiomeNoiseLayer>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let biome_globals = GpuBuffer::create(
+            gpu,
+            size_of::<BiomeGlobals>() as u64,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+
+        let sparse_template_descriptors = GpuBuffer::create(
+            gpu,
+            ((assets.sparse_descriptors.len() as u64)
+                * (size_of::<SparseTemplateDescriptor>() as u64))
+                .max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let sparse_bitmasks = GpuBuffer::create(
+            gpu,
+            ((assets.sparse_bitmasks.len() as u64) * (size_of::<u32>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let sparse_palettes = GpuBuffer::create(
+            gpu,
+            ((assets.sparse_palettes.len() as u64) * (size_of::<u32>() as u64)).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let sparse_color_indices = GpuBuffer::create(
+            gpu,
+            (assets.sparse_colors.len() as u64).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+
+        let coarse_occupancy_pool = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64)
+                * (COARSE_OCCUPANCY_WORDS_PER_SLOT as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_material_pool = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64)
+                * (COARSE_CELL_COUNT as u64)
+                * (size_of::<u16>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_chunk_headers = GpuBuffer::create(
+            gpu,
+            (config.coarse_resident_slots as u64) * (size_of::<CoarseChunkHeader>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_generation_jobs = GpuBuffer::create_host_sequential(
+            gpu,
+            (COARSE_BATCHES_IN_FLIGHT as u64)
+                * (COARSE_CHUNKS_PER_BATCH as u64)
+                * (size_of::<CoarseGenerationJob>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_stamp_jobs = GpuBuffer::create_host_sequential(
+            gpu,
+            (COARSE_BATCHES_IN_FLIGHT as u64)
+                * (COARSE_CHUNKS_PER_BATCH as u64)
+                * (size_of::<CoarseStampJob>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_stamp_cells = GpuBuffer::create_host_sequential(
+            gpu,
+            (COARSE_BATCHES_IN_FLIGHT as u64)
+                * (MAX_COARSE_STAMP_CELLS_PER_BATCH as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_visible_chunks = GpuBuffer::create_host_sequential(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.coarse_visible_capacity as u64)
+                * (size_of::<VisibleCoarseChunk>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let coarse_work_queue = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64)
+                * (config.coarse_work_queue_slot_words as u64)
+                * (size_of::<u32>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+
+        let mut voxel_gpu = Self {
+            scratch,
+            generation_jobs,
+            full_stamp_jobs,
+            full_stamp_edits,
+            occupancy_pool,
+            material_plane_pool,
+            chunk_headers,
+            special_voxel_records,
+            block_registry,
+            visible_chunks,
+            mesh_templates,
+            template_vertices,
+            template_triangles,
+            template_uvs,
+            template_colors,
+            heavy_templates,
+            template_meshlets,
+            heavy_queue_state,
+            heavy_queue_items,
+            heavy_queue_readback,
+            work_queue,
+            edit_jobs,
+            voxel_edits,
+            edit_results,
+            mirror_export_ring,
+            mirror_heightmap_ring,
+            chunk_result_flags,
+            biome_definitions,
+            biome_noise_layers,
+            biome_globals,
+            target_highlight_ubo,
+            target_highlight_alignment: alignment,
+            chunk_grid,
+            sparse_template_descriptors,
+            sparse_bitmasks,
+            sparse_palettes,
+            sparse_color_indices,
+            coarse_generation_jobs,
+            coarse_stamp_jobs,
+            coarse_stamp_cells,
+            coarse_occupancy_pool,
+            coarse_material_pool,
+            coarse_chunk_headers,
+            coarse_visible_chunks,
+            coarse_work_queue,
+            light_globals_ubo,
+            light_globals_alignment: alignment,
+            light_pool,
+            light_jobs,
+            light_emitter_definitions,
+            chunk_emitter_masks,
+            dummy_buffer,
+            rt_globals_ubo,
+            rt_globals_alignment: alignment,
+            hiz_globals_ubo,
+            hiz_globals_alignment: alignment,
+            hiz_rejected_dummy,
+            albedo_palette: GpuImage::default(),
+            albedo_mip_levels: 1,
+            pbr_dummy: GpuImage::default(),
+            texture_sampler: vk::Sampler::null(),
+            descriptor_pool: vk::DescriptorPool::null(),
+            descriptor_set: vk::DescriptorSet::null(),
+            shader_module: vk::ShaderModule::null(),
+            edit_shader_module: vk::ShaderModule::null(),
+            render_shader_module: vk::ShaderModule::null(),
+            heavy_shader_module: vk::ShaderModule::null(),
+            lod_shader_module: vk::ShaderModule::null(),
+            light_shader_module: vk::ShaderModule::null(),
+            generation_pipeline: vk::Pipeline::null(),
+            packing_pipeline: vk::Pipeline::null(),
+            stamp_pipeline: vk::Pipeline::null(),
+            edit_pipeline: vk::Pipeline::null(),
+            build_work_queue_pipeline: vk::Pipeline::null(),
+            finalize_work_queue_pipeline: vk::Pipeline::null(),
+            build_work_queue_p2_chunks_pipeline: vk::Pipeline::null(),
+            build_work_queue_p2_bricks_pipeline: vk::Pipeline::null(),
+            finalize_work_queue_p2_pipeline: vk::Pipeline::null(),
+            build_heavy_queue_pipeline: vk::Pipeline::null(),
+            finalize_heavy_queue_pipeline: vk::Pipeline::null(),
+            build_heavy_queue_p2_chunks_pipeline: vk::Pipeline::null(),
+            build_heavy_queue_p2_items_pipeline: vk::Pipeline::null(),
+            finalize_heavy_queue_p2_pipeline: vk::Pipeline::null(),
+            lod_generate_pipeline: vk::Pipeline::null(),
+            coarse_stamp_pipeline: vk::Pipeline::null(),
+            coarse_build_queue_pipeline: vk::Pipeline::null(),
+            coarse_finalize_queue_pipeline: vk::Pipeline::null(),
+            coarse_build_queue_p2_chunks_pipeline: vk::Pipeline::null(),
+            coarse_build_queue_p2_regions_pipeline: vk::Pipeline::null(),
+            coarse_finalize_queue_p2_pipeline: vk::Pipeline::null(),
+            light_seed_pipeline: vk::Pipeline::null(),
+            light_propagate_pipeline: vk::Pipeline::null(),
+            mesh_pipeline: vk::Pipeline::null(),
+            mesh_prepass_pipeline: vk::Pipeline::null(),
+            mesh_prepass_p2_pipeline: vk::Pipeline::null(),
+            heavy_mesh_pipeline: vk::Pipeline::null(),
+            heavy_mesh_prepass_pipeline: vk::Pipeline::null(),
+            heavy_mesh_prepass_p2_pipeline: vk::Pipeline::null(),
+            coarse_mesh_pipeline: vk::Pipeline::null(),
+            coarse_mesh_prepass_pipeline: vk::Pipeline::null(),
+            coarse_mesh_prepass_p2_pipeline: vk::Pipeline::null(),
+            composite_pipeline: vk::Pipeline::null(),
+            compute_command_pool,
+            compute_command_buffers,
+            coarse_command_pool,
+            coarse_command_buffers,
+        };
+
+        upload_initial_assets(gpu, config, assets, &mut voxel_gpu)?;
+        init_pipelines_and_descriptors(gpu, config, swapchain_format, shader_dir, &mut voxel_gpu)?;
+        info!("Recursos GPU do voxel engine inicializados");
+        Ok(voxel_gpu)
+    }
+
+    pub fn recreate_composite_pipeline(
+        &mut self,
+        gpu: &GpuContext,
+        swapchain_format: vk::Format,
+    ) -> ash::prelude::VkResult<()> {
+        if self.composite_pipeline != vk::Pipeline::null() {
+            unsafe { gpu.device.destroy_pipeline(self.composite_pipeline, None) };
+            self.composite_pipeline = vk::Pipeline::null();
+        }
+        self.composite_pipeline =
+            create_composite_pipeline(gpu, self.render_shader_module, swapchain_format)?;
+        Ok(())
+    }
+
+    pub fn destroy(&mut self, gpu: &GpuContext) {
+        info!("Destruindo recursos GPU do voxel engine");
+        unsafe {
+            if self.descriptor_pool != vk::DescriptorPool::null() {
+                gpu.device.destroy_descriptor_pool(self.descriptor_pool, None);
+                self.descriptor_pool = vk::DescriptorPool::null();
+            }
+            for pipeline in [
+                &mut self.composite_pipeline,
+                &mut self.coarse_mesh_prepass_p2_pipeline,
+                &mut self.coarse_mesh_prepass_pipeline,
+                &mut self.coarse_mesh_pipeline,
+                &mut self.heavy_mesh_prepass_p2_pipeline,
+                &mut self.heavy_mesh_prepass_pipeline,
+                &mut self.heavy_mesh_pipeline,
+                &mut self.mesh_prepass_p2_pipeline,
+                &mut self.mesh_prepass_pipeline,
+                &mut self.mesh_pipeline,
+                &mut self.light_propagate_pipeline,
+                &mut self.light_seed_pipeline,
+                &mut self.coarse_finalize_queue_p2_pipeline,
+                &mut self.coarse_build_queue_p2_regions_pipeline,
+                &mut self.coarse_build_queue_p2_chunks_pipeline,
+                &mut self.coarse_finalize_queue_pipeline,
+                &mut self.coarse_build_queue_pipeline,
+                &mut self.coarse_stamp_pipeline,
+                &mut self.lod_generate_pipeline,
+                &mut self.finalize_heavy_queue_p2_pipeline,
+                &mut self.build_heavy_queue_p2_items_pipeline,
+                &mut self.build_heavy_queue_p2_chunks_pipeline,
+                &mut self.finalize_heavy_queue_pipeline,
+                &mut self.build_heavy_queue_pipeline,
+                &mut self.finalize_work_queue_p2_pipeline,
+                &mut self.build_work_queue_p2_bricks_pipeline,
+                &mut self.build_work_queue_p2_chunks_pipeline,
+                &mut self.finalize_work_queue_pipeline,
+                &mut self.build_work_queue_pipeline,
+                &mut self.edit_pipeline,
+                &mut self.stamp_pipeline,
+                &mut self.packing_pipeline,
+                &mut self.generation_pipeline,
+            ] {
+                if *pipeline != vk::Pipeline::null() {
+                    gpu.device.destroy_pipeline(*pipeline, None);
+                    *pipeline = vk::Pipeline::null();
+                }
+            }
+            for module in [
+                &mut self.light_shader_module,
+                &mut self.lod_shader_module,
+                &mut self.heavy_shader_module,
+                &mut self.render_shader_module,
+                &mut self.edit_shader_module,
+                &mut self.shader_module,
+            ] {
+                if *module != vk::ShaderModule::null() {
+                    gpu.device.destroy_shader_module(*module, None);
+                    *module = vk::ShaderModule::null();
+                }
+            }
+            if self.coarse_command_pool != vk::CommandPool::null() {
+                gpu.device
+                    .destroy_command_pool(self.coarse_command_pool, None);
+                self.coarse_command_pool = vk::CommandPool::null();
+                self.coarse_command_buffers.clear();
+            }
+            if self.compute_command_pool != vk::CommandPool::null() {
+                gpu.device
+                    .destroy_command_pool(self.compute_command_pool, None);
+                self.compute_command_pool = vk::CommandPool::null();
+                self.compute_command_buffers.clear();
+            }
+            if self.texture_sampler != vk::Sampler::null() {
+                gpu.device.destroy_sampler(self.texture_sampler, None);
+                self.texture_sampler = vk::Sampler::null();
+            }
+        }
+
+        self.pbr_dummy.destroy(gpu);
+        self.albedo_palette.destroy(gpu);
+
+        self.hiz_rejected_dummy.destroy(gpu);
+        self.hiz_globals_ubo.destroy(gpu);
+        self.rt_globals_ubo.destroy(gpu);
+        self.dummy_buffer.destroy(gpu);
+        self.chunk_emitter_masks.destroy(gpu);
+        self.light_emitter_definitions.destroy(gpu);
+        self.light_jobs.destroy(gpu);
+        self.light_pool.destroy(gpu);
+        self.light_globals_ubo.destroy(gpu);
+        self.coarse_work_queue.destroy(gpu);
+        self.coarse_visible_chunks.destroy(gpu);
+        self.coarse_chunk_headers.destroy(gpu);
+        self.coarse_material_pool.destroy(gpu);
+        self.coarse_occupancy_pool.destroy(gpu);
+        self.coarse_stamp_cells.destroy(gpu);
+        self.coarse_stamp_jobs.destroy(gpu);
+        self.coarse_generation_jobs.destroy(gpu);
+        self.sparse_color_indices.destroy(gpu);
+        self.sparse_palettes.destroy(gpu);
+        self.sparse_bitmasks.destroy(gpu);
+        self.sparse_template_descriptors.destroy(gpu);
+        self.chunk_grid.destroy(gpu);
+        self.target_highlight_ubo.destroy(gpu);
+        self.biome_globals.destroy(gpu);
+        self.biome_noise_layers.destroy(gpu);
+        self.biome_definitions.destroy(gpu);
+        self.chunk_result_flags.destroy(gpu);
+        self.mirror_heightmap_ring.destroy(gpu);
+        self.mirror_export_ring.destroy(gpu);
+        self.edit_results.destroy(gpu);
+        self.voxel_edits.destroy(gpu);
+        self.edit_jobs.destroy(gpu);
+        self.work_queue.destroy(gpu);
+        self.heavy_queue_readback.destroy(gpu);
+        self.heavy_queue_items.destroy(gpu);
+        self.heavy_queue_state.destroy(gpu);
+        self.template_meshlets.destroy(gpu);
+        self.heavy_templates.destroy(gpu);
+        self.template_colors.destroy(gpu);
+        self.template_uvs.destroy(gpu);
+        self.template_triangles.destroy(gpu);
+        self.template_vertices.destroy(gpu);
+        self.mesh_templates.destroy(gpu);
+        self.visible_chunks.destroy(gpu);
+        self.block_registry.destroy(gpu);
+        self.special_voxel_records.destroy(gpu);
+        self.chunk_headers.destroy(gpu);
+        self.material_plane_pool.destroy(gpu);
+        self.occupancy_pool.destroy(gpu);
+        self.full_stamp_edits.destroy(gpu);
+        self.full_stamp_jobs.destroy(gpu);
+        self.generation_jobs.destroy(gpu);
+        self.scratch.destroy(gpu);
+    }
+}

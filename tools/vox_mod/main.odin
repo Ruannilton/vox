@@ -9,7 +9,7 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import stbi "vendor:stb/image"
-import vpack "../../src/vpack"
+import vpack "../vpack"
 
 ModManifest :: struct {
 	id:           string   `json:"id"`,

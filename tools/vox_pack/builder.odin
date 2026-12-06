@@ -8,7 +8,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 import stbi "vendor:stb/image"
-import vpack "../../src/vpack"
+import vpack "../vpack"
 
 TEXTURE_FACE_TO_SLOT :: [6]int{2, 3, 4, 5, 1, 0}
 

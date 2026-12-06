@@ -1,0 +1,498 @@
+pub mod barriers;
+pub mod builder;
+pub mod compiler;
+pub mod executor;
+pub mod reflect;
+pub mod transient_pool;
+pub mod types;
+pub mod vulkan14;
+
+pub use barriers::usage_to_sync_state;
+pub use reflect::{ReflectedBinding, ReflectionError, SpirvReflectionSummary, reflect_spirv};
+pub use transient_pool::{find_compatible_block, plan_aliasing_cpu};
+pub use types::*;
+pub use vulkan14::{get_buffer_address, push_descriptors};
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use ash::vk;
+
+    use crate::{
+        AliasedMemoryBlock, BufferDesc, CompileError, ExecutorHooks, FrameGraph, INVALID_BLOCK,
+        ImageDesc, QueueType, ResourceKind, ResourceUsage, TransientPoolConfig,
+        TransientResourcePool, find_compatible_block, reflect_spirv,
+    };
+
+    fn test_image_desc(format: vk::Format, aspect: vk::ImageAspectFlags) -> ImageDesc {
+        ImageDesc {
+            extent: vk::Extent3D {
+                width: 1280,
+                height: 720,
+                depth: 1,
+            },
+            format,
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            aspect,
+            mip_levels: 1,
+            array_layers: 1,
+        }
+    }
+
+    #[test]
+    fn test_topological_order_and_versioning() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let buffer_v0 = graph.create_buffer(
+            "work_queue",
+            BufferDesc {
+                size: 4096,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let pass_a = graph.add_pass("producer", QueueType::Graphics, None, false, 0);
+        let buffer_v1 = graph.write(pass_a, buffer_v0, ResourceUsage::ComputeWrite);
+
+        let pass_b = graph.add_pass("consumer", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(pass_b, buffer_v1, ResourceUsage::ComputeRead);
+        let buffer_v2 = graph.write(pass_b, buffer_v1, ResourceUsage::ComputeWrite);
+
+        graph.set_backbuffer_target(buffer_v2);
+        assert_eq!(graph.compile(None), CompileError::None);
+        assert_eq!(graph.execution_order, vec![pass_a, pass_b]);
+        assert_eq!(graph.virtual_resources[buffer_v1.0 as usize].version, 1);
+        assert_eq!(graph.virtual_resources[buffer_v2.0 as usize].version, 2);
+    }
+
+    #[test]
+    fn test_cycle_detection() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let resource_a = graph.create_buffer(
+            "a",
+            BufferDesc {
+                size: 64,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let pass_0 = graph.add_pass("p0", QueueType::Graphics, None, true, 0);
+        let pass_1 = graph.add_pass("p1", QueueType::Graphics, None, false, 0);
+        let a_v1 = graph.write(pass_0, resource_a, ResourceUsage::ComputeWrite);
+        let _ = graph.read(pass_1, a_v1, ResourceUsage::ComputeRead);
+        let a_v2 = graph.write(pass_1, a_v1, ResourceUsage::ComputeWrite);
+        let _ = graph.read(pass_0, a_v2, ResourceUsage::ComputeRead);
+
+        assert_eq!(graph.compile(None), CompileError::CycleDetected);
+    }
+
+    #[test]
+    fn test_pass_culling_and_side_effects() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let backbuffer = graph.import_image(
+            "backbuffer",
+            vk::Image::null(),
+            vk::ImageView::null(),
+            vk::Format::B8G8R8A8_SRGB,
+            vk::Extent3D {
+                width: 1280,
+                height: 720,
+                depth: 1,
+            },
+            vk::ImageAspectFlags::COLOR,
+            vk::ImageLayout::UNDEFINED,
+            1,
+            1,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+        );
+        let unused = graph.create_buffer(
+            "unused",
+            BufferDesc {
+                size: 128,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let dead_pass = graph.add_pass("dead", QueueType::Graphics, None, false, 0);
+        let _ = graph.write(dead_pass, unused, ResourceUsage::ComputeWrite);
+
+        let side_effect_pass = graph.add_pass("telemetry", QueueType::Graphics, None, true, 0);
+        let render_pass = graph.add_graphics_pass(
+            "render",
+            vk::Extent2D {
+                width: 1280,
+                height: 720,
+            },
+            None,
+            false,
+            0,
+        );
+        let written_bb = graph.attach_color(
+            render_pass,
+            backbuffer,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            false,
+        );
+        graph.set_backbuffer_target(written_bb);
+
+        assert_eq!(graph.compile(None), CompileError::None);
+        assert!(graph.passes[dead_pass.0 as usize].culled);
+        assert!(!graph.passes[side_effect_pass.0 as usize].culled);
+        assert!(!graph.passes[render_pass.0 as usize].culled);
+        assert_eq!(graph.culled_pass_count, 1);
+    }
+
+    #[test]
+    fn test_ui_load_op_inference_clear_vs_load() {
+        let mut graph_clear = FrameGraph::begin_frame(false);
+        let bb_clear = graph_clear.import_image(
+            "backbuffer",
+            vk::Image::null(),
+            vk::ImageView::null(),
+            vk::Format::B8G8R8A8_SRGB,
+            vk::Extent3D {
+                width: 1280,
+                height: 720,
+                depth: 1,
+            },
+            vk::ImageAspectFlags::COLOR,
+            vk::ImageLayout::UNDEFINED,
+            1,
+            1,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+        );
+        let ui_only = graph_clear.add_graphics_pass(
+            "ui",
+            vk::Extent2D {
+                width: 1280,
+                height: 720,
+            },
+            None,
+            false,
+            0,
+        );
+        let bb_out = graph_clear.attach_color(
+            ui_only,
+            bb_clear,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            true,
+        );
+        graph_clear.set_backbuffer_target(bb_out);
+        assert_eq!(graph_clear.compile(None), CompileError::None);
+        assert_eq!(
+            graph_clear.passes[ui_only.0 as usize].color_attachments[0].load_op,
+            vk::AttachmentLoadOp::CLEAR
+        );
+
+        let mut graph_load = FrameGraph::begin_frame(false);
+        let bb_load = graph_load.import_image(
+            "backbuffer",
+            vk::Image::null(),
+            vk::ImageView::null(),
+            vk::Format::B8G8R8A8_SRGB,
+            vk::Extent3D {
+                width: 1280,
+                height: 720,
+                depth: 1,
+            },
+            vk::ImageAspectFlags::COLOR,
+            vk::ImageLayout::UNDEFINED,
+            1,
+            1,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+        );
+        let world_pass = graph_load.add_graphics_pass(
+            "world",
+            vk::Extent2D {
+                width: 1280,
+                height: 720,
+            },
+            None,
+            false,
+            0,
+        );
+        let bb_world = graph_load.attach_color(
+            world_pass,
+            bb_load,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            false,
+        );
+        let ui_pass = graph_load.add_graphics_pass(
+            "ui",
+            vk::Extent2D {
+                width: 1280,
+                height: 720,
+            },
+            None,
+            false,
+            0,
+        );
+        let bb_final = graph_load.attach_color(
+            ui_pass,
+            bb_world,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            true,
+        );
+        graph_load.set_backbuffer_target(bb_final);
+        assert_eq!(graph_load.compile(None), CompileError::None);
+        assert_eq!(
+            graph_load.passes[ui_pass.0 as usize].color_attachments[0].load_op,
+            vk::AttachmentLoadOp::LOAD
+        );
+    }
+
+    #[test]
+    fn test_barrier_inference_rar_elision_and_layout_transitions() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let buffer = graph.create_buffer(
+            "shared",
+            BufferDesc {
+                size: 1024,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let writer = graph.add_pass("writer", QueueType::Graphics, None, false, 0);
+        let v1 = graph.write(writer, buffer, ResourceUsage::ComputeWrite);
+
+        let reader_1 = graph.add_pass("reader_1", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(reader_1, v1, ResourceUsage::ComputeRead);
+
+        let reader_2 = graph.add_pass("reader_2", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(reader_2, v1, ResourceUsage::ComputeRead);
+
+        assert_eq!(graph.compile(None), CompileError::None);
+        assert_eq!(graph.passes[reader_1.0 as usize].buffer_barriers.len(), 1);
+        assert_eq!(graph.passes[reader_2.0 as usize].buffer_barriers.len(), 0);
+    }
+
+    #[test]
+    fn test_aliasing_cpu_packing_savings_and_undefined_layout() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let img_a = graph.create_image(
+            "img_a",
+            test_image_desc(vk::Format::R16G16B16A16_SFLOAT, vk::ImageAspectFlags::COLOR),
+            0,
+            2,
+        );
+        let img_b = graph.create_image(
+            "img_b",
+            test_image_desc(vk::Format::R16G16B16A16_SFLOAT, vk::ImageAspectFlags::COLOR),
+            0,
+            2,
+        );
+
+        let p0 = graph.add_pass("p0", QueueType::Graphics, None, false, 0);
+        let a1 = graph.write(p0, img_a, ResourceUsage::ComputeWrite);
+
+        let p1 = graph.add_pass("p1", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p1, a1, ResourceUsage::ComputeRead);
+        let b1 = graph.write(p1, img_b, ResourceUsage::ComputeWrite);
+
+        let p2 = graph.add_pass("p2", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p2, b1, ResourceUsage::ComputeRead);
+        let b2 = graph.write(p2, b1, ResourceUsage::ComputeWrite);
+
+        let p3 = graph.add_pass("p3", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p3, b2, ResourceUsage::ComputeRead);
+        let img_c = graph.create_image(
+            "img_c",
+            test_image_desc(vk::Format::R16G16B16A16_SFLOAT, vk::ImageAspectFlags::COLOR),
+            0,
+            2,
+        );
+        let c1 = graph.write(p3, img_c, ResourceUsage::ComputeWrite);
+        graph.set_backbuffer_target(c1);
+
+        let (error, blocks, unaliased, aliased) = graph.compile_with_cpu_aliasing(None);
+        assert_eq!(error, CompileError::None);
+        assert!(aliased < unaliased);
+        assert!(blocks.len() < 3);
+        assert!(graph.passes[p3.0 as usize].aliased_image_transitions >= 1);
+    }
+
+    #[test]
+    fn test_multi_queue_async_compute_and_fallback() {
+        let mut graph_async = FrameGraph::begin_frame(true);
+        let buf = graph_async.create_buffer(
+            "buf",
+            BufferDesc {
+                size: 256,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let compute_pass = graph_async.add_pass("async_cull", QueueType::AsyncCompute, None, false, 0);
+        let v1 = graph_async.write(compute_pass, buf, ResourceUsage::ComputeWrite);
+        let gfx_pass = graph_async.add_pass("draw", QueueType::Graphics, None, false, 0);
+        let _ = graph_async.read(gfx_pass, v1, ResourceUsage::IndirectRead);
+        let v2 = graph_async.write(gfx_pass, v1, ResourceUsage::ComputeWrite);
+        graph_async.set_backbuffer_target(v2);
+
+        assert_eq!(graph_async.compile(None), CompileError::None);
+        assert_eq!(graph_async.async_compute_order, vec![compute_pass]);
+        assert_eq!(graph_async.graphics_order, vec![gfx_pass]);
+        assert_eq!(graph_async.cross_queue_dependencies.len(), 1);
+
+        let mut graph_fallback = FrameGraph::begin_frame(false);
+        let buf_fb = graph_fallback.create_buffer(
+            "buf",
+            BufferDesc {
+                size: 256,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let p_c = graph_fallback.add_pass("async_cull", QueueType::AsyncCompute, None, false, 0);
+        let v1_fb = graph_fallback.write(p_c, buf_fb, ResourceUsage::ComputeWrite);
+        let p_g = graph_fallback.add_pass("draw", QueueType::Graphics, None, false, 0);
+        let _ = graph_fallback.read(p_g, v1_fb, ResourceUsage::IndirectRead);
+        let v2_fb = graph_fallback.write(p_g, v1_fb, ResourceUsage::ComputeWrite);
+        graph_fallback.set_backbuffer_target(v2_fb);
+
+        assert_eq!(graph_fallback.compile(None), CompileError::None);
+        assert!(graph_fallback.async_compute_order.is_empty());
+        assert_eq!(graph_fallback.graphics_order, vec![p_c, p_g]);
+    }
+
+    #[test]
+    fn test_executor_dry_run_order_and_hooks() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let buf = graph.create_buffer(
+            "buf",
+            BufferDesc {
+                size: 64,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let p0 = graph.add_pass("first", QueueType::Graphics, None, false, 1);
+        let v1 = graph.write(p0, buf, ResourceUsage::ComputeWrite);
+        let p1 = graph.add_pass("second", QueueType::Graphics, None, false, 2);
+        let _ = graph.read(p1, v1, ResourceUsage::ComputeRead);
+        let v2 = graph.write(p1, v1, ResourceUsage::ComputeWrite);
+        graph.set_backbuffer_target(v2);
+
+        assert_eq!(graph.compile(None), CompileError::None);
+
+        let mut visited: Vec<String> = Vec::new();
+        let mut ended: Vec<u64> = Vec::new();
+        let mut on_begin = |_cmd: vk::CommandBuffer, pass: &crate::RenderPassNode| -> u64 {
+            visited.push(pass.name.clone());
+            pass.telemetry_tag as u64
+        };
+        let mut on_end = |_cmd: vk::CommandBuffer, _pass: &crate::RenderPassNode, token: u64| {
+            ended.push(token);
+        };
+        let mut hooks = ExecutorHooks {
+            on_pass_begin: Some(&mut on_begin),
+            on_pass_end: Some(&mut on_end),
+        };
+        graph.execute(None, vk::CommandBuffer::null(), &mut hooks);
+        assert_eq!(visited, vec!["first", "second"]);
+        assert_eq!(ended, vec![1, 2]);
+    }
+
+    #[test]
+    fn test_inter_frame_aliased_block_sync() {
+        let mut pool = TransientResourcePool::new(TransientPoolConfig {
+            graphics_family: 0,
+            compute_family: 2,
+            has_async_compute: false,
+            enable_buffer_device_address: true,
+            on_vram_alloc: None,
+            on_vram_free: None,
+        });
+        let mut block = AliasedMemoryBlock::new_cpu_block(ResourceKind::Buffer, false, 1024, 1, 1);
+        block.last_frame_stage = vk::PipelineStageFlags2::COMPUTE_SHADER;
+        block.last_frame_access = vk::AccessFlags2::SHADER_STORAGE_WRITE;
+        block.last_frame_owner_name = "prev_owner".to_owned();
+        pool.memory_blocks.push(block);
+
+        let mut graph = FrameGraph::begin_frame(false);
+        let buf = graph.create_buffer(
+            "curr_owner",
+            BufferDesc {
+                size: 512,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let p0 = graph.add_pass("p0", QueueType::Graphics, None, true, 0);
+        let _ = graph.write(p0, buf, ResourceUsage::ComputeWrite);
+        let (error, _, _, _) = graph.compile_with_cpu_aliasing(Some(&mut pool));
+        assert_eq!(error, CompileError::None);
+        assert_eq!(graph.passes[p0.0 as usize].buffer_barriers.len(), 1);
+        assert_eq!(pool.memory_blocks[0].last_frame_owner_name, "curr_owner");
+    }
+
+    #[test]
+    fn test_find_compatible_block_alignment_and_memory_type() {
+        let mut block = AliasedMemoryBlock::new_cpu_block(ResourceKind::Buffer, false, 4096, 16, 0b0101);
+        block.occupied_ranges.push([0, 2]);
+        let blocks = vec![block];
+
+        assert_eq!(
+            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b0001, [3, 5]),
+            0
+        );
+        assert_eq!(
+            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 64, 0b0001, [3, 5]),
+            INVALID_BLOCK
+        );
+        assert_eq!(
+            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b1000, [3, 5]),
+            INVALID_BLOCK
+        );
+        assert_eq!(
+            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b0001, [2, 4]),
+            INVALID_BLOCK
+        );
+    }
+
+    #[test]
+    fn test_cross_queue_split_execution() {
+        let mut graph = FrameGraph::begin_frame(true);
+        let buf = graph.create_buffer(
+            "async_out",
+            BufferDesc {
+                size: 128,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let pre_gfx = graph.add_pass("pre_gfx", QueueType::Graphics, None, true, 0);
+        let async_pass = graph.add_pass("async_work", QueueType::AsyncCompute, None, false, 0);
+        let v1 = graph.write(async_pass, buf, ResourceUsage::ComputeWrite);
+        let post_gfx = graph.add_pass("post_gfx", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(post_gfx, v1, ResourceUsage::IndirectRead);
+        let v2 = graph.write(post_gfx, v1, ResourceUsage::ComputeWrite);
+        graph.set_backbuffer_target(v2);
+
+        assert_eq!(graph.compile(None), CompileError::None);
+        assert_eq!(graph.graphics_order, vec![pre_gfx, post_gfx]);
+        assert_eq!(graph.find_first_cross_queue_consumer_index(), 1);
+    }
+
+    #[test]
+    fn test_rspirv_reflect_ui_and_voxel_spv() {
+        let ui_spv_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/ui.spv");
+        let ui_bytes = std::fs::read(&ui_spv_path).expect("bin/ui.spv deve existir");
+        let ui_summary = reflect_spirv(&ui_bytes).expect("reflexao de ui.spv deve suceder");
+        assert!(ui_summary.bindings.len() >= 2);
+        assert_eq!(ui_summary.push_constant_size, 16);
+
+        let voxel_spv_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/voxel.spv");
+        let voxel_bytes = std::fs::read(&voxel_spv_path).expect("bin/voxel.spv deve existir");
+        let voxel_summary = reflect_spirv(&voxel_bytes).expect("reflexao de voxel.spv deve suceder");
+        assert!(!voxel_summary.bindings.is_empty());
+    }
+}
