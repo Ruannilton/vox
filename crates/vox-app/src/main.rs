@@ -17,14 +17,12 @@ use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
 use vox_engine::debug_paths::DebugPaths;
 use vox_engine::ecs::EcsWorld;
-use vox_engine::event_handlers::process_frame_events;
 use vox_engine::events::{
     EventBus, EventPayload, EventType, KeyPayload, MouseButtonPayload, MouseMovePayload,
     winit_key_to_glfw, winit_mouse_button_to_glfw,
 };
-use vox_engine::gameplay::GameplayManager;
 use vox_engine::logging::{LogGuard, init_logging};
-use vox_engine::player::{PLAYER_EYE_HEIGHT, Player};
+use vox_engine::player::PLAYER_EYE_HEIGHT;
 use vox_engine::render_graph_bridge::{
     RenderTargets, TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE,
     TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_MESH_DRAW_BEGIN,
@@ -73,8 +71,6 @@ struct VoxApp {
     render_targets: Vec<RenderTargets>,
     ui_system: Option<UiSystem>,
     ui_hud: UiHudState,
-    player: Option<Player>,
-    gameplay: GameplayManager,
     ecs: EcsWorld,
     last_snapshot: WorldSnapshotMeta,
     peak_loaded_chunks: u32,
@@ -100,12 +96,16 @@ impl VoxApp {
         self.shutting_down = true;
         self.events.flush();
 
-        if let Some(player) = self.player.as_ref() {
-            let pos = player.camera.position;
-            let rot = player.camera.rotation;
+        if self.ecs.player_entity.is_some() {
+            let pose = self.ecs.render_pose();
             info!(
                 "FINAL pose: pos=({:.3}, {:.3}, {:.3}) rot=({:.3}, {:.3}, {:.3})",
-                pos.x, pos.y, pos.z, rot.x, rot.y, rot.z
+                pose.position.x,
+                pose.position.y,
+                pose.position.z,
+                pose.rotation.x,
+                pose.rotation.y,
+                pose.rotation.z
             );
         }
         if let Some(engine) = self.voxel_engine.as_ref() {
@@ -126,8 +126,8 @@ impl VoxApp {
             self.last_snapshot.coarse_visible_count
         );
 
-        if let (Some(mut player), Some(engine)) = (self.player.take(), self.voxel_engine.as_ref()) {
-            player.destroy(engine);
+        if let Some(engine) = self.voxel_engine.as_ref() {
+            self.ecs.destroy_player(engine);
         }
         if let Some(mut engine) = self.voxel_engine.take() {
             engine.stop_workers();
@@ -183,7 +183,7 @@ impl VoxApp {
         }
     }
 
-    fn render_frame(&mut self) {
+    fn render_frame(&mut self, delta_seconds: f32) {
         let frame_zone = vox_tracy::zone_span("frame");
         let (
             Some(window),
@@ -196,7 +196,6 @@ impl VoxApp {
             Some(telemetry),
             Some(voxel_engine),
             Some(ui_system),
-            Some(player),
         ) = (
             self.window.as_ref(),
             self.gpu.as_ref(),
@@ -208,7 +207,6 @@ impl VoxApp {
             self.telemetry.as_mut(),
             self.voxel_engine.as_mut(),
             self.ui_system.as_mut(),
-            self.player.as_mut(),
         )
         else {
             return;
@@ -219,14 +217,11 @@ impl VoxApp {
 
         voxel_engine.pump_physics_chunk_requests();
         voxel_engine.multiblock_gameplay_update();
-        player.update_movement(voxel_engine, &self.events);
-        player.sync_camera(voxel_engine);
-        player.track_jump_apex(voxel_engine, &mut self.gameplay);
         self.ecs
-            .sync_player_transform(player.camera.position, player.camera.rotation);
+            .step_and_update(delta_seconds, voxel_engine, &self.assets);
 
-        let camera_position = player.camera.position.to_array();
-        let camera_direction = player.camera.direction.to_array();
+        let pose = self.ecs.render_pose();
+        let camera_position = pose.position.to_array();
         let camera_chunk = chunk_coordinate_from_world(camera_position);
         voxel_engine.request_frame(self.total_frames, camera_chunk);
 
@@ -267,13 +262,8 @@ impl VoxApp {
             }
         };
 
-        self.gameplay.update_target(
-            voxel_engine,
-            voxel_gpu,
-            self.frame_index as u32,
-            camera_position,
-            camera_direction,
-        );
+        self.ecs
+            .update_gameplay_target(voxel_engine, voxel_gpu, self.frame_index as u32);
 
         let next_graphics_signal = self.total_frames + 1;
         let edit_job_count = voxel_engine.edit_ring_write(
@@ -299,7 +289,7 @@ impl VoxApp {
             .peak_coarse_visible_chunks
             .max(snapshot.coarse_visible_count);
 
-        let selected_block = self.gameplay.selected_block;
+        let selected_block = self.ecs.selected_block();
         let selected_block_name = self
             .assets
             .block_names
@@ -396,7 +386,7 @@ impl VoxApp {
             swapchain_format: swapchain.format,
             extent,
             camera_position,
-            view_projection: player.camera.get_view_projection(),
+            view_projection: pose.view_projection,
             snapshot,
             edit_job_count,
             debug_light_mode: self.debug_light_mode,
@@ -677,17 +667,12 @@ impl ApplicationHandler for VoxApp {
             0,
         );
         let spawn_position = Vec3::new(0.5, surface_height as f32 + PLAYER_EYE_HEIGHT + 2.0, 0.5);
-        let player = Player::create(
+        self.ecs.spawn_player(
             &voxel_engine,
             spawn_position,
             swapchain.extent.width,
             swapchain.extent.height,
             &self.config,
-        );
-        self.ecs.spawn_player(
-            player.physics_body_handle,
-            player.camera.position,
-            player.camera.rotation,
         );
 
         if self.cli.replay_path.is_none() {
@@ -704,7 +689,6 @@ impl ApplicationHandler for VoxApp {
         self.voxel_engine = Some(voxel_engine);
         self.render_targets = render_targets;
         self.ui_system = Some(ui_system);
-        self.player = Some(player);
         self.events.reset_clock();
         self.start_instant = Instant::now();
         self.last_frame_instant = Instant::now();
@@ -780,13 +764,11 @@ impl ApplicationHandler for VoxApp {
                                         swapchain.extent,
                                     );
                                 }
-                                if let Some(player) = self.player.as_mut() {
-                                    player.camera.resize(
-                                        swapchain.extent.width,
-                                        swapchain.extent.height,
-                                        &self.config,
-                                    );
-                                }
+                                self.ecs.resize_camera(
+                                    swapchain.extent.width,
+                                    swapchain.extent.height,
+                                    &self.config,
+                                );
                                 if swapchain.format != old_format {
                                     let _ = voxel_gpu
                                         .recreate_composite_pipeline(gpu, swapchain.format);
@@ -851,9 +833,9 @@ impl ApplicationHandler for VoxApp {
                         MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
                     };
                     if offset_y > 0.0 {
-                        self.gameplay.cycle_selected_block(&self.assets, 1);
+                        self.ecs.trigger_cycle_selected_block(1, true);
                     } else if offset_y < 0.0 {
-                        self.gameplay.cycle_selected_block(&self.assets, -1);
+                        self.ecs.trigger_cycle_selected_block(-1, true);
                     }
                 }
             }
@@ -866,18 +848,10 @@ impl ApplicationHandler for VoxApp {
                 let event_time = self.events.time_now();
                 self.events.replay_feed(event_time);
                 let ui_capture = self.ui_hud.mode_active();
-                if let (Some(voxel_engine), Some(player)) =
-                    (self.voxel_engine.as_ref(), self.player.as_mut())
-                {
-                    let actions = process_frame_events(
-                        &mut self.events,
-                        voxel_engine,
-                        &self.assets,
-                        player,
-                        &mut self.gameplay,
-                        ui_capture,
-                        ui_capture,
-                    );
+                if self.voxel_engine.is_some() {
+                    let actions =
+                        self.ecs
+                            .ingest_event_bus(&mut self.events, ui_capture, ui_capture);
                     if actions.should_exit {
                         self.shutdown();
                         event_loop.exit();
@@ -947,7 +921,7 @@ impl ApplicationHandler for VoxApp {
                         }
                     }
                 }
-                self.render_frame();
+                self.render_frame(delta_seconds as f32);
                 if self.events.should_exit_after_replay() {
                     self.shutdown();
                     event_loop.exit();
@@ -1088,8 +1062,6 @@ fn main() {
         render_targets: Vec::new(),
         ui_system: None,
         ui_hud: UiHudState::new(),
-        player: None,
-        gameplay: GameplayManager::new(),
         ecs: EcsWorld::new(),
         last_snapshot: WorldSnapshotMeta::default(),
         peak_loaded_chunks: 0,

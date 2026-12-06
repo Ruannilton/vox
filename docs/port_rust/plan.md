@@ -178,3 +178,48 @@ Migração concluída na versão `0.1.61` com remoção total do runtime legado 
 | `multiblock_stamp_build_coarse` (mean) | 1.159 ms | 0.272 ms | **-76.5%** |
 | VUIDs / SYNC-HAZARDS | 0 / 0 | 0 / 0 | Paridade |
 | `untracked_frees` (`--full-teardown`) | 0 / 0 / 0 | 0 / 0 / 0 | Paridade |
+
+---
+
+## 6. Evolução Iterativa Pós-Port: Arquitetura ECS (`bevy_ecs`) + Física Voxel (`rapier3d`) (`PR-37`..`PR-52`)
+
+### 6.1 Objetivo
+Remover os sistemas hardcoded do runtime (`VoxApp`, `Player`, `GameplayManager`, `event_handlers` e o solver manual em `physics.rs`), consolidando gameplay, input e simulação física em **`bevy_ecs` (`0.20`, `multi_threaded`)** e **`rapier3d`** de forma incremental, preservando 100% das invariantes da engine e da suíte E2E.
+
+### 6.2 Adaptações Obrigatórias aos Contratos da Vox Engine
+1. **Borda `winit` → `EventBus` → ECS (Regra 15 / VS-07)**:
+   - `winit` (`ApplicationHandler::window_event` / `device_event`) permanece produtor puro em `events.rs` (`EventBus`), garantindo compatibilidade integral com `--record`, `--replay`, `benchmark_replay.jsonl` e `tests/e2e_vs34/`.
+   - Um sistema de borda (`ingest_event_bus_into_ecs`) drena o `EventBus` a cada frame e alimenta:
+     - `ResMut<InputState>` (`HashSet<i32>` de teclas pressionadas, cobrindo teclado ao vivo e `KeyPress{duration}` de replay).
+     - `Messages<MouseDelta>` (fila em *double-buffer* lida via `MessageReader<MouseDelta>`, com `.update()` explícito ao fim de cada frame).
+     - `Observers` (`On<JumpAction>`, `On<PlaceBlockAction>`, `On<RemoveBlockAction>`, `On<TeleportAction>`, `On<LookAtAction>`) disparados via `world.trigger(...)`, respeitando o bloqueio de input da UI (`F1` / `vox-ui` desacoplado, Regra 13).
+2. **Ownership do Mundo na `voxel_worker` + Mirror C2 + Mundo Desconhecido Congelado (Regra 12 / VS-04 / VS-19)**:
+   - Os colisores do `rapier3d` consomem exclusivamente páginas `MirrorPageState::Materialized` do `MirrorManager` (layout y-contíguo `y | z<<5 | x<<10`), rastreadas por `edit_seq`.
+   - Entidades cuja AABB intersecte um chunk ainda não materializado ou sem colisor pronto recebem `FrozenInUnknownChunk` e requisitam a página à `voxel_worker` — desconhecido nunca é ar.
+3. **Colisores Voxel Nativos (`ColliderBuilder::voxels`)**:
+   - Extração bitwise de *surface voxels* a partir de `MirrorChunkPage.solid` (bordas `0`/`31` tratadas conservadoramente como expostas para evitar rebuild em cascata nos vizinhos).
+   - Cache `VoxelColliderCache` (`ChunkCoordinate → (last_edit_seq, ColliderHandle)`) com eliminação de *ghost collisions* via internal edges do `parry3d::shape::Voxels`, remoção no unload do mirror e orçamento de rebuild por frame (2–4 chunks/frame priorizados por distância ao jogador).
+4. **Pipeline de 4 Etapas no `fixed_schedule` (`FIXED_DT = 1/60 s`, `frame_dt.min(0.25)`, máx. 5 passos/frame)**:
+   1. `spawn_physics_bodies`: `Added<RigidBodyDesc>` → instancia corpo/colisor no Rapier, grava `entity.to_bits()` em `collider.user_data` e anexa `PhysicsHandle`.
+   2. `sync_ecs_to_physics`: propaga `Changed<Transform>` (teleportes/cinemáticos) para o `RigidBodySet`.
+   3. `step_physics_world`: executa `PhysicsPipeline::step` e drena `ChannelEventCollector` em `Messages<GameCollisionEvent>` via lookup $O(1)$ por `user_data`.
+   4. `sync_physics_to_ecs`: salva `PreviousTransform` e atualiza `Transform` com `bypass_change_detection()` (evitando loop no tick seguinte), acompanhado por `Observer` de `On<Remove, PhysicsHandle>` para desalocação sem vazamentos.
+5. **Controle de Personagem (`KinematicCharacterController`) + Estratégia Híbrida de Raycast**:
+   - `PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, gravidade `-24.0 u/s²`, pulo de `1.5` voxels (`VS-20 PULO apice`), `autostep` (`max_height = 1.05`, `min_width = 0.25`), `snap_to_ground = 0.5` (suspenso no tick de pulo), `offset = 0.01`, wall sliding.
+   - Raycast 3D DDA tri-state sobre o `MirrorManager` mantido para mira/seleção/construção/remoção (`hittable` vs `blocking`, ex.: plantas/tochas, e retorno `Unknown`); Rapier usado para player, corpos rígidos dinâmicos e consultas entidade-vs-entidade.
+6. **Isolamento Matemático & Observabilidade (Regra 14)**:
+   - Conversões `glam` ↔ `rapier3d` isoladas em módulo interno (`physics_math.rs`); todos os componentes ECS permanecem em `glam::Vec3`/`Quat`.
+   - Instrumentação Tracy completa (`zone_span` + `plot_f64`) e paridade `untracked_frees = 0` em `RAM`, `VRAM` e `VRAM_Blocks`.
+
+### 6.3 Fluxo Consolidado do Frame (`RedrawRequested`)
+1. **Entrada (`winit` → `EventBus` → ECS):** `ingest_event_bus_into_ecs` alimenta `InputState`, `Messages<MouseDelta>` e `Observers`.
+2. **Simulação Física (`fixed_schedule`, 0..5× via acumulador `FIXED_DT`):** `sync_voxel_colliders` → `spawn_physics_bodies` → `sync_ecs_to_physics` → `step_physics_world` → `sync_physics_to_ecs` + cleanup reativo.
+3. **Lógica de Gameplay (`update_schedule`):** movimentação/câmera do jogador, leitura de `Messages<GameCollisionEvent>`, mira DDA, construção/remoção, multiblocos.
+4. **Manutenção de Filas:** `.update()` em todas as `Messages<T>` do `World`.
+5. **Extração para Renderização:** interpolação `PreviousTransform` ↔ `Transform` com `render_alpha = accumulator / FIXED_DT` → Frame Graph Vulkan.
+
+### 6.4 Fases Incrementais (`PR-37`..`PR-52`)
+- **Fase 8 — ECS Core, Input e Gameplay (`PR-37`..`PR-40`)**: schedules `fixed_schedule`/`update_schedule`, `InputState`, `Messages<MouseDelta>`, `Observers`, migração de `Player`/`Camera`/`GameplayManager` mantendo o solver atual até o gate.
+- **Fase 9 — Fundação `rapier3d` e Colisores Voxel por Chunk (`PR-41`..`PR-45`)**: `PhysicsWorld`, pipeline de 4 etapas, `VoxelColliderCache` (`ColliderBuilder::voxels`), guarda `FrozenInUnknownChunk` e testes unitários.
+- **Fase 10 — Player `KinematicCharacterController` e Colisões Híbridas (`PR-46`..`PR-48`)**: migração do player para `KinematicCharacterController`, `Messages<GameCollisionEvent>` e validação E2E completa.
+- **Fase 11 — Remoção do Solver Legado, Benchmark A/B Tracy e Docs (`PR-49`..`PR-52`)**: remoção da thread/solver manual em `physics.rs`, instrumentação Tracy, captura A/B vs `migration_rust_final.tracy` e atualização de `docs/arquitetura.md` e `docs/manual-tecnico.md`.

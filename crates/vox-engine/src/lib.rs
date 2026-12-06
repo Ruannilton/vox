@@ -8,6 +8,8 @@ pub mod events;
 pub mod gameplay;
 pub mod logging;
 pub mod physics;
+pub mod physics_math;
+pub mod physics_world;
 pub mod player;
 pub mod render_graph_bridge;
 pub mod structure_tree;

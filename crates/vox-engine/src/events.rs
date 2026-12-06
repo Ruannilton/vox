@@ -346,6 +346,10 @@ impl EventBus {
         self.scheduled_releases.clear();
     }
 
+    pub fn pressed_keys(&self) -> &HashSet<i32> {
+        &self.pressed_keys
+    }
+
     fn push_event(&mut self, event: Event) {
         if self.queue.len() >= EVENT_QUEUE_CAPACITY {
             self.overflow_count += 1;

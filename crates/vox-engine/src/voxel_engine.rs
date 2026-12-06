@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
@@ -9,9 +9,7 @@ use parking_lot::{Condvar, Mutex};
 use tracing::info;
 
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
-use crate::physics::{
-    BlockPhysicsTables, PhysicsBodySnapshot, PhysicsHandle, PhysicsManager, PhysicsRayHit,
-};
+use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::structure_tree::structure_tree_register;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
@@ -215,7 +213,9 @@ pub(crate) struct WorkerState {
 
 pub struct VoxelEngine {
     shared: Arc<VoxelEngineShared>,
-    physics: PhysicsManager,
+    block_physics_tables: Arc<BlockPhysicsTables>,
+    raycast_pending_requests: Mutex<HashSet<ChunkCoordinate>>,
+    raycast_pending_count: AtomicI32,
     worker: Option<JoinHandle<()>>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
@@ -239,13 +239,12 @@ impl VoxelEngine {
             })
         });
 
-        let tables = Arc::new(BlockPhysicsTables::from_assets(assets));
-        let solid_table = Arc::new(tables.solid.clone());
+        let block_physics_tables = Arc::new(BlockPhysicsTables::from_assets(assets));
+        let solid_table = Arc::new(block_physics_tables.solid.clone());
         let mirror = Arc::new(Mutex::new(MirrorManager::new(
             config.mirror_pages,
             config.mirror_ring_slots,
         )));
-        let physics = PhysicsManager::start(Arc::clone(&mirror), tables);
 
         let mut multiblock_registry =
             MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(assets));
@@ -359,7 +358,9 @@ impl VoxelEngine {
 
         Self {
             shared,
-            physics,
+            block_physics_tables,
+            raycast_pending_requests: Mutex::new(HashSet::new()),
+            raycast_pending_count: AtomicI32::new(0),
             worker: Some(worker),
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
             frames_in_flight: config.frames_in_flight,
@@ -402,6 +403,22 @@ impl VoxelEngine {
         count
     }
 
+    pub(crate) fn mirror(&self) -> &Arc<Mutex<MirrorManager>> {
+        &self.shared.mirror
+    }
+
+    pub(crate) fn request_physics_chunks(&self, coords: &[ChunkCoordinate]) {
+        if coords.is_empty() {
+            return;
+        }
+        let mut requests = self.shared.physics_chunk_requests.lock();
+        for &coord in coords {
+            if !requests.contains(&coord) {
+                requests.push(coord);
+            }
+        }
+    }
+
     pub fn edit_stats(&self) -> (u64, u64, u64, u64) {
         let guard = self.shared.edit.lock();
         (
@@ -416,56 +433,36 @@ impl VoxelEngine {
         self.shared.mirror.lock().voxel_get(world_voxel)
     }
 
-    pub fn physics_body_create(
-        &self,
-        position: [f32; 3],
-        size: [f32; 3],
-        allow_step_up: bool,
-    ) -> PhysicsHandle {
-        self.physics.body_create(position, size, allow_step_up)
-    }
-
-    pub fn physics_body_remove(&self, handle: PhysicsHandle) {
-        self.physics.body_remove(handle);
-    }
-
-    pub fn physics_body_snapshot(&self, handle: PhysicsHandle) -> PhysicsBodySnapshot {
-        self.physics.body_snapshot(handle)
-    }
-
-    pub fn physics_command_set_velocity_xz(
-        &self,
-        handle: PhysicsHandle,
-        velocity_x: f32,
-        velocity_z: f32,
-    ) {
-        self.physics
-            .command_set_velocity_xz(handle, velocity_x, velocity_z);
-    }
-
-    pub fn physics_command_set_position(&self, handle: PhysicsHandle, position: [f32; 3]) {
-        self.physics.command_set_position(handle, position);
-    }
-
-    pub fn physics_command_jump(&self, handle: PhysicsHandle) {
-        self.physics.command_jump(handle);
-    }
-
     pub fn raycast(
         &self,
         origin: [f32; 3],
         direction: [f32; 3],
         max_distance: f32,
     ) -> PhysicsRayHit {
-        self.physics
-            .raycast(&self.shared.mirror, origin, direction, max_distance)
+        physics_raycast_with_mirror(
+            &self.shared.mirror,
+            &self.block_physics_tables,
+            &self.raycast_pending_requests,
+            &self.raycast_pending_count,
+            origin,
+            direction,
+            max_distance,
+        )
     }
 
     pub fn pump_physics_chunk_requests(&self) {
-        let drained = self.physics.drain_requested_chunks();
-        if !drained.is_empty() {
-            self.shared.physics_chunk_requests.lock().extend(drained);
-            worker_wake(&self.shared);
+        if self.raycast_pending_count.load(Ordering::Acquire) > 0 {
+            let mut pending = self.raycast_pending_requests.lock();
+            if !pending.is_empty() {
+                let mut requests = self.shared.physics_chunk_requests.lock();
+                for coord in pending.drain() {
+                    if !requests.contains(&coord) {
+                        requests.push(coord);
+                    }
+                }
+                self.raycast_pending_count.store(0, Ordering::Release);
+                worker_wake(&self.shared);
+            }
         }
     }
 
@@ -551,7 +548,6 @@ impl VoxelEngine {
     }
 
     pub fn stop_workers(&mut self) {
-        self.physics.stop_worker();
         if let Some(handle) = self.worker.take() {
             self.shared
                 .worker_stop_requested

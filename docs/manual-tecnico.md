@@ -612,3 +612,11 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Bindings GPU (Set 0, `DESCRIPTOR_SET_BINDING_COUNT = 50`):** `46 = stamp_jobs`, `47 = stamp_edits`, `48 = coarse_stamp_jobs`, `49 = coarse_stamp_cells`. `VoxelPushConstants` = **96 B** (`stamp_job_count: u32`).
 - **Pipelines:** `stamp_pipeline` (`voxel.spv:stamp_chunk_voxels`, entre `generate_voxels` e `pack_chunk`, inclusive em `export_only`) e `coarse_stamp_pipeline` (`lod.spv:lod_stamp_cells`, após `lod_generate` para chunks coarse-only).
 - **Framework CPU (`crates/vox-engine/src/voxel_multiblock.rs` + `structure_tree.rs`):** `MultiblockRegistry`, `MultiblockHeader`, `StructureHandler` (`on_generate`/`on_event`/`on_unload`), `spawn`, `set_voxel`, `remove_voxel`, `find_disconnected_bfs6`, `pending_chunk_mutations`, e plots Tracy `mb_active_instances`, `mb_tracked_voxels`, `mb_pending_chunk_mutations`.
+
+
+## 21. Integração ECS (`bevy_ecs`) e Física Voxel (`rapier3d`)
+
+- **Módulos**: `crates/vox-engine/src/ecs.rs`, `crates/vox-engine/src/physics_world.rs`, `crates/vox-engine/src/physics_math.rs` e `crates/vox-engine/src/physics.rs` (`BlockPhysicsTables` + `physics_raycast_with_mirror` 3D DDA).
+- **Ordem do Frame (`RedrawRequested`)**: `ingest_event_bus` → `VoxelColliderCache::sync_from_mirror` → `fixed_schedule` (player `KinematicCharacterController` + 4 etapas Rapier3D) → `update_schedule` (câmera, movimento, `GameCollisionEvent`, interpolação `PreviousTransform`→`Transform` com `render_alpha`) → `Messages<T>::update()` → extração para o Frame Graph Vulkan.
+- **Instrumentação Tracy**: zonas `ecs_ingest_events`, `ecs_fixed_step`, `rapier_sync_chunks`, `rapier_step`, `ecs_update`, `ecs_extract_render` e plots `rapier_chunk_colliders`, `rapier_rebuild_us`, `rapier_bodies`.
+- **Benchmark verificado (`ecs_rapier3d_final.tracy`, release)**: 4406 frames (160.4 FPS mediano), `mean = 6.675 ms`, `median = 6.235 ms`, `p95 = 10.081 ms`, `p99 = 17.415 ms`, `rapier_sync_chunks = 0.049 ms` (mediana de rebuild `14 µs`), `ecs_fixed_step = 0.102 ms`, `rapier_step = 0.022 ms`, `0 VUIDs`, `untracked_frees = 0`.

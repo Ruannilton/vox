@@ -1,6 +1,6 @@
 use tracing::info;
 
-use crate::physics::{PhysicsHandle, PhysicsRayHit, PhysicsRayResult};
+use crate::physics::{PhysicsRayHit, PhysicsRayResult};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::VoxelEngine;
 use crate::voxel_gpu::VoxelGpu;
@@ -21,6 +21,7 @@ pub struct GameplayManager {
     pub stats_jumps: u64,
     pub stats_jumps_rejected: u64,
     pub stats_jumps_logged: u64,
+    pub stats_collision_events: u64,
 }
 
 impl GameplayManager {
@@ -84,12 +85,13 @@ impl GameplayManager {
         self.selected_block = next_id as u32;
     }
 
-    pub fn mouse_press(
+    pub fn mouse_press_at_body(
         &mut self,
         voxel_engine: &VoxelEngine,
         assets: &VoxelAssets,
         button_index: i32,
-        player_body_handle: PhysicsHandle,
+        player_body_min: [f32; 3],
+        player_body_size: [f32; 3],
     ) {
         if button_index == 0 {
             let _zone = vox_tracy::zone_span("gameplay_place_block");
@@ -117,13 +119,8 @@ impl GameplayManager {
                 self.stats_noop += 1;
                 return;
             }
-            let player_snapshot = voxel_engine.physics_body_snapshot(player_body_handle);
-            if player_snapshot.size[0] > 0.0
-                && gameplay_aabb_intersects_voxel(
-                    player_snapshot.position,
-                    player_snapshot.size,
-                    destination,
-                )
+            if player_body_size[0] > 0.0
+                && gameplay_aabb_intersects_voxel(player_body_min, player_body_size, destination)
             {
                 self.stats_noop += 1;
                 return;
@@ -145,18 +142,6 @@ impl GameplayManager {
             voxel_engine.request_voxel_edit(hit.voxel, 0);
             self.stats_edits += 1;
         }
-    }
-
-    pub fn jump(&mut self, voxel_engine: &VoxelEngine, player_body_handle: PhysicsHandle) {
-        let _zone = vox_tracy::zone_span("gameplay_jump");
-        let snapshot = voxel_engine.physics_body_snapshot(player_body_handle);
-        if snapshot.size[0] <= 0.0 || !snapshot.grounded || snapshot.frozen {
-            self.stats_jumps_rejected += 1;
-            info!("VS-20 PULO rejeitado (no ar/congelado)");
-            return;
-        }
-        self.stats_jumps += 1;
-        voxel_engine.physics_command_jump(player_body_handle);
     }
 }
 

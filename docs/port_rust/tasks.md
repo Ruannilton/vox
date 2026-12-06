@@ -218,3 +218,99 @@ Checklist executável derivado de [`plan.md`](plan.md). Cada task só deve ser m
   - **Depende de**: `PR-35`
   - **Escopo**: remover `src/engine/`, `src/framegraph/`, `src/ui/`, `src/*.odin`, `vendor/` e binários temporários (`bin/vox_rs.exe`, `bin/vox_odin_backup.exe`), preservando `src/assets/shaders/` e `tools/`.
   - **Validação**: pós-limpeza com **48/48 testes unitários Rust** (`default` + `--features tracy`, 0 warnings), **8/8 testes Odin** em `tools/vpack`, `bin/vox.exe` e `bin/vox_tracy.exe` compilados e validados (`0 VUIDs`, `untracked_frees = 0`), e suíte E2E com **Tier 1 (36/36)**, **Tier 3 (6/6)**, **Tier 4 (6/6)** e **Tier 2 (32/33; única falha pré-existente no utilitário Odin `vox-pack` `T2_FA3_06`)**.
+
+---
+
+## Fase 8 — Arquitetura ECS Core, Input e Gameplay (`bevy_ecs`)
+
+- [x] **PR-37 — Estruturar `EcsWorld` com Schedules, Tempo Fixo e Componentes Base**
+  - **Depende de**: `PR-36`
+  - **Escopo**: evoluir `crates/vox-engine/src/ecs.rs` com `fixed_schedule` (`FIXED_DT = 1/60 s`, acumulador com `frame_dt.min(0.25)`, máx. 5 passos/frame) e `update_schedule`, componentes `Transform`, `PreviousTransform`, `Velocity`, `CameraRig`, `PlayerTag`, `MainCamera`, recursos `InputState` (`HashSet<i32>`), `FixedTimeAccumulator`, `Messages<MouseDelta>` e manutenção explícita `.update()` das filas `Messages<T>` ao final de cada frame.
+  - **Validação**: testes unitários em `vox-engine` cobrindo acumulador de passo fixo, interpolação `render_alpha` e rotação de `Messages<T>` sem vazamento.
+
+- [x] **PR-38 — Ponte `EventBus` → ECS (`InputState`, `Messages<MouseDelta>` e `Observers`)**
+  - **Depende de**: `PR-37`
+  - **Escopo**: implementar `ingest_event_bus_into_ecs` mantendo `winit` como produtor puro no `EventBus` (Regra 15 / VS-07): sincronizar `pressed_keys` → `InputState`, `MouseMove` → `Messages<MouseDelta>`, e disparar `Observers` (`On<JumpAction>`, `On<PlaceBlockAction>`, `On<RemoveBlockAction>`, `On<TeleportAction>`, `On<LookAtAction>`) respeitando o bloqueio da UI (`F1`) e preservando 100% de compatibilidade com `--record` e `--replay`.
+  - **Validação**: testes unitários validando ingestão de teclado/mouse/replay e disparo de `Observers` com e sem captura de UI.
+
+- [x] **PR-39 — Migrar `Player`, `Camera` e `GameplayManager` para Sistemas ECS**
+  - **Depende de**: `PR-38`
+  - **Escopo**: substituir os métodos hardcoded em `player.rs`, `gameplay.rs`, `event_handlers.rs` e `crates/vox-app/src/main.rs` por sistemas ECS (`camera_look_system`, `player_input_system`, `gameplay_target_system`, `gameplay_action_observers`, `render_extract_interpolated_camera`), mantendo o solver de física atual temporariamente para transição segura.
+  - **Validação**: `VoxApp` em `main.rs` reduzido a shell fina (`winit` + `EventBus` + `EcsWorld` + Frame Graph), `cargo test --workspace` verde.
+
+- [x] **PR-40 — Gate Fase 8 (Paridade ECS sem Regressão)**
+  - **Depende de**: `PR-39`
+  - **Escopo**: validar a refatoração ECS completa antes da entrada do `rapier3d`.
+  - **Validação**: `cargo test --workspace` e `--features tracy` 100% verdes, `python -u tests/e2e_vs34/run_e2e.py --tier 4` 6/6 PASS, `0 VUIDs` e `untracked_frees = 0`.
+
+---
+
+## Fase 9 — Fundação `rapier3d` e Colisores Voxel por Chunk
+
+- [x] **PR-41 — Integrar `rapier3d`, `physics_math.rs` e Recurso `PhysicsWorld`**
+  - **Depende de**: `PR-40`
+  - **Escopo**: adicionar `rapier3d` ao workspace (`Cargo.toml` e `crates/vox-engine/Cargo.toml`), criar módulo interno de conversão `physics_math.rs` (`glam` ↔ `rapier3d`, sem vazar tipos externos para componentes ECS) e encapsular `RigidBodySet`, `ColliderSet`, `PhysicsPipeline`, `IslandManager`, `BroadPhase`, `NarrowPhase`, `ImpulseJointSet`, `MultibodyJointSet`, `CCDSolver` e `ChannelEventCollector` no recurso `PhysicsWorld`.
+  - **Validação**: `cargo check --workspace` (`default` e `--features tracy`) sem warnings e teste unitário de criação/destruição limpa de `PhysicsWorld`.
+
+- [x] **PR-42 — Pipeline de 4 Etapas no `fixed_schedule` e Cleanup Reativo**
+  - **Depende de**: `PR-41`
+  - **Escopo**: implementar no `fixed_schedule`: (1) `spawn_physics_bodies` (`Added<RigidBodyDesc>`, gravando `entity.to_bits()` em `collider.user_data` e anexando `PhysicsHandle`), (2) `sync_ecs_to_physics` (`Changed<Transform>` → `RigidBodySet`), (3) `step_physics_world` (`PhysicsPipeline::step` + drenagem de `ChannelEventCollector` → `Messages<GameCollisionEvent>`), (4) `sync_physics_to_ecs` (atualizando `PreviousTransform` e `Transform` com `bypass_change_detection()`) + `Observer` de `On<Remove, PhysicsHandle>` para desalocar corpos/colisores ao sofrer `despawn`.
+  - **Validação**: testes unitários validando `bypass_change_detection()` (sem loop de re-sincronização), lookup $O(1)$ de colisões e desalocação zero-leak no `despawn`.
+
+- [x] **PR-43 — Extração Bitwise de *Surface Voxels* e `VoxelColliderCache`**
+  - **Depende de**: `PR-42`
+  - **Escopo**: implementar extração de *surface voxels* a partir de `MirrorChunkPage.solid` (layout y-contíguo, bordas `0`/`31` conservadoras) e recurso `VoxelColliderCache` (`ChunkCoordinate → (last_edit_seq, ColliderHandle)`) construindo colisores nativos via `ColliderBuilder::voxels(Vector::new(1.0, 1.0, 1.0), &coords)`, sincronizando chunks modificados por `edit_seq`, removendo colisores no unload do mirror e aplicando orçamento de rebuild por frame (2–4 chunks/frame priorizados por distância).
+  - **Validação**: testes unitários validando extração bitwise, rebuild apenas de dirty chunks, remoção no unload e ausência de *ghost collisions* em emendas entre blocos.
+
+- [x] **PR-44 — Guarda de Mundo Desconhecido (`FrozenInUnknownChunk`)**
+  - **Depende de**: `PR-43`
+  - **Escopo**: impedir que qualquer corpo cinemático ou dinâmico caia no vazio quando sua AABB intersecta um chunk sem `MirrorPageState::Materialized` ou sem colisor pronto no `VoxelColliderCache`, marcando `FrozenInUnknownChunk` e disparando requisição de página para a `voxel_worker` (invariante VS-19).
+  - **Validação**: teste unitário confirmando congelamento imediato em chunk desconhecido e retomada automática assim que o chunk é materializado e o colisor construído.
+
+- [x] **PR-45 — Gate Fase 9 (Rapier3D + Voxel Colliders Integrados)**
+  - **Depende de**: `PR-44`
+  - **Escopo**: validar compilação, testes unitários e execução headless com `PhysicsWorld` e `VoxelColliderCache` ativos.
+  - **Validação**: `cargo test --workspace` (`default` + `--features tracy`) 100% verde e smoke `--full-teardown` com `0 VUIDs` e `untracked_frees = 0`.
+
+---
+
+## Fase 10 — Player `KinematicCharacterController` e Colisões Híbridas
+
+- [x] **PR-46 — Migrar Movimentação do Jogador para `KinematicCharacterController`**
+  - **Depende de**: `PR-45`
+  - **Escopo**: substituir o solver manual do player pelo `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep` `max_height = 1.05` / `min_width = 0.25`, `snap_to_ground = 0.5` desabilitado no tick de pulo, `offset = 0.01`, wall sliding, gravidade `-24.0 u/s²`, pulo de `1.5` voxels preservando log `VS-20 PULO apice` e guarda `FrozenInUnknownChunk`).
+  - **Validação**: teste unitário de subida automática de degrau de 1 voxel, deslizamento em parede e ápice de pulo de `1.5` voxels.
+
+- [x] **PR-47 — Eventos `GameCollisionEvent` e Convivência Híbrida com Raycast DDA**
+  - **Depende de**: `PR-46`
+  - **Escopo**: consumir `Messages<GameCollisionEvent>` no `update_schedule` e validar convivência híbrida com o raycast 3D DDA tri-state sobre o `MirrorManager` para mira, colocação e remoção de blocos (`hittable` vs `blocking`, plantas/tochas, retorno `Unknown`).
+  - **Validação**: testes unitários e replays de construção/remoção e teleporte passando sem regressão.
+
+- [x] **PR-48 — Gate Fase 10 (Paridade E2E Completa com Rapier3D)**
+  - **Depende de**: `PR-47`
+  - **Escopo**: executar a suíte E2E completa contra os binários Rust com `bevy_ecs` + `rapier3d`.
+  - **Validação**: `python -u tests/e2e_vs34/run_e2e.py --tier 4` 6/6 PASS (incluindo `T4_S3` edições, `T4_S4` teleporte e `T4_S6` `--full-teardown` com `0 VUIDs`, `0 SYNC-HAZARDS` e `untracked_frees = 0`).
+
+---
+
+## Fase 11 — Remoção do Solver Legado, Benchmark A/B Tracy e Documentação
+
+- [x] **PR-49 — Remover Solver Manual Legado e Thread Antiga de Física**
+  - **Depende de**: `PR-48`
+  - **Escopo**: remover o solver manual AABB e a thread dedicada antiga em `crates/vox-engine/src/physics.rs`, preservando `BlockPhysicsTables` e o raycast 3D DDA tri-state.
+  - **Validação**: `cargo test --workspace` (`default` + `--features tracy`) 59/59 verde com 0 warnings; `physics.rs` reduzido a `BlockPhysicsTables` + `physics_aabb_voxels` + `physics_raycast_with_mirror`.
+
+- [x] **PR-50 — Instrumentação Tracy Completa de ECS e Rapier3D**
+  - **Depende de**: `PR-49`
+  - **Escopo**: adicionar zones (`ecs_ingest_events`, `ecs_fixed_step`, `rapier_sync_chunks`, `rapier_step`, `ecs_update`, `ecs_extract_render`) e plots (`rapier_chunk_colliders`, `rapier_rebuild_us`, `rapier_bodies`) via `vox-tracy`, garantindo paridade de memória (Regra 14).
+  - **Validação**: `T4_S6 --full-teardown` PASS com `0 VUIDs` e `untracked_frees ram=0 vram=0 vram_blocks=0`.
+
+- [x] **PR-51 — Benchmark A/B no Tracy (`ecs_rapier3d_final` vs `migration_rust_final`)**
+  - **Depende de**: `PR-50`
+  - **Escopo**: rodar `run_perf_capture.ps1 -OutputName ecs_rapier3d_final -BuildProfile release -KillExisting` e extrair métricas via `extract_tracy_data.py`.
+  - **Validação**: `ecs_rapier3d_final.tracy` capturado (4406 frames em 29.92 s, **160.4 FPS mediano**, `mean = 6.675 ms`, `median = 6.235 ms`, `p95 = 10.081 ms`, `p99 = 17.415 ms`, `max = 35.383 ms`; `walk_sprint` e `block_edits` com **0.00% > 16.67 ms**; `distant_teleport` com **0.00% > 33.33 ms**; `rapier_sync_chunks` = 0.049 ms médio / `rapier_rebuild_us` mediana 14 µs com 76 chunk colliders; `ecs_fixed_step` = 0.102 ms; `rapier_step` = 0.022 ms; 24/24 edições aplicadas sem rejeições).
+
+- [x] **PR-52 — Atualizar Documentação Integrada e Encerrar Ciclo**
+  - **Depende de**: `PR-51`
+  - **Escopo**: atualizar `docs/arquitetura.md`, `docs/manual-tecnico.md`, `docs/port_rust/plan.md` e `docs/port_rust/tasks.md` com a arquitetura final `bevy_ecs` + `rapier3d` e tabela de benchmark A/B verificada.
+  - **Validação**: documentação sincronizada e `python -u tests/e2e_vs34/run_e2e.py` verde.
