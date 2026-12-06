@@ -25,7 +25,7 @@ ui_hud_state: struct {
 ui_hud_init :: proc() {
 	ui_hud_state.spirv = load_file("./ui.spv", context.allocator)
 	ui_hud_create_with_format(app.presentation.format)
-	log.info("VS-25: UI inicializada (HUD de estatísticas; F1 alterna o modo UI)")
+	log.info("UI inicializada (HUD de estatísticas; F1 alterna o modo UI)")
 }
 
 ui_hud_destroy :: proc() {

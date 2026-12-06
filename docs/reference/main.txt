@@ -1,9 +1,9 @@
 package main
 	constants
-		VERSION_BUILD :: 58
+		VERSION_BUILD :: 59
 		VERSION_MAJOR :: 0
 		VERSION_MINOR :: 1
-		VERSION_STRING :: "0.1.58"
+		VERSION_STRING :: "0.1.59"
 
 	variables
 		debug_light_mode: u32 = 0
@@ -12,13 +12,21 @@ package main
 		voxel_engine: ^engine.VoxelEngine 
 
 	procedures
-		main :: proc() {...} /* main:main.odin!308 */
+		emit_telemetry :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!6089 */
+		exit_application :: proc() {...} /* main:main.odin!5632 */
+		main :: proc() {...} /* main:main.odin!299 */
+		prepare_frame :: proc() -> (frame_plan: engine.FramePlan) {...} /* main:main.odin!2624 */
+		render_graph_submit :: proc(frame_plan: ^engine.FramePlan) {...} /* main:main.odin!4642 */
+		setup_events :: proc() {...} /* main:event_handlers.odin!94 */
+		setup_player :: proc() {...} /* main:main.odin!5417 */
+		update_engine :: proc() {...} /* main:main.odin!1978 */
 		vk_check :: proc(result: vk.Result, location := #caller_location) {...} /* main:utils.odin!76 */
 
 
 	fullpath:
 		D:/Dev/projects/vox/src/
 	files:
+		event_handlers.odin
 		main.odin
 		utils.odin
 		version.odin
