@@ -10,6 +10,7 @@ pub struct CliOptions {
     pub exit_after_replay: bool,
     pub full_teardown: bool,
     pub disable_async_compute: bool,
+    pub validate_surface_readback: bool,
     pub config_path: Option<PathBuf>,
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
@@ -24,6 +25,7 @@ impl Default for CliOptions {
             exit_after_replay: false,
             full_teardown: false,
             disable_async_compute: false,
+            validate_surface_readback: false,
             config_path: None,
             pack_path_override: None,
             conflicting_record_flags: false,
@@ -76,6 +78,9 @@ impl CliOptions {
                 }
                 "--no-async-compute" | "--disable-async-compute" => {
                     options.disable_async_compute = true;
+                }
+                "--validate-surface-readback" => {
+                    options.validate_surface_readback = true;
                 }
                 "--config" => {
                     index += 1;

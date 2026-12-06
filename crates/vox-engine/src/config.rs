@@ -75,6 +75,7 @@ pub struct Config {
     pub coarse_work_queue_slot_words: u32,
     pub provisioned_device_bytes: u64,
     pub pack_path: String,
+    pub telemetry_hardware_counters: bool,
 }
 
 #[derive(Debug, Error)]
@@ -128,6 +129,7 @@ impl Default for Config {
             coarse_work_queue_slot_words: 0,
             provisioned_device_bytes: 0,
             pack_path: ASSETS_DEFAULT_PACK_PATH.to_owned(),
+            telemetry_hardware_counters: false,
         }
     }
 }
@@ -452,6 +454,11 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
         }
 
         let full_key = format!("{section}.{key}");
+        if full_key == "telemetry.hardware_counters" {
+            configuration.telemetry_hardware_counters =
+                parse_bool_value(value_raw, path, line_index, &full_key)?;
+            continue;
+        }
         let target_field: &mut u32 = match full_key.as_str() {
             "streaming.vision" => &mut configuration.radius_vision,
             "streaming.generation" => &mut configuration.radius_generation,

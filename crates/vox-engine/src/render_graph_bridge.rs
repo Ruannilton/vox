@@ -35,6 +35,19 @@ pub const TELEMETRY_TAG_BUILD_WORK_QUEUE: u32 = 2;
 pub const TELEMETRY_TAG_FINALIZE_WORK_QUEUE: u32 = 3;
 pub const TELEMETRY_TAG_MESH_DRAW_BEGIN: u32 = 4;
 pub const TELEMETRY_TAG_MESH_DRAW_END: u32 = 5;
+pub const TELEMETRY_TAG_LOD_WQ_BEGIN: u32 = 6;
+pub const TELEMETRY_TAG_LOD_WQ_END: u32 = 7;
+pub const TELEMETRY_TAG_HEAVY_WQ_BEGIN: u32 = 8;
+pub const TELEMETRY_TAG_HEAVY_WQ_END: u32 = 9;
+pub const TELEMETRY_TAG_HIZ_BUILD: u32 = 10;
+pub const TELEMETRY_TAG_LIGHT_GRID_BEGIN: u32 = 11;
+pub const TELEMETRY_TAG_LIGHT_GRID_END: u32 = 12;
+pub const TELEMETRY_TAG_DIRECT_LIGHT_BEGIN: u32 = 13;
+pub const TELEMETRY_TAG_DIRECT_LIGHT_END: u32 = 14;
+pub const TELEMETRY_TAG_RT_GI_BEGIN: u32 = 15;
+pub const TELEMETRY_TAG_RT_GI_END: u32 = 16;
+pub const TELEMETRY_TAG_COMPOSITE: u32 = 17;
+pub const TELEMETRY_TAG_UI_PASS: u32 = 18;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -832,7 +845,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_LOD_WQ_BEGIN,
             );
             let _ = graph.read(lod_build, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(lod_build, chunk_headers, ResourceUsage::ComputeRead);
@@ -871,7 +884,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_LOD_WQ_END,
             );
             coarse_work_queue = graph.read_write(
                 lod_finalize,
@@ -1028,7 +1041,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_HEAVY_WQ_BEGIN,
             );
             let _ = graph.read(build_hq, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(build_hq, chunk_headers, ResourceUsage::ComputeRead);
@@ -1069,7 +1082,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_HEAVY_WQ_END,
             );
             heavy_queue_state = graph.read_write(
                 finalize_hq,
@@ -1179,7 +1192,7 @@ where
                     hiz.record_mip_chain(device, gpu, cmd, targets.depth_buffer.view, extent);
                 })),
                 !hiz_active,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_HIZ_BUILD,
             );
             let _ = graph.read(hiz_build_p1, depth_buffer, ResourceUsage::DepthSampledRead);
             hiz_pyramid = graph.write(hiz_build_p1, hiz_pyramid, ResourceUsage::ComputeWrite);
@@ -1807,7 +1820,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_LIGHT_GRID_BEGIN,
         );
         entity_light_state =
             graph.write(light_clear, entity_light_state, ResourceUsage::TransferDst);
@@ -1992,7 +2005,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_LIGHT_GRID_END,
         );
         let _ = graph.read(
             light_grid_scatter,
@@ -2070,7 +2083,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_DIRECT_LIGHT_BEGIN,
             );
             let _ = graph.read(direct_initial, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_initial, gbuffer1, ResourceUsage::ComputeRead);
@@ -2223,7 +2236,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_DIRECT_LIGHT_END,
             );
             let _ = graph.read(atrous3, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, gbuffer1, ResourceUsage::ComputeRead);
@@ -2255,7 +2268,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_RT_GI_BEGIN,
             );
             let _ = graph.read(rt_trace, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_trace, gbuffer1, ResourceUsage::ComputeRead);
@@ -2395,7 +2408,7 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_RT_GI_END,
             );
             let _ = graph.read(rt_denoise2, rt_history_in, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise2, gbuffer0, ResourceUsage::ComputeRead);
@@ -2427,7 +2440,7 @@ where
                 );
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_COMPOSITE,
         );
         swapchain = graph.attach_color(
             composite,
@@ -2477,7 +2490,7 @@ where
             record_ui(device, cmd);
         })),
         true,
-        TELEMETRY_TAG_NONE,
+        TELEMETRY_TAG_UI_PASS,
     );
     swapchain = graph.attach_color(
         ui_pass,

@@ -20,27 +20,25 @@
 15. Eventos `winit` (`ApplicationHandler::window_event` / `device_event`) são produtores puros no bus de eventos (`events.rs`, VS-07): nunca executar física, câmera ou edição dentro de handlers de janela.
 
 ## Workflow
-- **Migração para Rust**: por não introduzir novas features, o port segue exclusivamente `docs/port_rust/plan.md` e `docs/port_rust/tasks.md`, sem criação de novas ADRs ou specs em `docs/obsidian/`.
-- **Criação de ADR e spec (novas features)**: subagente com **Gemini 4 Neon (thinking high)**; a partir da spec criada, gerar também um **arquivo de TASKS** (`docs/obsidian/especificacoes/VS-XX-<slug>-tasks.md`) com todas as etapas de alteração necessárias e validações de cada etapa. O agente principal mantém a orquestração, a aprovação pelo mantenedor e o tracking.
-- **Desenvolvimento (implementação)**: subagente coder **Gemini 4 Hydrogen (thinking low)**, executando as etapas do arquivo de TASKS.
+- **Planejamento de feature (`plan.md` + `tasks.md`)**: subagente com **Gemini 4 Neon (thinking high)**; cada feature é um diretório em `docs/obsidian/especificacoes/<slug>/` contendo apenas `plan.md` (modelo `docs/obsidian/modelos/modelo-plan.md`) e `tasks.md` (modelo `docs/obsidian/modelos/modelo-tasks.md`), com somente o conteúdo necessário para implementar e validar cada task.
+- **Desenvolvimento (implementação)**: subagente coder **Gemini 4 Hydrogen (thinking low)**, executando as tasks de `docs/obsidian/especificacoes/<slug>/tasks.md`.
 - **Debug**: subagente coder **Gemini 4 Hydrogen (thinking low)**.
 - **Escalonamento**: escalar para **Gemini 4 Neon** (parâmetro `model` do Agent) quando o subagente estiver travado.
 - **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.4` (e reflexão `rspirv-reflect` no Frame Graph).
-- **Pendências no código**: quando houver integração pendente, marcar com `TODO(VS-XX)` ou `TODO(BLK-XX)` referenciando a spec/backlog correspondente.
-- **Documentação Obsidian (`docs/obsidian/`)**:
-  - Para novas features, especificações e planejamento precedem o código; documentação de comportamento integrado (`docs/arquitetura.md`, `docs/manual-tecnico.md` e `docs/obsidian/docs/`) deve mudar junto com o código.
-  - Registrar specs em `docs/obsidian/especificacoes/` usando `docs/obsidian/modelos/modelo-especificacao.md`.
-  - Registrar ADRs em `docs/obsidian/decisoes/` usando `docs/obsidian/modelos/modelo-decisao.md` e indexá-las em `docs/obsidian/decisoes/00-indice.md`.
-  - Manter o frontmatter da spec, `docs/obsidian/tracking/status.md`, `docs/obsidian/tracking/dependencias.md` e `docs/obsidian/tracking/backlog.md` sincronizados a cada mudança.
-  - Só iniciar implementação de nova feature com spec aprovada e dependências concluídas; só marcar validação como `verificada` com evidência reproduzível.
+- **Pendências no código**: quando houver integração pendente, marcar com `TODO(BLK-XX)` ou `TODO(<slug>)` referenciando o backlog/feature correspondente.
+- **Documentação (`docs/obsidian/` e `docs/`)**:
+  - Estado atual da engine consolidado em `docs/obsidian/especificacoes/00-especificacao-raiz.md` (sem justificativas históricas ou alternativas descartadas).
+  - Novas features: criar `docs/obsidian/especificacoes/<slug>/plan.md` e `tasks.md` antes do código; ao concluir, atualizar `00-especificacao-raiz.md`, `docs/obsidian/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
+  - ADRs (`docs/obsidian/decisoes/` usando `docs/obsidian/modelos/modelo-decisao.md` e indexadas em `00-indice.md`) apenas quando houver decisão arquitetural estrutural.
+  - Só marcar task como `[x]` com validação reproduzível executada.
 - **Instrumentação e performance (Tracy)**:
-  - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan, `BLK-37`), além de paridade de memória (regra 14).
+  - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
   - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/` e `log.txt` (`debug_paths.rs`).
   - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `run_perf_capture.ps1` ou `run_tracy.bat` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**Gemini 4 Hydrogen, thinking low**) para comparar a performance com a versão anterior.
-- **Commit**: ao fim de uma especificação ou marco, realizar o commit referenciando o identificador na mensagem (`VS-XX — ...` ou `PR-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento (em `Cargo.toml` após a transição do port; `src/version.odin` até `PR-35`).
+- **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `Cargo.toml`.
 
 ## Recursos, skills e documentação
-- **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_shader_object`, `EXT_memory_budget`, `KHR_compute_shader_derivatives`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
+- **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_shader_object`, `EXT_memory_budget`, `KHR_compute_shader_derivatives`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
 - **Ferramentas auxiliares e testes (mantidos nas linguagens originais)**:
   - `tools/vox_mod/` e `tools/vox_pack/` (Odin — empacotamento `.vmod` e `.vpack`).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin`).

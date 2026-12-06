@@ -96,6 +96,27 @@ impl VoxelAssets {
                 message: error.to_string(),
             })?
         };
+        let chain = &decoded.texture_mip_chain;
+        let expected_mips = crate::texture_mips::texture_mip_chain_level_count(
+            chain.width,
+            chain.height,
+            0,
+            true,
+        );
+        if chain.width < crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION
+            || chain.height < crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION
+            || chain.level_count < expected_mips
+        {
+            tracing::warn!(
+                "BLK-42 guarda de textura: {}x{} mips={} (esperado >= {}x{} com {} mips)",
+                chain.width,
+                chain.height,
+                chain.level_count,
+                crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION,
+                crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION,
+                expected_mips
+            );
+        }
         validate_vpack_structure_bounds(&decoded, &target_path)?;
 
         if let Some(air_physics) = decoded.block_physics.first() {

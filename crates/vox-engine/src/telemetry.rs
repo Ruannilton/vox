@@ -5,10 +5,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ash::vk;
 use tracing::{info, warn};
+use vox_tracy::{TracyGpuContext, TracyGpuSpan, upload_monotonic_gpu_spans};
 
+use crate::gpu_perf_counters::GpuPerfCounters;
 use crate::vulkan::GpuContext;
 
-pub const TELEMETRY_GFX_QUERY_COUNT: u32 = 16;
+pub const TELEMETRY_GFX_QUERY_COUNT: u32 = 64;
 const TELEMETRY_CSV_INTERVAL_MS: f64 = 500.0;
 const TELEMETRY_OPERATION_COUNT: usize = 7;
 
@@ -63,6 +65,9 @@ pub struct Telemetry {
     timestamp_period_ns: f64,
     pub gfx_pools: Vec<vk::QueryPool>,
     gfx_slot_submitted: Vec<bool>,
+    tracy_gpu: Option<TracyGpuContext>,
+    pending_gpu_spans: Vec<Vec<(u32, u32, TracyGpuSpan)>>,
+    perf_counters: GpuPerfCounters,
     last_times_us: [f64; TELEMETRY_OPERATION_COUNT],
     heap_count: usize,
     heaps: [TelemetryHeapSample; vk::MAX_MEMORY_HEAPS],
@@ -77,6 +82,7 @@ impl Telemetry {
         gpu: &GpuContext,
         frames_in_flight: u32,
         telemetry_dir: PathBuf,
+        enable_hardware_counters: bool,
     ) -> ash::prelude::VkResult<Self> {
         let now = Instant::now();
         let memory_properties = unsafe {
@@ -111,12 +117,32 @@ impl Telemetry {
             }
         }
 
+        let tracy_gpu = if times_available {
+            let initial_ts = gpu.sample_initial_gpu_timestamp().unwrap_or(0);
+            Some(TracyGpuContext::new_vulkan(
+                "VulkanGraphics",
+                initial_ts,
+                timestamp_period_ns as f32,
+            ))
+        } else {
+            None
+        };
+        let mut pending_gpu_spans = Vec::with_capacity(frames_in_flight as usize);
+        for _ in 0..frames_in_flight {
+            pending_gpu_spans.push(Vec::with_capacity(16));
+        }
+
+        let perf_counters = GpuPerfCounters::create(gpu, enable_hardware_counters);
+
         let mut telemetry = Self {
             enabled: true,
             times_available,
             timestamp_period_ns,
             gfx_pools,
             gfx_slot_submitted: vec![false; frames_in_flight as usize],
+            tracy_gpu,
+            pending_gpu_spans,
+            perf_counters,
             last_times_us: [0.0; TELEMETRY_OPERATION_COUNT],
             heap_count,
             heaps: [TelemetryHeapSample::default(); vk::MAX_MEMORY_HEAPS],
@@ -135,6 +161,15 @@ impl Telemetry {
             "VS-05: telemetria {}",
             if self.enabled { "ATIVADA" } else { "DESATIVADA" }
         );
+    }
+
+    pub fn set_compute_times_us(&mut self, generate_us: f64, pack_us: f64) {
+        if generate_us > 0.0 {
+            self.last_times_us[TelemetryOperation::Generate as usize] = generate_us;
+        }
+        if pack_us > 0.0 {
+            self.last_times_us[TelemetryOperation::Pack as usize] = pack_us;
+        }
     }
 
     pub fn last_frame_total_ms(&self) -> Option<f64> {
@@ -161,11 +196,13 @@ impl Telemetry {
     }
 
     pub fn timestamp_begin(
-        &self,
+        &mut self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         frame_index: usize,
         query_index: u32,
+        end_query_index: u32,
+        label: &'static str,
     ) {
         if !self.enabled || !self.times_available {
             return;
@@ -179,11 +216,18 @@ impl Telemetry {
                     query_index,
                 );
             }
+            if let (Some(tracy_gpu), Some(frame_spans)) = (
+                self.tracy_gpu.as_ref(),
+                self.pending_gpu_spans.get_mut(frame_index),
+            ) {
+                let span = tracy_gpu.begin_span(label);
+                frame_spans.push((query_index, end_query_index, span));
+            }
         }
     }
 
     pub fn timestamp_end(
-        &self,
+        &mut self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         frame_index: usize,
@@ -200,6 +244,14 @@ impl Telemetry {
                     pool,
                     query_index,
                 );
+            }
+            if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
+                for (_, end_query, span) in frame_spans.iter_mut().rev() {
+                    if *end_query == query_index {
+                        span.end_zone();
+                        break;
+                    }
+                }
             }
         }
     }
@@ -220,35 +272,66 @@ impl Telemetry {
         let Some(&pool) = self.gfx_pools.get(frame_index) else {
             return;
         };
-        let mappings = [
-            (TelemetryOperation::FrameTotal, 0u32),
-            (TelemetryOperation::ApplyEdits, 2u32),
-            (TelemetryOperation::BuildWorkQueue, 4u32),
-            (TelemetryOperation::FinalizeWorkQueue, 6u32),
-            (TelemetryOperation::MeshDraw, 8u32),
-        ];
-        for (operation, first_query) in mappings {
-            let mut values = [[0u64; 2]; 2];
-            let result = unsafe {
-                gpu.device.get_query_pool_results(
-                    pool,
-                    first_query,
-                    &mut values,
-                    vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
-                )
-            };
-            if result.is_ok()
-                && values[0][1] != 0
-                && values[1][1] != 0
-                && values[1][0] > values[0][0]
-            {
-                self.last_times_us[operation as usize] =
-                    ((values[1][0] - values[0][0]) as f64) * self.timestamp_period_ns / 1000.0;
+        let mut raw_values = [[0u64; 2]; TELEMETRY_GFX_QUERY_COUNT as usize];
+        let query_res = unsafe {
+            gpu.device.get_query_pool_results(
+                pool,
+                0,
+                &mut raw_values,
+                vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
+            )
+        };
+        let query_ok = matches!(query_res, Ok(()) | Err(vk::Result::NOT_READY));
+        if query_ok {
+            let mappings = [
+                (TelemetryOperation::FrameTotal, 0u32),
+                (TelemetryOperation::ApplyEdits, 2u32),
+                (TelemetryOperation::BuildWorkQueue, 4u32),
+                (TelemetryOperation::FinalizeWorkQueue, 6u32),
+                (TelemetryOperation::MeshDraw, 8u32),
+            ];
+            for (operation, first_query) in mappings {
+                let start = raw_values[first_query as usize];
+                let end = raw_values[(first_query + 1) as usize];
+                if start[1] != 0 && end[1] != 0 && end[0] > start[0] {
+                    self.last_times_us[operation as usize] =
+                        ((end[0] - start[0]) as f64) * self.timestamp_period_ns / 1000.0;
+                }
+            }
+        }
+
+        if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
+            let drained: Vec<(u32, u32, TracyGpuSpan)> = frame_spans.drain(..).collect();
+            if query_ok && !drained.is_empty() {
+                let mut completed = Vec::with_capacity(drained.len());
+                let mut latest_ts: Option<i64> = None;
+                for (start_query, end_query, span) in drained {
+                    let start = raw_values[start_query as usize];
+                    let end = raw_values[end_query as usize];
+                    if start[1] != 0 && end[1] != 0 && end[0] >= start[0] {
+                        let start_ts = start[0] as i64;
+                        let end_ts = end[0] as i64;
+                        latest_ts = Some(latest_ts.map_or(end_ts, |prev| prev.max(end_ts)));
+                        completed.push((span, start_ts, end_ts));
+                    }
+                }
+                if !completed.is_empty() {
+                    upload_monotonic_gpu_spans(&completed);
+                }
+                if let (Some(tracy_gpu), Some(ts)) = (self.tracy_gpu.as_ref(), latest_ts) {
+                    tracy_gpu.sync_gpu_time(ts);
+                }
             }
         }
     }
 
-    pub fn service(&mut self, gpu: &GpuContext, tick: u64) {
+    pub fn service(
+        &mut self,
+        gpu: &GpuContext,
+        tick: u64,
+        empty_chunks_active: u32,
+        slots_saved_total: u64,
+    ) {
         if !self.enabled || self.csv_file.is_none() {
             return;
         }
@@ -263,13 +346,21 @@ impl Telemetry {
             tick,
             &self.last_times_us,
             &self.heaps[..self.heap_count],
+            empty_chunks_active,
+            slots_saved_total,
         );
         if let Some(file) = self.csv_file.as_mut() {
             let _ = file.write_all(line.as_bytes());
         }
     }
 
-    pub fn snapshot(&mut self, gpu: &GpuContext, tick: u64) {
+    pub fn snapshot(
+        &mut self,
+        gpu: &GpuContext,
+        tick: u64,
+        empty_chunks_active: u32,
+        slots_saved_total: u64,
+    ) {
         if !self.enabled {
             return;
         }
@@ -281,6 +372,9 @@ impl Telemetry {
             self.times_available,
             &self.last_times_us,
             &self.heaps[..self.heap_count],
+            empty_chunks_active,
+            slots_saved_total,
+            &self.perf_counters.summary_json(),
         );
         let _ = fs::create_dir_all(&self.telemetry_dir);
         let path = self
@@ -297,6 +391,7 @@ impl Telemetry {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        self.perf_counters.destroy();
         for pool in self.gfx_pools.drain(..) {
             if pool != vk::QueryPool::null() {
                 unsafe { gpu.device.destroy_query_pool(pool, None) };
@@ -311,6 +406,8 @@ impl Telemetry {
             return;
         };
         if let Ok(budgets) = allocator.get_heap_budgets() {
+            let mut total_alloc_bytes = 0u64;
+            let mut total_block_bytes = 0u64;
             for (heap_index, budget) in budgets.iter().take(self.heap_count).enumerate() {
                 self.heaps[heap_index] = TelemetryHeapSample {
                     used_bytes: budget.usage,
@@ -320,7 +417,24 @@ impl Telemetry {
                     block_count: budget.statistics.blockCount,
                     allocation_count: budget.statistics.allocationCount,
                 };
+                total_alloc_bytes = total_alloc_bytes.saturating_add(budget.statistics.allocationBytes);
+                total_block_bytes = total_block_bytes.saturating_add(budget.statistics.blockBytes);
             }
+            let tracked = vox_tracy::memory_summary().vram.live_bytes;
+            vox_tracy::plot_f64("VRAM/TrackedMiB", (tracked as f64) / 1_048_576.0);
+            vox_tracy::plot_f64("VRAM/VmaAllocatedMiB", (total_alloc_bytes as f64) / 1_048_576.0);
+            vox_tracy::plot_f64("VRAM/VmaBlocksMiB", (total_block_bytes as f64) / 1_048_576.0);
+            if self.heap_count > 0 {
+                vox_tracy::plot_f64(
+                    "VRAM/Heap0UsedMiB",
+                    (self.heaps[0].used_bytes as f64) / 1_048_576.0,
+                );
+                vox_tracy::plot_f64(
+                    "VRAM/Heap0BudgetMiB",
+                    (self.heaps[0].budget_bytes as f64) / 1_048_576.0,
+                );
+            }
+            let _ = vox_tracy::sample_process_memory_bytes();
         }
     }
 
@@ -357,7 +471,7 @@ fn format_csv_header(heap_count: usize) -> String {
             heap_index, heap_index
         ));
     }
-    header.push('\n');
+    header.push_str(",empty_chunks_active,slots_saved_total\n");
     header
 }
 
@@ -366,6 +480,8 @@ fn format_csv_row(
     tick: u64,
     times_us: &[f64; TELEMETRY_OPERATION_COUNT],
     heaps: &[TelemetryHeapSample],
+    empty_chunks_active: u32,
+    slots_saved_total: u64,
 ) -> String {
     let mut row = format!("{},{}", timestamp_ms, tick);
     for &time_us in times_us {
@@ -378,7 +494,7 @@ fn format_csv_row(
             (sample.budget_bytes as f64) / 1_048_576.0
         ));
     }
-    row.push('\n');
+    row.push_str(&format!(",{},{}\n", empty_chunks_active, slots_saved_total));
     row
 }
 
@@ -388,6 +504,9 @@ fn format_snapshot_json(
     times_available: bool,
     times_us: &[f64; TELEMETRY_OPERATION_COUNT],
     heaps: &[TelemetryHeapSample],
+    empty_chunks_active: u32,
+    slots_saved_total: u64,
+    hardware_counters_json: &str,
 ) -> String {
     let mut out = String::from("{\n");
     out.push_str(&format!("  \"captured_at\": \"{}\",\n", timestamp));
@@ -421,6 +540,18 @@ fn format_snapshot_json(
         ));
     }
     out.push_str("  ],\n");
+    out.push_str(&format!(
+        "  \"empty_chunks_active\": {},\n",
+        empty_chunks_active
+    ));
+    out.push_str(&format!(
+        "  \"slots_saved_total\": {},\n",
+        slots_saved_total
+    ));
+    out.push_str(&format!(
+        "  \"hardware_counters\": {},\n",
+        hardware_counters_json
+    ));
     out.push_str("  \"vma_detailed_map\": {}\n");
     out.push_str("}\n");
     out
@@ -443,6 +574,7 @@ mod tests {
         let header = format_csv_header(2);
         assert!(header.starts_with("timestamp_ms,tick,generate_us,pack_us"));
         assert!(header.contains("heap0_used_mib,heap0_budget_mib"));
+        assert!(header.ends_with(",empty_chunks_active,slots_saved_total\n"));
         let heaps = [TelemetryHeapSample {
             used_bytes: 10 * 1_048_576,
             budget_bytes: 100 * 1_048_576,
@@ -451,9 +583,22 @@ mod tests {
             block_count: 1,
             allocation_count: 4,
         }];
-        let json = format_snapshot_json("12345", 42, true, &[1.0; 7], &heaps);
+        let row = format_csv_row(100, 42, &[1.0; 7], &heaps, 12, 345);
+        assert!(row.ends_with(",12,345\n"));
+        let json = format_snapshot_json(
+            "12345",
+            42,
+            true,
+            &[1.0; 7],
+            &heaps,
+            12,
+            345,
+            "{\"enabled\": false, \"available\": false, \"lock_acquired\": false, \"counter_count\": 0}",
+        );
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("json valido");
         assert!(parsed.get("times_us").is_some());
         assert_eq!(parsed["heaps"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["empty_chunks_active"], 12);
+        assert_eq!(parsed["slots_saved_total"], 345);
     }
 }

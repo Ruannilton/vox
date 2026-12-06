@@ -21,12 +21,20 @@ use vox_engine::events::{
     EventBus, EventPayload, EventType, KeyPayload, MouseButtonPayload, MouseMovePayload,
     winit_key_to_glfw, winit_mouse_button_to_glfw,
 };
+use vox_engine::gpu_crash_dump::{
+    BREADCRUMB_APPLY_EDITS, BREADCRUMB_BUILD_WORK_QUEUE, BREADCRUMB_FINALIZE_WORK_QUEUE,
+    BREADCRUMB_FRAME_GRAPH_PASS, BREADCRUMB_MESH_DRAW, GpuCrashDump,
+};
 use vox_engine::logging::{LogGuard, init_logging};
 use vox_engine::player::PLAYER_EYE_HEIGHT;
 use vox_engine::render_graph_bridge::{
     RenderTargets, TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE,
-    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_MESH_DRAW_BEGIN,
-    TELEMETRY_TAG_MESH_DRAW_END, WorldFrameInput, record_world_and_ui_frame,
+    TELEMETRY_TAG_COMPOSITE, TELEMETRY_TAG_DIRECT_LIGHT_BEGIN, TELEMETRY_TAG_DIRECT_LIGHT_END,
+    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
+    TELEMETRY_TAG_HIZ_BUILD, TELEMETRY_TAG_LIGHT_GRID_BEGIN, TELEMETRY_TAG_LIGHT_GRID_END,
+    TELEMETRY_TAG_LOD_WQ_BEGIN, TELEMETRY_TAG_LOD_WQ_END, TELEMETRY_TAG_MESH_DRAW_BEGIN,
+    TELEMETRY_TAG_MESH_DRAW_END, TELEMETRY_TAG_RT_GI_BEGIN, TELEMETRY_TAG_RT_GI_END,
+    TELEMETRY_TAG_UI_PASS, WorldFrameInput, record_world_and_ui_frame,
 };
 use vox_engine::telemetry::Telemetry;
 use vox_engine::ui_hud::{UiHudMetrics, UiHudState};
@@ -67,6 +75,7 @@ struct VoxApp {
     entity_light: Option<VoxelEntityLight>,
     voxel_rt: Option<VoxelRt>,
     telemetry: Option<Telemetry>,
+    gpu_crash_dump: Option<GpuCrashDump>,
     voxel_engine: Option<VoxelEngine>,
     render_targets: Vec<RenderTargets>,
     ui_system: Option<UiSystem>,
@@ -86,6 +95,7 @@ struct VoxApp {
     shutting_down: bool,
     window_focused: bool,
     cursor_captured: bool,
+    surface_readback_validated: bool,
 }
 
 impl VoxApp {
@@ -217,6 +227,18 @@ impl VoxApp {
 
         voxel_engine.pump_physics_chunk_requests();
         voxel_engine.multiblock_gameplay_update();
+        if self.cli.validate_surface_readback
+            && !self.surface_readback_validated
+            && self.total_frames >= 30
+        {
+            if let Ok(report) = voxel_engine.validate_surface_readback() {
+                info!(
+                    "BLK-04 surface_readback_validate OK: coord={:?} solid={} air={}",
+                    report.coord, report.solid_voxels, report.air_voxels
+                );
+                self.surface_readback_validated = true;
+            }
+        }
         self.ecs
             .step_and_update(delta_seconds, voxel_engine, &self.assets);
 
@@ -231,12 +253,30 @@ impl VoxApp {
                 .device
                 .wait_for_fences(&[frame.in_flight_fence], true, u64::MAX)
             {
+                if err == vk::Result::ERROR_DEVICE_LOST {
+                    if let Some(crash_dump) = self.gpu_crash_dump.as_ref() {
+                        crash_dump.write_device_lost_report(
+                            gpu,
+                            &self.telemetry_dir,
+                            self.total_frames,
+                            camera_position,
+                            "wait_for_fences",
+                        );
+                    }
+                }
                 error!("Erro em wait_for_fences: {}", err);
                 return;
             }
         }
         telemetry.collect_graphics(gpu, self.frame_index);
-        telemetry.service(gpu, self.total_frames);
+        let (generate_us, pack_us) = voxel_engine.last_compute_times_us();
+        telemetry.set_compute_times_us(generate_us, pack_us);
+        telemetry.service(
+            gpu,
+            self.total_frames,
+            self.last_snapshot.empty_chunks_active,
+            self.last_snapshot.slots_saved_total,
+        );
 
         let (applied_edits, _, _, _) = voxel_engine.edit_stats();
         if applied_edits != self.last_applied_edits {
@@ -330,7 +370,14 @@ impl VoxApp {
         }
 
         telemetry.reset_pool(&gpu.device, frame.command_buffer, self.frame_index);
-        telemetry.timestamp_begin(&gpu.device, frame.command_buffer, self.frame_index, 0);
+        telemetry.timestamp_begin(
+            &gpu.device,
+            frame.command_buffer,
+            self.frame_index,
+            0,
+            1,
+            "FrameTotal",
+        );
 
         let extent = swapchain.extent;
         let ui_render_info = UiRenderInfo {
@@ -341,28 +388,173 @@ impl VoxApp {
         };
         let ui_ptr = ui_system as *const UiSystem as usize;
         let gpu_ptr = gpu.as_ref() as *const GpuContext as usize;
-        let telemetry_ptr = telemetry as *const Telemetry as usize;
+        let telemetry_ptr = telemetry as *mut Telemetry as usize;
+        let crash_dump_ptr = self
+            .gpu_crash_dump
+            .as_ref()
+            .map(|dump| dump as *const GpuCrashDump as usize)
+            .unwrap_or(0);
         let current_frame_index = self.frame_index;
         let mut on_pass_begin = move |cmd: vk::CommandBuffer, pass: &vox_framegraph::RenderPassNode| -> u64 {
             let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
-            let tel = unsafe { &*(telemetry_ptr as *const Telemetry) };
-            match pass.telemetry_tag {
-                TELEMETRY_TAG_APPLY_EDITS => tel.timestamp_begin(&gpu_ref.device, cmd, current_frame_index, 2),
-                TELEMETRY_TAG_BUILD_WORK_QUEUE => tel.timestamp_begin(&gpu_ref.device, cmd, current_frame_index, 4),
-                TELEMETRY_TAG_FINALIZE_WORK_QUEUE => tel.timestamp_begin(&gpu_ref.device, cmd, current_frame_index, 6),
-                TELEMETRY_TAG_MESH_DRAW_BEGIN => tel.timestamp_begin(&gpu_ref.device, cmd, current_frame_index, 8),
-                _ => {}
+            let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
+            let marker = match pass.telemetry_tag {
+                TELEMETRY_TAG_APPLY_EDITS => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        2,
+                        3,
+                        "ApplyEdits",
+                    );
+                    BREADCRUMB_APPLY_EDITS
+                }
+                TELEMETRY_TAG_BUILD_WORK_QUEUE => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        4,
+                        5,
+                        "BuildWorkQueue",
+                    );
+                    BREADCRUMB_BUILD_WORK_QUEUE
+                }
+                TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        6,
+                        7,
+                        "FinalizeWorkQueue",
+                    );
+                    BREADCRUMB_FINALIZE_WORK_QUEUE
+                }
+                TELEMETRY_TAG_MESH_DRAW_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        8,
+                        9,
+                        "MeshDraw",
+                    );
+                    BREADCRUMB_MESH_DRAW
+                }
+                TELEMETRY_TAG_LOD_WQ_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        10,
+                        11,
+                        "LodWorkQueue",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_HEAVY_WQ_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        12,
+                        13,
+                        "HeavyWorkQueue",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_HIZ_BUILD => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        14,
+                        15,
+                        "HiZBuild",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_LIGHT_GRID_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        16,
+                        17,
+                        "LightGridBuild",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_DIRECT_LIGHT_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        18,
+                        19,
+                        "DirectLightingReSTIR",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_RT_GI_BEGIN => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        20,
+                        21,
+                        "VoxelRtGi",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_COMPOSITE => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        22,
+                        23,
+                        "Composite",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                TELEMETRY_TAG_UI_PASS => {
+                    tel.timestamp_begin(
+                        &gpu_ref.device,
+                        cmd,
+                        current_frame_index,
+                        24,
+                        25,
+                        "UiPass",
+                    );
+                    BREADCRUMB_FRAME_GRAPH_PASS
+                }
+                _ => BREADCRUMB_FRAME_GRAPH_PASS,
+            };
+            if crash_dump_ptr != 0 {
+                let dump_ref = unsafe { &*(crash_dump_ptr as *const GpuCrashDump) };
+                dump_ref.set_checkpoint(gpu_ref, cmd, marker);
             }
             0
         };
         let mut on_pass_end = move |cmd: vk::CommandBuffer, pass: &vox_framegraph::RenderPassNode, _token: u64| {
             let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
-            let tel = unsafe { &*(telemetry_ptr as *const Telemetry) };
+            let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
             match pass.telemetry_tag {
                 TELEMETRY_TAG_APPLY_EDITS => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 3),
                 TELEMETRY_TAG_BUILD_WORK_QUEUE => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 5),
                 TELEMETRY_TAG_FINALIZE_WORK_QUEUE => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 7),
                 TELEMETRY_TAG_MESH_DRAW_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 9),
+                TELEMETRY_TAG_LOD_WQ_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 11),
+                TELEMETRY_TAG_HEAVY_WQ_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 13),
+                TELEMETRY_TAG_HIZ_BUILD => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 15),
+                TELEMETRY_TAG_LIGHT_GRID_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 17),
+                TELEMETRY_TAG_DIRECT_LIGHT_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 19),
+                TELEMETRY_TAG_RT_GI_END => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 21),
+                TELEMETRY_TAG_COMPOSITE => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 23),
+                TELEMETRY_TAG_UI_PASS => tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 25),
                 _ => {}
             }
         };
@@ -463,6 +655,17 @@ impl VoxApp {
             gpu.queues
                 .submit_graphics(&gpu.device, &submit_info, frame.in_flight_fence)
         {
+            if err == vk::Result::ERROR_DEVICE_LOST {
+                if let Some(crash_dump) = self.gpu_crash_dump.as_ref() {
+                    crash_dump.write_device_lost_report(
+                        gpu,
+                        &self.telemetry_dir,
+                        self.total_frames,
+                        camera_position,
+                        "submit_graphics",
+                    );
+                }
+            }
             error!("Erro em queue_submit2: {}", err);
             return;
         }
@@ -608,6 +811,7 @@ impl ApplicationHandler for VoxApp {
             &gpu,
             self.config.frames_in_flight,
             self.telemetry_dir.clone(),
+            self.config.telemetry_hardware_counters,
         ) {
             Ok(telemetry) => telemetry,
             Err(err) => {
@@ -616,6 +820,7 @@ impl ApplicationHandler for VoxApp {
                 return;
             }
         };
+        let gpu_crash_dump = GpuCrashDump::new(&gpu);
 
         let mut render_targets = Vec::with_capacity(self.config.frames_in_flight as usize);
         for _ in 0..self.config.frames_in_flight {
@@ -686,6 +891,7 @@ impl ApplicationHandler for VoxApp {
         self.entity_light = Some(entity_light);
         self.voxel_rt = Some(voxel_rt);
         self.telemetry = Some(telemetry);
+        self.gpu_crash_dump = Some(gpu_crash_dump);
         self.voxel_engine = Some(voxel_engine);
         self.render_targets = render_targets;
         self.ui_system = Some(ui_system);
@@ -711,6 +917,9 @@ impl ApplicationHandler for VoxApp {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                if self.events.is_replay_active() {
+                    return;
+                }
                 if !focused {
                     self.events.clear_pressed_keys();
                 }
@@ -784,7 +993,7 @@ impl ApplicationHandler for VoxApp {
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => {
-                if key_event.repeat {
+                if self.events.is_replay_active() || key_event.repeat {
                     return;
                 }
                 if let PhysicalKey::Code(code) = key_event.physical_key {
@@ -805,6 +1014,9 @@ impl ApplicationHandler for VoxApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if self.events.is_replay_active() {
+                    return;
+                }
                 let press = matches!(state, ElementState::Pressed);
                 if press
                     && self.window_focused
@@ -827,6 +1039,9 @@ impl ApplicationHandler for VoxApp {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.events.is_replay_active() {
+                    return;
+                }
                 if !self.ui_hud.mode_active() {
                     let offset_y = match delta {
                         MouseScrollDelta::LineDelta(_, y) => y,
@@ -905,7 +1120,12 @@ impl ApplicationHandler for VoxApp {
                         if let (Some(telemetry), Some(gpu)) =
                             (self.telemetry.as_mut(), self.gpu.as_ref())
                         {
-                            telemetry.snapshot(gpu, self.total_frames);
+                            telemetry.snapshot(
+                                gpu,
+                                self.total_frames,
+                                self.last_snapshot.empty_chunks_active,
+                                self.last_snapshot.slots_saved_total,
+                            );
                         }
                     }
                     if actions.toggle_gi {
@@ -944,6 +1164,7 @@ impl ApplicationHandler for VoxApp {
         if let DeviceEvent::MouseMotion { delta } = event {
             if self.window_focused
                 && !self.ui_hud.mode_active()
+                && !self.events.is_replay_active()
                 && self.cli.replay_path.is_none()
             {
                 self.events.push_now(
@@ -1058,6 +1279,7 @@ fn main() {
         entity_light: None,
         voxel_rt: None,
         telemetry: None,
+        gpu_crash_dump: None,
         voxel_engine: None,
         render_targets: Vec::new(),
         ui_system: None,
@@ -1077,6 +1299,7 @@ fn main() {
         shutting_down: false,
         window_focused: true,
         cursor_captured: false,
+        surface_readback_validated: false,
     };
 
     if let Err(err) = event_loop.run_app(&mut app) {

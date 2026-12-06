@@ -14,6 +14,13 @@ pub enum MirrorPageState {
     Materialized,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceReadbackReport {
+    pub coord: ChunkCoordinate,
+    pub solid_voxels: usize,
+    pub air_voxels: usize,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoxelSample {
     pub block_id: u16,
@@ -340,6 +347,60 @@ impl MirrorManager {
     pub fn set_pending_retry_count(&self, count: i32) {
         self.pending_retry_count.store(count, Ordering::Release);
     }
+
+    pub fn validate_surface_chunk_readback(
+        &self,
+        solid_table: &[bool],
+    ) -> Result<SurfaceReadbackReport, String> {
+        for (&coord, &page_index) in &self.pages {
+            let page = &self.pool[page_index];
+            if page.state != MirrorPageState::Materialized {
+                continue;
+            }
+            let solid_voxels: usize = page
+                .solid
+                .iter()
+                .map(|word| word.count_ones() as usize)
+                .sum();
+            if solid_voxels == 0 || solid_voxels == CHUNK_VOXEL_COUNT {
+                continue;
+            }
+            let air_voxels = CHUNK_VOXEL_COUNT - solid_voxels;
+            for x in 0..CHUNK_SIZE as usize {
+                for z in 0..CHUNK_SIZE as usize {
+                    let mut expected_top = MIRROR_HEIGHT_EMPTY;
+                    for y in 0..CHUNK_SIZE as usize {
+                        let index = y | (z << 5) | (x << 10);
+                        let block_id = page.ids[index] as usize;
+                        let expected_solid = solid_table.get(block_id).copied().unwrap_or(false);
+                        let actual_solid = mirror_bit_test(page.solid.as_ref(), index as u32);
+                        if expected_solid != actual_solid {
+                            return Err(format!(
+                                "paridade solid divergente em {:?} local=({}, {}, {}): esperado={} atual={}",
+                                coord, x, y, z, expected_solid, actual_solid
+                            ));
+                        }
+                        if block_id != 0 {
+                            expected_top = y as u16;
+                        }
+                    }
+                    let column = x | (z << 5);
+                    if page.heights[column] != expected_top {
+                        return Err(format!(
+                            "paridade heights divergente em {:?} col=({}, {}): esperado={} atual={}",
+                            coord, x, z, expected_top, page.heights[column]
+                        ));
+                    }
+                }
+            }
+            return Ok(SurfaceReadbackReport {
+                coord,
+                solid_voxels,
+                air_voxels,
+            });
+        }
+        Err("nenhum chunk de superficie materializado (com solidos e ar) disponivel".to_string())
+    }
 }
 
 pub fn mirror_chunk_and_local(world_voxel: [i32; 3]) -> (ChunkCoordinate, [i32; 3]) {
@@ -439,5 +500,40 @@ mod tests {
 
         manager.journal_apply([0, 0, 0], [4, 20, 9], 0, &solid_table);
         assert_eq!(manager.height_get([0, 0, 0], 4, 9), Some(10));
+    }
+
+    #[test]
+    fn test_validate_surface_chunk_readback_rejects_all_solid_and_validates_surface() {
+        let mut mirror = MirrorManager::new(4, 2);
+        let solid_table = [false, true];
+
+        let subsurface_index = mirror.acquire_page([0, -1, 0]).unwrap();
+        let sub_slot = mirror.try_reserve_ring([0, -1, 0], 1);
+        mirror.pool[subsurface_index].ring_slot = sub_slot;
+        let all_solid = vec![1u16; CHUNK_VOXEL_COUNT];
+        mirror.materialize_from_ring([0, -1, 0], 1, sub_slot, true, &all_solid, &solid_table);
+        assert!(mirror.validate_surface_chunk_readback(&solid_table).is_err());
+
+        let surface_index = mirror.acquire_page([0, 0, 0]).unwrap();
+        let surf_slot = mirror.try_reserve_ring([0, 0, 0], 1);
+        mirror.pool[surface_index].ring_slot = surf_slot;
+        let mut surface_voxels = vec![0u16; CHUNK_VOXEL_COUNT];
+        for x in 0..32usize {
+            for z in 0..32usize {
+                for y in 0..10usize {
+                    surface_voxels[x | (z << 5) | (y << 10)] = 1;
+                }
+            }
+        }
+        mirror.materialize_from_ring([0, 0, 0], 1, surf_slot, true, &surface_voxels, &solid_table);
+        let report = mirror
+            .validate_surface_chunk_readback(&solid_table)
+            .expect("chunk de superficie valido");
+        assert_eq!(report.coord, [0, 0, 0]);
+        assert_eq!(report.solid_voxels, 32 * 32 * 10);
+        assert_eq!(report.air_voxels, CHUNK_VOXEL_COUNT - 32 * 32 * 10);
+
+        mirror.pool[surface_index].heights[0] = 0;
+        assert!(mirror.validate_surface_chunk_readback(&solid_table).is_err());
     }
 }

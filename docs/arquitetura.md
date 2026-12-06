@@ -291,3 +291,11 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
   - `PhysicsWorld` encapsula `PhysicsPipeline`, `BroadPhaseBvh`, `NarrowPhase`, `RigidBodySet`, `ColliderSet`, `SoftBodySet`, `CCDSolver` e `ChannelEventCollector` → `Messages<GameCollisionEvent>`, com pipeline de 4 etapas (`spawn_physics_bodies_system`, `sync_ecs_to_physics_system`, `step_physics_world_system`, `sync_physics_to_ecs_system` usando `bypass_change_detection()`) e cleanup reativo via `On<Remove<PhysicsHandle>>`.
   - `VoxelColliderCache` extrai *surface voxels* via bitmask de `MirrorChunkPage.solid`, constrói colisores nativos `ColliderBuilder::voxels` por chunk (eliminando *ghost collisions*), sincroniza dirty chunks por `edit_seq` sob orçamento por frame (4 chunks/frame priorizados por distância) e remove colisores no unload.
   - O jogador usa `KinematicCharacterController` (`autostep 1.05/0.25`, `snap_to_ground 0.5`, wall sliding, pulo de `1.5` voxels) com guarda `FrozenInUnknownChunk` (VS-19), convivendo de forma híbrida com o raycast 3D DDA tri-state sobre `MirrorManager` (`crates/vox-engine/src/physics.rs`) para mira, colocação e remoção de blocos.
+
+
+## Observabilidade e Qualidade (Tracy GPU Zones, Perf Queries e Crash Dumps)
+
+- **Tracy GPU Zones (`crates/vox-tracy/src/gpu.rs`, `telemetry.rs`)**: `TracyGpuContext` (`GpuContextType::Vulkan`) calibrado no startup e alimentado por `Telemetry::collect_graphics` em ordem monotônica de timestamps (`FrameTotal`, `ApplyEdits`, `BuildWorkQueue`, `FinalizeWorkQueue`, `MeshDraw`).
+- **Telemetria estendida (`telemetry.rs`, `gpu_perf_counters.rs`)**: CSV e snapshot JSON incluem `empty_chunks_active`, `slots_saved_total` e resumo de `VK_KHR_performance_query` (`[telemetry] hardware_counters = false` opt-in).
+- **Crash dumps GPU (`gpu_crash_dump.rs`)**: breadcrumbs `VK_NV_device_diagnostic_checkpoints` por passe no Frame Graph, sonda dinâmica de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
+- **Qualidade**: isolamento total de input live durante `--replay` (`EventBus::is_replay_active()`), `--validate-surface-readback` em chunk com sólidos + ar e guarda `MIN_SAFE_TEXTURE_DIMENSION = 16` em `texture_mips.rs`/`voxel_assets.rs`.

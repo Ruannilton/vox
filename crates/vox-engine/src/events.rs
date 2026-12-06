@@ -246,6 +246,10 @@ impl EventBus {
         self.replay_finished
     }
 
+    pub fn is_replay_active(&self) -> bool {
+        !self.replay_events.is_empty() && !self.replay_finished
+    }
+
     pub fn should_exit_after_replay(&self) -> bool {
         self.exit_after_replay && self.replay_finished
     }
@@ -809,10 +813,14 @@ mod tests {
             bus.flush();
         }
         let mut replay_bus = EventBus::new(false, None, false, PathBuf::from("."));
+        assert!(!replay_bus.is_replay_active());
         replay_bus
             .load_replay(&temp_file)
             .expect("arquivo gravado deve ser valido");
+        assert!(replay_bus.is_replay_active());
         assert_eq!(replay_bus.replay_event_count(), 3);
+        replay_bus.replay_feed(10_000.0);
+        assert!(!replay_bus.is_replay_active());
         let _ = fs::remove_file(&temp_file);
     }
 }

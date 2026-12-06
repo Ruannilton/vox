@@ -65,6 +65,8 @@ pub struct WorldSnapshotMeta {
     pub camera_chunk: ChunkCoordinate,
     pub light_grid_min: ChunkCoordinate,
     pub world_revision: u64,
+    pub empty_chunks_active: u32,
+    pub slots_saved_total: u64,
 }
 
 impl Default for WorldSnapshotMeta {
@@ -80,6 +82,8 @@ impl Default for WorldSnapshotMeta {
             camera_chunk: [0, 0, 0],
             light_grid_min: [i32::MAX, i32::MAX, i32::MAX],
             world_revision: 0,
+            empty_chunks_active: 0,
+            slots_saved_total: 0,
         }
     }
 }
@@ -103,6 +107,8 @@ pub struct GenerationTask {
 
 pub struct SubmittedBatch {
     pub compute_timeline_value: u64,
+    pub batch_slot_index: usize,
+    pub gpu_spans: Vec<(u32, u32, vox_tracy::TracyGpuSpan)>,
     pub tasks: Vec<GenerationTask>,
 }
 
@@ -149,6 +155,7 @@ pub struct WorkerGpuHandles {
     pub edit_results_ptr: *const u32,
     pub edit_jobs_ptr: *const EditChunkJob,
     pub voxel_edits_ptr: *const u32,
+    pub initial_gpu_timestamp: Option<i64>,
 }
 
 unsafe impl Send for WorkerGpuHandles {}
@@ -170,6 +177,8 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) multiblock: Mutex<MultiblockRegistry>,
     pub(crate) solid_table: Arc<Vec<bool>>,
     pub(crate) physics_chunk_requests: Mutex<Vec<ChunkCoordinate>>,
+    pub(crate) last_generate_us_bits: AtomicU64,
+    pub(crate) last_pack_us_bits: AtomicU64,
 }
 
 pub(crate) struct WorkerState {
@@ -270,8 +279,15 @@ impl VoxelEngine {
             multiblock: Mutex::new(multiblock_registry),
             solid_table,
             physics_chunk_requests: Mutex::new(Vec::new()),
+            last_generate_us_bits: AtomicU64::new(0),
+            last_pack_us_bits: AtomicU64::new(0),
         });
 
+        let initial_gpu_timestamp = if gpu.compute_timestamps_supported {
+            gpu.sample_initial_gpu_timestamp()
+        } else {
+            None
+        };
         let handles = WorkerGpuHandles {
             gpu,
             descriptor_set: voxel_gpu.descriptor_set,
@@ -296,6 +312,7 @@ impl VoxelEngine {
             edit_results_ptr: voxel_gpu.edit_results.mapped_ptr as *const u32,
             edit_jobs_ptr: voxel_gpu.edit_jobs.mapped_ptr as *const EditChunkJob,
             voxel_edits_ptr: voxel_gpu.voxel_edits.mapped_ptr as *const u32,
+            initial_gpu_timestamp,
         };
 
         let resident_slots = config.resident_slots as usize;
@@ -429,8 +446,23 @@ impl VoxelEngine {
         )
     }
 
+    pub fn last_compute_times_us(&self) -> (f64, f64) {
+        let generate_us = f64::from_bits(self.shared.last_generate_us_bits.load(Ordering::Relaxed));
+        let pack_us = f64::from_bits(self.shared.last_pack_us_bits.load(Ordering::Relaxed));
+        (generate_us, pack_us)
+    }
+
     pub fn voxel_get(&self, world_voxel: [i32; 3]) -> Option<VoxelSample> {
         self.shared.mirror.lock().voxel_get(world_voxel)
+    }
+
+    pub fn validate_surface_readback(
+        &self,
+    ) -> Result<crate::voxel_mirror::SurfaceReadbackReport, String> {
+        self.shared
+            .mirror
+            .lock()
+            .validate_surface_chunk_readback(&self.shared.solid_table)
     }
 
     pub fn raycast(

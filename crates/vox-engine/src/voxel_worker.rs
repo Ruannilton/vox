@@ -19,6 +19,134 @@ use crate::voxel_types::{
     SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
 
+const COMPUTE_GPU_QUERY_COUNT: u32 = 6;
+const COMPUTE_QUERY_GENERATE_START: u32 = 0;
+const COMPUTE_QUERY_GENERATE_END: u32 = 1;
+const COMPUTE_QUERY_STAMP_START: u32 = 2;
+const COMPUTE_QUERY_STAMP_END: u32 = 3;
+const COMPUTE_QUERY_PACK_START: u32 = 4;
+const COMPUTE_QUERY_PACK_END: u32 = 5;
+
+struct ComputeGpuTelemetry {
+    tracy_gpu: Option<vox_tracy::TracyGpuContext>,
+    full_pools: Vec<vk::QueryPool>,
+    timestamp_period_ns: f64,
+}
+
+impl ComputeGpuTelemetry {
+    fn create(handles: &WorkerGpuHandles, batches_in_flight: usize) -> Self {
+        if !handles.gpu.compute_timestamps_supported || batches_in_flight == 0 {
+            return Self {
+                tracy_gpu: None,
+                full_pools: Vec::new(),
+                timestamp_period_ns: 0.0,
+            };
+        }
+        let mut full_pools = Vec::with_capacity(batches_in_flight);
+        for _ in 0..batches_in_flight {
+            let pool_info = vk::QueryPoolCreateInfo::default()
+                .query_type(vk::QueryType::TIMESTAMP)
+                .query_count(COMPUTE_GPU_QUERY_COUNT);
+            if let Ok(pool) = unsafe { handles.gpu.device.create_query_pool(&pool_info, None) } {
+                full_pools.push(pool);
+            }
+        }
+        let tracy_gpu = handles.initial_gpu_timestamp.map(|initial| {
+            vox_tracy::TracyGpuContext::new_vulkan(
+                "VulkanCompute",
+                initial,
+                handles.gpu.timestamp_period_ns as f32,
+            )
+        });
+        Self {
+            tracy_gpu,
+            full_pools,
+            timestamp_period_ns: handles.gpu.timestamp_period_ns,
+        }
+    }
+
+    fn destroy(&mut self, device: &ash::Device) {
+        for pool in self.full_pools.drain(..) {
+            unsafe {
+                device.destroy_query_pool(pool, None);
+            }
+        }
+        self.tracy_gpu = None;
+    }
+
+    fn pool(&self, ring_index: usize) -> Option<vk::QueryPool> {
+        self.full_pools.get(ring_index).copied()
+    }
+
+    fn begin_span(&self, name: &'static str) -> Option<vox_tracy::TracyGpuSpan> {
+        self.tracy_gpu
+            .as_ref()
+            .map(|context| context.begin_span(name))
+    }
+
+    fn collect_batch(
+        &mut self,
+        device: &ash::Device,
+        shared: &VoxelEngineShared,
+        batch_slot_index: usize,
+        spans: Vec<(u32, u32, vox_tracy::TracyGpuSpan)>,
+    ) {
+        let Some(&pool) = self.full_pools.get(batch_slot_index) else {
+            return;
+        };
+        let mut raw = [[0u64; 2]; COMPUTE_GPU_QUERY_COUNT as usize];
+        let query_result = unsafe {
+            device.get_query_pool_results(
+                pool,
+                0,
+                &mut raw,
+                vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
+            )
+        };
+        if !matches!(query_result, Ok(()) | Err(vk::Result::NOT_READY)) {
+            return;
+        }
+        let read_us = |start_q: u32, end_q: u32| -> Option<f64> {
+            let start = raw[start_q as usize];
+            let end = raw[end_q as usize];
+            if start[1] != 0 && end[1] != 0 && end[0] >= start[0] {
+                Some((end[0] - start[0]) as f64 * self.timestamp_period_ns / 1000.0)
+            } else {
+                None
+            }
+        };
+        if let Some(generate_us) = read_us(COMPUTE_QUERY_GENERATE_START, COMPUTE_QUERY_GENERATE_END)
+        {
+            shared
+                .last_generate_us_bits
+                .store(generate_us.to_bits(), Ordering::Relaxed);
+        }
+        if let Some(pack_us) = read_us(COMPUTE_QUERY_PACK_START, COMPUTE_QUERY_PACK_END) {
+            shared
+                .last_pack_us_bits
+                .store(pack_us.to_bits(), Ordering::Relaxed);
+        }
+        let mut ready_spans = Vec::with_capacity(spans.len());
+        let mut max_timestamp: Option<i64> = None;
+        for (start_q, end_q, span) in spans {
+            let start = raw[start_q as usize];
+            let end = raw[end_q as usize];
+            if start[1] != 0 && end[1] != 0 && end[0] >= start[0] {
+                let start_ts = start[0] as i64;
+                let end_ts = end[0] as i64;
+                ready_spans.push((span, start_ts, end_ts));
+                max_timestamp = Some(max_timestamp.map_or(end_ts, |current| current.max(end_ts)));
+            }
+        }
+        vox_tracy::upload_monotonic_gpu_spans(&ready_spans);
+        if let Some(latest_ts) = max_timestamp {
+            if let Some(context) = self.tracy_gpu.as_ref() {
+                context.sync_gpu_time(latest_ts);
+            }
+        }
+    }
+}
+
 pub(crate) fn worker_thread_process(
     shared: Arc<VoxelEngineShared>,
     handles: WorkerGpuHandles,
@@ -26,17 +154,20 @@ pub(crate) fn worker_thread_process(
 ) {
     vox_tracy::set_thread_name("voxel_worker");
     let mut submitted_batch_count: u64 = 0;
+    let mut compute_telemetry =
+        ComputeGpuTelemetry::create(&handles, state.config.batches_in_flight as usize);
 
     loop {
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
-        worker_service_frame(&shared, &handles, &mut state);
+        worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
         let submitted_full = worker_try_submit_full_batch(
             &shared,
             &handles,
             &mut state,
             &mut submitted_batch_count,
+            &mut compute_telemetry,
         );
 
         let camera_chunk =
@@ -58,7 +189,21 @@ pub(crate) fn worker_thread_process(
             worker_wait_for_work(&shared, Duration::from_millis(2), true, &state);
         }
     }
+    if let Some(last_batch) = state.submitted_batches.back() {
+        let semaphores = [handles.gpu.compute_timeline];
+        let values = [last_batch.compute_timeline_value];
+        let wait_info = vk::SemaphoreWaitInfo::default()
+            .semaphores(&semaphores)
+            .values(&values);
+        let _ = unsafe {
+            handles
+                .gpu
+                .device
+                .wait_semaphores(&wait_info, 5_000_000_000)
+        };
+    }
     state.coarse_lod.wait_all_in_flight(&handles);
+    compute_telemetry.destroy(&handles.gpu.device);
 }
 
 fn worker_wait_for_work(
@@ -86,6 +231,7 @@ fn worker_service_frame(
     shared: &VoxelEngineShared,
     handles: &WorkerGpuHandles,
     state: &mut WorkerState,
+    compute_telemetry: &mut ComputeGpuTelemetry,
 ) {
     let frame_value = shared.requested_frame.load(Ordering::Acquire);
     if frame_value == 0 {
@@ -96,7 +242,7 @@ fn worker_service_frame(
 
     {
         let _zone = vox_tracy::zone_span("service_completions");
-        service_completions(shared, handles, state);
+        service_completions(shared, handles, state, compute_telemetry);
     }
 
     state.last_camera_chunk = camera_chunk;
@@ -188,6 +334,8 @@ fn worker_service_frame(
             camera_chunk,
             light_grid_min: state.light_grid_min,
             world_revision: state.world_revision,
+            empty_chunks_active: state.empty_chunks_active as u32,
+            slots_saved_total: state.slots_saved_total,
         };
     }
 
@@ -208,6 +356,7 @@ fn service_completions(
     shared: &VoxelEngineShared,
     handles: &WorkerGpuHandles,
     state: &mut WorkerState,
+    compute_telemetry: &mut ComputeGpuTelemetry,
 ) {
     if !state.submitted_batches.is_empty() || !state.retiring_compute_slots.is_empty() {
         let completed_compute = unsafe {
@@ -224,6 +373,12 @@ fn service_completions(
                 break;
             }
             let batch = state.submitted_batches.pop_front().unwrap();
+            compute_telemetry.collect_batch(
+                &handles.gpu.device,
+                shared,
+                batch.batch_slot_index,
+                batch.gpu_spans,
+            );
             let vision_radius_squared = (state.config.full_radius_vision as i64)
                 * (state.config.full_radius_vision as i64);
 
@@ -535,6 +690,7 @@ fn worker_try_submit_full_batch(
     handles: &WorkerGpuHandles,
     state: &mut WorkerState,
     submitted_batch_count: &mut u64,
+    compute_telemetry: &mut ComputeGpuTelemetry,
 ) -> bool {
     if *submitted_batch_count >= state.config.batches_in_flight as u64 {
         let completed_compute = unsafe {
@@ -612,6 +768,8 @@ fn worker_try_submit_full_batch(
 
     let task_count = claimed_tasks.len() as u32;
     let command_buffer = handles.compute_command_buffers[ring_index];
+    let query_pool = compute_telemetry.pool(ring_index);
+    let mut gpu_spans = Vec::with_capacity(3);
     unsafe {
         handles
             .gpu
@@ -625,6 +783,13 @@ fn worker_try_submit_full_batch(
             .device
             .begin_command_buffer(command_buffer, &begin_info)
             .expect("falha em begin_command_buffer compute");
+
+        if let Some(pool) = query_pool {
+            handles
+                .gpu
+                .device
+                .cmd_reset_query_pool(command_buffer, pool, 0, COMPUTE_GPU_QUERY_COUNT);
+        }
 
         let dynamic_offsets = [0u32, 0u32];
         handles.gpu.device.cmd_bind_descriptor_sets(
@@ -653,6 +818,17 @@ fn worker_try_submit_full_batch(
             bytemuck::bytes_of(&push_constants),
         );
 
+        let mut generate_span = None;
+        if let Some(pool) = query_pool {
+            generate_span = compute_telemetry.begin_span("GenerateVoxels");
+            handles.gpu.device.cmd_write_timestamp2(
+                command_buffer,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                pool,
+                COMPUTE_QUERY_GENERATE_START,
+            );
+        }
+
         handles.gpu.device.cmd_bind_pipeline(
             command_buffer,
             vk::PipelineBindPoint::COMPUTE,
@@ -662,6 +838,23 @@ fn worker_try_submit_full_batch(
             .gpu
             .device
             .cmd_dispatch(command_buffer, 4, 4, 4 * task_count);
+
+        if let Some(pool) = query_pool {
+            handles.gpu.device.cmd_write_timestamp2(
+                command_buffer,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                pool,
+                COMPUTE_QUERY_GENERATE_END,
+            );
+            if let Some(mut span) = generate_span {
+                span.end_zone();
+                gpu_spans.push((
+                    COMPUTE_QUERY_GENERATE_START,
+                    COMPUTE_QUERY_GENERATE_END,
+                    span,
+                ));
+            }
+        }
 
         if stamp_job_count > 0 {
             let stamp_barrier = [vk::MemoryBarrier2::default()
@@ -677,6 +870,16 @@ fn worker_try_submit_full_batch(
                 .gpu
                 .device
                 .cmd_pipeline_barrier2(command_buffer, &dep_stamp);
+            let mut stamp_span = None;
+            if let Some(pool) = query_pool {
+                stamp_span = compute_telemetry.begin_span("StampChunkVoxels");
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_STAMP_START,
+                );
+            }
             handles.gpu.device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::COMPUTE,
@@ -686,6 +889,18 @@ fn worker_try_submit_full_batch(
                 .gpu
                 .device
                 .cmd_dispatch(command_buffer, stamp_job_count, 1, 1);
+            if let Some(pool) = query_pool {
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_STAMP_END,
+                );
+                if let Some(mut span) = stamp_span {
+                    span.end_zone();
+                    gpu_spans.push((COMPUTE_QUERY_STAMP_START, COMPUTE_QUERY_STAMP_END, span));
+                }
+            }
         }
 
         if !export_only {
@@ -700,6 +915,16 @@ fn worker_try_submit_full_batch(
                 .device
                 .cmd_pipeline_barrier2(command_buffer, &dependency_info);
 
+            let mut pack_span = None;
+            if let Some(pool) = query_pool {
+                pack_span = compute_telemetry.begin_span("PackChunk");
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_PACK_START,
+                );
+            }
             handles.gpu.device.cmd_bind_pipeline(
                 command_buffer,
                 vk::PipelineBindPoint::COMPUTE,
@@ -709,6 +934,18 @@ fn worker_try_submit_full_batch(
                 .gpu
                 .device
                 .cmd_dispatch(command_buffer, task_count, 1, 1);
+            if let Some(pool) = query_pool {
+                handles.gpu.device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    pool,
+                    COMPUTE_QUERY_PACK_END,
+                );
+                if let Some(mut span) = pack_span {
+                    span.end_zone();
+                    gpu_spans.push((COMPUTE_QUERY_PACK_START, COMPUTE_QUERY_PACK_END, span));
+                }
+            }
         }
 
         handles
@@ -721,6 +958,8 @@ fn worker_try_submit_full_batch(
     *submitted_batch_count += 1;
     state.submitted_batches.push_back(SubmittedBatch {
         compute_timeline_value: assigned_timeline,
+        batch_slot_index: ring_index,
+        gpu_spans,
         tasks: claimed_tasks,
     });
 

@@ -1,6 +1,6 @@
 # Índice de ADRs
 
-As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` significa que a direção arquitetural foi escolhida, **não** que existe implementação integrada. O estado de implementação permanece no [[status|painel das specs]].
+As ADRs registram decisões arquiteturais estruturais do projeto. O estado atual consolidado da engine está documentado em [[00-especificacao-raiz|especificação raiz]].
 
 ## Registro
 
@@ -59,4 +59,4 @@ As ADRs registram decisões do GOAL e decisões ainda pendentes. `aceita` signif
 
 ADR-T5 bloqueia a aprovação da VS-21. ADR-PT1 bloqueia a aprovação da VS-24 até o mantenedor decidir sobre o path tracing software por DDA. ADR-HIZ1 foi aceita em 2026-11-29 e não bloqueia mais a VS-30. ADR-T6 foi aceita em 2026-11-29 e não bloqueia mais a VS-29. ADR-LOD1 foi aceita em 2026-11-26 e não bloqueia mais a VS-27. As demais escolhas foram incorporadas às suas specs.
 
-Novas decisões devem usar [[modelo-decisao|o modelo de ADR]], receber um ID único e ser adicionadas a este índice, ao painel de status e ao grafo quando bloquearem uma spec.
+Novas decisões estruturais devem usar [[modelo-decisao|o modelo de ADR]], receber um ID único e ser adicionadas a este índice.

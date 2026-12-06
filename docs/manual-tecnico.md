@@ -620,3 +620,9 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Ordem do Frame (`RedrawRequested`)**: `ingest_event_bus` → `VoxelColliderCache::sync_from_mirror` → `fixed_schedule` (player `KinematicCharacterController` + 4 etapas Rapier3D) → `update_schedule` (câmera, movimento, `GameCollisionEvent`, interpolação `PreviousTransform`→`Transform` com `render_alpha`) → `Messages<T>::update()` → extração para o Frame Graph Vulkan.
 - **Instrumentação Tracy**: zonas `ecs_ingest_events`, `ecs_fixed_step`, `rapier_sync_chunks`, `rapier_step`, `ecs_update`, `ecs_extract_render` e plots `rapier_chunk_colliders`, `rapier_rebuild_us`, `rapier_bodies`.
 - **Benchmark verificado (`ecs_rapier3d_final.tracy`, release)**: 4406 frames (160.4 FPS mediano), `mean = 6.675 ms`, `median = 6.235 ms`, `p95 = 10.081 ms`, `p99 = 17.415 ms`, `rapier_sync_chunks = 0.049 ms` (mediana de rebuild `14 µs`), `ecs_fixed_step = 0.102 ms`, `rapier_step = 0.022 ms`, `0 VUIDs`, `untracked_frees = 0`.
+
+
+## 22. Observabilidade e Qualidade (Tracy GPU Zones, Perf Queries e Crash Dumps)
+
+- **Tracy GPU Zones (`observabilidade_final.tracy`, release)**: `18.332` zonas GPU coletadas (`FrameTotal`, `MeshDraw`, `BuildWorkQueue`, `FinalizeWorkQueue`, `ApplyEdits`), **166.7 FPS mediano**, `mean = 6.408 ms`, `p95 = 9.325 ms`, `p99 = 16.732 ms`, `0.00% > 33.33 ms`, `0 VUIDs`, `untracked_frees = 0`.
+- **Flags e configs**: `--validate-surface-readback` (CLI) e `[telemetry] hardware_counters = false` (`vox.ini`).

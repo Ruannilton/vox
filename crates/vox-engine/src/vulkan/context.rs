@@ -59,6 +59,7 @@ pub struct GpuContext {
     pub mesh_shader_loader: ash::ext::mesh_shader::Device,
     pub shader_object_loader: ash::ext::shader_object::Device,
     pub push_descriptor_loader: Option<ash::khr::push_descriptor::Device>,
+    pub diagnostic_checkpoints_loader: Option<ash::nv::device_diagnostic_checkpoints::Device>,
     pub queues: GpuQueues,
     pub allocator: Mutex<Option<vk_mem::Allocator>>,
     pub graphics_timeline: vk::Semaphore,
@@ -71,9 +72,12 @@ pub struct GpuContext {
     pub device_sampler_filter_minmax_supported: bool,
     pub device_buffer_device_address_supported: bool,
     pub device_push_descriptor_supported: bool,
+    pub device_performance_query_supported: bool,
     pub device_max_sampler_anisotropy: f32,
     pub device_max_sampler_lod_bias: f32,
     pub min_uniform_buffer_offset_alignment: vk::DeviceSize,
+    pub compute_timestamps_supported: bool,
+    pub timestamp_period_ns: f64,
     pub depth_format: vk::Format,
     pub voxel_set_layout: vk::DescriptorSetLayout,
     pub frame_push_set_layout: vk::DescriptorSetLayout,
@@ -194,6 +198,13 @@ impl GpuContext {
         let device_max_sampler_lod_bias = properties.limits.max_sampler_lod_bias;
         let min_uniform_buffer_offset_alignment =
             properties.limits.min_uniform_buffer_offset_alignment;
+        let timestamp_period_ns = properties.limits.timestamp_period as f64;
+        let queue_family_properties =
+            unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
+        let compute_timestamps_supported = queue_family_properties
+            .get(compute_family as usize)
+            .map(|family| family.timestamp_valid_bits > 0 && timestamp_period_ns > 0.0)
+            .unwrap_or(false);
         let depth_format = select_depth_format(&instance, physical_device);
 
         let graphics_priority = [1.0f32];
@@ -209,6 +220,26 @@ impl GpuContext {
             );
         }
 
+        let available_device_extensions =
+            unsafe { instance.enumerate_device_extension_properties(physical_device)? };
+        let has_extension = |target: &CStr| -> bool {
+            available_device_extensions.iter().any(|ext| {
+                let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
+                name == target
+            })
+        };
+        let diagnostic_checkpoints_supported =
+            has_extension(ash::nv::device_diagnostic_checkpoints::NAME);
+        let perf_query_ext_supported = has_extension(ash::khr::performance_query::NAME);
+        let mut perf_query_features = vk::PhysicalDevicePerformanceQueryFeaturesKHR::default();
+        if perf_query_ext_supported {
+            let mut features2 =
+                vk::PhysicalDeviceFeatures2::default().push_next(&mut perf_query_features);
+            unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
+        }
+        let device_performance_query_supported = perf_query_ext_supported
+            && perf_query_features.performance_counter_query_pools == vk::TRUE;
+
         let mut device_extensions: Vec<*const i8> = vec![
             ash::khr::swapchain::NAME.as_ptr(),
             ash::ext::shader_object::NAME.as_ptr(),
@@ -218,6 +249,12 @@ impl GpuContext {
         ];
         if push_descriptor_supported {
             device_extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
+        }
+        if diagnostic_checkpoints_supported {
+            device_extensions.push(ash::nv::device_diagnostic_checkpoints::NAME.as_ptr());
+        }
+        if device_performance_query_supported {
+            device_extensions.push(ash::khr::performance_query::NAME.as_ptr());
         }
 
         let enabled_base = vk::PhysicalDeviceFeatures::default()
@@ -246,8 +283,10 @@ impl GpuContext {
         let mut enabled_mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default()
             .mesh_shader(true)
             .task_shader(true);
+        let mut enabled_perf_query = vk::PhysicalDevicePerformanceQueryFeaturesKHR::default()
+            .performance_counter_query_pools(true);
 
-        let device_create_info = vk::DeviceCreateInfo::default()
+        let mut device_create_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_create_infos)
             .enabled_extension_names(&device_extensions)
             .enabled_features(&enabled_base)
@@ -257,6 +296,9 @@ impl GpuContext {
             .push_next(&mut enabled_compute_derivatives)
             .push_next(&mut enabled_shader_object)
             .push_next(&mut enabled_mesh_shader);
+        if device_performance_query_supported {
+            device_create_info = device_create_info.push_next(&mut enabled_perf_query);
+        }
 
         let device = unsafe { instance.create_device(physical_device, &device_create_info, None)? };
 
@@ -279,6 +321,8 @@ impl GpuContext {
         let shader_object_loader = ash::ext::shader_object::Device::new(&instance, &device);
         let push_descriptor_loader = push_descriptor_supported
             .then(|| ash::khr::push_descriptor::Device::new(&instance, &device));
+        let diagnostic_checkpoints_loader = diagnostic_checkpoints_supported
+            .then(|| ash::nv::device_diagnostic_checkpoints::Device::new(&instance, &device));
 
         let mut allocator_flags = vk_mem::AllocatorCreateFlags::EXT_MEMORY_BUDGET;
         if device_buffer_device_address_supported {
@@ -345,6 +389,7 @@ impl GpuContext {
             mesh_shader_loader,
             shader_object_loader,
             push_descriptor_loader,
+            diagnostic_checkpoints_loader,
             queues,
             allocator: Mutex::new(Some(allocator)),
             graphics_timeline,
@@ -357,9 +402,12 @@ impl GpuContext {
             device_sampler_filter_minmax_supported,
             device_buffer_device_address_supported,
             device_push_descriptor_supported: push_descriptor_supported,
+            device_performance_query_supported,
             device_max_sampler_anisotropy,
             device_max_sampler_lod_bias,
             min_uniform_buffer_offset_alignment,
+            compute_timestamps_supported,
+            timestamp_period_ns,
             depth_format,
             voxel_set_layout,
             frame_push_set_layout,
@@ -369,6 +417,45 @@ impl GpuContext {
             hiz_pipeline_layout,
             destroyed: false,
         })
+    }
+
+    pub fn sample_initial_gpu_timestamp(&self) -> Option<i64> {
+        let pool_info = vk::QueryPoolCreateInfo::default()
+            .query_type(vk::QueryType::TIMESTAMP)
+            .query_count(1);
+        let pool = unsafe { self.device.create_query_pool(&pool_info, None).ok()? };
+        let cmd = self.frames.first()?.command_buffer;
+        let result = crate::vulkan::buffer::submit_one_time_graphics(self, cmd, |device, command_buffer| unsafe {
+            device.cmd_reset_query_pool(command_buffer, pool, 0, 1);
+            device.cmd_write_timestamp2(
+                command_buffer,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                pool,
+                0,
+            );
+        });
+        let mut value = [[0u64; 2]; 1];
+        let query_ok = result.is_ok()
+            && unsafe {
+                self.device
+                    .get_query_pool_results(
+                        pool,
+                        0,
+                        &mut value,
+                        vk::QueryResultFlags::TYPE_64
+                            | vk::QueryResultFlags::WAIT
+                            | vk::QueryResultFlags::WITH_AVAILABILITY,
+                    )
+                    .is_ok()
+            };
+        unsafe {
+            self.device.destroy_query_pool(pool, None);
+        }
+        if query_ok && value[0][1] != 0 {
+            Some(value[0][0] as i64)
+        } else {
+            None
+        }
     }
 
     pub fn device_local_budget_bytes(&self) -> u64 {

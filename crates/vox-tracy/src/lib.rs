@@ -6,11 +6,14 @@ use std::sync::{Mutex, OnceLock};
 pub mod gpu;
 pub mod memory;
 
-pub use gpu::{GpuTimestampPool, GpuTimestampSample};
+pub use gpu::{
+    GpuTimestampPool, GpuTimestampSample, TracyGpuContext, TracyGpuSpan,
+    upload_monotonic_gpu_spans,
+};
 pub use memory::{
     MemoryShadowPool, MemorySummary, PoolSnapshot, TracingGlobalAllocator, memory_summary,
-    sample_process_memory_bytes, untracked_frees_counts, vram_alloc, vram_block_alloc,
-    vram_block_free, vram_free,
+    sample_process_memory_bytes, sync_connected_memory_pools, untracked_frees_counts, vram_alloc,
+    vram_block_alloc, vram_block_free, vram_free,
 };
 
 #[cfg(feature = "tracy")]
@@ -51,6 +54,7 @@ pub fn is_connected() -> bool {
 pub fn frame_mark() {
     #[cfg(feature = "tracy")]
     {
+        memory::sync_connected_memory_pools();
         if let Some(client) = tracy_client::Client::running() {
             client.frame_mark();
         }

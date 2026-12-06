@@ -6,6 +6,8 @@ pub mod ecs;
 pub mod event_handlers;
 pub mod events;
 pub mod gameplay;
+pub mod gpu_crash_dump;
+pub mod gpu_perf_counters;
 pub mod logging;
 pub mod physics;
 pub mod physics_math;

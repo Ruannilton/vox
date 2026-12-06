@@ -1,6 +1,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;
+#[cfg(feature = "tracy")]
+use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +31,8 @@ pub struct MemorySummary {
 #[derive(Default)]
 struct ShadowPoolState {
     allocations: HashMap<usize, usize>,
+    #[cfg(feature = "tracy")]
+    sent_to_tracy: HashSet<usize>,
     live_bytes: u64,
     live_count: u64,
     untracked_frees: u64,
@@ -64,6 +68,8 @@ impl MemoryShadowPool {
         }
         let mut guard = self.state.lock();
         if let Some(previous_size) = guard.allocations.remove(&pointer) {
+            #[cfg(feature = "tracy")]
+            guard.sent_to_tracy.remove(&pointer);
             guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
             guard.live_count = guard.live_count.saturating_sub(1);
             Some(previous_size)
@@ -121,6 +127,8 @@ impl Default for MemoryShadowPool {
 
 struct MemoryRegistry {
     profiler_ready: AtomicBool,
+    #[cfg(feature = "tracy")]
+    was_connected: AtomicBool,
     ram_pool: MemoryShadowPool,
     vram_pool: MemoryShadowPool,
     vram_block_pool: MemoryShadowPool,
@@ -130,6 +138,8 @@ impl MemoryRegistry {
     fn new() -> Self {
         Self {
             profiler_ready: AtomicBool::new(false),
+            #[cfg(feature = "tracy")]
+            was_connected: AtomicBool::new(false),
             ram_pool: MemoryShadowPool::new(),
             vram_pool: MemoryShadowPool::new(),
             vram_block_pool: MemoryShadowPool::new(),
@@ -228,11 +238,42 @@ pub fn set_profiler_ready(ready: bool) {
     registry().profiler_ready.store(ready, Ordering::Release);
 }
 
+pub fn sync_connected_memory_pools() {
+    #[cfg(feature = "tracy")]
+    {
+        let current_registry = registry();
+        if !current_registry.profiler_ready.load(Ordering::Acquire) {
+            return;
+        }
+        let connected = crate::is_connected();
+        if connected {
+            if !current_registry.was_connected.swap(true, Ordering::AcqRel) {
+                with_reentrancy_guard(|| {
+                    replay_named_pool(current_registry, &current_registry.vram_pool, false);
+                    replay_named_pool(current_registry, &current_registry.vram_block_pool, true);
+                });
+            }
+        } else if current_registry.was_connected.swap(false, Ordering::AcqRel) {
+            current_registry.vram_pool.state.lock().sent_to_tracy.clear();
+            current_registry
+                .vram_block_pool
+                .state
+                .lock()
+                .sent_to_tracy
+                .clear();
+        }
+    }
+}
+
 pub fn vram_alloc(pointer: usize, size: usize) {
     with_reentrancy_guard(|| {
         let current_registry = registry();
         current_registry.vram_pool.record_alloc(pointer, size);
-        emit_tracy_named_alloc(current_registry, pointer, size, false);
+        #[cfg(feature = "tracy")]
+        if crate::is_connected() && current_registry.profiler_ready.load(Ordering::Acquire) {
+            current_registry.vram_pool.state.lock().sent_to_tracy.insert(pointer);
+            emit_tracy_named_alloc(current_registry, pointer, size, false);
+        }
     });
 }
 
@@ -249,7 +290,16 @@ pub fn vram_block_alloc(pointer: usize, size: usize) {
     with_reentrancy_guard(|| {
         let current_registry = registry();
         current_registry.vram_block_pool.record_alloc(pointer, size);
-        emit_tracy_named_alloc(current_registry, pointer, size, true);
+        #[cfg(feature = "tracy")]
+        if crate::is_connected() && current_registry.profiler_ready.load(Ordering::Acquire) {
+            current_registry
+                .vram_block_pool
+                .state
+                .lock()
+                .sent_to_tracy
+                .insert(pointer);
+            emit_tracy_named_alloc(current_registry, pointer, size, true);
+        }
     });
 }
 
@@ -353,6 +403,30 @@ fn emit_tracy_ram_free(current_registry: &MemoryRegistry, pointer: *mut u8) {
 
 #[cfg(not(feature = "tracy"))]
 fn emit_tracy_ram_free(_current_registry: &MemoryRegistry, _pointer: *mut u8) {}
+
+#[cfg(feature = "tracy")]
+fn replay_named_pool(
+    current_registry: &MemoryRegistry,
+    pool: &MemoryShadowPool,
+    is_block_pool: bool,
+) {
+    let entries: Vec<(usize, usize)> = {
+        let mut guard = pool.state.lock();
+        let pending: Vec<(usize, usize)> = guard
+            .allocations
+            .iter()
+            .filter(|(pointer, _)| !guard.sent_to_tracy.contains(pointer))
+            .map(|(&pointer, &size)| (pointer, size))
+            .collect();
+        for &(pointer, _) in &pending {
+            guard.sent_to_tracy.insert(pointer);
+        }
+        pending
+    };
+    for (pointer, size) in entries {
+        emit_tracy_named_alloc(current_registry, pointer, size, is_block_pool);
+    }
+}
 
 #[cfg(feature = "tracy")]
 fn emit_tracy_named_alloc(

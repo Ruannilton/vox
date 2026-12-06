@@ -1,0 +1,144 @@
+# Especificação Raiz — Vox Engine (v0.1.62)
+
+Documento de referência do estado atual da engine. Consolida os contratos, layouts, orçamentos e invariantes em vigor a partir das ADRs em `docs/obsidian/decisoes/` e da arquitetura atual em Rust (`Vulkan 1.4` / `Slang` / `bevy_ecs` / `rapier3d`).
+
+---
+
+## 1. Workspace, Stack e Ferramentas
+
+- **Runtime (Rust, edition 2024, `rustc 1.100.1`)**:
+  - `crates/vox-app` (`bin/vox.exe`): CLI, `winit::ApplicationHandler`, wiring dos subsistemas e loop principal.
+  - `crates/vox-engine`: Vulkan 1.4 (`ash`, `ash-window`, `vk-mem`), streaming/worker, mirror C2, edição E1, `bevy_ecs 0.20`, `rapier3d 0.36`, LOD coarse 8³, Hi-Z two-phase, iluminação/ReSTIR/Aura, RT/GI software, multiblocos e telemetria.
+  - `crates/vox-framegraph`: Render Graph declarativo Vulkan 1.4 (`sync2`, `TransientResourcePool` `CAN_ALIAS`, `.AsyncCompute`, reflexão SPIR-V via `rspirv-reflect`).
+  - `crates/vox-ui`: UI GPU-driven desacoplada (`egui` + `egui-winit` → mesh shader `ui.spv`).
+  - `crates/vox-vpack`: leitura runtime `.vpack` v2 (CRC32) e `worldgen_cpu`.
+  - `crates/vox-tracy`: wrapper sobre `tracy-client` (`--features tracy`, `manual-lifetime`, `delayed-init`, `#[global_allocator]` + hooks VRAM).
+- **Shaders**: Slang em `src/assets/shaders/` compilados via `slangc` → `bin/*.spv` (SPIR-V 1.6 / Vulkan 1.4).
+- **Ferramentas auxiliares e testes**:
+  - `tools/vox_mod/`, `tools/vox_pack/`, `tools/vpack/` (Odin — empacotamento `.vmod` e `.vpack`).
+  - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin` — `.vox` → `.vmesh` v3).
+  - `tools/tracy/` (`tracy-capture.exe`, `tracy-csvexport.exe`, `tracy-profiler.exe`).
+  - `tools/sim/` e `tests/e2e_vs34/` (Python — simuladores e suíte E2E Tiers 1–4).
+
+---
+
+## 2. Configuração e Provisionamento Runtime
+
+- Arquivo `vox.ini` flat com defaults; capacidades de streaming, visibilidade e buffers GPU derivadas dos raios configurados.
+- Limite de formato: `vision ≤ 25` (`visible_index` de 16 bits no item da fila de trabalho).
+- Validação de orçamento de memória no startup via `VK_EXT_memory_budget` contra VRAM provisionada.
+- Flags CLI (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`.
+
+---
+
+## 3. Assets, Mods e Compilação AOT
+
+- **Pipeline AOT em 2 estágios**: diretórios de mod (`mods/<id>/`) → `.vmod` (`vox-mod`) → `bin/game.vpack` v2 com `payload_crc32` (`vox-pack`).
+- **Namespaces e IDs**: recursos endereçados como `mod_id:recurso`, overrides explícitos entre mods e atribuição dinâmica de IDs numéricos no `.vpack` (slot `0` sempre reservado para AR).
+- **Texturas**: `Texture2DArray` RGBA8 com `albedo_faces[6]` (`top/bottom/front/back/left/right`), flip Y no carregamento, mipmaps gerados em CPU (box filter `REPEAT` com suporte a dimensões ímpares, cor ponderada por alfa e preservação de cobertura no limiar `0.5`), filtragem `trilinear` + mag `NEAREST` + anisotropia configurável e `SampleGrad` antes do `discard`.
+- **Templates de malha (Caminho B)**:
+  - Todo voxel ocupa `1` unidade³; vértices de template contidos em `[0, 1]³`. Objetos maiores são múltiplos voxels-parte.
+  - Máximo `32` vértices e `24` triângulos por template (bindings `10`, `11`, `12` e UVs no binding `19` com sentinela `(-1, -1)` para fallback triplanar).
+  - `.vmesh` v3 inclui geometria primária (meshlets 64v/126t no caminho heavy) e grade sparse voxel `32³` (`SPARSE_PRESENT`) para shadow rays e GI.
+
+---
+
+## 4. Mundo, Streaming, Slots e Worker Thread
+
+- **Ownership na `voxel_worker`**: `active_chunks`, streaming incremental com histerese, completions B1, mirror C2, LOD coarse e publicação de visibilidade rodam exclusivamente na worker thread.
+- **Handoff worker → main**: triple-buffer `PublishSnapshotSlot` sem bloqueio; a main publica `(frame_index, camera_chunk)` e consome o snapshot pronto.
+- **Ciclo de vida de slots (B1)**:
+  - `1 claim = 1 lote = 1 valor de timeline` (`compute_timeline` para chunks `GENERATING` e `graphics_timeline` para `CACHED`/`RENDERABLE`; `coarse_timeline_semaphore` para LOD coarse).
+  - Anti-ABA por `(coord, slot, generation)`: conclusões só são aceitas quando os três coincidem com o registro ativo.
+- **Chunks vazios virtuais**: chunks sem sólidos transitam para estado virtual `EMPTY` (feedback via binding `18`) e liberam o slot imediatamente; são materializados sob demanda em caso de edição.
+- **Distâncias**: diferenças e distâncias quadradas entre chunks usam inteiros `i64`.
+
+---
+
+## 5. Geração Procedural, Biomas, Plantas e Multiblocos
+
+- **`generate_voxels`**: `[numthreads(8,8,8)]`, dispatch `(4, 4, 4·N)` (`job = thread_id.z / 32`).
+  - Biomas climáticos data-driven (temperatura/umidade, domain warping, ecótonos com blending limitado a `0.5`).
+  - Heightmap calculado em `groupshared` e exportado via binding `20`.
+  - Plantas: spawn determinístico por coluna `(x, z)` com `10%`, usando `biome.plant_block_id` e alpha-test cutout no fragment.
+- **`pack_chunk`** (dispatch `(N, 1, 1)`): 4 fases (ocupação/custo, coarse/prefixo, paleta com índice `rank + 1` mantendo slot `0` = AR e até `255` sólidos, planos e subdivisão de bricks em `1`/`2`/`4` grupos). Excedentes recebem `CHUNK_FLAG_PALETTE_OVERFLOW` (chunk somente-leitura) + `SpecialVoxelRecord`.
+- **Multiblocos e Estruturas**: `MultiblockRegistry` em CPU, `worldgen_cpu` bit-exato ao Slang, Stamp Buffer unificado (`stamp_chunk_voxels` no full e `lod_stamp_cells` no coarse `8³`), ativação *any-chunk*, barramento Pub/Sub em `gameplay_update`, cache `pending_chunk_mutations` e desconexão via BFS-6.
+
+---
+
+## 6. Mirror CPU (C2) e Edição Bufferizada (E1)
+
+- **Mirror CPU**: `MirrorManager` mantém páginas com `ids: [u16; 32768]`, bitmask `solid: [u32; 1024]` e `heights: [u16; 1024]`, exportados diretamente pelo `generate` em ring host-visible (`64` slots × `64 KiB`, binding `16`). Slots de ring só são liberados no handler de conclusão após a timeline.
+- **Layouts de grid**:
+  - Mirror CPU: y-contíguo (`y | z<<5 | x<<10`).
+  - `ChunkPage.heights`: z-contíguo (`x | z<<5`).
+  - Scratch GPU e grade coarse `8³`: x-contíguos (`x | z<<3 | y<<6`).
+- **Edição E1**: `request_voxel_edit(world_voxel, block_id)` entra no journal CPU (dedup última-escrita-vence, retenção para chunks indisponíveis). `apply_voxel_edits` executa no command buffer do frame antes do render pass (`COMPUTE → TASK|MESH`). Tetos por flush: `4.096` edições, `256` chunks, `1.024` edições/chunk.
+
+---
+
+## 7. Renderização, Frame Graph, Culling, LOD e Iluminação
+
+- **Frame Graph (`vox-framegraph`)**: grafo declarativo Vulkan 1.4 (`Builder` → `Compiler` → `Executor`) com inferência de barreiras `sync2`, culling de passes mortos, `TransientResourcePool` (`CAN_ALIAS`), suporte a `.AsyncCompute` e validação SPIR-V via `rspirv-reflect`.
+- **Fronteiras entre chunks**: `VisibleChunk.neighbor_slots[6]` preenchido por frame (`NEIGHBOR_SLOT_INVALID` tratado como ar quando ausente/em geração).
+- **Fila de trabalho e orçamento mesh shader**: fila global com `visible_index` de 16 bits (`16|10|2|2`). Orçamento garantido por construção: `256v / 192t` no full, `192v / 96t` no coarse (`2³`), `64v / 126t` no heavy.
+- **Culling em duas fases**:
+  - Frustum culling Gribb-Hartmann por chunk e por brick no builder.
+  - Hi-Z Two-Phase Occlusion Culling: pirâmide `R32_SFLOAT` em meia resolução `((w+1)/2, (h+1)/2)` com redução `MAX` (`VK_SAMPLER_REDUCTION_MODE_MAX`).
+- **LOD Coarse 4×**: grade `8³` por chunk `32³`, anel full (`0..8`) → transição (`8..16`) → coarse (`16..24`), histerese de `1` chunk e transição complementar por dither (`250 ms`).
+- **Shading, Iluminação e RT/GI**:
+  - Deferred G-buffer + Lambert + emissão.
+  - Iluminação unificada por entidades/Aura: `World-Space Light Grid 3D` + ReSTIR DI + NEE no RT (`legacy_block_light = false` por padrão).
+  - Path tracing / GI software em compute (`rt.slang`) com DDA hierárquico sobre ocupação + templates sparse voxel `32³`.
+
+---
+
+## 8. UI GPU-Driven
+
+- `crates/vox-ui` não depende de `vox-engine`; integra via `UiSetup` e `UiRenderInfo`.
+- Host `egui` + `egui-winit` traduz comandos para `UIElement` (64 B) em SSBO ring, renderizado por mesh shader (`bin/ui.spv`) em um único draw por frame sem task shader e sem depth.
+
+---
+
+## 9. Input, ECS (`bevy_ecs`), Física Voxel (`rapier3d`) e Gameplay
+
+- **Input e Replay**: `winit` é produtor puro no `EventBus` (`events.rs`), com gravação/replay JSONL e tabela determinística `winit` ↔ GLFW.
+- **ECS (`ecs.rs`, `bevy_ecs 0.20`)**:
+  - `fixed_schedule` (`1/60 s`, clamp `0.25 s`, máx. `5` passos/frame) e `update_schedule`.
+  - `InputState` (`HashSet<i32>`), `Messages<MouseDelta>` e `Messages<GameCollisionEvent>` (rotação explícita `.update()` ao fim de cada frame), `Observers` (`JumpAction`, `MouseButtonAction`, `TeleportAction`, `LookAtAction`, `VoxelEditAction`, `CycleSelectedBlockAction`).
+  - Extração para render interpola `PreviousTransform` → `Transform` com `render_alpha`.
+- **Física (`physics_world.rs`, `rapier3d 0.36`)**:
+  - `PhysicsWorld`: pipeline de 4 etapas (`spawn_physics_bodies_system`, `sync_ecs_to_physics_system`, `step_physics_world_system`, `sync_physics_to_ecs_system` com `bypass_change_detection()`) + cleanup reativo `On<Remove<PhysicsHandle>>`.
+  - `VoxelColliderCache`: extração bitwise de *surface voxels* de `MirrorChunkPage.solid` → `ColliderBuilder::voxels` por chunk (sem *ghost collisions*), rebuild por `edit_seq` sob orçamento de `4` chunks/frame, remoção no unload do mirror.
+  - Guarda `FrozenInUnknownChunk`: corpos congelam e requisitam chunks à `voxel_worker` quando sua AABB intersecta chunks não materializados ou sem colisor pronto.
+- **Jogador e Gameplay**:
+  - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
+  - Mira, seleção, colocação e remoção de blocos usam raycast 3D DDA tri-state (`physics_raycast_with_mirror`, `hittable` vs `blocking`, retorno `Hit`/`Miss`/`Unknown`).
+
+---
+
+## 10. Observabilidade, Telemetria e Profiling
+
+- **Telemetria (`telemetry.rs`)**: Vulkan timestamps + VMA + contadores `EMPTY` (`empty_chunks_active`, `slots_saved_total`) exportados em CSV/JSON, além de contadores de hardware GPU opt-in via `VK_KHR_performance_query` (`gpu_perf_counters.rs`, `[telemetry] hardware_counters = false` em `vox.ini`).
+- **Tracy (`vox-tracy`)**: `tracy-client` sob `--features tracy` com `manual-lifetime` e `delayed-init` (inicializado após Vulkan). Zonas CPU (`frame`, `render_frame`, `ecs_*`, `rapier_*`, `worker_*`), **zonas GPU Vulkan nativas** (`TracyGpuContext` / `TracyGpuSpan` com upload monotônico de timestamps para `FrameTotal`, `ApplyEdits`, `BuildWorkQueue`, `FinalizeWorkQueue`, `MeshDraw`), plots e rastreamento de memória `RAM` (`#[global_allocator]`), `VRAM` e `VRAM_Blocks` com invariante `untracked_frees = 0`.
+- **Diagnóstico e Qualidade**:
+  - Crash dumps GPU (`gpu_crash_dump.rs`): breadcrumbs por passe via `VK_NV_device_diagnostic_checkpoints`, detecção dinâmica opcional de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
+  - Guard completo de input live durante `--replay` (`EventBus::is_replay_active()`).
+  - Validação opt-in de readback em chunk de superfície (`--validate-surface-readback`, exigindo sólidos + ar) e guarda de dimensão/mip-chain mínima segura (`MIN_SAFE_TEXTURE_DIMENSION = 16`).
+- **Saídas de debug**: `./bin/debug/<version>/` (`tracy/`, `events/`, `telemetry/`, `log.txt`). Teardown fast-exit por padrão; `--full-teardown` executa destruição completa Vulkan para validação `0 VUIDs` + `untracked_frees = 0`.
+
+---
+
+## 11. Invariantes Inegociáveis
+
+1. Voxel = `1` unidade³ sempre; objetos maiores = múltiplos voxels-parte.
+2. Slot `0` da paleta é AR e nunca é reciclado.
+3. `1 claim = 1 lote = 1 valor de timeline` (B1) + anti-ABA por `(coord, slot, generation)`.
+4. Slot de ring em voo nunca é liberado fora do handler de conclusão (C2).
+5. Orçamento mesh shader `256v/192t` (full), `192v/96t` (coarse) e `64v/126t` (heavy) garantido por construção.
+6. Chunk com `CHUNK_FLAG_PALETTE_OVERFLOW` é somente-leitura.
+7. Layouts de grid (mirror y-contíguo, `heights` z-contíguo, scratch/coarse x-contíguos) nunca se misturam.
+8. Ownership do mundo pertence exclusivamente à `voxel_worker`.
+9. `vox-ui` nunca depende de `vox-engine`.
+10. `winit` é produtor puro no `EventBus`.
+11. `untracked_frees = 0` em `RAM`, `VRAM` e `VRAM_Blocks` com `0 VUIDs`.
