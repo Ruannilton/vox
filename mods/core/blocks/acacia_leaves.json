@@ -1,0 +1,7 @@
+{
+  "name": "leaves",
+  "mesh": "builtin:cube",
+  "texture": "acacia_leaves",
+  "transparent": true,
+  "solid": false
+}

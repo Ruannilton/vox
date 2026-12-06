@@ -312,3 +312,112 @@ test_multiblock_unload_cleanup_no_leaks :: proc(t: ^testing.T) {
 	_, still_found := multiblock_get_voxel(ve, handle, {31, 5, 5})
 	testing.expect(t, !still_found, "handle antigo deve estar inválido após unload")
 }
+
+@(test)
+test_procedural_tree_variety :: proc(t: ^testing.T) {
+	ve, prev_defs, prev_handlers := test_setup_engine_and_defs()
+	defer test_teardown_engine_and_defs(ve, prev_defs, prev_handlers)
+
+	prev_palette := voxel_assets.structure_palette_entries
+	prev_params := voxel_assets.structure_params
+	defer {
+		voxel_assets.structure_palette_entries = prev_palette
+		voxel_assets.structure_params = prev_params
+	}
+
+	log_entry := StructurePaletteEntry{key_length = 3, block_id = 10}
+	copy(log_entry.key[:], "log")
+	leaves_entry := StructurePaletteEntry{key_length = 6, block_id = 17}
+	copy(leaves_entry.key[:], "leaves")
+	palette := [2]StructurePaletteEntry{log_entry, leaves_entry}
+
+	defs := [1]StructureDefinition {
+		{
+			kind           = vpack.STRUCTURE_KIND_PROCEDURAL,
+			event_mask     = vpack.STRUCTURE_EVENT_NONE,
+			palette_offset = 0,
+			palette_count  = 2,
+		},
+	}
+	handlers := [1]string{"core:procedural_tree"}
+	voxel_assets.structure_definitions = defs[:]
+	voxel_assets.structure_handlers = handlers[:]
+	voxel_assets.structure_palette_entries = palette[:]
+	voxel_assets.structure_params = nil
+
+	structure_tree_register(ve)
+
+	spawned_handle := multiblock_spawn(ve, 0, {16, 40, 16}, 0, 12345)
+	testing.expect(t, spawned_handle != MULTIBLOCK_HANDLE_INVALID, "multiblock_spawn deve resolver handler canônico core:procedural_tree")
+	testing.expect(t, ve.multiblock.instances[int(spawned_handle.index)].voxel_count > 10, "árvore gerada via multiblock_spawn deve emitir voxels")
+
+	saw_radius_1 := false
+	saw_radius_2 := false
+	saw_radius_3 := false
+	saw_with_roots := false
+	saw_without_roots := false
+	min_voxels := max(int)
+	max_voxels := 0
+
+	for seed_index in u32(1) ..= u32(48) {
+		emitted := make([dynamic]MultiblockVoxelEntry, context.temp_allocator)
+		ctx := MultiblockContext {
+			engine           = ve,
+			handle           = MULTIBLOCK_HANDLE_INVALID,
+			definition_index = 0,
+			anchor           = {0, 40, 0},
+			rotation_yaw     = seed_index & 3,
+			instance_seed    = seed_index * u32(2654435761),
+			is_generating    = true,
+			emit_buffer      = &emitted,
+		}
+		structure_tree_generate(&ctx)
+
+		log_count := 0
+		leaves_count := 0
+		base_y0_logs := 0
+		below_ground_logs := 0
+		seen_coords := make(map[[3]i32]struct{}, len(emitted), context.temp_allocator)
+		for entry in emitted {
+			testing.expect(t, entry.world_voxel not_in seen_coords, "árvore não deve emitir coordenadas duplicadas")
+			seen_coords[entry.world_voxel] = struct{}{}
+			rel := entry.world_voxel - ctx.anchor
+			testing.expect(t, abs(rel.x) <= TREE_MAX_OFFSET_XZ && abs(rel.z) <= TREE_MAX_OFFSET_XZ, "XZ dentro dos limites")
+			testing.expect(t, rel.y >= TREE_MIN_OFFSET_Y && rel.y <= TREE_MAX_OFFSET_Y, "Y dentro dos limites")
+			if entry.block_id == 10 {
+				log_count += 1
+				if rel.y == 3 && abs(rel.x) <= 3 && abs(rel.z) <= 3 {
+					base_y0_logs += 1
+				}
+				if rel.y <= -2 {
+					below_ground_logs += 1
+				}
+			} else if entry.block_id == 17 {
+				leaves_count += 1
+			}
+		}
+
+		testing.expect(t, log_count > 0 && leaves_count > 0, "árvore deve conter tronco e folhas")
+		if base_y0_logs == 1 {
+			saw_radius_1 = true
+		} else if base_y0_logs <= 9 {
+			saw_radius_2 = true
+		} else {
+			saw_radius_3 = true
+		}
+		if below_ground_logs > 0 {
+			saw_with_roots = true
+		} else {
+			saw_without_roots = true
+		}
+		min_voxels = min(min_voxels, len(emitted))
+		max_voxels = max(max_voxels, len(emitted))
+	}
+
+	testing.expect(t, saw_radius_1, "deve gerar árvores de raio 1")
+	testing.expect(t, saw_radius_2, "deve gerar árvores de raio 2")
+	testing.expect(t, saw_radius_3, "deve gerar árvores de raio 3")
+	testing.expect(t, saw_with_roots, "deve gerar árvores com raízes")
+	testing.expect(t, saw_without_roots, "deve gerar árvores sem raízes")
+	testing.expect(t, max_voxels > min_voxels * 2, "deve haver variedade significativa de tamanho/galhos")
+}

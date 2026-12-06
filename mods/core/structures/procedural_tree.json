@@ -1,0 +1,23 @@
+{
+  "name": "procedural_tree",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [29, 36, 29],
+  "anchor_offset": [0, 0, 0],
+  "palette": {
+    "log": "core:oak_log",
+    "leaves": "core:leaves"
+  },
+  "params": {
+    "min_trunk_radius": 1.0,
+    "max_trunk_radius": 3.0,
+    "min_height": 10.0,
+    "max_height": 26.0,
+    "root_chance": 0.55,
+    "min_branches": 2.0,
+    "max_branches": 7.0,
+    "leaf_cluster_radius": 3.0
+  }
+}

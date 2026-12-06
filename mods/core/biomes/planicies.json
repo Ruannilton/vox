@@ -17,6 +17,12 @@
       "chance_per_mille": 15,
       "min_terrain_y": 20,
       "max_terrain_y": 64
+    },
+    {
+      "structure": "procedural_tree",
+      "chance_per_mille": 80,
+      "min_terrain_y": 22,
+      "max_terrain_y": 64
     }
   ]
 }

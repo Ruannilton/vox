@@ -8,5 +8,13 @@
   "subsurface_depth": 8,
   "layers": [
     { "amplitude": 2, "frequency": 0.006, "octaves": 1, "type": "simplex", "op": "add" }
+  ],
+  "structures": [
+    {
+      "structure": "procedural_tree",
+      "chance_per_mille": 100,
+      "min_terrain_y": 20,
+      "max_terrain_y": 50
+    }
   ]
 }

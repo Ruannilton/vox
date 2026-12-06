@@ -19,7 +19,8 @@
     "cactus_bottom",
     "castle",
     "tocha",
-    "cristal"
+    "cristal",
+    "acacia_leaves"
   ],
   "worldgen": {
     "seed": 1337,

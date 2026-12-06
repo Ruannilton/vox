@@ -235,6 +235,10 @@ package engine
 		TRACY_POOL_VRAM :: cstring("VRAM")
 		TRACY_POOL_VRAM_BLOCKS :: cstring("VRAM_Blocks")
 		TRACY_PROCESS_MEMORY_INTERVAL_MS :: 250.0
+		TREE_GOLDEN_ANGLE :: f32(2.39996323)
+		TREE_MAX_OFFSET_XZ :: i32(15)
+		TREE_MAX_OFFSET_Y :: i32(34)
+		TREE_MIN_OFFSET_Y :: i32(-4)
 		UI_HUD_FPS_SAMPLE_COUNT :: 60
 		VMESH_MAGIC :: "VMSH"
 		VMESH_VERSION :: 3
@@ -312,7 +316,7 @@ package engine
 		camera_move :: proc(camera: ^Camera, forward_amount: f32, right_amount: f32) {...} /* engine:camera.odin!1263 */
 		camera_rotate :: proc(camera: ^Camera, delta_rotation: glm.vec3) {...} /* engine:camera.odin!1819 */
 		camera_view :: proc(camera: ^Camera) -> glm.mat4 {...} /* engine:camera.odin!1139 */
-		chunk_coordinate_from_world :: proc(position: [3]f32) -> ChunkCoordinate {...} /* engine:voxel_engine.odin!25128 */
+		chunk_coordinate_from_world :: proc(position: [3]f32) -> ChunkCoordinate {...} /* engine:voxel_engine.odin!25158 */
 		coarse_lod_coarse_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!33911 */
 		coarse_lod_destroy :: proc() {...} /* engine:voxel_lod.odin!6713 */
 		coarse_lod_full_transition :: proc(coord: ChunkCoordinate) -> (mode: u32, weight: u32, active: bool) {...} /* engine:voxel_lod.odin!33609 */
@@ -435,6 +439,8 @@ package engine
 		render_graph_invalidate :: proc(new_extent: vk.Extent2D) {...} /* engine:render_graph_bridge.odin!4393 */
 		render_graph_submit_frame :: proc(frame_resource: ^FrameResource, swapchain_frame: SwapChainFrameData, submit_plan: RenderGraphSubmitPlan, signal_value: u64, compute_wait_value: u64, coarse_compute_wait_value: u64) {...} /* engine:frame_submit.odin!467 */
 		setup_glfw_callbacks :: proc() {...} /* engine:glfw_callbacks.odin!191 */
+		structure_tree_generate :: proc(ctx: ^MultiblockContext) {...} /* engine:structure_tree.odin!433 */
+		structure_tree_register :: proc(voxel_engine: ^VoxelEngine) {...} /* engine:structure_tree.odin!225 */
 		task_matches :: proc(task: GenerationTask, coord: ChunkCoordinate, record: ChunkRecord) -> bool {...} /* engine:voxel_engine.odin!5350 */
 		telemetry_begin_label :: proc(command_buffer: vk.CommandBuffer, label_name: cstring) {...} /* engine:telemetry.odin!4359 */
 		telemetry_collect_compute :: proc(ring_index: int) {...} /* engine:telemetry.odin!6856 */
@@ -455,6 +461,7 @@ package engine
 		test_multiblock_procedural_cross_chunk_and_stamps :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!2503 */
 		test_multiblock_pubsub_selective :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!3876 */
 		test_multiblock_unload_cleanup_no_leaks :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!8869 */
+		test_procedural_tree_variety :: proc(t: ^testing.T) {...} /* engine:multiblock_test.odin!10356 */
 		test_tracing_memory_concurrent_stress :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!5298 */
 		test_tracing_memory_failed_resize_preserves_entry :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!3560 */
 		test_tracing_memory_prestartup_lifecycle :: proc(test_context: ^testing.T) {...} /* engine:tracing_memory_test.odin!487 */
@@ -491,15 +498,15 @@ package engine
 		ve_request_voxel_edit_internal :: proc(ve: ^VoxelEngine, world_voxel: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!991 */
 		ve_request_voxel_edits_in_box :: proc(ve: ^VoxelEngine, min_corner, max_corner: [3]i32, block_id: u32) {...} /* engine:voxel_edit.odin!2293 */
 		ve_retry_empty_edits :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_edit.odin!1557 */
-		voxel_engine_consume_snapshot :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) -> WorldSnapshotMeta {...} /* engine:voxel_engine.odin!13302 */
-		voxel_engine_destroy :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7851 */
+		voxel_engine_consume_snapshot :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) -> WorldSnapshotMeta {...} /* engine:voxel_engine.odin!13332 */
+		voxel_engine_destroy :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7881 */
 		voxel_engine_init :: proc() -> ^VoxelEngine {...} /* engine:voxel_engine.odin!5610 */
-		voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChunk) -> u32 {...} /* engine:voxel_engine.odin!15124 */
-		voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_engine.odin!12909 */
-		voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!8807 */
-		voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {...} /* engine:voxel_engine.odin!18568 */
-		voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7407 */
-		voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {...} /* engine:voxel_engine.odin!17517 */
+		voxel_engine_publish_visible :: proc(ve: ^VoxelEngine, destination: []VisibleChunk) -> u32 {...} /* engine:voxel_engine.odin!15154 */
+		voxel_engine_request_frame :: proc(ve: ^VoxelEngine, frame_value: u64, frame_index: u32, camera_chunk: ChunkCoordinate) {...} /* engine:voxel_engine.odin!12939 */
+		voxel_engine_service_completions :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!8837 */
+		voxel_engine_set_view_camera :: proc(ve: ^VoxelEngine, camera: ^Camera) {...} /* engine:voxel_engine.odin!18598 */
+		voxel_engine_stop_workers :: proc(ve: ^VoxelEngine) {...} /* engine:voxel_engine.odin!7437 */
+		voxel_engine_update :: proc(ve: ^VoxelEngine, camera_position: [3]f32) {...} /* engine:voxel_engine.odin!17547 */
 		voxel_entity_light_invalidate :: proc() {...} /* engine:voxel_entity_light.odin!2121 */
 		voxel_get :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (sample: VoxelSample, ok: bool) {...} /* engine:voxel_mirror.odin!5939 */
 		voxel_get_locked :: proc(ve: ^VoxelEngine, world_voxel: [3]i32) -> (sample: VoxelSample, ok: bool) {...} /* engine:voxel_mirror.odin!6219 */
@@ -635,6 +642,7 @@ package engine
 		Texture_Mip_Level_Info :: vpack.Texture_Mip_Level_Info
 		TracingLock :: struct {}
 		TracingMemoryRegistry :: struct {initialized: bool, profiler_ready: bool, backing_allocator: mem.Allocator, ram_pool: MemoryShadowPool, vram_pool: MemoryShadowPool, vram_block_pool: MemoryShadowPool, device_local_heap_index: int, has_process_memory_sample: bool, last_process_memory_tick: time.Tick, cached_working_set_bytes: i64, cached_private_bytes: i64}
+		TreeRng :: struct {state: u32}
 		Vec3fPayload :: struct {v: [3]f32}
 		Vec3iPayload :: struct {v: [3]i32, block_id: u32}
 		VisibleChunk :: struct {chunk_world_origin: [3]i32, storage_slot_index: u32, neighbor_slots: [6]u32, padding: [2]u32}
@@ -682,6 +690,7 @@ package engine
 		render_graph_passes_rt.odin
 		render_graph_passes_ui.odin
 		render_graph_passes_world.odin
+		structure_tree.odin
 		telemetry.odin
 		texture_mips.odin
 		tracing.odin

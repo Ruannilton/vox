@@ -216,6 +216,7 @@ voxel_engine_init :: proc() -> ^VoxelEngine {
 	physics_init(ve)
 	gameplay_init(ve)
 	multiblock_init(ve)
+	structure_tree_register(ve)
 	light_manager_init(ve)
 	streaming_cursor_init(ve)
 	coarse_lod_init()
