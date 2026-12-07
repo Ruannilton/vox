@@ -1,0 +1,1707 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use vox_vpack::vmod::is_valid_mod_id;
+use vox_vpack::{
+    BIOME_DEFAULT_DISTORTION, BIOME_DEFAULT_HUMIDITY_FREQUENCY, BIOME_DEFAULT_SEED,
+    BIOME_DEFAULT_SUBSURFACE_DEPTH, BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
+    BIOME_DEFAULT_TRANSITION_THRESHOLD, BIOME_NOISE_OP_ADD, BIOME_NOISE_OP_SUBTRACT,
+    BIOME_NOISE_TYPE_CELLULAR, BIOME_NOISE_TYPE_PERLIN, BIOME_NOISE_TYPE_SIMPLEX,
+    MAX_ASSET_TEXTURE_DIM, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
+    PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION,
+};
+
+pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorldgenConfig {
+    pub seed: u32,
+    pub distortion_strength: f32,
+    pub transition_threshold: f32,
+    pub temperature_frequency: f32,
+    pub humidity_frequency: f32,
+    pub world_offset: [f32; 2],
+}
+
+impl Default for WorldgenConfig {
+    fn default() -> Self {
+        Self {
+            seed: BIOME_DEFAULT_SEED,
+            distortion_strength: BIOME_DEFAULT_DISTORTION,
+            transition_threshold: BIOME_DEFAULT_TRANSITION_THRESHOLD,
+            temperature_frequency: BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
+            humidity_frequency: BIOME_DEFAULT_HUMIDITY_FREQUENCY,
+            world_offset: [0.0, 0.0],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub dependencies: Vec<String>,
+    pub block_order: Vec<String>,
+    pub worldgen: Option<WorldgenConfig>,
+}
+
+impl Default for ModManifest {
+    fn default() -> Self {
+        Self {
+            id: "meu_mod".to_string(),
+            name: "Meu Mod Vox".to_string(),
+            version: "0.1.0".to_string(),
+            dependencies: Vec::new(),
+            block_order: Vec::new(),
+            worldgen: Some(WorldgenConfig::default()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockMeshSpec {
+    BuiltinCube,
+    BuiltinCross,
+    BuiltinInsetCube { inset: f32 },
+    Vmesh(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockTextureSpec {
+    All(String),
+    TopSidesBottom {
+        top: String,
+        sides: String,
+        bottom: String,
+    },
+    SixFaces {
+        top: String,
+        bottom: String,
+        front: String,
+        back: String,
+        left: String,
+        right: String,
+    },
+}
+
+impl BlockTextureSpec {
+    pub fn face_textures(&self) -> [&str; 6] {
+        match self {
+            Self::All(name) => [name.as_str(); 6],
+            Self::TopSidesBottom { top, sides, bottom } => [
+                sides.as_str(),
+                sides.as_str(),
+                top.as_str(),
+                bottom.as_str(),
+                sides.as_str(),
+                sides.as_str(),
+            ],
+            Self::SixFaces {
+                top,
+                bottom,
+                front,
+                back,
+                left,
+                right,
+            } => [
+                right.as_str(),
+                left.as_str(),
+                top.as_str(),
+                bottom.as_str(),
+                front.as_str(),
+                back.as_str(),
+            ],
+        }
+    }
+
+    pub fn primary_name(&self) -> &str {
+        match self {
+            Self::All(name) => name.as_str(),
+            Self::TopSidesBottom { top, .. } => top.as_str(),
+            Self::SixFaces { top, .. } => top.as_str(),
+        }
+    }
+
+    pub fn slot_names(&self) -> Vec<(&'static str, &str)> {
+        match self {
+            Self::All(name) => vec![("Todas", name.as_str())],
+            Self::TopSidesBottom { top, sides, bottom } => vec![
+                ("Topo (+Y)", top.as_str()),
+                ("Lados", sides.as_str()),
+                ("Base (-Y)", bottom.as_str()),
+            ],
+            Self::SixFaces {
+                top,
+                bottom,
+                front,
+                back,
+                left,
+                right,
+            } => vec![
+                ("Topo (+Y)", top.as_str()),
+                ("Base (-Y)", bottom.as_str()),
+                ("Frente (+Z)", front.as_str()),
+                ("Tras (-Z)", back.as_str()),
+                ("Esquerda (-X)", left.as_str()),
+                ("Direita (+X)", right.as_str()),
+            ],
+        }
+    }
+
+    pub fn set_slot(&mut self, slot: usize, tex_name: String) {
+        match self {
+            Self::All(all) => *all = tex_name,
+            Self::TopSidesBottom { top, sides, bottom } => match slot {
+                0 => *top = tex_name,
+                1 => *sides = tex_name,
+                _ => *bottom = tex_name,
+            },
+            Self::SixFaces {
+                top,
+                bottom,
+                front,
+                back,
+                left,
+                right,
+            } => match slot {
+                0 => *top = tex_name,
+                1 => *bottom = tex_name,
+                2 => *front = tex_name,
+                3 => *back = tex_name,
+                4 => *left = tex_name,
+                _ => *right = tex_name,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockPhysicsSpec {
+    pub blocking: bool,
+    pub hittable: bool,
+    pub friction: f32,
+    pub restitution: f32,
+}
+
+impl Default for BlockPhysicsSpec {
+    fn default() -> Self {
+        Self {
+            blocking: true,
+            hittable: true,
+            friction: PHYSICS_DEFAULT_FRICTION,
+            restitution: PHYSICS_DEFAULT_RESTITUTION,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightKind {
+    Point,
+    Spot,
+    Directional,
+    Aura,
+}
+
+impl LightKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::Spot => "spot",
+            Self::Directional => "directional",
+            Self::Aura => "aura",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "point" => Some(Self::Point),
+            "spot" => Some(Self::Spot),
+            "directional" => Some(Self::Directional),
+            "aura" => Some(Self::Aura),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockLightSpec {
+    pub kind: LightKind,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub range: f32,
+    pub offset: [f32; 3],
+    pub direction: [f32; 3],
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+    pub source_radius: f32,
+    pub softness: f32,
+    pub half_width: f32,
+    pub half_height: f32,
+    pub extents: [f32; 3],
+    pub aura_box: bool,
+    pub cast_shadows: bool,
+    pub local_rotation: bool,
+    pub flicker: f32,
+    pub flicker_hz: f32,
+    pub pulse: f32,
+    pub pulse_hz: f32,
+}
+
+impl Default for BlockLightSpec {
+    fn default() -> Self {
+        Self {
+            kind: LightKind::Point,
+            color: [1.0, 0.85, 0.6],
+            intensity: 3.0,
+            range: 8.0,
+            offset: [0.5, 0.5, 0.5],
+            direction: [0.0, -1.0, 0.0],
+            inner_angle: 20.0,
+            outer_angle: 40.0,
+            source_radius: 0.08,
+            softness: 0.4,
+            half_width: 1.0,
+            half_height: 1.0,
+            extents: [0.5, 0.5, 0.5],
+            aura_box: true,
+            cast_shadows: true,
+            local_rotation: true,
+            flicker: 0.0,
+            flicker_hz: 8.0,
+            pulse: 0.0,
+            pulse_hz: 2.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BlockAsset {
+    pub name: String,
+    pub mesh: BlockMeshSpec,
+    pub texture: BlockTextureSpec,
+    pub solid: bool,
+    pub transparent: bool,
+    pub cast_shadows: bool,
+    pub emission: [f32; 3],
+    pub physics: BlockPhysicsSpec,
+    pub light: Option<BlockLightSpec>,
+    pub light_reference: Option<String>,
+}
+
+impl BlockAsset {
+    pub fn default_new(name: String, default_texture: String) -> Self {
+        Self {
+            name,
+            mesh: BlockMeshSpec::BuiltinCube,
+            texture: BlockTextureSpec::All(default_texture),
+            solid: true,
+            transparent: false,
+            cast_shadows: true,
+            emission: [0.0, 0.0, 0.0],
+            physics: BlockPhysicsSpec::default(),
+            light: None,
+            light_reference: None,
+        }
+    }
+
+    pub fn to_json_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("name".to_string(), json!(self.name));
+        let mesh_value = match &self.mesh {
+            BlockMeshSpec::BuiltinCube => json!("builtin:cube"),
+            BlockMeshSpec::BuiltinCross => json!("builtin:cross"),
+            BlockMeshSpec::BuiltinInsetCube { inset } => {
+                json!({ "builtin": "inset_cube", "inset": inset })
+            }
+            BlockMeshSpec::Vmesh(path) => json!(path),
+        };
+        object.insert("mesh".to_string(), mesh_value);
+
+        let texture_value = match &self.texture {
+            BlockTextureSpec::All(name) => json!(name),
+            BlockTextureSpec::TopSidesBottom { top, sides, bottom } => json!({
+                "top": top,
+                "sides": sides,
+                "bottom": bottom,
+            }),
+            BlockTextureSpec::SixFaces {
+                top,
+                bottom,
+                front,
+                back,
+                left,
+                right,
+            } => json!({
+                "top": top,
+                "bottom": bottom,
+                "front": front,
+                "back": back,
+                "left": left,
+                "right": right,
+            }),
+        };
+        object.insert("texture".to_string(), texture_value);
+
+        if self.transparent {
+            object.insert("transparent".to_string(), json!(true));
+        }
+        if !self.solid {
+            object.insert("solid".to_string(), json!(false));
+        }
+        if !self.cast_shadows {
+            object.insert("cast_shadows".to_string(), json!(false));
+        }
+        if self.emission[0] > 0.0 || self.emission[1] > 0.0 || self.emission[2] > 0.0 {
+            object.insert("emission".to_string(), json!(self.emission));
+        }
+        if let Some(ref_name) = &self.light_reference {
+            object.insert("light".to_string(), json!(ref_name));
+        } else if let Some(light) = &self.light {
+            let mut light_obj = Map::new();
+            light_obj.insert("type".to_string(), json!(light.kind.as_str()));
+            light_obj.insert("color".to_string(), json!(light.color));
+            light_obj.insert("intensity".to_string(), json!(light.intensity));
+            light_obj.insert("range".to_string(), json!(light.range));
+            light_obj.insert("offset".to_string(), json!(light.offset));
+            light_obj.insert("softness".to_string(), json!(light.softness));
+            light_obj.insert("cast_shadows".to_string(), json!(light.cast_shadows));
+            if !light.local_rotation {
+                light_obj.insert("local_rotation".to_string(), json!(false));
+            }
+            match light.kind {
+                LightKind::Point => {
+                    light_obj.insert("source_radius".to_string(), json!(light.source_radius));
+                }
+                LightKind::Spot => {
+                    light_obj.insert("direction".to_string(), json!(light.direction));
+                    light_obj.insert("inner_angle".to_string(), json!(light.inner_angle));
+                    light_obj.insert("outer_angle".to_string(), json!(light.outer_angle));
+                    light_obj.insert("source_radius".to_string(), json!(light.source_radius));
+                }
+                LightKind::Directional => {
+                    light_obj.insert("direction".to_string(), json!(light.direction));
+                    light_obj.insert("half_width".to_string(), json!(light.half_width));
+                    light_obj.insert("half_height".to_string(), json!(light.half_height));
+                }
+                LightKind::Aura => {
+                    light_obj.insert(
+                        "aura_shape".to_string(),
+                        json!(if light.aura_box { "box" } else { "ellipsoid" }),
+                    );
+                    light_obj.insert("extents".to_string(), json!(light.extents));
+                }
+            }
+            if light.flicker > 0.0 {
+                light_obj.insert("flicker".to_string(), json!(light.flicker));
+                light_obj.insert("flicker_hz".to_string(), json!(light.flicker_hz));
+            }
+            if light.pulse > 0.0 {
+                light_obj.insert("pulse".to_string(), json!(light.pulse));
+                light_obj.insert("pulse_hz".to_string(), json!(light.pulse_hz));
+            }
+            object.insert("light".to_string(), Value::Object(light_obj));
+        }
+
+        let default_blocking = self.solid;
+        if self.physics.blocking != default_blocking
+            || !self.physics.hittable
+            || (self.physics.friction - PHYSICS_DEFAULT_FRICTION).abs() > 1e-4
+            || (self.physics.restitution - PHYSICS_DEFAULT_RESTITUTION).abs() > 1e-4
+        {
+            let mut phys_obj = Map::new();
+            phys_obj.insert("blocking".to_string(), json!(self.physics.blocking));
+            if !self.physics.hittable {
+                phys_obj.insert("hittable".to_string(), json!(false));
+            }
+            if (self.physics.friction - PHYSICS_DEFAULT_FRICTION).abs() > 1e-4 {
+                phys_obj.insert("friction".to_string(), json!(self.physics.friction));
+            }
+            if (self.physics.restitution - PHYSICS_DEFAULT_RESTITUTION).abs() > 1e-4 {
+                phys_obj.insert("restitution".to_string(), json!(self.physics.restitution));
+            }
+            object.insert("physics".to_string(), Value::Object(phys_obj));
+        }
+
+        Value::Object(object)
+    }
+
+    pub fn from_json_value(value: &Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "bloco JSON deve ser objeto".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "bloco sem campo 'name'".to_string())?
+            .to_string();
+
+        let mesh = match obj.get("mesh") {
+            Some(Value::String(s)) => match s.as_str() {
+                "builtin:cube" => BlockMeshSpec::BuiltinCube,
+                "builtin:cross" => BlockMeshSpec::BuiltinCross,
+                other => BlockMeshSpec::Vmesh(other.to_string()),
+            },
+            Some(Value::Object(mesh_obj)) => {
+                let inset = mesh_obj
+                    .get("inset")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0625) as f32;
+                BlockMeshSpec::BuiltinInsetCube { inset }
+            }
+            _ => BlockMeshSpec::BuiltinCube,
+        };
+
+        let texture = match obj.get("texture") {
+            Some(Value::String(s)) => BlockTextureSpec::All(s.clone()),
+            Some(Value::Object(tex_obj)) => {
+                if let Some(all) = tex_obj.get("all").and_then(Value::as_str) {
+                    BlockTextureSpec::All(all.to_string())
+                } else if tex_obj.contains_key("sides")
+                    && !tex_obj.contains_key("front")
+                    && !tex_obj.contains_key("back")
+                    && !tex_obj.contains_key("left")
+                    && !tex_obj.contains_key("right")
+                {
+                    let sides = tex_obj
+                        .get("sides")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let top = tex_obj
+                        .get("top")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&sides)
+                        .to_string();
+                    let bottom = tex_obj
+                        .get("bottom")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&sides)
+                        .to_string();
+                    BlockTextureSpec::TopSidesBottom { top, sides, bottom }
+                } else {
+                    let sides = tex_obj
+                        .get("sides")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let face = |key: &str| {
+                        tex_obj
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .unwrap_or(sides)
+                            .to_string()
+                    };
+                    BlockTextureSpec::SixFaces {
+                        top: face("top"),
+                        bottom: face("bottom"),
+                        front: face("front"),
+                        back: face("back"),
+                        left: face("left"),
+                        right: face("right"),
+                    }
+                }
+            }
+            _ => BlockTextureSpec::All(String::new()),
+        };
+
+        let solid = obj.get("solid").and_then(Value::as_bool).unwrap_or(true);
+        let transparent = obj
+            .get("transparent")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let cast_shadows = obj
+            .get("cast_shadows")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let emission = parse_vec3_opt(obj.get("emission")).unwrap_or([0.0, 0.0, 0.0]);
+
+        let mut physics = BlockPhysicsSpec {
+            blocking: solid,
+            hittable: true,
+            friction: PHYSICS_DEFAULT_FRICTION,
+            restitution: PHYSICS_DEFAULT_RESTITUTION,
+        };
+        if let Some(phys_obj) = obj.get("physics").and_then(Value::as_object) {
+            if let Some(b) = phys_obj.get("blocking").and_then(Value::as_bool) {
+                physics.blocking = b;
+            }
+            if let Some(h) = phys_obj.get("hittable").and_then(Value::as_bool) {
+                physics.hittable = h;
+            }
+            if let Some(f) = phys_obj.get("friction").and_then(Value::as_f64) {
+                physics.friction = f as f32;
+            }
+            if let Some(r) = phys_obj.get("restitution").and_then(Value::as_f64) {
+                physics.restitution = r as f32;
+            }
+        }
+
+        let mut light = None;
+        let mut light_reference = None;
+        if let Some(light_val) = obj.get("light") {
+            if let Some(ref_name) = light_val.as_str() {
+                light_reference = Some(ref_name.to_string());
+            } else if let Some(light_obj) = light_val.as_object() {
+                let kind = light_obj
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .and_then(LightKind::from_str)
+                    .unwrap_or(LightKind::Point);
+                let mut spec = BlockLightSpec {
+                    kind,
+                    ..BlockLightSpec::default()
+                };
+                if let Some(v) = parse_vec3_opt(light_obj.get("color")) {
+                    spec.color = v;
+                }
+                if let Some(v) = light_obj.get("intensity").and_then(Value::as_f64) {
+                    spec.intensity = v as f32;
+                }
+                if let Some(v) = light_obj.get("range").and_then(Value::as_f64) {
+                    spec.range = v as f32;
+                }
+                if let Some(v) = parse_vec3_opt(light_obj.get("offset")) {
+                    spec.offset = v;
+                }
+                if let Some(v) = parse_vec3_opt(light_obj.get("direction")) {
+                    spec.direction = v;
+                }
+                if let Some(v) = light_obj.get("inner_angle").and_then(Value::as_f64) {
+                    spec.inner_angle = v as f32;
+                }
+                if let Some(v) = light_obj.get("outer_angle").and_then(Value::as_f64) {
+                    spec.outer_angle = v as f32;
+                }
+                if let Some(v) = light_obj.get("source_radius").and_then(Value::as_f64) {
+                    spec.source_radius = v as f32;
+                }
+                if let Some(v) = light_obj.get("softness").and_then(Value::as_f64) {
+                    spec.softness = v as f32;
+                }
+                if let Some(v) = light_obj.get("half_width").and_then(Value::as_f64) {
+                    spec.half_width = v as f32;
+                }
+                if let Some(v) = light_obj.get("half_height").and_then(Value::as_f64) {
+                    spec.half_height = v as f32;
+                }
+                if let Some(v) = parse_vec3_opt(light_obj.get("extents")) {
+                    spec.extents = v;
+                }
+                if let Some(s) = light_obj.get("aura_shape").and_then(Value::as_str) {
+                    spec.aura_box = s != "ellipsoid";
+                }
+                if let Some(b) = light_obj.get("cast_shadows").and_then(Value::as_bool) {
+                    spec.cast_shadows = b;
+                }
+                if let Some(b) = light_obj.get("local_rotation").and_then(Value::as_bool) {
+                    spec.local_rotation = b;
+                }
+                if let Some(v) = light_obj.get("flicker").and_then(Value::as_f64) {
+                    spec.flicker = v as f32;
+                }
+                if let Some(v) = light_obj.get("flicker_hz").and_then(Value::as_f64) {
+                    spec.flicker_hz = v as f32;
+                }
+                if let Some(v) = light_obj.get("pulse").and_then(Value::as_f64) {
+                    spec.pulse = v as f32;
+                }
+                if let Some(v) = light_obj.get("pulse_hz").and_then(Value::as_f64) {
+                    spec.pulse_hz = v as f32;
+                }
+                light = Some(spec);
+            }
+        }
+
+        Ok(Self {
+            name,
+            mesh,
+            texture,
+            solid,
+            transparent,
+            cast_shadows,
+            emission,
+            physics,
+            light,
+            light_reference,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseType {
+    Simplex,
+    Perlin,
+    Cellular,
+}
+
+impl NoiseType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Simplex => "simplex",
+            Self::Perlin => "perlin",
+            Self::Cellular => "cellular",
+        }
+    }
+
+    pub fn to_vpack_u32(self) -> u32 {
+        match self {
+            Self::Simplex => BIOME_NOISE_TYPE_SIMPLEX,
+            Self::Perlin => BIOME_NOISE_TYPE_PERLIN,
+            Self::Cellular => BIOME_NOISE_TYPE_CELLULAR,
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "simplex" => Some(Self::Simplex),
+            "perlin" => Some(Self::Perlin),
+            "cellular" => Some(Self::Cellular),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseOp {
+    Add,
+    Subtract,
+}
+
+impl NoiseOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+        }
+    }
+
+    pub fn to_vpack_u32(self) -> u32 {
+        match self {
+            Self::Add => BIOME_NOISE_OP_ADD,
+            Self::Subtract => BIOME_NOISE_OP_SUBTRACT,
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "add" | "adicao" => Some(Self::Add),
+            "subtract" | "subtracao" => Some(Self::Subtract),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BiomeNoiseLayerSpec {
+    pub name: String,
+    pub amplitude: f32,
+    pub frequency: f32,
+    pub octaves: u32,
+    pub noise_type: NoiseType,
+    pub op: NoiseOp,
+}
+
+impl Default for BiomeNoiseLayerSpec {
+    fn default() -> Self {
+        Self {
+            name: "Camada".to_string(),
+            amplitude: 12.0,
+            frequency: 0.01,
+            octaves: 3,
+            noise_type: NoiseType::Simplex,
+            op: NoiseOp::Add,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BiomeStructureSpawn {
+    pub structure: String,
+    pub chance_per_mille: u32,
+    pub min_terrain_y: i32,
+    pub max_terrain_y: i32,
+}
+
+impl Default for BiomeStructureSpawn {
+    fn default() -> Self {
+        Self {
+            structure: String::new(),
+            chance_per_mille: 25,
+            min_terrain_y: 16,
+            max_terrain_y: 64,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BiomeAsset {
+    pub name: String,
+    pub temperature: f32,
+    pub humidity: f32,
+    pub base_height: f32,
+    pub surface_block: String,
+    pub subsurface_block: String,
+    pub deep_block: String,
+    pub subsurface_depth: u32,
+    pub plant_block: Option<String>,
+    pub layers: Vec<BiomeNoiseLayerSpec>,
+    pub structures: Vec<BiomeStructureSpawn>,
+}
+
+impl BiomeAsset {
+    pub fn default_new(name: String, default_block: String) -> Self {
+        Self {
+            name,
+            temperature: 0.2,
+            humidity: 0.2,
+            base_height: 32.0,
+            surface_block: default_block.clone(),
+            subsurface_block: default_block.clone(),
+            deep_block: default_block,
+            subsurface_depth: BIOME_DEFAULT_SUBSURFACE_DEPTH,
+            plant_block: None,
+            layers: vec![BiomeNoiseLayerSpec::default()],
+            structures: Vec::new(),
+        }
+    }
+
+    pub fn to_json_value(&self) -> Value {
+        let mut obj = Map::new();
+        obj.insert("name".to_string(), json!(self.name));
+        obj.insert(
+            "climate".to_string(),
+            json!({ "temperature": self.temperature, "humidity": self.humidity }),
+        );
+        obj.insert("base_height".to_string(), json!(self.base_height));
+        obj.insert("surface_block".to_string(), json!(self.surface_block));
+        obj.insert("subsurface_block".to_string(), json!(self.subsurface_block));
+        obj.insert("deep_block".to_string(), json!(self.deep_block));
+        obj.insert("subsurface_depth".to_string(), json!(self.subsurface_depth));
+        if let Some(plant) = &self.plant_block {
+            if !plant.is_empty() {
+                obj.insert("plant_block".to_string(), json!(plant));
+            }
+        }
+        let layers_json: Vec<Value> = self
+            .layers
+            .iter()
+            .map(|layer| {
+                let mut m = Map::new();
+                if !layer.name.trim().is_empty() {
+                    m.insert("name".to_string(), json!(layer.name));
+                }
+                m.insert("amplitude".to_string(), json!(layer.amplitude));
+                m.insert("frequency".to_string(), json!(layer.frequency));
+                m.insert("octaves".to_string(), json!(layer.octaves));
+                m.insert("type".to_string(), json!(layer.noise_type.as_str()));
+                m.insert("op".to_string(), json!(layer.op.as_str()));
+                Value::Object(m)
+            })
+            .collect();
+        obj.insert("layers".to_string(), Value::Array(layers_json));
+
+        if !self.structures.is_empty() {
+            let structures_json: Vec<Value> = self
+                .structures
+                .iter()
+                .map(|entry| {
+                    json!({
+                        "structure": entry.structure,
+                        "chance_per_mille": entry.chance_per_mille,
+                        "min_terrain_y": entry.min_terrain_y,
+                        "max_terrain_y": entry.max_terrain_y,
+                    })
+                })
+                .collect();
+            obj.insert("structures".to_string(), Value::Array(structures_json));
+        }
+        Value::Object(obj)
+    }
+
+    pub fn from_json_value(value: &Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "bioma JSON deve ser objeto".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "bioma sem campo 'name'".to_string())?
+            .to_string();
+        let climate = obj.get("climate").and_then(Value::as_object);
+        let temperature = climate
+            .and_then(|c| c.get("temperature"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let humidity = climate
+            .and_then(|c| c.get("humidity"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let base_height = obj
+            .get("base_height")
+            .and_then(Value::as_f64)
+            .unwrap_or(32.0) as f32;
+        let surface_block = obj
+            .get("surface_block")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let subsurface_block = obj
+            .get("subsurface_block")
+            .and_then(Value::as_str)
+            .unwrap_or(&surface_block)
+            .to_string();
+        let deep_block = obj
+            .get("deep_block")
+            .and_then(Value::as_str)
+            .unwrap_or(&subsurface_block)
+            .to_string();
+        let subsurface_depth = obj
+            .get("subsurface_depth")
+            .and_then(Value::as_u64)
+            .unwrap_or(BIOME_DEFAULT_SUBSURFACE_DEPTH as u64) as u32;
+        let plant_block = obj
+            .get("plant_block")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        let mut layers = Vec::new();
+        if let Some(layers_array) = obj.get("layers").and_then(Value::as_array) {
+            for (layer_idx, item) in layers_array.iter().enumerate() {
+                if let Some(layer_obj) = item.as_object() {
+                    let layer_name = layer_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("Camada {}", layer_idx + 1));
+                    let amplitude = layer_obj
+                        .get("amplitude")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(10.0) as f32;
+                    let frequency = layer_obj
+                        .get("frequency")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.01) as f32;
+                    let octaves = layer_obj
+                        .get("octaves")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .clamp(1, 8) as u32;
+                    let noise_type = layer_obj
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .and_then(NoiseType::from_str)
+                        .unwrap_or(NoiseType::Simplex);
+                    let op = layer_obj
+                        .get("op")
+                        .and_then(Value::as_str)
+                        .and_then(NoiseOp::from_str)
+                        .unwrap_or(NoiseOp::Add);
+                    layers.push(BiomeNoiseLayerSpec {
+                        name: layer_name,
+                        amplitude,
+                        frequency,
+                        octaves,
+                        noise_type,
+                        op,
+                    });
+                }
+            }
+        }
+
+        let mut structures = Vec::new();
+        if let Some(structures_array) = obj.get("structures").and_then(Value::as_array) {
+            for item in structures_array {
+                if let Some(entry_obj) = item.as_object() {
+                    let structure = entry_obj
+                        .get("structure")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let chance_per_mille = entry_obj
+                        .get("chance_per_mille")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        .min(1000) as u32;
+                    let min_terrain_y = entry_obj
+                        .get("min_terrain_y")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(1) as i32;
+                    let max_terrain_y = entry_obj
+                        .get("max_terrain_y")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(32767) as i32;
+                    structures.push(BiomeStructureSpawn {
+                        structure,
+                        chance_per_mille,
+                        min_terrain_y,
+                        max_terrain_y,
+                    });
+                }
+            }
+        }
+
+        Ok(Self {
+            name,
+            temperature,
+            humidity,
+            base_height,
+            surface_block,
+            subsurface_block,
+            deep_block,
+            subsurface_depth,
+            plant_block,
+            layers,
+            structures,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureSerializationMode {
+    LayersY,
+    Voxels,
+}
+
+#[derive(Clone, Debug)]
+pub struct StaticStructureAsset {
+    pub name: String,
+    pub size: [u32; 3],
+    pub anchor_offset: [i32; 3],
+    pub random_yaw: bool,
+    pub events: Vec<String>,
+    pub tick_interval_ms: u32,
+    pub serialization_mode: StructureSerializationMode,
+    pub voxels: Vec<Option<String>>,
+}
+
+impl StaticStructureAsset {
+    pub fn default_new(name: String, size: [u32; 3]) -> Self {
+        let clamped = [
+            size[0].clamp(1, MAX_STRUCTURE_EXTENT_XZ),
+            size[1].clamp(1, MAX_STRUCTURE_EXTENT_Y),
+            size[2].clamp(1, MAX_STRUCTURE_EXTENT_XZ),
+        ];
+        let total = (clamped[0] as usize) * (clamped[1] as usize) * (clamped[2] as usize);
+        Self {
+            name,
+            size: clamped,
+            anchor_offset: [-(clamped[0] as i32 / 2), 0, -(clamped[2] as i32 / 2)],
+            random_yaw: true,
+            events: Vec::new(),
+            tick_interval_ms: 0,
+            serialization_mode: StructureSerializationMode::LayersY,
+            voxels: vec![None; total],
+        }
+    }
+
+    pub fn linear_index(&self, x: u32, y: u32, z: u32) -> Option<usize> {
+        if x < self.size[0] && y < self.size[1] && z < self.size[2] {
+            Some(((y as usize) * (self.size[2] as usize) + (z as usize)) * (self.size[0] as usize) + (x as usize))
+        } else {
+            None
+        }
+    }
+
+    pub fn get(&self, x: i32, y: i32, z: i32) -> Option<&str> {
+        if x < 0 || y < 0 || z < 0 {
+            return None;
+        }
+        let index = self.linear_index(x as u32, y as u32, z as u32)?;
+        self.voxels.get(index).and_then(|v| v.as_deref())
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, z: i32, block: Option<String>) -> bool {
+        if x < 0 || y < 0 || z < 0 {
+            return false;
+        }
+        let Some(index) = self.linear_index(x as u32, y as u32, z as u32) else {
+            return false;
+        };
+        if self.voxels[index] == block {
+            return false;
+        }
+        self.voxels[index] = block;
+        true
+    }
+
+    pub fn solid_count(&self) -> usize {
+        self.voxels.iter().filter(|v| v.is_some()).count()
+    }
+
+    pub fn resize_preserving_voxels(&mut self, new_size: [u32; 3]) {
+        let clamped = [
+            new_size[0].clamp(1, MAX_STRUCTURE_EXTENT_XZ),
+            new_size[1].clamp(1, MAX_STRUCTURE_EXTENT_Y),
+            new_size[2].clamp(1, MAX_STRUCTURE_EXTENT_XZ),
+        ];
+        if clamped == self.size {
+            return;
+        }
+        let total = (clamped[0] as usize) * (clamped[1] as usize) * (clamped[2] as usize);
+        let mut next = vec![None; total];
+        let copy_x = self.size[0].min(clamped[0]);
+        let copy_y = self.size[1].min(clamped[1]);
+        let copy_z = self.size[2].min(clamped[2]);
+        for y in 0..copy_y {
+            for z in 0..copy_z {
+                for x in 0..copy_x {
+                    if let Some(old_idx) = self.linear_index(x, y, z) {
+                        let new_idx = ((y as usize) * (clamped[2] as usize) + (z as usize))
+                            * (clamped[0] as usize)
+                            + (x as usize);
+                        next[new_idx] = self.voxels[old_idx].clone();
+                    }
+                }
+            }
+        }
+        self.size = clamped;
+        self.voxels = next;
+    }
+
+    pub fn to_json_value(&self) -> Value {
+        let mut obj = Map::new();
+        obj.insert("name".to_string(), json!(self.name));
+        obj.insert("kind".to_string(), json!("static"));
+        obj.insert("random_yaw".to_string(), json!(self.random_yaw));
+        obj.insert("size".to_string(), json!(self.size));
+        obj.insert("anchor_offset".to_string(), json!(self.anchor_offset));
+        if !self.events.is_empty() {
+            obj.insert("events".to_string(), json!(self.events));
+        }
+        if self.tick_interval_ms > 0 {
+            obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
+        }
+
+        let mut unique_blocks = BTreeSet::new();
+        for voxel in &self.voxels {
+            if let Some(block_name) = voxel {
+                unique_blocks.insert(block_name.clone());
+            }
+        }
+
+        let use_layers = self.serialization_mode == StructureSerializationMode::LayersY
+            && unique_blocks.len() <= 52;
+        if use_layers {
+            const SYMBOLS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+            let mut palette = Map::new();
+            palette.insert(".".to_string(), json!("core:air"));
+            let mut block_to_symbol: BTreeMap<String, char> = BTreeMap::new();
+            for (idx, block_name) in unique_blocks.iter().enumerate() {
+                let symbol = SYMBOLS[idx % SYMBOLS.len()] as char;
+                palette.insert(symbol.to_string(), json!(block_name));
+                block_to_symbol.insert(block_name.clone(), symbol);
+            }
+            obj.insert("palette".to_string(), Value::Object(palette));
+
+            let mut layers_y = Vec::with_capacity(self.size[1] as usize);
+            for y in 0..self.size[1] {
+                let mut rows_z = Vec::with_capacity(self.size[2] as usize);
+                for z in 0..self.size[2] {
+                    let mut row = String::with_capacity(self.size[0] as usize);
+                    for x in 0..self.size[0] {
+                        let sym = self
+                            .get(x as i32, y as i32, z as i32)
+                            .and_then(|b| block_to_symbol.get(b).copied())
+                            .unwrap_or('.');
+                        row.push(sym);
+                    }
+                    rows_z.push(Value::String(row));
+                }
+                layers_y.push(Value::Array(rows_z));
+            }
+            obj.insert("layers_y".to_string(), Value::Array(layers_y));
+        } else {
+            let mut voxel_entries = Vec::new();
+            for y in 0..self.size[1] {
+                for z in 0..self.size[2] {
+                    for x in 0..self.size[0] {
+                        if let Some(block_name) = self.get(x as i32, y as i32, z as i32) {
+                            voxel_entries.push(json!({
+                                "pos": [x, y, z],
+                                "block": block_name,
+                            }));
+                        }
+                    }
+                }
+            }
+            obj.insert("voxels".to_string(), Value::Array(voxel_entries));
+        }
+
+        Value::Object(obj)
+    }
+
+    pub fn from_json_value(value: &Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "estrutura JSON deve ser objeto".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "estrutura sem 'name'".to_string())?
+            .to_string();
+        let size = parse_uvec3(obj.get("size"))
+            .ok_or_else(|| "estrutura static sem 'size' valido".to_string())?;
+        let anchor_offset = parse_ivec3(obj.get("anchor_offset")).unwrap_or([0, 0, 0]);
+        let random_yaw = obj
+            .get("random_yaw")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let events = obj
+            .get("events")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tick_interval_ms = obj
+            .get("tick_interval_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32;
+
+        let mut palette: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(pal_obj) = obj.get("palette").and_then(Value::as_object) {
+            for (key, val) in pal_obj {
+                if let Some(block) = val.as_str() {
+                    palette.insert(key.clone(), block.to_string());
+                }
+            }
+        }
+
+        let mut asset = Self::default_new(name, size);
+        asset.anchor_offset = anchor_offset;
+        asset.random_yaw = random_yaw;
+        asset.events = events;
+        asset.tick_interval_ms = tick_interval_ms;
+
+        if let Some(layers) = obj.get("layers_y").and_then(Value::as_array) {
+            asset.serialization_mode = StructureSerializationMode::LayersY;
+            for (y, layer_val) in layers.iter().enumerate() {
+                if let Some(rows) = layer_val.as_array() {
+                    for (z, row_val) in rows.iter().enumerate() {
+                        if let Some(row_str) = row_val.as_str() {
+                            for (x, ch) in row_str.chars().enumerate() {
+                                if ch == '.' || ch == ' ' {
+                                    continue;
+                                }
+                                let sym = ch.to_string();
+                                let resolved = palette.get(&sym).cloned().unwrap_or(sym);
+                                if !is_air_name(&resolved) {
+                                    asset.set(x as i32, y as i32, z as i32, Some(resolved));
+                                }
+                            }
+                        } else if let Some(cells) = row_val.as_array() {
+                            for (x, cell) in cells.iter().enumerate() {
+                                if let Some(tok) = cell.as_str() {
+                                    let resolved = palette
+                                        .get(tok)
+                                        .cloned()
+                                        .unwrap_or_else(|| tok.to_string());
+                                    if !is_air_name(&resolved) {
+                                        asset.set(x as i32, y as i32, z as i32, Some(resolved));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if let Some(voxels) = obj.get("voxels").and_then(Value::as_array) {
+            asset.serialization_mode = StructureSerializationMode::Voxels;
+            for entry in voxels {
+                if let Some(e) = entry.as_object() {
+                    let pos = if let Some(p) = parse_ivec3(e.get("pos")) {
+                        p
+                    } else {
+                        [
+                            e.get("x").and_then(Value::as_i64).unwrap_or(0) as i32,
+                            e.get("y").and_then(Value::as_i64).unwrap_or(0) as i32,
+                            e.get("z").and_then(Value::as_i64).unwrap_or(0) as i32,
+                        ]
+                    };
+                    if let Some(tok) = e.get("block").and_then(Value::as_str) {
+                        let resolved = palette
+                            .get(tok)
+                            .cloned()
+                            .unwrap_or_else(|| tok.to_string());
+                        if !is_air_name(&resolved) {
+                            asset.set(pos[0], pos[1], pos[2], Some(resolved));
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(asset)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TextureAsset {
+    pub logical_name: String,
+    pub png_bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub rgba_pixels: Vec<u8>,
+    pub average_rgba: [f32; 4],
+}
+
+#[derive(Clone, Debug)]
+pub struct MeshAsset {
+    pub logical_path: String,
+    pub raw_bytes: Vec<u8>,
+    pub lod_count: u32,
+    pub meshlet_count: u32,
+    pub vertex_count: u32,
+    pub triangle_count: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct RawJsonFile {
+    pub relative_path: String,
+    pub content: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValidationSeverity {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, Debug)]
+pub struct ValidationIssue {
+    pub severity: ValidationSeverity,
+    pub scope: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModProject {
+    pub manifest: ModManifest,
+    pub blocks: Vec<BlockAsset>,
+    pub biomes: Vec<BiomeAsset>,
+    pub static_structures: Vec<StaticStructureAsset>,
+    pub raw_other_structures: Vec<RawJsonFile>,
+    pub raw_overrides: Vec<RawJsonFile>,
+    pub raw_emitters: Vec<RawJsonFile>,
+    pub raw_json_meshes: Vec<RawJsonFile>,
+    pub textures: BTreeMap<String, TextureAsset>,
+    pub vmeshes: BTreeMap<String, MeshAsset>,
+    pub dirty: bool,
+    pub source_path: Option<PathBuf>,
+}
+
+impl ModProject {
+    pub fn new_starter() -> Self {
+        let mut textures = BTreeMap::new();
+        textures.insert(
+            "pedra".to_string(),
+            create_solid_texture("pedra", [140, 145, 152, 255]),
+        );
+        textures.insert(
+            "grama".to_string(),
+            create_solid_texture("grama", [92, 168, 76, 255]),
+        );
+        textures.insert(
+            "terra".to_string(),
+            create_solid_texture("terra", [136, 98, 66, 255]),
+        );
+
+        let blocks = vec![
+            BlockAsset::default_new("grama".to_string(), "grama".to_string()),
+            BlockAsset::default_new("terra".to_string(), "terra".to_string()),
+            BlockAsset::default_new("pedra".to_string(), "pedra".to_string()),
+        ];
+        let mut manifest = ModManifest::default();
+        manifest.block_order = blocks.iter().map(|b| b.name.clone()).collect();
+
+        let mut structure = StaticStructureAsset::default_new("pilar_pedra".to_string(), [3, 4, 3]);
+        for y in 0..4 {
+            structure.set(1, y, 1, Some("pedra".to_string()));
+        }
+
+        let mut biome = BiomeAsset::default_new("planicies".to_string(), "grama".to_string());
+        biome.subsurface_block = "terra".to_string();
+        biome.deep_block = "pedra".to_string();
+        biome.structures.push(BiomeStructureSpawn {
+            structure: "pilar_pedra".to_string(),
+            chance_per_mille: 20,
+            min_terrain_y: 20,
+            max_terrain_y: 64,
+        });
+
+        Self {
+            manifest,
+            blocks,
+            biomes: vec![biome],
+            static_structures: vec![structure],
+            raw_other_structures: Vec::new(),
+            raw_overrides: Vec::new(),
+            raw_emitters: Vec::new(),
+            raw_json_meshes: Vec::new(),
+            textures,
+            vmeshes: BTreeMap::new(),
+            dirty: false,
+            source_path: None,
+        }
+    }
+
+    pub fn sync_block_order(&mut self) {
+        let current_names: BTreeSet<String> = self.blocks.iter().map(|b| b.name.clone()).collect();
+        self.manifest
+            .block_order
+            .retain(|name| current_names.contains(name));
+        for block in &self.blocks {
+            if !self.manifest.block_order.contains(&block.name) {
+                self.manifest.block_order.push(block.name.clone());
+            }
+        }
+    }
+
+    pub fn all_structure_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .static_structures
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        for raw in &self.raw_other_structures {
+            if let Ok(val) = serde_json::from_str::<Value>(&raw.content) {
+                if let Some(name) = val.get("name").and_then(Value::as_str) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        names
+    }
+
+    pub fn find_block(&self, block_name: &str) -> Option<&BlockAsset> {
+        let stripped = strip_mod_prefix(block_name, &self.manifest.id);
+        self.blocks.iter().find(|b| b.name == stripped)
+    }
+
+    pub fn block_preview_color(&self, block_name: &str) -> [f32; 4] {
+        if let Some(block) = self.find_block(block_name) {
+            let tex_name = block.texture.primary_name();
+            if let Some(tex) = self.textures.get(tex_name) {
+                return tex.average_rgba;
+            }
+        }
+        let hash = vox_vpack::fnv1a_64(block_name.as_bytes());
+        let r = 0.35 + ((hash & 0xFF) as f32 / 255.0) * 0.55;
+        let g = 0.35 + (((hash >> 8) & 0xFF) as f32 / 255.0) * 0.55;
+        let b = 0.35 + (((hash >> 16) & 0xFF) as f32 / 255.0) * 0.55;
+        [r, g, b, 1.0]
+    }
+}
+
+pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
+    let mut issues = Vec::new();
+    if !is_valid_mod_id(&project.manifest.id) {
+        issues.push(ValidationIssue {
+            severity: ValidationSeverity::Error,
+            scope: "manifest".to_string(),
+            message: format!(
+                "mod.id '{}' invalido (use [a-z0-9_], 1..64 chars, diferente de 'builtin')",
+                project.manifest.id
+            ),
+        });
+    }
+    if project.manifest.version.trim().is_empty() {
+        issues.push(ValidationIssue {
+            severity: ValidationSeverity::Error,
+            scope: "manifest".to_string(),
+            message: "manifest.version obrigatorio".to_string(),
+        });
+    }
+
+    let mut expected_tex_dims: Option<(u32, u32)> = None;
+    for (name, tex) in &project.textures {
+        if tex.width == 0
+            || tex.height == 0
+            || tex.width > MAX_ASSET_TEXTURE_DIM
+            || tex.height > MAX_ASSET_TEXTURE_DIM
+        {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("texture:{name}"),
+                message: format!(
+                    "dimensoes {}x{} fora do limite 1..={}",
+                    tex.width, tex.height, MAX_ASSET_TEXTURE_DIM
+                ),
+            });
+        }
+        if let Some((w, h)) = expected_tex_dims {
+            if w != tex.width || h != tex.height {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Warning,
+                    scope: format!("texture:{name}"),
+                    message: format!(
+                        "dimensoes {}x{} diferem das demais texturas ({}x{})",
+                        tex.width, tex.height, w, h
+                    ),
+                });
+            }
+        } else {
+            expected_tex_dims = Some((tex.width, tex.height));
+        }
+    }
+
+    let mut block_names = BTreeSet::new();
+    for block in &project.blocks {
+        if block.name.trim().is_empty() || block.name.contains(':') {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("block:{}", block.name),
+                message: "nome de bloco vazio ou contendo ':'".to_string(),
+            });
+        } else if !block_names.insert(block.name.clone()) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("block:{}", block.name),
+                message: format!("bloco '{}' duplicado", block.name),
+            });
+        }
+        if let BlockMeshSpec::Vmesh(path) = &block.mesh {
+            if !project.vmeshes.contains_key(path) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("block:{}", block.name),
+                    message: format!("malha '{}' nao encontrada no mod", path),
+                });
+            }
+        }
+        for face_tex in block.texture.face_textures() {
+            if !face_tex.is_empty() && !project.textures.contains_key(face_tex) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("block:{}", block.name),
+                    message: format!("textura '{}' nao encontrada no mod", face_tex),
+                });
+            }
+        }
+    }
+
+    let all_structures: BTreeSet<String> = project.all_structure_names().into_iter().collect();
+    let mut biome_names = BTreeSet::new();
+    for biome in &project.biomes {
+        if biome.name.trim().is_empty() || !biome_names.insert(biome.name.clone()) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("biome:{}", biome.name),
+                message: "nome de bioma vazio ou duplicado".to_string(),
+            });
+        }
+        if !(-1.0..=1.0).contains(&biome.temperature) || !(-1.0..=1.0).contains(&biome.humidity) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("biome:{}", biome.name),
+                message: "temperatura e umidade devem estar em [-1, 1]".to_string(),
+            });
+        }
+        for (layer_idx, layer) in biome.layers.iter().enumerate() {
+            if !(1..=8).contains(&layer.octaves) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("biome:{}", biome.name),
+                    message: format!("layer[{}].octaves={} fora de 1..=8", layer_idx, layer.octaves),
+                });
+            }
+        }
+        for spawn in &biome.structures {
+            if spawn.chance_per_mille > 1000 {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("biome:{}", biome.name),
+                    message: format!("chance_per_mille {} > 1000", spawn.chance_per_mille),
+                });
+            }
+            if spawn.min_terrain_y > spawn.max_terrain_y {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("biome:{}", biome.name),
+                    message: "min_terrain_y > max_terrain_y".to_string(),
+                });
+            }
+            let stripped = strip_mod_prefix(&spawn.structure, &project.manifest.id);
+            if !all_structures.contains(stripped) && !spawn.structure.contains(':') {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("biome:{}", biome.name),
+                    message: format!("estrutura '{}' nao encontrada no mod", spawn.structure),
+                });
+            }
+        }
+    }
+
+    for structure in &project.static_structures {
+        if structure.name.trim().is_empty() || structure.name.contains(':') {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("structure:{}", structure.name),
+                message: "nome de estrutura invalido".to_string(),
+            });
+        }
+        if structure.size[0] == 0
+            || structure.size[1] == 0
+            || structure.size[2] == 0
+            || structure.size[0] > MAX_STRUCTURE_EXTENT_XZ
+            || structure.size[1] > MAX_STRUCTURE_EXTENT_Y
+            || structure.size[2] > MAX_STRUCTURE_EXTENT_XZ
+        {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("structure:{}", structure.name),
+                message: format!("size {:?} fora dos limites", structure.size),
+            });
+        }
+        if structure.events.iter().any(|e| e == "on_tick") && structure.tick_interval_ms == 0 {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("structure:{}", structure.name),
+                message: "evento 'on_tick' exige tick_interval_ms > 0".to_string(),
+            });
+        }
+    }
+
+    issues
+}
+
+pub fn compute_average_rgba(rgba_pixels: &[u8]) -> [f32; 4] {
+    if rgba_pixels.len() < 4 {
+        return [0.7, 0.7, 0.7, 1.0];
+    }
+    let mut sum = [0.0f64; 4];
+    let mut count = 0u64;
+    for chunk in rgba_pixels.chunks_exact(4) {
+        if chunk[3] > 0 {
+            sum[0] += chunk[0] as f64;
+            sum[1] += chunk[1] as f64;
+            sum[2] += chunk[2] as f64;
+            sum[3] += chunk[3] as f64;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return [0.7, 0.7, 0.7, 1.0];
+    }
+    let scale = 1.0 / (count as f64 * 255.0);
+    [
+        (sum[0] * scale) as f32,
+        (sum[1] * scale) as f32,
+        (sum[2] * scale) as f32,
+        (sum[3] * scale) as f32,
+    ]
+}
+
+fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {
+    let width = 16u32;
+    let height = 16u32;
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for _ in 0..(width * height) {
+        pixels.extend_from_slice(&rgba);
+    }
+    let mut png_bytes = Vec::new();
+    if let Some(buffer) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels.clone()) {
+        let mut cursor = std::io::Cursor::new(&mut png_bytes);
+        let _ = buffer.write_to(&mut cursor, image::ImageFormat::Png);
+    }
+    TextureAsset {
+        logical_name: name.to_string(),
+        png_bytes,
+        width,
+        height,
+        rgba_pixels: pixels,
+        average_rgba: [
+            rgba[0] as f32 / 255.0,
+            rgba[1] as f32 / 255.0,
+            rgba[2] as f32 / 255.0,
+            rgba[3] as f32 / 255.0,
+        ],
+    }
+}
+
+fn strip_mod_prefix<'a>(name: &'a str, mod_id: &str) -> &'a str {
+    if let Some((prefix, rest)) = name.split_once(':') {
+        if prefix == mod_id {
+            return rest;
+        }
+    }
+    name
+}
+
+fn is_air_name(name: &str) -> bool {
+    matches!(name, "" | "." | "air" | "core:air")
+}
+
+fn parse_vec3_opt(value: Option<&Value>) -> Option<[f32; 3]> {
+    let arr = value?.as_array()?;
+    if arr.len() != 3 {
+        return None;
+    }
+    Some([
+        arr[0].as_f64()? as f32,
+        arr[1].as_f64()? as f32,
+        arr[2].as_f64()? as f32,
+    ])
+}
+
+fn parse_uvec3(value: Option<&Value>) -> Option<[u32; 3]> {
+    let arr = value?.as_array()?;
+    if arr.len() != 3 {
+        return None;
+    }
+    Some([
+        arr[0].as_u64()? as u32,
+        arr[1].as_u64()? as u32,
+        arr[2].as_u64()? as u32,
+    ])
+}
+
+fn parse_ivec3(value: Option<&Value>) -> Option<[i32; 3]> {
+    let arr = value?.as_array()?;
+    if arr.len() != 3 {
+        return None;
+    }
+    Some([
+        arr[0].as_i64()? as i32,
+        arr[1].as_i64()? as i32,
+        arr[2].as_i64()? as i32,
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_project_validates_with_zero_errors() {
+        let project = ModProject::new_starter();
+        let issues = validate_project(&project);
+        let errors: Vec<_> = issues
+            .iter()
+            .filter(|i| i.severity == ValidationSeverity::Error)
+            .collect();
+        assert!(errors.is_empty(), "erros inesperados: {:?}", errors);
+    }
+
+    #[test]
+    fn static_structure_resize_and_json_roundtrip() {
+        let mut structure = StaticStructureAsset::default_new("torre".to_string(), [3, 4, 3]);
+        structure.set(1, 0, 1, Some("pedra".to_string()));
+        structure.set(1, 3, 1, Some("cristal".to_string()));
+        structure.resize_preserving_voxels([5, 6, 5]);
+        assert_eq!(structure.get(1, 0, 1), Some("pedra"));
+        assert_eq!(structure.get(1, 3, 1), Some("cristal"));
+
+        let json_val = structure.to_json_value();
+        let parsed = StaticStructureAsset::from_json_value(&json_val).expect("roundtrip JSON");
+        assert_eq!(parsed.size, [5, 6, 5]);
+        assert_eq!(parsed.get(1, 0, 1), Some("pedra"));
+        assert_eq!(parsed.get(1, 3, 1), Some("cristal"));
+    }
+}

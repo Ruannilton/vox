@@ -1,5 +1,7 @@
 pub mod format;
 pub mod types;
+pub mod vmesh;
+pub mod vmod;
 pub mod worldgen;
 
 pub use format::{
@@ -16,6 +18,7 @@ pub use worldgen::{
     FNL_CELLULAR_RETURN_TYPE_DISTANCE2DIV, FNL_CELLULAR_RETURN_TYPE_DISTANCE2MUL,
     FNL_CELLULAR_RETURN_TYPE_DISTANCE2SUB, FNL_FRACTAL_NONE, FNL_NOISE_CELLULAR,
     FNL_NOISE_OPENSIMPLEX2, FNL_NOISE_OPENSIMPLEX2S, FNL_NOISE_PERLIN, FnlState,
-    StructureCellCandidate, fnl_create_state, fnl_get_noise_2d, structure_cell_candidate,
-    structure_rotate_local_coordinate, structure_rotated_size, worldgen_column_cpu,
+    StructureCellCandidate, biome_height, fnl_create_state, fnl_get_noise_2d,
+    structure_cell_candidate, structure_rotate_local_coordinate, structure_rotated_size,
+    worldgen_column_cpu,
 };

@@ -1,0 +1,118 @@
+mod gl_context;
+mod gl_renderer;
+mod io;
+mod model;
+mod noise_preview;
+mod ui;
+mod voxel_picker;
+
+use std::path::PathBuf;
+
+use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+
+use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
+use crate::io::{export_vmod_file, load_mod_directory};
+use crate::model::{ModProject, ValidationSeverity, validate_project};
+use crate::noise_preview::{NoisePreviewParams, generate_noise_preview};
+use crate::ui::app_shell::VoxModStudioApp;
+
+fn main() {
+    tracing_subscriber::fmt::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    if args.first().map(String::as_str) == Some("--smoke-test") {
+        if let Err(err) = run_smoke_test() {
+            eprintln!("SMOKE TEST FALHOU: {err}");
+            std::process::exit(1);
+        }
+        println!("SMOKE TEST OK");
+        return;
+    }
+
+    if args.first().map(String::as_str) == Some("--export-vmod") {
+        if args.len() < 3 {
+            eprintln!("Uso: vox-mod-studio --export-vmod <dir_mod> <saida.vmod>");
+            std::process::exit(1);
+        }
+        let dir = PathBuf::from(&args[1]);
+        let out = PathBuf::from(&args[2]);
+        let project = load_mod_directory(&dir).expect("falha ao carregar diretorio do mod");
+        export_vmod_file(&project, &out).expect("falha ao exportar .vmod");
+        println!("EXPORT OK: {}", out.display());
+        return;
+    }
+
+    let initial_path = args.first().map(PathBuf::from);
+    gpui_kit::application().run(move |cx| {
+        gpui_kit::init(cx);
+        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| VoxModStudioApp::new(initial_path, window, cx))
+        })
+        .expect("falha ao abrir janela do Vox Mod Studio");
+    });
+}
+
+fn run_smoke_test() -> Result<(), String> {
+    let core_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/core");
+    let project = if core_dir.join("mod.json").is_file() {
+        load_mod_directory(&core_dir).map_err(|e| e.to_string())?
+    } else {
+        ModProject::new_starter()
+    };
+
+    let errors: Vec<_> = validate_project(&project)
+        .into_iter()
+        .filter(|i| i.severity == ValidationSeverity::Error)
+        .collect();
+    if !errors.is_empty() {
+        return Err(format!("erros de validacao: {:?}", errors));
+    }
+
+    let mut renderer = GlSceneRenderer::create(256, 256)?;
+    let block_cam = OrbitCamera::for_block();
+    let block_pixels = renderer.render_block_preview(
+        &project.blocks[0],
+        &project.textures,
+        &project.vmeshes,
+        &block_cam,
+        256,
+        256,
+    )?;
+    if block_pixels.len() != 256 * 256 * 4 {
+        return Err("tamanho inesperado do framebuffer de bloco".to_string());
+    }
+
+    let struct_cam = OrbitCamera::for_structure(project.static_structures[0].size);
+    let struct_pixels = renderer.render_structure_preview(
+        &project.static_structures[0],
+        &project,
+        &struct_cam,
+        None,
+        None,
+        None,
+        None,
+        256,
+        256,
+    )?;
+    if struct_pixels.len() != 256 * 256 * 4 {
+        return Err("tamanho inesperado do framebuffer de estrutura".to_string());
+    }
+
+    let noise_out = generate_noise_preview(&project, 0, &NoisePreviewParams::default());
+    if noise_out.bgra_2d.is_empty() || noise_out.bgra_cross_section.is_empty() {
+        return Err("preview de ruido vazio".to_string());
+    }
+
+    renderer.rebuild_biome_chunk_128(&project, 0, &NoisePreviewParams::default());
+    let chunk_cam = OrbitCamera::for_biome_chunk_128();
+    let chunk_pixels = renderer.render_biome_chunk_128_preview(&chunk_cam, 256, 256)?;
+    if chunk_pixels.len() != 256 * 256 * 4 {
+        return Err("tamanho inesperado do framebuffer do chunk 128x128".to_string());
+    }
+    Ok(())
+}

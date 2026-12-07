@@ -631,7 +631,7 @@ fn smoothstep_transition(threshold: f32, distance_delta: f32) -> f32 {
     factor * factor * (3.0 - 2.0 * factor)
 }
 
-fn biome_height(
+pub fn biome_height(
     definition: BiomeDefinition,
     biome_index: u32,
     seed: u32,

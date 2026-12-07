@@ -39,8 +39,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vpack`/texturas/templates sem reiniciar |
 | BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover constante `10%` do shader para configuração por bioma/`.vpack` |
 | BLK-43 | **Shaders Slang customizáveis por bioma/mod** | Permitir lógica Slang customizada de terreno fornecida por `.vmod` |
-| BLK-44 | **Editor visual (GUI) de blocos para `.vmod`** | Criar/editar blocos, texturas, física e luz exportando `.vmod` |
-| BLK-46 | **Editor visual (GUI) de estruturas estáticas para `.vmod`** | Montar e exportar descritores `structures/*.json` para `.vmod` |
+
+*`BLK-44` e `BLK-46` (editor visual de blocos, biomas e estruturas estáticas para `.vmod`) foram concluídos em `docs/obsidian/especificacoes/vmod-studio/`.*
 
 ## Gameplay, ECS e Física
 

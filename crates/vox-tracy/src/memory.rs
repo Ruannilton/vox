@@ -453,6 +453,7 @@ fn emit_tracy_named_alloc(
 }
 
 #[cfg(not(feature = "tracy"))]
+#[allow(dead_code)]
 fn emit_tracy_named_alloc(
     _current_registry: &MemoryRegistry,
     _pointer: usize,

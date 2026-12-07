@@ -7,10 +7,11 @@ members = [
     "crates/vox-ui",
     "crates/vox-engine",
     "crates/vox-app",
+    "tools/vox-mod-studio",
 ]
 
 [workspace.package]
-version = "0.1.65"
+version = "0.1.66"
 edition = "2024"
 rust-version = "1.100.1"
 

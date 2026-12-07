@@ -1,0 +1,1176 @@
+use std::collections::BTreeMap;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3, Vec4};
+use glow::HasContext;
+use vox_vpack::vmesh::{
+    PreviewVertex, builtin_cross_preview_vertices, builtin_cube_preview_vertices,
+    builtin_inset_cube_preview_vertices, parse_vmesh, vmesh_lod0_preview_vertices,
+};
+
+use crate::gl_context::OffscreenGlContext;
+use crate::model::{
+    BlockAsset, BlockMeshSpec, MeshAsset, ModProject, StaticStructureAsset, TextureAsset,
+};
+use crate::noise_preview::{NoisePreviewMode, NoisePreviewParams, build_vpack_biomes};
+use vox_vpack::{
+    BIOME_MAX_HEIGHT, BIOME_MIN_HEIGHT, STRUCTURE_CELL_SIZE, biome_height,
+    structure_cell_candidate, worldgen_column_cpu,
+};
+
+const MESH_VERTEX_SHADER: &str = r#"#version 330 core
+layout (location = 0) in vec3 a_pos;
+layout (location = 1) in vec3 a_normal;
+layout (location = 2) in vec2 a_uv;
+layout (location = 3) in vec4 a_color;
+
+uniform mat4 u_mvp;
+
+out vec3 v_normal;
+out vec2 v_uv;
+out vec4 v_color;
+
+void main() {
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+    v_normal = a_normal;
+    v_uv = a_uv;
+    v_color = a_color;
+}
+"#;
+
+const MESH_FRAGMENT_SHADER: &str = r#"#version 330 core
+in vec3 v_normal;
+in vec2 v_uv;
+in vec4 v_color;
+
+uniform sampler2D u_texture;
+uniform int u_use_texture;
+uniform vec3 u_emission;
+
+out vec4 o_color;
+
+void main() {
+    vec4 albedo = v_color;
+    if (u_use_texture != 0) {
+        vec4 texel = texture(u_texture, v_uv);
+        if (texel.a < 0.1) {
+            discard;
+        }
+        albedo *= texel;
+    }
+    vec3 n = normalize(v_normal);
+    vec3 sun_dir = normalize(vec3(0.55, 0.82, 0.42));
+    float ndl = max(dot(n, sun_dir), 0.0);
+    float hemi = 0.5 + 0.5 * n.y;
+    vec3 lighting = mix(vec3(0.28, 0.30, 0.36), vec3(0.55, 0.58, 0.62), hemi) + vec3(0.68) * ndl;
+    vec3 final_rgb = albedo.rgb * lighting + u_emission * 0.45;
+    o_color = vec4(clamp(final_rgb, 0.0, 1.0), albedo.a);
+}
+"#;
+
+const LINE_VERTEX_SHADER: &str = r#"#version 330 core
+layout (location = 0) in vec3 a_pos;
+layout (location = 1) in vec4 a_color;
+
+uniform mat4 u_mvp;
+out vec4 v_color;
+
+void main() {
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+    v_color = a_color;
+}
+"#;
+
+const LINE_FRAGMENT_SHADER: &str = r#"#version 330 core
+in vec4 v_color;
+out vec4 o_color;
+
+void main() {
+    o_color = v_color;
+}
+"#;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GlMeshVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GlLineVertex {
+    position: [f32; 3],
+    color: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OrbitCamera {
+    pub target: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub fov_y_radians: f32,
+}
+
+impl OrbitCamera {
+    pub fn for_block() -> Self {
+        Self {
+            target: Vec3::new(0.5, 0.5, 0.5),
+            yaw: 0.72,
+            pitch: 0.48,
+            distance: 2.35,
+            fov_y_radians: 42.0_f32.to_radians(),
+        }
+    }
+
+    pub fn for_structure(size: [u32; 3]) -> Self {
+        let sx = size[0] as f32;
+        let sy = size[1] as f32;
+        let sz = size[2] as f32;
+        let radius = (sx * sx + sy * sy + sz * sz).sqrt().max(3.0);
+        Self {
+            target: Vec3::new(sx * 0.5, sy * 0.5, sz * 0.5),
+            yaw: 0.75,
+            pitch: 0.52,
+            distance: radius * 1.45,
+            fov_y_radians: 45.0_f32.to_radians(),
+        }
+    }
+
+    pub fn for_biome_chunk_128() -> Self {
+        Self {
+            target: Vec3::new(64.0, 32.0, 64.0),
+            yaw: 0.78,
+            pitch: 0.52,
+            distance: 135.0,
+            fov_y_radians: 45.0_f32.to_radians(),
+        }
+    }
+
+    pub fn eye_position(&self) -> Vec3 {
+        let cos_p = self.pitch.cos();
+        let offset = Vec3::new(
+            self.distance * cos_p * self.yaw.cos(),
+            self.distance * self.pitch.sin(),
+            self.distance * cos_p * self.yaw.sin(),
+        );
+        self.target + offset
+    }
+
+    pub fn orbit(&mut self, delta_x: f32, delta_y: f32) {
+        self.yaw += delta_x * 0.008;
+        self.pitch = (self.pitch + delta_y * 0.008).clamp(-1.45, 1.45);
+    }
+
+    pub fn pan(&mut self, delta_x: f32, delta_y: f32) {
+        let eye = self.eye_position();
+        let forward = (self.target - eye).normalize_or_zero();
+        let right = forward.cross(Vec3::Y).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        let scale = self.distance * 0.0022;
+        self.target += (-right * delta_x + up * delta_y) * scale;
+    }
+
+    pub fn zoom(&mut self, delta: f32) {
+        self.distance = (self.distance * (1.0 - delta * 0.12)).clamp(1.1, 140.0);
+    }
+
+    pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        let view = Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y);
+        let proj = Mat4::perspective_rh_gl(self.fov_y_radians, aspect.max(0.1), 0.05, 400.0);
+        proj * view
+    }
+
+    pub fn screen_ray(&self, ndc_x: f32, ndc_y: f32, aspect: f32) -> (Vec3, Vec3) {
+        let inv_vp = self.view_projection(aspect).inverse();
+        let near_clip = inv_vp * Vec4::new(ndc_x, ndc_y, -1.0, 1.0);
+        let far_clip = inv_vp * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        let near_world = near_clip.truncate() / near_clip.w.max(1e-6);
+        let far_world = far_clip.truncate() / far_clip.w.max(1e-6);
+        let direction = (far_world - near_world).normalize_or_zero();
+        (near_world, direction)
+    }
+}
+
+#[derive(Default)]
+struct BiomeChunkMeshCache {
+    vertices: Vec<GlMeshVertex>,
+    lines: Vec<GlLineVertex>,
+}
+
+pub struct GlSceneRenderer {
+    context: OffscreenGlContext,
+    mesh_program: glow::Program,
+    line_program: glow::Program,
+    mesh_vao: glow::VertexArray,
+    mesh_vbo: glow::Buffer,
+    line_vao: glow::VertexArray,
+    line_vbo: glow::Buffer,
+    texture_handle: glow::Texture,
+    biome_chunk_cache: BiomeChunkMeshCache,
+}
+
+impl GlSceneRenderer {
+    pub fn create(width: u32, height: u32) -> Result<Self, String> {
+        let context = OffscreenGlContext::create(width, height)?;
+        context.make_current();
+        let mesh_program = compile_program(&context.gl, MESH_VERTEX_SHADER, MESH_FRAGMENT_SHADER)?;
+        let line_program = compile_program(&context.gl, LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER)?;
+
+        let (mesh_vao, mesh_vbo, line_vao, line_vbo, texture_handle) = unsafe {
+            let gl = &context.gl;
+            let mesh_vao = gl.create_vertex_array()?;
+            let mesh_vbo = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(mesh_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(mesh_vbo));
+            let stride = core::mem::size_of::<GlMeshVertex>() as i32;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
+            gl.enable_vertex_attrib_array(3);
+            gl.vertex_attrib_pointer_f32(3, 4, glow::FLOAT, false, stride, 32);
+
+            let line_vao = gl.create_vertex_array()?;
+            let line_vbo = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(line_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(line_vbo));
+            let lstride = core::mem::size_of::<GlLineVertex>() as i32;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, lstride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, lstride, 12);
+
+            let texture_handle = gl.create_texture()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture_handle));
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_S,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_T,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+
+            (mesh_vao, mesh_vbo, line_vao, line_vbo, texture_handle)
+        };
+
+        Ok(Self {
+            context,
+            mesh_program,
+            line_program,
+            mesh_vao,
+            mesh_vbo,
+            line_vao,
+            line_vbo,
+            texture_handle,
+            biome_chunk_cache: BiomeChunkMeshCache::default(),
+        })
+    }
+
+    pub fn render_block_preview(
+        &mut self,
+        block: &BlockAsset,
+        textures: &BTreeMap<String, TextureAsset>,
+        vmeshes: &BTreeMap<String, MeshAsset>,
+        camera: &OrbitCamera,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.context.ensure_size(width, height)?;
+        self.context.bind_framebuffer();
+
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let mvp = camera.view_projection(aspect);
+
+        unsafe {
+            let gl = &self.context.gl;
+            gl.enable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.11, 0.12, 0.15, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+
+        let mut grid_lines = Vec::new();
+        push_floor_grid(&mut grid_lines, -1, 2, -1, 2, 0.0);
+        push_axes(&mut grid_lines, Vec3::ZERO, 1.25);
+        self.draw_lines(&grid_lines, mvp);
+
+        match &block.mesh {
+            BlockMeshSpec::Vmesh(path) => {
+                if let Some(asset) = vmeshes.get(path) {
+                    if let Ok(parsed) = parse_vmesh(&asset.raw_bytes) {
+                        let preview = vmesh_lod0_preview_vertices(&parsed);
+                        let verts = to_gl_vertices(&preview);
+                        self.draw_mesh(&verts, mvp, None, block.emission);
+                    }
+                }
+            }
+            BlockMeshSpec::BuiltinCube => {
+                let preview = builtin_cube_preview_vertices();
+                self.draw_textured_faces(&preview, block, textures, mvp);
+            }
+            BlockMeshSpec::BuiltinInsetCube { inset } => {
+                let preview = builtin_inset_cube_preview_vertices(*inset);
+                self.draw_textured_faces(&preview, block, textures, mvp);
+            }
+            BlockMeshSpec::BuiltinCross => {
+                let preview = builtin_cross_preview_vertices();
+                let tex = textures.get(block.texture.primary_name());
+                let verts = to_gl_vertices(&preview);
+                self.draw_mesh(&verts, mvp, tex, block.emission);
+            }
+        }
+
+        Ok(self.context.read_bgra_top_down())
+    }
+
+    pub fn render_structure_preview(
+        &mut self,
+        structure: &StaticStructureAsset,
+        project: &ModProject,
+        camera: &OrbitCamera,
+        active_slice_y: Option<u32>,
+        hover_voxel: Option<[i32; 3]>,
+        hover_place: Option<[i32; 3]>,
+        box_preview: Option<([i32; 3], [i32; 3])>,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.context.ensure_size(width, height)?;
+        self.context.bind_framebuffer();
+
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let mvp = camera.view_projection(aspect);
+
+        unsafe {
+            let gl = &self.context.gl;
+            gl.enable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.10, 0.11, 0.14, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+
+        let sx = structure.size[0] as i32;
+        let sy = structure.size[1] as i32;
+        let sz = structure.size[2] as i32;
+
+        let mut lines = Vec::new();
+        push_floor_grid(&mut lines, 0, sx, 0, sz, 0.0);
+        push_wire_box(
+            &mut lines,
+            Vec3::ZERO,
+            Vec3::new(sx as f32, sy as f32, sz as f32),
+            [0.35, 0.42, 0.55, 1.0],
+        );
+        push_axes(&mut lines, Vec3::ZERO, 1.5);
+
+        let anchor = Vec3::new(
+            -structure.anchor_offset[0] as f32 + 0.5,
+            -structure.anchor_offset[1] as f32 + 0.05,
+            -structure.anchor_offset[2] as f32 + 0.5,
+        );
+        push_wire_box(
+            &mut lines,
+            anchor - Vec3::splat(0.2),
+            anchor + Vec3::splat(0.2),
+            [1.0, 0.78, 0.2, 1.0],
+        );
+
+        if let Some(slice_y) = active_slice_y {
+            let y_val = slice_y as f32;
+            push_wire_box(
+                &mut lines,
+                Vec3::new(0.0, y_val, 0.0),
+                Vec3::new(sx as f32, y_val + 0.02, sz as f32),
+                [0.25, 0.85, 0.95, 1.0],
+            );
+        }
+
+        let batches = build_structure_textured_batches(structure, project, active_slice_y);
+        for (tex_name_opt, verts) in batches {
+            let tex_asset = tex_name_opt
+                .as_deref()
+                .and_then(|name| project.textures.get(name));
+            self.draw_mesh(&verts, mvp, tex_asset, [0.0, 0.0, 0.0]);
+        }
+
+        if let Some(v) = hover_voxel {
+            let min_p = Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32) - Vec3::splat(0.015);
+            let max_p = min_p + Vec3::splat(1.03);
+            push_wire_box(&mut lines, min_p, max_p, [1.0, 0.42, 0.32, 1.0]);
+        }
+        if let Some(p) = hover_place {
+            let min_p = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) - Vec3::splat(0.01);
+            let max_p = min_p + Vec3::splat(1.02);
+            push_wire_box(&mut lines, min_p, max_p, [0.35, 0.95, 0.55, 1.0]);
+        }
+        if let Some((a, b)) = box_preview {
+            let min_p = Vec3::new(
+                a[0].min(b[0]) as f32,
+                a[1].min(b[1]) as f32,
+                a[2].min(b[2]) as f32,
+            );
+            let max_p = Vec3::new(
+                (a[0].max(b[0]) + 1) as f32,
+                (a[1].max(b[1]) + 1) as f32,
+                (a[2].max(b[2]) + 1) as f32,
+            );
+            push_wire_box(&mut lines, min_p, max_p, [0.95, 0.85, 0.25, 1.0]);
+        }
+
+        self.draw_lines(&lines, mvp);
+        Ok(self.context.read_bgra_top_down())
+    }
+
+    pub fn rebuild_biome_chunk_128(
+        &mut self,
+        project: &ModProject,
+        biome_index: usize,
+        params: &NoisePreviewParams,
+    ) {
+        const DIM: usize = 128;
+        let (globals, biome_defs, noise_layers) = build_vpack_biomes(project, params.seed);
+        let clamped_index = biome_index.min(biome_defs.len().saturating_sub(1));
+        let mut heights = vec![32i32; DIM * DIM];
+        let mut cell_biomes = vec![clamped_index; DIM * DIM];
+
+        let origin_x = params.center_x.round() as i32 - 64;
+        let origin_z = params.center_z.round() as i32 - 64;
+
+        for z in 0..DIM {
+            let wz = origin_z + z as i32;
+            for x in 0..DIM {
+                let wx = origin_x + x as i32;
+                let (h, b_idx) = if biome_defs.is_empty() {
+                    (32, 0)
+                } else {
+                    match params.mode {
+                        NoisePreviewMode::IsolatedBiome => {
+                            let raw = biome_height(
+                                biome_defs[clamped_index],
+                                clamped_index as u32,
+                                params.seed,
+                                [wx as f32, wz as f32],
+                                &noise_layers,
+                            )
+                            .clamp(BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT);
+                            (raw.round() as i32, clamped_index)
+                        }
+                        NoisePreviewMode::MultiBiomeWorld => {
+                            let (col_h, col_b) = worldgen_column_cpu(
+                                globals,
+                                &biome_defs,
+                                &noise_layers,
+                                wx,
+                                wz,
+                            );
+                            (col_h as i32, (col_b as usize).min(biome_defs.len() - 1))
+                        }
+                    }
+                };
+                heights[z * DIM + x] = h;
+                cell_biomes[z * DIM + x] = b_idx;
+            }
+        }
+
+        let biome_colors: Vec<([f32; 4], [f32; 4], [f32; 4], i32)> = project
+            .biomes
+            .iter()
+            .map(|b| {
+                (
+                    project.block_preview_color(&b.surface_block),
+                    project.block_preview_color(&b.subsurface_block),
+                    project.block_preview_color(&b.deep_block),
+                    b.subsurface_depth.max(1) as i32,
+                )
+            })
+            .collect();
+
+        let mut vertices = Vec::with_capacity(DIM * DIM * 12);
+        for z in 0..DIM {
+            for x in 0..DIM {
+                let h = heights[z * DIM + x];
+                let b_idx = cell_biomes[z * DIM + x];
+                let (surf_c, sub_c, deep_c, sub_depth) = biome_colors
+                    .get(b_idx)
+                    .copied()
+                    .unwrap_or(([0.35, 0.65, 0.3, 1.0], [0.5, 0.38, 0.25, 1.0], [0.48, 0.5, 0.54, 1.0], 6));
+
+                let fx = x as f32;
+                let fy = h as f32;
+                let fz = z as f32;
+                push_colored_quad(
+                    &mut vertices,
+                    [
+                        [fx, fy, fz + 1.0],
+                        [fx + 1.0, fy, fz + 1.0],
+                        [fx + 1.0, fy, fz],
+                        [fx, fy, fz],
+                    ],
+                    [0.0, 1.0, 0.0],
+                    surf_c,
+                );
+
+                let neighbors: [(isize, isize, [f32; 3], [[f32; 2]; 2]); 4] = [
+                    (1, 0, [1.0, 0.0, 0.0], [[fx + 1.0, fz + 1.0], [fx + 1.0, fz]]),
+                    (-1, 0, [-1.0, 0.0, 0.0], [[fx, fz], [fx, fz + 1.0]]),
+                    (0, 1, [0.0, 0.0, 1.0], [[fx, fz + 1.0], [fx + 1.0, fz + 1.0]]),
+                    (0, -1, [0.0, 0.0, -1.0], [[fx + 1.0, fz], [fx, fz]]),
+                ];
+                for (dx, dz, normal, edge) in neighbors {
+                    let nx = x as isize + dx;
+                    let nz = z as isize + dz;
+                    let nh = if nx >= 0 && nx < DIM as isize && nz >= 0 && nz < DIM as isize {
+                        heights[(nz as usize) * DIM + (nx as usize)]
+                    } else {
+                        (h - 6).max(0)
+                    };
+                    if nh < h {
+                        let drop = h - nh;
+                        let wall_color = if drop <= 2 {
+                            surf_c
+                        } else if drop <= sub_depth {
+                            sub_c
+                        } else {
+                            deep_c
+                        };
+                        let y0 = nh as f32;
+                        let y1 = fy;
+                        push_colored_quad(
+                            &mut vertices,
+                            [
+                                [edge[0][0], y0, edge[0][1]],
+                                [edge[1][0], y0, edge[1][1]],
+                                [edge[1][0], y1, edge[1][1]],
+                                [edge[0][0], y1, edge[0][1]],
+                            ],
+                            normal,
+                            wall_color,
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(biome) = project.biomes.get(clamped_index) {
+            let cell_size = STRUCTURE_CELL_SIZE as i32;
+            let cell_min_x = origin_x.div_euclid(cell_size);
+            let cell_max_x = (origin_x + DIM as i32 - 1).div_euclid(cell_size);
+            let cell_min_z = origin_z.div_euclid(cell_size);
+            let cell_max_z = (origin_z + DIM as i32 - 1).div_euclid(cell_size);
+            for cz in cell_min_z..=cell_max_z {
+                for cx in cell_min_x..=cell_max_x {
+                    let cand = structure_cell_candidate(params.seed, cx, cz);
+                    let wx = cx * cell_size + cand.local_x;
+                    let wz = cz * cell_size + cand.local_z;
+                    let lx = wx - origin_x;
+                    let lz = wz - origin_z;
+                    if lx < 0 || lx >= DIM as i32 || lz < 0 || lz >= DIM as i32 {
+                        continue;
+                    }
+                    let terrain_y = heights[(lz as usize) * DIM + (lx as usize)];
+                    let mut acc = 0u32;
+                    for spawn in &biome.structures {
+                        acc = acc.saturating_add(spawn.chance_per_mille);
+                        if cand.roll_per_mille < acc
+                            && terrain_y >= spawn.min_terrain_y
+                            && terrain_y <= spawn.max_terrain_y
+                        {
+                            if let Some(st) = project
+                                .static_structures
+                                .iter()
+                                .find(|s| s.name == spawn.structure)
+                            {
+                                append_static_structure_colored(
+                                    &mut vertices,
+                                    st,
+                                    project,
+                                    [
+                                        (lx + st.anchor_offset[0]) as f32,
+                                        (terrain_y + st.anchor_offset[1]) as f32,
+                                        (lz + st.anchor_offset[2]) as f32,
+                                    ],
+                                );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut lines = Vec::new();
+        push_wire_box(
+            &mut lines,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(128.0, 64.0, 128.0),
+            [0.32, 0.38, 0.50, 1.0],
+        );
+        push_axes(&mut lines, Vec3::ZERO, 12.0);
+
+        self.biome_chunk_cache.vertices = vertices;
+        self.biome_chunk_cache.lines = lines;
+    }
+
+    pub fn render_biome_chunk_128_preview(
+        &mut self,
+        camera: &OrbitCamera,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.context.ensure_size(width, height)?;
+        self.context.bind_framebuffer();
+
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let mvp = camera.view_projection(aspect);
+
+        unsafe {
+            let gl = &self.context.gl;
+            gl.enable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.09, 0.11, 0.15, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+
+        self.draw_mesh(&self.biome_chunk_cache.vertices, mvp, None, [0.0, 0.0, 0.0]);
+        self.draw_lines(&self.biome_chunk_cache.lines, mvp);
+        Ok(self.context.read_bgra_top_down())
+    }
+
+    fn draw_textured_faces(
+        &self,
+        preview: &[PreviewVertex],
+        block: &BlockAsset,
+        textures: &BTreeMap<String, TextureAsset>,
+        mvp: Mat4,
+    ) {
+        let face_names = block.texture.face_textures();
+        for face in 0..6u32 {
+            let face_verts: Vec<GlMeshVertex> = preview
+                .iter()
+                .filter(|v| v.face_index == face)
+                .map(|v| GlMeshVertex {
+                    position: v.position,
+                    normal: v.normal,
+                    uv: v.uv,
+                    color: v.color,
+                })
+                .collect();
+            if face_verts.is_empty() {
+                continue;
+            }
+            let tex = textures.get(face_names[face as usize]);
+            self.draw_mesh(&face_verts, mvp, tex, block.emission);
+        }
+    }
+
+    fn draw_mesh(
+        &self,
+        vertices: &[GlMeshVertex],
+        mvp: Mat4,
+        texture: Option<&TextureAsset>,
+        emission: [f32; 3],
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+        unsafe {
+            let gl = &self.context.gl;
+            gl.use_program(Some(self.mesh_program));
+            if let Some(loc) = gl.get_uniform_location(self.mesh_program, "u_mvp") {
+                gl.uniform_matrix_4_f32_slice(Some(&loc), false, &mvp.to_cols_array());
+            }
+            if let Some(loc) = gl.get_uniform_location(self.mesh_program, "u_emission") {
+                gl.uniform_3_f32(Some(&loc), emission[0], emission[1], emission[2]);
+            }
+            let use_tex = if let Some(tex) = texture {
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(self.texture_handle));
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA8 as i32,
+                    tex.width as i32,
+                    tex.height as i32,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(&tex.rgba_pixels)),
+                );
+                if let Some(loc) = gl.get_uniform_location(self.mesh_program, "u_texture") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                1
+            } else {
+                0
+            };
+            if let Some(loc) = gl.get_uniform_location(self.mesh_program, "u_use_texture") {
+                gl.uniform_1_i32(Some(&loc), use_tex);
+            }
+
+            gl.bind_vertex_array(Some(self.mesh_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.mesh_vbo));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(vertices),
+                glow::DYNAMIC_DRAW,
+            );
+            gl.draw_arrays(glow::TRIANGLES, 0, vertices.len() as i32);
+        }
+    }
+
+    fn draw_lines(&self, vertices: &[GlLineVertex], mvp: Mat4) {
+        if vertices.is_empty() {
+            return;
+        }
+        unsafe {
+            let gl = &self.context.gl;
+            gl.use_program(Some(self.line_program));
+            if let Some(loc) = gl.get_uniform_location(self.line_program, "u_mvp") {
+                gl.uniform_matrix_4_f32_slice(Some(&loc), false, &mvp.to_cols_array());
+            }
+            gl.bind_vertex_array(Some(self.line_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.line_vbo));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(vertices),
+                glow::DYNAMIC_DRAW,
+            );
+            gl.draw_arrays(glow::LINES, 0, vertices.len() as i32);
+        }
+    }
+}
+
+impl Drop for GlSceneRenderer {
+    fn drop(&mut self) {
+        self.context.make_current();
+        unsafe {
+            let gl = &self.context.gl;
+            gl.delete_program(self.mesh_program);
+            gl.delete_program(self.line_program);
+            gl.delete_vertex_array(self.mesh_vao);
+            gl.delete_buffer(self.mesh_vbo);
+            gl.delete_vertex_array(self.line_vao);
+            gl.delete_buffer(self.line_vbo);
+            gl.delete_texture(self.texture_handle);
+        }
+    }
+}
+
+fn to_gl_vertices(preview: &[PreviewVertex]) -> Vec<GlMeshVertex> {
+    preview
+        .iter()
+        .map(|v| GlMeshVertex {
+            position: v.position,
+            normal: v.normal,
+            uv: v.uv,
+            color: v.color,
+        })
+        .collect()
+}
+
+fn build_structure_textured_batches(
+    structure: &StaticStructureAsset,
+    project: &ModProject,
+    active_slice_y: Option<u32>,
+) -> BTreeMap<Option<String>, Vec<GlMeshVertex>> {
+    let mut batches: BTreeMap<Option<String>, Vec<GlMeshVertex>> = BTreeMap::new();
+    let max_y = active_slice_y
+        .map(|s| (s + 1).min(structure.size[1]))
+        .unwrap_or(structure.size[1]);
+
+    let face_defs: [([i32; 3], [f32; 3], [[f32; 3]; 4]); 6] = [
+        (
+            [1, 0, 0],
+            [1.0, 0.0, 0.0],
+            [
+                [1.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0],
+            ],
+        ),
+        (
+            [-1, 0, 0],
+            [-1.0, 0.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+                [0.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [0, 1, 0],
+            [0.0, 1.0, 0.0],
+            [
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [0, -1, 0],
+            [0.0, -1.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ],
+        ),
+        (
+            [0, 0, 1],
+            [0.0, 0.0, 1.0],
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+        (
+            [0, 0, -1],
+            [0.0, 0.0, -1.0],
+            [
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+        ),
+    ];
+    let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+
+    for y in 0..max_y {
+        for z in 0..structure.size[2] {
+            for x in 0..structure.size[0] {
+                let Some(block_name) = structure.get(x as i32, y as i32, z as i32) else {
+                    continue;
+                };
+                let base = [x as f32, y as f32, z as f32];
+                let block_opt = project.find_block(block_name);
+
+                if let Some(block) = block_opt {
+                    if let BlockMeshSpec::Vmesh(path) = &block.mesh {
+                        if let Some(mesh_asset) = project.vmeshes.get(path) {
+                            if let Ok(parsed) = parse_vmesh(&mesh_asset.raw_bytes) {
+                                let entry = batches.entry(None).or_default();
+                                for v in vmesh_lod0_preview_vertices(&parsed) {
+                                    entry.push(GlMeshVertex {
+                                        position: [
+                                            base[0] + v.position[0],
+                                            base[1] + v.position[1],
+                                            base[2] + v.position[2],
+                                        ],
+                                        normal: v.normal,
+                                        uv: [0.0, 0.0],
+                                        color: v.color,
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                let face_textures = block_opt.map(|b| b.texture.face_textures());
+                let fallback_color = project.block_preview_color(block_name);
+
+                for (face_idx, &(neighbor, normal, corners)) in face_defs.iter().enumerate() {
+                    let nx = x as i32 + neighbor[0];
+                    let ny = y as i32 + neighbor[1];
+                    let nz = z as i32 + neighbor[2];
+                    let occluded = ny < max_y as i32 && structure.get(nx, ny, nz).is_some();
+                    if occluded {
+                        continue;
+                    }
+                    let tex_key = face_textures
+                        .and_then(|ft| {
+                            let name = ft[face_idx];
+                            if project.textures.contains_key(name) {
+                                Some(name.to_string())
+                            } else {
+                                None
+                            }
+                        });
+                    let vert_color = if tex_key.is_some() {
+                        [1.0, 1.0, 1.0, 1.0]
+                    } else {
+                        fallback_color
+                    };
+                    let entry = batches.entry(tex_key).or_default();
+                    for &idx in &[0usize, 1, 2, 0, 2, 3] {
+                        let c = corners[idx];
+                        entry.push(GlMeshVertex {
+                            position: [base[0] + c[0], base[1] + c[1], base[2] + c[2]],
+                            normal,
+                            uv: uvs[idx],
+                            color: vert_color,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    batches
+}
+
+fn push_colored_quad(
+    out: &mut Vec<GlMeshVertex>,
+    corners: [[f32; 3]; 4],
+    normal: [f32; 3],
+    color: [f32; 4],
+) {
+    for &idx in &[0usize, 1, 2, 0, 2, 3] {
+        out.push(GlMeshVertex {
+            position: corners[idx],
+            normal,
+            uv: [0.0, 0.0],
+            color,
+        });
+    }
+}
+
+fn append_static_structure_colored(
+    out: &mut Vec<GlMeshVertex>,
+    structure: &StaticStructureAsset,
+    project: &ModProject,
+    origin: [f32; 3],
+) {
+    for y in 0..structure.size[1] {
+        for z in 0..structure.size[2] {
+            for x in 0..structure.size[0] {
+                let Some(block_name) = structure.get(x as i32, y as i32, z as i32) else {
+                    continue;
+                };
+                let color = project.block_preview_color(block_name);
+                let bx = origin[0] + x as f32;
+                let by = origin[1] + y as f32;
+                let bz = origin[2] + z as f32;
+                push_colored_quad(
+                    out,
+                    [
+                        [bx, by + 1.0, bz + 1.0],
+                        [bx + 1.0, by + 1.0, bz + 1.0],
+                        [bx + 1.0, by + 1.0, bz],
+                        [bx, by + 1.0, bz],
+                    ],
+                    [0.0, 1.0, 0.0],
+                    color,
+                );
+                push_colored_quad(
+                    out,
+                    [
+                        [bx, by, bz + 1.0],
+                        [bx + 1.0, by, bz + 1.0],
+                        [bx + 1.0, by + 1.0, bz + 1.0],
+                        [bx, by + 1.0, bz + 1.0],
+                    ],
+                    [0.0, 0.0, 1.0],
+                    color,
+                );
+                push_colored_quad(
+                    out,
+                    [
+                        [bx + 1.0, by, bz + 1.0],
+                        [bx + 1.0, by, bz],
+                        [bx + 1.0, by + 1.0, bz],
+                        [bx + 1.0, by + 1.0, bz + 1.0],
+                    ],
+                    [1.0, 0.0, 0.0],
+                    color,
+                );
+            }
+        }
+    }
+}
+
+fn push_floor_grid(
+    out: &mut Vec<GlLineVertex>,
+    min_x: i32,
+    max_x: i32,
+    min_z: i32,
+    max_z: i32,
+    y: f32,
+) {
+    let color = [0.24, 0.27, 0.34, 1.0];
+    for x in min_x..=max_x {
+        out.push(GlLineVertex {
+            position: [x as f32, y, min_z as f32],
+            color,
+        });
+        out.push(GlLineVertex {
+            position: [x as f32, y, max_z as f32],
+            color,
+        });
+    }
+    for z in min_z..=max_z {
+        out.push(GlLineVertex {
+            position: [min_x as f32, y, z as f32],
+            color,
+        });
+        out.push(GlLineVertex {
+            position: [max_x as f32, y, z as f32],
+            color,
+        });
+    }
+}
+
+fn push_axes(out: &mut Vec<GlLineVertex>, origin: Vec3, length: f32) {
+    let axes = [
+        (Vec3::X * length, [0.92, 0.30, 0.30, 1.0]),
+        (Vec3::Y * length, [0.30, 0.88, 0.42, 1.0]),
+        (Vec3::Z * length, [0.32, 0.56, 0.96, 1.0]),
+    ];
+    for (dir, color) in axes {
+        out.push(GlLineVertex {
+            position: origin.to_array(),
+            color,
+        });
+        out.push(GlLineVertex {
+            position: (origin + dir).to_array(),
+            color,
+        });
+    }
+}
+
+fn push_wire_box(out: &mut Vec<GlLineVertex>, min_p: Vec3, max_p: Vec3, color: [f32; 4]) {
+    let corners = [
+        [min_p.x, min_p.y, min_p.z],
+        [max_p.x, min_p.y, min_p.z],
+        [max_p.x, min_p.y, max_p.z],
+        [min_p.x, min_p.y, max_p.z],
+        [min_p.x, max_p.y, min_p.z],
+        [max_p.x, max_p.y, min_p.z],
+        [max_p.x, max_p.y, max_p.z],
+        [min_p.x, max_p.y, max_p.z],
+    ];
+    let edges = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 0),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    for (a, b) in edges {
+        out.push(GlLineVertex {
+            position: corners[a],
+            color,
+        });
+        out.push(GlLineVertex {
+            position: corners[b],
+            color,
+        });
+    }
+}
+
+fn compile_program(
+    gl: &glow::Context,
+    vertex_src: &str,
+    fragment_src: &str,
+) -> Result<glow::Program, String> {
+    unsafe {
+        let program = gl.create_program()?;
+        let vs = gl.create_shader(glow::VERTEX_SHADER)?;
+        gl.shader_source(vs, vertex_src);
+        gl.compile_shader(vs);
+        if !gl.get_shader_compile_status(vs) {
+            let log = gl.get_shader_info_log(vs);
+            gl.delete_shader(vs);
+            return Err(format!("vertex shader: {log}"));
+        }
+        let fs = gl.create_shader(glow::FRAGMENT_SHADER)?;
+        gl.shader_source(fs, fragment_src);
+        gl.compile_shader(fs);
+        if !gl.get_shader_compile_status(fs) {
+            let log = gl.get_shader_info_log(fs);
+            gl.delete_shader(vs);
+            gl.delete_shader(fs);
+            return Err(format!("fragment shader: {log}"));
+        }
+        gl.attach_shader(program, vs);
+        gl.attach_shader(program, fs);
+        gl.link_program(program);
+        gl.delete_shader(vs);
+        gl.delete_shader(fs);
+        if !gl.get_program_link_status(program) {
+            let log = gl.get_program_info_log(program);
+            gl.delete_program(program);
+            return Err(format!("link shader: {log}"));
+        }
+        Ok(program)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gl_scene_renderer_renders_block_and_structure() {
+        let project = ModProject::new_starter();
+        let mut renderer = GlSceneRenderer::create(128, 128).expect("criar GlSceneRenderer");
+        let block_cam = OrbitCamera::for_block();
+        let block_pixels = renderer
+            .render_block_preview(
+                &project.blocks[0],
+                &project.textures,
+                &project.vmeshes,
+                &block_cam,
+                128,
+                128,
+            )
+            .expect("render bloco");
+        assert_eq!(block_pixels.len(), 128 * 128 * 4);
+
+        let struct_cam = OrbitCamera::for_structure(project.static_structures[0].size);
+        let struct_pixels = renderer
+            .render_structure_preview(
+                &project.static_structures[0],
+                &project,
+                &struct_cam,
+                None,
+                None,
+                None,
+                None,
+                128,
+                128,
+            )
+            .expect("render estrutura");
+        assert_eq!(struct_pixels.len(), 128 * 128 * 4);
+
+        renderer.rebuild_biome_chunk_128(&project, 0, &NoisePreviewParams::default());
+        let chunk_cam = OrbitCamera::for_biome_chunk_128();
+        let chunk_pixels = renderer
+            .render_biome_chunk_128_preview(&chunk_cam, 128, 128)
+            .expect("render chunk 128x128");
+        assert_eq!(chunk_pixels.len(), 128 * 128 * 4);
+    }
+}

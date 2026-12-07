@@ -1,0 +1,639 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use thiserror::Error;
+use vox_vpack::vmesh::parse_vmesh;
+use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
+use vox_vpack::MAX_ASSET_TEXTURE_DIM;
+
+use crate::model::{
+    BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, RawJsonFile, StaticStructureAsset,
+    TextureAsset, compute_average_rgba,
+};
+
+#[derive(Debug, Error)]
+pub enum StudioIoError {
+    #[error("erro de I/O: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("erro de JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("erro de imagem: {0}")]
+    Image(#[from] image::ImageError),
+    #[error("erro de .vmod: {0}")]
+    Vmod(#[from] vox_vpack::vmod::VmodError),
+    #[error("erro de .vmesh: {0}")]
+    Vmesh(#[from] vox_vpack::vmesh::VmeshError),
+    #[error("{0}")]
+    Message(String),
+}
+
+pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
+    let manifest_path = root.join("mod.json");
+    let manifest_text = std::fs::read_to_string(&manifest_path)?;
+    let manifest: ModManifest = serde_json::from_str(&manifest_text)?;
+
+    let mut project = ModProject {
+        manifest,
+        blocks: Vec::new(),
+        biomes: Vec::new(),
+        static_structures: Vec::new(),
+        raw_other_structures: Vec::new(),
+        raw_overrides: Vec::new(),
+        raw_emitters: Vec::new(),
+        raw_json_meshes: Vec::new(),
+        textures: BTreeMap::new(),
+        vmeshes: BTreeMap::new(),
+        dirty: false,
+        source_path: Some(root.to_path_buf()),
+    };
+
+    for (rel, bytes) in collect_files(root, "textures", ".png")? {
+        let logical = rel
+            .trim_start_matches("textures/")
+            .trim_end_matches(".png")
+            .to_string();
+        let tex = decode_texture_bytes(logical.clone(), bytes)?;
+        project.textures.insert(logical, tex);
+    }
+
+    for (rel, bytes) in collect_files(root, "meshes", ".vmesh")? {
+        let mesh = decode_vmesh_bytes(rel.clone(), bytes)?;
+        project.vmeshes.insert(rel, mesh);
+    }
+
+    for (rel, bytes) in collect_files(root, "meshes", ".json")? {
+        project.raw_json_meshes.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
+
+    for (rel, bytes) in collect_files(root, "overrides", ".json")? {
+        project.raw_overrides.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
+
+    for (rel, bytes) in collect_files(root, "emitters", ".json")? {
+        project.raw_emitters.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
+
+    for (_rel, bytes) in collect_files(root, "blocks", ".json")? {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let block = BlockAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+        project.blocks.push(block);
+    }
+
+    for (_rel, bytes) in collect_files(root, "biomes", ".json")? {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let biome = BiomeAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+        project.biomes.push(biome);
+    }
+
+    for (rel, bytes) in collect_files(root, "structures", ".json")? {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+        if kind == "static" {
+            let structure =
+                StaticStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            project.static_structures.push(structure);
+        } else {
+            project.raw_other_structures.push(RawJsonFile {
+                relative_path: rel,
+                content: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+    }
+
+    order_blocks_by_manifest(&mut project);
+    project.sync_block_order();
+    Ok(project)
+}
+
+pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), StudioIoError> {
+    std::fs::create_dir_all(root)?;
+    let manifest_bytes = serde_json::to_vec_pretty(&project.manifest)?;
+    std::fs::write(root.join("mod.json"), manifest_bytes)?;
+
+    write_category_dir(
+        root,
+        "blocks",
+        &project
+            .blocks
+            .iter()
+            .map(|b| {
+                let bytes = serde_json::to_vec_pretty(&b.to_json_value()).unwrap_or_default();
+                (format!("blocks/{}.json", b.name), bytes)
+            })
+            .collect::<Vec<_>>(),
+    )?;
+
+    write_category_dir(
+        root,
+        "biomes",
+        &project
+            .biomes
+            .iter()
+            .map(|b| {
+                let bytes = serde_json::to_vec_pretty(&b.to_json_value()).unwrap_or_default();
+                (format!("biomes/{}.json", b.name), bytes)
+            })
+            .collect::<Vec<_>>(),
+    )?;
+
+    let mut structure_files: Vec<(String, Vec<u8>)> = project
+        .static_structures
+        .iter()
+        .map(|s| {
+            let bytes = serde_json::to_vec_pretty(&s.to_json_value()).unwrap_or_default();
+            (format!("structures/{}.json", s.name), bytes)
+        })
+        .collect();
+    for raw in &project.raw_other_structures {
+        structure_files.push((raw.relative_path.clone(), raw.content.as_bytes().to_vec()));
+    }
+    write_category_dir(root, "structures", &structure_files)?;
+
+    let mut mesh_files: Vec<(String, Vec<u8>)> = project
+        .vmeshes
+        .values()
+        .map(|m| (m.logical_path.clone(), m.raw_bytes.clone()))
+        .collect();
+    for raw in &project.raw_json_meshes {
+        mesh_files.push((raw.relative_path.clone(), raw.content.as_bytes().to_vec()));
+    }
+    if !mesh_files.is_empty() {
+        write_category_dir(root, "meshes", &mesh_files)?;
+    }
+
+    let texture_files: Vec<(String, Vec<u8>)> = project
+        .textures
+        .values()
+        .map(|t| (format!("textures/{}.png", t.logical_name), t.png_bytes.clone()))
+        .collect();
+    if !texture_files.is_empty() {
+        write_category_dir(root, "textures", &texture_files)?;
+    }
+
+    if !project.raw_overrides.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .raw_overrides
+            .iter()
+            .map(|r| (r.relative_path.clone(), r.content.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "overrides", &files)?;
+    }
+    if !project.raw_emitters.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .raw_emitters
+            .iter()
+            .map(|r| (r.relative_path.clone(), r.content.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "emitters", &files)?;
+    }
+
+    Ok(())
+}
+
+pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
+    let raw_bytes = std::fs::read(path)?;
+    let archive = vmod_decode(&raw_bytes)?;
+
+    let manifest_entry = archive
+        .entries
+        .iter()
+        .find(|e| e.kind == VmodEntryKind::Manifest)
+        .ok_or_else(|| StudioIoError::Message("mod.json ausente no .vmod".to_string()))?;
+    let manifest: ModManifest = serde_json::from_slice(&manifest_entry.data)?;
+
+    let mut project = ModProject {
+        manifest,
+        blocks: Vec::new(),
+        biomes: Vec::new(),
+        static_structures: Vec::new(),
+        raw_other_structures: Vec::new(),
+        raw_overrides: Vec::new(),
+        raw_emitters: Vec::new(),
+        raw_json_meshes: Vec::new(),
+        textures: BTreeMap::new(),
+        vmeshes: BTreeMap::new(),
+        dirty: false,
+        source_path: Some(path.to_path_buf()),
+    };
+
+    for entry in archive.entries {
+        match entry.kind {
+            VmodEntryKind::Manifest => {}
+            VmodEntryKind::TexturePng => {
+                let logical = entry
+                    .path
+                    .trim_start_matches("textures/")
+                    .trim_end_matches(".png")
+                    .to_string();
+                let tex = decode_texture_bytes(logical.clone(), entry.data)?;
+                project.textures.insert(logical, tex);
+            }
+            VmodEntryKind::MeshVmesh => {
+                let mesh = decode_vmesh_bytes(entry.path.clone(), entry.data)?;
+                project.vmeshes.insert(entry.path, mesh);
+            }
+            VmodEntryKind::MeshJson => {
+                project.raw_json_meshes.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
+            VmodEntryKind::OverrideJson => {
+                project.raw_overrides.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
+            VmodEntryKind::EmitterJson => {
+                project.raw_emitters.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
+            VmodEntryKind::BlockJson => {
+                let value: Value = serde_json::from_slice(&entry.data)?;
+                let block = BlockAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+                project.blocks.push(block);
+            }
+            VmodEntryKind::BiomeJson => {
+                let value: Value = serde_json::from_slice(&entry.data)?;
+                let biome = BiomeAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+                project.biomes.push(biome);
+            }
+            VmodEntryKind::StructureJson => {
+                let value: Value = serde_json::from_slice(&entry.data)?;
+                let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+                if kind == "static" {
+                    let structure = StaticStructureAsset::from_json_value(&value)
+                        .map_err(StudioIoError::Message)?;
+                    project.static_structures.push(structure);
+                } else {
+                    project.raw_other_structures.push(RawJsonFile {
+                        relative_path: entry.path,
+                        content: String::from_utf8_lossy(&entry.data).into_owned(),
+                    });
+                }
+            }
+        }
+    }
+
+    order_blocks_by_manifest(&mut project);
+    project.sync_block_order();
+    Ok(project)
+}
+
+pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), StudioIoError> {
+    let mut owned_entries: Vec<(VmodEntryKind, String, Vec<u8>)> = Vec::new();
+    let manifest_bytes = serde_json::to_vec_pretty(&project.manifest)?;
+    owned_entries.push((VmodEntryKind::Manifest, "mod.json".to_string(), manifest_bytes));
+
+    for block in &project.blocks {
+        let bytes = serde_json::to_vec_pretty(&block.to_json_value())?;
+        owned_entries.push((
+            VmodEntryKind::BlockJson,
+            format!("blocks/{}.json", block.name),
+            bytes,
+        ));
+    }
+    for raw in &project.raw_overrides {
+        owned_entries.push((
+            VmodEntryKind::OverrideJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for biome in &project.biomes {
+        let bytes = serde_json::to_vec_pretty(&biome.to_json_value())?;
+        owned_entries.push((
+            VmodEntryKind::BiomeJson,
+            format!("biomes/{}.json", biome.name),
+            bytes,
+        ));
+    }
+    for raw in &project.raw_emitters {
+        owned_entries.push((
+            VmodEntryKind::EmitterJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for structure in &project.static_structures {
+        let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
+        owned_entries.push((
+            VmodEntryKind::StructureJson,
+            format!("structures/{}.json", structure.name),
+            bytes,
+        ));
+    }
+    for raw in &project.raw_other_structures {
+        owned_entries.push((
+            VmodEntryKind::StructureJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for raw in &project.raw_json_meshes {
+        owned_entries.push((
+            VmodEntryKind::MeshJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for mesh in project.vmeshes.values() {
+        owned_entries.push((
+            VmodEntryKind::MeshVmesh,
+            mesh.logical_path.clone(),
+            mesh.raw_bytes.clone(),
+        ));
+    }
+    for tex in project.textures.values() {
+        owned_entries.push((
+            VmodEntryKind::TexturePng,
+            format!("textures/{}.png", tex.logical_name),
+            tex.png_bytes.clone(),
+        ));
+    }
+
+    let input_entries: Vec<VmodInputEntry<'_>> = owned_entries
+        .iter()
+        .map(|(kind, path, data)| VmodInputEntry {
+            kind: *kind,
+            path: path.as_str(),
+            data: data.as_slice(),
+        })
+        .collect();
+
+    let encoded = vmod_encode(&project.manifest.id, &project.manifest.version, &input_entries)?;
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(output_path, encoded)?;
+    Ok(())
+}
+
+pub fn import_texture_png(
+    path: &Path,
+    logical_name_override: Option<&str>,
+) -> Result<TextureAsset, StudioIoError> {
+    let bytes = std::fs::read(path)?;
+    let logical_name = logical_name_override
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("textura")
+                .to_lowercase()
+        });
+    decode_texture_bytes(logical_name, bytes)
+}
+
+pub fn import_magicavoxel_vox(
+    vox_path: &Path,
+    mesh_name: &str,
+    lod_levels: u32,
+    vox2vmesh_override: Option<&Path>,
+) -> Result<MeshAsset, StudioIoError> {
+    let converter = match vox2vmesh_override {
+        Some(path) => path.to_path_buf(),
+        None => locate_vox2vmesh_executable().ok_or_else(|| {
+            StudioIoError::Message(
+                "vox2vmesh.exe nao encontrado (esperado em tools/vox2vmesh/vox2vmesh.exe)"
+                    .to_string(),
+            )
+        })?,
+    };
+
+    let clean_name = sanitize_asset_stem(mesh_name);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "vox_mod_studio_convert_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&temp_dir)?;
+    let out_prefix = temp_dir.join(&clean_name);
+    let output = Command::new(&converter)
+        .arg(vox_path)
+        .arg(&out_prefix)
+        .arg(lod_levels.clamp(1, 4).to_string())
+        .output()?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(StudioIoError::Message(format!(
+            "vox2vmesh falhou: {} {}",
+            stderr.trim(),
+            stdout.trim()
+        )));
+    }
+
+    let vmesh_path = temp_dir.join(format!("{clean_name}.vmesh"));
+    let vmesh_bytes = std::fs::read(&vmesh_path)?;
+    let _ = std::fs::remove_file(&vmesh_path);
+    let logical_path = format!("meshes/{clean_name}.vmesh");
+    decode_vmesh_bytes(logical_path, vmesh_bytes)
+}
+
+pub fn locate_vox2vmesh_executable() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("tools/vox2vmesh/vox2vmesh.exe"));
+        candidates.push(cwd.join("../tools/vox2vmesh/vox2vmesh.exe"));
+        candidates.push(cwd.join("../../tools/vox2vmesh/vox2vmesh.exe"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("vox2vmesh.exe"));
+            candidates.push(dir.join("../../tools/vox2vmesh/vox2vmesh.exe"));
+        }
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vox2vmesh/vox2vmesh.exe"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn decode_texture_bytes(logical_name: String, png_bytes: Vec<u8>) -> Result<TextureAsset, StudioIoError> {
+    let dynamic = image::load_from_memory(&png_bytes)?;
+    let rgba = dynamic.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM {
+        return Err(StudioIoError::Message(format!(
+            "textura '{}' com dimensoes invalidas {}x{} (max {}x{})",
+            logical_name, width, height, MAX_ASSET_TEXTURE_DIM, MAX_ASSET_TEXTURE_DIM
+        )));
+    }
+    let rgba_pixels = rgba.into_raw();
+    let average_rgba = compute_average_rgba(&rgba_pixels);
+    Ok(TextureAsset {
+        logical_name,
+        png_bytes,
+        width,
+        height,
+        rgba_pixels,
+        average_rgba,
+    })
+}
+
+fn decode_vmesh_bytes(logical_path: String, raw_bytes: Vec<u8>) -> Result<MeshAsset, StudioIoError> {
+    let parsed = parse_vmesh(&raw_bytes)?;
+    Ok(MeshAsset {
+        logical_path,
+        raw_bytes,
+        lod_count: parsed.header.lod_count,
+        meshlet_count: parsed.header.meshlet_count,
+        vertex_count: parsed.header.vertex_count,
+        triangle_count: parsed.header.triangle_count,
+    })
+}
+
+fn collect_files(
+    root: &Path,
+    subdir: &str,
+    extension: &str,
+) -> Result<Vec<(String, Vec<u8>)>, StudioIoError> {
+    let dir = root.join(subdir);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut results = Vec::new();
+    walk_recursive(&dir, subdir, extension, &mut results)?;
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(results)
+}
+
+fn walk_recursive(
+    disk_dir: &Path,
+    logical_prefix: &str,
+    extension: &str,
+    results: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), StudioIoError> {
+    for entry in std::fs::read_dir(disk_dir)? {
+        let entry = entry?;
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let child_logical = format!("{logical_prefix}/{file_name}");
+        let path = entry.path();
+        if path.is_dir() {
+            walk_recursive(&path, &child_logical, extension, results)?;
+        } else if file_name.to_lowercase().ends_with(extension) {
+            let bytes = std::fs::read(&path)?;
+            results.push((child_logical, bytes));
+        }
+    }
+    Ok(())
+}
+
+fn write_category_dir(
+    root: &Path,
+    subdir: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), StudioIoError> {
+    let target_dir = root.join(subdir);
+    std::fs::create_dir_all(&target_dir)?;
+    for (relative_path, bytes) in files {
+        let full_path = root.join(relative_path);
+        if let Some(parent) = full_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(full_path, bytes)?;
+    }
+    Ok(())
+}
+
+fn order_blocks_by_manifest(project: &mut ModProject) {
+    if project.manifest.block_order.is_empty() {
+        return;
+    }
+    let order_map: BTreeMap<String, usize> = project
+        .manifest
+        .block_order
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.clone(), i))
+        .collect();
+    project.blocks.sort_by_key(|block| {
+        order_map
+            .get(&block.name)
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+}
+
+fn sanitize_asset_stem(raw: &str) -> String {
+    let filtered: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if filtered.is_empty() {
+        "custom_mesh".to_string()
+    } else {
+        filtered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ValidationSeverity, validate_project};
+
+    #[test]
+    fn load_core_mod_and_roundtrip_vmod() {
+        let core_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core");
+        let project = load_mod_directory(&core_dir).expect("carregar mods/core");
+        assert_eq!(project.manifest.id, "core");
+        assert!(project.blocks.len() >= 15);
+        assert!(project.biomes.len() >= 5);
+        assert!(!project.static_structures.is_empty());
+
+        let issues = validate_project(&project);
+        let errors: Vec<_> = issues
+            .iter()
+            .filter(|i| i.severity == ValidationSeverity::Error)
+            .collect();
+        assert!(errors.is_empty(), "erros em mods/core: {:?}", errors);
+
+        let temp_vmod = std::env::temp_dir().join("vox_mod_studio_test_core.vmod");
+        export_vmod_file(&project, &temp_vmod).expect("exportar .vmod");
+        let reloaded = load_vmod_file(&temp_vmod).expect("reabrir .vmod");
+        let _ = std::fs::remove_file(&temp_vmod);
+
+        assert_eq!(reloaded.manifest.id, project.manifest.id);
+        assert_eq!(reloaded.blocks.len(), project.blocks.len());
+        assert_eq!(reloaded.biomes.len(), project.biomes.len());
+        assert_eq!(
+            reloaded.static_structures.len(),
+            project.static_structures.len()
+        );
+        assert_eq!(reloaded.textures.len(), project.textures.len());
+        assert_eq!(reloaded.vmeshes.len(), project.vmeshes.len());
+    }
+
+    #[test]
+    fn import_magicavoxel_torch_vox_produces_valid_vmesh() {
+        let vox_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vox2vmesh/torch.vox");
+        if !vox_path.exists() || locate_vox2vmesh_executable().is_none() {
+            return;
+        }
+        let mesh = import_magicavoxel_vox(&vox_path, "torch_imported", 2, None)
+            .expect("converter torch.vox");
+        assert_eq!(mesh.logical_path, "meshes/torch_imported.vmesh");
+        assert!(mesh.lod_count >= 1);
+        assert!(mesh.triangle_count > 0);
+    }
+}
