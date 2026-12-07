@@ -69,13 +69,23 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(3)
+VPCK_VERSION :: u32(4)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 
 VpackWasmModule :: struct {
 	handler_name: string,
 	wasm_bytes:   []u8,
+}
+
+VpackWorldgenModule :: struct {
+	module_name:  string,
+	slang_source: string,
+}
+
+VpackWorldgenConfig :: struct {
+	pipeline_name:           string,
+	default_biome_generator: string,
 }
 
 TEXTURE_MIP_LEVELS_CAP :: 9
@@ -217,6 +227,9 @@ BiomeDefinition :: struct {
 	flags:                      u32, // bit 0 = permitePlantas
 	plant_block_id:             u32,
 	packed_structures:          u32, // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
+	generator_type_id:          u32,
+	custom_params_size:         u32,
+	custom_params_address:      u64,
 }
 
 BiomeNoiseLayer :: struct {
@@ -308,9 +321,12 @@ StructureParam :: struct {
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
 #assert(size_of(BiomeGlobals) == 48)
-#assert(size_of(BiomeDefinition) == 48)
+#assert(size_of(BiomeDefinition) == 64)
 #assert(offset_of(BiomeDefinition, plant_block_id) == 40)
 #assert(offset_of(BiomeDefinition, packed_structures) == 44)
+#assert(offset_of(BiomeDefinition, generator_type_id) == 48)
+#assert(offset_of(BiomeDefinition, custom_params_size) == 52)
+#assert(offset_of(BiomeDefinition, custom_params_address) == 56)
 #assert(size_of(BiomeNoiseLayer) == 32)
 #assert(size_of(Texture_Mip_Level_Info) == 24)
 #assert(size_of(StructureDefinition) == 64)

@@ -23,6 +23,8 @@
     "leaves"
   ],
   "worldgen": {
+    "pipeline": "core:CoreClimatePipeline",
+    "default_biome_generator": "core:CoreLayeredBiomeGen",
     "seed": 13388,
     "distortion_strength": 16.0,
     "transition_threshold": 0.1,

@@ -8,8 +8,9 @@ use crate::types::{
     HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate, PhysicsDefinition,
     STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
     StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo,
-    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2,
-    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
+    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_SECTION_COUNT,
+    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
+    VPCK_VERSION_V3,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -47,6 +48,10 @@ pub enum VpackSectionId {
     StructureParams = 25,
     BiomeStructures = 26,
     WasmModules = 27,
+    WorldgenModules = 28,
+    WorldgenConfig = 29,
+    BiomeGenerators = 30,
+    BiomeCustomParams = 31,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,6 +87,7 @@ pub struct VpackHeader {
     pub structure_param_count: u32,
     pub biome_structure_count: u32,
     pub wasm_module_count: u32,
+    pub worldgen_module_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -101,6 +107,18 @@ pub struct VpackModInfo {
 pub struct VpackWasmModule {
     pub handler_name: String,
     pub wasm_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackWorldgenModule {
+    pub module_name: String,
+    pub slang_source: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VpackWorldgenConfig {
+    pub pipeline_name: String,
+    pub default_biome_generator: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,6 +151,10 @@ pub struct VpackData {
     pub structure_params: Vec<StructureParam>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub wasm_modules: Vec<VpackWasmModule>,
+    pub worldgen_modules: Vec<VpackWorldgenModule>,
+    pub worldgen_config: VpackWorldgenConfig,
+    pub biome_generators: Vec<String>,
+    pub biome_custom_params: Vec<u8>,
 }
 
 #[derive(Debug, Error)]
@@ -208,9 +230,10 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     }
 
     let declared_version = u32::from_le_bytes(raw_bytes[4..8].try_into().unwrap());
-    let (header_bytes, section_count, has_wasm_field) = match declared_version {
-        VPCK_VERSION_V2 => (VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT_V2, false),
-        _ => (VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, true),
+    let (header_bytes, section_count, has_wasm_field, has_worldgen_field) = match declared_version {
+        VPCK_VERSION_V2 => (VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT_V2, false, false),
+        VPCK_VERSION_V3 => (VPACK_HEADER_BYTES_V3, VPACK_SECTION_COUNT_V3, true, false),
+        _ => (VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, true, true),
     };
 
     if raw_bytes.len() < header_bytes {
@@ -245,6 +268,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     let structure_param_count = cursor.read_u32()?;
     let biome_structure_count = cursor.read_u32()?;
     let wasm_module_count = if has_wasm_field { cursor.read_u32()? } else { 0 };
+    let worldgen_module_count = if has_worldgen_field { cursor.read_u32()? } else { 0 };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
     let texture_layers = cursor.read_u32()?;
@@ -297,6 +321,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         structure_param_count,
         biome_structure_count,
         wasm_module_count,
+        worldgen_module_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -315,16 +340,24 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             found: header.magic,
         });
     }
-    if header.version != VPCK_VERSION && header.version != VPCK_VERSION_V2 {
+    if header.version != VPCK_VERSION
+        && header.version != VPCK_VERSION_V3
+        && header.version != VPCK_VERSION_V2
+    {
         return Err(VpackError::UnsupportedVersion {
             found: header.version,
             expected: VPCK_VERSION,
         });
     }
-    let header_bytes = if header.version == VPCK_VERSION_V2 {
-        VPACK_HEADER_BYTES_V2
+    let header_bytes = match header.version {
+        VPCK_VERSION_V2 => VPACK_HEADER_BYTES_V2,
+        VPCK_VERSION_V3 => VPACK_HEADER_BYTES_V3,
+        _ => VPACK_HEADER_BYTES,
+    };
+    let biome_record_bytes: u64 = if header.version < VPCK_VERSION {
+        48
     } else {
-        VPACK_HEADER_BYTES
+        size_of::<BiomeDefinition>() as u64
     };
     if header.total_size != raw_bytes.len() as u64 {
         return Err(VpackError::SizeMismatch {
@@ -421,7 +454,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     ) || !validate_section_size(
         &header,
         VpackSectionId::BiomeDefinitions,
-        header.biome_count as u64 * size_of::<BiomeDefinition>() as u64,
+        header.biome_count as u64 * biome_record_bytes,
     ) || !validate_section_size(
         &header,
         VpackSectionId::BiomeNoiseLayers,
@@ -477,6 +510,53 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             section_bytes(raw_bytes, &header, VpackSectionId::WasmModules),
             header.wasm_module_count as usize,
         )?
+    };
+    let (worldgen_modules, worldgen_config, biome_generators, biome_custom_params) =
+        if header.version < VPCK_VERSION {
+            (
+                Vec::new(),
+                VpackWorldgenConfig::default(),
+                vec![String::new(); header.biome_count as usize],
+                Vec::new(),
+            )
+        } else {
+            let wg_pairs = decode_string_table(
+                section_bytes(raw_bytes, &header, VpackSectionId::WorldgenModules),
+                (header.worldgen_module_count as usize) * 2,
+            )?;
+            let mut wg_modules = Vec::with_capacity(header.worldgen_module_count as usize);
+            for chunk in wg_pairs.chunks_exact(2) {
+                wg_modules.push(VpackWorldgenModule {
+                    module_name: chunk[0].clone(),
+                    slang_source: chunk[1].clone(),
+                });
+            }
+            let wg_cfg_strings = decode_string_table(
+                section_bytes(raw_bytes, &header, VpackSectionId::WorldgenConfig),
+                2,
+            )?;
+            let wg_cfg = VpackWorldgenConfig {
+                pipeline_name: wg_cfg_strings[0].clone(),
+                default_biome_generator: wg_cfg_strings[1].clone(),
+            };
+            let generators = decode_string_table(
+                section_bytes(raw_bytes, &header, VpackSectionId::BiomeGenerators),
+                header.biome_count as usize,
+            )?;
+            let custom_params =
+                section_bytes(raw_bytes, &header, VpackSectionId::BiomeCustomParams).to_vec();
+            (wg_modules, wg_cfg, generators, custom_params)
+        };
+    let biome_definitions = if header.version < VPCK_VERSION {
+        decode_legacy_biome_definitions(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
+            header.biome_count as usize,
+        )
+    } else {
+        clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
+            header.biome_count as usize,
+        )
     };
 
     let biome_globals: BiomeGlobals = bytemuck::pod_read_unaligned(section_bytes(
@@ -547,10 +627,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.emitter_count as usize,
         ),
         biome_globals,
-        biome_definitions: clone_typed_section(
-            section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
-            header.biome_count as usize,
-        ),
+        biome_definitions,
         biome_noise_layers: clone_typed_section(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeNoiseLayers),
             header.biome_layer_count as usize,
@@ -588,7 +665,21 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.biome_structure_count as usize,
         ),
         wasm_modules,
+        worldgen_modules,
+        worldgen_config,
+        biome_generators,
+        biome_custom_params,
     })
+}
+
+fn decode_legacy_biome_definitions(raw_bytes: &[u8], count: usize) -> Vec<BiomeDefinition> {
+    let mut output = Vec::with_capacity(count);
+    for chunk in raw_bytes.chunks_exact(48).take(count) {
+        let mut padded = [0u8; 64];
+        padded[..48].copy_from_slice(chunk);
+        output.push(bytemuck::pod_read_unaligned(&padded));
+    }
+    output
 }
 
 pub fn structure_key_equals(buffer: &[u8; STRUCTURE_KEY_CAPACITY], length: u32, key: &str) -> bool {

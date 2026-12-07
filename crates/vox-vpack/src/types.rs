@@ -70,13 +70,16 @@ pub const VMOD_VERSION: u32 = 1;
 
 pub const VPCK_MAGIC: [u8; 4] = *b"VPCK";
 pub const VPCK_VERSION_V2: u32 = 2;
-pub const VPCK_VERSION: u32 = 3;
+pub const VPCK_VERSION_V3: u32 = 3;
+pub const VPCK_VERSION: u32 = 4;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
-pub const VPACK_SECTION_COUNT: usize = 28;
+pub const VPACK_SECTION_COUNT_V3: usize = 28;
+pub const VPACK_SECTION_COUNT: usize = 32;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
-pub const VPACK_HEADER_BYTES: usize = 792;
+pub const VPACK_HEADER_BYTES_V3: usize = 792;
+pub const VPACK_HEADER_BYTES: usize = 860;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;
@@ -240,6 +243,18 @@ pub struct BiomeDefinition {
     pub plant_block_id: u32,
     // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
     pub packed_structures: u32,
+    pub generator_type_id: u32,
+    pub custom_params_size: u32,
+    pub custom_params_address: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct WorldgenProbeGlobals {
+    pub request_address: u64,
+    pub result_address: u64,
+    pub count: u32,
+    pub padding: [u32; 3],
 }
 
 #[repr(C)]
@@ -374,9 +389,13 @@ mod tests {
         assert_eq!(size_of::<HeavyTemplate>(), 16);
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
         assert_eq!(size_of::<BiomeGlobals>(), 48);
-        assert_eq!(size_of::<BiomeDefinition>(), 48);
+        assert_eq!(size_of::<BiomeDefinition>(), 64);
         assert_eq!(offset_of!(BiomeDefinition, plant_block_id), 40);
         assert_eq!(offset_of!(BiomeDefinition, packed_structures), 44);
+        assert_eq!(offset_of!(BiomeDefinition, generator_type_id), 48);
+        assert_eq!(offset_of!(BiomeDefinition, custom_params_size), 52);
+        assert_eq!(offset_of!(BiomeDefinition, custom_params_address), 56);
+        assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert_eq!(size_of::<BiomeNoiseLayer>(), 32);
         assert_eq!(size_of::<TextureMipLevelInfo>(), 24);
         assert_eq!(size_of::<StructureDefinition>(), 64);

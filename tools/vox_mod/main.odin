@@ -157,6 +157,7 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "scripts", ".rs", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "scripts", ".c", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "scripts", ".h", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "worldgen", ".slang", .WORLDGEN_SLANG, &entries, &owned_buffers, &owned_paths)
 
 	encoded_bytes, encode_error := vpack.vmod_encode(manifest.id, manifest.version, entries[:])
 	if encode_error != "" {

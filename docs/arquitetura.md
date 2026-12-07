@@ -304,3 +304,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
 - `crates/vox-engine/src/wasm_runtime.rs` executa handlers `.wasm` via `wasmtime` (`51.0`) em sandbox C-ABI `"env"` com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry`.
 - `tools/vox-mod-studio` inclui a aba `Scripts Wasm` com editor de código C/Rust (`gpui-kit` + Tree-sitter), compilação assíncrona para `.wasm` e vínculo direto a estruturas procedurais.
+
+## Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)
+
+A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).

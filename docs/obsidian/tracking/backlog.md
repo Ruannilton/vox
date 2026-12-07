@@ -61,3 +61,5 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 1. Todo item futuro entra aqui com ID único `BLK-XX`.
 2. Ao iniciar uma feature, mover o item para `docs/obsidian/especificacoes/<slug>/plan.md` + `tasks.md` e remover/atualizar a entrada aqui.
+
+- **BLK-WG-STUDIO — Editor Slang de Worldgen no Vox Mod Studio**: adicionar suporte na aba Scripts/Biomas do `vox-mod-studio` para editar arquivos `worldgen/*.slang`, selecionar `generator` e editar `custom_params` por bioma.

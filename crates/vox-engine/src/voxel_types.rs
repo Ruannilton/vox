@@ -5,7 +5,8 @@ pub use vox_vpack::{
     CoarseStampJob, HeavyTemplate, LightEmitterDefinition, MeshTemplate, PhysicsDefinition,
     SparseTemplateDescriptor, StampChunkJob, StructureDefinition, StructurePaletteEntry,
     StructureParam, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VmeshHeader,
-    VpackData, VpackModInfo, VpackWasmModule,
+    VpackData, VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
+    WorldgenProbeGlobals,
 };
 
 pub const CHUNK_SIZE: i32 = 32;
@@ -54,7 +55,7 @@ pub const BLOCK_DEFINITION_FLAG_TRANSPARENT: u32 = 1;
 pub const BLOCK_DEFINITION_FLAG_NON_SOLID: u32 = 2;
 pub const BLOCK_DEFINITION_FLAG_CAST_SHADOWS: u32 = 4;
 
-pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 50;
+pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 51;
 pub const PUSH_CONSTANTS_SIZE: u32 = 96;
 
 pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 12;
@@ -411,7 +412,9 @@ mod tests {
         assert_eq!(size_of::<MeshTemplate>(), 32);
         assert_eq!(size_of::<VisibleChunk>(), 48);
         assert_eq!(size_of::<EditChunkJob>(), 16);
-        assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 50);
+        assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 51);
+        assert_eq!(size_of::<BiomeDefinition>(), 64);
+        assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert!(size_of::<VoxelPushConstants>() <= 128);
         assert_eq!(size_of::<VoxelPushConstants>(), 96);
         assert_eq!(size_of::<StampChunkJob>(), 16);

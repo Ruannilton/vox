@@ -19,9 +19,12 @@ pub(crate) fn init_pipelines_and_descriptors(
     config: &Config,
     swapchain_format: vk::Format,
     shader_dir: &Path,
+    worldgen_spirv_bytes: &[u8],
     voxel_gpu: &mut VoxelGpu,
 ) -> ash::prelude::VkResult<()> {
     voxel_gpu.shader_module = load_shader_module(&gpu.device, &shader_dir.join("voxel.spv"))?;
+    voxel_gpu.worldgen_shader_module =
+        create_shader_module_from_bytes(&gpu.device, worldgen_spirv_bytes)?;
     voxel_gpu.edit_shader_module = load_shader_module(&gpu.device, &shader_dir.join("edit.spv"))?;
     voxel_gpu.render_shader_module =
         load_shader_module(&gpu.device, &shader_dir.join("render.spv"))?;
@@ -33,8 +36,13 @@ pub(crate) fn init_pipelines_and_descriptors(
 
     voxel_gpu.generation_pipeline = create_compute_pipeline(
         gpu,
-        voxel_gpu.shader_module,
+        voxel_gpu.worldgen_shader_module,
         c"generate_voxels",
+    )?;
+    voxel_gpu.worldgen_probe_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_module,
+        c"probe_worldgen_columns",
     )?;
     voxel_gpu.packing_pipeline = create_compute_pipeline(
         gpu,
@@ -106,7 +114,7 @@ pub(crate) fn init_pipelines_and_descriptors(
 
     voxel_gpu.lod_generate_pipeline = create_compute_pipeline(
         gpu,
-        voxel_gpu.lod_shader_module,
+        voxel_gpu.worldgen_shader_module,
         c"lod_generate",
     )?;
     voxel_gpu.coarse_stamp_pipeline = create_compute_pipeline(
@@ -297,6 +305,19 @@ pub(crate) fn create_composite_pipeline(
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
+}
+
+pub(crate) fn create_shader_module_from_bytes(
+    device: &ash::Device,
+    bytes: &[u8],
+) -> ash::prelude::VkResult<vk::ShaderModule> {
+    assert!(bytes.len() % 4 == 0, "SPIR-V deve ser multiplo de 4 bytes");
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
+    unsafe { device.create_shader_module(&create_info, None) }
 }
 
 pub(crate) fn load_shader_module(
@@ -523,6 +544,7 @@ fn create_and_update_descriptor_set(
     binding_buffers[47] = voxel_gpu.full_stamp_edits.handle;
     binding_buffers[48] = voxel_gpu.coarse_stamp_jobs.handle;
     binding_buffers[49] = voxel_gpu.coarse_stamp_cells.handle;
+    binding_buffers[50] = voxel_gpu.worldgen_probe_globals.handle;
 
     let mut buffer_infos = [vk::DescriptorBufferInfo::default(); DESCRIPTOR_SET_BINDING_COUNT];
     for (index, &buffer_handle) in binding_buffers.iter().enumerate() {

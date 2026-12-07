@@ -632,3 +632,10 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **SDK Rust**: `sdk/rust/vox_mod_sdk.rs` (`rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2`).
 - **ABI `"env"`**: exports `"memory"` (obrigatório) e opcionais `mod_on_generate`, `mod_on_event`, `mod_on_unload`; imports `host_palette_block`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch` (`EmittedVoxel` 16 B), `host_set_world_voxel`, `host_schedule_tick`, `host_log`.
 - **Vox Mod Studio**: aba `Scripts Wasm` permite criar, editar (C/Rust com syntax highlighting), compilar para `.wasm`, inspecionar exports e vincular a estruturas procedurais exportáveis em `.vmod`.
+
+## Worldgen Customizável em Slang (`.vpack` v4)
+
+- **Estrutura de um mod de worldgen**: coloque arquivos `.slang` em `mods/<id>/worldgen/` importando `worldgen_api` e implementando `IBiomeGenerator` e/ou `IWorldPipeline`.
+- **Manifesto (`mod.json`)**: campos opcionais `worldgen.pipeline` e `worldgen.default_biome_generator` (ordem de carga no `vox-pack` define prioridade).
+- **Biomas (`biomes/*.json`)**: campos opcionais `generator` (`"mod:StructName"`) e `custom_params` (array numérico `f32` exposto via BDA em `BiomeDefinition.custom_params_address`).
+- **Cache**: `bin/cache/worldgen/worldgen_<hash>.spv` é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.

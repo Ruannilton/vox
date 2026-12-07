@@ -56,6 +56,7 @@ import lib.gpu_types;
 [[vk::binding(47, 0)]] StructuredBuffer<uint>                       stamp_edits;
 [[vk::binding(48, 0)]] StructuredBuffer<CoarseStampJob>             coarse_stamp_jobs;
 [[vk::binding(49, 0)]] StructuredBuffer<uint>                       coarse_stamp_cells;
+[[vk::binding(50, 0)]] StructuredBuffer<WorldgenProbeGlobals>       worldgen_probe_globals;
 
 [[vk::binding(0, 1)]]  RWTexture2D<float4>        gbuffer0_image;
 [[vk::binding(1, 1)]]  RWTexture2D<float4>        gbuffer1_image;

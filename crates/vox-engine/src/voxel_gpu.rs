@@ -56,6 +56,12 @@ pub struct VoxelGpu {
     pub biome_definitions: GpuBuffer,
     pub biome_noise_layers: GpuBuffer,
     pub biome_globals: GpuBuffer,
+    pub biome_custom_params: GpuBuffer,
+    pub worldgen_probe_globals: GpuBuffer,
+    pub worldgen_probe_requests: GpuBuffer,
+    pub worldgen_probe_results: GpuBuffer,
+    pub worldgen_probe_request_address: u64,
+    pub worldgen_probe_result_address: u64,
     pub target_highlight_ubo: GpuBuffer,
     pub target_highlight_alignment: vk::DeviceSize,
     pub chunk_grid: GpuBuffer,
@@ -90,12 +96,14 @@ pub struct VoxelGpu {
     pub descriptor_pool: vk::DescriptorPool,
     pub descriptor_set: vk::DescriptorSet,
     pub shader_module: vk::ShaderModule,
+    pub worldgen_shader_module: vk::ShaderModule,
     pub edit_shader_module: vk::ShaderModule,
     pub render_shader_module: vk::ShaderModule,
     pub heavy_shader_module: vk::ShaderModule,
     pub lod_shader_module: vk::ShaderModule,
     pub light_shader_module: vk::ShaderModule,
     pub generation_pipeline: vk::Pipeline,
+    pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
     pub stamp_pipeline: vk::Pipeline,
     pub edit_pipeline: vk::Pipeline,
@@ -132,6 +140,9 @@ pub struct VoxelGpu {
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_pool: vk::CommandPool,
     pub coarse_command_buffers: Vec<vk::CommandBuffer>,
+    pub worldgen_probe_command_pool: vk::CommandPool,
+    pub worldgen_probe_command_buffer: vk::CommandBuffer,
+    pub worldgen_probe_fence: vk::Fence,
 }
 
 impl VoxelGpu {
@@ -165,6 +176,19 @@ impl VoxelGpu {
             .command_buffer_count(COARSE_BATCHES_IN_FLIGHT as u32);
         let coarse_command_buffers =
             unsafe { gpu.device.allocate_command_buffers(&coarse_allocate_info)? };
+
+        let worldgen_probe_command_pool =
+            unsafe { gpu.device.create_command_pool(&pool_info, None)? };
+        let probe_allocate_info = vk::CommandBufferAllocateInfo::default()
+            .command_pool(worldgen_probe_command_pool)
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_buffer_count(1);
+        let worldgen_probe_command_buffer =
+            unsafe { gpu.device.allocate_command_buffers(&probe_allocate_info)?[0] };
+        let worldgen_probe_fence = unsafe {
+            gpu.device
+                .create_fence(&vk::FenceCreateInfo::default(), None)?
+        };
 
         let alignment = (256 as vk::DeviceSize).max(gpu.min_uniform_buffer_offset_alignment);
 
@@ -517,6 +541,38 @@ impl VoxelGpu {
             size_of::<BiomeGlobals>() as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
+        let biome_custom_params = GpuBuffer::create(
+            gpu,
+            (assets.biome_custom_params.len() as u64).max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let worldgen_probe_globals = GpuBuffer::create_host_sequential(
+            gpu,
+            size_of::<crate::voxel_types::WorldgenProbeGlobals>() as u64,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+        )?;
+        let worldgen_probe_requests = GpuBuffer::create_host_sequential(
+            gpu,
+            4096 * (size_of::<[i32; 2]>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let worldgen_probe_results = GpuBuffer::create_host_random(
+            gpu,
+            4096 * (size_of::<[u32; 2]>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let worldgen_probe_request_address = unsafe {
+            gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(worldgen_probe_requests.handle),
+            )
+        };
+        let worldgen_probe_result_address = unsafe {
+            gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(worldgen_probe_results.handle),
+            )
+        };
 
         let sparse_template_descriptors = GpuBuffer::create(
             gpu,
@@ -630,6 +686,12 @@ impl VoxelGpu {
             biome_definitions,
             biome_noise_layers,
             biome_globals,
+            biome_custom_params,
+            worldgen_probe_globals,
+            worldgen_probe_requests,
+            worldgen_probe_results,
+            worldgen_probe_request_address,
+            worldgen_probe_result_address,
             target_highlight_ubo,
             target_highlight_alignment: alignment,
             chunk_grid,
@@ -664,12 +726,14 @@ impl VoxelGpu {
             descriptor_pool: vk::DescriptorPool::null(),
             descriptor_set: vk::DescriptorSet::null(),
             shader_module: vk::ShaderModule::null(),
+            worldgen_shader_module: vk::ShaderModule::null(),
             edit_shader_module: vk::ShaderModule::null(),
             render_shader_module: vk::ShaderModule::null(),
             heavy_shader_module: vk::ShaderModule::null(),
             lod_shader_module: vk::ShaderModule::null(),
             light_shader_module: vk::ShaderModule::null(),
             generation_pipeline: vk::Pipeline::null(),
+            worldgen_probe_pipeline: vk::Pipeline::null(),
             packing_pipeline: vk::Pipeline::null(),
             stamp_pipeline: vk::Pipeline::null(),
             edit_pipeline: vk::Pipeline::null(),
@@ -706,12 +770,53 @@ impl VoxelGpu {
             compute_command_buffers,
             coarse_command_pool,
             coarse_command_buffers,
+            worldgen_probe_command_pool,
+            worldgen_probe_command_buffer,
+            worldgen_probe_fence,
         };
 
-        upload_initial_assets(gpu, config, assets, &mut voxel_gpu)?;
-        init_pipelines_and_descriptors(gpu, config, swapchain_format, shader_dir, &mut voxel_gpu)?;
+        let linked_worldgen = crate::slang_linker::link_worldgen_shaders(shader_dir, assets)
+            .unwrap_or_else(|error| {
+                panic!("falha ao linkar shaders worldgen Slang: {}", error);
+            });
+
+        upload_initial_assets(
+            gpu,
+            config,
+            assets,
+            &linked_worldgen.biome_generator_ids,
+            &mut voxel_gpu,
+        )?;
+        init_pipelines_and_descriptors(
+            gpu,
+            config,
+            swapchain_format,
+            shader_dir,
+            &linked_worldgen.spirv_bytes,
+            &mut voxel_gpu,
+        )?;
         info!("Recursos GPU do voxel engine inicializados");
         Ok(voxel_gpu)
+    }
+
+    pub fn probe_worldgen_columns(
+        &self,
+        gpu: &GpuContext,
+        columns: &[[i32; 2]],
+    ) -> Vec<(u32, u32)> {
+        probe_worldgen_columns_raw(
+            gpu,
+            self.descriptor_set,
+            self.worldgen_probe_pipeline,
+            self.worldgen_probe_command_buffer,
+            self.worldgen_probe_fence,
+            self.worldgen_probe_globals.mapped_ptr,
+            self.worldgen_probe_requests.mapped_ptr,
+            self.worldgen_probe_results.mapped_ptr,
+            self.worldgen_probe_request_address,
+            self.worldgen_probe_result_address,
+            columns,
+        )
     }
 
     pub fn recreate_composite_pipeline(
@@ -768,6 +873,7 @@ impl VoxelGpu {
                 &mut self.edit_pipeline,
                 &mut self.stamp_pipeline,
                 &mut self.packing_pipeline,
+                &mut self.worldgen_probe_pipeline,
                 &mut self.generation_pipeline,
             ] {
                 if *pipeline != vk::Pipeline::null() {
@@ -781,12 +887,23 @@ impl VoxelGpu {
                 &mut self.heavy_shader_module,
                 &mut self.render_shader_module,
                 &mut self.edit_shader_module,
+                &mut self.worldgen_shader_module,
                 &mut self.shader_module,
             ] {
                 if *module != vk::ShaderModule::null() {
                     gpu.device.destroy_shader_module(*module, None);
                     *module = vk::ShaderModule::null();
                 }
+            }
+            if self.worldgen_probe_fence != vk::Fence::null() {
+                gpu.device.destroy_fence(self.worldgen_probe_fence, None);
+                self.worldgen_probe_fence = vk::Fence::null();
+            }
+            if self.worldgen_probe_command_pool != vk::CommandPool::null() {
+                gpu.device
+                    .destroy_command_pool(self.worldgen_probe_command_pool, None);
+                self.worldgen_probe_command_pool = vk::CommandPool::null();
+                self.worldgen_probe_command_buffer = vk::CommandBuffer::null();
             }
             if self.coarse_command_pool != vk::CommandPool::null() {
                 gpu.device
@@ -832,6 +949,10 @@ impl VoxelGpu {
         self.sparse_template_descriptors.destroy(gpu);
         self.chunk_grid.destroy(gpu);
         self.target_highlight_ubo.destroy(gpu);
+        self.worldgen_probe_results.destroy(gpu);
+        self.worldgen_probe_requests.destroy(gpu);
+        self.worldgen_probe_globals.destroy(gpu);
+        self.biome_custom_params.destroy(gpu);
         self.biome_globals.destroy(gpu);
         self.biome_noise_layers.destroy(gpu);
         self.biome_definitions.destroy(gpu);
@@ -863,4 +984,89 @@ impl VoxelGpu {
         self.generation_jobs.destroy(gpu);
         self.scratch.destroy(gpu);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn probe_worldgen_columns_raw(
+    gpu: &GpuContext,
+    descriptor_set: vk::DescriptorSet,
+    probe_pipeline: vk::Pipeline,
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    globals_ptr: *mut u8,
+    requests_ptr: *mut u8,
+    results_ptr: *mut u8,
+    request_address: u64,
+    result_address: u64,
+    columns: &[[i32; 2]],
+) -> Vec<(u32, u32)> {
+    let _zone = vox_tracy::zone_span("worldgen_gpu_probe");
+    if columns.is_empty() {
+        return Vec::new();
+    }
+    let mut output = Vec::with_capacity(columns.len());
+    let dynamic_offsets = [0u32, 0u32];
+
+    for chunk in columns.chunks(4096) {
+        let count = chunk.len() as u32;
+        unsafe {
+            let req_slice = std::slice::from_raw_parts_mut(requests_ptr as *mut [i32; 2], chunk.len());
+            req_slice.copy_from_slice(chunk);
+            *(globals_ptr as *mut crate::voxel_types::WorldgenProbeGlobals) =
+                crate::voxel_types::WorldgenProbeGlobals {
+                    request_address,
+                    result_address,
+                    count,
+                    padding: [0; 3],
+                };
+
+            let _ = gpu
+                .device
+                .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty());
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            let _ = gpu.device.begin_command_buffer(command_buffer, &begin_info);
+            gpu.device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                gpu.compute_pipeline_layout,
+                0,
+                &[descriptor_set],
+                &dynamic_offsets,
+            );
+            gpu.device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                probe_pipeline,
+            );
+            gpu.device
+                .cmd_dispatch(command_buffer, count.div_ceil(64), 1, 1);
+
+            let memory_barrier = vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+                .dst_access_mask(vk::AccessFlags2::HOST_READ);
+            let memory_barriers = [memory_barrier];
+            let dependency_info = vk::DependencyInfo::default().memory_barriers(&memory_barriers);
+            gpu.device
+                .cmd_pipeline_barrier2(command_buffer, &dependency_info);
+            let _ = gpu.device.end_command_buffer(command_buffer);
+
+            let command_buffers = [command_buffer];
+            let submit_info = vk::SubmitInfo::default().command_buffers(&command_buffers);
+            {
+                let queue = gpu.queues.compute.queue.lock();
+                let _ = gpu.device.queue_submit(*queue, &[submit_info], fence);
+            }
+            let _ = gpu.device.wait_for_fences(&[fence], true, u64::MAX);
+            let _ = gpu.device.reset_fences(&[fence]);
+
+            let res_slice = std::slice::from_raw_parts(results_ptr as *const [u32; 2], chunk.len());
+            for &[height, biome_index] in res_slice {
+                output.push((height, biome_index));
+            }
+        }
+    }
+    output
 }

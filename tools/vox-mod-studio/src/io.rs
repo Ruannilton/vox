@@ -301,6 +301,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
     for entry in archive.entries {
         match entry.kind {
             VmodEntryKind::Manifest => {}
+            VmodEntryKind::WorldgenSlang => {}
             VmodEntryKind::TexturePng => {
                 let logical = entry
                     .path

@@ -162,3 +162,13 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Simulação de Eventos, Modo Gameplay e Estruturas Dinâmicas (`tools/vox-mod-studio`)**:
   - `wasm_simulator.rs` executa scripts `.wasm` via `wasmtime` dentro da aba **Estruturas** (`[EST]` estáticas e `[DIN]` dinâmicas/procedurais), suportando `on_generate`, `on_load`, `on_tick` (`Play`, `Pause`, `Stop / Restart` + período configurável em ms) e **Modo Gameplay** (clique esquerdo remove disparando `on_broken`, clique direito rápido adiciona disparando `on_replaced`, scroll troca o bloco selecionado e `ESC` sai restaurando o estado anterior).
 - **`core:procedural_tree` via `.vmod`**: o gerador procedural de árvores foi migrado da engine nativa (`structure_tree.rs` removido) para [procedural_tree.rs](file:///d:/Dev/projects/vox/mods/core/scripts/procedural_tree.rs) / `procedural_tree.wasm` em `mods/core/scripts/`, empacotado em `bin/mods/core.vmod` → `bin/game.vpack` e carregado dinamicamente via `wasmtime`.
+
+---
+
+## 11. Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)
+
+- **Contrato na Engine (`src/assets/shaders/`)**: `worldgen_api.slang` define `[anyValueSize(16)] interface IBiomeGenerator`, `interface IWorldPipeline`, `extern struct ActiveWorldPipeline`, `extern static const bool HAS_DYNAMIC_BIOME_DISPATCH` e `extern struct SingleBiomeGenerator`. Os kernels `worldgen_chunk.slang` (`generate_voxels`), `worldgen_lod.slang` (`lod_generate`) e `worldgen_probe.slang` (`probe_worldgen_columns`) consomem apenas `worldgen_api`.
+- **Geração Padrão no Mod `core`**: `mods/core/worldgen/layered_biome.slang` (`CoreLayeredBiomeGen`) e `mods/core/worldgen/climate_pipeline.slang` (`CoreClimatePipeline`) são declarados em `mods/core/mod.json` (`worldgen.pipeline` e `worldgen.default_biome_generator`).
+- **Formatos `.vmod` / `.vpack` v4**: `VmodEntryKind::WorldgenSlang = 11`; `.vpack` v4 (header `860 B`, `32` seções, decode retrocompatível v2/v3) adiciona `WorldgenModules`, `WorldgenConfig`, `BiomeGenerators` e `BiomeCustomParams`, expandindo `BiomeDefinition` para `64 B` (`generator_type_id`, `custom_params_size`, `custom_params_address` BDA).
+- **Linker Slang no Host (`crates/vox-engine/src/slang_linker.rs`)**: linka os módulos Slang do `.vpack` via `slangc` com `-conformance` (quando há >1 gerador) e especialização estática (`HAS_DYNAMIC_BIOME_DISPATCH = false`) quando há gerador único, valida via `rspirv-reflect` e armazena em cache (`bin/cache/worldgen/worldgen_<hash>.spv`).
+- **Paridade CPU ↔ GPU**: `probe_worldgen_columns` (`binding 50`, `WorldgenProbeGlobals` 32 B) consulta alturas/biomas na GPU para o spawn inicial (`main.rs`) e para ancoragem de estruturas/multiblocks (`voxel_worker.rs` / `voxel_lod.rs` / `voxel_multiblock.rs`).

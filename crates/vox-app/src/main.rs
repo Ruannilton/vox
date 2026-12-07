@@ -50,7 +50,6 @@ use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::{GpuContext, SwapchainState};
 use vox_framegraph::ExecutorHooks;
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiRenderInfo, UiSetup, UiSystem};
-use vox_vpack::worldgen_column_cpu;
 
 #[global_allocator]
 static GLOBAL_ALLOCATOR: vox_tracy::TracingGlobalAllocator =
@@ -861,16 +860,15 @@ impl ApplicationHandler for VoxApp {
             }
         };
 
+        let surface_height = voxel_gpu
+            .probe_worldgen_columns(&gpu, &[[0, 0]])
+            .first()
+            .map(|&(height, _)| height)
+            .unwrap_or(32);
+
         let voxel_engine =
             VoxelEngine::start(Arc::clone(&gpu), &voxel_gpu, &self.config, &self.assets);
 
-        let (surface_height, _) = worldgen_column_cpu(
-            self.assets.biomes.globals,
-            &self.assets.biomes.biomes,
-            &self.assets.biomes.layers,
-            0,
-            0,
-        );
         let spawn_position = Vec3::new(0.5, surface_height as f32 + PLAYER_EYE_HEIGHT + 2.0, 0.5);
         self.ecs.spawn_player(
             &voxel_engine,

@@ -196,7 +196,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 
 	built_structures := build_structures(resolved)
 
-	biomes, biome_layers, biome_structures := build_biomes(resolved, built_structures.index_by_name)
+	biomes, biome_layers, biome_structures, biome_generators, biome_custom_params := build_biomes(resolved, built_structures.index_by_name)
 	biome_globals := resolved.worldgen
 	biome_globals.num_biomas = u32(len(biomes))
 	biome_globals.num_camadas_total = u32(len(biome_layers))
@@ -238,6 +238,24 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 	}
 
+	worldgen_modules_slice: []vpack.VpackWorldgenModule = nil
+	if len(resolved.worldgen_modules) > 0 {
+		sorted_wg_names := make([]string, len(resolved.worldgen_modules), context.temp_allocator)
+		for module_entry, index in resolved.worldgen_modules {
+			sorted_wg_names[index] = module_entry.module_name
+		}
+		slice.sort(sorted_wg_names)
+		worldgen_modules_slice = make([]vpack.VpackWorldgenModule, len(sorted_wg_names))
+		for module_name, index in sorted_wg_names {
+			module_index := resolved.worldgen_module_index[module_name]
+			module_entry := resolved.worldgen_modules[module_index]
+			worldgen_modules_slice[index] = vpack.VpackWorldgenModule {
+				module_name  = strings.clone(module_entry.module_name),
+				slang_source = strings.clone(module_entry.slang_source),
+			}
+		}
+	}
+
 	return vpack.VpackData {
 		mods                      = mods_copy,
 		block_names               = block_names,
@@ -267,6 +285,13 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_params          = built_structures.params,
 		biome_structures          = biome_structures,
 		wasm_modules              = wasm_modules_slice,
+		worldgen_modules          = worldgen_modules_slice,
+		worldgen_config           = vpack.VpackWorldgenConfig {
+			pipeline_name           = strings.clone(resolved.worldgen_pipeline),
+			default_biome_generator = strings.clone(resolved.worldgen_default_biome_generator),
+		},
+		biome_generators          = biome_generators,
+		biome_custom_params       = biome_custom_params,
 	}
 }
 
@@ -1191,7 +1216,7 @@ validate_built_structures_and_biomes :: proc(
 build_biomes :: proc(
 	resolved: ^ResolvedPack,
 	structure_index_by_name: map[string]u32,
-) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer, []vpack.BiomeStructureEntry) {
+) -> ([]vpack.BiomeDefinition, []vpack.BiomeNoiseLayer, []vpack.BiomeStructureEntry, []string, []u8) {
 	if len(resolved.biomes) == 0 {
 		fatal("nenhum bioma definido nos mods carregados")
 	}
@@ -1199,6 +1224,8 @@ build_biomes :: proc(
 	biomes := make([]vpack.BiomeDefinition, len(resolved.biomes))
 	layers := make([dynamic]vpack.BiomeNoiseLayer, 0, len(resolved.biomes) * 2)
 	biome_structures := make([dynamic]vpack.BiomeStructureEntry)
+	biome_generators := make([]string, len(resolved.biomes))
+	biome_custom_params := make([dynamic]u8)
 
 	for biome_entry, biome_index in resolved.biomes {
 		context_label := fmt.tprintf("bioma '{}'", biome_entry.canonical_name)
@@ -1326,6 +1353,46 @@ build_biomes :: proc(
 		}
 		packed_structures := (first_structure_entry & 0xFFFF) | ((structure_entry_count & 0xFFFF) << 16)
 
+		generator_name := resolved.worldgen_default_biome_generator
+		if gen_value, has_gen := fields["generator"]; has_gen && gen_value != nil {
+			parsed_gen, is_gen_str := gen_value.(string)
+			if !is_gen_str || strings.trim_space(parsed_gen) == "" {
+				fatal("{}: 'generator' deve ser string não vazia", context_label)
+			}
+			generator_name = strings.trim_space(parsed_gen)
+		}
+		biome_generators[biome_index] = strings.clone(generator_name)
+
+		custom_params_offset := u64(0)
+		custom_params_size := u32(0)
+		if params_value, has_params := fields["custom_params"]; has_params && params_value != nil {
+			params_array, is_params_array := params_value.(json.Array)
+			if !is_params_array {
+				fatal("{}: 'custom_params' deve ser array numérico", context_label)
+			}
+			if len(params_array) > 0 {
+				for len(biome_custom_params) % 16 != 0 {
+					append(&biome_custom_params, 0)
+				}
+				custom_params_offset = u64(len(biome_custom_params))
+				for param_val, param_idx in params_array {
+					num_val, is_num := json_number(param_val)
+					if !is_num {
+						fatal("{}: custom_params[{}] deve ser numérico", context_label, param_idx)
+					}
+					f32_val := f32(num_val)
+					f32_bytes := transmute([4]u8)f32_val
+					for b in f32_bytes {
+						append(&biome_custom_params, b)
+					}
+				}
+				custom_params_size = u32(len(params_array) * 4)
+				for len(biome_custom_params) % 16 != 0 {
+					append(&biome_custom_params, 0)
+				}
+			}
+		}
+
 		biomes[biome_index] = vpack.BiomeDefinition {
 			centro_climatico           = {f32(temperature), f32(humidity)},
 			altura_base                = clamp(f32(base_height_val), vpack.BIOME_MIN_HEIGHT, vpack.BIOME_MAX_HEIGHT),
@@ -1338,6 +1405,9 @@ build_biomes :: proc(
 			flags                      = flags,
 			plant_block_id             = plant_block_id,
 			packed_structures          = packed_structures,
+			generator_type_id          = 0,
+			custom_params_size         = custom_params_size,
+			custom_params_address      = custom_params_offset,
 		}
 	}
 
@@ -1348,7 +1418,14 @@ build_biomes :: proc(
 		delete(biome_structures)
 	}
 
-	return biomes, layers[:], biome_structures_slice
+	biome_custom_params_slice: []u8 = nil
+	if len(biome_custom_params) > 0 {
+		biome_custom_params_slice = biome_custom_params[:]
+	} else {
+		delete(biome_custom_params)
+	}
+
+	return biomes, layers[:], biome_structures_slice, biome_generators, biome_custom_params_slice
 }
 
 @(private="file")

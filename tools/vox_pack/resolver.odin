@@ -8,12 +8,14 @@ import "core:strings"
 import vpack "../vpack"
 
 ModWorldgenConfig :: struct {
-	seed:                  Maybe(i64)    `json:"seed"`,
-	distortion_strength:   Maybe(f64)    `json:"distortion_strength"`,
-	transition_threshold:  Maybe(f64)    `json:"transition_threshold"`,
-	temperature_frequency: Maybe(f64)    `json:"temperature_frequency"`,
-	humidity_frequency:    Maybe(f64)    `json:"humidity_frequency"`,
-	world_offset:          Maybe([2]f64) `json:"world_offset"`,
+	pipeline:                Maybe(string)  `json:"pipeline"`,
+	default_biome_generator: Maybe(string)  `json:"default_biome_generator"`,
+	seed:                    Maybe(i64)     `json:"seed"`,
+	distortion_strength:     Maybe(f64)     `json:"distortion_strength"`,
+	transition_threshold:    Maybe(f64)     `json:"transition_threshold"`,
+	temperature_frequency:   Maybe(f64)     `json:"temperature_frequency"`,
+	humidity_frequency:      Maybe(f64)     `json:"humidity_frequency"`,
+	world_offset:            Maybe([2]f64)  `json:"world_offset"`,
 }
 
 ModManifestFull :: struct {
@@ -76,21 +78,32 @@ ResolvedWasmEntry :: struct {
 	content_hash:   u64,
 }
 
+ResolvedWorldgenModuleEntry :: struct {
+	module_name:  string,
+	owner_mod:    string,
+	slang_source: string,
+	content_hash: u64,
+}
+
 ResolvedPack :: struct {
-	mods:            []vpack.VpackModInfo,
-	worldgen:        vpack.BiomeGlobals,
-	textures:        map[string]ResolvedTextureEntry,
-	meshes:          map[string]ResolvedMeshEntry,
-	emitters:        map[string]ResolvedEmitterEntry,
-	blocks:          [dynamic]ResolvedBlockEntry,
-	block_index:     map[string]int,
-	biomes:          [dynamic]ResolvedBiomeEntry,
-	biome_index:     map[string]int,
-	structures:      [dynamic]ResolvedStructureEntry,
-	structure_index: map[string]int,
-	wasm_modules:    [dynamic]ResolvedWasmEntry,
-	wasm_index:      map[string]int,
-	block_id_order:  [dynamic]int,
+	mods:                            []vpack.VpackModInfo,
+	worldgen:                        vpack.BiomeGlobals,
+	worldgen_pipeline:               string,
+	worldgen_default_biome_generator: string,
+	textures:                        map[string]ResolvedTextureEntry,
+	meshes:                          map[string]ResolvedMeshEntry,
+	emitters:                        map[string]ResolvedEmitterEntry,
+	blocks:                          [dynamic]ResolvedBlockEntry,
+	block_index:                     map[string]int,
+	biomes:                          [dynamic]ResolvedBiomeEntry,
+	biome_index:                     map[string]int,
+	structures:                      [dynamic]ResolvedStructureEntry,
+	structure_index:                 map[string]int,
+	wasm_modules:                    [dynamic]ResolvedWasmEntry,
+	wasm_index:                      map[string]int,
+	worldgen_modules:                [dynamic]ResolvedWorldgenModuleEntry,
+	worldgen_module_index:           map[string]int,
+	block_id_order:                  [dynamic]int,
 }
 
 load_all_vmods :: proc(vmod_paths: []string) -> []LoadedMod {
@@ -159,6 +172,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.structure_index = make(map[string]int, 16)
 	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
 	resolved.wasm_index = make(map[string]int, 8)
+	resolved.worldgen_modules = make([dynamic]ResolvedWorldgenModuleEntry, 0, 8)
+	resolved.worldgen_module_index = make(map[string]int, 8)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -175,7 +190,7 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 			mod_id      = strings.clone(mod_id),
 			mod_version = strings.clone(mod_entry.archive.mod_version),
 		}
-		apply_worldgen_config(&resolved.worldgen, mod_entry.manifest.worldgen, mod_id)
+		apply_worldgen_config(&resolved, mod_entry.manifest.worldgen, mod_id)
 
 		for entry in mod_entry.archive.entries {
 			#partial switch entry.kind {
@@ -189,6 +204,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_emitters(&resolved, mod_id, entry)
 			case .WASM_MODULE:
 				register_wasm_module(&resolved, mod_id, entry)
+			case .WORLDGEN_SLANG:
+				register_worldgen_module(&resolved, mod_id, entry)
 			}
 		}
 	}
@@ -233,14 +250,29 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.structure_index)
 	delete(resolved.wasm_modules)
 	delete(resolved.wasm_index)
+	delete(resolved.worldgen_modules)
+	delete(resolved.worldgen_module_index)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }
 
 @(private="file")
-apply_worldgen_config :: proc(globals: ^vpack.BiomeGlobals, config_maybe: Maybe(ModWorldgenConfig), mod_id: string) {
+apply_worldgen_config :: proc(resolved: ^ResolvedPack, config_maybe: Maybe(ModWorldgenConfig), mod_id: string) {
 	if config_maybe == nil do return
 	cfg := config_maybe.?
+	globals := &resolved.worldgen
+	if cfg.pipeline != nil {
+		pipeline_name := strings.trim_space(cfg.pipeline.?)
+		if pipeline_name != "" {
+			resolved.worldgen_pipeline = pipeline_name
+		}
+	}
+	if cfg.default_biome_generator != nil {
+		gen_name := strings.trim_space(cfg.default_biome_generator.?)
+		if gen_name != "" {
+			resolved.worldgen_default_biome_generator = gen_name
+		}
+	}
 	if cfg.seed != nil {
 		seed := cfg.seed.?
 		if seed < 0 || seed > i64(max(u32)) do fatal("mod '{}': worldgen.seed fora de 0..u32", mod_id)
@@ -331,6 +363,35 @@ register_wasm_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpa
 		new_index := len(resolved.wasm_modules)
 		append(&resolved.wasm_modules, record)
 		resolved.wasm_index[canonical_name] = new_index
+	}
+}
+
+@(private="file")
+register_worldgen_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	relative := strings.trim_prefix(entry.path, "worldgen/")
+	stem := strings.trim_suffix(relative, ".slang")
+	raw_name := fmt.tprintf("mod_{}_{}", mod_id, stem)
+	builder := strings.builder_make(context.temp_allocator)
+	for ch in raw_name {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
+			strings.write_rune(&builder, ch)
+		} else {
+			strings.write_byte(&builder, '_')
+		}
+	}
+	module_name := strings.to_string(builder)
+	record := ResolvedWorldgenModuleEntry {
+		module_name  = module_name,
+		owner_mod    = mod_id,
+		slang_source = string(entry.data),
+		content_hash = entry.content_hash,
+	}
+	if existing_index, exists := resolved.worldgen_module_index[module_name]; exists {
+		resolved.worldgen_modules[existing_index] = record
+	} else {
+		new_index := len(resolved.worldgen_modules)
+		append(&resolved.worldgen_modules, record)
+		resolved.worldgen_module_index[module_name] = new_index
 	}
 }
 

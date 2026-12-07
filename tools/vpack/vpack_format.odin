@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 28
+VPACK_SECTION_COUNT :: 32
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -37,6 +37,10 @@ VpackSectionId :: enum u32 {
 	STRUCTURE_PARAMS          = 25,
 	BIOME_STRUCTURES          = 26,
 	WASM_MODULES              = 27,
+	WORLDGEN_MODULES          = 28,
+	WORLDGEN_CONFIG           = 29,
+	BIOME_GENERATORS          = 30,
+	BIOME_CUSTOM_PARAMS       = 31,
 }
 
 VpackSection :: struct #packed {
@@ -70,6 +74,7 @@ VpackHeader :: struct #packed {
 	structure_param_count:      u32,
 	biome_structure_count:      u32,
 	wasm_module_count:          u32,
+	worldgen_module_count:      u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -113,10 +118,14 @@ VpackData :: struct {
 	structure_params:          []StructureParam,
 	biome_structures:          []BiomeStructureEntry,
 	wasm_modules:              []VpackWasmModule,
+	worldgen_modules:          []VpackWorldgenModule,
+	worldgen_config:           VpackWorldgenConfig,
+	biome_generators:          []string,
+	biome_custom_params:       []u8,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 792)
+#assert(size_of(VpackHeader) == 860)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -149,6 +158,17 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	if wasm_err != "" {
 		return nil, wasm_err
 	}
+	worldgen_modules_bytes := encode_worldgen_modules(data.worldgen_modules, context.temp_allocator)
+	worldgen_config_strings := [2]string{
+		data.worldgen_config.pipeline_name,
+		data.worldgen_config.default_biome_generator,
+	}
+	worldgen_config_bytes := encode_string_table(worldgen_config_strings[:], context.temp_allocator)
+	biome_generators_slice := data.biome_generators
+	if len(biome_generators_slice) == 0 && len(data.biome_definitions) > 0 {
+		biome_generators_slice = make([]string, len(data.biome_definitions), context.temp_allocator)
+	}
+	biome_generators_bytes := encode_string_table(biome_generators_slice, context.temp_allocator)
 
 	section_payloads: [VPACK_SECTION_COUNT][]u8
 	section_payloads[VpackSectionId.MOD_MANIFESTS] = mod_manifests_bytes
@@ -180,6 +200,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.STRUCTURE_PARAMS] = slice.to_bytes(data.structure_params)
 	section_payloads[VpackSectionId.BIOME_STRUCTURES] = slice.to_bytes(data.biome_structures)
 	section_payloads[VpackSectionId.WASM_MODULES] = wasm_modules_bytes
+	section_payloads[VpackSectionId.WORLDGEN_MODULES] = worldgen_modules_bytes
+	section_payloads[VpackSectionId.WORLDGEN_CONFIG] = worldgen_config_bytes
+	section_payloads[VpackSectionId.BIOME_GENERATORS] = biome_generators_bytes
+	section_payloads[VpackSectionId.BIOME_CUSTOM_PARAMS] = data.biome_custom_params
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -206,6 +230,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		structure_param_count     = u32(len(data.structure_params)),
 		biome_structure_count     = u32(len(data.biome_structures)),
 		wasm_module_count         = u32(len(data.wasm_modules)),
+		worldgen_module_count     = u32(len(data.worldgen_modules)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -384,6 +409,25 @@ vpack_decode :: proc(
 		return {}, wasm_modules_err
 	}
 
+	worldgen_modules, worldgen_modules_err := decode_worldgen_modules(section_bytes(raw_data_bytes, &header, .WORLDGEN_MODULES), int(header.worldgen_module_count), allocator)
+	if worldgen_modules_err != "" {
+		return {}, worldgen_modules_err
+	}
+	worldgen_config_pairs, worldgen_config_err := decode_string_table(section_bytes(raw_data_bytes, &header, .WORLDGEN_CONFIG), 2, allocator)
+	if worldgen_config_err != "" {
+		return {}, worldgen_config_err
+	}
+	worldgen_config := VpackWorldgenConfig {
+		pipeline_name           = worldgen_config_pairs[0],
+		default_biome_generator = worldgen_config_pairs[1],
+	}
+	delete(worldgen_config_pairs, allocator)
+	biome_generators, biome_generators_err := decode_string_table(section_bytes(raw_data_bytes, &header, .BIOME_GENERATORS), int(header.biome_count), allocator)
+	if biome_generators_err != "" {
+		return {}, biome_generators_err
+	}
+	biome_custom_params := slice.clone(section_bytes(raw_data_bytes, &header, .BIOME_CUSTOM_PARAMS), allocator)
+
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
 	mem.copy(&biome_globals, raw_data(biome_globals_bytes), size_of(BiomeGlobals))
@@ -419,6 +463,10 @@ vpack_decode :: proc(
 		structure_params          = clone_typed_section(StructureParam, section_bytes(raw_data_bytes, &header, .STRUCTURE_PARAMS), int(header.structure_param_count), allocator),
 		biome_structures          = clone_typed_section(BiomeStructureEntry, section_bytes(raw_data_bytes, &header, .BIOME_STRUCTURES), int(header.biome_structure_count), allocator),
 		wasm_modules              = wasm_modules,
+		worldgen_modules          = worldgen_modules,
+		worldgen_config           = worldgen_config,
+		biome_generators          = biome_generators,
+		biome_custom_params       = biome_custom_params,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -478,6 +526,18 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 		if module.wasm_bytes != nil do delete(module.wasm_bytes, allocator)
 	}
 	delete(data.wasm_modules, allocator)
+	for module in data.worldgen_modules {
+		if module.module_name != "" do delete(module.module_name, allocator)
+		if module.slang_source != "" do delete(module.slang_source, allocator)
+	}
+	delete(data.worldgen_modules, allocator)
+	if data.worldgen_config.pipeline_name != "" do delete(data.worldgen_config.pipeline_name, allocator)
+	if data.worldgen_config.default_biome_generator != "" do delete(data.worldgen_config.default_biome_generator, allocator)
+	for gen_name in data.biome_generators {
+		if gen_name != "" do delete(gen_name, allocator)
+	}
+	delete(data.biome_generators, allocator)
+	delete(data.biome_custom_params, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }
@@ -700,6 +760,36 @@ decode_wasm_modules :: proc(raw_bytes: []u8, module_count: int, allocator := con
 			wasm_bytes   = slice.clone(wasm_slice, allocator),
 		}
 		offset += int(wasm_len)
+	}
+	return output, ""
+}
+
+@(private="file")
+encode_worldgen_modules :: proc(modules: []VpackWorldgenModule, allocator := context.allocator) -> []u8 {
+	flattened := make([]string, len(modules) * 2, context.temp_allocator)
+	for module, index in modules {
+		flattened[index * 2] = module.module_name
+		flattened[index * 2 + 1] = module.slang_source
+	}
+	return encode_string_table(flattened, allocator)
+}
+
+@(private="file")
+decode_worldgen_modules :: proc(raw_bytes: []u8, module_count: int, allocator := context.allocator) -> ([]VpackWorldgenModule, string) {
+	if module_count == 0 {
+		return nil, ""
+	}
+	pairs, err := decode_string_table(raw_bytes, module_count * 2, allocator)
+	if err != "" {
+		return nil, err
+	}
+	defer delete(pairs, allocator)
+	output := make([]VpackWorldgenModule, module_count, allocator)
+	for index in 0 ..< module_count {
+		output[index] = VpackWorldgenModule {
+			module_name  = pairs[index * 2],
+			slang_source = pairs[index * 2 + 1],
+		}
 	}
 	return output, ""
 }

@@ -797,6 +797,26 @@ fn worker_try_submit_full_batch(
         }
     }
 
+    let batch_chunk_coords: Vec<ChunkCoordinate> =
+        claimed_tasks.iter().map(|task| task.coordinate).collect();
+    let missing_cells = shared
+        .multiblock
+        .lock()
+        .collect_missing_cell_columns(&batch_chunk_coords);
+    if !missing_cells.is_empty() {
+        let query_coords: Vec<[i32; 2]> = missing_cells.iter().map(|&(_, xz)| xz).collect();
+        let probed_values = handles.probe_worldgen_columns(&query_coords);
+        let probed_entries: Vec<([i32; 2], u32, u32)> = missing_cells
+            .into_iter()
+            .zip(probed_values)
+            .map(|((cell_coord, _), (height, biome))| (cell_coord, height, biome))
+            .collect();
+        shared
+            .multiblock
+            .lock()
+            .insert_probed_cell_columns(&probed_entries);
+    }
+
     let stamp_job_count = shared.multiblock.lock().build_full_batch_stamps(
         ring_index,
         state.config.chunks_per_batch as usize,

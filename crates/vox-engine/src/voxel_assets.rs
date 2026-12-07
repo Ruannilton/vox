@@ -15,6 +15,7 @@ use crate::voxel_types::{
     BiomeStructureEntry, BlockDefinition, HeavyTemplate, LightEmitterDefinition, MeshTemplate,
     PhysicsDefinition, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
     StructureParam, TemplateMeshlet, TextureMipChain, VpackModInfo, VpackWasmModule,
+    VpackWorldgenConfig, VpackWorldgenModule,
 };
 
 pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
@@ -74,6 +75,10 @@ pub struct VoxelAssets {
     pub structure_params: Vec<StructureParam>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub wasm_modules: Vec<VpackWasmModule>,
+    pub worldgen_modules: Vec<VpackWorldgenModule>,
+    pub worldgen_config: VpackWorldgenConfig,
+    pub biome_generators: Vec<String>,
+    pub biome_custom_params: Vec<u8>,
     pub biomes: VoxelBiomes,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
@@ -176,6 +181,10 @@ impl VoxelAssets {
             structure_params: decoded.structure_params,
             biome_structures: decoded.biome_structures,
             wasm_modules: decoded.wasm_modules,
+            worldgen_modules: decoded.worldgen_modules,
+            worldgen_config: decoded.worldgen_config,
+            biome_generators: decoded.biome_generators,
+            biome_custom_params: decoded.biome_custom_params,
             biomes,
             stats_load_ms,
             stats_file_bytes,

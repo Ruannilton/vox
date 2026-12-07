@@ -24,6 +24,7 @@ pub enum VmodEntryKind {
     StructureJson = 8,
     WasmModule = 9,
     ScriptSource = 10,
+    WorldgenSlang = 11,
 }
 
 impl VmodEntryKind {
@@ -40,6 +41,7 @@ impl VmodEntryKind {
             8 => Some(Self::StructureJson),
             9 => Some(Self::WasmModule),
             10 => Some(Self::ScriptSource),
+            11 => Some(Self::WorldgenSlang),
             _ => None,
         }
     }

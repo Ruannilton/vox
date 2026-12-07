@@ -277,6 +277,7 @@ pub struct MultiblockRegistry {
     active_chunks_set: HashSet<ChunkCoordinate>,
     pub pending_chunk_mutations: HashMap<ChunkCoordinate, Vec<PendingVoxelMutation>>,
     cell_blueprints: HashMap<[i32; 2], CellBlueprint>,
+    cell_column_cache: HashMap<[i32; 2], (u32, u32)>,
     cell_to_handle: HashMap<[i32; 2], MultiblockHandle>,
     event_queue: Vec<MultiblockEvent>,
     handlers: Vec<StructureHandler>,
@@ -320,6 +321,7 @@ impl MultiblockRegistry {
             active_chunks_set: HashSet::new(),
             pending_chunk_mutations: HashMap::new(),
             cell_blueprints: HashMap::new(),
+            cell_column_cache: HashMap::new(),
             cell_to_handle: HashMap::new(),
             event_queue: Vec::new(),
             handlers: Vec::new(),
@@ -826,6 +828,56 @@ impl MultiblockRegistry {
         }
     }
 
+    pub fn collect_missing_cell_columns(
+        &self,
+        chunk_coords: &[ChunkCoordinate],
+    ) -> Vec<([i32; 2], [i32; 2])> {
+        if self.assets.structure_definitions.is_empty() || self.assets.biome_structures.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = HashSet::new();
+        let mut missing = Vec::new();
+        for &coord in chunk_coords {
+            let chunk_origin_x = coord[0] * CHUNK_SIZE;
+            let chunk_origin_z = coord[2] * CHUNK_SIZE;
+            let min_cell_x = (chunk_origin_x - MAX_STRUCTURE_EXTENT_XZ as i32)
+                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let max_cell_x = (chunk_origin_x + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
+                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let min_cell_z = (chunk_origin_z - MAX_STRUCTURE_EXTENT_XZ as i32)
+                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let max_cell_z = (chunk_origin_z + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
+                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            for cell_x in min_cell_x..=max_cell_x {
+                for cell_z in min_cell_z..=max_cell_z {
+                    let cell_coord = [cell_x, cell_z];
+                    if self.cell_blueprints.contains_key(&cell_coord)
+                        || self.cell_column_cache.contains_key(&cell_coord)
+                        || !seen.insert(cell_coord)
+                    {
+                        continue;
+                    }
+                    let candidate = structure_cell_candidate(
+                        self.assets.biome_globals.semente,
+                        cell_x,
+                        cell_z,
+                    );
+                    let anchor_x = cell_x * (STRUCTURE_CELL_SIZE as i32) + candidate.local_x;
+                    let anchor_z = cell_z * (STRUCTURE_CELL_SIZE as i32) + candidate.local_z;
+                    missing.push((cell_coord, [anchor_x, anchor_z]));
+                }
+            }
+        }
+        missing
+    }
+
+    pub fn insert_probed_cell_columns(&mut self, probed: &[([i32; 2], u32, u32)]) {
+        for &(cell_coord, height, biome_index) in probed {
+            self.cell_column_cache
+                .insert(cell_coord, (height, biome_index));
+        }
+    }
+
     pub fn build_full_batch_stamps(
         &mut self,
         ring_index: usize,
@@ -1215,13 +1267,18 @@ impl MultiblockRegistry {
         );
         let anchor_x = cell_coord[0] * (STRUCTURE_CELL_SIZE as i32) + candidate.local_x;
         let anchor_z = cell_coord[1] * (STRUCTURE_CELL_SIZE as i32) + candidate.local_z;
-        let (terrain_y_u32, biome_index) = worldgen_column_cpu(
-            self.assets.biome_globals,
-            &self.assets.biomes,
-            &self.assets.biome_layers,
-            anchor_x,
-            anchor_z,
-        );
+        let (terrain_y_u32, biome_index) =
+            if let Some(&cached) = self.cell_column_cache.get(&cell_coord) {
+                cached
+            } else {
+                worldgen_column_cpu(
+                    self.assets.biome_globals,
+                    &self.assets.biomes,
+                    &self.assets.biome_layers,
+                    anchor_x,
+                    anchor_z,
+                )
+            };
         let terrain_y = terrain_y_u32 as i32;
 
         let mut selected = false;

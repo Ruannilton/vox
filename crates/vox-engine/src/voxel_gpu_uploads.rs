@@ -19,13 +19,14 @@ pub(crate) fn upload_initial_assets(
     gpu: &GpuContext,
     config: &Config,
     assets: &VoxelAssets,
+    biome_generator_ids: &[u32],
     voxel_gpu: &mut VoxelGpu,
 ) -> ash::prelude::VkResult<()> {
     let command_buffer = voxel_gpu.compute_command_buffers[0];
     upload_asset_templates(gpu, command_buffer, assets, voxel_gpu)?;
     upload_asset_registry(gpu, command_buffer, assets, voxel_gpu)?;
     upload_sparse_template_pools(gpu, command_buffer, assets, voxel_gpu)?;
-    upload_biome_tables(gpu, command_buffer, assets, voxel_gpu)?;
+    upload_biome_tables(gpu, command_buffer, assets, biome_generator_ids, voxel_gpu)?;
     upload_emitter_definitions(gpu, command_buffer, assets, voxel_gpu)?;
     upload_asset_textures(gpu, command_buffer, config, assets, voxel_gpu)?;
     Ok(())
@@ -165,13 +166,37 @@ fn upload_biome_tables(
     gpu: &GpuContext,
     command_buffer: vk::CommandBuffer,
     assets: &VoxelAssets,
+    biome_generator_ids: &[u32],
     voxel_gpu: &VoxelGpu,
 ) -> ash::prelude::VkResult<()> {
-    if !assets.biomes.biomes.is_empty() {
+    if !assets.biome_custom_params.is_empty() {
         upload_bytes_to_device_buffer(
             gpu,
             command_buffer,
-            cast_slice(&assets.biomes.biomes),
+            &assets.biome_custom_params,
+            voxel_gpu.biome_custom_params.handle,
+        )?;
+    }
+    let custom_params_base_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.biome_custom_params.handle),
+        )
+    };
+    if !assets.biomes.biomes.is_empty() {
+        let mut patched_biomes = assets.biomes.biomes.clone();
+        for (index, biome) in patched_biomes.iter_mut().enumerate() {
+            biome.generator_type_id = biome_generator_ids.get(index).copied().unwrap_or(0);
+            if biome.custom_params_size > 0 {
+                biome.custom_params_address =
+                    custom_params_base_address.wrapping_add(biome.custom_params_address);
+            } else {
+                biome.custom_params_address = 0;
+            }
+        }
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&patched_biomes),
             voxel_gpu.biome_definitions.handle,
         )?;
     }

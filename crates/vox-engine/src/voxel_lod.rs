@@ -777,6 +777,25 @@ impl CoarseLodManager {
                 .iter()
                 .map(|t| (t.coordinate, t.storage_slot_index, t.source_full_slot))
                 .collect();
+            let coarse_chunk_coords: Vec<ChunkCoordinate> =
+                tasks.iter().map(|t| t.coordinate).collect();
+            let missing_cells = shared
+                .multiblock
+                .lock()
+                .collect_missing_cell_columns(&coarse_chunk_coords);
+            if !missing_cells.is_empty() {
+                let query_coords: Vec<[i32; 2]> = missing_cells.iter().map(|&(_, xz)| xz).collect();
+                let probed_values = handles.probe_worldgen_columns(&query_coords);
+                let probed_entries: Vec<([i32; 2], u32, u32)> = missing_cells
+                    .into_iter()
+                    .zip(probed_values)
+                    .map(|((cell_coord, _), (height, biome))| (cell_coord, height, biome))
+                    .collect();
+                shared
+                    .multiblock
+                    .lock()
+                    .insert_probed_cell_columns(&probed_entries);
+            }
             let coarse_stamp_job_count = shared.multiblock.lock().build_coarse_batch_stamps(
                 ring_index,
                 &stamp_inputs,

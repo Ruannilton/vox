@@ -106,17 +106,27 @@ struct BiomeGlobals {
 };
 
 struct BiomeDefinition {
-    float2 centro_climatico;
-    float  altura_base;
-    uint   bloco_superficie;
-    uint   bloco_subsuperficie;
-    uint   bloco_profundo;
-    uint   profundidade_subsuperficie;
-    uint   layer_start;
-    uint   layer_count;
-    uint   flags;
-    uint   plant_block_id;
-    uint   packed_structures; // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
+    float2   centro_climatico;
+    float    altura_base;
+    uint     bloco_superficie;
+    uint     bloco_subsuperficie;
+    uint     bloco_profundo;
+    uint     profundidade_subsuperficie;
+    uint     layer_start;
+    uint     layer_count;
+    uint     flags;
+    uint     plant_block_id;
+    uint     packed_structures; // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
+    uint     generator_type_id;
+    uint     custom_params_size;
+    uint64_t custom_params_address;
+};
+
+struct WorldgenProbeGlobals {
+    uint64_t request_address;
+    uint64_t result_address;
+    uint     count;
+    uint     padding[3];
 };
 
 struct BiomeNoiseLayer {

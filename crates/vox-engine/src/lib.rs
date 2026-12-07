@@ -14,6 +14,7 @@ pub mod physics_math;
 pub mod physics_world;
 pub mod player;
 pub mod render_graph_bridge;
+pub mod slang_linker;
 pub mod telemetry;
 pub mod texture_mips;
 pub mod ui_hud;

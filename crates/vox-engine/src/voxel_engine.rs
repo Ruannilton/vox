@@ -135,12 +135,20 @@ pub struct WorkerGpuHandles {
     pub gpu: Arc<GpuContext>,
     pub descriptor_set: vk::DescriptorSet,
     pub generation_pipeline: vk::Pipeline,
+    pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
     pub stamp_pipeline: vk::Pipeline,
     pub lod_generate_pipeline: vk::Pipeline,
     pub coarse_stamp_pipeline: vk::Pipeline,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_buffers: Vec<vk::CommandBuffer>,
+    pub worldgen_probe_command_buffer: vk::CommandBuffer,
+    pub worldgen_probe_fence: vk::Fence,
+    pub worldgen_probe_globals_ptr: *mut u8,
+    pub worldgen_probe_requests_ptr: *mut u8,
+    pub worldgen_probe_results_ptr: *mut u8,
+    pub worldgen_probe_request_address: u64,
+    pub worldgen_probe_result_address: u64,
     pub generation_jobs_ptr: *mut ChunkGenerationJob,
     pub coarse_generation_jobs_ptr: *mut CoarseGenerationJob,
     pub full_stamp_jobs_ptr: *mut StampChunkJob,
@@ -159,6 +167,24 @@ pub struct WorkerGpuHandles {
 
 unsafe impl Send for WorkerGpuHandles {}
 unsafe impl Sync for WorkerGpuHandles {}
+
+impl WorkerGpuHandles {
+    pub fn probe_worldgen_columns(&self, columns: &[[i32; 2]]) -> Vec<(u32, u32)> {
+        crate::voxel_gpu::probe_worldgen_columns_raw(
+            &self.gpu,
+            self.descriptor_set,
+            self.worldgen_probe_pipeline,
+            self.worldgen_probe_command_buffer,
+            self.worldgen_probe_fence,
+            self.worldgen_probe_globals_ptr,
+            self.worldgen_probe_requests_ptr,
+            self.worldgen_probe_results_ptr,
+            self.worldgen_probe_request_address,
+            self.worldgen_probe_result_address,
+            columns,
+        )
+    }
+}
 
 pub(crate) struct VoxelEngineShared {
     pub(crate) requested_camera_packed: AtomicU64,
@@ -294,12 +320,20 @@ impl VoxelEngine {
             gpu,
             descriptor_set: voxel_gpu.descriptor_set,
             generation_pipeline: voxel_gpu.generation_pipeline,
+            worldgen_probe_pipeline: voxel_gpu.worldgen_probe_pipeline,
             packing_pipeline: voxel_gpu.packing_pipeline,
             stamp_pipeline: voxel_gpu.stamp_pipeline,
             lod_generate_pipeline: voxel_gpu.lod_generate_pipeline,
             coarse_stamp_pipeline: voxel_gpu.coarse_stamp_pipeline,
             compute_command_buffers: voxel_gpu.compute_command_buffers.clone(),
             coarse_command_buffers: voxel_gpu.coarse_command_buffers.clone(),
+            worldgen_probe_command_buffer: voxel_gpu.worldgen_probe_command_buffer,
+            worldgen_probe_fence: voxel_gpu.worldgen_probe_fence,
+            worldgen_probe_globals_ptr: voxel_gpu.worldgen_probe_globals.mapped_ptr,
+            worldgen_probe_requests_ptr: voxel_gpu.worldgen_probe_requests.mapped_ptr,
+            worldgen_probe_results_ptr: voxel_gpu.worldgen_probe_results.mapped_ptr,
+            worldgen_probe_request_address: voxel_gpu.worldgen_probe_request_address,
+            worldgen_probe_result_address: voxel_gpu.worldgen_probe_result_address,
             generation_jobs_ptr: voxel_gpu.generation_jobs.mapped_ptr as *mut ChunkGenerationJob,
             coarse_generation_jobs_ptr: voxel_gpu.coarse_generation_jobs.mapped_ptr
                 as *mut CoarseGenerationJob,
