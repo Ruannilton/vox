@@ -3,21 +3,33 @@
   "mesh": "meshes/torch.vmesh",
   "texture": {
     "top": "dark_oak_log_top",
-    "bottom": "dark_oak_log_top",
-    "sides": "dark_oak_log"
+    "sides": "dark_oak_log",
+    "bottom": "dark_oak_log_top"
   },
   "solid": false,
-  "emission": [1.0, 0.65, 0.25],
+  "emission": [
+    1.0,
+    0.6499999761581421,
+    0.25
+  ],
   "light": {
     "type": "point",
-    "color": [1.0, 0.72, 0.38],
+    "color": [
+      1.0,
+      0.7200000286102295,
+      0.3799999952316284
+    ],
     "intensity": 3.0,
     "range": 7.0,
-    "offset": [0.5, 0.68, 0.5],
-    "source_radius": 0.08,
-    "softness": 0.4,
+    "offset": [
+      0.5,
+      0.6800000071525574,
+      0.5
+    ],
+    "softness": 0.4000000059604645,
     "cast_shadows": true,
-    "flicker": 0.15,
+    "source_radius": 0.07999999821186066,
+    "flicker": 0.15000000596046448,
     "flicker_hz": 3.0
   },
   "physics": {

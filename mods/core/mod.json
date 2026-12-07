@@ -20,14 +20,17 @@
     "castle",
     "tocha",
     "cristal",
-    "acacia_leaves"
+    "leaves"
   ],
   "worldgen": {
-    "seed": 1337,
-    "distortion_strength": 16,
-    "transition_threshold": 0.10,
+    "seed": 13388,
+    "distortion_strength": 16.0,
+    "transition_threshold": 0.1,
     "temperature_frequency": 0.0005,
     "humidity_frequency": 0.001,
-    "world_offset": [0, 0]
+    "world_offset": [
+      0.0,
+      0.0
+    ]
   }
 }

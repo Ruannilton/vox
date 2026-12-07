@@ -8,6 +8,7 @@ pub const VMOD_MAGIC: [u8; 4] = *b"VMOD";
 pub const VMOD_VERSION: u32 = 1;
 pub const VMOD_HEADER_BYTES: usize = 80;
 pub const VMOD_TOC_ENTRY_BYTES: usize = 48;
+pub const WASM_MAGIC: [u8; 4] = [0x00, 0x61, 0x73, 0x6D];
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +22,8 @@ pub enum VmodEntryKind {
     MeshVmesh = 6,
     TexturePng = 7,
     StructureJson = 8,
+    WasmModule = 9,
+    ScriptSource = 10,
 }
 
 impl VmodEntryKind {
@@ -35,9 +38,15 @@ impl VmodEntryKind {
             6 => Some(Self::MeshVmesh),
             7 => Some(Self::TexturePng),
             8 => Some(Self::StructureJson),
+            9 => Some(Self::WasmModule),
+            10 => Some(Self::ScriptSource),
             _ => None,
         }
     }
+}
+
+pub fn has_wasm_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && bytes[0..4] == WASM_MAGIC
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

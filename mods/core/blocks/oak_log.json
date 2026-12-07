@@ -3,7 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "dark_oak_log_top",
-    "bottom": "dark_oak_log_top",
-    "sides": "dark_oak_log"
+    "sides": "dark_oak_log",
+    "bottom": "dark_oak_log_top"
   }
 }

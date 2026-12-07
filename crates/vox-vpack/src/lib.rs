@@ -5,9 +5,9 @@ pub mod vmod;
 pub mod worldgen;
 
 pub use format::{
-    VpackData, VpackError, VpackHeader, VpackModInfo, VpackSection, VpackSectionId, decode_vpack,
-    decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
-    structure_param_lookup,
+    VpackData, VpackError, VpackHeader, VpackModInfo, VpackSection, VpackSectionId,
+    VpackWasmModule, decode_vpack, decode_vpack_header, fnv1a_64, structure_key_equals,
+    structure_palette_lookup, structure_param_lookup,
 };
 pub use types::*;
 pub use worldgen::{

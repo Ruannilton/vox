@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -14,25 +15,40 @@ use gpui_kit::*;
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory};
 use crate::model::{
-    BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, StaticStructureAsset, ValidationIssue,
-    ValidationSeverity, WorldgenConfig, validate_project,
+    BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
+    ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
+    validate_project,
 };
 use crate::noise_preview::{NoisePreviewOutput, NoisePreviewParams, generate_noise_preview};
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
 use crate::ui::manifest_tab::render_manifest_tab;
+use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
 use crate::ui::viewport_image::{
     ViewportImageCache, bgra_to_render_image, rgba_to_render_image,
 };
 use crate::voxel_picker::{StructureHistory, VoxelPickHit, VoxelTool};
+use crate::wasm_compiler::{compile_script_to_wasm, starter_template};
+use crate::wasm_simulator::{
+    SIM_EVENT_SPAWNED, SIM_EVENT_TICK, SIM_EVENT_VOXEL_BROKEN, SIM_EVENT_VOXEL_REPLACED,
+    SimRunContext, StudioWasmSimulator, apply_emitted_to_canvas, apply_mutations_to_canvas,
+    build_block_table,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectedStructureKind {
+    Static(usize),
+    Procedural(usize),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StudioTab {
     Blocks = 0,
     Biomes = 1,
     Structures = 2,
-    Manifest = 3,
+    Scripts = 3,
+    Manifest = 4,
 }
 
 impl StudioTab {
@@ -41,6 +57,7 @@ impl StudioTab {
             0 => Self::Blocks,
             1 => Self::Biomes,
             2 => Self::Structures,
+            3 => Self::Scripts,
             _ => Self::Manifest,
         }
     }
@@ -74,11 +91,29 @@ pub struct VoxModStudioApp {
     pub saved_blocks: Vec<BlockAsset>,
     pub saved_biomes: Vec<BiomeAsset>,
     pub saved_static_structures: Vec<StaticStructureAsset>,
+    pub saved_procedural_structures: Vec<ProceduralStructureAsset>,
+    pub saved_scripts: Vec<ScriptAsset>,
 
     pub active_tab: StudioTab,
     pub selected_block_index: usize,
     pub selected_biome_index: usize,
     pub selected_structure_index: usize,
+    pub selected_structure: SelectedStructureKind,
+    pub selected_script_index: usize,
+    pub script_compiling: bool,
+    pub suppress_script_editor_sync: bool,
+    pub wasm_simulator: Option<StudioWasmSimulator>,
+    pub sim_canvas: Option<StaticStructureAsset>,
+    pub gameplay_mode: bool,
+    pub gameplay_snapshot: Option<StaticStructureAsset>,
+    pub gameplay_right_press_pos: Option<Point<Pixels>>,
+    pub sim_tick_playing: bool,
+    pub sim_tick_period_ms: u32,
+    pub sim_tick_count: u64,
+    pub sim_tick_generation: u64,
+    pub sim_seed: u32,
+    pub sim_event_logs: Vec<String>,
+    pub root_focus_handle: FocusHandle,
     pub status_message: String,
     pub validation_issues: Vec<ValidationIssue>,
 
@@ -154,6 +189,15 @@ pub struct VoxModStudioApp {
     pub struct_anchor_x_input: Entity<InputState>,
     pub struct_anchor_y_input: Entity<InputState>,
     pub struct_anchor_z_input: Entity<InputState>,
+    pub sim_tick_period_input: Entity<InputState>,
+    pub proc_palette_key_input: Entity<InputState>,
+    pub proc_palette_block_input: Entity<InputState>,
+    pub proc_param_key_input: Entity<InputState>,
+    pub proc_param_value_input: Entity<InputState>,
+
+    pub script_filter_input: Entity<InputState>,
+    pub script_name_input: Entity<InputState>,
+    pub script_code_editor: Entity<EditorState>,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -168,6 +212,8 @@ impl VoxModStudioApp {
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
         let saved_static_structures = project.static_structures.clone();
+        let saved_procedural_structures = project.procedural_structures.clone();
+        let saved_scripts = project.scripts.clone();
         let initial_brush = project.blocks.first().map(|b| b.name.clone());
         let initial_struct_size = project
             .static_structures
@@ -236,6 +282,33 @@ impl VoxModStudioApp {
         let struct_anchor_x_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_y_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_z_input = cx.new(|cx| InputState::new(window, cx));
+        let sim_tick_period_input =
+            cx.new(|cx| InputState::new(window, cx).default_value("500").placeholder("ms"));
+        let proc_palette_key_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("chave (ex: main)"));
+        let proc_palette_block_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("bloco (ex: core:pedra)"));
+        let proc_param_key_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("param (ex: height)"));
+        let proc_param_value_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("valor (ex: 6.0)"));
+        let root_focus_handle = cx.focus_handle();
+
+        let script_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar scripts..."));
+        let script_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("nome_script"));
+        let script_code_editor = cx.new(|cx| {
+            let mut editor = EditorState::new(window, cx)
+                .line_number(true)
+                .soft_wrap(false);
+            if let Some(first) = project.scripts.first() {
+                editor.set_highlighter(first.language.tree_sitter_name(), cx);
+            } else {
+                editor.set_highlighter("rust", cx);
+            }
+            editor
+        });
 
         let subscriptions = vec![
             cx.subscribe(&manifest_id_input, |this, state, event: &InputEvent, cx| {
@@ -545,6 +618,65 @@ impl VoxModStudioApp {
                     }
                 },
             ),
+            cx.subscribe(
+                &sim_tick_period_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        if let Ok(ms) = state.read(cx).value().trim().parse::<u32>() {
+                            let clamped = ms.clamp(50, 60_000);
+                            this.sim_tick_period_ms = clamped;
+                            match this.selected_structure {
+                                SelectedStructureKind::Static(i) => {
+                                    if let Some(s) = this.project.static_structures.get_mut(i) {
+                                        s.tick_interval_ms = clamped;
+                                    }
+                                }
+                                SelectedStructureKind::Procedural(i) => {
+                                    if let Some(p) = this.project.procedural_structures.get_mut(i) {
+                                        p.tick_interval_ms = clamped;
+                                    }
+                                }
+                            }
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(&script_filter_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&script_name_input, |this, state, event: &InputEvent, cx| {
+                if this.suppress_script_editor_sync {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().to_string();
+                    if let Some(script) = this.project.scripts.get_mut(this.selected_script_index) {
+                        if script.name != val {
+                            script.name = val;
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    }
+                }
+            }),
+            cx.subscribe(&script_code_editor, |this, state, event: &InputEvent, cx| {
+                if this.suppress_script_editor_sync {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().to_string();
+                    if let Some(script) = this.project.scripts.get_mut(this.selected_script_index) {
+                        if script.source != val {
+                            script.source = val;
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    }
+                }
+            }),
         ];
 
         let mut app = Self {
@@ -552,10 +684,28 @@ impl VoxModStudioApp {
             saved_blocks,
             saved_biomes,
             saved_static_structures,
+            saved_procedural_structures,
+            saved_scripts,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
             selected_structure_index: 0,
+            selected_structure: SelectedStructureKind::Static(0),
+            selected_script_index: 0,
+            script_compiling: false,
+            suppress_script_editor_sync: false,
+            wasm_simulator: StudioWasmSimulator::new().ok(),
+            sim_canvas: None,
+            gameplay_mode: false,
+            gameplay_snapshot: None,
+            gameplay_right_press_pos: None,
+            sim_tick_playing: false,
+            sim_tick_period_ms: 500,
+            sim_tick_count: 0,
+            sim_tick_generation: 0,
+            sim_seed: 1337,
+            sim_event_logs: Vec::new(),
+            root_focus_handle,
             status_message,
             validation_issues,
             gl_renderer,
@@ -620,11 +770,1197 @@ impl VoxModStudioApp {
             struct_anchor_x_input,
             struct_anchor_y_input,
             struct_anchor_z_input,
+            sim_tick_period_input,
+            proc_palette_key_input,
+            proc_palette_block_input,
+            proc_param_key_input,
+            proc_param_value_input,
+            script_filter_input,
+            script_name_input,
+            script_code_editor,
             _subscriptions: subscriptions,
         };
         app.sync_inputs(window, cx);
         app.sync_biome_dynamic_inputs(window, cx);
+        app.sync_script_editor(window, cx);
         app
+    }
+
+    pub fn sync_script_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.suppress_script_editor_sync = true;
+        if let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() {
+            self.script_name_input.update(cx, |input, cx| {
+                input.set_value(script.name.clone(), window, cx);
+            });
+            self.script_code_editor.update(cx, |editor, cx| {
+                editor.set_highlighter(script.language.tree_sitter_name(), cx);
+                editor.set_value(script.source.clone(), window, cx);
+            });
+        } else {
+            self.script_name_input.update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
+            self.script_code_editor.update(cx, |editor, cx| {
+                editor.set_value(String::new(), window, cx);
+            });
+        }
+        self.suppress_script_editor_sync = false;
+    }
+
+    pub fn add_new_script(
+        &mut self,
+        language: ScriptLanguage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut suffix = self.project.scripts.len() + 1;
+        let name = loop {
+            let candidate = format!("script_{}", suffix);
+            if !self.project.scripts.iter().any(|s| s.name == candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let source = starter_template(language, &name);
+        self.project.scripts.push(ScriptAsset {
+            name: name.clone(),
+            language,
+            source,
+            wasm_bytes: None,
+            last_compile_log: String::new(),
+            last_compile_ok: None,
+        });
+        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Script '{}' ({}) criado", name, language.badge());
+        cx.notify();
+    }
+
+    pub fn select_script(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index < self.project.scripts.len() {
+            self.selected_script_index = index;
+            self.sync_script_editor(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn duplicate_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut cloned) = self.project.scripts.get(self.selected_script_index).cloned() else {
+            return;
+        };
+        let mut suffix = 2usize;
+        let new_name = loop {
+            let candidate = format!("{}_{}", cloned.name, suffix);
+            if !self.project.scripts.iter().any(|s| s.name == candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        cloned.name = new_name.clone();
+        self.project.scripts.push(cloned);
+        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Script duplicado como '{}'", new_name);
+        cx.notify();
+    }
+
+    pub fn remove_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_script_index < self.project.scripts.len() {
+            let removed = self.project.scripts.remove(self.selected_script_index);
+            self.selected_script_index = self
+                .selected_script_index
+                .min(self.project.scripts.len().saturating_sub(1));
+            self.sync_script_editor(window, cx);
+            self.mark_project_dirty();
+            self.status_message = format!("Script '{}' removido", removed.name);
+            cx.notify();
+        }
+    }
+
+    pub fn set_selected_script_language(
+        &mut self,
+        language: ScriptLanguage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(script) = self.project.scripts.get_mut(self.selected_script_index) else {
+            return;
+        };
+        if script.language == language {
+            return;
+        }
+        let previous_template = starter_template(script.language, &script.name);
+        script.language = language;
+        if script.source.trim().is_empty() || script.source == previous_template {
+            script.source = starter_template(language, &script.name);
+        }
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Linguagem alterada para {}", language.badge());
+        cx.notify();
+    }
+
+    pub fn reset_selected_script_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let badge = {
+            let Some(script) = self.project.scripts.get_mut(self.selected_script_index) else {
+                return;
+            };
+            script.source = starter_template(script.language, &script.name);
+            script.language.badge()
+        };
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Template {} inserido", badge);
+        cx.notify();
+    }
+
+    pub fn compile_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.script_compiling {
+            return;
+        }
+        let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() else {
+            return;
+        };
+        let target_index = self.selected_script_index;
+        self.script_compiling = true;
+        self.status_message = format!(
+            "Compilando '{}' ({}) para .wasm...",
+            script.name,
+            script.language.badge()
+        );
+        cx.notify();
+
+        let background = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let compile_result = background
+                .spawn(async move {
+                    compile_script_to_wasm(script.language, &script.name, &script.source)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.script_compiling = false;
+                if let Some(target) = this.project.scripts.get_mut(target_index) {
+                    target.last_compile_log = compile_result.log.clone();
+                    target.last_compile_ok = Some(compile_result.success);
+                    if let Some(bytes) = compile_result.wasm_bytes {
+                        let byte_count = bytes.len();
+                        target.wasm_bytes = Some(bytes);
+                        this.status_message = format!(
+                            "Script '{}' compilado ({} bytes .wasm)",
+                            target.name, byte_count
+                        );
+                        this.mark_project_dirty();
+                    } else {
+                        this.status_message =
+                            format!("Falha ao compilar '{}'", target.name);
+                        this.revalidate();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn save_script_edits(&mut self, cx: &mut Context<Self>) {
+        self.saved_scripts = self.project.scripts.clone();
+        self.saved_procedural_structures = self.project.procedural_structures.clone();
+        self.persist_if_backed("Edicoes de scripts salvas");
+        cx.notify();
+    }
+
+    pub fn discard_script_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.scripts = self.saved_scripts.clone();
+        self.project.procedural_structures = self.saved_procedural_structures.clone();
+        self.selected_script_index = self
+            .selected_script_index
+            .min(self.project.scripts.len().saturating_sub(1));
+        self.sync_script_editor(window, cx);
+        self.revalidate();
+        self.status_message = "Edicoes de scripts descartadas".to_string();
+        cx.notify();
+    }
+
+    pub fn find_script_index_by_handler(&self, handler: &str) -> Option<usize> {
+        let stripped = handler
+            .strip_prefix(&format!("{}:", self.project.manifest.id))
+            .unwrap_or(handler);
+        self.project
+            .scripts
+            .iter()
+            .position(|script| script.name == stripped || script.name == handler)
+    }
+
+    pub fn active_structure_canvas(&self) -> Option<&StaticStructureAsset> {
+        if let Some(canvas) = self.sim_canvas.as_ref() {
+            return Some(canvas);
+        }
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self.project.static_structures.get(idx),
+            SelectedStructureKind::Procedural(_) => None,
+        }
+    }
+
+    pub fn ensure_sim_canvas(&mut self) -> Option<&mut StaticStructureAsset> {
+        if self.sim_canvas.is_none() {
+            self.sim_canvas = match self.selected_structure {
+                SelectedStructureKind::Static(idx) => {
+                    self.project.static_structures.get(idx).cloned()
+                }
+                SelectedStructureKind::Procedural(idx) => {
+                    self.project.procedural_structures.get(idx).map(|proc_struct| {
+                        let mut canvas = StaticStructureAsset::default_new(
+                            proc_struct.name.clone(),
+                            proc_struct.max_extents,
+                        );
+                        canvas.anchor_offset = proc_struct.anchor_offset;
+                        canvas.handler = Some(proc_struct.handler.clone());
+                        canvas
+                    })
+                }
+            };
+        }
+        self.sim_canvas.as_mut()
+    }
+
+    pub fn push_sim_log(&mut self, message: impl Into<String>) {
+        self.sim_event_logs.push(message.into());
+        if self.sim_event_logs.len() > 24 {
+            let excess = self.sim_event_logs.len() - 24;
+            self.sim_event_logs.drain(0..excess);
+        }
+    }
+
+    pub fn select_static_structure(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gameplay_mode {
+            self.disable_gameplay_mode(cx);
+        }
+        self.sim_pause_ticks(cx);
+        self.sim_canvas = None;
+        self.sim_tick_count = 0;
+        self.selected_structure_index = idx;
+        self.selected_structure = SelectedStructureKind::Static(idx);
+        if let Some(s) = self.project.static_structures.get(idx) {
+            self.structure_camera = OrbitCamera::for_structure(s.size);
+            let tick_ms = if s.tick_interval_ms > 0 {
+                s.tick_interval_ms
+            } else {
+                500
+            };
+            self.sim_tick_period_ms = tick_ms;
+            self.sim_tick_period_input.update(cx, |input, cx| {
+                input.set_value(tick_ms.to_string(), window, cx);
+            });
+        }
+        self.structure_history.clear();
+        self.active_slice_y = None;
+        self.hover_hit = None;
+        self.box_start = None;
+        self.structure_preview_dirty = true;
+        self.sync_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn select_procedural_structure(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gameplay_mode {
+            self.disable_gameplay_mode(cx);
+        }
+        self.sim_pause_ticks(cx);
+        self.sim_tick_count = 0;
+        self.selected_structure = SelectedStructureKind::Procedural(idx);
+        self.sim_canvas = None;
+        if let Some(p) = self.project.procedural_structures.get(idx).cloned() {
+            self.structure_camera = OrbitCamera::for_structure(p.max_extents);
+            let tick_ms = if p.tick_interval_ms > 0 {
+                p.tick_interval_ms
+            } else {
+                500
+            };
+            self.sim_tick_period_ms = tick_ms;
+            self.sim_tick_period_input.update(cx, |input, cx| {
+                input.set_value(tick_ms.to_string(), window, cx);
+            });
+            self.structure_name_input.update(cx, |input, cx| {
+                input.set_value(p.name.clone(), window, cx);
+            });
+            self.struct_size_x_input.update(cx, |input, cx| {
+                input.set_value(p.max_extents[0].to_string(), window, cx);
+            });
+            self.struct_size_y_input.update(cx, |input, cx| {
+                input.set_value(p.max_extents[1].to_string(), window, cx);
+            });
+            self.struct_size_z_input.update(cx, |input, cx| {
+                input.set_value(p.max_extents[2].to_string(), window, cx);
+            });
+            self.struct_anchor_x_input.update(cx, |input, cx| {
+                input.set_value(p.anchor_offset[0].to_string(), window, cx);
+            });
+            self.struct_anchor_y_input.update(cx, |input, cx| {
+                input.set_value(p.anchor_offset[1].to_string(), window, cx);
+            });
+            self.struct_anchor_z_input.update(cx, |input, cx| {
+                input.set_value(p.anchor_offset[2].to_string(), window, cx);
+            });
+        }
+        let _ = self.ensure_sim_canvas();
+        self.structure_history.clear();
+        self.active_slice_y = None;
+        self.hover_hit = None;
+        self.box_start = None;
+        self.structure_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn add_new_procedural_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut suffix = self.project.procedural_structures.len() + 1;
+        let name = loop {
+            let candidate = format!("dinamica_{}", suffix);
+            if !self
+                .project
+                .procedural_structures
+                .iter()
+                .any(|p| p.name == candidate)
+            {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let default_block = self
+            .project
+            .blocks
+            .first()
+            .map(|b| format!("{}:{}", self.project.manifest.id, b.name))
+            .unwrap_or_else(|| "core:pedra".to_string());
+        let created = ProceduralStructureAsset::default_for_script(
+            name.clone(),
+            String::new(),
+            default_block,
+        );
+        self.project.procedural_structures.push(created);
+        let new_idx = self.project.procedural_structures.len() - 1;
+        self.mark_project_dirty();
+        self.select_procedural_structure(new_idx, window, cx);
+        self.status_message = format!("Estrutura dinamica '{}' criada", name);
+        cx.notify();
+    }
+
+    pub fn remove_selected_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gameplay_mode {
+            self.disable_gameplay_mode(cx);
+        }
+        self.sim_pause_ticks(cx);
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if self.project.static_structures.len() > 1
+                    && idx < self.project.static_structures.len()
+                {
+                    self.project.static_structures.remove(idx);
+                    let next_idx = idx.min(self.project.static_structures.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    self.thumbnails_dirty = true;
+                    self.select_static_structure(next_idx, window, cx);
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if idx < self.project.procedural_structures.len() {
+                    self.project.procedural_structures.remove(idx);
+                    self.mark_project_dirty();
+                    if !self.project.procedural_structures.is_empty() {
+                        let next_idx =
+                            idx.min(self.project.procedural_structures.len().saturating_sub(1));
+                        self.select_procedural_structure(next_idx, window, cx);
+                    } else if !self.project.static_structures.is_empty() {
+                        self.select_static_structure(0, window, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn resolve_selected_structure_wasm(&mut self) -> Result<(Vec<u8>, SimRunContext), String> {
+        let table = build_block_table(&self.project);
+        let mut local_voxels = HashMap::new();
+        if let Some(canvas) = self.active_structure_canvas() {
+            for y in 0..canvas.size[1] as i32 {
+                for z in 0..canvas.size[2] as i32 {
+                    for x in 0..canvas.size[0] as i32 {
+                        if let Some(block_name) = canvas.get(x, y, z) {
+                            let block_id = table.id_for_name(block_name);
+                            if block_id != 0 {
+                                local_voxels.insert([x, y, z], block_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let block_ids = table.entries().clone();
+        let (handler_opt, context) = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                let structure = self
+                    .project
+                    .static_structures
+                    .get(idx)
+                    .ok_or_else(|| "Nenhuma estrutura estatica selecionada".to_string())?;
+                let mut palette = HashMap::new();
+                if let Some(first_block) = self.project.blocks.first() {
+                    palette.insert("main".to_string(), table.id_for_name(&first_block.name));
+                }
+                for block in &self.project.blocks {
+                    palette.insert(block.name.clone(), table.id_for_name(&block.name));
+                }
+                let ctx = SimRunContext {
+                    anchor: [
+                        -structure.anchor_offset[0],
+                        -structure.anchor_offset[1],
+                        -structure.anchor_offset[2],
+                    ],
+                    anchor_offset: structure.anchor_offset,
+                    rotation_yaw: 0,
+                    seed: self.sim_seed,
+                    palette,
+                    params: HashMap::new(),
+                    local_voxels,
+                    block_ids,
+                };
+                (structure.handler.clone(), ctx)
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                let structure = self
+                    .project
+                    .procedural_structures
+                    .get(idx)
+                    .ok_or_else(|| "Nenhuma estrutura dinamica selecionada".to_string())?;
+                let mut palette = HashMap::new();
+                for block in &self.project.blocks {
+                    palette.insert(block.name.clone(), table.id_for_name(&block.name));
+                }
+                for (key, block_name) in &structure.palette {
+                    let block_id = table.id_for_name(block_name);
+                    if block_id != 0 {
+                        palette.insert(key.clone(), block_id);
+                    }
+                }
+                let params: HashMap<String, f32> = structure
+                    .params
+                    .iter()
+                    .map(|(k, &v)| (k.clone(), v))
+                    .collect();
+                let ctx = SimRunContext {
+                    anchor: [
+                        (structure.max_extents[0] as i32) / 2,
+                        0,
+                        (structure.max_extents[2] as i32) / 2,
+                    ],
+                    anchor_offset: structure.anchor_offset,
+                    rotation_yaw: 0,
+                    seed: self.sim_seed,
+                    palette,
+                    params,
+                    local_voxels,
+                    block_ids,
+                };
+                let handler = if structure.handler.trim().is_empty() {
+                    None
+                } else {
+                    Some(structure.handler.clone())
+                };
+                (handler, ctx)
+            }
+        };
+
+        let handler_name = handler_opt
+            .ok_or_else(|| "Estrutura nao possui script Wasm associado".to_string())?;
+        let script_idx = self
+            .find_script_index_by_handler(&handler_name)
+            .ok_or_else(|| format!("Script '{}' nao encontrado no projeto", handler_name))?;
+
+        if self.project.scripts[script_idx].wasm_bytes.is_none() {
+            let script = self.project.scripts[script_idx].clone();
+            if script.source.trim().is_empty() {
+                return Err(format!("Script '{}' sem codigo fonte nem .wasm", script.name));
+            }
+            let compiled = compile_script_to_wasm(script.language, &script.name, &script.source);
+            self.project.scripts[script_idx].last_compile_log = compiled.log.clone();
+            self.project.scripts[script_idx].last_compile_ok = Some(compiled.success);
+            if let Some(bytes) = compiled.wasm_bytes {
+                self.project.scripts[script_idx].wasm_bytes = Some(bytes);
+            } else {
+                return Err(format!("Falha ao compilar '{}': {}", script.name, compiled.log));
+            }
+        }
+
+        let wasm_bytes = self.project.scripts[script_idx]
+            .wasm_bytes
+            .clone()
+            .ok_or_else(|| "Binario .wasm indisponivel".to_string())?;
+        Ok((wasm_bytes, context))
+    }
+
+    pub fn trigger_sim_on_generate(&mut self, cx: &mut Context<Self>) {
+        let (wasm_bytes, context) = match self.resolve_selected_structure_wasm() {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.push_sim_log(format!("on_generate: {}", err));
+                self.status_message = err;
+                cx.notify();
+                return;
+            }
+        };
+        let Some(simulator) = self.wasm_simulator.as_ref() else {
+            self.push_sim_log("Simulador Wasm indisponivel");
+            cx.notify();
+            return;
+        };
+        match simulator.run_generate(&wasm_bytes, context) {
+            Ok(output) => {
+                let table = build_block_table(&self.project);
+                let placed = if let Some(canvas) = self.ensure_sim_canvas() {
+                    canvas.voxels.fill(None);
+                    apply_emitted_to_canvas(canvas, &output.emitted_voxels, &table)
+                } else {
+                    0
+                };
+                for log in output.logs {
+                    self.push_sim_log(log);
+                }
+                self.push_sim_log(format!(
+                    "on_generate (seed={}): {} voxels gerados ({} dentro da grade)",
+                    self.sim_seed,
+                    output.emitted_voxels.len(),
+                    placed
+                ));
+                self.status_message = format!("on_generate: {} voxels", placed);
+                self.structure_preview_dirty = true;
+            }
+            Err(err) => {
+                self.push_sim_log(format!("on_generate ERRO: {}", err));
+                self.status_message = format!("Erro on_generate: {}", err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn trigger_sim_on_load(&mut self, cx: &mut Context<Self>) {
+        let (wasm_bytes, context) = match self.resolve_selected_structure_wasm() {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.push_sim_log(format!("on_load: {}", err));
+                self.status_message = err;
+                cx.notify();
+                return;
+            }
+        };
+        let anchor = context.anchor;
+        let _ = self.ensure_sim_canvas();
+        let Some(simulator) = self.wasm_simulator.as_ref() else {
+            return;
+        };
+        match simulator.run_event(&wasm_bytes, context, SIM_EVENT_SPAWNED, anchor, 0, 0) {
+            Ok(output) => {
+                let table = build_block_table(&self.project);
+                let applied = if let Some(canvas) = self.sim_canvas.as_mut() {
+                    apply_mutations_to_canvas(canvas, &output.world_mutations, &table)
+                } else {
+                    0
+                };
+                for log in output.logs {
+                    self.push_sim_log(log);
+                }
+                if let Some(delay_ms) = output.scheduled_tick_delay_ms {
+                    self.push_sim_log(format!("on_load: agendou tick em {} ms", delay_ms));
+                }
+                self.push_sim_log(format!("on_load: {} mutacao(oes) aplicadas", applied));
+                self.status_message = format!("on_load executado ({} mutacoes)", applied);
+                self.structure_preview_dirty = true;
+            }
+            Err(err) => {
+                self.push_sim_log(format!("on_load ERRO: {}", err));
+                self.status_message = format!("Erro on_load: {}", err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn trigger_sim_tick_once(&mut self, cx: &mut Context<Self>) {
+        let (wasm_bytes, context) = match self.resolve_selected_structure_wasm() {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.sim_tick_playing = false;
+                self.sim_tick_generation += 1;
+                self.push_sim_log(format!("on_tick: {}", err));
+                self.status_message = err;
+                cx.notify();
+                return;
+            }
+        };
+        let anchor = context.anchor;
+        let _ = self.ensure_sim_canvas();
+        let Some(simulator) = self.wasm_simulator.as_ref() else {
+            return;
+        };
+        match simulator.run_event(&wasm_bytes, context, SIM_EVENT_TICK, anchor, 0, 0) {
+            Ok(output) => {
+                let table = build_block_table(&self.project);
+                let applied = if let Some(canvas) = self.sim_canvas.as_mut() {
+                    apply_mutations_to_canvas(canvas, &output.world_mutations, &table)
+                } else {
+                    0
+                };
+                self.sim_tick_count += 1;
+                for log in output.logs {
+                    self.push_sim_log(log);
+                }
+                if applied > 0 {
+                    self.push_sim_log(format!(
+                        "tick #{}: {} mutacao(oes)",
+                        self.sim_tick_count, applied
+                    ));
+                    self.structure_preview_dirty = true;
+                }
+            }
+            Err(err) => {
+                self.sim_tick_playing = false;
+                self.sim_tick_generation += 1;
+                self.push_sim_log(format!("on_tick ERRO: {}", err));
+                self.status_message = format!("Erro on_tick: {}", err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn sim_play_ticks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sim_tick_playing {
+            return;
+        }
+        self.sim_tick_generation += 1;
+        let my_generation = self.sim_tick_generation;
+        self.sim_tick_playing = true;
+        self.push_sim_log(format!(
+            "Ticks iniciados (periodo={} ms)",
+            self.sim_tick_period_ms
+        ));
+        cx.notify();
+
+        let background = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let period_ms = this
+                    .read_with(cx, |this, _| {
+                        if this.sim_tick_playing && this.sim_tick_generation == my_generation {
+                            Some(this.sim_tick_period_ms.max(50) as u64)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok()
+                    .flatten();
+                let Some(wait_ms) = period_ms else {
+                    break;
+                };
+                background.timer(Duration::from_millis(wait_ms)).await;
+                let still_running = this
+                    .update_in(cx, |this, _, cx| {
+                        if !this.sim_tick_playing || this.sim_tick_generation != my_generation {
+                            return false;
+                        }
+                        this.trigger_sim_tick_once(cx);
+                        this.sim_tick_playing && this.sim_tick_generation == my_generation
+                    })
+                    .unwrap_or(false);
+                if !still_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn sim_pause_ticks(&mut self, cx: &mut Context<Self>) {
+        if self.sim_tick_playing {
+            self.sim_tick_playing = false;
+            self.sim_tick_generation += 1;
+            self.push_sim_log("Ticks pausados");
+            cx.notify();
+        }
+    }
+
+    pub fn sim_stop_restart(&mut self, cx: &mut Context<Self>) {
+        self.sim_tick_playing = false;
+        self.sim_tick_generation += 1;
+        self.sim_tick_count = 0;
+        if self.gameplay_mode {
+            if let Some(snapshot) = self.gameplay_snapshot.clone() {
+                self.sim_canvas = Some(snapshot);
+            }
+        } else {
+            match self.selected_structure {
+                SelectedStructureKind::Static(_) => {
+                    self.sim_canvas = None;
+                }
+                SelectedStructureKind::Procedural(_) => {
+                    self.sim_canvas = None;
+                    let _ = self.ensure_sim_canvas();
+                }
+            }
+        }
+        self.push_sim_log("Simulacao reiniciada");
+        self.status_message = "Simulacao reiniciada".to_string();
+        self.structure_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn toggle_gameplay_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gameplay_mode {
+            self.disable_gameplay_mode(cx);
+        } else {
+            let _ = self.ensure_sim_canvas();
+            self.gameplay_snapshot = self.sim_canvas.clone();
+            self.gameplay_mode = true;
+            self.gameplay_right_press_pos = None;
+            if self.brush_block.is_none() {
+                self.brush_block = self.project.blocks.first().map(|b| b.name.clone());
+            }
+            self.root_focus_handle.focus(window, cx);
+            self.push_sim_log("Modo Gameplay ativado (ESC para sair e restaurar)");
+            self.status_message = "Modo Gameplay ativo (ESC para sair)".to_string();
+            self.structure_preview_dirty = true;
+            cx.notify();
+        }
+    }
+
+    pub fn disable_gameplay_mode(&mut self, cx: &mut Context<Self>) {
+        if !self.gameplay_mode {
+            return;
+        }
+        self.sim_tick_playing = false;
+        self.sim_tick_generation += 1;
+        let restored = self.gameplay_snapshot.take();
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let (Some(snap), Some(orig)) =
+                    (restored.as_ref(), self.project.static_structures.get(idx))
+                {
+                    if snap.voxels == orig.voxels && snap.size == orig.size {
+                        self.sim_canvas = None;
+                    } else {
+                        self.sim_canvas = restored;
+                    }
+                } else {
+                    self.sim_canvas = None;
+                }
+            }
+            SelectedStructureKind::Procedural(_) => {
+                self.sim_canvas = restored;
+            }
+        }
+        self.gameplay_mode = false;
+        self.gameplay_right_press_pos = None;
+        self.push_sim_log("Modo Gameplay encerrado — estrutura restaurada");
+        self.status_message = "Modo Gameplay desabilitado (estrutura restaurada)".to_string();
+        self.structure_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn gameplay_cycle_brush(&mut self, delta_steps: i32, cx: &mut Context<Self>) {
+        if self.project.blocks.is_empty() {
+            return;
+        }
+        let len = self.project.blocks.len() as i32;
+        let current_idx = self
+            .brush_block
+            .as_deref()
+            .and_then(|name| self.project.blocks.iter().position(|b| b.name == name))
+            .unwrap_or(0) as i32;
+        let next_idx = (current_idx + delta_steps).rem_euclid(len) as usize;
+        let next_name = self.project.blocks[next_idx].name.clone();
+        self.brush_block = Some(next_name.clone());
+        self.status_message = format!("Gameplay — bloco selecionado: {}", next_name);
+        cx.notify();
+    }
+
+    pub fn gameplay_remove_voxel(&mut self, coord: [i32; 3], cx: &mut Context<Self>) {
+        let table = build_block_table(&self.project);
+        let old_block_id = {
+            let Some(canvas) = self.ensure_sim_canvas() else {
+                return;
+            };
+            let Some(old_name) = canvas.get(coord[0], coord[1], coord[2]).map(str::to_owned) else {
+                return;
+            };
+            canvas.set(coord[0], coord[1], coord[2], None);
+            table.id_for_name(&old_name)
+        };
+        self.push_sim_log(format!(
+            "on_broken [{}, {}, {}] (id={})",
+            coord[0], coord[1], coord[2], old_block_id
+        ));
+        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm() {
+            if let Some(simulator) = self.wasm_simulator.as_ref() {
+                match simulator.run_event(
+                    &wasm_bytes,
+                    context,
+                    SIM_EVENT_VOXEL_BROKEN,
+                    coord,
+                    old_block_id,
+                    0,
+                ) {
+                    Ok(output) => {
+                        if let Some(canvas) = self.sim_canvas.as_mut() {
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                        }
+                        for log in output.logs {
+                            self.push_sim_log(log);
+                        }
+                    }
+                    Err(err) => self.push_sim_log(format!("on_broken ERRO: {}", err)),
+                }
+            }
+        }
+        self.structure_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn gameplay_place_voxel(&mut self, mut coord: [i32; 3], cx: &mut Context<Self>) {
+        let brush_name = match self.brush_block.clone() {
+            Some(name) => name,
+            None => match self.project.blocks.first() {
+                Some(first) => {
+                    self.brush_block = Some(first.name.clone());
+                    first.name.clone()
+                }
+                None => return,
+            },
+        };
+        let table = build_block_table(&self.project);
+        let new_block_id = table.id_for_name(&brush_name);
+        let old_block_id = {
+            let Some(canvas) = self.ensure_sim_canvas() else {
+                return;
+            };
+            if coord[1] < 0 {
+                return;
+            }
+            let shift_x = if coord[0] < 0 { (-coord[0]) as u32 } else { 0 };
+            let shift_z = if coord[2] < 0 { (-coord[2]) as u32 } else { 0 };
+            if shift_x > 0 || shift_z > 0 {
+                let next_x = canvas.size[0].saturating_add(shift_x);
+                let next_z = canvas.size[2].saturating_add(shift_z);
+                if next_x > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
+                    || next_z > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
+                {
+                    return;
+                }
+                let old_size = canvas.size;
+                let old_voxels = canvas.voxels.clone();
+                canvas.size = [next_x, old_size[1], next_z];
+                canvas.voxels =
+                    vec![None; (next_x as usize) * (old_size[1] as usize) * (next_z as usize)];
+                for y in 0..old_size[1] {
+                    for z in 0..old_size[2] {
+                        for x in 0..old_size[0] {
+                            let old_idx = ((y as usize) * (old_size[2] as usize) + (z as usize))
+                                * (old_size[0] as usize)
+                                + (x as usize);
+                            if let Some(block) = old_voxels[old_idx].clone() {
+                                canvas.set(
+                                    (x + shift_x) as i32,
+                                    y as i32,
+                                    (z + shift_z) as i32,
+                                    Some(block),
+                                );
+                            }
+                        }
+                    }
+                }
+                canvas.anchor_offset[0] -= shift_x as i32;
+                canvas.anchor_offset[2] -= shift_z as i32;
+                coord[0] += shift_x as i32;
+                coord[2] += shift_z as i32;
+            }
+            let needed_x = (coord[0] as u32 + 1).max(canvas.size[0]);
+            let needed_y = (coord[1] as u32 + 1).max(canvas.size[1]);
+            let needed_z = (coord[2] as u32 + 1).max(canvas.size[2]);
+            if needed_x > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
+                || needed_y > vox_vpack::MAX_STRUCTURE_EXTENT_Y
+                || needed_z > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
+            {
+                return;
+            }
+            if needed_x != canvas.size[0]
+                || needed_y != canvas.size[1]
+                || needed_z != canvas.size[2]
+            {
+                canvas.resize_preserving_voxels([needed_x, needed_y, needed_z]);
+            }
+            let prev = canvas
+                .get(coord[0], coord[1], coord[2])
+                .map(|n| table.id_for_name(n))
+                .unwrap_or(0);
+            if !canvas.set(coord[0], coord[1], coord[2], Some(brush_name.clone())) {
+                return;
+            }
+            prev
+        };
+        self.push_sim_log(format!(
+            "on_replaced [{}, {}, {}] ({} -> {})",
+            coord[0], coord[1], coord[2], old_block_id, brush_name
+        ));
+        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm() {
+            if let Some(simulator) = self.wasm_simulator.as_ref() {
+                match simulator.run_event(
+                    &wasm_bytes,
+                    context,
+                    SIM_EVENT_VOXEL_REPLACED,
+                    coord,
+                    old_block_id,
+                    new_block_id,
+                ) {
+                    Ok(output) => {
+                        if let Some(canvas) = self.sim_canvas.as_mut() {
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                        }
+                        for log in output.logs {
+                            self.push_sim_log(log);
+                        }
+                    }
+                    Err(err) => self.push_sim_log(format!("on_replaced ERRO: {}", err)),
+                }
+            }
+        }
+        self.structure_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn open_script_for_selected_structure(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handler = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self
+                .project
+                .static_structures
+                .get(idx)
+                .and_then(|structure| structure.handler.clone()),
+            SelectedStructureKind::Procedural(idx) => self
+                .project
+                .procedural_structures
+                .get(idx)
+                .map(|structure| structure.handler.clone())
+                .filter(|h| !h.trim().is_empty()),
+        };
+        let Some(handler_name) = handler else {
+            return;
+        };
+        if let Some(script_index) = self.find_script_index_by_handler(&handler_name) {
+            self.selected_script_index = script_index;
+            self.sync_script_editor(window, cx);
+            self.active_tab = StudioTab::Scripts;
+            self.status_message = format!("Script '{}' aberto", handler_name);
+            cx.notify();
+        }
+    }
+
+    pub fn disassociate_script_from_selected_structure(&mut self, cx: &mut Context<Self>) {
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let Some(structure) = self.project.static_structures.get_mut(idx) {
+                    structure.handler = None;
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
+                    structure.handler.clear();
+                }
+            }
+        }
+        self.mark_project_dirty();
+        self.status_message = "Script desassociado da estrutura".to_string();
+        cx.notify();
+    }
+
+    pub fn associate_script_to_selected_structure(
+        &mut self,
+        script_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let canonical = format!("{}:{}", self.project.manifest.id, script_name);
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let Some(structure) = self.project.static_structures.get_mut(idx) {
+                    structure.handler = Some(canonical.clone());
+                    if structure.events.is_empty() {
+                        structure.events.push("on_broken".to_string());
+                    }
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
+                    structure.handler = canonical.clone();
+                    if structure.events.is_empty() {
+                        structure.events.push("on_broken".to_string());
+                    }
+                }
+            }
+        }
+        self.mark_project_dirty();
+        self.status_message = format!("Script '{}' associado a estrutura", canonical);
+        cx.notify();
+    }
+
+    pub fn create_and_associate_script_for_selected_structure(
+        &mut self,
+        language: ScriptLanguage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_name = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self
+                .project
+                .static_structures
+                .get(idx)
+                .map(|s| {
+                    s.handler
+                        .as_deref()
+                        .and_then(|h| h.rsplit(':').next())
+                        .unwrap_or(&s.name)
+                        .to_string()
+                })
+                .unwrap_or_else(|| "estrutura_script".to_string()),
+            SelectedStructureKind::Procedural(idx) => self
+                .project
+                .procedural_structures
+                .get(idx)
+                .map(|p| {
+                    if !p.handler.trim().is_empty() {
+                        p.handler
+                            .rsplit(':')
+                            .next()
+                            .unwrap_or(&p.name)
+                            .to_string()
+                    } else {
+                        p.name.clone()
+                    }
+                })
+                .unwrap_or_else(|| "dinamica_script".to_string()),
+        };
+        let sanitized: String = raw_name
+            .to_lowercase()
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let base_name = if sanitized.is_empty() {
+            "estrutura_script".to_string()
+        } else {
+            sanitized
+        };
+
+        let script_name = if !self.project.scripts.iter().any(|s| s.name == base_name) {
+            base_name
+        } else {
+            let mut suffix = 2usize;
+            loop {
+                let candidate = format!("{}_{}", base_name, suffix);
+                if !self.project.scripts.iter().any(|s| s.name == candidate) {
+                    break candidate;
+                }
+                suffix += 1;
+            }
+        };
+
+        let source = starter_template(language, &script_name);
+        self.project.scripts.push(ScriptAsset {
+            name: script_name.clone(),
+            language,
+            source,
+            wasm_bytes: None,
+            last_compile_log: String::new(),
+            last_compile_ok: None,
+        });
+        let canonical = format!("{}:{}", self.project.manifest.id, script_name);
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let Some(structure) = self.project.static_structures.get_mut(idx) {
+                    structure.handler = Some(canonical.clone());
+                    if structure.events.is_empty() {
+                        structure.events.push("on_broken".to_string());
+                    }
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
+                    structure.handler = canonical.clone();
+                    if structure.events.is_empty() {
+                        structure.events.push("on_broken".to_string());
+                    }
+                }
+            }
+        }
+        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
+        self.active_tab = StudioTab::Scripts;
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Script '{}' criado e associado a estrutura", canonical);
+        cx.notify();
+    }
+
+    pub fn link_selected_script_to_procedural_structure(&mut self, cx: &mut Context<Self>) {
+        let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() else {
+            return;
+        };
+        let canonical_handler = format!("{}:{}", self.project.manifest.id, script.name);
+        if self
+            .project
+            .procedural_structures
+            .iter()
+            .any(|s| s.handler == canonical_handler || s.handler == script.name)
+        {
+            self.status_message = format!("Script '{}' ja possui estrutura vinculada", script.name);
+            cx.notify();
+            return;
+        }
+        let default_block = self
+            .project
+            .blocks
+            .first()
+            .map(|b| format!("{}:{}", self.project.manifest.id, b.name))
+            .unwrap_or_else(|| "core:pedra".to_string());
+        let structure = ProceduralStructureAsset::default_for_script(
+            script.name.clone(),
+            canonical_handler,
+            default_block,
+        );
+        self.project.procedural_structures.push(structure);
+        self.mark_project_dirty();
+        self.status_message = format!(
+            "Estrutura procedural '{}' criada e vinculada ao script",
+            script.name
+        );
+        cx.notify();
     }
 
     pub fn mark_project_dirty(&mut self) {
@@ -674,21 +2010,30 @@ impl VoxModStudioApp {
         self.mark_biome_visuals_dirty();
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
+        self.sync_script_editor(window, cx);
         self.revalidate();
         self.status_message = "Edicoes de biomas descartadas".to_string();
     }
 
     pub fn save_structures_edits(&mut self) {
         self.saved_static_structures = self.project.static_structures.clone();
+        self.saved_procedural_structures = self.project.procedural_structures.clone();
         self.thumbnails_dirty = true;
         self.persist_if_backed("Edicoes de estruturas salvas");
     }
 
     pub fn discard_structures_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gameplay_mode {
+            self.disable_gameplay_mode(cx);
+        }
+        self.sim_pause_ticks(cx);
+        self.sim_canvas = None;
         self.project.static_structures = self.saved_static_structures.clone();
+        self.project.procedural_structures = self.saved_procedural_structures.clone();
         self.selected_structure_index = self
             .selected_structure_index
             .min(self.project.static_structures.len().saturating_sub(1));
+        self.selected_structure = SelectedStructureKind::Static(self.selected_structure_index);
         self.structure_history.clear();
         self.hover_hit = None;
         self.box_start = None;
@@ -728,30 +2073,54 @@ impl VoxModStudioApp {
         if value == 0 {
             return;
         }
-        if let Some(s) = self
-            .project
-            .static_structures
-            .get_mut(self.selected_structure_index)
-        {
-            let mut next = s.size;
-            next[axis] = value;
-            s.resize_preserving_voxels(next);
-            self.structure_history.clear();
-            self.mark_project_dirty();
-            self.structure_preview_dirty = true;
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let Some(s) = self.project.static_structures.get_mut(idx) {
+                    let mut next = s.size;
+                    next[axis] = value;
+                    s.resize_preserving_voxels(next);
+                    self.structure_history.clear();
+                    self.sim_canvas = None;
+                    self.mark_project_dirty();
+                    self.structure_preview_dirty = true;
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if let Some(p) = self.project.procedural_structures.get_mut(idx) {
+                    let max_val = if axis == 1 {
+                        vox_vpack::MAX_STRUCTURE_EXTENT_Y
+                    } else {
+                        vox_vpack::MAX_STRUCTURE_EXTENT_XZ
+                    };
+                    p.max_extents[axis] = value.clamp(1, max_val);
+                    self.sim_canvas = None;
+                    let _ = self.ensure_sim_canvas();
+                    self.mark_project_dirty();
+                    self.structure_preview_dirty = true;
+                }
+            }
         }
     }
 
     fn set_selected_structure_anchor_axis(&mut self, axis: usize, value: i32) {
-        if let Some(s) = self
-            .project
-            .static_structures
-            .get_mut(self.selected_structure_index)
-        {
-            if s.anchor_offset[axis] != value {
-                s.anchor_offset[axis] = value;
-                this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
-                self.revalidate();
+        match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                if let Some(s) = self.project.static_structures.get_mut(idx) {
+                    if s.anchor_offset[axis] != value {
+                        s.anchor_offset[axis] = value;
+                        this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
+                        self.revalidate();
+                    }
+                }
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                if let Some(p) = self.project.procedural_structures.get_mut(idx) {
+                    if p.anchor_offset[axis] != value {
+                        p.anchor_offset[axis] = value;
+                        this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
+                        self.revalidate();
+                    }
+                }
             }
         }
     }
@@ -1065,6 +2434,8 @@ impl VoxModStudioApp {
         self.saved_blocks = project.blocks.clone();
         self.saved_biomes = project.biomes.clone();
         self.saved_static_structures = project.static_structures.clone();
+        self.saved_procedural_structures = project.procedural_structures.clone();
+        self.saved_scripts = project.scripts.clone();
         self.brush_block = project.blocks.first().map(|b| b.name.clone());
         let struct_size = project
             .static_structures
@@ -1078,6 +2449,8 @@ impl VoxModStudioApp {
         self.selected_block_index = 0;
         self.selected_biome_index = 0;
         self.selected_structure_index = 0;
+        self.selected_script_index = 0;
+        self.script_compiling = false;
         self.block_camera = OrbitCamera::for_block();
         self.structure_camera = OrbitCamera::for_structure(struct_size);
         self.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();
@@ -1094,6 +2467,7 @@ impl VoxModStudioApp {
         self.refresh_mesh_select_items(window, cx);
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
+        self.sync_script_editor(window, cx);
         self.revalidate();
     }
 
@@ -1236,16 +2610,23 @@ impl VoxModStudioApp {
         }
 
         if self.active_tab == StudioTab::Structures && self.structure_preview_dirty {
-            if let (Some(renderer), Some(structure)) = (
-                self.gl_renderer.as_mut(),
-                self.project.static_structures.get(self.selected_structure_index),
-            ) {
+            let canvas_opt = self.active_structure_canvas().cloned();
+            if let (Some(renderer), Some(structure)) = (self.gl_renderer.as_mut(), canvas_opt.as_ref())
+            {
                 let hover_voxel = self.hover_hit.map(|h| h.voxel);
-                let hover_place = match self.active_tool {
-                    VoxelTool::Attach => self.hover_hit.map(|h| h.adjacent),
-                    _ => None,
+                let hover_place = if self.gameplay_mode {
+                    self.hover_hit.map(|h| h.adjacent)
+                } else {
+                    match self.active_tool {
+                        VoxelTool::Attach => self.hover_hit.map(|h| h.adjacent),
+                        _ => None,
+                    }
                 };
-                let box_preview = self.box_start.zip(self.hover_hit.map(|h| h.voxel));
+                let box_preview = if self.gameplay_mode {
+                    None
+                } else {
+                    self.box_start.zip(self.hover_hit.map(|h| h.voxel))
+                };
                 if let Ok(pixels) = renderer.render_structure_preview(
                     structure,
                     &self.project,
@@ -1285,10 +2666,17 @@ impl Render for VoxModStudioApp {
             StudioTab::Blocks => render_blocks_tab(self, window, cx).into_any_element(),
             StudioTab::Biomes => render_biomes_tab(self, window, cx).into_any_element(),
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
+            StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::Manifest => render_manifest_tab(self, window, cx).into_any_element(),
         };
 
         div()
+            .track_focus(&self.root_focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") && this.gameplay_mode {
+                    this.disable_gameplay_mode(cx);
+                }
+            }))
             .flex()
             .flex_col()
             .size_full()
@@ -1447,6 +2835,12 @@ impl Render for VoxModStudioApp {
                                                                         this.project
                                                                             .static_structures
                                                                             .clone();
+                                                                    this.saved_procedural_structures =
+                                                                        this.project
+                                                                            .procedural_structures
+                                                                            .clone();
+                                                                    this.saved_scripts =
+                                                                        this.project.scripts.clone();
                                                                     this.status_message = format!(
                                                                         "Mod salvo em {}",
                                                                         dir.display()
@@ -1537,13 +2931,26 @@ impl Render for VoxModStudioApp {
                                     .label(format!("Biomas ({})", self.project.biomes.len())),
                             )
                             .child(Tab::new().label(format!(
-                                "Estruturas Estaticas ({})",
+                                "Estruturas ({})",
                                 self.project.static_structures.len()
+                                    + self.project.procedural_structures.len()
+                            )))
+                            .child(Tab::new().label(format!(
+                                "Scripts Wasm ({})",
+                                self.project.scripts.len()
                             )))
                             .child(Tab::new().label("Manifesto & Validacao")),
                     ),
             )
-            .child(div().flex_1().overflow_hidden().child(body))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(body),
+            )
             .child(
                 div()
                     .flex()

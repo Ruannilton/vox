@@ -626,3 +626,9 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 
 - **Tracy GPU Zones (`observabilidade_final.tracy`, release)**: `18.332` zonas GPU coletadas (`FrameTotal`, `MeshDraw`, `BuildWorkQueue`, `FinalizeWorkQueue`, `ApplyEdits`), **166.7 FPS mediano**, `mean = 6.408 ms`, `p95 = 9.325 ms`, `p99 = 16.732 ms`, `0.00% > 33.33 ms`, `0 VUIDs`, `untracked_frees = 0`.
 - **Flags e configs**: `--validate-surface-readback` (CLI) e `[telemetry] hardware_counters = false` (`vox.ini`).
+
+## Scripts WebAssembly (`.wasm`) e SDKs
+- **SDK C**: `sdk/c/vox_mod_sdk.h` (`clang --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--allow-undefined -O2`).
+- **SDK Rust**: `sdk/rust/vox_mod_sdk.rs` (`rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2`).
+- **ABI `"env"`**: exports `"memory"` (obrigatório) e opcionais `mod_on_generate`, `mod_on_event`, `mod_on_unload`; imports `host_palette_block`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch` (`EmittedVoxel` 16 B), `host_set_world_voxel`, `host_schedule_tick`, `host_log`.
+- **Vox Mod Studio**: aba `Scripts Wasm` permite criar, editar (C/Rust com syntax highlighting), compilar para `.wasm`, inspecionar exports e vincular a estruturas procedurais exportáveis em `.vmod`.

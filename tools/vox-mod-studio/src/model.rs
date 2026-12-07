@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vox_vpack::vmod::is_valid_mod_id;
+use vox_vpack::vmod::{has_wasm_magic, is_valid_mod_id};
 use vox_vpack::{
     BIOME_DEFAULT_DISTORTION, BIOME_DEFAULT_HUMIDITY_FREQUENCY, BIOME_DEFAULT_SEED,
     BIOME_DEFAULT_SUBSURFACE_DEPTH, BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
@@ -969,6 +969,7 @@ pub enum StructureSerializationMode {
 #[derive(Clone, Debug)]
 pub struct StaticStructureAsset {
     pub name: String,
+    pub handler: Option<String>,
     pub size: [u32; 3],
     pub anchor_offset: [i32; 3],
     pub random_yaw: bool,
@@ -988,6 +989,7 @@ impl StaticStructureAsset {
         let total = (clamped[0] as usize) * (clamped[1] as usize) * (clamped[2] as usize);
         Self {
             name,
+            handler: None,
             size: clamped,
             anchor_offset: [-(clamped[0] as i32 / 2), 0, -(clamped[2] as i32 / 2)],
             random_yaw: true,
@@ -1066,6 +1068,9 @@ impl StaticStructureAsset {
         let mut obj = Map::new();
         obj.insert("name".to_string(), json!(self.name));
         obj.insert("kind".to_string(), json!("static"));
+        if let Some(handler) = self.handler.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("handler".to_string(), json!(handler));
+        }
         obj.insert("random_yaw".to_string(), json!(self.random_yaw));
         obj.insert("size".to_string(), json!(self.size));
         obj.insert("anchor_offset".to_string(), json!(self.anchor_offset));
@@ -1143,6 +1148,12 @@ impl StaticStructureAsset {
             .and_then(Value::as_str)
             .ok_or_else(|| "estrutura sem 'name'".to_string())?
             .to_string();
+        let handler = obj
+            .get("handler")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
         let size = parse_uvec3(obj.get("size"))
             .ok_or_else(|| "estrutura static sem 'size' valido".to_string())?;
         let anchor_offset = parse_ivec3(obj.get("anchor_offset")).unwrap_or([0, 0, 0]);
@@ -1174,6 +1185,7 @@ impl StaticStructureAsset {
         }
 
         let mut asset = Self::default_new(name, size);
+        asset.handler = handler;
         asset.anchor_offset = anchor_offset;
         asset.random_yaw = random_yaw;
         asset.events = events;
@@ -1280,12 +1292,173 @@ pub struct ValidationIssue {
     pub message: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptLanguage {
+    Rust,
+    C,
+}
+
+impl ScriptLanguage {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Rust => "rs",
+            Self::C => "c",
+        }
+    }
+
+    pub fn tree_sitter_name(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::C => "c",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Rust => "RS",
+            Self::C => "C",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptAsset {
+    pub name: String,
+    pub language: ScriptLanguage,
+    pub source: String,
+    pub wasm_bytes: Option<Vec<u8>>,
+    pub last_compile_log: String,
+    pub last_compile_ok: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProceduralStructureAsset {
+    pub name: String,
+    pub handler: String,
+    pub random_yaw: bool,
+    pub events: Vec<String>,
+    pub tick_interval_ms: u32,
+    pub max_extents: [u32; 3],
+    pub anchor_offset: [i32; 3],
+    pub palette: BTreeMap<String, String>,
+    pub params: BTreeMap<String, f32>,
+}
+
+impl ProceduralStructureAsset {
+    pub fn default_for_script(name: String, handler: String, default_block: String) -> Self {
+        let mut palette = BTreeMap::new();
+        palette.insert("main".to_string(), default_block);
+        let mut params = BTreeMap::new();
+        params.insert("height".to_string(), 6.0);
+        Self {
+            name,
+            handler,
+            random_yaw: true,
+            events: Vec::new(),
+            tick_interval_ms: 0,
+            max_extents: [16, 32, 16],
+            anchor_offset: [0, 0, 0],
+            palette,
+            params,
+        }
+    }
+
+    pub fn to_json_value(&self) -> Value {
+        let mut obj = Map::new();
+        obj.insert("name".to_string(), json!(self.name));
+        obj.insert("kind".to_string(), json!("procedural"));
+        obj.insert("handler".to_string(), json!(self.handler));
+        obj.insert("random_yaw".to_string(), json!(self.random_yaw));
+        obj.insert("events".to_string(), json!(self.events));
+        if self.tick_interval_ms > 0 {
+            obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
+        }
+        obj.insert("max_extents".to_string(), json!(self.max_extents));
+        obj.insert("anchor_offset".to_string(), json!(self.anchor_offset));
+        let mut palette_map = Map::new();
+        for (key, value) in &self.palette {
+            palette_map.insert(key.clone(), json!(value));
+        }
+        obj.insert("palette".to_string(), Value::Object(palette_map));
+        let mut params_map = Map::new();
+        for (key, value) in &self.params {
+            params_map.insert(key.clone(), json!(value));
+        }
+        obj.insert("params".to_string(), Value::Object(params_map));
+        Value::Object(obj)
+    }
+
+    pub fn from_json_value(value: &Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "estrutura procedural JSON deve ser objeto".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "estrutura procedural sem 'name'".to_string())?
+            .to_string();
+        let handler = obj
+            .get("handler")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "estrutura procedural sem 'handler'".to_string())?
+            .to_string();
+        let max_extents = parse_uvec3(obj.get("max_extents")).unwrap_or([16, 32, 16]);
+        let anchor_offset = parse_ivec3(obj.get("anchor_offset")).unwrap_or([0, 0, 0]);
+        let random_yaw = obj
+            .get("random_yaw")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let events = obj
+            .get("events")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tick_interval_ms = obj
+            .get("tick_interval_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32;
+        let mut palette = BTreeMap::new();
+        if let Some(pal_obj) = obj.get("palette").and_then(Value::as_object) {
+            for (key, val) in pal_obj {
+                if let Some(block) = val.as_str() {
+                    palette.insert(key.clone(), block.to_string());
+                }
+            }
+        }
+        let mut params = BTreeMap::new();
+        if let Some(params_obj) = obj.get("params").and_then(Value::as_object) {
+            for (key, val) in params_obj {
+                if let Some(number) = val.as_f64() {
+                    params.insert(key.clone(), number as f32);
+                }
+            }
+        }
+        Ok(Self {
+            name,
+            handler,
+            random_yaw,
+            events,
+            tick_interval_ms,
+            max_extents,
+            anchor_offset,
+            palette,
+            params,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ModProject {
     pub manifest: ModManifest,
     pub blocks: Vec<BlockAsset>,
     pub biomes: Vec<BiomeAsset>,
     pub static_structures: Vec<StaticStructureAsset>,
+    pub procedural_structures: Vec<ProceduralStructureAsset>,
+    pub scripts: Vec<ScriptAsset>,
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
@@ -1340,6 +1513,8 @@ impl ModProject {
             blocks,
             biomes: vec![biome],
             static_structures: vec![structure],
+            procedural_structures: Vec::new(),
+            scripts: Vec::new(),
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
@@ -1369,6 +1544,9 @@ impl ModProject {
             .iter()
             .map(|s| s.name.clone())
             .collect();
+        for procedural in &self.procedural_structures {
+            names.push(procedural.name.clone());
+        }
         for raw in &self.raw_other_structures {
             if let Ok(val) = serde_json::from_str::<Value>(&raw.content) {
                 if let Some(name) = val.get("name").and_then(Value::as_str) {
@@ -1564,6 +1742,65 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                 severity: ValidationSeverity::Error,
                 scope: format!("structure:{}", structure.name),
                 message: "evento 'on_tick' exige tick_interval_ms > 0".to_string(),
+            });
+        }
+    }
+
+    let mut seen_scripts = BTreeSet::new();
+    for script in &project.scripts {
+        if !is_valid_mod_id(&script.name) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("script:{}", script.name),
+                message: "nome de script invalido (use [a-z0-9_])".to_string(),
+            });
+        }
+        if !seen_scripts.insert(script.name.clone()) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("script:{}", script.name),
+                message: "script duplicado".to_string(),
+            });
+        }
+        match &script.wasm_bytes {
+            Some(bytes) => {
+                if !has_wasm_magic(bytes) {
+                    issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Error,
+                        scope: format!("script:{}", script.name),
+                        message: "binario .wasm invalido (magic \\0asm ausente)".to_string(),
+                    });
+                }
+            }
+            None => {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Warning,
+                    scope: format!("script:{}", script.name),
+                    message: "script ainda nao foi compilado para .wasm".to_string(),
+                });
+            }
+        }
+    }
+
+    for procedural in &project.procedural_structures {
+        if procedural.max_extents[0] == 0
+            || procedural.max_extents[1] == 0
+            || procedural.max_extents[2] == 0
+            || procedural.max_extents[0] > MAX_STRUCTURE_EXTENT_XZ
+            || procedural.max_extents[2] > MAX_STRUCTURE_EXTENT_XZ
+            || procedural.max_extents[1] > MAX_STRUCTURE_EXTENT_Y
+        {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("structure:{}", procedural.name),
+                message: "max_extents fora dos limites permitidos".to_string(),
+            });
+        }
+        if procedural.handler.trim().is_empty() {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("structure:{}", procedural.name),
+                message: "handler obrigatorio em estrutura procedural".to_string(),
             });
         }
     }

@@ -5,6 +5,8 @@ mod model;
 mod noise_preview;
 mod ui;
 mod voxel_picker;
+mod wasm_compiler;
+mod wasm_simulator;
 
 use std::path::PathBuf;
 

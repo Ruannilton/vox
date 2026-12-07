@@ -14,7 +14,7 @@ use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_NON_SOLID, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
     BiomeStructureEntry, BlockDefinition, HeavyTemplate, LightEmitterDefinition, MeshTemplate,
     PhysicsDefinition, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
-    StructureParam, TemplateMeshlet, TextureMipChain, VpackModInfo,
+    StructureParam, TemplateMeshlet, TextureMipChain, VpackModInfo, VpackWasmModule,
 };
 
 pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
@@ -73,6 +73,7 @@ pub struct VoxelAssets {
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
     pub biome_structures: Vec<BiomeStructureEntry>,
+    pub wasm_modules: Vec<VpackWasmModule>,
     pub biomes: VoxelBiomes,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
@@ -174,13 +175,14 @@ impl VoxelAssets {
             structure_palette_entries: decoded.structure_palette_entries,
             structure_params: decoded.structure_params,
             biome_structures: decoded.biome_structures,
+            wasm_modules: decoded.wasm_modules,
             biomes,
             stats_load_ms,
             stats_file_bytes,
         };
 
         info!(
-            "VS-34: .vpack carregado de '{}' ({} bytes em {:.2} ms) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips pre-gerados), {} emissores, {} biomas ({} camadas), {} estruturas ({} entradas de bioma)",
+            "VS-34: .vpack carregado de '{}' ({} bytes em {:.2} ms) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips pre-gerados), {} emissores, {} biomas ({} camadas), {} estruturas ({} entradas de bioma), {} modulos wasm",
             target_path,
             assets.stats_file_bytes,
             assets.stats_load_ms,
@@ -196,7 +198,8 @@ impl VoxelAssets {
             assets.biomes.biomes.len(),
             assets.biomes.layers.len(),
             assets.structure_definitions.len(),
-            assets.biome_structures.len()
+            assets.biome_structures.len(),
+            assets.wasm_modules.len()
         );
 
         Ok(assets)

@@ -16,6 +16,8 @@ VmodEntryKind :: enum u32 {
 	MESH_VMESH     = 6,
 	TEXTURE_PNG    = 7,
 	STRUCTURE_JSON = 8,
+	WASM_MODULE    = 9,
+	SCRIPT_SOURCE  = 10,
 }
 
 VmodHeader :: struct #packed {

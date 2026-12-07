@@ -220,6 +220,24 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 	}
 
+	wasm_modules_slice: []vpack.VpackWasmModule = nil
+	if len(resolved.wasm_modules) > 0 {
+		sorted_wasm_names := make([]string, len(resolved.wasm_modules), context.temp_allocator)
+		for module_entry, index in resolved.wasm_modules {
+			sorted_wasm_names[index] = module_entry.canonical_name
+		}
+		slice.sort(sorted_wasm_names)
+		wasm_modules_slice = make([]vpack.VpackWasmModule, len(sorted_wasm_names))
+		for canonical_name, index in sorted_wasm_names {
+			module_index := resolved.wasm_index[canonical_name]
+			module_entry := resolved.wasm_modules[module_index]
+			wasm_modules_slice[index] = vpack.VpackWasmModule {
+				handler_name = strings.clone(module_entry.canonical_name),
+				wasm_bytes   = slice.clone(module_entry.wasm_bytes),
+			}
+		}
+	}
+
 	return vpack.VpackData {
 		mods                      = mods_copy,
 		block_names               = block_names,
@@ -248,6 +266,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_palette_entries = built_structures.palette_entries,
 		structure_params          = built_structures.params,
 		biome_structures          = biome_structures,
+		wasm_modules              = wasm_modules_slice,
 	}
 }
 
@@ -805,8 +824,21 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 		handler_name := ""
 
 		if kind_code == vpack.STRUCTURE_KIND_STATIC {
-			if _, has_handler := fields["handler"]; has_handler {
-				fatal("{}: estrutura 'static' não deve declarar 'handler'", context_label)
+			if handler_value, has_handler := fields["handler"]; has_handler && handler_value != nil {
+				parsed_handler, is_handler_string := handler_value.(string)
+				if !is_handler_string || parsed_handler == "" {
+					fatal("{}: campo 'handler' em estrutura 'static' deve ser string não vazia", context_label)
+				}
+				if !strings.contains_rune(parsed_handler, ':') {
+					candidate_wasm := fmt.tprintf("{}:{}", entry.owner_mod, parsed_handler)
+					if _, has_wasm := resolved.wasm_index[candidate_wasm]; has_wasm {
+						handler_name = strings.clone(candidate_wasm)
+					} else {
+						handler_name = strings.clone(parsed_handler)
+					}
+				} else {
+					handler_name = strings.clone(parsed_handler)
+				}
 			}
 			if _, has_max_extents := fields["max_extents"]; has_max_extents {
 				fatal("{}: estrutura 'static' não deve declarar 'max_extents'", context_label)
@@ -860,7 +892,16 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 			if !has_handler || !is_handler_string || parsed_handler == "" {
 				fatal("{}: estrutura 'procedural' exige campo 'handler'", context_label)
 			}
-			handler_name = strings.clone(parsed_handler)
+			if !strings.contains_rune(parsed_handler, ':') {
+				candidate_wasm := fmt.tprintf("{}:{}", entry.owner_mod, parsed_handler)
+				if _, has_wasm := resolved.wasm_index[candidate_wasm]; has_wasm {
+					handler_name = strings.clone(candidate_wasm)
+				} else {
+					handler_name = strings.clone(parsed_handler)
+				}
+			} else {
+				handler_name = strings.clone(parsed_handler)
+			}
 
 			extents_value, has_extents := fields["max_extents"]
 			if !has_extents {

@@ -124,7 +124,7 @@ def t2_fa1_01_vs34_odin_files_and_repo_todos_agents_rules() -> tuple[bool, str]:
     ]
     vs34_rust_targets = [
         ENGINE_DIR / "voxel_multiblock.rs",
-        ENGINE_DIR / "structure_tree.rs",
+        ENGINE_DIR / "wasm_runtime.rs",
     ]
     violations: list[str] = []
     for path in vs34_odin_targets:

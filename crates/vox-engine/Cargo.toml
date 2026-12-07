@@ -29,4 +29,8 @@ parking_lot.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wasmtime.workspace = true
 shaderc = { workspace = true, optional = true }
+
+[dev-dependencies]
+wat = "1"

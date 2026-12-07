@@ -299,3 +299,8 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Telemetria estendida (`telemetry.rs`, `gpu_perf_counters.rs`)**: CSV e snapshot JSON incluem `empty_chunks_active`, `slots_saved_total` e resumo de `VK_KHR_performance_query` (`[telemetry] hardware_counters = false` opt-in).
 - **Crash dumps GPU (`gpu_crash_dump.rs`)**: breadcrumbs `VK_NV_device_diagnostic_checkpoints` por passe no Frame Graph, sonda dinâmica de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
 - **Qualidade**: isolamento total de input live durante `--replay` (`EventBus::is_replay_active()`), `--validate-surface-readback` em chunk com sólidos + ar e guarda `MIN_SAFE_TEXTURE_DIMENSION = 16` em `texture_mips.rs`/`voxel_assets.rs`.
+
+## Scripts WebAssembly em Mods (`wasm-mods`)
+- `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
+- `crates/vox-engine/src/wasm_runtime.rs` executa handlers `.wasm` via `wasmtime` (`51.0`) em sandbox C-ABI `"env"` com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry`.
+- `tools/vox-mod-studio` inclui a aba `Scripts Wasm` com editor de código C/Rust (`gpui-kit` + Tree-sitter), compilação assíncrona para `.wasm` e vínculo direto a estruturas procedurais.

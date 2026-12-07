@@ -134,7 +134,7 @@ def _vs34_clean_odin_targets() -> list[Path]:
 def _vs34_rust_targets() -> list[Path]:
     return [
         ENGINE_DIR / "voxel_multiblock.rs",
-        ENGINE_DIR / "structure_tree.rs",
+        ENGINE_DIR / "wasm_runtime.rs",
         ENGINE_DIR / "voxel_worker.rs",
         ENGINE_DIR / "voxel_lod.rs",
         ENGINE_DIR / "voxel_engine.rs",
@@ -593,8 +593,10 @@ def t1_fa5_02_odin_test_engine_tracy() -> tuple[bool, str]:
 
 def t1_fa5_03_multiblock_files_and_test_exist() -> tuple[bool, str]:
     mb = ENGINE_DIR / "voxel_multiblock.rs"
-    tree = ENGINE_DIR / "structure_tree.rs"
-    for p in (mb, tree):
+    wasm_rt = ENGINE_DIR / "wasm_runtime.rs"
+    tree_src = REPO_ROOT / "mods" / "core" / "scripts" / "procedural_tree.rs"
+    tree_wasm = REPO_ROOT / "mods" / "core" / "scripts" / "procedural_tree.wasm"
+    for p in (mb, wasm_rt, tree_src, tree_wasm):
         if not p.is_file():
             return False, f"missing {p}"
     mb_text = mb.read_text(encoding="utf-8", errors="replace")
@@ -607,7 +609,7 @@ def t1_fa5_03_multiblock_files_and_test_exist() -> tuple[bool, str]:
     missing = [sym for sym in required if sym not in mb_text]
     if missing:
         return False, f"voxel_multiblock.rs missing symbols: {', '.join(missing)}"
-    return True, "voxel_multiblock.rs and structure_tree.rs present with required APIs"
+    return True, "voxel_multiblock.rs, wasm_runtime.rs and procedural_tree Wasm present with required APIs"
 
 
 def t1_fa5_04_odin_build_engine_standard_and_tracy() -> tuple[bool, str]:

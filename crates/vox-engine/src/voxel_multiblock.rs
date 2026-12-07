@@ -16,7 +16,10 @@ use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_TRANSPARENT, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
     BlockDefinition, CHUNK_SIZE, COARSE_CHUNKS_PER_BATCH, ChunkCoordinate, CoarseStampJob,
     MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, NEIGHBOR_OFFSETS,
-    StampChunkJob, TEMPLATE_FLAG_FULL_CUBE, pack_voxel_edit,
+    StampChunkJob, TEMPLATE_FLAG_FULL_CUBE, VpackWasmModule, pack_voxel_edit,
+};
+use crate::wasm_runtime::{
+    DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
 
 pub const MULTIBLOCK_HANDLE_INVALID: MultiblockHandle = MultiblockHandle {
@@ -81,6 +84,7 @@ pub struct MultiblockAssetsView {
     pub biome_layers: Vec<BiomeNoiseLayer>,
     pub registry: Vec<BlockDefinition>,
     pub templates: Vec<MeshTemplate>,
+    pub block_names: Vec<String>,
 }
 
 impl MultiblockAssetsView {
@@ -97,6 +101,7 @@ impl MultiblockAssetsView {
             biome_layers: assets.biomes.layers.clone(),
             registry: assets.registry.clone(),
             templates: assets.templates.clone(),
+            block_names: assets.block_names.clone(),
         }
     }
 
@@ -188,11 +193,44 @@ pub type StructureGenerateFn = fn(&mut MultiblockContext<'_>);
 pub type StructureEventFn = fn(&OwnedMultiblockCallbackContext, MultiblockEvent);
 pub type StructureUnloadFn = fn(&OwnedMultiblockCallbackContext);
 
-#[derive(Clone, Copy)]
-pub struct StructureHandler {
+#[derive(Clone, Copy, Default)]
+pub struct NativeStructureHandler {
     pub on_generate: Option<StructureGenerateFn>,
     pub on_event: Option<StructureEventFn>,
     pub on_unload: Option<StructureUnloadFn>,
+}
+
+#[derive(Clone)]
+pub enum StructureHandler {
+    Native(NativeStructureHandler),
+    Wasm(WasmStructureHandler),
+}
+
+pub enum DispatchedEventTarget {
+    Native(StructureEventFn),
+    Wasm {
+        handler: WasmStructureHandler,
+        context: WasmInvocationContext,
+    },
+}
+
+pub struct DispatchedMultiblockEvent {
+    pub target: DispatchedEventTarget,
+    pub callback_context: OwnedMultiblockCallbackContext,
+    pub event: MultiblockEvent,
+}
+
+pub enum DispatchedUnloadTarget {
+    Native(StructureUnloadFn),
+    Wasm {
+        handler: WasmStructureHandler,
+        context: WasmInvocationContext,
+    },
+}
+
+pub struct DispatchedMultiblockUnload {
+    pub target: DispatchedUnloadTarget,
+    pub callback_context: OwnedMultiblockCallbackContext,
 }
 
 pub struct MultiblockHeader {
@@ -243,6 +281,7 @@ pub struct MultiblockRegistry {
     event_queue: Vec<MultiblockEvent>,
     handlers: Vec<StructureHandler>,
     handler_names: HashMap<String, StructureHandlerId>,
+    wasm_runtime: Option<WasmModRuntime>,
     bfs_queue: VecDeque<[i32; 3]>,
     bfs_visited: HashSet<[i32; 3]>,
     pub active_instance_count: i64,
@@ -285,6 +324,7 @@ impl MultiblockRegistry {
             event_queue: Vec::new(),
             handlers: Vec::new(),
             handler_names: HashMap::new(),
+            wasm_runtime: None,
             bfs_queue: VecDeque::new(),
             bfs_visited: HashSet::new(),
             active_instance_count: 0,
@@ -307,6 +347,43 @@ impl MultiblockRegistry {
         handler_id
     }
 
+    pub fn register_wasm_modules(&mut self, modules: &[VpackWasmModule]) -> usize {
+        if modules.is_empty() {
+            return 0;
+        }
+        if self.wasm_runtime.is_none() {
+            match WasmModRuntime::new() {
+                Ok(runtime) => self.wasm_runtime = Some(runtime),
+                Err(error) => {
+                    tracing::error!("Falha ao inicializar WasmModRuntime: {}", error);
+                    return 0;
+                }
+            }
+        }
+        let mut compiled_handlers = Vec::with_capacity(modules.len());
+        if let Some(runtime) = self.wasm_runtime.as_ref() {
+            for module in modules {
+                match runtime.compile_handler(&module.handler_name, &module.wasm_bytes) {
+                    Ok(handler) => {
+                        compiled_handlers.push((module.handler_name.clone(), handler));
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            "Falha ao carregar modulo wasm '{}': {}",
+                            module.handler_name,
+                            error
+                        );
+                    }
+                }
+            }
+        }
+        let registered_count = compiled_handlers.len();
+        for (handler_name, handler) in compiled_handlers {
+            self.register_handler(&handler_name, StructureHandler::Wasm(handler));
+        }
+        registered_count
+    }
+
     pub fn spawn(
         &mut self,
         definition_index: u32,
@@ -326,16 +403,14 @@ impl MultiblockRegistry {
             if let Some(handler_name) = self.assets.structure_handlers.get(definition_index as usize)
             {
                 if !handler_name.is_empty() {
-                    if let Some(&id) = self.handler_names.get(handler_name) {
+                    if let Some(id) = self.resolve_handler_id(handler_name) {
                         resolved_handler_id = id;
                     }
                 }
             }
         }
-        let generate_fn = if resolved_handler_id != STRUCTURE_HANDLER_INVALID {
-            self.handlers
-                .get(resolved_handler_id.0 as usize)
-                .and_then(|handler| handler.on_generate)
+        let resolved_handler = if resolved_handler_id != STRUCTURE_HANDLER_INVALID {
+            self.handlers.get(resolved_handler_id.0 as usize).cloned()
         } else {
             None
         };
@@ -344,31 +419,25 @@ impl MultiblockRegistry {
         if let Some(def) = definition {
             if def.kind == STRUCTURE_KIND_STATIC {
                 emit_static_voxels(&self.assets, def, anchor, rotation_yaw, &mut emitted_voxels);
-            } else if let Some(gen_proc) = generate_fn {
-                let mut ctx = MultiblockContext {
-                    handle: MULTIBLOCK_HANDLE_INVALID,
+            } else if let Some(handler) = resolved_handler {
+                self.invoke_generate_handler(
+                    &handler,
                     definition_index,
                     anchor,
                     rotation_yaw,
                     instance_seed,
-                    is_generating: true,
-                    assets: &self.assets,
-                    emit_buffer: Some(&mut emitted_voxels),
-                };
-                gen_proc(&mut ctx);
+                    &mut emitted_voxels,
+                );
             }
-        } else if let Some(gen_proc) = generate_fn {
-            let mut ctx = MultiblockContext {
-                handle: MULTIBLOCK_HANDLE_INVALID,
+        } else if let Some(handler) = resolved_handler {
+            self.invoke_generate_handler(
+                &handler,
                 definition_index,
                 anchor,
                 rotation_yaw,
                 instance_seed,
-                is_generating: true,
-                assets: &self.assets,
-                emit_buffer: Some(&mut emitted_voxels),
-            };
-            gen_proc(&mut ctx);
+                &mut emitted_voxels,
+            );
         }
 
         let (event_mask, flags, tick_interval_ms) = definition
@@ -532,9 +601,7 @@ impl MultiblockRegistry {
             .collect()
     }
 
-    pub fn drain_gameplay_events(
-        &mut self,
-    ) -> Vec<(StructureEventFn, OwnedMultiblockCallbackContext, MultiblockEvent)> {
+    pub fn drain_gameplay_events(&mut self) -> Vec<DispatchedMultiblockEvent> {
         let _zone = vox_tracy::zone_span("multiblock_gameplay_update");
         vox_tracy::plot_f64("mb_active_instances", self.active_instance_count as f64);
         vox_tracy::plot_f64("mb_tracked_voxels", self.voxel_to_mb.len() as f64);
@@ -581,24 +648,48 @@ impl MultiblockRegistry {
             if header.handler_id == STRUCTURE_HANDLER_INVALID {
                 continue;
             }
-            let Some(event_fn) = self
-                .handlers
-                .get(header.handler_id.0 as usize)
-                .and_then(|h| h.on_event)
-            else {
+            let definition_index = header.definition_index;
+            let anchor = header.anchor;
+            let rotation_yaw = header.rotation_yaw;
+            let instance_seed = header.instance_seed;
+            let Some(handler) = self.handlers.get(header.handler_id.0 as usize) else {
                 continue;
             };
-            dispatched.push((
-                event_fn,
-                OwnedMultiblockCallbackContext {
+            let target = match handler {
+                StructureHandler::Native(native) => {
+                    let Some(event_fn) = native.on_event else {
+                        continue;
+                    };
+                    DispatchedEventTarget::Native(event_fn)
+                }
+                StructureHandler::Wasm(wasm_handler) => {
+                    if !wasm_handler.has_on_event() {
+                        continue;
+                    }
+                    let local_voxels = header.local_blocks.clone();
+                    DispatchedEventTarget::Wasm {
+                        handler: wasm_handler.clone(),
+                        context: self.build_wasm_invocation_context(
+                            definition_index,
+                            anchor,
+                            rotation_yaw,
+                            instance_seed,
+                            local_voxels,
+                        ),
+                    }
+                }
+            };
+            dispatched.push(DispatchedMultiblockEvent {
+                target,
+                callback_context: OwnedMultiblockCallbackContext {
                     handle: event.handle,
-                    definition_index: header.definition_index,
-                    anchor: header.anchor,
-                    rotation_yaw: header.rotation_yaw,
-                    instance_seed: header.instance_seed,
+                    definition_index,
+                    anchor,
+                    rotation_yaw,
+                    instance_seed,
                 },
                 event,
-            ));
+            });
         }
         dispatched
     }
@@ -624,7 +715,7 @@ impl MultiblockRegistry {
     pub fn on_chunk_unloaded(
         &mut self,
         coordinate: ChunkCoordinate,
-    ) -> Vec<(StructureUnloadFn, OwnedMultiblockCallbackContext)> {
+    ) -> Vec<DispatchedMultiblockUnload> {
         let mut unload_callbacks = Vec::new();
         if self.active_chunks_set.remove(&coordinate) {
             if let Some(handles) = self.chunk_to_mbs.get(&coordinate).cloned() {
@@ -637,22 +728,47 @@ impl MultiblockRegistry {
                         self.instances[index].active_chunk_count.saturating_sub(1);
                     if self.instances[index].active_chunk_count == 0 {
                         let handler_id = self.instances[index].handler_id;
+                        let definition_index = self.instances[index].definition_index;
+                        let anchor = self.instances[index].anchor;
+                        let rotation_yaw = self.instances[index].rotation_yaw;
+                        let instance_seed = self.instances[index].instance_seed;
                         if handler_id != STRUCTURE_HANDLER_INVALID {
-                            if let Some(unload_fn) = self
-                                .handlers
-                                .get(handler_id.0 as usize)
-                                .and_then(|h| h.on_unload)
-                            {
-                                unload_callbacks.push((
-                                    unload_fn,
-                                    OwnedMultiblockCallbackContext {
-                                        handle,
-                                        definition_index: self.instances[index].definition_index,
-                                        anchor: self.instances[index].anchor,
-                                        rotation_yaw: self.instances[index].rotation_yaw,
-                                        instance_seed: self.instances[index].instance_seed,
-                                    },
-                                ));
+                            if let Some(handler) = self.handlers.get(handler_id.0 as usize) {
+                                let target = match handler {
+                                    StructureHandler::Native(native) => {
+                                        native.on_unload.map(DispatchedUnloadTarget::Native)
+                                    }
+                                    StructureHandler::Wasm(wasm_handler) => {
+                                        if wasm_handler.has_on_unload() {
+                                            let local_voxels =
+                                                self.instances[index].local_blocks.clone();
+                                            Some(DispatchedUnloadTarget::Wasm {
+                                                handler: wasm_handler.clone(),
+                                                context: self.build_wasm_invocation_context(
+                                                    definition_index,
+                                                    anchor,
+                                                    rotation_yaw,
+                                                    instance_seed,
+                                                    local_voxels,
+                                                ),
+                                            })
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                };
+                                if let Some(target) = target {
+                                    unload_callbacks.push(DispatchedMultiblockUnload {
+                                        target,
+                                        callback_context: OwnedMultiblockCallbackContext {
+                                            handle,
+                                            definition_index,
+                                            anchor,
+                                            rotation_yaw,
+                                            instance_seed,
+                                        },
+                                    });
+                                }
                             }
                         }
                         self.destroy_instance(handle);
@@ -1165,25 +1281,22 @@ impl MultiblockRegistry {
                         &mut emitted_voxels,
                     );
                 } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
-                    let generate_fn = self
+                    let resolved_handler = self
                         .assets
                         .structure_handlers
                         .get(selected_structure_index as usize)
-                        .and_then(|name| self.handler_names.get(name))
+                        .and_then(|name| self.resolve_handler_id(name))
                         .and_then(|id| self.handlers.get(id.0 as usize))
-                        .and_then(|h| h.on_generate);
-                    if let Some(gen_proc) = generate_fn {
-                        let mut ctx = MultiblockContext {
-                            handle: MULTIBLOCK_HANDLE_INVALID,
-                            definition_index: selected_structure_index,
+                        .cloned();
+                    if let Some(handler) = resolved_handler {
+                        self.invoke_generate_handler(
+                            &handler,
+                            selected_structure_index,
                             anchor,
                             rotation_yaw,
-                            instance_seed: candidate.cell_hash,
-                            is_generating: true,
-                            assets: &self.assets,
-                            emit_buffer: Some(&mut emitted_voxels),
-                        };
-                        gen_proc(&mut ctx);
+                            candidate.cell_hash,
+                            &mut emitted_voxels,
+                        );
                     }
                 }
                 if !emitted_voxels.is_empty() {
@@ -1228,7 +1341,7 @@ impl MultiblockRegistry {
             .assets
             .structure_handlers
             .get(definition_index as usize)
-            .and_then(|name| self.handler_names.get(name).copied())
+            .and_then(|name| self.resolve_handler_id(name))
             .unwrap_or(STRUCTURE_HANDLER_INVALID);
         self.create_instance(
             definition_index,
@@ -1243,6 +1356,138 @@ impl MultiblockRegistry {
             true,
             &voxels,
         );
+    }
+
+    fn resolve_handler_id(&self, handler_name: &str) -> Option<StructureHandlerId> {
+        if let Some(&id) = self.handler_names.get(handler_name) {
+            return Some(id);
+        }
+        if !handler_name.contains(':') {
+            let suffix = format!(":{}", handler_name);
+            let mut matched = None;
+            for (registered_name, &id) in &self.handler_names {
+                if registered_name.ends_with(&suffix) {
+                    if matched.is_some() {
+                        return None;
+                    }
+                    matched = Some(id);
+                }
+            }
+            return matched;
+        }
+        None
+    }
+
+    fn build_wasm_invocation_context(
+        &self,
+        definition_index: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        instance_seed: u32,
+        local_voxels: HashMap<[i32; 3], u16>,
+    ) -> WasmInvocationContext {
+        let mut palette = HashMap::new();
+        let mut params = HashMap::new();
+        let mut block_ids = HashMap::new();
+        for (index, block_name) in self.assets.block_names.iter().enumerate() {
+            let block_id = index as u16;
+            block_ids.insert(block_name.clone(), block_id);
+            if let Some((_, short_name)) = block_name.split_once(':') {
+                block_ids.entry(short_name.to_owned()).or_insert(block_id);
+            }
+        }
+        let mut anchor_offset = [0; 3];
+        if let Some(&definition) = self
+            .assets
+            .structure_definitions
+            .get(definition_index as usize)
+        {
+            anchor_offset = definition.anchor_offset;
+            let palette_start = definition.palette_offset as usize;
+            let palette_end = palette_start + definition.palette_count as usize;
+            if palette_end <= self.assets.structure_palette_entries.len() {
+                for entry in &self.assets.structure_palette_entries[palette_start..palette_end] {
+                    let key_length = (entry.key_length as usize).min(entry.key.len());
+                    if let Ok(key) = std::str::from_utf8(&entry.key[..key_length]) {
+                        palette.insert(key.to_owned(), entry.block_id as u16);
+                    }
+                }
+            }
+            let param_start = definition.param_offset as usize;
+            let param_end = param_start + definition.param_count as usize;
+            if param_end <= self.assets.structure_params.len() {
+                for param in &self.assets.structure_params[param_start..param_end] {
+                    let key_length = (param.key_length as usize).min(param.key.len());
+                    if let Ok(key) = std::str::from_utf8(&param.key[..key_length]) {
+                        params.insert(key.to_owned(), param.value);
+                    }
+                }
+            }
+        }
+        WasmInvocationContext {
+            anchor,
+            anchor_offset,
+            rotation_yaw,
+            instance_seed,
+            palette,
+            params,
+            local_voxels,
+            block_ids,
+        }
+    }
+
+    fn invoke_generate_handler(
+        &self,
+        handler: &StructureHandler,
+        definition_index: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        instance_seed: u32,
+        emitted_voxels: &mut Vec<MultiblockVoxelEntry>,
+    ) {
+        match handler {
+            StructureHandler::Native(native) => {
+                if let Some(gen_proc) = native.on_generate {
+                    let mut ctx = MultiblockContext {
+                        handle: MULTIBLOCK_HANDLE_INVALID,
+                        definition_index,
+                        anchor,
+                        rotation_yaw,
+                        instance_seed,
+                        is_generating: true,
+                        assets: &self.assets,
+                        emit_buffer: Some(emitted_voxels),
+                    };
+                    gen_proc(&mut ctx);
+                }
+            }
+            StructureHandler::Wasm(wasm_handler) => {
+                let context = self.build_wasm_invocation_context(
+                    definition_index,
+                    anchor,
+                    rotation_yaw,
+                    instance_seed,
+                    HashMap::new(),
+                );
+                match wasm_handler.invoke_generate(context, DEFAULT_WASM_GENERATE_FUEL) {
+                    Ok(voxels) => {
+                        for (world_voxel, block_id) in voxels {
+                            emitted_voxels.push(MultiblockVoxelEntry {
+                                world_voxel,
+                                block_id,
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "Wasm mod_on_generate '{}' falhou: {}",
+                            wasm_handler.handler_name(),
+                            error
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1406,10 +1651,6 @@ mod tests {
     use vox_vpack::{BiomeGlobals, STRUCTURE_EVENT_NONE};
 
     use super::*;
-    use crate::structure_tree::{
-        TREE_MAX_OFFSET_XZ, TREE_MAX_OFFSET_Y, TREE_MIN_OFFSET_Y, structure_tree_generate,
-        structure_tree_register,
-    };
 
     static PUBSUB_SPAWNED: AtomicUsize = AtomicUsize::new(0);
     static PUBSUB_BROKEN: AtomicUsize = AtomicUsize::new(0);
@@ -1431,6 +1672,7 @@ mod tests {
             biome_layers: Vec::new(),
             registry: Vec::new(),
             templates: Vec::new(),
+            block_names: Vec::new(),
         }
     }
 
@@ -1479,11 +1721,11 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "cross_four",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_cross_four),
                 on_event: None,
                 on_unload: None,
-            },
+            }),
         );
 
         let (handle, immediate) =
@@ -1534,19 +1776,19 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "silent_handler",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_cross_four),
                 on_event: Some(on_event_silent),
                 on_unload: None,
-            },
+            }),
         );
         registry.register_handler(
             "sub_handler",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_cross_four),
                 on_event: Some(on_event_sub),
                 on_unload: Some(on_unload_sub),
-            },
+            }),
         );
 
         registry.on_chunk_activated([0, 0, 0]);
@@ -1560,8 +1802,10 @@ mod tests {
         registry.on_external_voxel_edit([11, 2, 10], 0);
         registry.schedule_tick(sub_handle, 0);
 
-        for (cb, ctx, ev) in registry.drain_gameplay_events() {
-            cb(&ctx, ev);
+        for dispatched in registry.drain_gameplay_events() {
+            if let DispatchedEventTarget::Native(cb) = dispatched.target {
+                cb(&dispatched.callback_context, dispatched.event);
+            }
         }
 
         assert_eq!(SILENT_COUNT.load(Ordering::Relaxed), 0);
@@ -1584,11 +1828,11 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "labyrinth",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_cross_four),
                 on_event: None,
                 on_unload: None,
-            },
+            }),
         );
 
         registry.on_chunk_activated([0, 0, 0]);
@@ -1616,11 +1860,11 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "t_bridge",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_t_bridge),
                 on_event: None,
                 on_unload: None,
-            },
+            }),
         );
 
         registry.on_chunk_activated([0, 0, 0]);
@@ -1648,11 +1892,11 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "unload_test",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_cross_four),
                 on_event: None,
                 on_unload: Some(on_unload_sub),
-            },
+            }),
         );
 
         registry.on_chunk_activated([0, 0, 0]);
@@ -1665,8 +1909,10 @@ mod tests {
         assert!(cbs1.is_empty());
 
         let cbs2 = registry.on_chunk_unloaded([1, 0, 0]);
-        for (cb, ctx) in cbs2 {
-            cb(&ctx);
+        for dispatched in cbs2 {
+            if let DispatchedUnloadTarget::Native(cb) = dispatched.target {
+                cb(&dispatched.callback_context);
+            }
         }
         assert_eq!(registry.active_instance_count, 0);
         assert_eq!(PUBSUB_UNLOADED.load(Ordering::Relaxed), 1);
@@ -1704,13 +1950,27 @@ mod tests {
         assets.structure_palette_entries.push(log_entry);
         assets.structure_palette_entries.push(leaves_entry);
 
+        let wasm_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/core/scripts/procedural_tree.wasm");
+        let wasm_bytes =
+            std::fs::read(&wasm_path).expect("mods/core/scripts/procedural_tree.wasm deve existir");
+
         let mut registry = MultiblockRegistry::new(assets);
-        structure_tree_register(&mut registry);
+        let registered = registry.register_wasm_modules(&[VpackWasmModule {
+            handler_name: "core:procedural_tree".to_owned(),
+            wasm_bytes,
+        }]);
+        assert_eq!(registered, 1);
 
         let (spawned_handle, _) =
             registry.spawn(0, [16, 40, 16], 0, 12345, STRUCTURE_HANDLER_INVALID);
         assert_ne!(spawned_handle, MULTIBLOCK_HANDLE_INVALID);
         assert!(registry.instances[spawned_handle.index as usize].voxel_count > 10);
+
+        let handler = match registry.handlers.first().cloned().expect("handler wasm") {
+            StructureHandler::Wasm(wasm_handler) => wasm_handler,
+            StructureHandler::Native(_) => panic!("esperado handler Wasm"),
+        };
 
         let mut saw_radius_1 = false;
         let mut saw_radius_2 = false;
@@ -1722,20 +1982,23 @@ mod tests {
 
         for seed_index in 1u32..=48u32 {
             let anchor = [0, 40, 0];
-            let mut emitted = Vec::new();
-            {
-                let mut ctx = MultiblockContext {
-                    handle: MULTIBLOCK_HANDLE_INVALID,
-                    definition_index: 0,
-                    anchor,
-                    rotation_yaw: seed_index & 3,
-                    instance_seed: seed_index.wrapping_mul(2_654_435_761),
-                    is_generating: true,
-                    assets: &registry.assets,
-                    emit_buffer: Some(&mut emitted),
-                };
-                structure_tree_generate(&mut ctx);
-            }
+            let context = registry.build_wasm_invocation_context(
+                0,
+                anchor,
+                seed_index & 3,
+                seed_index.wrapping_mul(2_654_435_761),
+                HashMap::new(),
+            );
+            let emitted_raw = handler
+                .invoke_generate(context, DEFAULT_WASM_GENERATE_FUEL)
+                .expect("execucao wasm procedural_tree");
+            let emitted: Vec<MultiblockVoxelEntry> = emitted_raw
+                .into_iter()
+                .map(|(world_voxel, block_id)| MultiblockVoxelEntry {
+                    world_voxel,
+                    block_id,
+                })
+                .collect();
 
             let mut log_count = 0usize;
             let mut leaves_count = 0usize;
@@ -1749,8 +2012,8 @@ mod tests {
                     entry.world_voxel[1] - anchor[1],
                     entry.world_voxel[2] - anchor[2],
                 ];
-                assert!(rel[0].abs() <= TREE_MAX_OFFSET_XZ && rel[2].abs() <= TREE_MAX_OFFSET_XZ);
-                assert!(rel[1] >= TREE_MIN_OFFSET_Y && rel[1] <= TREE_MAX_OFFSET_Y);
+                assert!(rel[0].abs() <= 15 && rel[2].abs() <= 15);
+                assert!(rel[1] >= -4 && rel[1] <= 34);
                 if entry.block_id == 10 {
                     log_count += 1;
                     if rel[1] == 3 && rel[0].abs() <= 3 && rel[2].abs() <= 3 {
@@ -1814,11 +2077,11 @@ mod tests {
         let mut registry = MultiblockRegistry::new(assets);
         registry.register_handler(
             "neg_split",
-            StructureHandler {
+            StructureHandler::Native(NativeStructureHandler {
                 on_generate: Some(gen_negative_split),
                 on_event: None,
                 on_unload: None,
-            },
+            }),
         );
 
         let coords = [
@@ -1851,5 +2114,252 @@ mod tests {
         let _ = registry.on_chunk_unloaded([-1, 0, -1]);
         assert!(!registry.instances[handle.index as usize].active);
         assert_eq!(registry.active_instance_count, 0);
+    }
+
+    #[test]
+    fn test_multiblock_wasm_handler_spawn_and_event() {
+        let wat_source = r#"
+            (module
+              (import "env" "host_emit_voxel" (func $emit (param i32 i32 i32 i32)))
+              (import "env" "host_set_world_voxel" (func $set_world (param i32 i32 i32 i32)))
+              (memory (export "memory") 1)
+              (func (export "mod_on_generate") (param i32 i32 i32 i32 i32)
+                (call $emit (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 4))
+                (call $emit (i32.const 0) (i32.const 1) (i32.const 0) (i32.const 4))
+              )
+              (func (export "mod_on_event") (param i32 i32 i32 i32 i32 i32)
+                (call $set_world (i32.const 5) (i32.const 11) (i32.const 5) (i32.const 0))
+              )
+            )
+        "#;
+        let wasm_bytes = wat::parse_str(wat_source).expect("wat valido");
+        let mut assets = empty_assets();
+        assets.structure_definitions.push(StructureDefinition {
+            kind: STRUCTURE_KIND_PROCEDURAL,
+            event_mask: STRUCTURE_EVENT_ON_BROKEN,
+            ..Default::default()
+        });
+        assets
+            .structure_handlers
+            .push("demo_mod:wasm_pillar".to_owned());
+
+        let mut registry = MultiblockRegistry::new(assets);
+        let registered = registry.register_wasm_modules(&[VpackWasmModule {
+            handler_name: "demo_mod:wasm_pillar".to_owned(),
+            wasm_bytes,
+        }]);
+        assert_eq!(registered, 1);
+
+        registry.on_chunk_activated([0, 0, 0]);
+        let (handle, immediate) =
+            registry.spawn(0, [5, 10, 5], 0, 99, STRUCTURE_HANDLER_INVALID);
+        assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
+        assert_eq!(immediate.len(), 2);
+        assert_eq!(registry.get_voxel(handle, [5, 10, 5]), Some(4));
+        assert_eq!(registry.get_voxel(handle, [5, 11, 5]), Some(4));
+
+        registry.on_external_voxel_edit([5, 10, 5], 0);
+        let events = registry.drain_gameplay_events();
+        assert_eq!(events.len(), 1);
+        match &events[0].target {
+            DispatchedEventTarget::Wasm { handler, context } => {
+                let outcome = handler
+                    .invoke_event(
+                        context.clone(),
+                        crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_BROKEN,
+                        events[0].event.world_voxel,
+                        events[0].event.old_block_id,
+                        events[0].event.new_block_id,
+                        crate::wasm_runtime::DEFAULT_WASM_EVENT_FUEL,
+                    )
+                    .expect("evento wasm");
+                assert_eq!(outcome.world_mutations, vec![([5, 11, 5], 0)]);
+            }
+            DispatchedEventTarget::Native(_) => panic!("esperado handler Wasm"),
+        }
+    }
+
+    #[test]
+    fn test_e2e_vmod_vpack_wasm_to_multiblock_registry() {
+        use std::path::Path;
+        use std::process::Command;
+        use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
+
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let vox_pack_exe = workspace_root.join("bin/vox-pack.exe");
+        let core_vmod = workspace_root.join("bin/mods/core.vmod");
+        if !vox_pack_exe.exists() || !core_vmod.exists() {
+            return;
+        }
+
+        let wat_source = r#"
+            (module
+              (import "env" "host_palette_block" (func $palette (param i32 i32) (result i32)))
+              (import "env" "host_emit_voxel" (func $emit (param i32 i32 i32 i32)))
+              (memory (export "memory") 1)
+              (data (i32.const 0) "main")
+              (func (export "mod_on_generate") (param i32 i32 i32 i32 i32)
+                (local $block i32)
+                (local.set $block (call $palette (i32.const 0) (i32.const 4)))
+                (call $emit (i32.const 0) (i32.const 0) (i32.const 0) (local.get $block))
+                (call $emit (i32.const 0) (i32.const 1) (i32.const 0) (local.get $block))
+              )
+            )
+        "#;
+        let wasm_bytes = wat::parse_str(wat_source).expect("wat valido");
+        let manifest_json = br#"{"id":"wasm_e2e","name":"Wasm E2E","version":"1.0.0","dependencies":["core"]}"#;
+        let structure_json = br#"{"name":"e2e_pillar","kind":"procedural","handler":"e2e_pillar","max_extents":[8,16,8],"anchor_offset":[0,0,0],"palette":{"main":"core:pedra"},"params":{}}"#;
+
+        let vmod_bytes = vmod_encode(
+            "wasm_e2e",
+            "1.0.0",
+            &[
+                VmodInputEntry {
+                    kind: VmodEntryKind::Manifest,
+                    path: "mod.json",
+                    data: manifest_json,
+                },
+                VmodInputEntry {
+                    kind: VmodEntryKind::StructureJson,
+                    path: "structures/e2e_pillar.json",
+                    data: structure_json,
+                },
+                VmodInputEntry {
+                    kind: VmodEntryKind::WasmModule,
+                    path: "scripts/e2e_pillar.wasm",
+                    data: &wasm_bytes,
+                },
+            ],
+        )
+        .expect("vmod_encode");
+
+        let temp_dir = std::env::temp_dir().join(format!("vox_wasm_e2e_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("temp_dir");
+        let vmod_path = temp_dir.join("wasm_e2e.vmod");
+        let vpack_path = temp_dir.join("e2e.vpack");
+        std::fs::write(&vmod_path, &vmod_bytes).expect("write vmod");
+
+        let status = Command::new(&vox_pack_exe)
+            .arg(&core_vmod)
+            .arg(&vmod_path)
+            .arg("-o")
+            .arg(&vpack_path)
+            .status()
+            .expect("executar vox-pack.exe");
+        assert!(status.success(), "vox-pack.exe deve gerar e2e.vpack com sucesso");
+
+        let loaded_assets = VoxelAssets::load(&vpack_path).expect("VoxelAssets::load");
+        assert!(loaded_assets
+            .wasm_modules
+            .iter()
+            .any(|m| m.handler_name == "core:procedural_tree"));
+        assert!(loaded_assets
+            .wasm_modules
+            .iter()
+            .any(|m| m.handler_name == "wasm_e2e:e2e_pillar"));
+
+        let structure_index = loaded_assets
+            .structure_names
+            .iter()
+            .position(|name| name == "wasm_e2e:e2e_pillar")
+            .expect("estrutura wasm_e2e:e2e_pillar presente no vpack") as u32;
+
+        let mut registry =
+            MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(&loaded_assets));
+        assert_eq!(
+            registry.register_wasm_modules(&loaded_assets.wasm_modules),
+            loaded_assets.wasm_modules.len()
+        );
+
+        registry.on_chunk_activated([0, 0, 0]);
+        let (handle, immediate) = registry.spawn(
+            structure_index,
+            [2, 10, 2],
+            0,
+            7,
+            STRUCTURE_HANDLER_INVALID,
+        );
+        assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
+        assert_eq!(immediate.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_cactus_wasm_breaks_upper_blocks_only() {
+        let wasm_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/core/scripts/cacto.wasm");
+        let wasm_bytes =
+            std::fs::read(&wasm_path).expect("mods/core/scripts/cacto.wasm deve existir");
+
+        let mut assets = empty_assets();
+        assets.block_names = vec![
+            "core:air".to_owned(),
+            "core:cactus_bottom".to_owned(),
+            "core:cactus_top".to_owned(),
+            "core:pedra".to_owned(),
+        ];
+        assets.structure_definitions.push(StructureDefinition {
+            kind: STRUCTURE_KIND_STATIC,
+            event_mask: STRUCTURE_EVENT_ON_BROKEN,
+            size: [1, 4, 1],
+            anchor_offset: [0, 0, 0],
+            voxel_offset: 0,
+            ..Default::default()
+        });
+        assets.structure_handlers.push("core:cacto".to_owned());
+        assets.structure_voxels = vec![1, 1, 1, 2];
+
+        let mut registry = MultiblockRegistry::new(assets);
+        assert_eq!(
+            registry.register_wasm_modules(&[VpackWasmModule {
+                handler_name: "core:cacto".to_owned(),
+                wasm_bytes,
+            }]),
+            1
+        );
+
+        registry.on_chunk_activated([0, 0, 0]);
+        let (handle, _) = registry.spawn(0, [10, 5, 10], 0, 1, STRUCTURE_HANDLER_INVALID);
+        assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
+        assert_eq!(registry.get_voxel(handle, [10, 5, 10]), Some(1));
+        assert_eq!(registry.get_voxel(handle, [10, 6, 10]), Some(1));
+        assert_eq!(registry.get_voxel(handle, [10, 7, 10]), Some(1));
+        assert_eq!(registry.get_voxel(handle, [10, 8, 10]), Some(2));
+
+        registry.on_external_voxel_edit([10, 6, 10], 0);
+        let events = registry.drain_gameplay_events();
+        assert_eq!(events.len(), 1);
+
+        let outcome = match &events[0].target {
+            DispatchedEventTarget::Wasm { handler, context } => handler
+                .invoke_event(
+                    context.clone(),
+                    crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_BROKEN,
+                    events[0].event.world_voxel,
+                    events[0].event.old_block_id,
+                    events[0].event.new_block_id,
+                    crate::wasm_runtime::DEFAULT_WASM_EVENT_FUEL,
+                )
+                .expect("invoke_event cacto"),
+            DispatchedEventTarget::Native(_) => panic!("esperado handler Wasm"),
+        };
+
+        assert_eq!(outcome.world_mutations.len(), 2);
+        let mut applied_immediates = Vec::new();
+        for (world_voxel, block_id) in outcome.world_mutations {
+            let (ok, immediate) = registry.set_voxel(handle, world_voxel, block_id);
+            assert!(ok);
+            let mutation = immediate.expect("chunk ativo deve retornar mutacao imediata");
+            assert_eq!(mutation.block_id, 0);
+            applied_immediates.push(mutation.world_voxel);
+        }
+        assert!(applied_immediates.contains(&[10, 7, 10]));
+        assert!(applied_immediates.contains(&[10, 8, 10]));
+        assert_eq!(registry.get_voxel(handle, [10, 5, 10]), Some(1));
+        assert_eq!(registry.get_voxel(handle, [10, 6, 10]), None);
+        assert_eq!(registry.get_voxel(handle, [10, 7, 10]), None);
+        assert_eq!(registry.get_voxel(handle, [10, 8, 10]), None);
     }
 }

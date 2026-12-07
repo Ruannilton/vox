@@ -2,6 +2,5 @@
   "name": "bush",
   "mesh": "meshes/grass.vmesh",
   "texture": "plants/firefly_bush",
-  "transparent": false,
   "solid": false
 }

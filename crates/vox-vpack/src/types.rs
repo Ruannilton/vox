@@ -69,11 +69,14 @@ pub const VMOD_MAGIC: [u8; 4] = *b"VMOD";
 pub const VMOD_VERSION: u32 = 1;
 
 pub const VPCK_MAGIC: [u8; 4] = *b"VPCK";
-pub const VPCK_VERSION: u32 = 2;
+pub const VPCK_VERSION_V2: u32 = 2;
+pub const VPCK_VERSION: u32 = 3;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
-pub const VPACK_SECTION_COUNT: usize = 27;
-pub const VPACK_HEADER_BYTES: usize = 772;
+pub const VPACK_SECTION_COUNT_V2: usize = 27;
+pub const VPACK_SECTION_COUNT: usize = 28;
+pub const VPACK_HEADER_BYTES_V2: usize = 772;
+pub const VPACK_HEADER_BYTES: usize = 792;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;

@@ -69,6 +69,13 @@ ResolvedStructureEntry :: struct {
 	fields:         json.Object,
 }
 
+ResolvedWasmEntry :: struct {
+	canonical_name: string,
+	owner_mod:      string,
+	wasm_bytes:     []u8,
+	content_hash:   u64,
+}
+
 ResolvedPack :: struct {
 	mods:            []vpack.VpackModInfo,
 	worldgen:        vpack.BiomeGlobals,
@@ -81,6 +88,8 @@ ResolvedPack :: struct {
 	biome_index:     map[string]int,
 	structures:      [dynamic]ResolvedStructureEntry,
 	structure_index: map[string]int,
+	wasm_modules:    [dynamic]ResolvedWasmEntry,
+	wasm_index:      map[string]int,
 	block_id_order:  [dynamic]int,
 }
 
@@ -148,6 +157,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.biome_index = make(map[string]int, 16)
 	resolved.structures = make([dynamic]ResolvedStructureEntry, 0, 16)
 	resolved.structure_index = make(map[string]int, 16)
+	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
+	resolved.wasm_index = make(map[string]int, 8)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -176,6 +187,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_json_mesh(&resolved, mod_id, entry)
 			case .EMITTER_JSON:
 				register_emitters(&resolved, mod_id, entry)
+			case .WASM_MODULE:
+				register_wasm_module(&resolved, mod_id, entry)
 			}
 		}
 	}
@@ -218,6 +231,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.biome_index)
 	delete(resolved.structures)
 	delete(resolved.structure_index)
+	delete(resolved.wasm_modules)
+	delete(resolved.wasm_index)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }
@@ -285,6 +300,38 @@ register_vmesh :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.Vmo
 	}
 	resolved.meshes[canonical_short] = record
 	resolved.meshes[canonical_path] = record
+}
+
+@(private="file")
+register_wasm_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	if len(entry.data) < 8 ||
+	   entry.data[0] != vpack.WASM_MAGIC[0] ||
+	   entry.data[1] != vpack.WASM_MAGIC[1] ||
+	   entry.data[2] != vpack.WASM_MAGIC[2] ||
+	   entry.data[3] != vpack.WASM_MAGIC[3] {
+		fatal("{}:{}: módulo .wasm inválido (magic \\0asm ausente)", mod_id, entry.path)
+	}
+	relative := entry.path
+	if strings.has_prefix(relative, "scripts/") {
+		relative = strings.trim_prefix(relative, "scripts/")
+	} else if strings.has_prefix(relative, "wasm/") {
+		relative = strings.trim_prefix(relative, "wasm/")
+	}
+	short_name := strings.trim_suffix(relative, ".wasm")
+	canonical_name := vpack.canonicalize_resource_id(mod_id, short_name, context.temp_allocator)
+	record := ResolvedWasmEntry {
+		canonical_name = canonical_name,
+		owner_mod      = mod_id,
+		wasm_bytes     = entry.data,
+		content_hash   = entry.content_hash,
+	}
+	if existing_index, exists := resolved.wasm_index[canonical_name]; exists {
+		resolved.wasm_modules[existing_index] = record
+	} else {
+		new_index := len(resolved.wasm_modules)
+		append(&resolved.wasm_modules, record)
+		resolved.wasm_index[canonical_name] = new_index
+	}
 }
 
 @(private="file")

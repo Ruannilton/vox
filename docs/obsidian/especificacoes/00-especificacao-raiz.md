@@ -152,3 +152,13 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 9. `vox-ui` nunca depende de `vox-engine`.
 10. `winit` é produtor puro no `EventBus`.
 11. `untracked_frees = 0` em `RAM`, `VRAM` e `VRAM_Blocks` com `0 VUIDs`.
+
+## Scripts WebAssembly (`.wasm`) para Estruturas em Mods (`wasm-mods`)
+- **`.vmod` (`VMOD_VERSION = 1`)**: suporta `WasmModule = 9` (`scripts/*.wasm`, `wasm/*.wasm`, magic `\0asm` validado) e `ScriptSource = 10` (`scripts/*.rs`, `scripts/*.c`, `scripts/*.h`, preservado pelo Vox Mod Studio e ignorado pelo `vox-pack`).
+- **`.vpack` (`VPCK_VERSION = 3`, header `792 B`, 28 seções)**: seção `WasmModules = 27` armazenando `(handler_name, wasm_bytes)`; decodificador Rust (`crates/vox-vpack`) retrocompatível com v2.
+- **Runtime `wasmtime` (`crates/vox-engine/src/wasm_runtime.rs`)**: `wasmtime = "51.0"` enxuto (`cranelift`, `runtime`, `std`, sem WASI), *fuel metering*, limite de 16 MiB de memória linear e zones Tracy (`wasm_compile_module`, `wasm_on_generate`, `wasm_on_event`, `wasm_on_unload`). Contrato C-ABI `"env"` com `host_palette_block`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch` (`EmittedVoxel` 16 B), `host_set_world_voxel`, `host_schedule_tick` e `host_log`; exports `"memory"`, `mod_on_generate`, `mod_on_event`, `mod_on_unload`.
+- **Integração**: `MultiblockRegistry` unifica `StructureHandler::Native | Wasm`, registrando automaticamente módulos `.wasm` de `VoxelAssets::wasm_modules` em `VoxelEngine::start`. SDKs em `sdk/c/vox_mod_sdk.h` e `sdk/rust/vox_mod_sdk.rs`.
+- **Vox Mod Studio (`tools/vox-mod-studio`)**: aba `Scripts Wasm` com `Editor`/`EditorState` (`tree-sitter-c` e `tree-sitter-rust`), templates C/Rust, compilação assíncrona (`clang`/`rustc` → `wasm32-unknown-unknown`), inspeção de exports `.wasm` e vinculação a estruturas procedurais.
+- **Simulação de Eventos, Modo Gameplay e Estruturas Dinâmicas (`tools/vox-mod-studio`)**:
+  - `wasm_simulator.rs` executa scripts `.wasm` via `wasmtime` dentro da aba **Estruturas** (`[EST]` estáticas e `[DIN]` dinâmicas/procedurais), suportando `on_generate`, `on_load`, `on_tick` (`Play`, `Pause`, `Stop / Restart` + período configurável em ms) e **Modo Gameplay** (clique esquerdo remove disparando `on_broken`, clique direito rápido adiciona disparando `on_replaced`, scroll troca o bloco selecionado e `ESC` sai restaurando o estado anterior).
+- **`core:procedural_tree` via `.vmod`**: o gerador procedural de árvores foi migrado da engine nativa (`structure_tree.rs` removido) para [procedural_tree.rs](file:///d:/Dev/projects/vox/mods/core/scripts/procedural_tree.rs) / `procedural_tree.wasm` em `mods/core/scripts/`, empacotado em `bin/mods/core.vmod` → `bin/game.vpack` e carregado dinamicamente via `wasmtime`.

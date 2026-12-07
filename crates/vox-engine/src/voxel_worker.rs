@@ -381,6 +381,7 @@ fn service_completions(
             );
             let vision_radius_squared = (state.config.full_radius_vision as i64)
                 * (state.config.full_radius_vision as i64);
+            let mut activated_chunks: Vec<ChunkCoordinate> = Vec::new();
 
             for task in &batch.tasks {
                 let mut to_empty = false;
@@ -415,6 +416,7 @@ fn service_completions(
                             if in_vision {
                                 visible_set_add(state, task.coordinate, task.storage_slot_index);
                             }
+                            activated_chunks.push(task.coordinate);
                         }
                     }
                 }
@@ -453,6 +455,23 @@ fn service_completions(
                     state.free_storage_slots.push(task.storage_slot_index);
                     state.empty_chunks_active += 1;
                     state.slots_saved_total += 1;
+                }
+            }
+
+            if !activated_chunks.is_empty() {
+                let mut pending_mutations = Vec::new();
+                {
+                    let mut multiblock = shared.multiblock.lock();
+                    for coordinate in activated_chunks {
+                        pending_mutations.extend(multiblock.on_chunk_activated(coordinate));
+                    }
+                }
+                if !pending_mutations.is_empty() {
+                    let mut edit_guard = shared.edit.lock();
+                    for mutation in pending_mutations {
+                        edit_guard.enqueue(mutation.world_voxel, mutation.block_id as u32);
+                    }
+                    edit_guard.force_next_flush = true;
                 }
             }
 
@@ -619,6 +638,26 @@ fn streaming_unload_chunk(
     let Some(record) = state.active_chunks.remove(&coordinate) else {
         return;
     };
+    let unload_callbacks =
+        if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
+            shared.multiblock.lock().on_chunk_unloaded(coordinate)
+        } else {
+            Vec::new()
+        };
+    for dispatched in unload_callbacks {
+        match dispatched.target {
+            crate::voxel_multiblock::DispatchedUnloadTarget::Native(callback) => {
+                callback(&dispatched.callback_context);
+            }
+            crate::voxel_multiblock::DispatchedUnloadTarget::Wasm { handler, context } => {
+                if let Err(error) =
+                    handler.invoke_unload(context, crate::wasm_runtime::DEFAULT_WASM_UNLOAD_FUEL)
+                {
+                    tracing::warn!("Wasm mod_on_unload falhou: {}", error);
+                }
+            }
+        }
+    }
     light_grid_publish(
         state.light_grid_min,
         handles.chunk_grid_ptr,

@@ -9,8 +9,9 @@ use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::MAX_ASSET_TEXTURE_DIM;
 
 use crate::model::{
-    BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, RawJsonFile, StaticStructureAsset,
-    TextureAsset, compute_average_rgba,
+    BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, ProceduralStructureAsset,
+    RawJsonFile, ScriptAsset, ScriptLanguage, StaticStructureAsset, TextureAsset,
+    compute_average_rgba,
 };
 
 #[derive(Debug, Error)]
@@ -39,6 +40,8 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         blocks: Vec::new(),
         biomes: Vec::new(),
         static_structures: Vec::new(),
+        procedural_structures: Vec::new(),
+        scripts: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -103,6 +106,10 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             let structure =
                 StaticStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
             project.static_structures.push(structure);
+        } else if kind == "procedural" {
+            let structure =
+                ProceduralStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            project.procedural_structures.push(structure);
         } else {
             project.raw_other_structures.push(RawJsonFile {
                 relative_path: rel,
@@ -110,6 +117,48 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             });
         }
     }
+
+    let mut script_map: BTreeMap<String, ScriptAsset> = BTreeMap::new();
+    for (rel, bytes) in collect_files(root, "scripts", ".rs")? {
+        let stem = script_stem_from_path(&rel, ".rs");
+        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
+            name: stem,
+            language: ScriptLanguage::Rust,
+            source: String::new(),
+            wasm_bytes: None,
+            last_compile_log: String::new(),
+            last_compile_ok: None,
+        });
+        entry.language = ScriptLanguage::Rust;
+        entry.source = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    for (rel, bytes) in collect_files(root, "scripts", ".c")? {
+        let stem = script_stem_from_path(&rel, ".c");
+        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
+            name: stem,
+            language: ScriptLanguage::C,
+            source: String::new(),
+            wasm_bytes: None,
+            last_compile_log: String::new(),
+            last_compile_ok: None,
+        });
+        entry.language = ScriptLanguage::C;
+        entry.source = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    for (rel, bytes) in collect_files(root, "scripts", ".wasm")? {
+        let stem = script_stem_from_path(&rel, ".wasm");
+        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
+            name: stem,
+            language: ScriptLanguage::Rust,
+            source: String::new(),
+            wasm_bytes: None,
+            last_compile_log: String::new(),
+            last_compile_ok: None,
+        });
+        entry.wasm_bytes = Some(bytes);
+        entry.last_compile_ok = Some(true);
+    }
+    project.scripts = script_map.into_values().collect();
 
     order_blocks_by_manifest(&mut project);
     project.sync_block_order();
@@ -155,10 +204,30 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
             (format!("structures/{}.json", s.name), bytes)
         })
         .collect();
+    for structure in &project.procedural_structures {
+        let bytes = serde_json::to_vec_pretty(&structure.to_json_value()).unwrap_or_default();
+        structure_files.push((format!("structures/{}.json", structure.name), bytes));
+    }
     for raw in &project.raw_other_structures {
         structure_files.push((raw.relative_path.clone(), raw.content.as_bytes().to_vec()));
     }
     write_category_dir(root, "structures", &structure_files)?;
+
+    let mut script_files: Vec<(String, Vec<u8>)> = Vec::new();
+    for script in &project.scripts {
+        if !script.source.is_empty() {
+            script_files.push((
+                format!("scripts/{}.{}", script.name, script.language.extension()),
+                script.source.as_bytes().to_vec(),
+            ));
+        }
+        if let Some(wasm_bytes) = &script.wasm_bytes {
+            script_files.push((format!("scripts/{}.wasm", script.name), wasm_bytes.clone()));
+        }
+    }
+    if !script_files.is_empty() {
+        write_category_dir(root, "scripts", &script_files)?;
+    }
 
     let mut mesh_files: Vec<(String, Vec<u8>)> = project
         .vmeshes
@@ -217,6 +286,8 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         blocks: Vec::new(),
         biomes: Vec::new(),
         static_structures: Vec::new(),
+        procedural_structures: Vec::new(),
+        scripts: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -278,10 +349,54 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     let structure = StaticStructureAsset::from_json_value(&value)
                         .map_err(StudioIoError::Message)?;
                     project.static_structures.push(structure);
+                } else if kind == "procedural" {
+                    let structure = ProceduralStructureAsset::from_json_value(&value)
+                        .map_err(StudioIoError::Message)?;
+                    project.procedural_structures.push(structure);
                 } else {
                     project.raw_other_structures.push(RawJsonFile {
                         relative_path: entry.path,
                         content: String::from_utf8_lossy(&entry.data).into_owned(),
+                    });
+                }
+            }
+            VmodEntryKind::WasmModule => {
+                let stem = script_stem_from_path(&entry.path, ".wasm");
+                if let Some(existing) = project.scripts.iter_mut().find(|s| s.name == stem) {
+                    existing.wasm_bytes = Some(entry.data);
+                    existing.last_compile_ok = Some(true);
+                } else {
+                    project.scripts.push(ScriptAsset {
+                        name: stem,
+                        language: ScriptLanguage::Rust,
+                        source: String::new(),
+                        wasm_bytes: Some(entry.data),
+                        last_compile_log: String::new(),
+                        last_compile_ok: Some(true),
+                    });
+                }
+            }
+            VmodEntryKind::ScriptSource => {
+                let (language, suffix) = if entry.path.ends_with(".c") {
+                    (ScriptLanguage::C, ".c")
+                } else if entry.path.ends_with(".rs") {
+                    (ScriptLanguage::Rust, ".rs")
+                } else {
+                    continue;
+                };
+                let stem = script_stem_from_path(&entry.path, suffix);
+                let source = String::from_utf8_lossy(&entry.data).into_owned();
+                if let Some(existing) = project.scripts.iter_mut().find(|s| s.name == stem) {
+                    existing.language = language;
+                    existing.source = source;
+                } else {
+                    project.scripts.push(ScriptAsset {
+                        name: stem,
+                        language,
+                        source,
+                        wasm_bytes: None,
+                        last_compile_log: String::new(),
+                        last_compile_ok: None,
                     });
                 }
             }
@@ -336,12 +451,36 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             bytes,
         ));
     }
+    for structure in &project.procedural_structures {
+        let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
+        owned_entries.push((
+            VmodEntryKind::StructureJson,
+            format!("structures/{}.json", structure.name),
+            bytes,
+        ));
+    }
     for raw in &project.raw_other_structures {
         owned_entries.push((
             VmodEntryKind::StructureJson,
             raw.relative_path.clone(),
             raw.content.as_bytes().to_vec(),
         ));
+    }
+    for script in &project.scripts {
+        if !script.source.is_empty() {
+            owned_entries.push((
+                VmodEntryKind::ScriptSource,
+                format!("scripts/{}.{}", script.name, script.language.extension()),
+                script.source.as_bytes().to_vec(),
+            ));
+        }
+        if let Some(wasm_bytes) = &script.wasm_bytes {
+            owned_entries.push((
+                VmodEntryKind::WasmModule,
+                format!("scripts/{}.wasm", script.name),
+                wasm_bytes.clone(),
+            ));
+        }
     }
     for raw in &project.raw_json_meshes {
         owned_entries.push((
@@ -585,6 +724,14 @@ fn sanitize_asset_stem(raw: &str) -> String {
     } else {
         filtered
     }
+}
+
+fn script_stem_from_path(relative_path: &str, suffix: &str) -> String {
+    let trimmed = relative_path
+        .strip_prefix("scripts/")
+        .or_else(|| relative_path.strip_prefix("wasm/"))
+        .unwrap_or(relative_path);
+    trimmed.strip_suffix(suffix).unwrap_or(trimmed).to_string()
 }
 
 #[cfg(test)]

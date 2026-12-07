@@ -1,13 +1,23 @@
 {
   "name": "pantano",
-  "climate": { "temperature": 0.5, "humidity": 0.8 },
-  "base_height": 30,
+  "climate": {
+    "temperature": 0.5,
+    "humidity": 0.800000011920929
+  },
+  "base_height": 30.0,
   "surface_block": "podzol",
   "subsurface_block": "terra",
   "deep_block": "terra",
   "subsurface_depth": 8,
   "layers": [
-    { "amplitude": 2, "frequency": 0.006, "octaves": 1, "type": "simplex", "op": "add" }
+    {
+      "name": "Camada 1",
+      "amplitude": 2.0,
+      "frequency": 0.006000000052154064,
+      "octaves": 1,
+      "type": "simplex",
+      "op": "add"
+    }
   ],
   "structures": [
     {

@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 27
+VPACK_SECTION_COUNT :: 28
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -36,6 +36,7 @@ VpackSectionId :: enum u32 {
 	STRUCTURE_PALETTE_ENTRIES = 24,
 	STRUCTURE_PARAMS          = 25,
 	BIOME_STRUCTURES          = 26,
+	WASM_MODULES              = 27,
 }
 
 VpackSection :: struct #packed {
@@ -68,6 +69,7 @@ VpackHeader :: struct #packed {
 	structure_palette_count:    u32,
 	structure_param_count:      u32,
 	biome_structure_count:      u32,
+	wasm_module_count:          u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -110,9 +112,11 @@ VpackData :: struct {
 	structure_palette_entries: []StructurePaletteEntry,
 	structure_params:          []StructureParam,
 	biome_structures:          []BiomeStructureEntry,
+	wasm_modules:              []VpackWasmModule,
 }
 
 #assert(size_of(VpackSection) == 16)
+#assert(size_of(VpackHeader) == 792)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -141,6 +145,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	block_names_bytes := encode_string_table(data.block_names, context.temp_allocator)
 	structure_names_bytes := encode_string_table(data.structure_names, context.temp_allocator)
 	structure_handlers_bytes := encode_string_table(data.structure_handlers, context.temp_allocator)
+	wasm_modules_bytes, wasm_err := encode_wasm_modules(data.wasm_modules, context.temp_allocator)
+	if wasm_err != "" {
+		return nil, wasm_err
+	}
 
 	section_payloads: [VPACK_SECTION_COUNT][]u8
 	section_payloads[VpackSectionId.MOD_MANIFESTS] = mod_manifests_bytes
@@ -171,6 +179,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.STRUCTURE_PALETTE_ENTRIES] = slice.to_bytes(data.structure_palette_entries)
 	section_payloads[VpackSectionId.STRUCTURE_PARAMS] = slice.to_bytes(data.structure_params)
 	section_payloads[VpackSectionId.BIOME_STRUCTURES] = slice.to_bytes(data.biome_structures)
+	section_payloads[VpackSectionId.WASM_MODULES] = wasm_modules_bytes
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -196,6 +205,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		structure_palette_count   = u32(len(data.structure_palette_entries)),
 		structure_param_count     = u32(len(data.structure_params)),
 		biome_structure_count     = u32(len(data.biome_structures)),
+		wasm_module_count         = u32(len(data.wasm_modules)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -352,6 +362,28 @@ vpack_decode :: proc(
 		return {}, structure_handlers_err
 	}
 
+	wasm_modules, wasm_modules_err := decode_wasm_modules(section_bytes(raw_data_bytes, &header, .WASM_MODULES), int(header.wasm_module_count), allocator)
+	if wasm_modules_err != "" {
+		for name in structure_handlers {
+			if name != "" do delete(name, allocator)
+		}
+		delete(structure_handlers, allocator)
+		for name in structure_names {
+			if name != "" do delete(name, allocator)
+		}
+		delete(structure_names, allocator)
+		for name in block_names {
+			if name != "" do delete(name, allocator)
+		}
+		delete(block_names, allocator)
+		for mod_info in mods {
+			delete(mod_info.mod_id, allocator)
+			delete(mod_info.mod_version, allocator)
+		}
+		delete(mods, allocator)
+		return {}, wasm_modules_err
+	}
+
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
 	mem.copy(&biome_globals, raw_data(biome_globals_bytes), size_of(BiomeGlobals))
@@ -386,6 +418,7 @@ vpack_decode :: proc(
 		structure_palette_entries = clone_typed_section(StructurePaletteEntry, section_bytes(raw_data_bytes, &header, .STRUCTURE_PALETTE_ENTRIES), int(header.structure_palette_count), allocator),
 		structure_params          = clone_typed_section(StructureParam, section_bytes(raw_data_bytes, &header, .STRUCTURE_PARAMS), int(header.structure_param_count), allocator),
 		biome_structures          = clone_typed_section(BiomeStructureEntry, section_bytes(raw_data_bytes, &header, .BIOME_STRUCTURES), int(header.biome_structure_count), allocator),
+		wasm_modules              = wasm_modules,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -440,6 +473,11 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	delete(data.structure_palette_entries, allocator)
 	delete(data.structure_params, allocator)
 	delete(data.biome_structures, allocator)
+	for module in data.wasm_modules {
+		if module.handler_name != "" do delete(module.handler_name, allocator)
+		if module.wasm_bytes != nil do delete(module.wasm_bytes, allocator)
+	}
+	delete(data.wasm_modules, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }
@@ -558,6 +596,110 @@ decode_mod_manifests :: proc(raw_bytes: []u8, mod_count: int, allocator := conte
 			mod_id      = pairs[index * 2],
 			mod_version = pairs[index * 2 + 1],
 		}
+	}
+	return output, ""
+}
+
+@(private="file")
+encode_wasm_modules :: proc(modules: []VpackWasmModule, allocator := context.allocator) -> ([]u8, string) {
+	total_bytes := 0
+	for module in modules {
+		if len(module.wasm_bytes) < 8 ||
+		   module.wasm_bytes[0] != WASM_MAGIC[0] ||
+		   module.wasm_bytes[1] != WASM_MAGIC[1] ||
+		   module.wasm_bytes[2] != WASM_MAGIC[2] ||
+		   module.wasm_bytes[3] != WASM_MAGIC[3] {
+			return nil, fmt.tprintf("vpack_encode: módulo wasm '{}' possui magic inválido", module.handler_name)
+		}
+		total_bytes += size_of(u32) + len(module.handler_name) + size_of(u32) + len(module.wasm_bytes)
+	}
+	output := make([]u8, total_bytes, allocator)
+	offset := 0
+	for module in modules {
+		name_len := u32(len(module.handler_name))
+		mem.copy(raw_data(output[offset:]), &name_len, size_of(u32))
+		offset += size_of(u32)
+		if len(module.handler_name) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(module.handler_name), len(module.handler_name))
+			offset += len(module.handler_name)
+		}
+		wasm_len := u32(len(module.wasm_bytes))
+		mem.copy(raw_data(output[offset:]), &wasm_len, size_of(u32))
+		offset += size_of(u32)
+		if len(module.wasm_bytes) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(module.wasm_bytes), len(module.wasm_bytes))
+			offset += len(module.wasm_bytes)
+		}
+	}
+	return output, ""
+}
+
+@(private="file")
+decode_wasm_modules :: proc(raw_bytes: []u8, module_count: int, allocator := context.allocator) -> ([]VpackWasmModule, string) {
+	if module_count == 0 {
+		return nil, ""
+	}
+	output := make([]VpackWasmModule, module_count, allocator)
+	offset := 0
+	for index in 0 ..< module_count {
+		if offset + size_of(u32) > len(raw_bytes) {
+			for cleanup_index in 0 ..< index {
+				delete(output[cleanup_index].handler_name, allocator)
+				delete(output[cleanup_index].wasm_bytes, allocator)
+			}
+			delete(output, allocator)
+			return nil, "seção WASM_MODULES truncada (name_len)"
+		}
+		name_len: u32
+		mem.copy(&name_len, raw_data(raw_bytes[offset:]), size_of(u32))
+		offset += size_of(u32)
+		if offset + int(name_len) > len(raw_bytes) {
+			for cleanup_index in 0 ..< index {
+				delete(output[cleanup_index].handler_name, allocator)
+				delete(output[cleanup_index].wasm_bytes, allocator)
+			}
+			delete(output, allocator)
+			return nil, "seção WASM_MODULES truncada (handler_name)"
+		}
+		handler_name := strings.clone(string(raw_bytes[offset : offset + int(name_len)]), allocator)
+		offset += int(name_len)
+
+		if offset + size_of(u32) > len(raw_bytes) {
+			delete(handler_name, allocator)
+			for cleanup_index in 0 ..< index {
+				delete(output[cleanup_index].handler_name, allocator)
+				delete(output[cleanup_index].wasm_bytes, allocator)
+			}
+			delete(output, allocator)
+			return nil, "seção WASM_MODULES truncada (wasm_len)"
+		}
+		wasm_len: u32
+		mem.copy(&wasm_len, raw_data(raw_bytes[offset:]), size_of(u32))
+		offset += size_of(u32)
+		if offset + int(wasm_len) > len(raw_bytes) || wasm_len < 8 {
+			delete(handler_name, allocator)
+			for cleanup_index in 0 ..< index {
+				delete(output[cleanup_index].handler_name, allocator)
+				delete(output[cleanup_index].wasm_bytes, allocator)
+			}
+			delete(output, allocator)
+			return nil, "seção WASM_MODULES truncada ou inválida (wasm_bytes)"
+		}
+		wasm_slice := raw_bytes[offset : offset + int(wasm_len)]
+		if wasm_slice[0] != WASM_MAGIC[0] || wasm_slice[1] != WASM_MAGIC[1] || wasm_slice[2] != WASM_MAGIC[2] || wasm_slice[3] != WASM_MAGIC[3] {
+			delete(handler_name, allocator)
+			for cleanup_index in 0 ..< index {
+				delete(output[cleanup_index].handler_name, allocator)
+				delete(output[cleanup_index].wasm_bytes, allocator)
+			}
+			delete(output, allocator)
+			return nil, "seção WASM_MODULES contém binário com magic inválido"
+		}
+		output[index] = VpackWasmModule {
+			handler_name = handler_name,
+			wasm_bytes   = slice.clone(wasm_slice, allocator),
+		}
+		offset += int(wasm_len)
 	}
 	return output, ""
 }

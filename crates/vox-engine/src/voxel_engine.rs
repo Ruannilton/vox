@@ -10,7 +10,6 @@ use tracing::info;
 
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
-use crate::structure_tree::structure_tree_register;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
 use crate::voxel_gpu::VoxelGpu;
@@ -257,7 +256,10 @@ impl VoxelEngine {
 
         let mut multiblock_registry =
             MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(assets));
-        structure_tree_register(&mut multiblock_registry);
+        let registered_wasm = multiblock_registry.register_wasm_modules(&assets.wasm_modules);
+        if registered_wasm > 0 {
+            info!("Wasm mods registrados no MultiblockRegistry: {}", registered_wasm);
+        }
 
         let shared = Arc::new(VoxelEngineShared {
             requested_camera_packed: AtomicU64::new(pack_chunk_coordinate([
@@ -395,8 +397,78 @@ impl VoxelEngine {
 
     pub fn multiblock_gameplay_update(&self) {
         let events = self.shared.multiblock.lock().drain_gameplay_events();
-        for (callback, context, event) in events {
-            callback(&context, event);
+        let mut wake_needed = false;
+        for dispatched in events {
+            match dispatched.target {
+                crate::voxel_multiblock::DispatchedEventTarget::Native(callback) => {
+                    callback(&dispatched.callback_context, dispatched.event);
+                }
+                crate::voxel_multiblock::DispatchedEventTarget::Wasm { handler, context } => {
+                    let event_kind = match dispatched.event.kind {
+                        crate::voxel_multiblock::MultiblockEventKind::Spawned => {
+                            crate::wasm_runtime::WASM_EVENT_KIND_SPAWNED
+                        }
+                        crate::voxel_multiblock::MultiblockEventKind::VoxelBroken => {
+                            crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_BROKEN
+                        }
+                        crate::voxel_multiblock::MultiblockEventKind::VoxelReplaced => {
+                            crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_REPLACED
+                        }
+                        crate::voxel_multiblock::MultiblockEventKind::Tick => {
+                            crate::wasm_runtime::WASM_EVENT_KIND_TICK
+                        }
+                    };
+                    match handler.invoke_event(
+                        context,
+                        event_kind,
+                        dispatched.event.world_voxel,
+                        dispatched.event.old_block_id,
+                        dispatched.event.new_block_id,
+                        crate::wasm_runtime::DEFAULT_WASM_EVENT_FUEL,
+                    ) {
+                        Ok(outcome) => {
+                            if !outcome.world_mutations.is_empty()
+                                || outcome.scheduled_tick_delay_ms.is_some()
+                            {
+                                let mut immediate_edits = Vec::new();
+                                {
+                                    let mut registry = self.shared.multiblock.lock();
+                                    for (world_voxel, block_id) in outcome.world_mutations {
+                                        let (_, immediate) = registry.set_voxel(
+                                            dispatched.event.handle,
+                                            world_voxel,
+                                            block_id,
+                                        );
+                                        if let Some(mutation) = immediate {
+                                            immediate_edits.push(mutation);
+                                        }
+                                    }
+                                    if let Some(delay_ms) = outcome.scheduled_tick_delay_ms {
+                                        registry.schedule_tick(dispatched.event.handle, delay_ms);
+                                    }
+                                }
+                                if !immediate_edits.is_empty() {
+                                    let mut edit_guard = self.shared.edit.lock();
+                                    for mutation in immediate_edits {
+                                        edit_guard.enqueue(
+                                            mutation.world_voxel,
+                                            mutation.block_id as u32,
+                                        );
+                                    }
+                                    edit_guard.force_next_flush = true;
+                                    wake_needed = true;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!("Wasm mod_on_event falhou: {}", error);
+                        }
+                    }
+                }
+            }
+        }
+        if wake_needed {
+            worker_wake(&self.shared);
         }
     }
 

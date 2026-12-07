@@ -1,53 +1,64 @@
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
-use crate::voxel_multiblock::{
-    MultiblockContext, MultiblockRegistry, StructureHandler, multiblock_emit_voxel,
-};
-
-pub const TREE_MAX_OFFSET_XZ: i32 = 15;
-pub const TREE_MIN_OFFSET_Y: i32 = -4;
-pub const TREE_MAX_OFFSET_Y: i32 = 34;
+const TREE_MAX_OFFSET_XZ: i32 = 15;
+const TREE_MIN_OFFSET_Y: i32 = -4;
+const TREE_MAX_OFFSET_Y: i32 = 34;
 const TREE_GOLDEN_ANGLE: f32 = 2.39996323;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EmittedVoxel {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u16,
+    pub padding: u16,
+}
 
 struct TreeRng {
     state: u32,
 }
 
-pub fn structure_tree_register(registry: &mut MultiblockRegistry) {
-    registry.register_handler(
-        "core:procedural_tree",
-        StructureHandler {
-            on_generate: Some(structure_tree_generate),
-            on_event: None,
-            on_unload: None,
-        },
-    );
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn host_palette_block(key_ptr: *const u8, key_len: i32) -> u32;
+    fn host_param(key_ptr: *const u8, key_len: i32, default_value: f32) -> f32;
+    fn host_emit_voxels_batch(ptr: *const EmittedVoxel, count: i32);
 }
 
-pub fn structure_tree_generate(context: &mut MultiblockContext<'_>) {
-    let Some(log_block_id) = context.palette_block("log") else {
-        return;
-    };
-    let Some(leaves_block_id) = context.palette_block("leaves") else {
-        return;
-    };
+fn palette_block(key: &str) -> u16 {
+    unsafe { host_palette_block(key.as_ptr(), key.len() as i32) as u16 }
+}
+
+fn param(key: &str, default_value: f32) -> f32 {
+    unsafe { host_param(key.as_ptr(), key.len() as i32, default_value) }
+}
+
+#[no_mangle]
+pub extern "C" fn mod_on_generate(
+    instance_seed: u32,
+    rotation_yaw: u32,
+    _anchor_x: i32,
+    _anchor_y: i32,
+    _anchor_z: i32,
+) {
+    let log_block_id = palette_block("log");
+    let leaves_block_id = palette_block("leaves");
     if log_block_id == 0 || leaves_block_id == 0 {
         return;
     }
 
-    let min_radius = (context.param("min_trunk_radius", 1.0).round() as i32).clamp(1, 3);
-    let max_radius = (context.param("max_trunk_radius", 3.0).round() as i32).clamp(min_radius, 3);
-    let min_height = (context.param("min_height", 10.0).round() as i32).clamp(6, 30);
-    let max_height = (context.param("max_height", 26.0).round() as i32).clamp(min_height, 30);
-    let root_chance = context.param("root_chance", 0.55).clamp(0.0, 1.0);
-    let min_branches = (context.param("min_branches", 2.0).round() as i32).clamp(1, 10);
-    let max_branches = (context.param("max_branches", 7.0).round() as i32).clamp(min_branches, 10);
-    let base_leaf_radius = (context.param("leaf_cluster_radius", 3.0).round() as i32).clamp(2, 5);
+    let min_radius = (param("min_trunk_radius", 1.0).round() as i32).clamp(1, 3);
+    let max_radius = (param("max_trunk_radius", 3.0).round() as i32).clamp(min_radius, 3);
+    let min_height = (param("min_height", 10.0).round() as i32).clamp(6, 30);
+    let max_height = (param("max_height", 26.0).round() as i32).clamp(min_height, 30);
+    let root_chance = param("root_chance", 0.55).clamp(0.0, 1.0);
+    let min_branches = (param("min_branches", 2.0).round() as i32).clamp(1, 10);
+    let max_branches = (param("max_branches", 7.0).round() as i32).clamp(min_branches, 10);
+    let base_leaf_radius = (param("leaf_cluster_radius", 3.0).round() as i32).clamp(2, 5);
 
-    let mut rng = tree_rng_init(
-        context.instance_seed ^ context.rotation_yaw.wrapping_mul(0x9E37_79B9),
-    );
+    let mut rng = tree_rng_init(instance_seed ^ rotation_yaw.wrapping_mul(0x9E37_79B9));
 
     let trunk_radius = tree_rng_range_i32(&mut rng, min_radius, max_radius);
     let height_span = (max_height - min_height).max(1);
@@ -169,8 +180,20 @@ pub fn structure_tree_generate(context: &mut MultiblockContext<'_>) {
         &mut rng,
     );
 
+    let mut batch = Vec::with_capacity(voxel_map.len());
     for (relative_position, block_id) in voxel_map {
-        multiblock_emit_voxel(context, relative_position, block_id);
+        batch.push(EmittedVoxel {
+            x: relative_position[0],
+            y: relative_position[1],
+            z: relative_position[2],
+            block_id,
+            padding: 0,
+        });
+    }
+    if !batch.is_empty() {
+        unsafe {
+            host_emit_voxels_batch(batch.as_ptr(), batch.len() as i32);
+        }
     }
 }
 

@@ -8,8 +8,10 @@ use crate::types::{
     HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate, PhysicsDefinition,
     STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
     StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo,
-    VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, VPCK_MAGIC, VPCK_VERSION,
+    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2,
+    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
 };
+use crate::vmod::has_wasm_magic;
 
 const TEXTURE_MIP_FNV1A_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 const TEXTURE_MIP_FNV1A_PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -44,6 +46,7 @@ pub enum VpackSectionId {
     StructurePaletteEntries = 24,
     StructureParams = 25,
     BiomeStructures = 26,
+    WasmModules = 27,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,6 +81,7 @@ pub struct VpackHeader {
     pub structure_palette_count: u32,
     pub structure_param_count: u32,
     pub biome_structure_count: u32,
+    pub wasm_module_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -91,6 +95,12 @@ pub struct VpackHeader {
 pub struct VpackModInfo {
     pub mod_id: String,
     pub mod_version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackWasmModule {
+    pub handler_name: String,
+    pub wasm_bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +132,7 @@ pub struct VpackData {
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
     pub biome_structures: Vec<BiomeStructureEntry>,
+    pub wasm_modules: Vec<VpackWasmModule>,
 }
 
 #[derive(Debug, Error)]
@@ -148,6 +159,8 @@ pub enum VpackError {
     MalformedStringTable,
     #[error("UTF-8 invalido na tabela de strings do .vpack")]
     InvalidUtf8,
+    #[error("secao de modulos wasm malformada ou com magic invalido no .vpack")]
+    MalformedWasmTable,
 }
 
 struct ByteCursor<'a> {
@@ -188,13 +201,25 @@ impl<'a> ByteCursor<'a> {
 }
 
 pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> {
-    if raw_bytes.len() < VPACK_HEADER_BYTES {
+    if raw_bytes.len() < VPACK_HEADER_BYTES_V2 {
         return Err(VpackError::TruncatedHeader {
             expected: VPACK_HEADER_BYTES,
         });
     }
 
-    let mut cursor = ByteCursor::new(&raw_bytes[..VPACK_HEADER_BYTES]);
+    let declared_version = u32::from_le_bytes(raw_bytes[4..8].try_into().unwrap());
+    let (header_bytes, section_count, has_wasm_field) = match declared_version {
+        VPCK_VERSION_V2 => (VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT_V2, false),
+        _ => (VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, true),
+    };
+
+    if raw_bytes.len() < header_bytes {
+        return Err(VpackError::TruncatedHeader {
+            expected: header_bytes,
+        });
+    }
+
+    let mut cursor = ByteCursor::new(&raw_bytes[..header_bytes]);
     let magic = cursor.read_array::<4>()?;
     let version = cursor.read_u32()?;
     let flags = cursor.read_u32()?;
@@ -219,6 +244,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     let structure_palette_count = cursor.read_u32()?;
     let structure_param_count = cursor.read_u32()?;
     let biome_structure_count = cursor.read_u32()?;
+    let wasm_module_count = if has_wasm_field { cursor.read_u32()? } else { 0 };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
     let texture_layers = cursor.read_u32()?;
@@ -236,14 +262,14 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     }
 
     let mut sections = [VpackSection::default(); VPACK_SECTION_COUNT];
-    for section in &mut sections {
+    for section in sections.iter_mut().take(section_count) {
         *section = VpackSection {
             offset: cursor.read_u64()?,
             size: cursor.read_u64()?,
         };
     }
 
-    debug_assert_eq!(cursor.offset, VPACK_HEADER_BYTES);
+    debug_assert_eq!(cursor.offset, header_bytes);
 
     Ok(VpackHeader {
         magic,
@@ -270,6 +296,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         structure_palette_count,
         structure_param_count,
         biome_structure_count,
+        wasm_module_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -288,12 +315,17 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             found: header.magic,
         });
     }
-    if header.version != VPCK_VERSION {
+    if header.version != VPCK_VERSION && header.version != VPCK_VERSION_V2 {
         return Err(VpackError::UnsupportedVersion {
             found: header.version,
             expected: VPCK_VERSION,
         });
     }
+    let header_bytes = if header.version == VPCK_VERSION_V2 {
+        VPACK_HEADER_BYTES_V2
+    } else {
+        VPACK_HEADER_BYTES
+    };
     if header.total_size != raw_bytes.len() as u64 {
         return Err(VpackError::SizeMismatch {
             actual: raw_bytes.len(),
@@ -301,7 +333,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
 
-    let computed_crc = crc32fast::hash(&raw_bytes[VPACK_HEADER_BYTES..]);
+    let computed_crc = crc32fast::hash(&raw_bytes[header_bytes..]);
     if computed_crc != header.payload_crc32 {
         return Err(VpackError::CrcMismatch {
             computed: computed_crc,
@@ -438,6 +470,14 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         section_bytes(raw_bytes, &header, VpackSectionId::StructureHandlers),
         header.structure_count as usize,
     )?;
+    let wasm_modules = if header.version == VPCK_VERSION_V2 {
+        Vec::new()
+    } else {
+        decode_wasm_modules_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::WasmModules),
+            header.wasm_module_count as usize,
+        )?
+    };
 
     let biome_globals: BiomeGlobals = bytemuck::pod_read_unaligned(section_bytes(
         raw_bytes,
@@ -547,6 +587,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeStructures),
             header.biome_structure_count as usize,
         ),
+        wasm_modules,
     })
 }
 
@@ -649,6 +690,49 @@ fn decode_mod_manifests(raw_bytes: &[u8], mod_count: usize) -> Result<Vec<VpackM
     Ok(output)
 }
 
+fn decode_wasm_modules_section(
+    raw_bytes: &[u8],
+    expected_count: usize,
+) -> Result<Vec<VpackWasmModule>, VpackError> {
+    let mut output = Vec::with_capacity(expected_count);
+    let mut offset = 0usize;
+    for _ in 0..expected_count {
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let name_length =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + name_length > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let handler_name = std::str::from_utf8(&raw_bytes[offset..offset + name_length])
+            .map_err(|_| VpackError::InvalidUtf8)?
+            .to_owned();
+        offset += name_length;
+
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let wasm_length =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + wasm_length > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let wasm_slice = &raw_bytes[offset..offset + wasm_length];
+        if !has_wasm_magic(wasm_slice) {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        output.push(VpackWasmModule {
+            handler_name,
+            wasm_bytes: wasm_slice.to_vec(),
+        });
+        offset += wasm_length;
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +762,28 @@ mod tests {
         raw_bytes[last_index] ^= 0x55;
         let corrupt_result = decode_vpack(&raw_bytes);
         assert!(matches!(corrupt_result, Err(VpackError::CrcMismatch { .. })));
+    }
+
+    #[test]
+    fn decode_wasm_modules_section_valid_and_invalid() {
+        let mut section = Vec::new();
+        let name = b"meu_mod:pillar";
+        let wasm = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
+        section.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        section.extend_from_slice(name);
+        section.extend_from_slice(&(wasm.len() as u32).to_le_bytes());
+        section.extend_from_slice(&wasm);
+
+        let decoded = decode_wasm_modules_section(&section, 1).expect("deve decodificar modulo wasm");
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].handler_name, "meu_mod:pillar");
+        assert_eq!(decoded[0].wasm_bytes, wasm);
+
+        let mut bad_section = section.clone();
+        bad_section[4 + name.len() + 4] = 0xFF;
+        assert!(matches!(
+            decode_wasm_modules_section(&bad_section, 1),
+            Err(VpackError::MalformedWasmTable)
+        ));
     }
 }

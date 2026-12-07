@@ -4,18 +4,33 @@
   "texture": "ice",
   "transparent": true,
   "cast_shadows": false,
-  "solid": true,
-  "emission": [0.25, 0.75, 1.0],
+  "emission": [
+    0.25,
+    0.75,
+    1.0
+  ],
   "light": {
     "type": "aura",
-    "aura_shape": "box",
-    "color": [0.3, 0.82, 1.0],
+    "color": [
+      0.30000001192092896,
+      0.8199999928474426,
+      1.0
+    ],
     "intensity": 6.5,
     "range": 12.0,
-    "offset": [0.5, 0.5, 0.5],
-    "extents": [0.5, 0.5, 0.5],
-    "softness": 0.65,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.6499999761581421,
     "cast_shadows": true,
+    "aura_shape": "box",
+    "extents": [
+      0.5,
+      0.5,
+      0.5
+    ],
     "pulse": 0.5,
     "pulse_hz": 0.5
   }
