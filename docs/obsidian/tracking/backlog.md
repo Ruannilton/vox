@@ -38,9 +38,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-15 | **Atlas interno por face / texturas por face avançadas** | Depende de `BLK-08` |
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vpack`/texturas/templates sem reiniciar |
 | BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover constante `10%` do shader para configuração por bioma/`.vpack` |
-| BLK-43 | **Shaders Slang customizáveis por bioma/mod** | Permitir lógica Slang customizada de terreno fornecida por `.vmod` |
 
-*`BLK-44` e `BLK-46` (editor visual de blocos, biomas e estruturas estáticas para `.vmod`) foram concluídos em `docs/obsidian/especificacoes/vmod-studio/`.*
+*`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 
 ## Gameplay, ECS e Física
 
@@ -61,5 +60,3 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 1. Todo item futuro entra aqui com ID único `BLK-XX`.
 2. Ao iniciar uma feature, mover o item para `docs/obsidian/especificacoes/<slug>/plan.md` + `tasks.md` e remover/atualizar a entrada aqui.
-
-- **BLK-WG-STUDIO — Editor Slang de Worldgen no Vox Mod Studio**: adicionar suporte na aba Scripts/Biomas do `vox-mod-studio` para editar arquivos `worldgen/*.slang`, selecionar `generator` e editar `custom_params` por bioma.

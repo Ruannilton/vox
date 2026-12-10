@@ -244,6 +244,9 @@ pub fn build_vpack_biomes(
             flags: 0,
             plant_block_id: 0,
             packed_structures: 0,
+            generator_type_id: 0,
+            custom_params_size: 0,
+            custom_params_address: 0,
         });
     }
     let globals = BiomeGlobals {

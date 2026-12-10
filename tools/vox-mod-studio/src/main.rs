@@ -3,6 +3,7 @@ mod gl_renderer;
 mod io;
 mod model;
 mod noise_preview;
+mod slang_validator;
 mod ui;
 mod voxel_picker;
 mod wasm_compiler;

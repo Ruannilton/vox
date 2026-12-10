@@ -1,0 +1,31 @@
+{
+  "name": "Ice",
+  "climate": {
+    "temperature": -0.800000011920929,
+    "humidity": 0.0
+  },
+  "base_height": 32.0,
+  "surface_block": "ice",
+  "subsurface_block": "ice",
+  "deep_block": "ice",
+  "subsurface_depth": 8,
+  "plant_block": "snow",
+  "layers": [
+    {
+      "name": "Camada",
+      "amplitude": 12.0,
+      "frequency": 0.009999999776482582,
+      "octaves": 3,
+      "type": "cellular",
+      "op": "add"
+    },
+    {
+      "name": "Camada 2",
+      "amplitude": 5.0,
+      "frequency": 0.029999999329447746,
+      "octaves": 1,
+      "type": "simplex",
+      "op": "add"
+    }
+  ]
+}

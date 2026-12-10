@@ -2,6 +2,7 @@ import worldgen_api;
 
 public struct CoreLayeredBiomeGen : IBiomeGenerator {
     public float sample_height(BiomeDefinition definition, uint biome_index, uint seed, float2 sample_position) {
+       
         float height = definition.altura_base;
         for (uint layer_offset = 0; layer_offset < definition.layer_count; layer_offset++) {
             uint global_layer_index = definition.layer_start + layer_offset;

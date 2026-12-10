@@ -1,0 +1,39 @@
+{
+  "name": "planicies 2",
+  "climate": {
+    "temperature": 0.20000000298023224,
+    "humidity": 0.20000000298023224
+  },
+  "base_height": 32.0,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 15,
+  "plant_block": "bush",
+  "layers": [
+    {
+      "name": "Camada",
+      "amplitude": 15.0,
+      "frequency": 0.019999999552965164,
+      "octaves": 3,
+      "type": "perlin",
+      "op": "add"
+    },
+    {
+      "name": "Camada 2",
+      "amplitude": 12.0,
+      "frequency": 0.009999999776482582,
+      "octaves": 3,
+      "type": "cellular",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "procedural_tree",
+      "chance_per_mille": 150,
+      "min_terrain_y": 16,
+      "max_terrain_y": 64
+    }
+  ]
+}

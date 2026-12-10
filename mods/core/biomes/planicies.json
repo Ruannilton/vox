@@ -14,7 +14,7 @@
     {
       "name": "Camada 1",
       "amplitude": 10.0,
-      "frequency": 0.009999999776482582,
+      "frequency": 0.004999999888241291,
       "octaves": 1,
       "type": "simplex",
       "op": "add"

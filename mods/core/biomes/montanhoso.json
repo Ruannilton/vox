@@ -21,10 +21,18 @@
     {
       "name": "Camada 2",
       "amplitude": 40.0,
-      "frequency": 0.0010000000474974513,
+      "frequency": 0.0020000000949949026,
       "octaves": 6,
       "type": "perlin",
       "op": "add"
+    },
+    {
+      "name": "Camada 3",
+      "amplitude": 1.0,
+      "frequency": 0.10000000149011612,
+      "octaves": 3,
+      "type": "simplex",
+      "op": "subtract"
     }
   ]
 }

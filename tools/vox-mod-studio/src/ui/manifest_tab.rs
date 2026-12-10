@@ -89,6 +89,10 @@ pub fn render_manifest_tab(
                         ),
                 )
                 .child(Label::new("Parametros Globais de Worldgen").text_sm())
+                .child(Label::new("Pipeline Slang (worldgen.pipeline)").text_xs())
+                .child(Input::new(&app.manifest_wg_pipeline_input))
+                .child(Label::new("Gerador Padrao (worldgen.default_biome_generator)").text_xs())
+                .child(Input::new(&app.manifest_wg_default_gen_input))
                 .child(info_row("seed", &wg.seed.to_string()))
                 .child(info_row(
                     "distortion_strength",

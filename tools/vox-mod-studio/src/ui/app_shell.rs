@@ -17,9 +17,12 @@ use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_d
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
-    validate_project,
+    WorldgenScriptAsset, extract_slang_implementations, validate_project,
 };
 use crate::noise_preview::{NoisePreviewOutput, NoisePreviewParams, generate_noise_preview};
+use crate::slang_validator::{
+    slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
+};
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
 use crate::ui::manifest_tab::render_manifest_tab;
@@ -40,6 +43,12 @@ use crate::wasm_simulator::{
 pub enum SelectedStructureKind {
     Static(usize),
     Procedural(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptEditorMode {
+    Wasm,
+    WorldgenSlang,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +168,8 @@ pub struct VoxModStudioApp {
     pub manifest_id_input: Entity<InputState>,
     pub manifest_name_input: Entity<InputState>,
     pub manifest_version_input: Entity<InputState>,
+    pub manifest_wg_pipeline_input: Entity<InputState>,
+    pub manifest_wg_default_gen_input: Entity<InputState>,
 
     pub block_name_input: Entity<InputState>,
     pub block_filter_input: Entity<InputState>,
@@ -173,6 +184,8 @@ pub struct VoxModStudioApp {
     pub biome_hum_input: Entity<InputState>,
     pub biome_base_height_input: Entity<InputState>,
     pub biome_sub_depth_input: Entity<InputState>,
+    pub biome_generator_input: Entity<InputState>,
+    pub biome_custom_param_inputs: Vec<Entity<InputState>>,
     pub noise_seed_input: Entity<InputState>,
     pub noise_cam_x_input: Entity<InputState>,
     pub noise_cam_z_input: Entity<InputState>,
@@ -198,6 +211,10 @@ pub struct VoxModStudioApp {
     pub script_filter_input: Entity<InputState>,
     pub script_name_input: Entity<InputState>,
     pub script_code_editor: Entity<EditorState>,
+    pub script_editor_mode: ScriptEditorMode,
+    pub selected_worldgen_script_index: usize,
+    pub saved_worldgen_scripts: Vec<WorldgenScriptAsset>,
+    pub worldgen_validating: bool,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -214,6 +231,7 @@ impl VoxModStudioApp {
         let saved_static_structures = project.static_structures.clone();
         let saved_procedural_structures = project.procedural_structures.clone();
         let saved_scripts = project.scripts.clone();
+        let saved_worldgen_scripts = project.worldgen_scripts.clone();
         let initial_brush = project.blocks.first().map(|b| b.name.clone());
         let initial_struct_size = project
             .static_structures
@@ -268,6 +286,12 @@ impl VoxModStudioApp {
         let biome_hum_input = cx.new(|cx| InputState::new(window, cx));
         let biome_base_height_input = cx.new(|cx| InputState::new(window, cx));
         let biome_sub_depth_input = cx.new(|cx| InputState::new(window, cx));
+        let biome_generator_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("(padrao do mod)"));
+        let manifest_wg_pipeline_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreClimatePipeline"));
+        let manifest_wg_default_gen_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreLayeredBiomeGen"));
         let noise_seed_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_x_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_z_input = cx.new(|cx| InputState::new(window, cx));
@@ -653,11 +677,30 @@ impl VoxModStudioApp {
                 }
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(script) = this.project.scripts.get_mut(this.selected_script_index) {
-                        if script.name != val {
-                            script.name = val;
-                            this.mark_project_dirty();
-                            cx.notify();
+                    match this.script_editor_mode {
+                        ScriptEditorMode::Wasm => {
+                            if let Some(script) =
+                                this.project.scripts.get_mut(this.selected_script_index)
+                            {
+                                if script.name != val {
+                                    script.name = val;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        ScriptEditorMode::WorldgenSlang => {
+                            if let Some(script) = this
+                                .project
+                                .worldgen_scripts
+                                .get_mut(this.selected_worldgen_script_index)
+                            {
+                                if script.name != val {
+                                    script.name = val;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }
                         }
                     }
                 }
@@ -668,15 +711,85 @@ impl VoxModStudioApp {
                 }
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(script) = this.project.scripts.get_mut(this.selected_script_index) {
-                        if script.source != val {
-                            script.source = val;
+                    match this.script_editor_mode {
+                        ScriptEditorMode::Wasm => {
+                            if let Some(script) =
+                                this.project.scripts.get_mut(this.selected_script_index)
+                            {
+                                if script.source != val {
+                                    script.source = val;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        ScriptEditorMode::WorldgenSlang => {
+                            if let Some(script) = this
+                                .project
+                                .worldgen_scripts
+                                .get_mut(this.selected_worldgen_script_index)
+                            {
+                                if script.source != val {
+                                    script.source = val;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+            cx.subscribe(&biome_generator_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().trim().to_string();
+                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index) {
+                        let next = if val.is_empty() { None } else { Some(val) };
+                        if bio.generator != next {
+                            bio.generator = next;
                             this.mark_project_dirty();
                             cx.notify();
                         }
                     }
                 }
             }),
+            cx.subscribe(
+                &manifest_wg_pipeline_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        let next = if val.is_empty() { None } else { Some(val) };
+                        if wg.pipeline != next {
+                            wg.pipeline = next;
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_default_gen_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        let next = if val.is_empty() { None } else { Some(val) };
+                        if wg.default_biome_generator != next {
+                            wg.default_biome_generator = next;
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
         ];
 
         let mut app = Self {
@@ -743,6 +856,8 @@ impl VoxModStudioApp {
             manifest_id_input,
             manifest_name_input,
             manifest_version_input,
+            manifest_wg_pipeline_input,
+            manifest_wg_default_gen_input,
             block_name_input,
             block_filter_input,
             texture_filter_input,
@@ -755,6 +870,8 @@ impl VoxModStudioApp {
             biome_hum_input,
             biome_base_height_input,
             biome_sub_depth_input,
+            biome_generator_input,
+            biome_custom_param_inputs: Vec::new(),
             noise_seed_input,
             noise_cam_x_input,
             noise_cam_z_input,
@@ -778,6 +895,10 @@ impl VoxModStudioApp {
             script_filter_input,
             script_name_input,
             script_code_editor,
+            script_editor_mode: ScriptEditorMode::Wasm,
+            selected_worldgen_script_index: 0,
+            saved_worldgen_scripts,
+            worldgen_validating: false,
             _subscriptions: subscriptions,
         };
         app.sync_inputs(window, cx);
@@ -788,23 +909,296 @@ impl VoxModStudioApp {
 
     pub fn sync_script_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.suppress_script_editor_sync = true;
-        if let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() {
-            self.script_name_input.update(cx, |input, cx| {
-                input.set_value(script.name.clone(), window, cx);
-            });
-            self.script_code_editor.update(cx, |editor, cx| {
-                editor.set_highlighter(script.language.tree_sitter_name(), cx);
-                editor.set_value(script.source.clone(), window, cx);
-            });
-        } else {
-            self.script_name_input.update(cx, |input, cx| {
-                input.set_value(String::new(), window, cx);
-            });
-            self.script_code_editor.update(cx, |editor, cx| {
-                editor.set_value(String::new(), window, cx);
-            });
+        match self.script_editor_mode {
+            ScriptEditorMode::Wasm => {
+                if let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() {
+                    self.script_name_input.update(cx, |input, cx| {
+                        input.set_value(script.name.clone(), window, cx);
+                    });
+                    self.script_code_editor.update(cx, |editor, cx| {
+                        editor.set_highlighter(script.language.tree_sitter_name(), cx);
+                        editor.set_value(script.source.clone(), window, cx);
+                    });
+                } else {
+                    self.script_name_input.update(cx, |input, cx| {
+                        input.set_value(String::new(), window, cx);
+                    });
+                    self.script_code_editor.update(cx, |editor, cx| {
+                        editor.set_value(String::new(), window, cx);
+                    });
+                }
+            }
+            ScriptEditorMode::WorldgenSlang => {
+                if let Some(script) = self
+                    .project
+                    .worldgen_scripts
+                    .get(self.selected_worldgen_script_index)
+                    .cloned()
+                {
+                    self.script_name_input.update(cx, |input, cx| {
+                        input.set_value(script.name.clone(), window, cx);
+                    });
+                    self.script_code_editor.update(cx, |editor, cx| {
+                        editor.set_highlighter("c", cx);
+                        editor.set_value(script.source.clone(), window, cx);
+                    });
+                } else {
+                    self.script_name_input.update(cx, |input, cx| {
+                        input.set_value(String::new(), window, cx);
+                    });
+                    self.script_code_editor.update(cx, |editor, cx| {
+                        editor.set_value(String::new(), window, cx);
+                    });
+                }
+            }
         }
         self.suppress_script_editor_sync = false;
+    }
+
+    pub fn set_script_editor_mode(
+        &mut self,
+        mode: ScriptEditorMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.script_editor_mode != mode {
+            self.script_editor_mode = mode;
+            self.sync_script_editor(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn add_new_worldgen_script(
+        &mut self,
+        is_pipeline: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prefix = if is_pipeline { "pipeline" } else { "biome_gen" };
+        let mut suffix = self.project.worldgen_scripts.len() + 1;
+        let name = loop {
+            let candidate = format!("{}_{}", prefix, suffix);
+            if !self
+                .project
+                .worldgen_scripts
+                .iter()
+                .any(|s| s.name == candidate)
+            {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let struct_name = if is_pipeline {
+            format!("CustomWorldPipeline{}", suffix)
+        } else {
+            format!("CustomBiomeGen{}", suffix)
+        };
+        let source = if is_pipeline {
+            slang_world_pipeline_template(&struct_name)
+        } else {
+            slang_biome_generator_template(&struct_name)
+        };
+        self.project.worldgen_scripts.push(WorldgenScriptAsset {
+            name: name.clone(),
+            source,
+            last_validate_log: String::new(),
+            last_validate_ok: None,
+        });
+        self.script_editor_mode = ScriptEditorMode::WorldgenSlang;
+        self.selected_worldgen_script_index = self.project.worldgen_scripts.len().saturating_sub(1);
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Script Slang worldgen '{}' criado", name);
+        cx.notify();
+    }
+
+    pub fn select_worldgen_script(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index < self.project.worldgen_scripts.len() {
+            self.script_editor_mode = ScriptEditorMode::WorldgenSlang;
+            self.selected_worldgen_script_index = index;
+            self.sync_script_editor(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn duplicate_selected_worldgen_script(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self
+            .project
+            .worldgen_scripts
+            .get(self.selected_worldgen_script_index)
+            .cloned()
+        else {
+            return;
+        };
+        let mut suffix = 2usize;
+        let new_name = loop {
+            let candidate = format!("{}_{}", current.name, suffix);
+            if !self
+                .project
+                .worldgen_scripts
+                .iter()
+                .any(|s| s.name == candidate)
+            {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        self.project.worldgen_scripts.push(WorldgenScriptAsset {
+            name: new_name.clone(),
+            source: current.source,
+            last_validate_log: String::new(),
+            last_validate_ok: None,
+        });
+        self.selected_worldgen_script_index = self.project.worldgen_scripts.len().saturating_sub(1);
+        self.sync_script_editor(window, cx);
+        self.mark_project_dirty();
+        self.status_message = format!("Script Slang '{}' duplicado", new_name);
+        cx.notify();
+    }
+
+    pub fn remove_selected_worldgen_script(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_worldgen_script_index < self.project.worldgen_scripts.len() {
+            let removed = self
+                .project
+                .worldgen_scripts
+                .remove(self.selected_worldgen_script_index);
+            self.selected_worldgen_script_index = self
+                .selected_worldgen_script_index
+                .min(self.project.worldgen_scripts.len().saturating_sub(1));
+            self.sync_script_editor(window, cx);
+            self.mark_project_dirty();
+            self.status_message = format!("Script Slang '{}' removido", removed.name);
+            cx.notify();
+        }
+    }
+
+    pub fn reset_selected_worldgen_template(
+        &mut self,
+        is_pipeline: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(script) = self
+            .project
+            .worldgen_scripts
+            .get_mut(self.selected_worldgen_script_index)
+        {
+            let pascal: String = script
+                .name
+                .split('_')
+                .filter(|p| !p.is_empty())
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .collect();
+            let struct_name = if pascal.is_empty() {
+                if is_pipeline {
+                    "CustomWorldPipeline".to_string()
+                } else {
+                    "CustomBiomeGen".to_string()
+                }
+            } else {
+                pascal
+            };
+            script.source = if is_pipeline {
+                slang_world_pipeline_template(&struct_name)
+            } else {
+                slang_biome_generator_template(&struct_name)
+            };
+            script.last_validate_ok = None;
+            self.sync_script_editor(window, cx);
+            self.mark_project_dirty();
+            cx.notify();
+        }
+    }
+
+    pub fn validate_selected_worldgen_slang(&mut self, cx: &mut Context<Self>) {
+        if self.worldgen_validating {
+            return;
+        }
+        self.worldgen_validating = true;
+        let result = validate_worldgen_slang(&self.project);
+        self.worldgen_validating = false;
+        if let Some(script) = self
+            .project
+            .worldgen_scripts
+            .get_mut(self.selected_worldgen_script_index)
+        {
+            script.last_validate_ok = Some(result.success);
+            script.last_validate_log = result.log.clone();
+        }
+        self.status_message = if result.success {
+            format!(
+                "Slang worldgen validado ({} geradores, {} pipelines)",
+                result.detected_generators.len(),
+                result.detected_pipelines.len()
+            )
+        } else {
+            "Erro ao validar Slang worldgen (veja o console)".to_string()
+        };
+        cx.notify();
+    }
+
+    pub fn save_worldgen_scripts_edits(&mut self, cx: &mut Context<Self>) {
+        self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
+        self.persist_if_backed("Scripts Slang worldgen salvos");
+        cx.notify();
+    }
+
+    pub fn discard_worldgen_scripts_edits(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project.worldgen_scripts = self.saved_worldgen_scripts.clone();
+        self.selected_worldgen_script_index = self
+            .selected_worldgen_script_index
+            .min(self.project.worldgen_scripts.len().saturating_sub(1));
+        self.sync_script_editor(window, cx);
+        self.revalidate();
+        self.status_message = "Edicoes de scripts Slang worldgen descartadas".to_string();
+        cx.notify();
+    }
+
+    pub fn open_worldgen_script_for_generator(
+        &mut self,
+        generator_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let short = generator_name
+            .rsplit_once(':')
+            .map(|(_, s)| s)
+            .unwrap_or(generator_name)
+            .trim();
+        if let Some(idx) = self.project.worldgen_scripts.iter().position(|script| {
+            let (gens, pipes) = extract_slang_implementations(&script.source);
+            gens.iter().any(|g| g == short) || pipes.iter().any(|p| p == short)
+        }) {
+            self.script_editor_mode = ScriptEditorMode::WorldgenSlang;
+            self.selected_worldgen_script_index = idx;
+            self.active_tab = StudioTab::Scripts;
+            self.sync_script_editor(window, cx);
+            self.status_message = format!("Script Slang de '{}' aberto", generator_name);
+            cx.notify();
+        }
     }
 
     pub fn add_new_script(
@@ -2174,6 +2568,24 @@ impl VoxModStudioApp {
             .update(cx, |s, cx| s.set_value(name_val, window, cx));
         self.manifest_version_input
             .update(cx, |s, cx| s.set_value(ver_val, window, cx));
+        let wg_pipeline = self
+            .project
+            .manifest
+            .worldgen
+            .as_ref()
+            .and_then(|w| w.pipeline.clone())
+            .unwrap_or_default();
+        let wg_default_gen = self
+            .project
+            .manifest
+            .worldgen
+            .as_ref()
+            .and_then(|w| w.default_biome_generator.clone())
+            .unwrap_or_default();
+        self.manifest_wg_pipeline_input
+            .update(cx, |s, cx| s.set_value(wg_pipeline, window, cx));
+        self.manifest_wg_default_gen_input
+            .update(cx, |s, cx| s.set_value(wg_default_gen, window, cx));
 
         self.sync_block_controls(window, cx);
 
@@ -2188,6 +2600,9 @@ impl VoxModStudioApp {
                 .update(cx, |s, cx| s.set_value(format!("{:.1}", bio.base_height), window, cx));
             self.biome_sub_depth_input
                 .update(cx, |s, cx| s.set_value(bio.subsurface_depth.to_string(), window, cx));
+            self.biome_generator_input.update(cx, |s, cx| {
+                s.set_value(bio.generator.unwrap_or_default(), window, cx)
+            });
         }
 
         let seed_str = self.noise_params.seed.to_string();
@@ -2229,11 +2644,37 @@ impl VoxModStudioApp {
     pub fn sync_biome_dynamic_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.biome_layer_inputs.clear();
         self.biome_spawn_inputs.clear();
+        self.biome_custom_param_inputs.clear();
         self.biome_dynamic_subscriptions.clear();
 
         let Some(biome) = self.project.biomes.get(self.selected_biome_index).cloned() else {
             return;
         };
+
+        for (pidx, &param_val) in biome.custom_params.iter().enumerate() {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            input.update(cx, |s, cx| s.set_value(format!("{:.3}", param_val), window, cx));
+            self.biome_dynamic_subscriptions.push(cx.subscribe(
+                &input,
+                move |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
+                            if let Some(slot) = this
+                                .project
+                                .biomes
+                                .get_mut(this.selected_biome_index)
+                                .and_then(|b| b.custom_params.get_mut(pidx))
+                            {
+                                *slot = v;
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        }
+                    }
+                },
+            ));
+            self.biome_custom_param_inputs.push(input);
+        }
 
         for (lidx, layer) in biome.layers.iter().enumerate() {
             let name = cx.new(|cx| InputState::new(window, cx));
@@ -2436,6 +2877,7 @@ impl VoxModStudioApp {
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
         self.saved_scripts = project.scripts.clone();
+        self.saved_worldgen_scripts = project.worldgen_scripts.clone();
         self.brush_block = project.blocks.first().map(|b| b.name.clone());
         let struct_size = project
             .static_structures
@@ -2450,7 +2892,9 @@ impl VoxModStudioApp {
         self.selected_biome_index = 0;
         self.selected_structure_index = 0;
         self.selected_script_index = 0;
+        self.selected_worldgen_script_index = 0;
         self.script_compiling = false;
+        self.worldgen_validating = false;
         self.block_camera = OrbitCamera::for_block();
         self.structure_camera = OrbitCamera::for_structure(struct_size);
         self.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();

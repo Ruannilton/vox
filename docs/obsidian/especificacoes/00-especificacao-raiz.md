@@ -15,7 +15,8 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - `crates/vox-tracy`: wrapper sobre `tracy-client` (`--features tracy`, `manual-lifetime`, `delayed-init`, `#[global_allocator]` + hooks VRAM).
 - **Shaders**: Slang em `src/assets/shaders/` compilados via `slangc` → `bin/*.spv` (SPIR-V 1.6 / Vulkan 1.4).
 - **Ferramentas auxiliares e testes**:
-  - `tools/vox_mod/`, `tools/vox_pack/`, `tools/vpack/` (Odin — empacotamento `.vmod` e `.vpack`).
+  - `tools/vox_mod/`, `tools/vox_pack/`, `tools/vpack/` (Odin — empacotamento `.vmod` e `.vpack` v4).
+  - `tools/vox-mod-studio/` (Rust/GPUI — editor visual de mods: blocos, biomas, estruturas, scripts Wasm e shaders Slang de worldgen `worldgen/*.slang` com validação `slangc`, `generator` e `custom_params` BDA por bioma).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin` — `.vox` → `.vmesh` v3).
   - `tools/tracy/` (`tracy-capture.exe`, `tracy-csvexport.exe`, `tracy-profiler.exe`).
   - `tools/sim/` e `tests/e2e_vs34/` (Python — simuladores e suíte E2E Tiers 1–4).

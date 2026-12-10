@@ -11,7 +11,7 @@ use vox_vpack::MAX_ASSET_TEXTURE_DIM;
 use crate::model::{
     BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, ProceduralStructureAsset,
     RawJsonFile, ScriptAsset, ScriptLanguage, StaticStructureAsset, TextureAsset,
-    compute_average_rgba,
+    WorldgenScriptAsset, compute_average_rgba,
 };
 
 #[derive(Debug, Error)]
@@ -42,6 +42,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
+        worldgen_scripts: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -160,6 +161,20 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.scripts = script_map.into_values().collect();
 
+    for (rel, bytes) in collect_files(root, "worldgen", ".slang")? {
+        let stem = rel
+            .trim_start_matches("worldgen/")
+            .trim_end_matches(".slang")
+            .to_string();
+        project.worldgen_scripts.push(WorldgenScriptAsset {
+            name: stem,
+            source: String::from_utf8_lossy(&bytes).into_owned(),
+            last_validate_log: String::new(),
+            last_validate_ok: None,
+        });
+    }
+    project.worldgen_scripts.sort_by(|a, b| a.name.cmp(&b.name));
+
     order_blocks_by_manifest(&mut project);
     project.sync_block_order();
     Ok(project)
@@ -229,6 +244,16 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "scripts", &script_files)?;
     }
 
+    let worldgen_files: Vec<(String, Vec<u8>)> = project
+        .worldgen_scripts
+        .iter()
+        .filter(|s| !s.source.is_empty())
+        .map(|s| (format!("worldgen/{}.slang", s.name), s.source.as_bytes().to_vec()))
+        .collect();
+    if !worldgen_files.is_empty() || root.join("worldgen").exists() {
+        write_category_dir(root, "worldgen", &worldgen_files)?;
+    }
+
     let mut mesh_files: Vec<(String, Vec<u8>)> = project
         .vmeshes
         .values()
@@ -288,6 +313,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
+        worldgen_scripts: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -301,7 +327,19 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
     for entry in archive.entries {
         match entry.kind {
             VmodEntryKind::Manifest => {}
-            VmodEntryKind::WorldgenSlang => {}
+            VmodEntryKind::WorldgenSlang => {
+                let stem = entry
+                    .path
+                    .trim_start_matches("worldgen/")
+                    .trim_end_matches(".slang")
+                    .to_string();
+                project.worldgen_scripts.push(WorldgenScriptAsset {
+                    name: stem,
+                    source: String::from_utf8_lossy(&entry.data).into_owned(),
+                    last_validate_log: String::new(),
+                    last_validate_ok: None,
+                });
+            }
             VmodEntryKind::TexturePng => {
                 let logical = entry
                     .path
@@ -480,6 +518,15 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
                 VmodEntryKind::WasmModule,
                 format!("scripts/{}.wasm", script.name),
                 wasm_bytes.clone(),
+            ));
+        }
+    }
+    for wg_script in &project.worldgen_scripts {
+        if !wg_script.source.is_empty() {
+            owned_entries.push((
+                VmodEntryKind::WorldgenSlang,
+                format!("worldgen/{}.slang", wg_script.name),
+                wg_script.source.as_bytes().to_vec(),
             ));
         }
     }
@@ -770,6 +817,16 @@ mod tests {
         );
         assert_eq!(reloaded.textures.len(), project.textures.len());
         assert_eq!(reloaded.vmeshes.len(), project.vmeshes.len());
+        assert!(project.worldgen_scripts.len() >= 2);
+        assert_eq!(reloaded.worldgen_scripts.len(), project.worldgen_scripts.len());
+        assert_eq!(
+            reloaded
+                .manifest
+                .worldgen
+                .as_ref()
+                .and_then(|w| w.pipeline.as_deref()),
+            Some("core:CoreClimatePipeline")
+        );
     }
 
     #[test]

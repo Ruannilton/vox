@@ -1,7 +1,7 @@
 {
   "name": "gelado",
   "climate": {
-    "temperature": -0.800000011920929,
+    "temperature": -0.699999988079071,
     "humidity": 0.0
   },
   "base_height": 36.0,
@@ -12,19 +12,27 @@
   "layers": [
     {
       "name": "Camada 1",
-      "amplitude": 8.0,
-      "frequency": 0.012000000104308128,
-      "octaves": 3,
-      "type": "perlin",
+      "amplitude": 15.0,
+      "frequency": 0.0005000000237487257,
+      "octaves": 1,
+      "type": "cellular",
       "op": "add"
     },
     {
       "name": "Camada 2",
-      "amplitude": 3.0,
-      "frequency": 0.029999999329447746,
+      "amplitude": 10.0,
+      "frequency": 0.014999999664723873,
       "octaves": 1,
-      "type": "simplex",
+      "type": "perlin",
       "op": "add"
+    },
+    {
+      "name": "Camada 3",
+      "amplitude": 1.0,
+      "frequency": 0.05999999865889549,
+      "octaves": 3,
+      "type": "simplex",
+      "op": "subtract"
     }
   ]
 }

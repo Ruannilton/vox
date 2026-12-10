@@ -681,6 +681,119 @@ fn render_biome_properties(
         .child(
             div()
                 .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_sm()
+                .bg(theme.background)
+                .child(Label::new("Gerador Slang & Parametros Customizados").text_sm())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_1().child(Input::new(&app.biome_generator_input)))
+                        .children(biome.generator.clone().map(|gen_name| {
+                            Button::new("bio-open-gen-script")
+                                .label("Abrir")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_worldgen_script_for_generator(&gen_name, window, cx);
+                                }))
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(
+                            Button::new("bio-gen-default")
+                                .label("(Padrao)")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(b) =
+                                        this.project.biomes.get_mut(this.selected_biome_index)
+                                    {
+                                        b.generator = None;
+                                        this.mark_project_dirty();
+                                        this.sync_inputs(window, cx);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .children(
+                            app.project
+                                .detected_biome_generators()
+                                .into_iter()
+                                .enumerate()
+                                .map(|(gidx, gen_name)| {
+                                    let gen_click = gen_name.clone();
+                                    Button::new(("bio-gen-pick", gidx))
+                                        .label(gen_name)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            if let Some(b) = this
+                                                .project
+                                                .biomes
+                                                .get_mut(this.selected_biome_index)
+                                            {
+                                                b.generator = Some(gen_click.clone());
+                                                this.mark_project_dirty();
+                                                this.sync_inputs(window, cx);
+                                                cx.notify();
+                                            }
+                                        }))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .pt_1()
+                        .child(Label::new("custom_params (f32[] BDA)").text_xs())
+                        .child(
+                            Button::new("bio-cparam-add")
+                                .label("+ Param")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(b) =
+                                        this.project.biomes.get_mut(this.selected_biome_index)
+                                    {
+                                        b.custom_params.push(0.0);
+                                        this.mark_project_dirty();
+                                        this.sync_biome_dynamic_inputs(window, cx);
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                .children(app.biome_custom_param_inputs.iter().enumerate().map(|(pidx, inp)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(Label::new(format!("[{}]", pidx)).text_xs())
+                        .child(div().flex_1().child(Input::new(inp)))
+                        .child(
+                            Button::new(("bio-cparam-del", pidx))
+                                .label("X")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(b) =
+                                        this.project.biomes.get_mut(this.selected_biome_index)
+                                    {
+                                        if pidx < b.custom_params.len() {
+                                            b.custom_params.remove(pidx);
+                                            this.mark_project_dirty();
+                                            this.sync_biome_dynamic_inputs(window, cx);
+                                            cx.notify();
+                                        }
+                                    }
+                                })),
+                        )
+                })),
+        )
+        .child(
+            div()
+                .flex()
                 .justify_between()
                 .items_center()
                 .child(Label::new("Estruturas e Frequencia").text_sm())

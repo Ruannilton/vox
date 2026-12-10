@@ -12,11 +12,19 @@
   "layers": [
     {
       "name": "Camada 1",
-      "amplitude": 2.0,
-      "frequency": 0.006000000052154064,
+      "amplitude": 3.0,
+      "frequency": 0.003000000026077032,
       "octaves": 1,
       "type": "simplex",
       "op": "add"
+    },
+    {
+      "name": "Camada 2",
+      "amplitude": 1.0,
+      "frequency": 0.10000000149011612,
+      "octaves": 3,
+      "type": "perlin",
+      "op": "subtract"
     }
   ],
   "structures": [

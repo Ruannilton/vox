@@ -17,6 +17,10 @@ pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced",
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldgenConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_biome_generator: Option<String>,
     pub seed: u32,
     pub distortion_strength: f32,
     pub transition_threshold: f32,
@@ -28,6 +32,8 @@ pub struct WorldgenConfig {
 impl Default for WorldgenConfig {
     fn default() -> Self {
         Self {
+            pipeline: None,
+            default_biome_generator: None,
             seed: BIOME_DEFAULT_SEED,
             distortion_strength: BIOME_DEFAULT_DISTORTION,
             transition_threshold: BIOME_DEFAULT_TRANSITION_THRESHOLD,
@@ -746,6 +752,8 @@ pub struct BiomeAsset {
     pub deep_block: String,
     pub subsurface_depth: u32,
     pub plant_block: Option<String>,
+    pub generator: Option<String>,
+    pub custom_params: Vec<f32>,
     pub layers: Vec<BiomeNoiseLayerSpec>,
     pub structures: Vec<BiomeStructureSpawn>,
 }
@@ -762,6 +770,8 @@ impl BiomeAsset {
             deep_block: default_block,
             subsurface_depth: BIOME_DEFAULT_SUBSURFACE_DEPTH,
             plant_block: None,
+            generator: None,
+            custom_params: Vec::new(),
             layers: vec![BiomeNoiseLayerSpec::default()],
             structures: Vec::new(),
         }
@@ -783,6 +793,17 @@ impl BiomeAsset {
             if !plant.is_empty() {
                 obj.insert("plant_block".to_string(), json!(plant));
             }
+        }
+        if let Some(generator) = self
+            .generator
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("generator".to_string(), json!(generator));
+        }
+        if !self.custom_params.is_empty() {
+            obj.insert("custom_params".to_string(), json!(self.custom_params));
         }
         let layers_json: Vec<Value> = self
             .layers
@@ -866,6 +887,21 @@ impl BiomeAsset {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
+        let generator = obj
+            .get("generator")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let custom_params = obj
+            .get("custom_params")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_f64().map(|n| n as f32))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let mut layers = Vec::new();
         if let Some(layers_array) = obj.get("layers").and_then(Value::as_array) {
@@ -954,6 +990,8 @@ impl BiomeAsset {
             deep_block,
             subsurface_depth,
             plant_block,
+            generator,
+            custom_params,
             layers,
             structures,
         })
@@ -1451,6 +1489,14 @@ impl ProceduralStructureAsset {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldgenScriptAsset {
+    pub name: String,
+    pub source: String,
+    pub last_validate_log: String,
+    pub last_validate_ok: Option<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ModProject {
     pub manifest: ModManifest,
@@ -1459,6 +1505,7 @@ pub struct ModProject {
     pub static_structures: Vec<StaticStructureAsset>,
     pub procedural_structures: Vec<ProceduralStructureAsset>,
     pub scripts: Vec<ScriptAsset>,
+    pub worldgen_scripts: Vec<WorldgenScriptAsset>,
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
@@ -1515,6 +1562,7 @@ impl ModProject {
             static_structures: vec![structure],
             procedural_structures: Vec::new(),
             scripts: Vec::new(),
+            worldgen_scripts: Vec::new(),
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
@@ -1536,6 +1584,17 @@ impl ModProject {
                 self.manifest.block_order.push(block.name.clone());
             }
         }
+    }
+
+    pub fn detected_biome_generators(&self) -> Vec<String> {
+        let mut found = BTreeSet::new();
+        for script in &self.worldgen_scripts {
+            let (generators, _) = extract_slang_implementations(&script.source);
+            for struct_name in generators {
+                found.insert(format!("{}:{}", self.manifest.id, struct_name));
+            }
+        }
+        found.into_iter().collect()
     }
 
     pub fn all_structure_names(&self) -> Vec<String> {
@@ -1805,7 +1864,90 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         }
     }
 
+    let mut seen_wg_scripts = BTreeSet::new();
+    for wg_script in &project.worldgen_scripts {
+        let valid_name = !wg_script.name.is_empty()
+            && wg_script
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_name {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("worldgen:{}", wg_script.name),
+                message: "nome de script worldgen invalido (use [a-zA-Z0-9_])".to_string(),
+            });
+        } else if !seen_wg_scripts.insert(wg_script.name.clone()) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("worldgen:{}", wg_script.name),
+                message: format!("script worldgen '{}' duplicado", wg_script.name),
+            });
+        }
+    }
+
+    let detected_gens = project.detected_biome_generators();
+    let mod_prefix = format!("{}:", project.manifest.id);
+    for biome in &project.biomes {
+        if let Some(gen_name) = biome.generator.as_deref() {
+            let is_local = gen_name.starts_with(&mod_prefix) || !gen_name.contains(':');
+            if is_local && !project.worldgen_scripts.is_empty() {
+                let canonical = if gen_name.contains(':') {
+                    gen_name.to_string()
+                } else {
+                    format!("{}:{}", project.manifest.id, gen_name)
+                };
+                if !detected_gens.contains(&canonical) {
+                    issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Warning,
+                        scope: format!("biome:{}", biome.name),
+                        message: format!(
+                            "gerador Slang '{}' nao encontrado em worldgen/*.slang",
+                            gen_name
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
     issues
+}
+
+pub fn extract_slang_implementations(source: &str) -> (Vec<String>, Vec<String>) {
+    let mut generators = Vec::new();
+    let mut pipelines = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let Some(after_struct) = trimmed
+            .strip_prefix("public struct ")
+            .or_else(|| trimmed.strip_prefix("export struct "))
+            .or_else(|| trimmed.strip_prefix("struct "))
+        else {
+            continue;
+        };
+        let Some((name_part, rest)) = after_struct.split_once(':') else {
+            continue;
+        };
+        let struct_name = name_part.trim();
+        if struct_name.is_empty()
+            || !struct_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            continue;
+        }
+        let bases = rest.split('{').next().unwrap_or("");
+        for base in bases.split(',') {
+            let iface = base.trim();
+            if iface == "IBiomeGenerator" && !generators.iter().any(|g| g == struct_name) {
+                generators.push(struct_name.to_string());
+            } else if iface == "IWorldPipeline" && !pipelines.iter().any(|p| p == struct_name) {
+                pipelines.push(struct_name.to_string());
+            }
+        }
+    }
+    (generators, pipelines)
 }
 
 pub fn compute_average_rgba(rgba_pixels: &[u8]) -> [f32; 4] {
