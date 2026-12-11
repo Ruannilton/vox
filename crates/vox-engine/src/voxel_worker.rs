@@ -896,7 +896,7 @@ fn worker_try_submit_full_batch(
         handles
             .gpu
             .device
-            .cmd_dispatch(command_buffer, 4, 4, 4 * task_count);
+            .cmd_dispatch(command_buffer, task_count, 1, 1);
 
         if let Some(pool) = query_pool {
             handles.gpu.device.cmd_write_timestamp2(
