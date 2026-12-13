@@ -10,10 +10,11 @@ use vox_engine::events::{
 use vox_engine::player::PLAYER_EYE_HEIGHT;
 use vox_engine::vulkan::SwapchainState;
 use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::voxapp::VoxApp;
 use crate::voxapp::engine_state::EngineState;
@@ -33,8 +34,9 @@ impl ApplicationHandler for VoxApp {
         self.spawn_player(&engine_state);
 
         if self.cli.replay_path.is_none() {
+            self.cursor_capture_desired = !self.ui_hud.mode_active();
             self.cursor_captured =
-                apply_cursor_capture(&engine_state.window, !self.ui_hud.mode_active());
+                apply_cursor_capture(&engine_state.window, self.cursor_capture_desired);
         }
 
         vox_tracy::tracing_startup();
@@ -50,7 +52,17 @@ impl ApplicationHandler for VoxApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        if let Some(engine_state) = self.engine_state.as_mut() {
+        let is_pointer_event = matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorEntered { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+        );
+        if (!self.cursor_captured || !is_pointer_event)
+            && let Some(engine_state) = self.engine_state.as_mut()
+        {
             let window = &engine_state.window;
             let ui_system = &mut engine_state.ui_system;
 
@@ -60,10 +72,13 @@ impl ApplicationHandler for VoxApp {
         match event {
             WindowEvent::CloseRequested => self.handle_close_requested_event(event_loop),
             WindowEvent::Focused(focused) => self.handle_window_focus_change_event(focused),
-            WindowEvent::Resized(new_size) => self.handle_window_resize_event(new_size),
+            WindowEvent::Resized(new_size) => self.recreate_swapchain_for_size(new_size),
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => self.handle_key_event_event(key_event),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.handle_cursor_moved_event(position)
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handle_mouse_input_event(state, button)
             }
@@ -81,17 +96,13 @@ impl ApplicationHandler for VoxApp {
     ) {
         if let DeviceEvent::MouseMotion { delta } = event
             && self.window_focused
+            && self.cursor_captured
             && !self.ui_hud.mode_active()
             && !self.events.is_replay_active()
             && self.cli.replay_path.is_none()
         {
-            self.events.push_now(
-                EventType::MouseMove,
-                EventPayload::MouseMove(MouseMovePayload {
-                    dx: delta.0 as f32,
-                    dy: -(delta.1 as f32),
-                }),
-            );
+            self.pending_mouse_delta.0 += delta.0 as f32;
+            self.pending_mouse_delta.1 -= delta.1 as f32;
         }
     }
 
@@ -108,24 +119,7 @@ impl VoxApp {
         event_loop.exit();
     }
 
-    fn handle_window_focus_change_event(&mut self, focused: bool) {
-        self.window_focused = focused;
-        if self.events.is_replay_active() {
-            return;
-        }
-        if !focused {
-            self.events.clear_pressed_keys();
-        }
-        if self.cli.replay_path.is_none()
-            && let Some(engine_state) = self.engine_state.as_ref()
-        {
-            let window = &engine_state.window;
-            self.cursor_captured =
-                apply_cursor_capture(window, focused && !self.ui_hud.mode_active());
-        }
-    }
-
-    fn handle_window_resize_event(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
+    pub(crate) fn recreate_swapchain_for_size(&mut self, new_size: PhysicalSize<u32>) {
         if new_size.width > 0 && new_size.height > 0 {
             let Some(engine_state) = self.engine_state.as_mut() else {
                 return;
@@ -182,6 +176,49 @@ impl VoxApp {
                     }
                 }
             }
+
+            if self.cursor_captured
+                && self.window_focused
+                && self.cli.replay_path.is_none()
+                && let Some(engine_state) = self.engine_state.as_ref()
+            {
+                self.cursor_captured = apply_cursor_capture(&engine_state.window, true);
+            }
+        }
+    }
+
+    fn handle_window_focus_change_event(&mut self, focused: bool) {
+        self.window_focused = focused;
+        if self.events.is_replay_active() {
+            return;
+        }
+        if !focused {
+            self.events.clear_pressed_keys();
+            self.pending_mouse_delta = (0.0, 0.0);
+        }
+        if self.cli.replay_path.is_none()
+            && let Some(engine_state) = self.engine_state.as_ref()
+        {
+            let window = &engine_state.window;
+            let should_capture = focused && self.cursor_capture_desired && !self.ui_hud.mode_active();
+            self.cursor_captured = apply_cursor_capture(window, should_capture);
+        }
+    }
+
+    fn handle_cursor_moved_event(&mut self, position: PhysicalPosition<f64>) {
+        if self.cursor_captured
+            && self.window_focused
+            && self.cli.replay_path.is_none()
+            && let Some(engine_state) = self.engine_state.as_ref()
+        {
+            let inner_size = engine_state.window.inner_size();
+            if inner_size.width > 0 && inner_size.height > 0 {
+                let center_x = (inner_size.width / 2) as f64;
+                let center_y = (inner_size.height / 2) as f64;
+                if (position.x - center_x).abs() > 2.0 || (position.y - center_y).abs() > 2.0 {
+                    center_cursor(&engine_state.window);
+                }
+            }
         }
     }
 
@@ -212,15 +249,17 @@ impl VoxApp {
             return;
         }
         let press = matches!(state, ElementState::Pressed);
-        if press
-            && self.window_focused
-            && !self.ui_hud.mode_active()
-            && self.cli.replay_path.is_none()
-            && !self.cursor_captured
-            && let Some(engine_state) = self.engine_state.as_ref()
-        {
-            let window = &engine_state.window;
-            self.cursor_captured = apply_cursor_capture(window, true);
+        if self.cli.replay_path.is_none() && !self.ui_hud.mode_active() && !self.cursor_captured {
+            if press
+                && self.window_focused
+                && let Some(engine_state) = self.engine_state.as_ref()
+            {
+                let window = &engine_state.window;
+                self.cursor_capture_desired = true;
+                self.pending_mouse_delta = (0.0, 0.0);
+                self.cursor_captured = apply_cursor_capture(window, true);
+            }
+            return;
         }
         if let Some(glfw_button) = winit_mouse_button_to_glfw(button) {
             self.events.push_now(
@@ -237,7 +276,7 @@ impl VoxApp {
         if self.events.is_replay_active() {
             return;
         }
-        if !self.ui_hud.mode_active() {
+        if !self.ui_hud.mode_active() && (self.cursor_captured || self.cli.replay_path.is_some()) {
             let offset_y = match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,
                 MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
@@ -255,13 +294,29 @@ impl VoxApp {
         let delta_seconds = now.duration_since(self.last_frame_instant).as_secs_f64();
         self.last_frame_instant = now;
         self.ui_hud.record_frame_delta(delta_seconds);
+
+        let (delta_x, delta_y) = std::mem::take(&mut self.pending_mouse_delta);
+        if delta_x != 0.0 || delta_y != 0.0 {
+            self.events.push_now(
+                EventType::MouseMove,
+                EventPayload::MouseMove(MouseMovePayload {
+                    dx: delta_x,
+                    dy: delta_y,
+                }),
+            );
+        }
+
         let event_time = self.events.time_now();
         self.events.replay_feed(event_time);
-        let ui_capture = self.ui_hud.mode_active();
+        let ui_capture_keyboard = self.ui_hud.mode_active();
+        let ui_capture_mouse = ui_capture_keyboard
+            || (!self.cursor_captured
+                && !self.events.is_replay_active()
+                && self.cli.replay_path.is_none());
 
-        let actions = self
-            .ecs
-            .ingest_event_bus(&mut self.events, ui_capture, ui_capture);
+        let actions =
+            self.ecs
+                .ingest_event_bus(&mut self.events, ui_capture_mouse, ui_capture_keyboard);
 
         self.handle_frame_event_actions(&actions, event_loop);
 
@@ -270,12 +325,6 @@ impl VoxApp {
         if self.events.should_exit_after_replay() {
             self.shutdown();
             event_loop.exit();
-            return;
-        }
-
-        if let Some(engine_state) = self.engine_state.as_ref() {
-            let window = &engine_state.window;
-            window.request_redraw();
         }
     }
 
@@ -316,12 +365,40 @@ impl VoxApp {
             let rt = &mut engine_state.voxel_rt;
             let gpu = &engine_state.gpu;
 
+            if actions.release_cursor
+                && self.cli.replay_path.is_none()
+                && self.cursor_captured
+            {
+                self.cursor_capture_desired = false;
+                self.pending_mouse_delta = (0.0, 0.0);
+                self.cursor_captured = apply_cursor_capture(window, false);
+            }
+
+            if actions.toggle_fullscreen {
+                let next_fullscreen = if window.fullscreen().is_some() {
+                    None
+                } else {
+                    Some(Fullscreen::Borderless(window.current_monitor()))
+                };
+                window.set_fullscreen(next_fullscreen.clone());
+                info!(
+                    "CONFIG: modo tela {}",
+                    if next_fullscreen.is_some() {
+                        "CHEIA"
+                    } else {
+                        "JANELA"
+                    }
+                );
+            }
+
             if actions.toggle_ui_mode {
-                self.ui_hud.toggle_mode();
+                let ui_active = self.ui_hud.toggle_mode();
                 if self.cli.replay_path.is_none() {
+                    self.cursor_capture_desired = !ui_active;
+                    self.pending_mouse_delta = (0.0, 0.0);
                     self.cursor_captured = apply_cursor_capture(
                         window,
-                        self.window_focused && !self.ui_hud.mode_active(),
+                        self.window_focused && self.cursor_capture_desired,
                     );
                 }
             }
@@ -387,14 +464,30 @@ impl VoxApp {
 
 fn apply_cursor_capture(window: &Window, capture: bool) -> bool {
     if capture {
+        window.set_cursor_visible(false);
+        center_cursor(window);
         let grabbed = window
             .set_cursor_grab(CursorGrabMode::Locked)
             .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-        window.set_cursor_visible(false);
-        grabbed.is_ok()
+        if grabbed.is_err() {
+            window.set_cursor_visible(true);
+            return false;
+        }
+        true
     } else {
         let _ = window.set_cursor_grab(CursorGrabMode::None);
         window.set_cursor_visible(true);
         false
+    }
+}
+
+fn center_cursor(window: &Window) {
+    let inner_size = window.inner_size();
+    if inner_size.width > 0 && inner_size.height > 0 {
+        let center = PhysicalPosition::new(
+            (inner_size.width / 2) as f64,
+            (inner_size.height / 2) as f64,
+        );
+        let _ = window.set_cursor_position(center);
     }
 }

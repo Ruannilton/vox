@@ -1,4 +1,5 @@
 use ash::vk;
+use tracing::info;
 
 use crate::vulkan::context::{GpuContext, VulkanError};
 
@@ -112,6 +113,14 @@ impl SwapchainState {
             let semaphore = unsafe { context.device.create_semaphore(&semaphore_info, None)? };
             render_finished_semaphores.push(semaphore);
         }
+
+        info!(
+            "Swapchain criada: {}x{}, imagens={}, present_mode={:?}",
+            extent.width,
+            extent.height,
+            images.len(),
+            present_mode
+        );
 
         Ok(Self {
             handle,

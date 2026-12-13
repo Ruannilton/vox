@@ -64,12 +64,17 @@ impl UiSystem {
         &mut self,
         window: &Window,
         allocator: &vk_mem::Allocator,
+        cursor_captured: bool,
         build_ui: impl FnMut(&egui::Context),
     ) -> Result<(), UiError> {
         let raw_input = self.egui_state.take_egui_input(window);
         let full_output = self.egui_context.run(raw_input, build_ui);
+        let mut platform_output = full_output.platform_output;
+        if cursor_captured {
+            platform_output.cursor_icon = egui::CursorIcon::None;
+        }
         self.egui_state
-            .handle_platform_output(window, full_output.platform_output);
+            .handle_platform_output(window, platform_output);
 
         for (texture_id, delta) in &full_output.textures_delta.set {
             if *texture_id == egui::TextureId::Managed(0) {

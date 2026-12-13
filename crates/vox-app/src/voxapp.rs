@@ -66,11 +66,14 @@ pub struct VoxApp {
     shutting_down: bool,
     window_focused: bool,
     cursor_captured: bool,
+    cursor_capture_desired: bool,
+    pending_mouse_delta: (f32, f32),
     surface_readback_validated: bool,
 }
 
 impl VoxApp {
     pub fn new(config: VoxAppConfig) -> Self {
+        let cursor_capture_desired = config.cli.replay_path.is_none();
         Self {
             cli: config.cli,
             config: config.config,
@@ -96,6 +99,8 @@ impl VoxApp {
             shutting_down: false,
             window_focused: true,
             cursor_captured: false,
+            cursor_capture_desired,
+            pending_mouse_delta: (0.0, 0.0),
             surface_readback_validated: false,
         }
     }
@@ -284,7 +289,11 @@ impl VoxApp {
         };
         let image_index = match acquire {
             Ok((index, _)) => index,
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return,
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+                let current_size = window.inner_size();
+                self.recreate_swapchain_for_size(current_size);
+                return;
+            }
             Err(err) => {
                 error!("Erro em acquire_next_image: {}", err);
                 return;
@@ -335,7 +344,7 @@ impl VoxApp {
         let allocator_guard = gpu.allocator.lock();
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &self.ui_hud;
-            let _ = ui_system.begin_and_build(window, allocator, |ctx| {
+            let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
                 ui_hud.build_window(ctx, &hud_metrics);
             });
         }
@@ -833,15 +842,23 @@ impl VoxApp {
                 .queue_present(*queue_guard, &present_info)
         };
         drop(queue_guard);
-        if let Err(err) = present_result
-            && err != vk::Result::ERROR_OUT_OF_DATE_KHR
-            && err != vk::Result::SUBOPTIMAL_KHR
-        {
-            error!("Erro em queue_present: {}", err);
+        let mut swapchain_needs_recreate = false;
+        if let Err(err) = present_result {
+            if err == vk::Result::ERROR_OUT_OF_DATE_KHR {
+                swapchain_needs_recreate = true;
+            } else if err != vk::Result::SUBOPTIMAL_KHR {
+                error!("Erro em queue_present: {}", err);
+            }
         }
 
+        let current_window_size = window.inner_size();
         self.frame_index = (self.frame_index + 1) % gpu.frames.len();
         self.total_frames += 1;
+
+        if swapchain_needs_recreate {
+            self.recreate_swapchain_for_size(current_window_size);
+        }
+
         drop(frame_zone);
         vox_tracy::frame_mark();
     }

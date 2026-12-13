@@ -47,6 +47,7 @@ const GLFW_KEY_F8: i32 = 297;
 const GLFW_KEY_F9: i32 = 298;
 const GLFW_KEY_F10: i32 = 299;
 const GLFW_KEY_F11: i32 = 300;
+const GLFW_KEY_F12: i32 = 301;
 const GLFW_KEY_LEFT_SHIFT: i32 = 340;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -231,8 +232,9 @@ pub struct CycleSelectedBlockAction {
 pub struct EcsWorld {
     pub world: World,
     pub player_entity: Option<Entity>,
+    pre_fixed_schedule: Schedule,
     fixed_schedule: Schedule,
-    update_schedule: Schedule,
+    post_fixed_schedule: Schedule,
 }
 
 impl Default for EcsWorld {
@@ -273,11 +275,13 @@ impl EcsWorld {
                 .chain(),
         );
 
-        let mut update_schedule = Schedule::default();
-        update_schedule.add_systems(
+        let mut pre_fixed_schedule = Schedule::default();
+        pre_fixed_schedule
+            .add_systems((camera_look_system, player_movement_system).chain());
+
+        let mut post_fixed_schedule = Schedule::default();
+        post_fixed_schedule.add_systems(
             (
-                camera_look_system,
-                player_movement_system,
                 consume_collision_events_system,
                 sync_camera_rig_system,
                 extract_render_pose_system,
@@ -288,8 +292,9 @@ impl EcsWorld {
         Self {
             world,
             player_entity: None,
+            pre_fixed_schedule,
             fixed_schedule,
-            update_schedule,
+            post_fixed_schedule,
         }
     }
 
@@ -399,7 +404,7 @@ impl EcsWorld {
                     actions.take_telemetry_snapshot = true;
                 }
                 (EventType::KeyPress, EventPayload::Key(key)) => match key.key {
-                    GLFW_KEY_ESCAPE => actions.should_exit = true,
+                    GLFW_KEY_ESCAPE => actions.release_cursor = true,
                     GLFW_KEY_F1 => actions.toggle_ui_mode = true,
                     GLFW_KEY_F3 => actions.toggle_restir_di = true,
                     GLFW_KEY_F4 => actions.toggle_hiz = true,
@@ -408,7 +413,8 @@ impl EcsWorld {
                     GLFW_KEY_F8 => actions.toggle_telemetry = true,
                     GLFW_KEY_F9 => actions.take_telemetry_snapshot = true,
                     GLFW_KEY_F10 => actions.toggle_gi = true,
-                    GLFW_KEY_F11 => actions.cycle_gi_debug_view = true,
+                    GLFW_KEY_F11 => actions.toggle_fullscreen = true,
+                    GLFW_KEY_F12 => actions.cycle_gi_debug_view = true,
                     GLFW_KEY_SPACE => {
                         self.world.trigger(JumpAction { pressed: true });
                     }
@@ -495,6 +501,11 @@ impl EcsWorld {
                 })
         };
 
+        {
+            let _pre_fixed_zone = vox_tracy::zone_span("ecs_pre_fixed");
+            self.pre_fixed_schedule.run(&mut self.world);
+        }
+
         let fixed_steps = self
             .world
             .resource_mut::<FixedTimeAccumulator>()
@@ -518,7 +529,7 @@ impl EcsWorld {
 
         {
             let _update_zone = vox_tracy::zone_span("ecs_update");
-            self.update_schedule.run(&mut self.world);
+            self.post_fixed_schedule.run(&mut self.world);
         }
 
         let pending = std::mem::take(&mut *self.world.resource_mut::<PendingWorldCommands>());
@@ -1013,16 +1024,70 @@ mod tests {
                 delta_x: 100.0,
                 delta_y: 50.0,
             });
-        ecs.update_schedule.run(&mut ecs.world);
+        ecs.pre_fixed_schedule.run(&mut ecs.world);
+        ecs.post_fixed_schedule.run(&mut ecs.world);
         let pose_after_move = ecs.render_pose();
         assert!(pose_after_move.rotation.x > 0.0);
         assert!(pose_after_move.rotation.y > -90.0);
 
         ecs.world.resource_mut::<Messages<MouseDelta>>().update();
         ecs.world.resource_mut::<Messages<MouseDelta>>().update();
-        ecs.update_schedule.run(&mut ecs.world);
+        ecs.pre_fixed_schedule.run(&mut ecs.world);
+        ecs.post_fixed_schedule.run(&mut ecs.world);
         let pose_after_rotate = ecs.render_pose();
         assert_eq!(pose_after_move.rotation, pose_after_rotate.rotation);
+    }
+
+    #[test]
+    fn test_ecs_escape_f11_f12_and_pre_fixed_movement() {
+        let mut ecs = EcsWorld::new();
+        let player_entity = spawn_test_player(&mut ecs, Vec3::new(0.0, 40.0, 0.0));
+        let mut events = EventBus::new(false, None, false, PathBuf::from("."));
+
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_ESCAPE,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_F11,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_F12,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_W,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+
+        let actions = ecs.ingest_event_bus(&mut events, false, false);
+        assert!(actions.release_cursor);
+        assert!(!actions.should_exit);
+        assert!(actions.toggle_fullscreen);
+        assert!(actions.cycle_gi_debug_view);
+
+        ecs.pre_fixed_schedule.run(&mut ecs.world);
+        let controller = ecs.world.get::<PlayerController>(player_entity).unwrap();
+        let speed_squared = controller.desired_velocity_xz[0] * controller.desired_velocity_xz[0]
+            + controller.desired_velocity_xz[1] * controller.desired_velocity_xz[1];
+        assert!(speed_squared > 1.0);
     }
 
     #[test]

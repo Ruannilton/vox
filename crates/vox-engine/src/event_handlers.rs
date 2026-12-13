@@ -1,6 +1,8 @@
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameEventActions {
     pub should_exit: bool,
+    pub release_cursor: bool,
+    pub toggle_fullscreen: bool,
     pub toggle_ui_mode: bool,
     pub toggle_restir_di: bool,
     pub toggle_hiz: bool,
