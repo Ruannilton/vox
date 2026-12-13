@@ -64,7 +64,10 @@ pub fn plan_aliasing_cpu(frame_graph: &mut FrameGraph) -> (Vec<AliasedMemoryBloc
         let physical = &frame_graph.physical_resources[entry.physical_index];
         let lifetime = [physical.first_pass, physical.last_pass];
         let is_depth = physical.kind == ResourceKind::Image
-            && physical.image_desc.aspect.contains(vk::ImageAspectFlags::DEPTH);
+            && physical
+                .image_desc
+                .aspect
+                .contains(vk::ImageAspectFlags::DEPTH);
 
         let mut chosen_block = find_compatible_block(
             &blocks,

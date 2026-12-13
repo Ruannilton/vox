@@ -141,7 +141,11 @@ impl Config {
 
         match fs::read_to_string(target_path) {
             Ok(text) => {
-                parse_ini(&text, &target_path.display().to_string(), &mut configuration)?;
+                parse_ini(
+                    &text,
+                    &target_path.display().to_string(),
+                    &mut configuration,
+                )?;
             }
             Err(_) => {
                 warn!(
@@ -228,11 +232,10 @@ impl Config {
     }
 
     pub fn validate_machine_budget(
-        &mut self,
+        &self,
         device_local_budget_bytes: u64,
         estimated_device_bytes: u64,
     ) -> Result<(), ConfigError> {
-        self.provisioned_device_bytes = estimated_device_bytes;
         let allowed_budget = (device_local_budget_bytes * CONFIG_BUDGET_MARGIN_NUMERATOR)
             / CONFIG_BUDGET_MARGIN_DENOMINATOR;
         if allowed_budget > 0 && estimated_device_bytes > allowed_budget {
@@ -274,12 +277,7 @@ pub fn texture_mip_chain_level_count(
     full_levels
 }
 
-pub fn texture_mip_chain_total_bytes(
-    width: u32,
-    height: u32,
-    layers: u32,
-    mip_levels: u32,
-) -> u64 {
+pub fn texture_mip_chain_total_bytes(width: u32, height: u32, layers: u32, mip_levels: u32) -> u64 {
     if width == 0 || height == 0 || layers == 0 || mip_levels == 0 {
         return 0;
     }
@@ -633,11 +631,13 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
         )));
     }
 
-    let hysteresis_margin = (configuration.lod_hysteresis_half_chunks + 1) / 2 + 1;
+    let hysteresis_margin = configuration.lod_hysteresis_half_chunks.div_ceil(2) + 1;
     let desired_full_vision = (configuration.lod_radius_full + hysteresis_margin).max(
-        configuration
-            .radius_simulation
-            .max(configuration.path_tracing_radius.max(configuration.shadow_distance)),
+        configuration.radius_simulation.max(
+            configuration
+                .path_tracing_radius
+                .max(configuration.shadow_distance),
+        ),
     );
     configuration.full_radius_vision = configuration.radius_vision.min(desired_full_vision);
 
@@ -656,9 +656,9 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
         configuration.full_radius_unload = configuration.full_radius_generation + 1;
     }
 
-    configuration.light_radius = configuration.full_radius_vision.min(
-        (configuration.lod_radius_full + 1).max(configuration.path_tracing_radius + 1),
-    );
+    configuration.light_radius = configuration
+        .full_radius_vision
+        .min((configuration.lod_radius_full + 1).max(configuration.path_tracing_radius + 1));
     configuration.light_unload_radius = configuration
         .full_radius_unload
         .min(configuration.light_radius + 1);
@@ -667,10 +667,11 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     }
 
     let visible = sphere_count(configuration.full_radius_vision);
-    let resident = (sphere_count(configuration.full_radius_unload) * 105 + 99) / 100;
-    let light_resident = (sphere_count(configuration.light_unload_radius) * 105 + 99) / 100;
+    let resident = (sphere_count(configuration.full_radius_unload) * 105).div_ceil(100);
+    let light_resident = (sphere_count(configuration.light_unload_radius) * 105).div_ceil(100);
     let simulation = sphere_count(configuration.radius_simulation);
-    let scratch = (configuration.batches_in_flight as u64) * (configuration.chunks_per_batch as u64);
+    let scratch =
+        (configuration.batches_in_flight as u64) * (configuration.chunks_per_batch as u64);
 
     if resident >= 65535 {
         return Err(ConfigError::Invalid(format!(
@@ -692,8 +693,8 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     }
 
     let work_items = visible * BRICKS_PER_CHUNK;
-    let pages = (simulation * MIRROR_PAGE_FACTOR_NUMERATOR + MIRROR_PAGE_FACTOR_DENOMINATOR - 1)
-        / MIRROR_PAGE_FACTOR_DENOMINATOR;
+    let pages =
+        (simulation * MIRROR_PAGE_FACTOR_NUMERATOR).div_ceil(MIRROR_PAGE_FACTOR_DENOMINATOR);
     let ring = next_power_of_two(scratch).max(64);
 
     configuration.visible_capacity = visible as u32;
@@ -706,7 +707,8 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     configuration.work_queue_slot_words = WORK_QUEUE_STATE_WORDS + configuration.work_item_capacity;
 
     let coarse_visible = sphere_count(configuration.lod_radius_coarse);
-    let coarse_resident = (sphere_count(configuration.lod_radius_coarse_unload) * 105 + 99) / 100;
+    let coarse_resident =
+        (sphere_count(configuration.lod_radius_coarse_unload) * 105).div_ceil(100);
     if coarse_visible == 0 || coarse_visible > 65535 {
         return Err(ConfigError::Invalid(format!(
             "lod.radius_coarse = {} produz {} visiveis coarse (> 65535)",
@@ -716,7 +718,8 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     let coarse_items = coarse_visible * COARSE_REGIONS_PER_CHUNK;
     configuration.coarse_visible_capacity = coarse_visible as u32;
     configuration.coarse_resident_slots = coarse_resident as u32;
-    configuration.coarse_work_queue_slot_words = COARSE_WORK_QUEUE_STATE_WORDS + coarse_items as u32;
+    configuration.coarse_work_queue_slot_words =
+        COARSE_WORK_QUEUE_STATE_WORDS + coarse_items as u32;
 
     Ok(())
 }
@@ -724,14 +727,7 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
 fn is_valid_ini_section(section: &str) -> bool {
     matches!(
         section,
-        "streaming"
-            | "compute"
-            | "sync"
-            | "lod"
-            | "lighting"
-            | "textures"
-            | "occlusion"
-            | "assets"
+        "streaming" | "compute" | "sync" | "lod" | "lighting" | "textures" | "occlusion" | "assets"
     )
 }
 
@@ -819,7 +815,10 @@ mod tests {
         assert_eq!(cfg.pack_path, "game.vpack");
         assert!(cfg.resident_slots > 0);
         assert!(cfg.coarse_resident_slots > 0);
-        assert_eq!(cfg.work_item_capacity as u64, cfg.visible_capacity as u64 * 1024);
+        assert_eq!(
+            cfg.work_item_capacity as u64,
+            cfg.visible_capacity as u64 * 1024
+        );
 
         let prof_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/vox_profiling.ini");
         let prof_cfg = Config::load(Some(&prof_ini)).expect("bin/vox_profiling.ini deve carregar");

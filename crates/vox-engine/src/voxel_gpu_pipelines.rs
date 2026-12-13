@@ -28,48 +28,27 @@ pub(crate) fn init_pipelines_and_descriptors(
     voxel_gpu.edit_shader_module = load_shader_module(&gpu.device, &shader_dir.join("edit.spv"))?;
     voxel_gpu.render_shader_module =
         load_shader_module(&gpu.device, &shader_dir.join("render.spv"))?;
-    voxel_gpu.heavy_shader_module =
-        load_shader_module(&gpu.device, &shader_dir.join("heavy.spv"))?;
+    voxel_gpu.heavy_shader_module = load_shader_module(&gpu.device, &shader_dir.join("heavy.spv"))?;
     voxel_gpu.lod_shader_module = load_shader_module(&gpu.device, &shader_dir.join("lod.spv"))?;
-    voxel_gpu.light_shader_module =
-        load_shader_module(&gpu.device, &shader_dir.join("light.spv"))?;
+    voxel_gpu.light_shader_module = load_shader_module(&gpu.device, &shader_dir.join("light.spv"))?;
 
-    voxel_gpu.generation_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.worldgen_shader_module,
-        c"generate_voxels",
-    )?;
+    voxel_gpu.generation_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.worldgen_shader_module, c"generate_voxels")?;
     voxel_gpu.worldgen_probe_pipeline = create_compute_pipeline(
         gpu,
         voxel_gpu.worldgen_shader_module,
         c"probe_worldgen_columns",
     )?;
-    voxel_gpu.packing_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.shader_module,
-        c"pack_chunk",
-    )?;
-    voxel_gpu.stamp_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.shader_module,
-        c"stamp_chunk_voxels",
-    )?;
-    voxel_gpu.edit_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.edit_shader_module,
-        c"main",
-    )?;
+    voxel_gpu.packing_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.shader_module, c"pack_chunk")?;
+    voxel_gpu.stamp_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.shader_module, c"stamp_chunk_voxels")?;
+    voxel_gpu.edit_pipeline = create_compute_pipeline(gpu, voxel_gpu.edit_shader_module, c"main")?;
 
-    voxel_gpu.build_work_queue_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.render_shader_module,
-        c"build_work_queue",
-    )?;
-    voxel_gpu.finalize_work_queue_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.render_shader_module,
-        c"finalize_work_queue",
-    )?;
+    voxel_gpu.build_work_queue_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.render_shader_module, c"build_work_queue")?;
+    voxel_gpu.finalize_work_queue_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.render_shader_module, c"finalize_work_queue")?;
     voxel_gpu.build_work_queue_p2_chunks_pipeline = create_compute_pipeline(
         gpu,
         voxel_gpu.render_shader_module,
@@ -86,16 +65,10 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"finalize_work_queue_p2",
     )?;
 
-    voxel_gpu.build_heavy_queue_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.heavy_shader_module,
-        c"build_heavy_queue",
-    )?;
-    voxel_gpu.finalize_heavy_queue_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.heavy_shader_module,
-        c"finalize_heavy_queue",
-    )?;
+    voxel_gpu.build_heavy_queue_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.heavy_shader_module, c"build_heavy_queue")?;
+    voxel_gpu.finalize_heavy_queue_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.heavy_shader_module, c"finalize_heavy_queue")?;
     voxel_gpu.build_heavy_queue_p2_chunks_pipeline = create_compute_pipeline(
         gpu,
         voxel_gpu.heavy_shader_module,
@@ -112,21 +85,12 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"finalize_heavy_queue_p2",
     )?;
 
-    voxel_gpu.lod_generate_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.worldgen_shader_module,
-        c"lod_generate",
-    )?;
-    voxel_gpu.coarse_stamp_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.lod_shader_module,
-        c"lod_stamp_cells",
-    )?;
-    voxel_gpu.coarse_build_queue_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.lod_shader_module,
-        c"build_coarse_work_queue",
-    )?;
+    voxel_gpu.lod_generate_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.worldgen_shader_module, c"lod_generate")?;
+    voxel_gpu.coarse_stamp_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.lod_shader_module, c"lod_stamp_cells")?;
+    voxel_gpu.coarse_build_queue_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.lod_shader_module, c"build_coarse_work_queue")?;
     voxel_gpu.coarse_finalize_queue_pipeline = create_compute_pipeline(
         gpu,
         voxel_gpu.lod_shader_module,
@@ -148,16 +112,10 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"finalize_coarse_work_queue_p2",
     )?;
 
-    voxel_gpu.light_seed_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.light_shader_module,
-        c"light_seed",
-    )?;
-    voxel_gpu.light_propagate_pipeline = create_compute_pipeline(
-        gpu,
-        voxel_gpu.light_shader_module,
-        c"light_propagate",
-    )?;
+    voxel_gpu.light_seed_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.light_shader_module, c"light_seed")?;
+    voxel_gpu.light_propagate_pipeline =
+        create_compute_pipeline(gpu, voxel_gpu.light_shader_module, c"light_propagate")?;
 
     voxel_gpu.mesh_prepass_pipeline = create_mesh_pipeline(
         gpu,
@@ -311,9 +269,14 @@ pub(crate) fn create_shader_module_from_bytes(
     device: &ash::Device,
     bytes: &[u8],
 ) -> ash::prelude::VkResult<vk::ShaderModule> {
-    assert!(bytes.len() % 4 == 0, "SPIR-V deve ser multiplo de 4 bytes");
+    assert!(
+        bytes.len().is_multiple_of(4),
+        "SPIR-V deve ser multiplo de 4 bytes"
+    );
     let words: Vec<u32> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect();
     let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
@@ -324,16 +287,13 @@ pub(crate) fn load_shader_module(
     device: &ash::Device,
     path: &Path,
 ) -> ash::prelude::VkResult<vk::ShaderModule> {
-    let bytes = fs::read(path).unwrap_or_else(|err| {
-        panic!(
-            "falha ao ler shader SPIR-V '{}': {}",
-            path.display(),
-            err
-        )
-    });
+    let bytes = fs::read(path)
+        .unwrap_or_else(|err| panic!("falha ao ler shader SPIR-V '{}': {}", path.display(), err));
     assert_eq!(bytes.len() % 4, 0, "SPIR-V invalido em {}", path.display());
     let words: Vec<u32> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect();
     let create_info = vk::ShaderModuleCreateInfo::default().code(&words);

@@ -102,11 +102,7 @@ pub fn ensure_safe_mip_chain_rgba8(
     (target_w, target_h, chain)
 }
 
-pub fn texture_mip_chain_log(
-    source_label: &str,
-    chain: &TextureMipChain,
-    effective_levels: u32,
-) {
+pub fn texture_mip_chain_log(source_label: &str, chain: &TextureMipChain, effective_levels: u32) {
     let effective_bytes =
         texture_mip_chain_total_bytes(chain.width, chain.height, chain.layers, effective_levels);
     let vram_ratio = effective_bytes as f64 / chain.mip0_bytes.max(1) as f64;
@@ -133,7 +129,11 @@ pub fn texture_mip_chain_log(
         let Some(mip0_slice) = chain.pixels.get(mip0_start..mip0_start + layer_mip0_bytes) else {
             continue;
         };
-        let has_alpha = mip0_slice.chunks_exact(4).any(|texel| texel[3] < 255);
+        let has_alpha = mip0_slice
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|texel| texel[3] < 255);
         if !has_alpha {
             continue;
         }
@@ -150,7 +150,9 @@ pub fn texture_mip_chain_log(
                 continue;
             };
             let opaque_texels = layer_slice
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|texel| texel[3] as u32 >= TEXTURE_MIP_ALPHA_TEST_THRESHOLD)
                 .count();
             let coverage = opaque_texels as f64

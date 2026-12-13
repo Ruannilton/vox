@@ -6,8 +6,8 @@ use thiserror::Error;
 use tracing::info;
 use vox_vpack::{
     MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, PHYSICS_DEFAULT_RESTITUTION,
-    PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE, STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL,
-    STRUCTURE_KIND_STATIC, VpackData, decode_vpack,
+    PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE, STRUCTURE_KEY_CAPACITY,
+    STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackData, decode_vpack,
 };
 
 use crate::voxel_types::{
@@ -103,12 +103,8 @@ impl VoxelAssets {
             })?
         };
         let chain = &decoded.texture_mip_chain;
-        let expected_mips = crate::texture_mips::texture_mip_chain_level_count(
-            chain.width,
-            chain.height,
-            0,
-            true,
-        );
+        let expected_mips =
+            crate::texture_mips::texture_mip_chain_level_count(chain.width, chain.height, 0, true);
         if chain.width < crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION
             || chain.height < crate::texture_mips::MIN_SAFE_TEXTURE_DIMENSION
             || chain.level_count < expected_mips
@@ -125,14 +121,14 @@ impl VoxelAssets {
         }
         validate_vpack_structure_bounds(&decoded, &target_path)?;
 
-        if let Some(air_physics) = decoded.block_physics.first() {
-            if air_physics.flags != 0 {
-                return Err(AssetsError::Validation {
-                    path: target_path,
-                    message: "tabela fisica: id 0 (AR) deve ser nao-bloqueante e nao-atingivel"
-                        .to_owned(),
-                });
-            }
+        if let Some(air_physics) = decoded.block_physics.first()
+            && air_physics.flags != 0
+        {
+            return Err(AssetsError::Validation {
+                path: target_path,
+                message: "tabela fisica: id 0 (AR) deve ser nao-bloqueante e nao-atingivel"
+                    .to_owned(),
+            });
         }
 
         let stats_load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
@@ -296,13 +292,16 @@ fn validate_vpack_structure_bounds(
                 message: format!("estrutura {} excede limites da paleta", structure_index),
             });
         }
-        for entry in
-            &decoded.structure_palette_entries[definition.palette_offset as usize..palette_end as usize]
+        for entry in &decoded.structure_palette_entries
+            [definition.palette_offset as usize..palette_end as usize]
         {
             if entry.key_length as usize > STRUCTURE_KEY_CAPACITY || entry.block_id >= block_count {
                 return Err(AssetsError::Validation {
                     path: target_path.to_owned(),
-                    message: format!("estrutura {} possui entrada de paleta invalida", structure_index),
+                    message: format!(
+                        "estrutura {} possui entrada de paleta invalida",
+                        structure_index
+                    ),
                 });
             }
         }
@@ -396,10 +395,7 @@ fn validate_vpack_structure_bounds(
         {
             return Err(AssetsError::Validation {
                 path: target_path.to_owned(),
-                message: format!(
-                    "bioma {} excede limites de biome_noise_layers",
-                    biome_index
-                ),
+                message: format!("bioma {} excede limites de biome_noise_layers", biome_index),
             });
         }
         let first_structure = biome.packed_structures & 0xFFFF;

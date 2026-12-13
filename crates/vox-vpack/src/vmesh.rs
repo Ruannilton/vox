@@ -67,7 +67,8 @@ pub fn parse_vmesh(bytes: &[u8]) -> Result<VmeshData, VmeshError> {
     }
 
     let mut cursor = VMESH_HEADER_BYTES;
-    let lods = read_pod_vec::<HeavyTemplate>(bytes, &mut cursor, header.lod_count as usize, "lods")?;
+    let lods =
+        read_pod_vec::<HeavyTemplate>(bytes, &mut cursor, header.lod_count as usize, "lods")?;
     let meshlets = read_pod_vec::<TemplateMeshlet>(
         bytes,
         &mut cursor,
@@ -77,8 +78,12 @@ pub fn parse_vmesh(bytes: &[u8]) -> Result<VmeshData, VmeshError> {
     let vertices =
         read_pod_vec::<[f32; 4]>(bytes, &mut cursor, header.vertex_count as usize, "vertices")?;
     let colors = read_pod_vec::<u32>(bytes, &mut cursor, header.vertex_count as usize, "colors")?;
-    let triangles =
-        read_pod_vec::<u32>(bytes, &mut cursor, header.triangle_count as usize, "triangles")?;
+    let triangles = read_pod_vec::<u32>(
+        bytes,
+        &mut cursor,
+        header.triangle_count as usize,
+        "triangles",
+    )?;
 
     Ok(VmeshData {
         header,

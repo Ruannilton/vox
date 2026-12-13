@@ -213,11 +213,7 @@ pub fn build_vpack_biomes(
     project: &ModProject,
     seed_override: u32,
 ) -> (BiomeGlobals, Vec<BiomeDefinition>, Vec<BiomeNoiseLayer>) {
-    let wg = project
-        .manifest
-        .worldgen
-        .clone()
-        .unwrap_or_else(WorldgenConfig::default);
+    let wg = project.manifest.worldgen.clone().unwrap_or_default();
     let mut defs = Vec::with_capacity(project.biomes.len());
     let mut layers = Vec::new();
     for biome in &project.biomes {
@@ -274,7 +270,7 @@ fn render_cross_section(
     max_h: f32,
 ) -> Vec<u8> {
     let mut bgra = vec![0u8; (width as usize) * (cross_h as usize) * 4];
-    for chunk in bgra.chunks_exact_mut(4) {
+    for chunk in bgra.as_chunks_mut::<4>().0 {
         chunk.copy_from_slice(&[34, 28, 24, 255]);
     }
 

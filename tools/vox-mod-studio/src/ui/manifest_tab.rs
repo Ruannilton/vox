@@ -1,7 +1,7 @@
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use crate::model::{ValidationSeverity, WorldgenConfig};
@@ -14,7 +14,7 @@ pub fn render_manifest_tab(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let manifest = app.project.manifest.clone();
-    let wg = manifest.worldgen.clone().unwrap_or_else(WorldgenConfig::default);
+    let wg = manifest.worldgen.clone().unwrap_or_default();
     let issues = app.validation_issues.clone();
 
     div()
@@ -71,22 +71,20 @@ pub fn render_manifest_tab(
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new("wg-seed-inc")
-                                .label("Seed +100")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let wg = this
-                                        .project
-                                        .manifest
-                                        .worldgen
-                                        .get_or_insert_with(WorldgenConfig::default);
-                                    wg.seed = wg.seed.saturating_add(100);
-                                    this.noise_params.seed = wg.seed;
-                                    this.mark_project_dirty();
-                                    this.noise_dirty = true;
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(Button::new("wg-seed-inc").label("Seed +100").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let wg = this
+                                    .project
+                                    .manifest
+                                    .worldgen
+                                    .get_or_insert_with(WorldgenConfig::default);
+                                wg.seed = wg.seed.saturating_add(100);
+                                this.noise_params.seed = wg.seed;
+                                this.mark_project_dirty();
+                                this.noise_dirty = true;
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .child(Label::new("Parametros Globais de Worldgen").text_sm())
                 .child(Label::new("Pipeline Slang (worldgen.pipeline)").text_xs())
@@ -115,23 +113,19 @@ pub fn render_manifest_tab(
                     &format!("[{:.1}, {:.1}]", wg.world_offset[0], wg.world_offset[1]),
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .pt_2()
-                        .child(
-                            Button::new("manifest-revalidate")
-                                .primary()
-                                .label("Revalidar Mod")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.revalidate();
-                                    this.status_message = format!(
-                                        "Validacao concluida: {} avisos/erros",
-                                        this.validation_issues.len()
-                                    );
-                                    cx.notify();
-                                })),
-                        ),
+                    div().flex().gap_2().pt_2().child(
+                        Button::new("manifest-revalidate")
+                            .primary()
+                            .label("Revalidar Mod")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.revalidate();
+                                this.status_message = format!(
+                                    "Validacao concluida: {} avisos/erros",
+                                    this.validation_issues.len()
+                                );
+                                cx.notify();
+                            })),
+                    ),
                 ),
         )
         .child(
@@ -158,8 +152,11 @@ pub fn render_manifest_tab(
                             "Nenhum erro ou aviso encontrado. Mod pronto para exportar .vmod.",
                         ))
                 } else {
-                    div().flex().flex_col().gap_1().children(issues.into_iter().map(
-                        |issue| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(issues.into_iter().map(|issue| {
                             let tag = match issue.severity {
                                 ValidationSeverity::Error => "[ERRO]",
                                 ValidationSeverity::Warning => "[AVISO]",
@@ -172,8 +169,7 @@ pub fn render_manifest_tab(
                                     "{} [{}] {}",
                                     tag, issue.scope, issue.message
                                 )))
-                        },
-                    ))
+                        }))
                 }),
         )
 }

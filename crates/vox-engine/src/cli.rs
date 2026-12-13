@@ -144,7 +144,10 @@ mod tests {
         assert!(parsed.full_teardown);
         assert!(parsed.disable_async_compute);
         assert_eq!(parsed.config_path, Some(PathBuf::from("custom.ini")));
-        assert_eq!(parsed.pack_path_override, Some(PathBuf::from("custom.vpack")));
+        assert_eq!(
+            parsed.pack_path_override,
+            Some(PathBuf::from("custom.vpack"))
+        );
     }
 
     #[test]

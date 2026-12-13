@@ -333,8 +333,8 @@ impl VoxelHiZ {
         let mut source_width = self.pyramid_width;
         let mut source_height = self.pyramid_height;
         for mip_level in 1..self.pyramid_mip_levels {
-            let dest_width = ((source_width + 1) / 2).max(1);
-            let dest_height = ((source_height + 1) / 2).max(1);
+            let dest_width = source_width.div_ceil(2).max(1);
+            let dest_height = source_height.div_ceil(2).max(1);
 
             let mip_barrier = [vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
@@ -450,13 +450,9 @@ impl VoxelHiZ {
 pub fn compute_hiz_dimensions(width: u32, height: u32) -> (u32, u32, u32) {
     let pyramid_width = width.saturating_add(1).saturating_div(2).max(1);
     let pyramid_height = height.saturating_add(1).saturating_div(2).max(1);
-    let mip_levels = crate::texture_mips::texture_mip_chain_level_count(
-        pyramid_width,
-        pyramid_height,
-        0,
-        true,
-    )
-    .min(HIZ_MAX_MIP_LEVELS);
+    let mip_levels =
+        crate::texture_mips::texture_mip_chain_level_count(pyramid_width, pyramid_height, 0, true)
+            .min(HIZ_MAX_MIP_LEVELS);
     (pyramid_width, pyramid_height, mip_levels)
 }
 

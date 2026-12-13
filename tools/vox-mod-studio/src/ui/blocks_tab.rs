@@ -1,10 +1,10 @@
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::ColorPicker;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::Select;
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use crate::gl_renderer::OrbitCamera;
@@ -47,9 +47,7 @@ pub fn render_blocks_tab(
         .project
         .textures
         .keys()
-        .filter(|name| {
-            texture_filter.is_empty() || name.to_lowercase().contains(&texture_filter)
-        })
+        .filter(|name| texture_filter.is_empty() || name.to_lowercase().contains(&texture_filter))
         .map(|name| (name.clone(), app.texture_thumbnails.get(name).cloned()))
         .collect();
 
@@ -79,31 +77,28 @@ pub fn render_blocks_tab(
                     div()
                         .flex()
                         .gap_1()
-                        .child(
-                            Button::new("blk-add")
-                                .primary()
-                                .label("+ Novo")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let default_tex = this
-                                        .project
-                                        .textures
-                                        .keys()
-                                        .next()
-                                        .cloned()
-                                        .unwrap_or_else(|| "stone".to_string());
-                                    let name = format!("bloco_{}", this.project.blocks.len() + 1);
-                                    this.project
-                                        .blocks
-                                        .push(BlockAsset::default_new(name, default_tex));
-                                    this.selected_block_index = this.project.blocks.len() - 1;
-                                    this.active_texture_slot = 0;
-                                    this.mark_project_dirty();
-                                    this.block_preview_dirty = true;
-                                    this.thumbnails_dirty = true;
-                                    this.sync_block_controls(window, cx);
-                                    cx.notify();
-                                })),
-                        )
+                        .child(Button::new("blk-add").primary().label("+ Novo").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let default_tex = this
+                                    .project
+                                    .textures
+                                    .keys()
+                                    .next()
+                                    .cloned()
+                                    .unwrap_or_else(|| "stone".to_string());
+                                let name = format!("bloco_{}", this.project.blocks.len() + 1);
+                                this.project
+                                    .blocks
+                                    .push(BlockAsset::default_new(name, default_tex));
+                                this.selected_block_index = this.project.blocks.len() - 1;
+                                this.active_texture_slot = 0;
+                                this.mark_project_dirty();
+                                this.block_preview_dirty = true;
+                                this.thumbnails_dirty = true;
+                                this.sync_block_controls(window, cx);
+                                cx.notify();
+                            }),
+                        ))
                         .child(
                             Button::new("blk-dup")
                                 .label("Duplicar")
@@ -123,25 +118,23 @@ pub fn render_blocks_tab(
                                     }
                                 })),
                         )
-                        .child(
-                            Button::new("blk-del")
-                                .label("X")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if this.project.blocks.len() > 1
-                                        && this.selected_block_index < this.project.blocks.len()
-                                    {
-                                        this.project.blocks.remove(this.selected_block_index);
-                                        this.selected_block_index = this
-                                            .selected_block_index
-                                            .min(this.project.blocks.len().saturating_sub(1));
-                                        this.mark_project_dirty();
-                                        this.block_preview_dirty = true;
-                                        this.thumbnails_dirty = true;
-                                        this.sync_block_controls(window, cx);
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
+                        .child(Button::new("blk-del").label("X").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                if this.project.blocks.len() > 1
+                                    && this.selected_block_index < this.project.blocks.len()
+                                {
+                                    this.project.blocks.remove(this.selected_block_index);
+                                    this.selected_block_index = this
+                                        .selected_block_index
+                                        .min(this.project.blocks.len().saturating_sub(1));
+                                    this.mark_project_dirty();
+                                    this.block_preview_dirty = true;
+                                    this.thumbnails_dirty = true;
+                                    this.sync_block_controls(window, cx);
+                                    cx.notify();
+                                }
+                            },
+                        ))),
                 )
                 .child(
                     div()
@@ -204,10 +197,12 @@ pub fn render_blocks_tab(
                                 .flex()
                                 .justify_between()
                                 .items_center()
-                                .child(Label::new(
-                                    "Preview 3D OpenGL (arraste para girar, scroll = zoom)",
+                                .child(
+                                    Label::new(
+                                        "Preview 3D OpenGL (arraste para girar, scroll = zoom)",
+                                    )
+                                    .text_sm(),
                                 )
-                                .text_sm())
                                 .child(
                                     div()
                                         .flex()
@@ -278,18 +273,20 @@ pub fn render_blocks_tab(
                                         this.last_pointer_pos = None;
                                     }),
                                 )
-                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                                    if this.drag_mode == DragMode::OrbitBlock {
-                                        if let Some(prev) = this.last_pointer_pos {
-                                            let dx: f32 = (event.position.x - prev.x).into();
-                                            let dy: f32 = (event.position.y - prev.y).into();
-                                            this.block_camera.orbit(dx, dy);
-                                            this.block_preview_dirty = true;
-                                            cx.notify();
+                                .on_mouse_move(cx.listener(
+                                    |this, event: &MouseMoveEvent, _, cx| {
+                                        if this.drag_mode == DragMode::OrbitBlock {
+                                            if let Some(prev) = this.last_pointer_pos {
+                                                let dx: f32 = (event.position.x - prev.x).into();
+                                                let dy: f32 = (event.position.y - prev.y).into();
+                                                this.block_camera.orbit(dx, dy);
+                                                this.block_preview_dirty = true;
+                                                cx.notify();
+                                            }
+                                            this.last_pointer_pos = Some(event.position);
                                         }
-                                        this.last_pointer_pos = Some(event.position);
-                                    }
-                                }))
+                                    },
+                                ))
                                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                                     let delta_y: f32 = match event.delta {
                                         ScrollDelta::Lines(p) => p.y,
@@ -346,10 +343,8 @@ pub fn render_blocks_tab(
                                                                 this.project
                                                                     .textures
                                                                     .insert(name.clone(), tex);
-                                                                if let Some(blk) = this
-                                                                    .project
-                                                                    .blocks
-                                                                    .get_mut(
+                                                                if let Some(blk) =
+                                                                    this.project.blocks.get_mut(
                                                                         this.selected_block_index,
                                                                     )
                                                                 {
@@ -431,105 +426,106 @@ fn render_texture_selector(
         .gap_2()
         .overflow_hidden()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(
-                            Button::new("tex-mode-all")
-                                .label("Todas (All)")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(blk) =
-                                        this.project.blocks.get_mut(this.selected_block_index)
-                                    {
-                                        let p = blk.texture.primary_name().to_string();
-                                        blk.texture = BlockTextureSpec::All(p);
-                                        this.active_texture_slot = 0;
-                                        this.mark_project_dirty();
-                                        this.block_preview_dirty = true;
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new("tex-mode-tsb")
-                                .label("Topo / Lados / Base")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(blk) =
-                                        this.project.blocks.get_mut(this.selected_block_index)
-                                    {
-                                        let faces = blk.texture.face_textures();
-                                        blk.texture = BlockTextureSpec::TopSidesBottom {
-                                            top: faces[2].to_string(),
-                                            sides: faces[0].to_string(),
-                                            bottom: faces[3].to_string(),
-                                        };
-                                        this.active_texture_slot = 0;
-                                        this.mark_project_dirty();
-                                        this.block_preview_dirty = true;
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new("tex-mode-6")
-                                .label("6 Faces")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(blk) =
-                                        this.project.blocks.get_mut(this.selected_block_index)
-                                    {
-                                        let faces = blk.texture.face_textures();
-                                        blk.texture = BlockTextureSpec::SixFaces {
-                                            top: faces[2].to_string(),
-                                            bottom: faces[3].to_string(),
-                                            front: faces[4].to_string(),
-                                            back: faces[5].to_string(),
-                                            left: faces[1].to_string(),
-                                            right: faces[0].to_string(),
-                                        };
-                                        this.active_texture_slot = 0;
-                                        this.mark_project_dirty();
-                                        this.block_preview_dirty = true;
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                ),
+            div().flex().items_center().justify_between().child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        Button::new("tex-mode-all")
+                            .label("Todas (All)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(blk) =
+                                    this.project.blocks.get_mut(this.selected_block_index)
+                                {
+                                    let p = blk.texture.primary_name().to_string();
+                                    blk.texture = BlockTextureSpec::All(p);
+                                    this.active_texture_slot = 0;
+                                    this.mark_project_dirty();
+                                    this.block_preview_dirty = true;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("tex-mode-tsb")
+                            .label("Topo / Lados / Base")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(blk) =
+                                    this.project.blocks.get_mut(this.selected_block_index)
+                                {
+                                    let faces = blk.texture.face_textures();
+                                    blk.texture = BlockTextureSpec::TopSidesBottom {
+                                        top: faces[2].to_string(),
+                                        sides: faces[0].to_string(),
+                                        bottom: faces[3].to_string(),
+                                    };
+                                    this.active_texture_slot = 0;
+                                    this.mark_project_dirty();
+                                    this.block_preview_dirty = true;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("tex-mode-6")
+                            .label("6 Faces")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(blk) =
+                                    this.project.blocks.get_mut(this.selected_block_index)
+                                {
+                                    let faces = blk.texture.face_textures();
+                                    blk.texture = BlockTextureSpec::SixFaces {
+                                        top: faces[2].to_string(),
+                                        bottom: faces[3].to_string(),
+                                        front: faces[4].to_string(),
+                                        back: faces[5].to_string(),
+                                        left: faces[1].to_string(),
+                                        right: faces[0].to_string(),
+                                    };
+                                    this.active_texture_slot = 0;
+                                    this.mark_project_dirty();
+                                    this.block_preview_dirty = true;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            ),
         )
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap_1()
-                .children(slots.into_iter().enumerate().map(|(sidx, (label, tex_name))| {
-                    let is_sel = sidx == active_slot;
-                    let thumb = app.texture_thumbnails.get(tex_name).cloned();
-                    let btn = Button::new(("face-slot", sidx))
-                        .label(format!("{}: {}", label, tex_name));
-                    let btn = if is_sel { btn.primary() } else { btn };
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
+                .children(
+                    slots
+                        .into_iter()
+                        .enumerate()
+                        .map(|(sidx, (label, tex_name))| {
+                            let is_sel = sidx == active_slot;
+                            let thumb = app.texture_thumbnails.get(tex_name).cloned();
+                            let btn = Button::new(("face-slot", sidx))
+                                .label(format!("{}: {}", label, tex_name));
+                            let btn = if is_sel { btn.primary() } else { btn };
                             div()
-                                .w(px(20.0))
-                                .h(px(20.0))
-                                .rounded_sm()
-                                .overflow_hidden()
-                                .border_1()
-                                .border_color(theme.border)
-                                .children(thumb.map(|im| img(im).size_full())),
-                        )
-                        .child(btn.on_click(cx.listener(move |this, _, _, cx| {
-                            this.active_texture_slot = sidx;
-                            cx.notify();
-                        })))
-                })),
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .rounded_sm()
+                                        .overflow_hidden()
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .children(thumb.map(|im| img(im).size_full())),
+                                )
+                                .child(btn.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.active_texture_slot = sidx;
+                                    cx.notify();
+                                })))
+                        }),
+                ),
         )
         .child(
             div()
@@ -667,8 +663,10 @@ fn render_block_properties(
                                             blk.mesh = BlockMeshSpec::Vmesh(logical.clone());
                                             blk.solid = false;
                                         }
-                                        this.status_message =
-                                            format!("Malha '{}' importada ({} tris)", logical, tris);
+                                        this.status_message = format!(
+                                            "Malha '{}' importada ({} tris)",
+                                            logical, tris
+                                        );
                                         this.mark_project_dirty();
                                         this.block_preview_dirty = true;
                                         this.thumbnails_dirty = true;

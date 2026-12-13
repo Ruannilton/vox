@@ -13,7 +13,10 @@ enum VisitState {
 }
 
 impl FrameGraph {
-    pub fn compile(&mut self, mut transient_pool: Option<&mut TransientResourcePool>) -> CompileError {
+    pub fn compile(
+        &mut self,
+        mut transient_pool: Option<&mut TransientResourcePool>,
+    ) -> CompileError {
         let error = compile_topology_and_lifetimes(self);
         if error != CompileError::None {
             return error;
@@ -88,7 +91,11 @@ fn compile_topology_and_lifetimes(frame_graph: &mut FrameGraph) -> CompileError 
         if frame_graph.passes[pass_index].has_side_effects
             && visit_states[pass_index] == VisitState::Unvisited
         {
-            let error = visit_pass_dfs(frame_graph, PassHandle(pass_index as u32), &mut visit_states);
+            let error = visit_pass_dfs(
+                frame_graph,
+                PassHandle(pass_index as u32),
+                &mut visit_states,
+            );
             if error != CompileError::None {
                 return error;
             }
@@ -199,7 +206,8 @@ fn update_physical_resource_lifetime(
     execution_index: isize,
     physical_count: usize,
 ) {
-    let physical_id = frame_graph.virtual_resources[resource_handle.0 as usize].physical_id as usize;
+    let physical_id =
+        frame_graph.virtual_resources[resource_handle.0 as usize].physical_id as usize;
     if physical_id >= physical_count {
         return;
     }

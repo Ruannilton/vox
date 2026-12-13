@@ -103,7 +103,10 @@ impl StudioWasmSimulator {
             .get_typed_func::<(u32, u32, i32, i32, i32), ()>(&mut store, "mod_on_generate")
             .map_err(|_| "Modulo .wasm nao exporta 'mod_on_generate'".to_string())?;
         function
-            .call(&mut store, (seed, rotation_yaw, anchor[0], anchor[1], anchor[2]))
+            .call(
+                &mut store,
+                (seed, rotation_yaw, anchor[0], anchor[1], anchor[2]),
+            )
             .map_err(|error| error.to_string())?;
         let data = store.into_data();
         Ok(SimExecutionOutput {
@@ -205,10 +208,10 @@ pub fn apply_emitted_to_canvas(
 ) -> usize {
     let mut applied = 0usize;
     for &(coord, block_id) in emitted {
-        if let Some(block_name) = table.name_for_id(block_id) {
-            if canvas.set(coord[0], coord[1], coord[2], Some(block_name.to_string())) {
-                applied += 1;
-            }
+        if let Some(block_name) = table.name_for_id(block_id)
+            && canvas.set(coord[0], coord[1], coord[2], Some(block_name.to_string()))
+        {
+            applied += 1;
         }
     }
     applied
@@ -234,7 +237,8 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
         "env",
         "host_palette_block",
         |mut caller: Caller<'_, SimHostState>, key_ptr: i32, key_len: i32| -> u32 {
-            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, SIM_MAX_KEY_BYTES) else {
+            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, SIM_MAX_KEY_BYTES)
+            else {
                 return 0;
             };
             caller
@@ -252,7 +256,8 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
         "env",
         "host_block_id",
         |mut caller: Caller<'_, SimHostState>, name_ptr: i32, name_len: i32| -> u32 {
-            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, SIM_MAX_KEY_BYTES) else {
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, SIM_MAX_KEY_BYTES)
+            else {
                 return 0;
             };
             caller
@@ -298,7 +303,8 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
          key_len: i32,
          default_value: f32|
          -> f32 {
-            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, SIM_MAX_KEY_BYTES) else {
+            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, SIM_MAX_KEY_BYTES)
+            else {
                 return default_value;
             };
             caller
@@ -338,7 +344,10 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
             if pointer < 0 || count <= 0 {
                 return;
             }
-            let Some(memory) = caller.get_export("memory").and_then(|ext| ext.into_memory()) else {
+            let Some(memory) = caller
+                .get_export("memory")
+                .and_then(|ext| ext.into_memory())
+            else {
                 return;
             };
             let start = pointer as usize;
@@ -354,7 +363,7 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
                 return;
             }
             let mut batch = Vec::with_capacity(requested);
-            for chunk in data[start..end].chunks_exact(16) {
+            for chunk in data[start..end].as_chunks::<16>().0 {
                 let x = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                 let y = i32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
                 let z = i32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
@@ -406,7 +415,8 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
         "env",
         "host_log",
         |mut caller: Caller<'_, SimHostState>, level: u32, msg_ptr: i32, msg_len: i32| {
-            let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, SIM_MAX_LOG_BYTES) else {
+            let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, SIM_MAX_LOG_BYTES)
+            else {
                 return;
             };
             let prefix = match level {
@@ -414,7 +424,10 @@ fn register_sim_host_functions(linker: &mut Linker<SimHostState>) -> Result<(), 
                 2 => "[ERR]",
                 _ => "[INFO]",
             };
-            caller.data_mut().logs.push(format!("{} {}", prefix, message));
+            caller
+                .data_mut()
+                .logs
+                .push(format!("{} {}", prefix, message));
         },
     )?;
 

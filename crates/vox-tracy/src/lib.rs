@@ -7,8 +7,7 @@ pub mod gpu;
 pub mod memory;
 
 pub use gpu::{
-    GpuTimestampPool, GpuTimestampSample, TracyGpuContext, TracyGpuSpan,
-    upload_monotonic_gpu_spans,
+    GpuTimestampPool, GpuTimestampSample, TracyGpuContext, TracyGpuSpan, upload_monotonic_gpu_spans,
 };
 pub use memory::{
     MemoryShadowPool, MemorySummary, PoolSnapshot, TracingGlobalAllocator, memory_summary,

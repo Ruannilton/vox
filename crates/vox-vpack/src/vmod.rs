@@ -248,7 +248,8 @@ pub fn vmod_decode(raw_bytes: &[u8]) -> Result<VmodArchive, VmodError> {
     for index in 0..entry_count as usize {
         let base = (toc_offset as usize) + index * VMOD_TOC_ENTRY_BYTES;
         let kind_raw = read_u32_le(raw_bytes, base);
-        let kind = VmodEntryKind::from_u32(kind_raw).ok_or(VmodError::UnknownEntryKind(kind_raw))?;
+        let kind =
+            VmodEntryKind::from_u32(kind_raw).ok_or(VmodError::UnknownEntryKind(kind_raw))?;
         let path_offset = read_u64_le(raw_bytes, base + 8);
         let path_length = read_u64_le(raw_bytes, base + 16);
         let data_offset = read_u64_le(raw_bytes, base + 24);

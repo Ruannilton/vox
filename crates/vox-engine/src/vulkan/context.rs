@@ -147,7 +147,8 @@ impl GpuContext {
             )
             .pfn_user_callback(Some(vulkan_debug_callback));
 
-        let enabled_validation_features = [vk::ValidationFeatureEnableEXT::SYNCHRONIZATION_VALIDATION];
+        let enabled_validation_features =
+            [vk::ValidationFeatureEnableEXT::SYNCHRONIZATION_VALIDATION];
         let mut validation_features = vk::ValidationFeaturesEXT::default()
             .enabled_validation_features(&enabled_validation_features);
 
@@ -209,9 +210,11 @@ impl GpuContext {
 
         let graphics_priority = [1.0f32];
         let compute_priority = [0.8f32];
-        let mut queue_create_infos = vec![vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(graphics_family)
-            .queue_priorities(&graphics_priority)];
+        let mut queue_create_infos = vec![
+            vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(graphics_family)
+                .queue_priorities(&graphics_priority),
+        ];
         if compute_family != graphics_family {
             queue_create_infos.push(
                 vk::DeviceQueueCreateInfo::default()
@@ -355,8 +358,7 @@ impl GpuContext {
                 unsafe { device.create_semaphore(&semaphore_info, None)? };
             let render_finished_semaphore =
                 unsafe { device.create_semaphore(&semaphore_info, None)? };
-            let fence_info =
-                vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+            let fence_info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
             let in_flight_fence = unsafe { device.create_fence(&fence_info, None)? };
             frames.push(FrameResource {
                 command_pool,
@@ -425,15 +427,19 @@ impl GpuContext {
             .query_count(1);
         let pool = unsafe { self.device.create_query_pool(&pool_info, None).ok()? };
         let cmd = self.frames.first()?.command_buffer;
-        let result = crate::vulkan::buffer::submit_one_time_graphics(self, cmd, |device, command_buffer| unsafe {
-            device.cmd_reset_query_pool(command_buffer, pool, 0, 1);
-            device.cmd_write_timestamp2(
-                command_buffer,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
-                pool,
-                0,
-            );
-        });
+        let result = crate::vulkan::buffer::submit_one_time_graphics(
+            self,
+            cmd,
+            |device, command_buffer| unsafe {
+                device.cmd_reset_query_pool(command_buffer, pool, 0, 1);
+                device.cmd_write_timestamp2(
+                    command_buffer,
+                    vk::PipelineStageFlags2::TOP_OF_PIPE,
+                    pool,
+                    0,
+                );
+            },
+        );
         let mut value = [[0u64; 2]; 1];
         let query_ok = result.is_ok()
             && unsafe {
@@ -504,7 +510,8 @@ impl GpuContext {
                     .destroy_semaphore(frame.image_available_semaphore, None);
                 self.device.destroy_command_pool(frame.command_pool, None);
             }
-            self.device.destroy_semaphore(self.async_frame_timeline, None);
+            self.device
+                .destroy_semaphore(self.async_frame_timeline, None);
             self.device.destroy_semaphore(self.coarse_timeline, None);
             self.device.destroy_semaphore(self.compute_timeline, None);
             self.device.destroy_semaphore(self.graphics_timeline, None);
@@ -820,7 +827,10 @@ fn select_physical_device(
 fn query_optional_features(
     instance: &ash::Instance,
     physical_device: vk::PhysicalDevice,
-) -> (vk::PhysicalDeviceFeatures, vk::PhysicalDeviceVulkan12Features<'static>) {
+) -> (
+    vk::PhysicalDeviceFeatures,
+    vk::PhysicalDeviceVulkan12Features<'static>,
+) {
     let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
     let mut features2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut v12);
     unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
@@ -831,8 +841,7 @@ fn has_required_features(instance: &ash::Instance, physical_device: vk::Physical
     let mut v11 = vk::PhysicalDeviceVulkan11Features::default();
     let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
     let mut v13 = vk::PhysicalDeviceVulkan13Features::default();
-    let mut compute_derivatives =
-        vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default();
+    let mut compute_derivatives = vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default();
     let mut shader_object = vk::PhysicalDeviceShaderObjectFeaturesEXT::default();
     let mut mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default();
     let mut features2 = vk::PhysicalDeviceFeatures2::default()

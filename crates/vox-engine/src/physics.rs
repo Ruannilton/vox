@@ -71,11 +71,17 @@ impl BlockPhysicsTables {
     }
 
     pub fn is_blocking(&self, block_id: u32) -> bool {
-        self.blocking.get(block_id as usize).copied().unwrap_or(false)
+        self.blocking
+            .get(block_id as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn is_hittable(&self, block_id: u32) -> bool {
-        self.hittable.get(block_id as usize).copied().unwrap_or(false)
+        self.hittable
+            .get(block_id as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn restitution_for(&self, block_id: u32) -> f32 {

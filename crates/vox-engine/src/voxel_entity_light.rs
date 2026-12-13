@@ -90,14 +90,12 @@ impl VoxelEntityLight {
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
     ) -> ash::prelude::VkResult<Self> {
-        let shader_module =
-            load_shader_module(&gpu.device, &shader_dir.join("entity_light.spv"))?;
+        let shader_module = load_shader_module(&gpu.device, &shader_dir.join("entity_light.spv"))?;
         let collect_dynamic_pipeline =
             create_compute_pipeline(gpu, shader_module, c"light_collect_dynamic")?;
         let collect_chunks_pipeline =
             create_compute_pipeline(gpu, shader_module, c"light_collect_chunks")?;
-        let grid_count_pipeline =
-            create_compute_pipeline(gpu, shader_module, c"light_grid_count")?;
+        let grid_count_pipeline = create_compute_pipeline(gpu, shader_module, c"light_grid_count")?;
         let grid_allocate_pipeline =
             create_compute_pipeline(gpu, shader_module, c"light_grid_allocate")?;
         let grid_scatter_pipeline =
@@ -122,11 +120,8 @@ impl VoxelEntityLight {
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
-        let light_state_readback = GpuBuffer::create_host_random(
-            gpu,
-            state_bytes,
-            vk::BufferUsageFlags::TRANSFER_DST,
-        )?;
+        let light_state_readback =
+            GpuBuffer::create_host_random(gpu, state_bytes, vk::BufferUsageFlags::TRANSFER_DST)?;
         let dynamic_entity_lights = GpuBuffer::create_host_sequential(
             gpu,
             (config.frames_in_flight as u64)
@@ -280,11 +275,9 @@ fn create_reservoir_buffers(
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
     let reservoirs_a = GpuBuffer::create(gpu, byte_size, usage)?;
     let reservoirs_b = GpuBuffer::create(gpu, byte_size, usage)?;
-    submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| {
-        unsafe {
-            device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
-            device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);
-        }
+    submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| unsafe {
+        device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
+        device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);
     })?;
     Ok((reservoirs_a, reservoirs_b))
 }

@@ -126,7 +126,11 @@ fn format_crash_report_json(
     ));
     out.push_str("  \"checkpoints\": [\n");
     for (index, (stage, marker)) in checkpoints.iter().enumerate() {
-        let comma = if index + 1 < checkpoints.len() { "," } else { "" };
+        let comma = if index + 1 < checkpoints.len() {
+            ","
+        } else {
+            ""
+        };
         out.push_str(&format!(
             "    {{\"stage\": \"{}\", \"marker\": \"{}\"}}{}\n",
             stage, marker, comma
@@ -167,7 +171,10 @@ mod tests {
 
     #[test]
     fn test_gpu_crash_report_json_format() {
-        let checkpoints = vec![("TOP_OF_PIPE".to_string(), breadcrumb_name(BREADCRUMB_MESH_DRAW))];
+        let checkpoints = vec![(
+            "TOP_OF_PIPE".to_string(),
+            breadcrumb_name(BREADCRUMB_MESH_DRAW),
+        )];
         let json = format_crash_report_json(
             12345,
             99,

@@ -20,8 +20,7 @@ const WGL_CONTEXT_MINOR_VERSION_ARB: i32 = 0x2092;
 const WGL_CONTEXT_PROFILE_MASK_ARB: i32 = 0x9126;
 const WGL_CONTEXT_CORE_PROFILE_BIT_ARB: i32 = 0x0000_0001;
 
-type WglCreateContextAttribsArb =
-    unsafe extern "system" fn(HDC, HGLRC, *const i32) -> HGLRC;
+type WglCreateContextAttribsArb = unsafe extern "system" fn(HDC, HGLRC, *const i32) -> HGLRC;
 
 static REGISTER_CLASS_ONCE: Once = Once::new();
 
@@ -181,17 +180,16 @@ impl OffscreenGlContext {
                         return addr as *const _;
                     }
                 }
-                if !opengl32_module.is_null() {
-                    if let Some(addr) = GetProcAddress(opengl32_module, cname.as_ptr().cast()) {
-                        return addr as *const _;
-                    }
+                if !opengl32_module.is_null()
+                    && let Some(addr) = GetProcAddress(opengl32_module, cname.as_ptr().cast())
+                {
+                    return addr as *const _;
                 }
                 null()
             })
         };
 
-        let (fbo, color_texture, depth_renderbuffer) =
-            create_fbo_attachments(&gl, width, height)?;
+        let (fbo, color_texture, depth_renderbuffer) = create_fbo_attachments(&gl, width, height)?;
 
         Ok(Self {
             hwnd,
@@ -238,9 +236,9 @@ impl OffscreenGlContext {
     pub fn bind_framebuffer(&self) {
         self.make_current();
         unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
             self.gl
-                .bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
-            self.gl.viewport(0, 0, self.width as i32, self.height as i32);
+                .viewport(0, 0, self.width as i32, self.height as i32);
         }
     }
 
@@ -248,8 +246,7 @@ impl OffscreenGlContext {
         let row_bytes = (self.width as usize) * 4;
         let mut raw = vec![0u8; row_bytes * (self.height as usize)];
         unsafe {
-            self.gl
-                .bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
             self.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             self.gl.read_pixels(
                 0,
@@ -371,7 +368,8 @@ mod tests {
         ctx.bind_framebuffer();
         unsafe {
             ctx.gl.clear_color(0.25, 0.5, 0.75, 1.0);
-            ctx.gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+            ctx.gl
+                .clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         }
         let pixels = ctx.read_bgra_top_down();
         assert_eq!(pixels.len(), 64 * 64 * 4);

@@ -155,6 +155,12 @@ impl TracingGlobalAllocator {
     }
 }
 
+impl Default for TracingGlobalAllocator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 thread_local! {
     static IN_ALLOCATOR_GUARD: Cell<bool> = const { Cell::new(false) };
 }
@@ -198,7 +204,11 @@ unsafe impl GlobalAlloc for TracingGlobalAllocator {
         if !pointer.is_null() {
             with_reentrancy_guard(|| {
                 let current_registry = registry();
-                if current_registry.ram_pool.record_free(pointer as usize).is_some() {
+                if current_registry
+                    .ram_pool
+                    .record_free(pointer as usize)
+                    .is_some()
+                {
                     emit_tracy_ram_free(current_registry, pointer);
                 }
             });
@@ -254,7 +264,12 @@ pub fn sync_connected_memory_pools() {
                 });
             }
         } else if current_registry.was_connected.swap(false, Ordering::AcqRel) {
-            current_registry.vram_pool.state.lock().sent_to_tracy.clear();
+            current_registry
+                .vram_pool
+                .state
+                .lock()
+                .sent_to_tracy
+                .clear();
             current_registry
                 .vram_block_pool
                 .state
@@ -271,7 +286,12 @@ pub fn vram_alloc(pointer: usize, size: usize) {
         current_registry.vram_pool.record_alloc(pointer, size);
         #[cfg(feature = "tracy")]
         if crate::is_connected() && current_registry.profiler_ready.load(Ordering::Acquire) {
-            current_registry.vram_pool.state.lock().sent_to_tracy.insert(pointer);
+            current_registry
+                .vram_pool
+                .state
+                .lock()
+                .sent_to_tracy
+                .insert(pointer);
             emit_tracy_named_alloc(current_registry, pointer, size, false);
         }
     });
@@ -306,7 +326,11 @@ pub fn vram_block_alloc(pointer: usize, size: usize) {
 pub fn vram_block_free(pointer: usize) {
     with_reentrancy_guard(|| {
         let current_registry = registry();
-        if current_registry.vram_block_pool.record_free(pointer).is_some() {
+        if current_registry
+            .vram_block_pool
+            .record_free(pointer)
+            .is_some()
+        {
             emit_tracy_named_free(current_registry, pointer, true);
         }
     });
@@ -463,11 +487,7 @@ fn emit_tracy_named_alloc(
 }
 
 #[cfg(feature = "tracy")]
-fn emit_tracy_named_free(
-    current_registry: &MemoryRegistry,
-    pointer: usize,
-    is_block_pool: bool,
-) {
+fn emit_tracy_named_free(current_registry: &MemoryRegistry, pointer: usize, is_block_pool: bool) {
     if !current_registry.profiler_ready.load(Ordering::Acquire) {
         return;
     }

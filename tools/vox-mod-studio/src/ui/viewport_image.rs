@@ -44,7 +44,7 @@ pub fn rgba_to_render_image(
     rgba_pixels: &[u8],
 ) -> Option<Arc<RenderImage>> {
     let mut bgra = rgba_pixels.to_vec();
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     bgra_to_render_image(width, height, bgra)

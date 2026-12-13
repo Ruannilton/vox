@@ -27,12 +27,13 @@ impl GpuPerfCounters {
             return Self::disabled();
         }
         if !gpu.device_performance_query_supported {
-            info!("BLK-23: VK_KHR_performance_query indisponivel neste dispositivo; fallback ativo");
+            info!(
+                "BLK-23: VK_KHR_performance_query indisponivel neste dispositivo; fallback ativo"
+            );
             return Self::disabled();
         }
 
-        let instance_loader =
-            ash::khr::performance_query::Instance::new(&gpu.entry, &gpu.instance);
+        let instance_loader = ash::khr::performance_query::Instance::new(&gpu.entry, &gpu.instance);
         let device_loader = ash::khr::performance_query::Device::new(&gpu.instance, &gpu.device);
 
         let counter_count = unsafe {

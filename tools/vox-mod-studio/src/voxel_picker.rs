@@ -119,12 +119,9 @@ pub fn raycast_structure(
                 (structure.size[0] + structure.size[1] + structure.size[2]) as usize * 2 + 8;
 
             for _ in 0..max_steps {
-                if in_bounds(structure, x, y, z, max_visible_y) && structure.get(x, y, z).is_some() {
-                    let adjacent = [
-                        x + last_normal[0],
-                        y + last_normal[1],
-                        z + last_normal[2],
-                    ];
+                if in_bounds(structure, x, y, z, max_visible_y) && structure.get(x, y, z).is_some()
+                {
+                    let adjacent = [x + last_normal[0], y + last_normal[1], z + last_normal[2]];
                     return Some(VoxelPickHit {
                         voxel: [x, y, z],
                         adjacent,
@@ -161,10 +158,7 @@ pub fn raycast_structure(
             let hit = ray_origin + dir * t;
             let gx = hit.x.floor() as i32;
             let gz = hit.z.floor() as i32;
-            if gx >= 0
-                && gx < structure.size[0] as i32
-                && gz >= 0
-                && gz < structure.size[2] as i32
+            if gx >= 0 && gx < structure.size[0] as i32 && gz >= 0 && gz < structure.size[2] as i32
             {
                 let cell = [gx, work_plane_y.clamp(0, structure.size[1] as i32 - 1), gz];
                 return Some(VoxelPickHit {

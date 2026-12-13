@@ -625,15 +625,11 @@ fn render_worldgen_slang_mode(
                                     this.duplicate_selected_worldgen_script(window, cx);
                                 })),
                         )
-                        .child(
-                            Button::new("del-wg")
-                                .label("X")
-                                .small()
-                                .danger()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.remove_selected_worldgen_script(window, cx);
-                                })),
-                        ),
+                        .child(Button::new("del-wg").label("X").small().danger().on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.remove_selected_worldgen_script(window, cx);
+                            }),
+                        )),
                 )
                 .child(
                     div()
@@ -693,7 +689,11 @@ fn render_worldgen_slang_mode(
                         .border_1()
                         .border_color(border_color)
                         .bg(secondary_bg)
-                        .child(div().w(px(180.0)).child(Input::new(&app.script_name_input).small()))
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .child(Input::new(&app.script_name_input).small()),
+                        )
                         .child(
                             Button::new("wg-tpl-biome")
                                 .label("Tpl Bioma")
@@ -793,9 +793,11 @@ fn render_worldgen_slang_mode(
                 .border_color(border_color)
                 .bg(secondary_bg)
                 .child(
-                    Label::new("Clique em '+ Bioma' ou '+ Pipe' para criar um shader worldgen/*.slang.")
-                        .text_sm()
-                        .text_color(muted_fg),
+                    Label::new(
+                        "Clique em '+ Bioma' ou '+ Pipe' para criar um shader worldgen/*.slang.",
+                    )
+                    .text_sm()
+                    .text_color(muted_fg),
                 )
                 .into_any_element()
         })
@@ -841,22 +843,26 @@ fn render_worldgen_slang_mode(
                                             Button::new(("set-def-gen", idx))
                                                 .label("Padrao")
                                                 .small()
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    let wg = this
-                                                        .project
-                                                        .manifest
-                                                        .worldgen
-                                                        .get_or_insert_with(WorldgenConfig::default);
-                                                    wg.default_biome_generator =
-                                                        Some(canonical_click.clone());
-                                                    this.mark_project_dirty();
-                                                    this.sync_inputs(window, cx);
-                                                    this.status_message = format!(
-                                                        "Gerador padrao: {}",
-                                                        canonical_click
-                                                    );
-                                                    cx.notify();
-                                                })),
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        let wg = this
+                                                            .project
+                                                            .manifest
+                                                            .worldgen
+                                                            .get_or_insert_with(
+                                                                WorldgenConfig::default,
+                                                            );
+                                                        wg.default_biome_generator =
+                                                            Some(canonical_click.clone());
+                                                        this.mark_project_dirty();
+                                                        this.sync_inputs(window, cx);
+                                                        this.status_message = format!(
+                                                            "Gerador padrao: {}",
+                                                            canonical_click
+                                                        );
+                                                        cx.notify();
+                                                    },
+                                                )),
                                         )
                                         .into_any_element()
                                 })
@@ -893,21 +899,25 @@ fn render_worldgen_slang_mode(
                                             Button::new(("set-active-pipe", idx))
                                                 .label("Ativar")
                                                 .small()
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    let wg = this
-                                                        .project
-                                                        .manifest
-                                                        .worldgen
-                                                        .get_or_insert_with(WorldgenConfig::default);
-                                                    wg.pipeline = Some(canonical_click.clone());
-                                                    this.mark_project_dirty();
-                                                    this.sync_inputs(window, cx);
-                                                    this.status_message = format!(
-                                                        "Pipeline ativo: {}",
-                                                        canonical_click
-                                                    );
-                                                    cx.notify();
-                                                })),
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        let wg = this
+                                                            .project
+                                                            .manifest
+                                                            .worldgen
+                                                            .get_or_insert_with(
+                                                                WorldgenConfig::default,
+                                                            );
+                                                        wg.pipeline = Some(canonical_click.clone());
+                                                        this.mark_project_dirty();
+                                                        this.sync_inputs(window, cx);
+                                                        this.status_message = format!(
+                                                            "Pipeline ativo: {}",
+                                                            canonical_click
+                                                        );
+                                                        cx.notify();
+                                                    },
+                                                )),
                                         )
                                         .into_any_element()
                                 })

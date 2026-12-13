@@ -5,7 +5,10 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 use tracing::{error, info, warn};
-use wasmtime::{Caller, Config, Engine, ExternType, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, ValType};
+use wasmtime::{
+    Caller, Config, Engine, ExternType, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
+    ValType,
+};
 
 pub const DEFAULT_WASM_GENERATE_FUEL: u64 = 5_000_000;
 pub const DEFAULT_WASM_EVENT_FUEL: u64 = 1_000_000;
@@ -104,9 +107,11 @@ impl WasmModRuntime {
     pub fn new() -> Result<Self, WasmRuntimeError> {
         let mut config = Config::new();
         config.consume_fuel(true);
-        let engine = Engine::new(&config).map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
+        let engine = Engine::new(&config)
+            .map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
         let mut linker = Linker::<WasmHostState>::new(&engine);
-        register_host_functions(&mut linker).map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
+        register_host_functions(&mut linker)
+            .map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
         Ok(Self {
             engine: Arc::new(engine),
             linker: Arc::new(linker),
@@ -119,10 +124,11 @@ impl WasmModRuntime {
         wasm_bytes: &[u8],
     ) -> Result<WasmStructureHandler, WasmRuntimeError> {
         let _zone = vox_tracy::zone_span("wasm_compile_module");
-        let module = Module::new(&self.engine, wasm_bytes).map_err(|error| WasmRuntimeError::Compile {
-            handler: handler_name.to_owned(),
-            message: error.to_string(),
-        })?;
+        let module =
+            Module::new(&self.engine, wasm_bytes).map_err(|error| WasmRuntimeError::Compile {
+                handler: handler_name.to_owned(),
+                message: error.to_string(),
+            })?;
 
         let has_memory = module
             .get_export("memory")
@@ -137,7 +143,13 @@ impl WasmModRuntime {
             &module,
             handler_name,
             "mod_on_generate",
-            &[ValType::I32, ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+            &[
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+            ],
             "(u32, u32, i32, i32, i32) -> ()",
         )?;
         let has_on_event = validate_optional_export(
@@ -219,7 +231,10 @@ impl WasmStructureHandler {
                 message: error.to_string(),
             })?;
         function
-            .call(&mut store, (instance_seed, rotation_yaw, anchor[0], anchor[1], anchor[2]))
+            .call(
+                &mut store,
+                (instance_seed, rotation_yaw, anchor[0], anchor[1], anchor[2]),
+            )
             .map_err(|error| WasmRuntimeError::Execution {
                 handler: self.handler_name.to_string(),
                 export: "mod_on_generate",
@@ -382,7 +397,8 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
         "env",
         "host_palette_block",
         |mut caller: Caller<'_, WasmHostState>, key_ptr: i32, key_len: i32| -> u32 {
-            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, MAX_WASM_KEY_BYTES) else {
+            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, MAX_WASM_KEY_BYTES)
+            else {
                 return 0;
             };
             caller
@@ -400,7 +416,8 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
         "env",
         "host_block_id",
         |mut caller: Caller<'_, WasmHostState>, name_ptr: i32, name_len: i32| -> u32 {
-            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES) else {
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+            else {
                 return 0;
             };
             caller
@@ -446,7 +463,8 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
          key_len: i32,
          default_value: f32|
          -> f32 {
-            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, MAX_WASM_KEY_BYTES) else {
+            let Some(key) = read_guest_utf8(&mut caller, key_ptr, key_len, MAX_WASM_KEY_BYTES)
+            else {
                 return default_value;
             };
             caller
@@ -486,7 +504,10 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
             if pointer < 0 || count <= 0 {
                 return;
             }
-            let Some(memory) = caller.get_export("memory").and_then(|ext| ext.into_memory()) else {
+            let Some(memory) = caller
+                .get_export("memory")
+                .and_then(|ext| ext.into_memory())
+            else {
                 return;
             };
             let start = pointer as usize;
@@ -502,7 +523,10 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
                 return;
             }
             let mut batch = Vec::with_capacity(requested);
-            for chunk in data[start..end].chunks_exact(size_of::<EmittedVoxel>()) {
+            for chunk in data[start..end]
+                .as_chunks::<{ size_of::<EmittedVoxel>() }>()
+                .0
+            {
                 let x = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                 let y = i32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
                 let z = i32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
@@ -554,7 +578,8 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
         "env",
         "host_log",
         |mut caller: Caller<'_, WasmHostState>, level: u32, msg_ptr: i32, msg_len: i32| {
-            let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, MAX_WASM_LOG_BYTES) else {
+            let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, MAX_WASM_LOG_BYTES)
+            else {
                 return;
             };
             let handler_name = caller.data().handler_name.as_ref();
@@ -725,6 +750,9 @@ mod tests {
         let wasm_bytes = wat::parse_str(wat_source).expect("wat valido");
         let runtime = WasmModRuntime::new().expect("runtime wasmtime");
         let result = runtime.compile_handler("test_mod:no_mem", &wasm_bytes);
-        assert!(matches!(result, Err(WasmRuntimeError::MissingMemory { .. })));
+        assert!(matches!(
+            result,
+            Err(WasmRuntimeError::MissingMemory { .. })
+        ));
     }
 }

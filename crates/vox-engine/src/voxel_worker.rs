@@ -139,10 +139,10 @@ impl ComputeGpuTelemetry {
             }
         }
         vox_tracy::upload_monotonic_gpu_spans(&ready_spans);
-        if let Some(latest_ts) = max_timestamp {
-            if let Some(context) = self.tracy_gpu.as_ref() {
-                context.sync_gpu_time(latest_ts);
-            }
+        if let Some(latest_ts) = max_timestamp
+            && let Some(context) = self.tracy_gpu.as_ref()
+        {
+            context.sync_gpu_time(latest_ts);
         }
     }
 }
@@ -268,9 +268,13 @@ fn worker_service_frame(
 
     edit_service(shared, handles, state);
 
-    state
-        .coarse_lod
-        .update(shared, handles, &state.active_chunks, frame_value, camera_chunk);
+    state.coarse_lod.update(
+        shared,
+        handles,
+        &state.active_chunks,
+        frame_value,
+        camera_chunk,
+    );
 
     if state.last_empty_log_instant.elapsed().as_secs_f64() >= 5.0 {
         log_empty_stats(state);
@@ -379,45 +383,43 @@ fn service_completions(
                 batch.batch_slot_index,
                 batch.gpu_spans,
             );
-            let vision_radius_squared = (state.config.full_radius_vision as i64)
-                * (state.config.full_radius_vision as i64);
+            let vision_radius_squared =
+                (state.config.full_radius_vision as i64) * (state.config.full_radius_vision as i64);
             let mut activated_chunks: Vec<ChunkCoordinate> = Vec::new();
 
             for task in &batch.tasks {
                 let mut to_empty = false;
-                if let Some(record) = state.active_chunks.get_mut(&task.coordinate) {
-                    if record.state == ChunkState::Generating
-                        && record.storage_slot_index == task.storage_slot_index
-                        && record.generation == task.generation
-                    {
-                        let flags = unsafe {
-                            *handles
-                                .chunk_result_flags_ptr
-                                .add(task.storage_slot_index as usize)
-                        };
-                        if (flags & CHUNK_FLAG_EMPTY) != 0 {
-                            to_empty = true;
-                        } else {
-                            record.state = ChunkState::Cached;
-                            let in_vision = calculate_squared_distance(
-                                state.last_camera_chunk,
-                                task.coordinate,
-                            ) <= vision_radius_squared;
-                            if in_vision {
-                                record.state = ChunkState::Renderable;
-                            }
-                            full_link_slot_neighbors(state, task.coordinate, task.storage_slot_index);
-                            light_grid_publish(
-                                state.light_grid_min,
-                                handles.chunk_grid_ptr,
-                                task.coordinate,
-                                task.storage_slot_index,
-                            );
-                            if in_vision {
-                                visible_set_add(state, task.coordinate, task.storage_slot_index);
-                            }
-                            activated_chunks.push(task.coordinate);
+                if let Some(record) = state.active_chunks.get_mut(&task.coordinate)
+                    && record.state == ChunkState::Generating
+                    && record.storage_slot_index == task.storage_slot_index
+                    && record.generation == task.generation
+                {
+                    let flags = unsafe {
+                        *handles
+                            .chunk_result_flags_ptr
+                            .add(task.storage_slot_index as usize)
+                    };
+                    if (flags & CHUNK_FLAG_EMPTY) != 0 {
+                        to_empty = true;
+                    } else {
+                        record.state = ChunkState::Cached;
+                        let in_vision =
+                            calculate_squared_distance(state.last_camera_chunk, task.coordinate)
+                                <= vision_radius_squared;
+                        if in_vision {
+                            record.state = ChunkState::Renderable;
                         }
+                        full_link_slot_neighbors(state, task.coordinate, task.storage_slot_index);
+                        light_grid_publish(
+                            state.light_grid_min,
+                            handles.chunk_grid_ptr,
+                            task.coordinate,
+                            task.storage_slot_index,
+                        );
+                        if in_vision {
+                            visible_set_add(state, task.coordinate, task.storage_slot_index);
+                        }
+                        activated_chunks.push(task.coordinate);
                     }
                 }
 
@@ -528,8 +530,8 @@ fn streaming_cursor_advance(
     let slice_start = Instant::now();
     let mut new_tasks = Vec::new();
     let mut slots_exhausted = false;
-    let generation_radius_squared = (state.config.full_radius_generation as i64)
-        * (state.config.full_radius_generation as i64);
+    let generation_radius_squared =
+        (state.config.full_radius_generation as i64) * (state.config.full_radius_generation as i64);
     let unload_radius_squared =
         (state.config.full_radius_unload as i64) * (state.config.full_radius_unload as i64);
 
@@ -583,7 +585,10 @@ fn streaming_cursor_advance(
             streaming_unload_chunk(shared, handles, state, coordinate);
         }
 
-        if state.streaming_cursor.position % STREAMING_TICK_INTERVAL == 0
+        if state
+            .streaming_cursor
+            .position
+            .is_multiple_of(STREAMING_TICK_INTERVAL)
             && slice_start.elapsed().as_secs_f64() * 1000.0 >= STREAMING_SLICE_BUDGET_MS
         {
             break;
@@ -844,10 +849,12 @@ fn worker_try_submit_full_batch(
             .expect("falha em begin_command_buffer compute");
 
         if let Some(pool) = query_pool {
-            handles
-                .gpu
-                .device
-                .cmd_reset_query_pool(command_buffer, pool, 0, COMPUTE_GPU_QUERY_COUNT);
+            handles.gpu.device.cmd_reset_query_pool(
+                command_buffer,
+                pool,
+                0,
+                COMPUTE_GPU_QUERY_COUNT,
+            );
         }
 
         let dynamic_offsets = [0u32, 0u32];
@@ -1121,11 +1128,7 @@ fn publish_visible(state: &mut WorkerState, destination: &mut [VisibleChunk]) ->
     count as u32
 }
 
-fn visible_set_add(
-    state: &mut WorkerState,
-    coordinate: ChunkCoordinate,
-    storage_slot_index: u32,
-) {
+fn visible_set_add(state: &mut WorkerState, coordinate: ChunkCoordinate, storage_slot_index: u32) {
     if let Some(&existing_index) = state.visible_membership.get(&coordinate) {
         state.visible_set[existing_index].storage_slot_index = storage_slot_index;
         return;
@@ -1145,7 +1148,9 @@ fn visible_set_remove(state: &mut WorkerState, coordinate: ChunkCoordinate) {
     let last_entry = state.visible_set.pop().unwrap();
     if index < state.visible_set.len() {
         state.visible_set[index] = last_entry;
-        state.visible_membership.insert(last_entry.coordinate, index);
+        state
+            .visible_membership
+            .insert(last_entry.coordinate, index);
     }
 }
 
@@ -1182,7 +1187,13 @@ fn mirror_update_bubble(
                     continue;
                 }
                 if let Some(&record) = state.active_chunks.get(&coord) {
-                    request_mirror_page_locked(&mut mirror, state, &shared.solid_table, coord, record);
+                    request_mirror_page_locked(
+                        &mut mirror,
+                        state,
+                        &shared.solid_table,
+                        coord,
+                        record,
+                    );
                 }
             }
         }
@@ -1304,11 +1315,7 @@ fn attach_or_schedule_mirror(
     }
 }
 
-fn edit_service(
-    shared: &VoxelEngineShared,
-    handles: &WorkerGpuHandles,
-    state: &mut WorkerState,
-) {
+fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &mut WorkerState) {
     let completed_graphics = unsafe {
         handles
             .gpu
@@ -1379,7 +1386,13 @@ fn edit_service(
                 mirror.pool[page_idx].rejected_log.push(rejected);
                 mirror.pool[page_idx].state = MirrorPageState::PendingReadback;
                 if let Some(&record) = state.active_chunks.get(&coord) {
-                    attach_or_schedule_mirror(&mut mirror, state, &shared.solid_table, coord, record);
+                    attach_or_schedule_mirror(
+                        &mut mirror,
+                        state,
+                        &shared.solid_table,
+                        coord,
+                        record,
+                    );
                 }
             }
         }

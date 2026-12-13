@@ -12,15 +12,14 @@ pub struct SwapchainState {
 }
 
 impl SwapchainState {
-    pub fn create(
-        context: &GpuContext,
-        width: u32,
-        height: u32,
-    ) -> Result<Self, VulkanError> {
+    pub fn create(context: &GpuContext, width: u32, height: u32) -> Result<Self, VulkanError> {
         let capabilities = unsafe {
             context
                 .surface_loader
-                .get_physical_device_surface_capabilities(context.physical_device, context.surface)?
+                .get_physical_device_surface_capabilities(
+                    context.physical_device,
+                    context.surface,
+                )?
         };
         let formats = unsafe {
             context
@@ -85,7 +84,11 @@ impl SwapchainState {
             .present_mode(present_mode)
             .clipped(true);
 
-        let handle = unsafe { context.swapchain_loader.create_swapchain(&create_info, None)? };
+        let handle = unsafe {
+            context
+                .swapchain_loader
+                .create_swapchain(&create_info, None)?
+        };
         let images = unsafe { context.swapchain_loader.get_swapchain_images(handle)? };
 
         let mut image_views = Vec::with_capacity(images.len());
@@ -223,7 +226,8 @@ impl SwapchainState {
         let wait_infos = [vk::SemaphoreSubmitInfo::default()
             .semaphore(frame.image_available_semaphore)
             .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)];
-        let cmd_infos = [vk::CommandBufferSubmitInfo::default().command_buffer(frame.command_buffer)];
+        let cmd_infos =
+            [vk::CommandBufferSubmitInfo::default().command_buffer(frame.command_buffer)];
         let signal_infos = [vk::SemaphoreSubmitInfo::default()
             .semaphore(render_finished_semaphore)
             .stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)];

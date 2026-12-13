@@ -326,11 +326,8 @@ fn upload_to_device_image(
     assert!(mip_levels >= 1 && (mip_levels as usize) <= TEXTURE_MIP_LEVELS_CAP);
 
     let byte_size = pixels.len() as vk::DeviceSize;
-    let mut staging = GpuBuffer::create_host_sequential(
-        gpu,
-        byte_size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-    )?;
+    let mut staging =
+        GpuBuffer::create_host_sequential(gpu, byte_size, vk::BufferUsageFlags::TRANSFER_SRC)?;
     unsafe {
         ptr::copy_nonoverlapping(pixels.as_ptr(), staging.mapped_ptr, pixels.len());
     }
@@ -431,9 +428,10 @@ fn create_block_texture_sampler(
         }
         let effective_levels = mip_levels.max(1);
         max_lod = (effective_levels - 1) as f32;
-        mip_lod_bias = config
-            .texture_lod_bias
-            .clamp(-gpu.device_max_sampler_lod_bias, gpu.device_max_sampler_lod_bias);
+        mip_lod_bias = config.texture_lod_bias.clamp(
+            -gpu.device_max_sampler_lod_bias,
+            gpu.device_max_sampler_lod_bias,
+        );
 
         if config.texture_anisotropy > 1 {
             if gpu.device_sampler_anisotropy_supported {

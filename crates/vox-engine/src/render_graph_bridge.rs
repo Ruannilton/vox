@@ -333,8 +333,7 @@ where
     let light_offset = (input.voxel_gpu.light_globals_alignment as u32) * frame_slot;
     let dynamic_offsets = [highlight_offset, light_offset];
     let rt_globals_offset = (frame_slot as vk::DeviceSize) * input.voxel_gpu.rt_globals_alignment;
-    let hiz_globals_offset =
-        (frame_slot as vk::DeviceSize) * input.voxel_gpu.hiz_globals_alignment;
+    let hiz_globals_offset = (frame_slot as vk::DeviceSize) * input.voxel_gpu.hiz_globals_alignment;
 
     let push_constants = VoxelPushConstants {
         view_projection_matrix: input.view_projection.to_cols_array_2d(),
@@ -780,10 +779,16 @@ where
             false,
             TELEMETRY_TAG_NONE,
         );
-        rejected_full_chunks =
-            graph.write(clear_rejected, rejected_full_chunks, ResourceUsage::TransferDst);
-        rejected_full_bricks =
-            graph.write(clear_rejected, rejected_full_bricks, ResourceUsage::TransferDst);
+        rejected_full_chunks = graph.write(
+            clear_rejected,
+            rejected_full_chunks,
+            ResourceUsage::TransferDst,
+        );
+        rejected_full_bricks = graph.write(
+            clear_rejected,
+            rejected_full_bricks,
+            ResourceUsage::TransferDst,
+        );
         rejected_coarse_chunks = graph.write(
             clear_rejected,
             rejected_coarse_chunks,
@@ -799,8 +804,11 @@ where
             rejected_heavy_chunks,
             ResourceUsage::TransferDst,
         );
-        rejected_heavy_items =
-            graph.write(clear_rejected, rejected_heavy_items, ResourceUsage::TransferDst);
+        rejected_heavy_items = graph.write(
+            clear_rejected,
+            rejected_heavy_items,
+            ResourceUsage::TransferDst,
+        );
 
         if coarse_visible_count > 0 {
             let lod_clear = graph.add_pass(
@@ -850,8 +858,11 @@ where
             let _ = graph.read(lod_build, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(lod_build, chunk_headers, ResourceUsage::ComputeRead);
             let _ = graph.read(lod_build, hiz_pyramid, ResourceUsage::SampledRead);
-            coarse_work_queue =
-                graph.read_write(lod_build, coarse_work_queue, ResourceUsage::ComputeReadWrite);
+            coarse_work_queue = graph.read_write(
+                lod_build,
+                coarse_work_queue,
+                ResourceUsage::ComputeReadWrite,
+            );
             rejected_coarse_chunks = graph.read_write(
                 lod_build,
                 rejected_coarse_chunks,
@@ -986,8 +997,7 @@ where
                 false,
                 TELEMETRY_TAG_FINALIZE_WORK_QUEUE,
             );
-            work_queue =
-                graph.read_write(finalize_wq, work_queue, ResourceUsage::ComputeReadWrite);
+            work_queue = graph.read_write(finalize_wq, work_queue, ResourceUsage::ComputeReadWrite);
             rejected_full_chunks = graph.read_write(
                 finalize_wq,
                 rejected_full_chunks,
@@ -1156,7 +1166,11 @@ where
         if visible_count > 0 {
             let _ = graph.read(depth_prepass, work_queue, ResourceUsage::IndirectRead);
             let _ = graph.read(depth_prepass, work_queue, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(depth_prepass, heavy_queue_state, ResourceUsage::IndirectRead);
+            let _ = graph.read(
+                depth_prepass,
+                heavy_queue_state,
+                ResourceUsage::IndirectRead,
+            );
             let _ = graph.read(
                 depth_prepass,
                 heavy_queue_state,
@@ -1291,7 +1305,11 @@ where
                     false,
                     TELEMETRY_TAG_NONE,
                 );
-                let _ = graph.read(finalize_p2, rejected_full_bricks, ResourceUsage::ComputeRead);
+                let _ = graph.read(
+                    finalize_p2,
+                    rejected_full_bricks,
+                    ResourceUsage::ComputeRead,
+                );
                 work_queue =
                     graph.read_write(finalize_p2, work_queue, ResourceUsage::ComputeReadWrite);
             }
@@ -1304,7 +1322,9 @@ where
                         let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                         let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                         let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
-                        let buf = hiz.rejected_frames[frame_slot as usize].coarse_chunks.handle;
+                        let buf = hiz.rejected_frames[frame_slot as usize]
+                            .coarse_chunks
+                            .handle;
                         dispatch_world_compute_indirect(
                             device,
                             cmd,
@@ -1348,8 +1368,9 @@ where
                         let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                         let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                         let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
-                        let buf =
-                            hiz.rejected_frames[frame_slot as usize].coarse_regions.handle;
+                        let buf = hiz.rejected_frames[frame_slot as usize]
+                            .coarse_regions
+                            .handle;
                         dispatch_world_compute_indirect(
                             device,
                             cmd,
@@ -1777,7 +1798,11 @@ where
                 true,
                 TELEMETRY_TAG_NONE,
             );
-            let _ = graph.read(heavy_readback, heavy_queue_state, ResourceUsage::TransferSrc);
+            let _ = graph.read(
+                heavy_readback,
+                heavy_queue_state,
+                ResourceUsage::TransferSrc,
+            );
             let _ = graph.write(
                 heavy_readback,
                 heavy_queue_readback,
@@ -1824,8 +1849,11 @@ where
         );
         entity_light_state =
             graph.write(light_clear, entity_light_state, ResourceUsage::TransferDst);
-        entity_light_id_table =
-            graph.write(light_clear, entity_light_id_table, ResourceUsage::TransferDst);
+        entity_light_id_table = graph.write(
+            light_clear,
+            entity_light_id_table,
+            ResourceUsage::TransferDst,
+        );
         entity_light_grid_headers = graph.write(
             light_clear,
             entity_light_grid_headers,
@@ -2273,11 +2301,7 @@ where
             let _ = graph.read(rt_trace, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_trace, gbuffer1, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_trace, gbuffer2, ResourceUsage::ComputeRead);
-            let _ = graph.read(
-                rt_trace,
-                entity_light_instances,
-                ResourceUsage::ComputeRead,
-            );
+            let _ = graph.read(rt_trace, entity_light_instances, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 rt_trace,
                 entity_light_grid_headers,
@@ -2462,13 +2486,8 @@ where
             let _ = graph.read(composite, rt_filtered_output, ResourceUsage::FragmentRead);
         }
     } else {
-        let clear_world = graph.add_graphics_pass(
-            "clear_world",
-            extent,
-            None,
-            false,
-            TELEMETRY_TAG_NONE,
-        );
+        let clear_world =
+            graph.add_graphics_pass("clear_world", extent, None, false, TELEMETRY_TAG_NONE);
         swapchain = graph.attach_color(
             clear_world,
             swapchain,
@@ -2518,9 +2537,7 @@ where
 
     let cross_frame_barrier = [vk::MemoryBarrier2::default()
         .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::TRANSFER)
-        .src_access_mask(
-            vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
-        )
+        .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE)
         .dst_stage_mask(
             vk::PipelineStageFlags2::COMPUTE_SHADER
                 | vk::PipelineStageFlags2::TRANSFER

@@ -315,12 +315,12 @@ impl GlSceneRenderer {
 
         match &block.mesh {
             BlockMeshSpec::Vmesh(path) => {
-                if let Some(asset) = vmeshes.get(path) {
-                    if let Ok(parsed) = parse_vmesh(&asset.raw_bytes) {
-                        let preview = vmesh_lod0_preview_vertices(&parsed);
-                        let verts = to_gl_vertices(&preview);
-                        self.draw_mesh(&verts, mvp, None, block.emission);
-                    }
+                if let Some(asset) = vmeshes.get(path)
+                    && let Ok(parsed) = parse_vmesh(&asset.raw_bytes)
+                {
+                    let preview = vmesh_lod0_preview_vertices(&parsed);
+                    let verts = to_gl_vertices(&preview);
+                    self.draw_mesh(&verts, mvp, None, block.emission);
                 }
             }
             BlockMeshSpec::BuiltinCube => {
@@ -475,13 +475,8 @@ impl GlSceneRenderer {
                             (raw.round() as i32, clamped_index)
                         }
                         NoisePreviewMode::MultiBiomeWorld => {
-                            let (col_h, col_b) = worldgen_column_cpu(
-                                globals,
-                                &biome_defs,
-                                &noise_layers,
-                                wx,
-                                wz,
-                            );
+                            let (col_h, col_b) =
+                                worldgen_column_cpu(globals, &biome_defs, &noise_layers, wx, wz);
                             (col_h as i32, (col_b as usize).min(biome_defs.len() - 1))
                         }
                     }
@@ -509,10 +504,13 @@ impl GlSceneRenderer {
             for x in 0..DIM {
                 let h = heights[z * DIM + x];
                 let b_idx = cell_biomes[z * DIM + x];
-                let (surf_c, sub_c, deep_c, sub_depth) = biome_colors
-                    .get(b_idx)
-                    .copied()
-                    .unwrap_or(([0.35, 0.65, 0.3, 1.0], [0.5, 0.38, 0.25, 1.0], [0.48, 0.5, 0.54, 1.0], 6));
+                let (surf_c, sub_c, deep_c, sub_depth) =
+                    biome_colors.get(b_idx).copied().unwrap_or((
+                        [0.35, 0.65, 0.3, 1.0],
+                        [0.5, 0.38, 0.25, 1.0],
+                        [0.48, 0.5, 0.54, 1.0],
+                        6,
+                    ));
 
                 let fx = x as f32;
                 let fy = h as f32;
@@ -530,9 +528,19 @@ impl GlSceneRenderer {
                 );
 
                 let neighbors: [(isize, isize, [f32; 3], [[f32; 2]; 2]); 4] = [
-                    (1, 0, [1.0, 0.0, 0.0], [[fx + 1.0, fz + 1.0], [fx + 1.0, fz]]),
+                    (
+                        1,
+                        0,
+                        [1.0, 0.0, 0.0],
+                        [[fx + 1.0, fz + 1.0], [fx + 1.0, fz]],
+                    ),
                     (-1, 0, [-1.0, 0.0, 0.0], [[fx, fz], [fx, fz + 1.0]]),
-                    (0, 1, [0.0, 0.0, 1.0], [[fx, fz + 1.0], [fx + 1.0, fz + 1.0]]),
+                    (
+                        0,
+                        1,
+                        [0.0, 0.0, 1.0],
+                        [[fx, fz + 1.0], [fx + 1.0, fz + 1.0]],
+                    ),
                     (0, -1, [0.0, 0.0, -1.0], [[fx + 1.0, fz], [fx, fz]]),
                 ];
                 for (dx, dz, normal, edge) in neighbors {
@@ -571,7 +579,7 @@ impl GlSceneRenderer {
         }
 
         if let Some(biome) = project.biomes.get(clamped_index) {
-            let cell_size = STRUCTURE_CELL_SIZE as i32;
+            let cell_size = STRUCTURE_CELL_SIZE;
             let cell_min_x = origin_x.div_euclid(cell_size);
             let cell_max_x = (origin_x + DIM as i32 - 1).div_euclid(cell_size);
             let cell_min_z = origin_z.div_euclid(cell_size);
@@ -870,27 +878,25 @@ fn build_structure_textured_batches(
                 let base = [x as f32, y as f32, z as f32];
                 let block_opt = project.find_block(block_name);
 
-                if let Some(block) = block_opt {
-                    if let BlockMeshSpec::Vmesh(path) = &block.mesh {
-                        if let Some(mesh_asset) = project.vmeshes.get(path) {
-                            if let Ok(parsed) = parse_vmesh(&mesh_asset.raw_bytes) {
-                                let entry = batches.entry(None).or_default();
-                                for v in vmesh_lod0_preview_vertices(&parsed) {
-                                    entry.push(GlMeshVertex {
-                                        position: [
-                                            base[0] + v.position[0],
-                                            base[1] + v.position[1],
-                                            base[2] + v.position[2],
-                                        ],
-                                        normal: v.normal,
-                                        uv: [0.0, 0.0],
-                                        color: v.color,
-                                    });
-                                }
-                                continue;
-                            }
-                        }
+                if let Some(block) = block_opt
+                    && let BlockMeshSpec::Vmesh(path) = &block.mesh
+                    && let Some(mesh_asset) = project.vmeshes.get(path)
+                    && let Ok(parsed) = parse_vmesh(&mesh_asset.raw_bytes)
+                {
+                    let entry = batches.entry(None).or_default();
+                    for v in vmesh_lod0_preview_vertices(&parsed) {
+                        entry.push(GlMeshVertex {
+                            position: [
+                                base[0] + v.position[0],
+                                base[1] + v.position[1],
+                                base[2] + v.position[2],
+                            ],
+                            normal: v.normal,
+                            uv: [0.0, 0.0],
+                            color: v.color,
+                        });
                     }
+                    continue;
                 }
 
                 let face_textures = block_opt.map(|b| b.texture.face_textures());
@@ -904,15 +910,14 @@ fn build_structure_textured_batches(
                     if occluded {
                         continue;
                     }
-                    let tex_key = face_textures
-                        .and_then(|ft| {
-                            let name = ft[face_idx];
-                            if project.textures.contains_key(name) {
-                                Some(name.to_string())
-                            } else {
-                                None
-                            }
-                        });
+                    let tex_key = face_textures.and_then(|ft| {
+                        let name = ft[face_idx];
+                        if project.textures.contains_key(name) {
+                            Some(name.to_string())
+                        } else {
+                            None
+                        }
+                    });
                     let vert_color = if tex_key.is_some() {
                         [1.0, 1.0, 1.0, 1.0]
                     } else {

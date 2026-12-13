@@ -228,9 +228,9 @@ impl CoarseLodManager {
     }
 
     pub(crate) fn ready(&self, coordinate: ChunkCoordinate) -> bool {
-        self.records.get(&coordinate).is_some_and(|record| {
-            record.state == CoarseChunkState::Cached && !record.regenerating
-        })
+        self.records
+            .get(&coordinate)
+            .is_some_and(|record| record.state == CoarseChunkState::Cached && !record.regenerating)
     }
 
     pub(crate) fn mark_dirty(&mut self, coordinate: ChunkCoordinate) {
@@ -288,8 +288,7 @@ impl CoarseLodManager {
                 if cached.regenerating {
                     continue;
                 }
-                let distance_squared =
-                    calculate_squared_distance(camera_chunk, cached.coordinate);
+                let distance_squared = calculate_squared_distance(camera_chunk, cached.coordinate);
                 if distance_squared > coarse_radius_squared {
                     continue;
                 }
@@ -419,11 +418,12 @@ impl CoarseLodManager {
                                     .get_semaphore_counter_value(handles.gpu.graphics_timeline)
                                     .unwrap_or(0)
                             };
-                            self.retiring_graphics_slots.push(CoarseRetiringGraphicsSlot {
-                                storage_slot_index: old_slot,
-                                release_frame_value: completed_graphics
-                                    + (self.config.frames_in_flight as u64),
-                            });
+                            self.retiring_graphics_slots
+                                .push(CoarseRetiringGraphicsSlot {
+                                    storage_slot_index: old_slot,
+                                    release_frame_value: completed_graphics
+                                        + (self.config.frames_in_flight as u64),
+                                });
                         } else if record.state == CoarseChunkState::Generating
                             && record.storage_slot_index == task.storage_slot_index
                             && record.generation == task.generation
@@ -442,8 +442,9 @@ impl CoarseLodManager {
                         self.stale_count += 1;
                     }
                 }
-                self.highest_completed_value =
-                    self.highest_completed_value.max(batch.compute_timeline_value);
+                self.highest_completed_value = self
+                    .highest_completed_value
+                    .max(batch.compute_timeline_value);
             }
 
             let mut index = self.retiring_compute_slots.len();
@@ -591,7 +592,10 @@ impl CoarseLodManager {
                     slots_exhausted = true;
                 }
             }
-            if self.cursor.position.is_multiple_of(COARSE_STREAM_TICK_INTERVAL)
+            if self
+                .cursor
+                .position
+                .is_multiple_of(COARSE_STREAM_TICK_INTERVAL)
                 && start.elapsed().as_secs_f64() * 1000.0 >= COARSE_STREAM_SLICE_BUDGET_MS
             {
                 break;
@@ -814,10 +818,10 @@ impl CoarseLodManager {
             };
 
             unsafe {
-                let _ = handles.gpu.device.reset_command_buffer(
-                    command_buffer,
-                    vk::CommandBufferResetFlags::empty(),
-                );
+                let _ = handles
+                    .gpu
+                    .device
+                    .reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty());
                 let begin_info = vk::CommandBufferBeginInfo::default()
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
                 let _ = handles
@@ -868,12 +872,10 @@ impl CoarseLodManager {
                         vk::PipelineBindPoint::COMPUTE,
                         handles.coarse_stamp_pipeline,
                     );
-                    handles.gpu.device.cmd_dispatch(
-                        command_buffer,
-                        coarse_stamp_job_count,
-                        1,
-                        1,
-                    );
+                    handles
+                        .gpu
+                        .device
+                        .cmd_dispatch(command_buffer, coarse_stamp_job_count, 1, 1);
                 }
                 let _ = handles.gpu.device.end_command_buffer(command_buffer);
             }
@@ -972,7 +974,8 @@ impl CoarseLodManager {
 
         for coordinate in candidates {
             let distance_squared = calculate_squared_distance(camera_chunk, coordinate);
-            if distance_squared > sticky_limit_squared && !self.transitions.contains_key(&coordinate)
+            if distance_squared > sticky_limit_squared
+                && !self.transitions.contains_key(&coordinate)
             {
                 self.level_sticky.remove(&coordinate);
                 self.last_drawn.remove(&coordinate);
@@ -1049,7 +1052,10 @@ impl CoarseLodManager {
 
     fn report(&mut self) {
         let cached = self.cached_entries.len();
-        let priority_pending = self.priority_tasks.len().saturating_sub(self.priority_task_head);
+        let priority_pending = self
+            .priority_tasks
+            .len()
+            .saturating_sub(self.priority_task_head);
         let total_pending = priority_pending + self.pending_task_count;
         let should_log = self.last_log_instant.elapsed().as_secs_f64() >= 5.0
             || (!self.logged_first_activity && cached > 0 && self.last_published_count > 0);

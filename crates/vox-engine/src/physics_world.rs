@@ -306,10 +306,10 @@ impl VoxelColliderCache {
             })
             .collect();
         for coord in stale_coords {
-            if let Some(entry) = self.entries.remove(&coord) {
-                if let Some(handle) = entry.collider_handle {
-                    physics_world.remove_collider(handle);
-                }
+            if let Some(entry) = self.entries.remove(&coord)
+                && let Some(handle) = entry.collider_handle
+            {
+                physics_world.remove_collider(handle);
             }
         }
 
@@ -341,10 +341,10 @@ impl VoxelColliderCache {
                 continue;
             };
             let page = &mirror.pool[page_index];
-            if let Some(previous) = self.entries.remove(&coord) {
-                if let Some(handle) = previous.collider_handle {
-                    physics_world.remove_collider(handle);
-                }
+            if let Some(previous) = self.entries.remove(&coord)
+                && let Some(handle) = previous.collider_handle
+            {
+                physics_world.remove_collider(handle);
             }
             let surface_voxels = extract_surface_voxels(&page.solid);
             let collider_handle = if surface_voxels.is_empty() {
@@ -464,9 +464,12 @@ pub(crate) fn spawn_physics_bodies_system(
             .ccd_enabled(desc.enable_ccd);
         let body_handle = physics_world.rigid_body_set.insert(body_builder.build());
 
-        let mut collider_builder =
-            ColliderBuilder::cuboid(desc.half_extents.x, desc.half_extents.y, desc.half_extents.z)
-                .user_data(entity.to_bits() as u128);
+        let mut collider_builder = ColliderBuilder::cuboid(
+            desc.half_extents.x,
+            desc.half_extents.y,
+            desc.half_extents.z,
+        )
+        .user_data(entity.to_bits() as u128);
         if desc.active_collision_events {
             collider_builder = collider_builder.active_events(ActiveEvents::COLLISION_EVENTS);
         }
@@ -724,8 +727,16 @@ mod tests {
             );
             center += result.translation;
         }
-        assert!(center.x > 4.2, "expected player to cross x=4 step, got {}", center.x);
-        assert!(center.y > 2.95, "expected player to autostep onto y=2 surface, got {}", center.y);
+        assert!(
+            center.x > 4.2,
+            "expected player to cross x=4 step, got {}",
+            center.x
+        );
+        assert!(
+            center.y > 2.95,
+            "expected player to autostep onto y=2 surface, got {}",
+            center.y
+        );
     }
 
     #[test]
@@ -751,8 +762,16 @@ mod tests {
             );
             center += result.translation;
         }
-        assert!(center.x < 4.75, "expected wall to block x movement, got {}", center.x);
-        assert!(center.z > 6.0, "expected wall sliding along +z, got {}", center.z);
+        assert!(
+            center.x < 4.75,
+            "expected wall to block x movement, got {}",
+            center.x
+        );
+        assert!(
+            center.z > 6.0,
+            "expected wall sliding along +z, got {}",
+            center.z
+        );
     }
 
     #[test]

@@ -240,7 +240,8 @@ impl EditManager {
                 self.stats_deferred += 1;
                 continue;
             }
-            if !buckets.contains_key(&storage_slot_index) && buckets.len() >= MAX_EDIT_JOBS_PER_FLUSH
+            if !buckets.contains_key(&storage_slot_index)
+                && buckets.len() >= MAX_EDIT_JOBS_PER_FLUSH
             {
                 kept.push(request);
                 self.stats_deferred += 1;

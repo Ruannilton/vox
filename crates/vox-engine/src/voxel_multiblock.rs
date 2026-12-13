@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use vox_vpack::{
-    BiomeStructureEntry, MAX_STRUCTURE_EXTENT_XZ, STRUCTURE_CELL_SIZE,
-    STRUCTURE_EVENT_ON_BROKEN, STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN,
-    STRUCTURE_EVENT_ON_TICK, STRUCTURE_FLAG_RANDOM_YAW, STRUCTURE_KIND_PROCEDURAL,
-    STRUCTURE_KIND_STATIC, StructureDefinition, StructurePaletteEntry, StructureParam,
-    structure_cell_candidate, structure_rotate_local_coordinate, worldgen_column_cpu,
+    BiomeStructureEntry, MAX_STRUCTURE_EXTENT_XZ, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
+    STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_EVENT_ON_TICK,
+    STRUCTURE_FLAG_RANDOM_YAW, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC,
+    StructureDefinition, StructurePaletteEntry, StructureParam, structure_cell_candidate,
+    structure_rotate_local_coordinate, worldgen_column_cpu,
 };
 
 use crate::voxel_assets::VoxelAssets;
@@ -114,10 +114,10 @@ impl MultiblockAssetsView {
         }
         for entry in &self.structure_palette_entries[start..end] {
             let len = (entry.key_length as usize).min(entry.key.len());
-            if let Ok(entry_key) = std::str::from_utf8(&entry.key[..len]) {
-                if entry_key == key {
-                    return Some(entry.block_id as u16);
-                }
+            if let Ok(entry_key) = std::str::from_utf8(&entry.key[..len])
+                && entry_key == key
+            {
+                return Some(entry.block_id as u16);
             }
         }
         None
@@ -134,10 +134,10 @@ impl MultiblockAssetsView {
         }
         for param in &self.structure_params[start..end] {
             let len = (param.key_length as usize).min(param.key.len());
-            if let Ok(param_key) = std::str::from_utf8(&param.key[..len]) {
-                if param_key == key {
-                    return param.value;
-                }
+            if let Ok(param_key) = std::str::from_utf8(&param.key[..len])
+                && param_key == key
+            {
+                return param.value;
             }
         }
         default_value
@@ -176,8 +176,7 @@ impl MultiblockContext<'_> {
     }
 
     pub fn param(&self, key: &str, default_value: f32) -> f32 {
-        self.assets
-            .param(self.definition_index, key, default_value)
+        self.assets.param(self.definition_index, key, default_value)
     }
 }
 
@@ -401,15 +400,15 @@ impl MultiblockRegistry {
             .copied();
 
         let mut resolved_handler_id = handler_override;
-        if resolved_handler_id == STRUCTURE_HANDLER_INVALID {
-            if let Some(handler_name) = self.assets.structure_handlers.get(definition_index as usize)
-            {
-                if !handler_name.is_empty() {
-                    if let Some(id) = self.resolve_handler_id(handler_name) {
-                        resolved_handler_id = id;
-                    }
-                }
-            }
+        if resolved_handler_id == STRUCTURE_HANDLER_INVALID
+            && let Some(handler_name) = self
+                .assets
+                .structure_handlers
+                .get(definition_index as usize)
+            && !handler_name.is_empty()
+            && let Some(id) = self.resolve_handler_id(handler_name)
+        {
+            resolved_handler_id = id;
         }
         let resolved_handler = if resolved_handler_id != STRUCTURE_HANDLER_INVALID {
             self.handlers.get(resolved_handler_id.0 as usize).cloned()
@@ -490,7 +489,11 @@ impl MultiblockRegistry {
         let index = handle.index as usize;
 
         if block_id == 0 {
-            if self.instances[index].local_blocks.remove(&world_voxel).is_some() {
+            if self.instances[index]
+                .local_blocks
+                .remove(&world_voxel)
+                .is_some()
+            {
                 self.instances[index].voxel_count =
                     self.instances[index].voxel_count.saturating_sub(1);
                 set_occupancy_bit(&mut self.instances[index], world_voxel, false);
@@ -697,12 +700,12 @@ impl MultiblockRegistry {
     }
 
     pub fn on_chunk_activated(&mut self, coordinate: ChunkCoordinate) -> Vec<PendingVoxelMutation> {
-        if self.active_chunks_set.insert(coordinate) {
-            if let Some(handles) = self.chunk_to_mbs.get(&coordinate).cloned() {
-                for handle in handles {
-                    if self.is_handle_valid(handle) {
-                        self.instances[handle.index as usize].active_chunk_count += 1;
-                    }
+        if self.active_chunks_set.insert(coordinate)
+            && let Some(handles) = self.chunk_to_mbs.get(&coordinate).cloned()
+        {
+            for handle in handles {
+                if self.is_handle_valid(handle) {
+                    self.instances[handle.index as usize].active_chunk_count += 1;
                 }
             }
         }
@@ -719,62 +722,61 @@ impl MultiblockRegistry {
         coordinate: ChunkCoordinate,
     ) -> Vec<DispatchedMultiblockUnload> {
         let mut unload_callbacks = Vec::new();
-        if self.active_chunks_set.remove(&coordinate) {
-            if let Some(handles) = self.chunk_to_mbs.get(&coordinate).cloned() {
-                for handle in handles {
-                    if !self.is_handle_valid(handle) {
-                        continue;
-                    }
-                    let index = handle.index as usize;
-                    self.instances[index].active_chunk_count =
-                        self.instances[index].active_chunk_count.saturating_sub(1);
-                    if self.instances[index].active_chunk_count == 0 {
-                        let handler_id = self.instances[index].handler_id;
-                        let definition_index = self.instances[index].definition_index;
-                        let anchor = self.instances[index].anchor;
-                        let rotation_yaw = self.instances[index].rotation_yaw;
-                        let instance_seed = self.instances[index].instance_seed;
-                        if handler_id != STRUCTURE_HANDLER_INVALID {
-                            if let Some(handler) = self.handlers.get(handler_id.0 as usize) {
-                                let target = match handler {
-                                    StructureHandler::Native(native) => {
-                                        native.on_unload.map(DispatchedUnloadTarget::Native)
-                                    }
-                                    StructureHandler::Wasm(wasm_handler) => {
-                                        if wasm_handler.has_on_unload() {
-                                            let local_voxels =
-                                                self.instances[index].local_blocks.clone();
-                                            Some(DispatchedUnloadTarget::Wasm {
-                                                handler: wasm_handler.clone(),
-                                                context: self.build_wasm_invocation_context(
-                                                    definition_index,
-                                                    anchor,
-                                                    rotation_yaw,
-                                                    instance_seed,
-                                                    local_voxels,
-                                                ),
-                                            })
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                };
-                                if let Some(target) = target {
-                                    unload_callbacks.push(DispatchedMultiblockUnload {
-                                        target,
-                                        callback_context: OwnedMultiblockCallbackContext {
-                                            handle,
+        if self.active_chunks_set.remove(&coordinate)
+            && let Some(handles) = self.chunk_to_mbs.get(&coordinate).cloned()
+        {
+            for handle in handles {
+                if !self.is_handle_valid(handle) {
+                    continue;
+                }
+                let index = handle.index as usize;
+                self.instances[index].active_chunk_count =
+                    self.instances[index].active_chunk_count.saturating_sub(1);
+                if self.instances[index].active_chunk_count == 0 {
+                    let handler_id = self.instances[index].handler_id;
+                    let definition_index = self.instances[index].definition_index;
+                    let anchor = self.instances[index].anchor;
+                    let rotation_yaw = self.instances[index].rotation_yaw;
+                    let instance_seed = self.instances[index].instance_seed;
+                    if handler_id != STRUCTURE_HANDLER_INVALID
+                        && let Some(handler) = self.handlers.get(handler_id.0 as usize)
+                    {
+                        let target = match handler {
+                            StructureHandler::Native(native) => {
+                                native.on_unload.map(DispatchedUnloadTarget::Native)
+                            }
+                            StructureHandler::Wasm(wasm_handler) => {
+                                if wasm_handler.has_on_unload() {
+                                    let local_voxels = self.instances[index].local_blocks.clone();
+                                    Some(DispatchedUnloadTarget::Wasm {
+                                        handler: wasm_handler.clone(),
+                                        context: self.build_wasm_invocation_context(
                                             definition_index,
                                             anchor,
                                             rotation_yaw,
                                             instance_seed,
-                                        },
-                                    });
+                                            local_voxels,
+                                        ),
+                                    })
+                                } else {
+                                    None
                                 }
                             }
+                        };
+                        if let Some(target) = target {
+                            unload_callbacks.push(DispatchedMultiblockUnload {
+                                target,
+                                callback_context: OwnedMultiblockCallbackContext {
+                                    handle,
+                                    definition_index,
+                                    anchor,
+                                    rotation_yaw,
+                                    instance_seed,
+                                },
+                            });
                         }
-                        self.destroy_instance(handle);
                     }
+                    self.destroy_instance(handle);
                 }
             }
         }
@@ -808,8 +810,7 @@ impl MultiblockRegistry {
             self.instances[index].local_blocks.remove(&world_voxel);
             self.voxel_to_mb.remove(&world_voxel);
             set_occupancy_bit(&mut self.instances[index], world_voxel, false);
-            self.instances[index].voxel_count =
-                self.instances[index].voxel_count.saturating_sub(1);
+            self.instances[index].voxel_count = self.instances[index].voxel_count.saturating_sub(1);
         } else {
             self.instances[index]
                 .local_blocks
@@ -840,14 +841,14 @@ impl MultiblockRegistry {
         for &coord in chunk_coords {
             let chunk_origin_x = coord[0] * CHUNK_SIZE;
             let chunk_origin_z = coord[2] * CHUNK_SIZE;
-            let min_cell_x = (chunk_origin_x - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let min_cell_x =
+                (chunk_origin_x - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_x = (chunk_origin_x + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
-            let min_cell_z = (chunk_origin_z - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
+            let min_cell_z =
+                (chunk_origin_z - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_z = (chunk_origin_z + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
             for cell_x in min_cell_x..=max_cell_x {
                 for cell_z in min_cell_z..=max_cell_z {
                     let cell_coord = [cell_x, cell_z];
@@ -857,13 +858,10 @@ impl MultiblockRegistry {
                     {
                         continue;
                     }
-                    let candidate = structure_cell_candidate(
-                        self.assets.biome_globals.semente,
-                        cell_x,
-                        cell_z,
-                    );
-                    let anchor_x = cell_x * (STRUCTURE_CELL_SIZE as i32) + candidate.local_x;
-                    let anchor_z = cell_z * (STRUCTURE_CELL_SIZE as i32) + candidate.local_z;
+                    let candidate =
+                        structure_cell_candidate(self.assets.biome_globals.semente, cell_x, cell_z);
+                    let anchor_x = cell_x * STRUCTURE_CELL_SIZE + candidate.local_x;
+                    let anchor_z = cell_z * STRUCTURE_CELL_SIZE + candidate.local_z;
                     missing.push((cell_coord, [anchor_x, anchor_z]));
                 }
             }
@@ -901,14 +899,14 @@ impl MultiblockRegistry {
                 task.coordinate[1] * CHUNK_SIZE,
                 task.coordinate[2] * CHUNK_SIZE,
             ];
-            let min_cell_x = (chunk_origin[0] - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let min_cell_x =
+                (chunk_origin[0] - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_x = (chunk_origin[0] + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
-            let min_cell_z = (chunk_origin[2] - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
+            let min_cell_z =
+                (chunk_origin[2] - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_z = (chunk_origin[2] + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
 
             let first_local_edit = edit_cursor;
             let mut task_edit_count = 0usize;
@@ -981,14 +979,14 @@ impl MultiblockRegistry {
                 coordinate[1] * CHUNK_SIZE,
                 coordinate[2] * CHUNK_SIZE,
             ];
-            let min_cell_x = (chunk_origin[0] - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+            let min_cell_x =
+                (chunk_origin[0] - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_x = (chunk_origin[0] + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
-            let min_cell_z = (chunk_origin[2] - MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
+            let min_cell_z =
+                (chunk_origin[2] - MAX_STRUCTURE_EXTENT_XZ as i32).div_euclid(STRUCTURE_CELL_SIZE);
             let max_cell_z = (chunk_origin[2] + CHUNK_SIZE - 1 + MAX_STRUCTURE_EXTENT_XZ as i32)
-                .div_euclid(STRUCTURE_CELL_SIZE as i32);
+                .div_euclid(STRUCTURE_CELL_SIZE);
 
             let first_local_cell = cell_cursor;
             let mut task_cell_count = 0usize;
@@ -1225,11 +1223,8 @@ impl MultiblockRegistry {
             return;
         }
         let index = handle.index as usize;
-        let local_coords: Vec<[i32; 3]> = self.instances[index]
-            .local_blocks
-            .keys()
-            .copied()
-            .collect();
+        let local_coords: Vec<[i32; 3]> =
+            self.instances[index].local_blocks.keys().copied().collect();
         for voxel_coord in local_coords {
             if self.voxel_to_mb.get(&voxel_coord).copied() == Some(handle) {
                 self.voxel_to_mb.remove(&voxel_coord);
@@ -1265,8 +1260,8 @@ impl MultiblockRegistry {
             cell_coord[0],
             cell_coord[1],
         );
-        let anchor_x = cell_coord[0] * (STRUCTURE_CELL_SIZE as i32) + candidate.local_x;
-        let anchor_z = cell_coord[1] * (STRUCTURE_CELL_SIZE as i32) + candidate.local_z;
+        let anchor_x = cell_coord[0] * STRUCTURE_CELL_SIZE + candidate.local_x;
+        let anchor_z = cell_coord[1] * STRUCTURE_CELL_SIZE + candidate.local_z;
         let (terrain_y_u32, biome_index) =
             if let Some(&cached) = self.cell_column_cache.get(&cell_coord) {
                 cached
@@ -1316,56 +1311,55 @@ impl MultiblockRegistry {
             coarse_stamps: HashMap::new(),
         };
 
-        if selected {
-            if let Some(&definition) = self
+        if selected
+            && let Some(&definition) = self
                 .assets
                 .structure_definitions
                 .get(selected_structure_index as usize)
-            {
-                let rotation_yaw = if (definition.flags & STRUCTURE_FLAG_RANDOM_YAW) != 0 {
-                    candidate.rotation_steps
-                } else {
-                    0
-                };
-                let anchor = [anchor_x, terrain_y, anchor_z];
-                let mut emitted_voxels = Vec::new();
-                if definition.kind == STRUCTURE_KIND_STATIC {
-                    emit_static_voxels(
-                        &self.assets,
-                        definition,
-                        anchor,
-                        rotation_yaw,
-                        &mut emitted_voxels,
-                    );
-                } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
-                    let resolved_handler = self
-                        .assets
-                        .structure_handlers
-                        .get(selected_structure_index as usize)
-                        .and_then(|name| self.resolve_handler_id(name))
-                        .and_then(|id| self.handlers.get(id.0 as usize))
-                        .cloned();
-                    if let Some(handler) = resolved_handler {
-                        self.invoke_generate_handler(
-                            &handler,
-                            selected_structure_index,
-                            anchor,
-                            rotation_yaw,
-                            candidate.cell_hash,
-                            &mut emitted_voxels,
-                        );
-                    }
-                }
-                if !emitted_voxels.is_empty() {
-                    blueprint = build_cell_blueprint(
-                        &self.assets,
+        {
+            let rotation_yaw = if (definition.flags & STRUCTURE_FLAG_RANDOM_YAW) != 0 {
+                candidate.rotation_steps
+            } else {
+                0
+            };
+            let anchor = [anchor_x, terrain_y, anchor_z];
+            let mut emitted_voxels = Vec::new();
+            if definition.kind == STRUCTURE_KIND_STATIC {
+                emit_static_voxels(
+                    &self.assets,
+                    definition,
+                    anchor,
+                    rotation_yaw,
+                    &mut emitted_voxels,
+                );
+            } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
+                let resolved_handler = self
+                    .assets
+                    .structure_handlers
+                    .get(selected_structure_index as usize)
+                    .and_then(|name| self.resolve_handler_id(name))
+                    .and_then(|id| self.handlers.get(id.0 as usize))
+                    .cloned();
+                if let Some(handler) = resolved_handler {
+                    self.invoke_generate_handler(
+                        &handler,
                         selected_structure_index,
                         anchor,
                         rotation_yaw,
                         candidate.cell_hash,
-                        emitted_voxels,
+                        &mut emitted_voxels,
                     );
                 }
+            }
+            if !emitted_voxels.is_empty() {
+                blueprint = build_cell_blueprint(
+                    &self.assets,
+                    selected_structure_index,
+                    anchor,
+                    rotation_yaw,
+                    candidate.cell_hash,
+                    emitted_voxels,
+                );
             }
         }
 
@@ -1601,7 +1595,10 @@ fn build_cell_blueprint(
     for entry in &voxels {
         let (chunk_coord, dense_index) = voxel_chunk_and_index(entry.world_voxel);
         let packed_edit = pack_voxel_edit(dense_index, entry.block_id as u32);
-        full_stamps.entry(chunk_coord).or_default().push(packed_edit);
+        full_stamps
+            .entry(chunk_coord)
+            .or_default()
+            .push(packed_edit);
 
         if assets.is_coarse_opaque_full_cube(entry.block_id) {
             let local_x = entry.world_voxel[0] - chunk_coord[0] * CHUNK_SIZE;
@@ -1789,18 +1786,32 @@ mod tests {
             registry.spawn(0, [31, 10, 31], 0, 1234, STRUCTURE_HANDLER_INVALID);
         assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
         assert!(immediate.is_empty());
-        assert_eq!(registry.instances[handle.index as usize].intersecting_chunks.len(), 4);
+        assert_eq!(
+            registry.instances[handle.index as usize]
+                .intersecting_chunks
+                .len(),
+            4
+        );
         assert_eq!(registry.instances[handle.index as usize].voxel_count, 4);
-        assert_eq!(registry.instances[handle.index as usize].active_chunk_count, 0);
+        assert_eq!(
+            registry.instances[handle.index as usize].active_chunk_count,
+            0
+        );
         assert_eq!(registry.voxel_to_mb.len(), 4);
 
         let mut drained = Vec::new();
         drained.extend(registry.on_chunk_activated([0, 0, 0]));
         drained.extend(registry.on_chunk_activated([1, 0, 0]));
-        assert_eq!(registry.instances[handle.index as usize].active_chunk_count, 2);
+        assert_eq!(
+            registry.instances[handle.index as usize].active_chunk_count,
+            2
+        );
         drained.extend(registry.on_chunk_activated([0, 0, 1]));
         drained.extend(registry.on_chunk_activated([1, 0, 1]));
-        assert_eq!(registry.instances[handle.index as usize].active_chunk_count, 4);
+        assert_eq!(
+            registry.instances[handle.index as usize].active_chunk_count,
+            4
+        );
         assert_eq!(drained.len(), 4);
     }
 
@@ -2109,13 +2120,7 @@ mod tests {
     }
 
     fn gen_negative_split(ctx: &mut MultiblockContext<'_>) {
-        let offsets = [
-            [0, 0, 0],
-            [1, 0, 0],
-            [0, 0, 1],
-            [1, 0, 1],
-            [-32, 0, -32],
-        ];
+        let offsets = [[0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 0, 1], [-32, 0, -32]];
         for offset in offsets {
             multiblock_emit_voxel(ctx, offset, 3);
         }
@@ -2208,8 +2213,7 @@ mod tests {
         assert_eq!(registered, 1);
 
         registry.on_chunk_activated([0, 0, 0]);
-        let (handle, immediate) =
-            registry.spawn(0, [5, 10, 5], 0, 99, STRUCTURE_HANDLER_INVALID);
+        let (handle, immediate) = registry.spawn(0, [5, 10, 5], 0, 99, STRUCTURE_HANDLER_INVALID);
         assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
         assert_eq!(immediate.len(), 2);
         assert_eq!(registry.get_voxel(handle, [5, 10, 5]), Some(4));
@@ -2264,7 +2268,8 @@ mod tests {
             )
         "#;
         let wasm_bytes = wat::parse_str(wat_source).expect("wat valido");
-        let manifest_json = br#"{"id":"wasm_e2e","name":"Wasm E2E","version":"1.0.0","dependencies":["core"]}"#;
+        let manifest_json =
+            br#"{"id":"wasm_e2e","name":"Wasm E2E","version":"1.0.0","dependencies":["core"]}"#;
         let structure_json = br#"{"name":"e2e_pillar","kind":"procedural","handler":"e2e_pillar","max_extents":[8,16,8],"anchor_offset":[0,0,0],"palette":{"main":"core:pedra"},"params":{}}"#;
 
         let vmod_bytes = vmod_encode(
@@ -2304,23 +2309,31 @@ mod tests {
             .arg(&vpack_path)
             .status()
             .expect("executar vox-pack.exe");
-        assert!(status.success(), "vox-pack.exe deve gerar e2e.vpack com sucesso");
+        assert!(
+            status.success(),
+            "vox-pack.exe deve gerar e2e.vpack com sucesso"
+        );
 
         let loaded_assets = VoxelAssets::load(&vpack_path).expect("VoxelAssets::load");
-        assert!(loaded_assets
-            .wasm_modules
-            .iter()
-            .any(|m| m.handler_name == "core:procedural_tree"));
-        assert!(loaded_assets
-            .wasm_modules
-            .iter()
-            .any(|m| m.handler_name == "wasm_e2e:e2e_pillar"));
+        assert!(
+            loaded_assets
+                .wasm_modules
+                .iter()
+                .any(|m| m.handler_name == "core:procedural_tree")
+        );
+        assert!(
+            loaded_assets
+                .wasm_modules
+                .iter()
+                .any(|m| m.handler_name == "wasm_e2e:e2e_pillar")
+        );
 
         let structure_index = loaded_assets
             .structure_names
             .iter()
             .position(|name| name == "wasm_e2e:e2e_pillar")
-            .expect("estrutura wasm_e2e:e2e_pillar presente no vpack") as u32;
+            .expect("estrutura wasm_e2e:e2e_pillar presente no vpack")
+            as u32;
 
         let mut registry =
             MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(&loaded_assets));
@@ -2330,13 +2343,8 @@ mod tests {
         );
 
         registry.on_chunk_activated([0, 0, 0]);
-        let (handle, immediate) = registry.spawn(
-            structure_index,
-            [2, 10, 2],
-            0,
-            7,
-            STRUCTURE_HANDLER_INVALID,
-        );
+        let (handle, immediate) =
+            registry.spawn(structure_index, [2, 10, 2], 0, 7, STRUCTURE_HANDLER_INVALID);
         assert_ne!(handle, MULTIBLOCK_HANDLE_INVALID);
         assert_eq!(immediate.len(), 2);
 

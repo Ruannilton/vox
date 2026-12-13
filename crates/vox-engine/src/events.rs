@@ -162,12 +162,11 @@ impl EventBus {
     }
 
     pub fn load_replay(&mut self, replay_path: &Path) -> Result<(), EventError> {
-        let content = fs::read_to_string(replay_path).map_err(|source| {
-            EventError::ReplayReadFailed {
+        let content =
+            fs::read_to_string(replay_path).map_err(|source| EventError::ReplayReadFailed {
                 path: replay_path.to_path_buf(),
                 source,
-            }
-        })?;
+            })?;
 
         let mut parsed_list = Vec::with_capacity(512);
         let mut first_content_line = true;
@@ -188,12 +187,16 @@ impl EventBus {
                         });
                     }
                     self.replay_skipped += 1;
-                    warn!("Replay: linha invalida ou tipo desconhecido, pulando: {}", line);
+                    warn!(
+                        "Replay: linha invalida ou tipo desconhecido, pulando: {}",
+                        line
+                    );
                 }
             }
         }
 
-        parsed_list.sort_by(|left, right| left.timestamp_seconds.total_cmp(&right.timestamp_seconds));
+        parsed_list
+            .sort_by(|left, right| left.timestamp_seconds.total_cmp(&right.timestamp_seconds));
         self.replay_events = parsed_list;
         self.replay_cursor = 0;
         self.replay_hold_until = 0.0;

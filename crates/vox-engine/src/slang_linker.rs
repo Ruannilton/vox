@@ -89,22 +89,22 @@ pub fn link_worldgen_shaders(
 
     let cache_dir = shader_dir.join("cache").join("worldgen");
     let cache_path = cache_dir.join(format!("worldgen_{:016x}.spv", content_hash));
-    if let Ok(cached_bytes) = fs::read(&cache_path) {
-        if validate_worldgen_spirv(&cached_bytes).is_ok() {
-            info!(
-                "Slang worldgen cache HIT: '{}' ({} bytes, dynamic_dispatch={})",
-                cache_path.display(),
-                cached_bytes.len(),
-                has_dynamic_dispatch
-            );
-            return Ok(WorldgenLinkOutput {
-                spirv_bytes: cached_bytes,
-                biome_generator_ids,
-                cache_hit: true,
-                content_hash,
-                has_dynamic_dispatch,
-            });
-        }
+    if let Ok(cached_bytes) = fs::read(&cache_path)
+        && validate_worldgen_spirv(&cached_bytes).is_ok()
+    {
+        info!(
+            "Slang worldgen cache HIT: '{}' ({} bytes, dynamic_dispatch={})",
+            cache_path.display(),
+            cached_bytes.len(),
+            has_dynamic_dispatch
+        );
+        return Ok(WorldgenLinkOutput {
+            spirv_bytes: cached_bytes,
+            biome_generator_ids,
+            cache_hit: true,
+            content_hash,
+            has_dynamic_dispatch,
+        });
     }
 
     let work_dir = env::temp_dir().join(format!(
@@ -127,7 +127,11 @@ pub fn link_worldgen_shaders(
     ));
     config_source.push_str(&format!(
         "export static const bool HAS_DYNAMIC_BIOME_DISPATCH = {};\n",
-        if has_dynamic_dispatch { "true" } else { "false" }
+        if has_dynamic_dispatch {
+            "true"
+        } else {
+            "false"
+        }
     ));
     config_source.push_str(&format!(
         "export struct SingleBiomeGenerator : IBiomeGenerator = {};\n",
@@ -164,9 +168,10 @@ pub fn link_worldgen_shaders(
 
     if has_dynamic_dispatch {
         for (conformance_id, struct_name) in unique_generators.iter().enumerate() {
-            command
-                .arg("-conformance")
-                .arg(format!("{}:IBiomeGenerator={}", struct_name, conformance_id));
+            command.arg("-conformance").arg(format!(
+                "{}:IBiomeGenerator={}",
+                struct_name, conformance_id
+            ));
         }
     }
     command.arg("-o").arg(&output_spv);
@@ -176,7 +181,10 @@ pub fn link_worldgen_shaders(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let _ = fs::remove_dir_all(&work_dir);
-        return Err(SlangLinkError::CompileFailed(format!("{}{}", stdout, stderr)));
+        return Err(SlangLinkError::CompileFailed(format!(
+            "{}{}",
+            stdout, stderr
+        )));
     }
 
     let spirv_bytes = fs::read(&output_spv)?;

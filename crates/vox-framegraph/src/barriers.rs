@@ -165,7 +165,8 @@ pub(crate) fn infer_barriers(
 
         let color_count = frame_graph.passes[pass_index].color_attachment_count as usize;
         for attachment_index in 0..color_count {
-            let color_attachment = &mut frame_graph.passes[pass_index].color_attachments[attachment_index];
+            let color_attachment =
+                &mut frame_graph.passes[pass_index].color_attachments[attachment_index];
             if !color_attachment.infer_load_op {
                 continue;
             }
@@ -174,8 +175,8 @@ pub(crate) fn infer_barriers(
             {
                 continue;
             }
-            let physical_id =
-                frame_graph.virtual_resources[color_attachment.handle.0 as usize].physical_id as usize;
+            let physical_id = frame_graph.virtual_resources[color_attachment.handle.0 as usize]
+                .physical_id as usize;
             if physical_id >= physical_count {
                 continue;
             }
@@ -440,10 +441,9 @@ pub(crate) fn infer_barriers(
                 continue;
             }
             let owner = block_last_owner[block_idx];
-            pool.memory_blocks[block_idx].last_frame_stage =
-                pending_write_sync[owner].stage
-                    | synced_readers_stage[owner]
-                    | block_last_sync[block_idx].stage;
+            pool.memory_blocks[block_idx].last_frame_stage = pending_write_sync[owner].stage
+                | synced_readers_stage[owner]
+                | block_last_sync[block_idx].stage;
             pool.memory_blocks[block_idx].last_frame_access = if has_pending_write[owner] {
                 pending_write_sync[owner].access
             } else {

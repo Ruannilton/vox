@@ -4,9 +4,8 @@ pub use vox_vpack::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockDefinition,
     CoarseStampJob, HeavyTemplate, LightEmitterDefinition, MeshTemplate, PhysicsDefinition,
     SparseTemplateDescriptor, StampChunkJob, StructureDefinition, StructurePaletteEntry,
-    StructureParam, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VmeshHeader,
-    VpackData, VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
-    WorldgenProbeGlobals,
+    StructureParam, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VmeshHeader, VpackData,
+    VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule, WorldgenProbeGlobals,
 };
 
 pub const CHUNK_SIZE: i32 = 32;
@@ -23,8 +22,10 @@ pub const SUBDIVISION_WORD_BASE: usize = BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHU
 pub const SOLID_WORD_BASE: usize = SUBDIVISION_WORD_BASE + SUBDIVISION_WORDS_PER_CHUNK;
 pub const OPAQUE_WORD_BASE: usize = SOLID_WORD_BASE + BRICKS_PER_CHUNK;
 pub const HEAVY_BRICK_WORD_BASE: usize = OPAQUE_WORD_BASE + BRICKS_PER_CHUNK;
-pub const OCCUPANCY_WORDS_PER_CHUNK: usize =
-    3 * BRICKS_PER_CHUNK + COARSE_WORDS_PER_CHUNK + SUBDIVISION_WORDS_PER_CHUNK + HEAVY_BRICK_WORDS_PER_CHUNK;
+pub const OCCUPANCY_WORDS_PER_CHUNK: usize = 3 * BRICKS_PER_CHUNK
+    + COARSE_WORDS_PER_CHUNK
+    + SUBDIVISION_WORDS_PER_CHUNK
+    + HEAVY_BRICK_WORDS_PER_CHUNK;
 
 pub const MATERIAL_PLANE_COUNT_MAXIMUM: usize = 8;
 pub const MATERIAL_WORDS_PER_CHUNK: usize = MATERIAL_PLANE_COUNT_MAXIMUM * BRICKS_PER_CHUNK;

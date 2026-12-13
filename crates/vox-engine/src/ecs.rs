@@ -327,7 +327,11 @@ impl EcsWorld {
             rotation: camera.rotation,
             direction: camera.direction,
             view_projection: camera.get_view_projection(),
-            selected_block: self.world.resource::<GameplayState>().manager.selected_block,
+            selected_block: self
+                .world
+                .resource::<GameplayState>()
+                .manager
+                .selected_block,
         };
         let entity = self
             .world
@@ -375,7 +379,9 @@ impl EcsWorld {
         {
             let mut input = self.world.resource_mut::<InputState>();
             input.pressed_keys.clear();
-            input.pressed_keys.extend(events.pressed_keys().iter().copied());
+            input
+                .pressed_keys
+                .extend(events.pressed_keys().iter().copied());
             input.ui_capture_mouse = ui_capture_mouse;
             input.ui_capture_keyboard = ui_capture_keyboard;
         }
@@ -543,7 +549,11 @@ impl EcsWorld {
             }
         }
 
-        let selected_block = self.world.resource::<GameplayState>().manager.selected_block;
+        let selected_block = self
+            .world
+            .resource::<GameplayState>()
+            .manager
+            .selected_block;
         self.world
             .resource_mut::<InterpolatedRenderPose>()
             .selected_block = selected_block;
@@ -572,14 +582,14 @@ impl EcsWorld {
     }
 
     pub fn resize_camera(&mut self, width: u32, height: u32, config: &Config) {
-        if let Some(entity) = self.player_entity {
-            if let Some(mut camera_rig) = self.world.get_mut::<CameraRig>(entity) {
-                camera_rig.camera.resize(width, height, config);
-                let view_projection = camera_rig.camera.get_view_projection();
-                self.world
-                    .resource_mut::<InterpolatedRenderPose>()
-                    .view_projection = view_projection;
-            }
+        if let Some(entity) = self.player_entity
+            && let Some(mut camera_rig) = self.world.get_mut::<CameraRig>(entity)
+        {
+            camera_rig.camera.resize(width, height, config);
+            let view_projection = camera_rig.camera.get_view_projection();
+            self.world
+                .resource_mut::<InterpolatedRenderPose>()
+                .view_projection = view_projection;
         }
     }
 
@@ -588,7 +598,10 @@ impl EcsWorld {
     }
 
     pub fn selected_block(&self) -> u32 {
-        self.world.resource::<GameplayState>().manager.selected_block
+        self.world
+            .resource::<GameplayState>()
+            .manager
+            .selected_block
     }
 
     fn step_player_character_controller(&mut self, dt: f32, voxel_engine: &VoxelEngine) {
@@ -792,20 +805,14 @@ fn on_teleport_action(
     camera_rig.camera.target = camera_rig.camera.position + camera_rig.camera.direction;
 }
 
-fn on_look_at_action(
-    event: On<LookAtAction>,
-    mut players: Query<&mut CameraRig, With<PlayerTag>>,
-) {
+fn on_look_at_action(event: On<LookAtAction>, mut players: Query<&mut CameraRig, With<PlayerTag>>) {
     let Ok(mut camera_rig) = players.single_mut() else {
         return;
     };
     camera_rig.camera.look_at(event.target);
 }
 
-fn on_voxel_edit_action(
-    event: On<VoxelEditAction>,
-    mut pending: ResMut<PendingWorldCommands>,
-) {
+fn on_voxel_edit_action(event: On<VoxelEditAction>, mut pending: ResMut<PendingWorldCommands>) {
     pending
         .block_edit_requests
         .push((event.world_voxel, event.block_id));
@@ -940,15 +947,24 @@ mod tests {
 
     fn spawn_test_player(ecs: &mut EcsWorld, position: Vec3) -> Entity {
         let config = Config::default();
-        let camera = Camera::create(position, Vec3::new(0.0, -90.0, 0.0), 45.0, 1280, 720, &config);
+        let camera = Camera::create(
+            position,
+            Vec3::new(0.0, -90.0, 0.0),
+            45.0,
+            1280,
+            720,
+            &config,
+        );
         let entity = ecs
             .world
             .spawn((
                 PlayerTag,
                 MainCamera,
                 PlayerController {
-                    body_min: position - Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH),
-                    previous_body_min: position - Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH),
+                    body_min: position
+                        - Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH),
+                    previous_body_min: position
+                        - Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH),
                     velocity: Vec3::ZERO,
                     desired_velocity_xz: [0.0, 0.0],
                     grounded: true,
@@ -1060,11 +1076,19 @@ mod tests {
         assert!(ecs.world.resource::<InputState>().is_pressed(GLFW_KEY_W));
 
         let player_entity = ecs.player_entity.unwrap();
-        assert!(ecs.world.get::<PlayerController>(player_entity).unwrap().pending_jump);
+        assert!(
+            ecs.world
+                .get::<PlayerController>(player_entity)
+                .unwrap()
+                .pending_jump
+        );
         let pending = ecs.world.resource::<PendingWorldCommands>();
         assert_eq!(pending.block_edit_requests.len(), 2);
 
-        ecs.world.get_mut::<PlayerController>(player_entity).unwrap().pending_jump = false;
+        ecs.world
+            .get_mut::<PlayerController>(player_entity)
+            .unwrap()
+            .pending_jump = false;
         events.push_now(
             EventType::KeyRelease,
             EventPayload::Key(KeyPayload {
@@ -1082,6 +1106,11 @@ mod tests {
             }),
         );
         let _actions_ui = ecs.ingest_event_bus(&mut events, true, true);
-        assert!(!ecs.world.get::<PlayerController>(player_entity).unwrap().pending_jump);
+        assert!(
+            !ecs.world
+                .get::<PlayerController>(player_entity)
+                .unwrap()
+                .pending_jump
+        );
     }
 }

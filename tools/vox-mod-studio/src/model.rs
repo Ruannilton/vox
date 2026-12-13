@@ -488,10 +488,7 @@ impl BlockAsset {
                         .to_string();
                     BlockTextureSpec::TopSidesBottom { top, sides, bottom }
                 } else {
-                    let sides = tex_obj
-                        .get("sides")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
+                    let sides = tex_obj.get("sides").and_then(Value::as_str).unwrap_or("");
                     let face = |key: &str| {
                         tex_obj
                             .get(key)
@@ -789,10 +786,10 @@ impl BiomeAsset {
         obj.insert("subsurface_block".to_string(), json!(self.subsurface_block));
         obj.insert("deep_block".to_string(), json!(self.deep_block));
         obj.insert("subsurface_depth".to_string(), json!(self.subsurface_depth));
-        if let Some(plant) = &self.plant_block {
-            if !plant.is_empty() {
-                obj.insert("plant_block".to_string(), json!(plant));
-            }
+        if let Some(plant) = &self.plant_block
+            && !plant.is_empty()
+        {
+            obj.insert("plant_block".to_string(), json!(plant));
         }
         if let Some(generator) = self
             .generator
@@ -1040,7 +1037,10 @@ impl StaticStructureAsset {
 
     pub fn linear_index(&self, x: u32, y: u32, z: u32) -> Option<usize> {
         if x < self.size[0] && y < self.size[1] && z < self.size[2] {
-            Some(((y as usize) * (self.size[2] as usize) + (z as usize)) * (self.size[0] as usize) + (x as usize))
+            Some(
+                ((y as usize) * (self.size[2] as usize) + (z as usize)) * (self.size[0] as usize)
+                    + (x as usize),
+            )
         } else {
             None
         }
@@ -1106,7 +1106,12 @@ impl StaticStructureAsset {
         let mut obj = Map::new();
         obj.insert("name".to_string(), json!(self.name));
         obj.insert("kind".to_string(), json!("static"));
-        if let Some(handler) = self.handler.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(handler) = self
+            .handler
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             obj.insert("handler".to_string(), json!(handler));
         }
         obj.insert("random_yaw".to_string(), json!(self.random_yaw));
@@ -1120,16 +1125,15 @@ impl StaticStructureAsset {
         }
 
         let mut unique_blocks = BTreeSet::new();
-        for voxel in &self.voxels {
-            if let Some(block_name) = voxel {
-                unique_blocks.insert(block_name.clone());
-            }
+        for block_name in self.voxels.iter().flatten() {
+            unique_blocks.insert(block_name.clone());
         }
 
         let use_layers = self.serialization_mode == StructureSerializationMode::LayersY
             && unique_blocks.len() <= 52;
         if use_layers {
-            const SYMBOLS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+            const SYMBOLS: &[u8] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
             let mut palette = Map::new();
             palette.insert(".".to_string(), json!("core:air"));
             let mut block_to_symbol: BTreeMap<String, char> = BTreeMap::new();
@@ -1275,10 +1279,7 @@ impl StaticStructureAsset {
                         ]
                     };
                     if let Some(tok) = e.get("block").and_then(Value::as_str) {
-                        let resolved = palette
-                            .get(tok)
-                            .cloned()
-                            .unwrap_or_else(|| tok.to_string());
+                        let resolved = palette.get(tok).cloned().unwrap_or_else(|| tok.to_string());
                         if !is_air_name(&resolved) {
                             asset.set(pos[0], pos[1], pos[2], Some(resolved));
                         }
@@ -1607,10 +1608,10 @@ impl ModProject {
             names.push(procedural.name.clone());
         }
         for raw in &self.raw_other_structures {
-            if let Ok(val) = serde_json::from_str::<Value>(&raw.content) {
-                if let Some(name) = val.get("name").and_then(Value::as_str) {
-                    names.push(name.to_string());
-                }
+            if let Ok(val) = serde_json::from_str::<Value>(&raw.content)
+                && let Some(name) = val.get("name").and_then(Value::as_str)
+            {
+                names.push(name.to_string());
             }
         }
         names
@@ -1703,14 +1704,14 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                 message: format!("bloco '{}' duplicado", block.name),
             });
         }
-        if let BlockMeshSpec::Vmesh(path) = &block.mesh {
-            if !project.vmeshes.contains_key(path) {
-                issues.push(ValidationIssue {
-                    severity: ValidationSeverity::Error,
-                    scope: format!("block:{}", block.name),
-                    message: format!("malha '{}' nao encontrada no mod", path),
-                });
-            }
+        if let BlockMeshSpec::Vmesh(path) = &block.mesh
+            && !project.vmeshes.contains_key(path)
+        {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("block:{}", block.name),
+                message: format!("malha '{}' nao encontrada no mod", path),
+            });
         }
         for face_tex in block.texture.face_textures() {
             if !face_tex.is_empty() && !project.textures.contains_key(face_tex) {
@@ -1745,7 +1746,10 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                 issues.push(ValidationIssue {
                     severity: ValidationSeverity::Error,
                     scope: format!("biome:{}", biome.name),
-                    message: format!("layer[{}].octaves={} fora de 1..=8", layer_idx, layer.octaves),
+                    message: format!(
+                        "layer[{}].octaves={} fora de 1..=8",
+                        layer_idx, layer.octaves
+                    ),
                 });
             }
         }
@@ -1956,7 +1960,7 @@ pub fn compute_average_rgba(rgba_pixels: &[u8]) -> [f32; 4] {
     }
     let mut sum = [0.0f64; 4];
     let mut count = 0u64;
-    for chunk in rgba_pixels.chunks_exact(4) {
+    for chunk in rgba_pixels.as_chunks::<4>().0 {
         if chunk[3] > 0 {
             sum[0] += chunk[0] as f64;
             sum[1] += chunk[1] as f64;
@@ -1985,7 +1989,9 @@ fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {
         pixels.extend_from_slice(&rgba);
     }
     let mut png_bytes = Vec::new();
-    if let Some(buffer) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels.clone()) {
+    if let Some(buffer) =
+        image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels.clone())
+    {
         let mut cursor = std::io::Cursor::new(&mut png_bytes);
         let _ = buffer.write_to(&mut cursor, image::ImageFormat::Png);
     }
@@ -2005,10 +2011,10 @@ fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {
 }
 
 fn strip_mod_prefix<'a>(name: &'a str, mod_id: &str) -> &'a str {
-    if let Some((prefix, rest)) = name.split_once(':') {
-        if prefix == mod_id {
-            return rest;
-        }
+    if let Some((prefix, rest)) = name.split_once(':')
+        && prefix == mod_id
+    {
+        return rest;
     }
     name
 }

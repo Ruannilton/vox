@@ -86,12 +86,18 @@ pub fn update_light_globals(
     }
 
     let origin_cell = [
-        floor_div_i32(camera_position[0].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
-            - (ENTITY_LIGHT_GRID_DIM_X as i32) / 2,
-        floor_div_i32(camera_position[1].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
-            - (ENTITY_LIGHT_GRID_DIM_Y as i32) / 2,
-        floor_div_i32(camera_position[2].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
-            - (ENTITY_LIGHT_GRID_DIM_Z as i32) / 2,
+        floor_div_i32(
+            camera_position[0].floor() as i32,
+            ENTITY_LIGHT_GRID_CELL_SIZE,
+        ) - (ENTITY_LIGHT_GRID_DIM_X as i32) / 2,
+        floor_div_i32(
+            camera_position[1].floor() as i32,
+            ENTITY_LIGHT_GRID_CELL_SIZE,
+        ) - (ENTITY_LIGHT_GRID_DIM_Y as i32) / 2,
+        floor_div_i32(
+            camera_position[2].floor() as i32,
+            ENTITY_LIGHT_GRID_CELL_SIZE,
+        ) - (ENTITY_LIGHT_GRID_DIM_Z as i32) / 2,
         ENTITY_LIGHT_GRID_CELL_SIZE,
     ];
 
@@ -116,9 +122,9 @@ pub fn update_light_globals(
         ],
         entity_grid_origin_cell: origin_cell,
         entity_grid_dims: [
-            ENTITY_LIGHT_GRID_DIM_X as u32,
-            ENTITY_LIGHT_GRID_DIM_Y as u32,
-            ENTITY_LIGHT_GRID_DIM_Z as u32,
+            ENTITY_LIGHT_GRID_DIM_X,
+            ENTITY_LIGHT_GRID_DIM_Y,
+            ENTITY_LIGHT_GRID_DIM_Z,
             ENTITY_LIGHT_GRID_CELL_COUNT as u32,
         ],
         viewport_and_frame: [
@@ -184,7 +190,10 @@ mod tests {
 
     #[test]
     fn light_grid_index_and_pack() {
-        assert_eq!(light_grid_cell_index([0, 0, 0], [1, 2, 3]), Some(1 + 64 * (3 + 64 * 2)));
+        assert_eq!(
+            light_grid_cell_index([0, 0, 0], [1, 2, 3]),
+            Some(1 + 64 * (3 + 64 * 2))
+        );
         assert_eq!(light_grid_cell_index([0, 0, 0], [-1, 0, 0]), None);
         assert_eq!(light_pack_grid_slots(42, 7), 42 | (7 << 16));
         assert_eq!(

@@ -245,7 +245,13 @@ impl FrameGraph {
         has_side_effects: bool,
         telemetry_tag: u32,
     ) -> PassHandle {
-        let handle = self.add_pass(name, QueueType::Graphics, execute, has_side_effects, telemetry_tag);
+        let handle = self.add_pass(
+            name,
+            QueueType::Graphics,
+            execute,
+            has_side_effects,
+            telemetry_tag,
+        );
         let pass = &mut self.passes[handle.0 as usize];
         pass.is_graphics = true;
         pass.render_extent = render_extent;
@@ -329,20 +335,22 @@ impl FrameGraph {
         if current_count >= MAX_COLOR_ATTACHMENTS {
             return INVALID_RESOURCE;
         }
-        let has_producer = self.virtual_resources[resource_handle.0 as usize].producer != INVALID_PASS;
-        let output_handle = if (load_op == vk::AttachmentLoadOp::LOAD || infer_load_op) && has_producer {
-            self.read_write(
-                pass_handle,
-                resource_handle,
-                ResourceUsage::ColorAttachmentReadWrite,
-            )
-        } else {
-            self.write(
-                pass_handle,
-                resource_handle,
-                ResourceUsage::ColorAttachmentWrite,
-            )
-        };
+        let has_producer =
+            self.virtual_resources[resource_handle.0 as usize].producer != INVALID_PASS;
+        let output_handle =
+            if (load_op == vk::AttachmentLoadOp::LOAD || infer_load_op) && has_producer {
+                self.read_write(
+                    pass_handle,
+                    resource_handle,
+                    ResourceUsage::ColorAttachmentReadWrite,
+                )
+            } else {
+                self.write(
+                    pass_handle,
+                    resource_handle,
+                    ResourceUsage::ColorAttachmentWrite,
+                )
+            };
         if output_handle == INVALID_RESOURCE {
             return INVALID_RESOURCE;
         }
@@ -426,7 +434,10 @@ impl FrameGraph {
             .unwrap_or(vk::ImageView::null())
     }
 
-    pub fn get_physical_resource(&self, resource_handle: ResourceHandle) -> Option<&PhysicalResource> {
+    pub fn get_physical_resource(
+        &self,
+        resource_handle: ResourceHandle,
+    ) -> Option<&PhysicalResource> {
         if !self.is_valid_resource(resource_handle) {
             return None;
         }

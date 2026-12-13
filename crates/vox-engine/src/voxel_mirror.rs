@@ -169,10 +169,12 @@ impl MirrorManager {
         if ring_slot < 0 {
             return;
         }
-        if let Some(entry) = self.ring.get_mut(ring_slot as usize) {
-            if entry.used && entry.coord == coord && entry.generation == generation {
-                entry.used = false;
-            }
+        if let Some(entry) = self.ring.get_mut(ring_slot as usize)
+            && entry.used
+            && entry.coord == coord
+            && entry.generation == generation
+        {
+            entry.used = false;
         }
     }
 
@@ -297,7 +299,12 @@ impl MirrorManager {
         })
     }
 
-    pub fn height_get(&self, chunk_coord: ChunkCoordinate, local_x: u32, local_z: u32) -> Option<u16> {
+    pub fn height_get(
+        &self,
+        chunk_coord: ChunkCoordinate,
+        local_x: u32,
+        local_z: u32,
+    ) -> Option<u16> {
         let &page_index = self.pages.get(&chunk_coord)?;
         let page = &self.pool[page_index];
         if page.state != MirrorPageState::Materialized {
@@ -485,7 +492,10 @@ mod tests {
         let mut manager = MirrorManager::new(4, 4);
         let page_index = manager.acquire_page([0, 0, 0]).unwrap();
         manager.fill_empty(page_index, &solid_table);
-        assert_eq!(manager.height_get([0, 0, 0], 4, 9), Some(MIRROR_HEIGHT_EMPTY));
+        assert_eq!(
+            manager.height_get([0, 0, 0], 4, 9),
+            Some(MIRROR_HEIGHT_EMPTY)
+        );
 
         manager.journal_apply([0, 0, 0], [4, 10, 9], 1, &solid_table);
         manager.journal_apply([0, 0, 0], [4, 20, 9], 1, &solid_table);
@@ -512,7 +522,11 @@ mod tests {
         mirror.pool[subsurface_index].ring_slot = sub_slot;
         let all_solid = vec![1u16; CHUNK_VOXEL_COUNT];
         mirror.materialize_from_ring([0, -1, 0], 1, sub_slot, true, &all_solid, &solid_table);
-        assert!(mirror.validate_surface_chunk_readback(&solid_table).is_err());
+        assert!(
+            mirror
+                .validate_surface_chunk_readback(&solid_table)
+                .is_err()
+        );
 
         let surface_index = mirror.acquire_page([0, 0, 0]).unwrap();
         let surf_slot = mirror.try_reserve_ring([0, 0, 0], 1);
@@ -534,6 +548,10 @@ mod tests {
         assert_eq!(report.air_voxels, CHUNK_VOXEL_COUNT - 32 * 32 * 10);
 
         mirror.pool[surface_index].heights[0] = 0;
-        assert!(mirror.validate_surface_chunk_readback(&solid_table).is_err());
+        assert!(
+            mirror
+                .validate_surface_chunk_readback(&solid_table)
+                .is_err()
+        );
     }
 }

@@ -159,7 +159,11 @@ impl Telemetry {
         self.enabled = !self.enabled;
         info!(
             "VS-05: telemetria {}",
-            if self.enabled { "ATIVADA" } else { "DESATIVADA" }
+            if self.enabled {
+                "ATIVADA"
+            } else {
+                "DESATIVADA"
+            }
         );
     }
 
@@ -266,7 +270,12 @@ impl Telemetry {
         if !self.enabled || !self.times_available {
             return;
         }
-        if !self.gfx_slot_submitted.get(frame_index).copied().unwrap_or(false) {
+        if !self
+            .gfx_slot_submitted
+            .get(frame_index)
+            .copied()
+            .unwrap_or(false)
+        {
             return;
         }
         let Some(&pool) = self.gfx_pools.get(frame_index) else {
@@ -301,7 +310,7 @@ impl Telemetry {
         }
 
         if let Some(frame_spans) = self.pending_gpu_spans.get_mut(frame_index) {
-            let drained: Vec<(u32, u32, TracyGpuSpan)> = frame_spans.drain(..).collect();
+            let drained: Vec<(u32, u32, TracyGpuSpan)> = std::mem::take(frame_spans);
             if query_ok && !drained.is_empty() {
                 let mut completed = Vec::with_capacity(drained.len());
                 let mut latest_ts: Option<i64> = None;
@@ -417,13 +426,20 @@ impl Telemetry {
                     block_count: budget.statistics.blockCount,
                     allocation_count: budget.statistics.allocationCount,
                 };
-                total_alloc_bytes = total_alloc_bytes.saturating_add(budget.statistics.allocationBytes);
+                total_alloc_bytes =
+                    total_alloc_bytes.saturating_add(budget.statistics.allocationBytes);
                 total_block_bytes = total_block_bytes.saturating_add(budget.statistics.blockBytes);
             }
             let tracked = vox_tracy::memory_summary().vram.live_bytes;
             vox_tracy::plot_f64("VRAM/TrackedMiB", (tracked as f64) / 1_048_576.0);
-            vox_tracy::plot_f64("VRAM/VmaAllocatedMiB", (total_alloc_bytes as f64) / 1_048_576.0);
-            vox_tracy::plot_f64("VRAM/VmaBlocksMiB", (total_block_bytes as f64) / 1_048_576.0);
+            vox_tracy::plot_f64(
+                "VRAM/VmaAllocatedMiB",
+                (total_alloc_bytes as f64) / 1_048_576.0,
+            );
+            vox_tracy::plot_f64(
+                "VRAM/VmaBlocksMiB",
+                (total_block_bytes as f64) / 1_048_576.0,
+            );
             if self.heap_count > 0 {
                 vox_tracy::plot_f64(
                     "VRAM/Heap0UsedMiB",
@@ -526,7 +542,11 @@ fn format_snapshot_json(
     out.push_str("},\n");
     out.push_str("  \"heaps\": [\n");
     for (heap_index, sample) in heaps.iter().enumerate() {
-        let comma = if heap_index + 1 < heaps.len() { "," } else { "" };
+        let comma = if heap_index + 1 < heaps.len() {
+            ","
+        } else {
+            ""
+        };
         out.push_str(&format!(
             "    {{\"heap\": {}, \"used_mib\": {:.1}, \"budget_mib\": {:.1}, \"block_mib\": {:.1}, \"allocation_mib\": {:.1}, \"blocks\": {}, \"allocations\": {}}}{}\n",
             heap_index,

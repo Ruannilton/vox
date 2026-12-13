@@ -119,7 +119,8 @@ pub fn validate_worldgen_slang(project: &ModProject) -> SlangValidationResult {
     let Some(slangc_path) = resolve_slangc_path() else {
         return SlangValidationResult {
             success: false,
-            log: "slangc nao encontrado (verifique VULKAN_SDK, bin/slangc.exe ou PATH).".to_string(),
+            log: "slangc nao encontrado (verifique VULKAN_SDK, bin/slangc.exe ou PATH)."
+                .to_string(),
             detected_generators,
             detected_pipelines,
         };
@@ -127,7 +128,8 @@ pub fn validate_worldgen_slang(project: &ModProject) -> SlangValidationResult {
     let Some(base_shaders_dir) = resolve_engine_shaders_dir() else {
         return SlangValidationResult {
             success: false,
-            log: "Diretorio de shaders base da engine (worldgen_api.slang) nao encontrado.".to_string(),
+            log: "Diretorio de shaders base da engine (worldgen_api.slang) nao encontrado."
+                .to_string(),
             detected_generators,
             detected_pipelines,
         };
@@ -339,12 +341,12 @@ fn unqualified_type_name(canonical: &str) -> &str {
 }
 
 fn resolve_slangc_path() -> Option<PathBuf> {
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let local = dir.join("slangc.exe");
-            if local.is_file() {
-                return Some(local);
-            }
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let local = dir.join("slangc.exe");
+        if local.is_file() {
+            return Some(local);
         }
     }
     if let Ok(vulkan_sdk) = env::var("VULKAN_SDK") {
@@ -366,12 +368,12 @@ fn resolve_engine_shaders_dir() -> Option<PathBuf> {
         PathBuf::from("../../src/assets/shaders"),
         PathBuf::from("../../bin/shaders"),
     ];
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("shaders"));
-            candidates.push(dir.join("../../src/assets/shaders"));
-            candidates.push(dir.join("../../bin/shaders"));
-        }
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("shaders"));
+        candidates.push(dir.join("../../src/assets/shaders"));
+        candidates.push(dir.join("../../bin/shaders"));
     }
     for candidate in candidates {
         if candidate.join("worldgen_api.slang").is_file()

@@ -1,8 +1,8 @@
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -67,8 +67,7 @@ pub fn render_structures_tab(
     let sim_tick_count = app.sim_tick_count;
     let sim_seed = app.sim_seed;
     let sim_logs_text = if app.sim_event_logs.is_empty() {
-        "Logs de simulacao: clique em on_generate, on_load, Play ou Habilitar Gameplay."
-            .to_string()
+        "Logs de simulacao: clique em on_generate, on_load, Play ou Habilitar Gameplay.".to_string()
     } else {
         app.sim_event_logs.join("\n")
     };
@@ -80,11 +79,9 @@ pub fn render_structures_tab(
         .and_then(|name| app.block_icons.get(name).cloned());
     let active_brush_swatch = active_brush.as_deref().map(|name| {
         let rgba = app.project.block_preview_color(name);
-        rgb(
-            (((rgba[0] * 255.0) as u32) << 16)
-                | (((rgba[1] * 255.0) as u32) << 8)
-                | ((rgba[2] * 255.0) as u32),
-        )
+        rgb((((rgba[0] * 255.0) as u32) << 16)
+            | (((rgba[1] * 255.0) as u32) << 8)
+            | ((rgba[2] * 255.0) as u32))
     });
     let mirror_x = app.mirror_x;
     let mirror_z = app.mirror_z;
@@ -314,13 +311,11 @@ pub fn render_structures_tab(
                                         .project
                                         .static_structures
                                         .get_mut(this.selected_structure_index)
-                                    {
-                                        if this.structure_history.undo(&mut s.voxels) {
+                                        && this.structure_history.undo(&mut s.voxels) {
                                             this.mark_project_dirty();
                                             this.structure_preview_dirty = true;
                                             cx.notify();
                                         }
-                                    }
                                 })),
                         )
                         .child(
@@ -331,13 +326,11 @@ pub fn render_structures_tab(
                                         .project
                                         .static_structures
                                         .get_mut(this.selected_structure_index)
-                                    {
-                                        if this.structure_history.redo(&mut s.voxels) {
+                                        && this.structure_history.redo(&mut s.voxels) {
                                             this.mark_project_dirty();
                                             this.structure_preview_dirty = true;
                                             cx.notify();
                                         }
-                                    }
                                 })),
                         )
                         .child(
@@ -435,30 +428,27 @@ pub fn render_structures_tab(
                         .on_mouse_up(
                             MouseButton::Right,
                             cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                                if this.gameplay_mode {
-                                    if let Some(start_pos) = this.gameplay_right_press_pos.take() {
+                                if this.gameplay_mode
+                                    && let Some(start_pos) = this.gameplay_right_press_pos.take() {
                                         let dx: f32 = (event.position.x - start_pos.x).into();
                                         let dy: f32 = (event.position.y - start_pos.y).into();
                                         if this.drag_mode == DragMode::None
                                             && (dx * dx + dy * dy).sqrt() < 6.0
-                                        {
-                                            if let Some(hit) =
+                                            && let Some(hit) =
                                                 pick_voxel_at_point(this, event.position)
                                                     .or_else(|| pick_voxel_at_point(this, start_pos))
                                             {
                                                 this.hover_hit = Some(hit);
                                                 this.gameplay_place_voxel(hit.adjacent, cx);
                                             }
-                                        }
                                     }
-                                }
                                 this.drag_mode = DragMode::None;
                                 this.last_pointer_pos = None;
                             }),
                         )
                         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                            if this.gameplay_mode && this.drag_mode == DragMode::None {
-                                if let Some(start_pos) = this.gameplay_right_press_pos {
+                            if this.gameplay_mode && this.drag_mode == DragMode::None
+                                && let Some(start_pos) = this.gameplay_right_press_pos {
                                     let dx: f32 = (event.position.x - start_pos.x).into();
                                     let dy: f32 = (event.position.y - start_pos.y).into();
                                     if (dx * dx + dy * dy).sqrt() >= 6.0 {
@@ -466,7 +456,6 @@ pub fn render_structures_tab(
                                         this.last_pointer_pos = Some(event.position);
                                     }
                                 }
-                            }
                             match this.drag_mode {
                                 DragMode::OrbitStructure => {
                                     if let Some(prev) = this.last_pointer_pos {
@@ -986,25 +975,21 @@ fn render_structure_properties(
                         .when(!available_scripts.is_empty(), |container| {
                             container
                                 .child(Label::new("Ou associar existente:").text_xs())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_1()
-                                        .children(available_scripts.into_iter().enumerate().map(
-                                            |(idx, script_name)| {
-                                                let label = script_name.clone();
-                                                Button::new(("struct-assoc-script", idx))
-                                                    .label(label)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.associate_script_to_selected_structure(
-                                                            script_name.clone(),
-                                                            cx,
-                                                        );
-                                                    }))
-                                            },
-                                        )),
-                                )
+                                .child(div().flex().flex_wrap().gap_1().children(
+                                    available_scripts.into_iter().enumerate().map(
+                                        |(idx, script_name)| {
+                                            let label = script_name.clone();
+                                            Button::new(("struct-assoc-script", idx))
+                                                .label(label)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.associate_script_to_selected_structure(
+                                                        script_name.clone(),
+                                                        cx,
+                                                    );
+                                                }))
+                                        },
+                                    ),
+                                ))
                         })
                         .into_any_element()
                 })
@@ -1114,12 +1099,12 @@ fn render_procedural_structure_properties(
                 .label("Rotacao Aleatoria (random_yaw)")
                 .checked(structure.random_yaw)
                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                    if let SelectedStructureKind::Procedural(idx) = this.selected_structure {
-                        if let Some(p) = this.project.procedural_structures.get_mut(idx) {
-                            p.random_yaw = *checked;
-                            this.mark_project_dirty();
-                            cx.notify();
-                        }
+                    if let SelectedStructureKind::Procedural(idx) = this.selected_structure
+                        && let Some(p) = this.project.procedural_structures.get_mut(idx)
+                    {
+                        p.random_yaw = *checked;
+                        this.mark_project_dirty();
+                        cx.notify();
                     }
                 })),
         )
@@ -1130,21 +1115,21 @@ fn render_procedural_structure_properties(
                 .label(ev_name)
                 .checked(enabled)
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                    if let SelectedStructureKind::Procedural(idx) = this.selected_structure {
-                        if let Some(p) = this.project.procedural_structures.get_mut(idx) {
-                            if *checked {
-                                if !p.events.iter().any(|e| e == ev_name) {
-                                    p.events.push(ev_name.to_string());
-                                }
-                                if ev_name == "on_tick" && p.tick_interval_ms == 0 {
-                                    p.tick_interval_ms = this.sim_tick_period_ms.max(50);
-                                }
-                            } else {
-                                p.events.retain(|e| e != ev_name);
+                    if let SelectedStructureKind::Procedural(idx) = this.selected_structure
+                        && let Some(p) = this.project.procedural_structures.get_mut(idx)
+                    {
+                        if *checked {
+                            if !p.events.iter().any(|e| e == ev_name) {
+                                p.events.push(ev_name.to_string());
                             }
-                            this.mark_project_dirty();
-                            cx.notify();
+                            if ev_name == "on_tick" && p.tick_interval_ms == 0 {
+                                p.tick_interval_ms = this.sim_tick_period_ms.max(50);
+                            }
+                        } else {
+                            p.events.retain(|e| e != ev_name);
                         }
+                        this.mark_project_dirty();
+                        cx.notify();
                     }
                 }))
         }))
@@ -1244,79 +1229,94 @@ fn render_procedural_structure_properties(
                         .when(!available_scripts.is_empty(), |container| {
                             container
                                 .child(Label::new("Ou associar existente:").text_xs())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_1()
-                                        .children(available_scripts.into_iter().enumerate().map(
-                                            |(idx, script_name)| {
-                                                let label = script_name.clone();
-                                                Button::new(("proc-assoc-script", idx))
-                                                    .label(label)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.associate_script_to_selected_structure(
-                                                            script_name.clone(),
-                                                            cx,
-                                                        );
-                                                    }))
-                                            },
-                                        )),
-                                )
+                                .child(div().flex().flex_wrap().gap_1().children(
+                                    available_scripts.into_iter().enumerate().map(
+                                        |(idx, script_name)| {
+                                            let label = script_name.clone();
+                                            Button::new(("proc-assoc-script", idx))
+                                                .label(label)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.associate_script_to_selected_structure(
+                                                        script_name.clone(),
+                                                        cx,
+                                                    );
+                                                }))
+                                        },
+                                    ),
+                                ))
                         })
                         .into_any_element()
                 }),
         )
         .child(Label::new("Paleta (chave -> bloco)").text_sm())
-        .children(palette_entries.into_iter().enumerate().map(|(idx, (k, v))| {
-            let key_del = k.clone();
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_1()
-                .child(Label::new(format!("{} -> {}", k, v)).text_xs())
-                .child(
-                    Button::new(("proc-pal-del", idx))
-                        .label("X")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let SelectedStructureKind::Procedural(pidx) = this.selected_structure
-                            {
-                                if let Some(p) = this.project.procedural_structures.get_mut(pidx) {
-                                    p.palette.remove(&key_del);
-                                    this.mark_project_dirty();
-                                    cx.notify();
-                                }
-                            }
-                        })),
-                )
-        }))
+        .children(
+            palette_entries
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (k, v))| {
+                    let key_del = k.clone();
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(Label::new(format!("{} -> {}", k, v)).text_xs())
+                        .child(
+                            Button::new(("proc-pal-del", idx))
+                                .label("X")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let SelectedStructureKind::Procedural(pidx) =
+                                        this.selected_structure
+                                        && let Some(p) =
+                                            this.project.procedural_structures.get_mut(pidx)
+                                    {
+                                        p.palette.remove(&key_del);
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                }),
+        )
         .child(
             div()
                 .flex()
                 .gap_1()
-                .child(div().flex_1().child(Input::new(&app.proc_palette_key_input)))
-                .child(div().flex_1().child(Input::new(&app.proc_palette_block_input)))
                 .child(
-                    Button::new("proc-pal-add")
-                        .label("+")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let key = this.proc_palette_key_input.read(cx).value().trim().to_string();
-                            let blk = this.proc_palette_block_input.read(cx).value().trim().to_string();
-                            if !key.is_empty() && !blk.is_empty() {
-                                if let SelectedStructureKind::Procedural(pidx) =
-                                    this.selected_structure
-                                {
-                                    if let Some(p) = this.project.procedural_structures.get_mut(pidx)
-                                    {
-                                        p.palette.insert(key, blk);
-                                        this.mark_project_dirty();
-                                        cx.notify();
-                                    }
-                                }
-                            }
-                        })),
-                ),
+                    div()
+                        .flex_1()
+                        .child(Input::new(&app.proc_palette_key_input)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .child(Input::new(&app.proc_palette_block_input)),
+                )
+                .child(Button::new("proc-pal-add").label("+").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let key = this
+                            .proc_palette_key_input
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .to_string();
+                        let blk = this
+                            .proc_palette_block_input
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .to_string();
+                        if !key.is_empty()
+                            && !blk.is_empty()
+                            && let SelectedStructureKind::Procedural(pidx) = this.selected_structure
+                            && let Some(p) = this.project.procedural_structures.get_mut(pidx)
+                        {
+                            p.palette.insert(key, blk);
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    },
+                ))),
         )
         .child(Label::new("Parametros (chave -> float)").text_sm())
         .children(param_entries.into_iter().enumerate().map(|(idx, (k, v))| {
@@ -1332,12 +1332,11 @@ fn render_procedural_structure_properties(
                         .label("X")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let SelectedStructureKind::Procedural(pidx) = this.selected_structure
+                                && let Some(p) = this.project.procedural_structures.get_mut(pidx)
                             {
-                                if let Some(p) = this.project.procedural_structures.get_mut(pidx) {
-                                    p.params.remove(&key_del);
-                                    this.mark_project_dirty();
-                                    cx.notify();
-                                }
+                                p.params.remove(&key_del);
+                                this.mark_project_dirty();
+                                cx.notify();
                             }
                         })),
                 )
@@ -1347,27 +1346,36 @@ fn render_procedural_structure_properties(
                 .flex()
                 .gap_1()
                 .child(div().flex_1().child(Input::new(&app.proc_param_key_input)))
-                .child(div().w(px(72.0)).child(Input::new(&app.proc_param_value_input)))
+                .child(
+                    div()
+                        .w(px(72.0))
+                        .child(Input::new(&app.proc_param_value_input)),
+                )
                 .child(
                     Button::new("proc-param-add")
                         .label("+")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let key = this.proc_param_key_input.read(cx).value().trim().to_string();
-                            let raw_val = this.proc_param_value_input.read(cx).value().trim().to_string();
-                            if !key.is_empty() {
-                                if let Ok(val) = raw_val.parse::<f32>() {
-                                    if let SelectedStructureKind::Procedural(pidx) =
-                                        this.selected_structure
-                                    {
-                                        if let Some(p) =
-                                            this.project.procedural_structures.get_mut(pidx)
-                                        {
-                                            p.params.insert(key, val);
-                                            this.mark_project_dirty();
-                                            cx.notify();
-                                        }
-                                    }
-                                }
+                            let key = this
+                                .proc_param_key_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            let raw_val = this
+                                .proc_param_value_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            if !key.is_empty()
+                                && let Ok(val) = raw_val.parse::<f32>()
+                                && let SelectedStructureKind::Procedural(pidx) =
+                                    this.selected_structure
+                                && let Some(p) = this.project.procedural_structures.get_mut(pidx)
+                            {
+                                p.params.insert(key, val);
+                                this.mark_project_dirty();
+                                cx.notify();
                             }
                         })),
                 ),
@@ -1417,11 +1425,10 @@ fn handle_structure_left_click(app: &mut VoxModStudioApp, position: Point<Pixels
                 .project
                 .static_structures
                 .get(app.selected_structure_index)
+                && let Some(blk) = s.get(hit.voxel[0], hit.voxel[1], hit.voxel[2])
             {
-                if let Some(blk) = s.get(hit.voxel[0], hit.voxel[1], hit.voxel[2]) {
-                    app.brush_block = Some(blk.to_string());
-                    app.status_message = format!("Conta-gotas: '{}'", blk);
-                }
+                app.brush_block = Some(blk.to_string());
+                app.status_message = format!("Conta-gotas: '{}'", blk);
             }
         }
         VoxelTool::BoxFill | VoxelTool::BoxErase => {
@@ -1457,14 +1464,7 @@ fn handle_structure_left_click(app: &mut VoxModStudioApp, position: Point<Pixels
                 .get_mut(app.selected_structure_index)
             {
                 let snapshot = s.voxels.clone();
-                if apply_tool_at(
-                    s,
-                    tool,
-                    hit,
-                    brush.as_deref(),
-                    app.mirror_x,
-                    app.mirror_z,
-                ) {
+                if apply_tool_at(s, tool, hit, brush.as_deref(), app.mirror_x, app.mirror_z) {
                     app.structure_history.push(snapshot);
                     app.mark_project_dirty();
                     app.structure_preview_dirty = true;

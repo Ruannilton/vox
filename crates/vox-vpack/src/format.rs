@@ -267,8 +267,16 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     let structure_palette_count = cursor.read_u32()?;
     let structure_param_count = cursor.read_u32()?;
     let biome_structure_count = cursor.read_u32()?;
-    let wasm_module_count = if has_wasm_field { cursor.read_u32()? } else { 0 };
-    let worldgen_module_count = if has_worldgen_field { cursor.read_u32()? } else { 0 };
+    let wasm_module_count = if has_wasm_field {
+        cursor.read_u32()?
+    } else {
+        0
+    };
+    let worldgen_module_count = if has_worldgen_field {
+        cursor.read_u32()?
+    } else {
+        0
+    };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
     let texture_layers = cursor.read_u32()?;
@@ -525,7 +533,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 (header.worldgen_module_count as usize) * 2,
             )?;
             let mut wg_modules = Vec::with_capacity(header.worldgen_module_count as usize);
-            for chunk in wg_pairs.chunks_exact(2) {
+            for chunk in wg_pairs.as_chunks::<2>().0 {
                 wg_modules.push(VpackWorldgenModule {
                     module_name: chunk[0].clone(),
                     slang_source: chunk[1].clone(),
@@ -674,7 +682,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
 
 fn decode_legacy_biome_definitions(raw_bytes: &[u8], count: usize) -> Vec<BiomeDefinition> {
     let mut output = Vec::with_capacity(count);
-    for chunk in raw_bytes.chunks_exact(48).take(count) {
+    for chunk in raw_bytes.as_chunks::<48>().0.iter().take(count) {
         let mut padded = [0u8; 64];
         padded[..48].copy_from_slice(chunk);
         output.push(bytemuck::pod_read_unaligned(&padded));
@@ -723,11 +731,19 @@ fn range_within_bounds(offset: u64, size: u64, total_size: u64) -> bool {
         .is_some_and(|end| end <= total_size)
 }
 
-fn validate_section_size(header: &VpackHeader, section_id: VpackSectionId, expected_bytes: u64) -> bool {
+fn validate_section_size(
+    header: &VpackHeader,
+    section_id: VpackSectionId,
+    expected_bytes: u64,
+) -> bool {
     header.sections[section_id as usize].size == expected_bytes
 }
 
-fn section_bytes<'a>(raw_bytes: &'a [u8], header: &VpackHeader, section_id: VpackSectionId) -> &'a [u8] {
+fn section_bytes<'a>(
+    raw_bytes: &'a [u8],
+    header: &VpackHeader,
+    section_id: VpackSectionId,
+) -> &'a [u8] {
     let section_info = header.sections[section_id as usize];
     let start = section_info.offset as usize;
     let end = start + section_info.size as usize;
@@ -769,7 +785,10 @@ fn decode_string_table(raw_bytes: &[u8], expected_count: usize) -> Result<Vec<St
     Ok(output)
 }
 
-fn decode_mod_manifests(raw_bytes: &[u8], mod_count: usize) -> Result<Vec<VpackModInfo>, VpackError> {
+fn decode_mod_manifests(
+    raw_bytes: &[u8],
+    mod_count: usize,
+) -> Result<Vec<VpackModInfo>, VpackError> {
     let pairs = decode_string_table(raw_bytes, mod_count * 2)?;
     let mut output = Vec::with_capacity(mod_count);
     for index in 0..mod_count {
@@ -833,7 +852,8 @@ mod tests {
     fn decode_real_game_vpack_and_reject_crc_corruption() {
         let pack_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
         let mut raw_bytes = std::fs::read(&pack_path).expect("bin/game.vpack deve existir");
-        let decoded = decode_vpack(&raw_bytes).expect("decode_vpack deve decodificar bin/game.vpack");
+        let decoded =
+            decode_vpack(&raw_bytes).expect("decode_vpack deve decodificar bin/game.vpack");
 
         assert_eq!(decoded.mods.len(), 1);
         assert_eq!(decoded.mods[0].mod_id, "core");
@@ -852,7 +872,10 @@ mod tests {
         let last_index = raw_bytes.len() - 1;
         raw_bytes[last_index] ^= 0x55;
         let corrupt_result = decode_vpack(&raw_bytes);
-        assert!(matches!(corrupt_result, Err(VpackError::CrcMismatch { .. })));
+        assert!(matches!(
+            corrupt_result,
+            Err(VpackError::CrcMismatch { .. })
+        ));
     }
 
     #[test]
@@ -865,7 +888,8 @@ mod tests {
         section.extend_from_slice(&(wasm.len() as u32).to_le_bytes());
         section.extend_from_slice(&wasm);
 
-        let decoded = decode_wasm_modules_section(&section, 1).expect("deve decodificar modulo wasm");
+        let decoded =
+            decode_wasm_modules_section(&section, 1).expect("deve decodificar modulo wasm");
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].handler_name, "meu_mod:pillar");
         assert_eq!(decoded[0].wasm_bytes, wasm);

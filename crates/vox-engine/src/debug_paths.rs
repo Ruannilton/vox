@@ -45,11 +45,15 @@ mod tests {
     fn debug_paths_creates_expected_subdirectories() {
         let temp_root = std::env::temp_dir().join("vox_engine_test_debug_paths");
         let _ = fs::remove_dir_all(&temp_root);
-        let paths = DebugPaths::init_under(&temp_root, "0.1.61").expect("init_under deve funcionar");
+        let paths =
+            DebugPaths::init_under(&temp_root, "0.1.61").expect("init_under deve funcionar");
         assert!(paths.telemetry_directory.is_dir());
         assert!(paths.events_directory.is_dir());
         assert!(paths.tracy_directory.is_dir());
-        assert_eq!(paths.log_path, temp_root.join("debug").join("0.1.61").join("log.txt"));
+        assert_eq!(
+            paths.log_path,
+            temp_root.join("debug").join("0.1.61").join("log.txt")
+        );
         let _ = fs::remove_dir_all(&temp_root);
     }
 }

@@ -406,9 +406,8 @@ fn finalize_compiler_output(
     match inspect_wasm_exports(&wasm_bytes) {
         Ok(summary) => {
             if !summary.has_memory {
-                combined_log.push_str(
-                    "ERRO: o .wasm compilado nao exporta memoria linear 'memory'.\n",
-                );
+                combined_log
+                    .push_str("ERRO: o .wasm compilado nao exporta memoria linear 'memory'.\n");
                 return CompileScriptResult {
                     wasm_bytes: None,
                     export_summary: Some(summary),

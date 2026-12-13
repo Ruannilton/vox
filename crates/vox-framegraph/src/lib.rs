@@ -330,7 +330,8 @@ mod tests {
             },
             1,
         );
-        let compute_pass = graph_async.add_pass("async_cull", QueueType::AsyncCompute, None, false, 0);
+        let compute_pass =
+            graph_async.add_pass("async_cull", QueueType::AsyncCompute, None, false, 0);
         let v1 = graph_async.write(compute_pass, buf, ResourceUsage::ComputeWrite);
         let gfx_pass = graph_async.add_pass("draw", QueueType::Graphics, None, false, 0);
         let _ = graph_async.read(gfx_pass, v1, ResourceUsage::IndirectRead);
@@ -436,24 +437,57 @@ mod tests {
 
     #[test]
     fn test_find_compatible_block_alignment_and_memory_type() {
-        let mut block = AliasedMemoryBlock::new_cpu_block(ResourceKind::Buffer, false, 4096, 16, 0b0101);
+        let mut block =
+            AliasedMemoryBlock::new_cpu_block(ResourceKind::Buffer, false, 4096, 16, 0b0101);
         block.occupied_ranges.push([0, 2]);
         let blocks = vec![block];
 
         assert_eq!(
-            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b0001, [3, 5]),
+            find_compatible_block(
+                &blocks,
+                ResourceKind::Buffer,
+                false,
+                2048,
+                16,
+                0b0001,
+                [3, 5]
+            ),
             0
         );
         assert_eq!(
-            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 64, 0b0001, [3, 5]),
+            find_compatible_block(
+                &blocks,
+                ResourceKind::Buffer,
+                false,
+                2048,
+                64,
+                0b0001,
+                [3, 5]
+            ),
             INVALID_BLOCK
         );
         assert_eq!(
-            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b1000, [3, 5]),
+            find_compatible_block(
+                &blocks,
+                ResourceKind::Buffer,
+                false,
+                2048,
+                16,
+                0b1000,
+                [3, 5]
+            ),
             INVALID_BLOCK
         );
         assert_eq!(
-            find_compatible_block(&blocks, ResourceKind::Buffer, false, 2048, 16, 0b0001, [2, 4]),
+            find_compatible_block(
+                &blocks,
+                ResourceKind::Buffer,
+                false,
+                2048,
+                16,
+                0b0001,
+                [2, 4]
+            ),
             INVALID_BLOCK
         );
     }
@@ -492,7 +526,8 @@ mod tests {
 
         let voxel_spv_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/voxel.spv");
         let voxel_bytes = std::fs::read(&voxel_spv_path).expect("bin/voxel.spv deve existir");
-        let voxel_summary = reflect_spirv(&voxel_bytes).expect("reflexao de voxel.spv deve suceder");
+        let voxel_summary =
+            reflect_spirv(&voxel_bytes).expect("reflexao de voxel.spv deve suceder");
         assert!(!voxel_summary.bindings.is_empty());
     }
 }

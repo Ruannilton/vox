@@ -268,7 +268,10 @@ impl VoxelEngine {
             Mutex::new(PublishSnapshotSlot {
                 meta: WorldSnapshotMeta::default(),
                 visible_entries: vec![VisibleChunk::default(); visible_capacity],
-                coarse_visible_entries: vec![VisibleCoarseChunk::default(); coarse_visible_capacity],
+                coarse_visible_entries: vec![
+                    VisibleCoarseChunk::default();
+                    coarse_visible_capacity
+                ],
                 active_leases: AtomicI32::new(0),
             })
         });
@@ -284,7 +287,10 @@ impl VoxelEngine {
             MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(assets));
         let registered_wasm = multiblock_registry.register_wasm_modules(&assets.wasm_modules);
         if registered_wasm > 0 {
-            info!("Wasm mods registrados no MultiblockRegistry: {}", registered_wasm);
+            info!(
+                "Wasm mods registrados no MultiblockRegistry: {}",
+                registered_wasm
+            );
         }
 
         let shared = Arc::new(VoxelEngineShared {
@@ -643,7 +649,7 @@ impl VoxelEngine {
             return WorldSnapshotMeta::default();
         };
 
-        let meta = {
+        {
             let slot_guard = self.shared.publish_slots[index].lock();
             let meta = slot_guard.meta;
             if meta.camera_chunk != camera_chunk || frame_value > meta.published_frame + 2 {
@@ -681,8 +687,7 @@ impl VoxelEngine {
             }
             slot_guard.active_leases.fetch_sub(1, Ordering::AcqRel);
             meta
-        };
-        meta
+        }
     }
 
     pub fn stop_workers(&mut self) {
@@ -780,15 +785,14 @@ pub(crate) fn full_link_slot_neighbors(
             coordinate[1] + offset[1],
             coordinate[2] + offset[2],
         ];
-        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate) {
-            if neighbor_record.state == ChunkState::Cached
-                || neighbor_record.state == ChunkState::Renderable
-            {
-                state.slot_neighbors[slot_index as usize][direction] =
-                    neighbor_record.storage_slot_index;
-                state.slot_neighbors[neighbor_record.storage_slot_index as usize]
-                    [OPPOSITE_NEIGHBOR_INDEX[direction]] = slot_index;
-            }
+        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate)
+            && (neighbor_record.state == ChunkState::Cached
+                || neighbor_record.state == ChunkState::Renderable)
+        {
+            state.slot_neighbors[slot_index as usize][direction] =
+                neighbor_record.storage_slot_index;
+            state.slot_neighbors[neighbor_record.storage_slot_index as usize]
+                [OPPOSITE_NEIGHBOR_INDEX[direction]] = slot_index;
         }
     }
 }
@@ -804,18 +808,16 @@ pub(crate) fn full_unlink_slot_neighbors(
             coordinate[1] + offset[1],
             coordinate[2] + offset[2],
         ];
-        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate) {
-            if neighbor_record.state == ChunkState::Cached
-                || neighbor_record.state == ChunkState::Renderable
+        if let Some(&neighbor_record) = state.active_chunks.get(&neighbor_coordinate)
+            && (neighbor_record.state == ChunkState::Cached
+                || neighbor_record.state == ChunkState::Renderable)
+        {
+            let opposite_direction = OPPOSITE_NEIGHBOR_INDEX[direction];
+            if state.slot_neighbors[neighbor_record.storage_slot_index as usize][opposite_direction]
+                == slot_index
             {
-                let opposite_direction = OPPOSITE_NEIGHBOR_INDEX[direction];
-                if state.slot_neighbors[neighbor_record.storage_slot_index as usize]
-                    [opposite_direction]
-                    == slot_index
-                {
-                    state.slot_neighbors[neighbor_record.storage_slot_index as usize]
-                        [opposite_direction] = NEIGHBOR_SLOT_INVALID;
-                }
+                state.slot_neighbors[neighbor_record.storage_slot_index as usize]
+                    [opposite_direction] = NEIGHBOR_SLOT_INVALID;
             }
         }
     }
@@ -834,12 +836,9 @@ pub(crate) fn light_grid_publish(
     let local_x = coordinate[0] - light_grid_min[0];
     let local_y = coordinate[1] - light_grid_min[1];
     let local_z = coordinate[2] - light_grid_min[2];
-    if local_x < 0
-        || local_x >= LIGHT_GRID_DIM_X
-        || local_y < 0
-        || local_y >= LIGHT_GRID_DIM_Y
-        || local_z < 0
-        || local_z >= LIGHT_GRID_DIM_Z
+    if !(0..LIGHT_GRID_DIM_X).contains(&local_x)
+        || !(0..LIGHT_GRID_DIM_Y).contains(&local_y)
+        || !(0..LIGHT_GRID_DIM_Z).contains(&local_z)
     {
         return;
     }
@@ -916,20 +915,21 @@ mod tests {
 
     #[test]
     fn test_chunk_coordinate_pack_and_floor_div() {
-        let samples = [
-            [0, 0, 0],
-            [12, -3, 45],
-            [-128, -1, -512],
-            [1024, 64, -2048],
-        ];
+        let samples = [[0, 0, 0], [12, -3, 45], [-128, -1, -512], [1024, 64, -2048]];
         for coordinate in samples {
-            assert_eq!(unpack_chunk_coordinate(pack_chunk_coordinate(coordinate)), coordinate);
+            assert_eq!(
+                unpack_chunk_coordinate(pack_chunk_coordinate(coordinate)),
+                coordinate
+            );
         }
         assert_eq!(floor_div_i32(-1, 32), -1);
         assert_eq!(floor_div_i32(-32, 32), -1);
         assert_eq!(floor_div_i32(-33, 32), -2);
         assert_eq!(chunk_coordinate_from_world([-0.1, 31.9, 32.0]), [-1, 0, 1]);
         assert_eq!(task_bucket_index([0, 0, 0], [0, 0, 0]), 0);
-        assert_eq!(task_bucket_index([1000, 0, 0], [0, 0, 0]), TASK_DISTANCE_BUCKET_COUNT - 1);
+        assert_eq!(
+            task_bucket_index([1000, 0, 0], [0, 0, 0]),
+            TASK_DISTANCE_BUCKET_COUNT - 1
+        );
     }
 }

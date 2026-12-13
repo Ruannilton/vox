@@ -1,0 +1,395 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ash::vk::{self, Format};
+use tracing::error;
+use vox_engine::cli::CliOptions;
+use vox_engine::config::Config;
+use vox_engine::gpu_crash_dump::GpuCrashDump;
+use vox_engine::render_graph_bridge::RenderTargets;
+use vox_engine::telemetry::Telemetry;
+use vox_engine::voxel_assets::VoxelAssets;
+use vox_engine::voxel_engine::VoxelEngine;
+use vox_engine::voxel_entity_light::VoxelEntityLight;
+use vox_engine::voxel_gpu::VoxelGpu;
+use vox_engine::voxel_hiz::VoxelHiZ;
+use vox_engine::voxel_rt::VoxelRt;
+use vox_engine::vulkan::{GpuContext, SwapchainState};
+use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
+use winit::dpi::LogicalSize;
+use winit::event_loop::ActiveEventLoop;
+use winit::window::Window;
+
+use crate::ENGINE_VERSION;
+use crate::voxapp::VoxApp;
+use crate::voxapp::utils::resolve_pack_path;
+
+pub(crate) struct EngineState {
+    pub(crate) window: Window,
+    pub(crate) gpu: Arc<GpuContext>,
+    pub(crate) swapchain: SwapchainState,
+    pub(crate) voxel_assets: VoxelAssets,
+    pub(crate) voxel_gpu: VoxelGpu,
+    pub(crate) voxel_hiz: VoxelHiZ,
+    pub(crate) voxel_entity_light: VoxelEntityLight,
+    pub(crate) voxel_rt: VoxelRt,
+    pub(crate) telemetry: Telemetry,
+    pub(crate) gpu_crash_dump: GpuCrashDump,
+    pub(crate) voxel_engine: VoxelEngine,
+    pub(crate) render_targets: Vec<RenderTargets>,
+    pub(crate) ui_system: UiSystem,
+}
+
+impl EngineState {
+    pub fn new(
+        vox_app: &mut VoxApp,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let window = Self::init_window(event_loop)?;
+
+        let gpu = Self::init_gpu(&window, &vox_app.config, &vox_app.cli, event_loop)?;
+
+        let gpu_crash_dump = Self::init_gpu_crash_dump(&gpu)?;
+
+        let swapchain = Self::init_swapchain(&window, &gpu, event_loop)?;
+
+        let mut voxel_assets = Self::init_voxel_assets(&vox_app.config, &vox_app.cli, event_loop)?;
+
+        let voxel_gpu = Self::init_voxel_gpu(
+            &gpu,
+            &vox_app.config,
+            &vox_app.shader_dir,
+            swapchain.format,
+            event_loop,
+            &voxel_assets,
+        )?;
+
+        voxel_assets.release_upload_staging();
+
+        let voxel_hiz = Self::init_voxel_hiz(
+            &gpu,
+            &vox_app.config,
+            &vox_app.shader_dir,
+            swapchain.extent,
+            event_loop,
+        )?;
+
+        let voxel_entity_light = Self::init_voxel_entity_light(
+            &gpu,
+            &vox_app.config,
+            &vox_app.shader_dir,
+            swapchain.extent,
+            event_loop,
+        )?;
+
+        let voxel_rt =
+            Self::init_voxel_rt(&gpu, &vox_app.shader_dir, swapchain.extent, event_loop)?;
+
+        let telemetry = Self::init_telemetry(
+            &gpu,
+            &vox_app.config,
+            vox_app.telemetry_dir.clone(),
+            event_loop,
+        )?;
+
+        let render_targets = Self::init_render_targets(
+            &gpu,
+            swapchain.extent,
+            event_loop,
+            vox_app.config.frames_in_flight,
+        )?;
+
+        let ui_system = Self::init_ui_system(
+            &gpu,
+            swapchain.format,
+            &window,
+            event_loop,
+            &vox_app.config,
+            &vox_app.ui_spirv,
+        )?;
+
+        let voxel_engine =
+            Self::init_voxel_engine(&gpu, &voxel_gpu, &vox_app.config, &voxel_assets)?;
+
+        Ok(Self {
+            window,
+            gpu,
+            swapchain,
+            voxel_assets,
+            voxel_gpu,
+            voxel_hiz,
+            voxel_entity_light,
+            voxel_rt,
+            telemetry,
+            gpu_crash_dump,
+            voxel_engine,
+            render_targets,
+            ui_system,
+        })
+    }
+
+    fn init_window(event_loop: &ActiveEventLoop) -> Result<Window, Box<dyn std::error::Error>> {
+        let attributes = Window::default_attributes()
+            .with_title(format!("Vox Engine {}", ENGINE_VERSION))
+            .with_inner_size(LogicalSize::new(1280u32, 720u32));
+
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => window,
+            Err(err) => {
+                error!("Falha ao criar janela winit: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(window)
+    }
+
+    fn init_gpu(
+        window: &Window,
+        config: &Config,
+        cli: &CliOptions,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
+        let gpu =
+            match GpuContext::create(window, config.frames_in_flight, cli.disable_async_compute) {
+                Ok(context) => Arc::new(context),
+                Err(err) => {
+                    error!("Falha ao inicializar Vulkan 1.4: {}", err);
+                    event_loop.exit();
+                    return Err(err.into());
+                }
+            };
+
+        vox_tracy::tracing_startup();
+
+        let vram_budget = gpu.device_local_budget_bytes();
+        if let Err(err) =
+            config.validate_machine_budget(vram_budget, config.provisioned_device_bytes)
+        {
+            error!("Configuracao excede orcamento da maquina: {}", err);
+            event_loop.exit();
+            return Err(err.into());
+        }
+        Ok(gpu)
+    }
+
+    fn init_swapchain(
+        window: &Window,
+        gpu: &Arc<GpuContext>,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<SwapchainState, Box<dyn std::error::Error>> {
+        let size = window.inner_size();
+
+        let swapchain = match SwapchainState::create(gpu, size.width.max(1), size.height.max(1)) {
+            Ok(swapchain) => swapchain,
+            Err(err) => {
+                error!("Falha ao criar swapchain: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(swapchain)
+    }
+
+    fn init_voxel_gpu(
+        gpu: &Arc<GpuContext>,
+        config: &Config,
+        shader_dir: &Path,
+        swapchain_format: Format,
+        event_loop: &ActiveEventLoop,
+        assets: &VoxelAssets,
+    ) -> Result<VoxelGpu, Box<dyn std::error::Error>> {
+        let voxel_gpu = match VoxelGpu::create(gpu, config, assets, swapchain_format, shader_dir) {
+            Ok(voxel_gpu) => voxel_gpu,
+            Err(err) => {
+                error!("Falha ao inicializar VoxelGpu: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+
+        Ok(voxel_gpu)
+    }
+
+    fn init_voxel_hiz(
+        gpu: &GpuContext,
+        config: &Config,
+        shader_dir: &PathBuf,
+        extent: vk::Extent2D,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelHiZ, Box<dyn std::error::Error>> {
+        let voxel_hiz = match VoxelHiZ::create(
+            gpu,
+            config,
+            shader_dir,
+            gpu.frames[0].command_buffer,
+            extent,
+        ) {
+            Ok(hiz) => hiz,
+            Err(err) => {
+                error!("Falha ao inicializar VoxelHiZ: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(voxel_hiz)
+    }
+
+    fn init_voxel_entity_light(
+        gpu: &GpuContext,
+        config: &Config,
+        shader_dir: &PathBuf,
+        extent: vk::Extent2D,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelEntityLight, Box<dyn std::error::Error>> {
+        let entity_light = match VoxelEntityLight::create(
+            gpu,
+            config,
+            shader_dir,
+            gpu.frames[0].command_buffer,
+            extent,
+        ) {
+            Ok(light) => light,
+            Err(err) => {
+                error!("Falha ao inicializar VoxelEntityLight: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(entity_light)
+    }
+
+    fn init_voxel_rt(
+        gpu: &GpuContext,
+        shader_dir: &PathBuf,
+        extent: vk::Extent2D,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelRt, Box<dyn std::error::Error>> {
+        let voxel_rt = match VoxelRt::create(gpu, shader_dir, gpu.frames[0].command_buffer, extent)
+        {
+            Ok(rt) => rt,
+            Err(err) => {
+                error!("Falha ao inicializar VoxelRt: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(voxel_rt)
+    }
+
+    fn init_telemetry(
+        gpu: &GpuContext,
+        config: &Config,
+        telemetry_dir: PathBuf,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<Telemetry, Box<dyn std::error::Error>> {
+        let telemetry = match Telemetry::create(
+            gpu,
+            config.frames_in_flight,
+            telemetry_dir,
+            config.telemetry_hardware_counters,
+        ) {
+            Ok(telemetry) => telemetry,
+            Err(err) => {
+                error!("Falha ao inicializar Telemetry: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(telemetry)
+    }
+
+    fn init_gpu_crash_dump(gpu: &GpuContext) -> Result<GpuCrashDump, Box<dyn std::error::Error>> {
+        let gpu_crash_dump = GpuCrashDump::new(gpu);
+        Ok(gpu_crash_dump)
+    }
+
+    fn init_render_targets(
+        gpu: &GpuContext,
+        extent: vk::Extent2D,
+        event_loop: &ActiveEventLoop,
+        frames_in_flight: u32,
+    ) -> Result<Vec<RenderTargets>, Box<dyn std::error::Error>> {
+        let mut render_targets = Vec::with_capacity(frames_in_flight as usize);
+        for _ in 0..frames_in_flight {
+            match RenderTargets::create(gpu, gpu.frames[0].command_buffer, extent) {
+                Ok(targets) => render_targets.push(targets),
+                Err(err) => {
+                    error!("Falha ao criar RenderTargets: {}", err);
+                    event_loop.exit();
+                    return Err(err.into());
+                }
+            }
+        }
+        Ok(render_targets)
+    }
+
+    fn init_ui_system(
+        gpu: &GpuContext,
+        swapchain_format: Format,
+        window: &Window,
+        event_loop: &ActiveEventLoop,
+        config: &Config,
+        ui_spirv: &Vec<u8>,
+    ) -> Result<UiSystem, Box<dyn std::error::Error>> {
+        let ui_system = {
+            let allocator_guard = gpu.allocator.lock();
+            let allocator = allocator_guard.as_ref().expect("allocator ativo");
+            let setup = UiSetup {
+                instance: gpu.instance.clone(),
+                device: gpu.device.clone(),
+                physical_device: gpu.physical_device,
+                mesh_shader_loader: gpu.mesh_shader_loader.clone(),
+                queue: *gpu.queues.graphics.queue.lock(),
+                queue_family: gpu.queues.graphics.family_index,
+                color_format: swapchain_format,
+                frames_in_flight: config.frames_in_flight,
+                max_elements: DEFAULT_MAX_ELEMENTS,
+                spirv: ui_spirv.clone(),
+                on_vram_alloc: Some(vox_tracy::vram_alloc),
+                on_vram_free: Some(vox_tracy::vram_free),
+            };
+            match UiSystem::new(window, setup, allocator) {
+                Ok(system) => system,
+                Err(err) => {
+                    error!("Falha ao inicializar vox-ui: {}", err);
+                    event_loop.exit();
+                    return Err(err.into());
+                }
+            }
+        };
+        Ok(ui_system)
+    }
+
+    fn init_voxel_engine(
+        gpu: &Arc<GpuContext>,
+        voxel_gpu: &VoxelGpu,
+        config: &Config,
+        assets: &VoxelAssets,
+    ) -> Result<VoxelEngine, Box<dyn std::error::Error>> {
+        let voxel_engine = VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets);
+        Ok(voxel_engine)
+    }
+
+    fn init_voxel_assets(
+        config: &Config,
+        cli: &CliOptions,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelAssets, Box<dyn std::error::Error>> {
+        let pack_path = cli
+            .pack_path_override
+            .clone()
+            .unwrap_or_else(|| resolve_pack_path(&config.pack_path));
+
+        let assets = match VoxelAssets::load(&pack_path) {
+            Ok(assets) => assets,
+            Err(err) => {
+                error!("Falha ao carregar .vpack: {}", err);
+                eprintln!("[ERROR] arquivo .vpack não encontrado ou inválido: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(assets)
+    }
+}

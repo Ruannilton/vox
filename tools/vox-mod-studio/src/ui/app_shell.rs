@@ -28,9 +28,7 @@ use crate::ui::blocks_tab::render_blocks_tab;
 use crate::ui::manifest_tab::render_manifest_tab;
 use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
-use crate::ui::viewport_image::{
-    ViewportImageCache, bgra_to_render_image, rgba_to_render_image,
-};
+use crate::ui::viewport_image::{ViewportImageCache, bgra_to_render_image, rgba_to_render_image};
 use crate::voxel_picker::{StructureHistory, VoxelPickHit, VoxelTool};
 use crate::wasm_compiler::{compile_script_to_wasm, starter_template};
 use crate::wasm_simulator::{
@@ -220,11 +218,7 @@ pub struct VoxModStudioApp {
 }
 
 impl VoxModStudioApp {
-    pub fn new(
-        initial_path: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (project, status_message) = load_initial_project(initial_path);
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
@@ -290,8 +284,8 @@ impl VoxModStudioApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("(padrao do mod)"));
         let manifest_wg_pipeline_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreClimatePipeline"));
-        let manifest_wg_default_gen_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreLayeredBiomeGen"));
+        let manifest_wg_default_gen_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreLayeredBiomeGen"));
         let noise_seed_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_x_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_z_input = cx.new(|cx| InputState::new(window, cx));
@@ -306,8 +300,11 @@ impl VoxModStudioApp {
         let struct_anchor_x_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_y_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_z_input = cx.new(|cx| InputState::new(window, cx));
-        let sim_tick_period_input =
-            cx.new(|cx| InputState::new(window, cx).default_value("500").placeholder("ms"));
+        let sim_tick_period_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("500")
+                .placeholder("ms")
+        });
         let proc_palette_key_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("chave (ex: main)"));
         let proc_palette_block_input =
@@ -320,8 +317,7 @@ impl VoxModStudioApp {
 
         let script_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar scripts..."));
-        let script_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("nome_script"));
+        let script_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("nome_script"));
         let script_code_editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
                 .line_number(true)
@@ -345,16 +341,19 @@ impl VoxModStudioApp {
                     }
                 }
             }),
-            cx.subscribe(&manifest_name_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let val = state.read(cx).value().to_string();
-                    if this.project.manifest.name != val {
-                        this.project.manifest.name = val;
-                        this.mark_project_dirty();
-                        cx.notify();
+            cx.subscribe(
+                &manifest_name_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().to_string();
+                        if this.project.manifest.name != val {
+                            this.project.manifest.name = val;
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
                     }
-                }
-            }),
+                },
+            ),
             cx.subscribe(
                 &manifest_version_input,
                 |this, state, event: &InputEvent, cx| {
@@ -371,13 +370,13 @@ impl VoxModStudioApp {
             cx.subscribe(&block_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index) {
-                        if blk.name != val {
-                            blk.name = val;
-                            this.mark_project_dirty();
-                            this.thumbnails_dirty = true;
-                            cx.notify();
-                        }
+                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index)
+                        && blk.name != val
+                    {
+                        blk.name = val;
+                        this.mark_project_dirty();
+                        this.thumbnails_dirty = true;
+                        cx.notify();
                     }
                 }
             }),
@@ -392,17 +391,15 @@ impl VoxModStudioApp {
                 }
             }),
             cx.subscribe(&block_inset_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index) {
-                            if let BlockMeshSpec::BuiltinInsetCube { inset } = &mut blk.mesh {
-                                *inset = v.clamp(0.0, 0.49);
-                                this.mark_project_dirty();
-                                this.block_preview_dirty = true;
-                                cx.notify();
-                            }
-                        }
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    && let Some(blk) = this.project.blocks.get_mut(this.selected_block_index)
+                    && let BlockMeshSpec::BuiltinInsetCube { inset } = &mut blk.mesh
+                {
+                    *inset = v.clamp(0.0, 0.49);
+                    this.mark_project_dirty();
+                    this.block_preview_dirty = true;
+                    cx.notify();
                 }
             }),
             cx.subscribe(
@@ -415,7 +412,9 @@ impl VoxModStudioApp {
                         blk.mesh = match choice.as_ref() {
                             "builtin:cube" => BlockMeshSpec::BuiltinCube,
                             "builtin:cross" => BlockMeshSpec::BuiltinCross,
-                            "builtin:inset_cube" => BlockMeshSpec::BuiltinInsetCube { inset: 0.0625 },
+                            "builtin:inset_cube" => {
+                                BlockMeshSpec::BuiltinInsetCube { inset: 0.0625 }
+                            }
                             other => BlockMeshSpec::Vmesh(other.to_string()),
                         };
                         this.mark_project_dirty();
@@ -445,12 +444,12 @@ impl VoxModStudioApp {
             cx.subscribe(&biome_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index) {
-                        if bio.name != val {
-                            bio.name = val;
-                            this.mark_project_dirty();
-                            cx.notify();
-                        }
+                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index)
+                        && bio.name != val
+                    {
+                        bio.name = val;
+                        this.mark_project_dirty();
+                        cx.notify();
                     }
                 }
             }),
@@ -460,101 +459,95 @@ impl VoxModStudioApp {
                 }
             }),
             cx.subscribe(&biome_temp_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                            b.temperature = v.clamp(-1.0, 1.0);
-                            this.mark_project_dirty();
-                            this.mark_biome_visuals_dirty();
-                            cx.notify();
-                        }
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    && let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
+                {
+                    b.temperature = v.clamp(-1.0, 1.0);
+                    this.mark_project_dirty();
+                    this.mark_biome_visuals_dirty();
+                    cx.notify();
                 }
             }),
             cx.subscribe(&biome_hum_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                            b.humidity = v.clamp(-1.0, 1.0);
-                            this.mark_project_dirty();
-                            this.mark_biome_visuals_dirty();
-                            cx.notify();
-                        }
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    && let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
+                {
+                    b.humidity = v.clamp(-1.0, 1.0);
+                    this.mark_project_dirty();
+                    this.mark_biome_visuals_dirty();
+                    cx.notify();
                 }
             }),
             cx.subscribe(
                 &biome_base_height_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                            if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
-                            {
-                                b.base_height = v.clamp(1.0, 256.0);
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
+                    {
+                        b.base_height = v.clamp(1.0, 256.0);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
                     }
                 },
             ),
             cx.subscribe(
                 &biome_sub_depth_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
-                            if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
-                            {
-                                b.subsurface_depth = v.min(64);
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                        && let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
+                    {
+                        b.subsurface_depth = v.min(64);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
                     }
                 },
             ),
             cx.subscribe(&noise_seed_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
-                        this.noise_params.seed = v;
-                        let wg = this
-                            .project
-                            .manifest
-                            .worldgen
-                            .get_or_insert_with(WorldgenConfig::default);
-                        wg.seed = v;
-                        this.mark_biome_visuals_dirty();
-                        cx.notify();
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                {
+                    this.noise_params.seed = v;
+                    let wg = this
+                        .project
+                        .manifest
+                        .worldgen
+                        .get_or_insert_with(WorldgenConfig::default);
+                    wg.seed = v;
+                    this.mark_biome_visuals_dirty();
+                    cx.notify();
                 }
             }),
             cx.subscribe(&noise_cam_x_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        this.noise_params.center_x = v;
-                        this.mark_biome_visuals_dirty();
-                        cx.notify();
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                {
+                    this.noise_params.center_x = v;
+                    this.mark_biome_visuals_dirty();
+                    cx.notify();
                 }
             }),
             cx.subscribe(&noise_cam_z_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        this.noise_params.center_z = v;
-                        this.mark_biome_visuals_dirty();
-                        cx.notify();
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                {
+                    this.noise_params.center_z = v;
+                    this.mark_biome_visuals_dirty();
+                    cx.notify();
                 }
             }),
             cx.subscribe(&noise_scale_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                        this.noise_params.scale_blocks_per_pixel = v.clamp(0.25, 32.0);
-                        this.noise_dirty = true;
-                        cx.notify();
-                    }
+                if matches!(event, InputEvent::Change)
+                    && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                {
+                    this.noise_params.scale_blocks_per_pixel = v.clamp(0.25, 32.0);
+                    this.noise_dirty = true;
+                    cx.notify();
                 }
             }),
             cx.subscribe(
@@ -566,13 +559,12 @@ impl VoxModStudioApp {
                             .project
                             .static_structures
                             .get_mut(this.selected_structure_index)
+                            && s.name != val
                         {
-                            if s.name != val {
-                                s.name = val;
-                                this.mark_project_dirty();
-                                this.thumbnails_dirty = true;
-                                cx.notify();
-                            }
+                            s.name = val;
+                            this.mark_project_dirty();
+                            this.thumbnails_dirty = true;
+                            cx.notify();
                         }
                     }
                 },
@@ -585,84 +577,93 @@ impl VoxModStudioApp {
                     }
                 },
             ),
-            cx.subscribe(&struct_size_x_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
+            cx.subscribe(
+                &struct_size_x_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                    {
                         this.resize_selected_structure_axis(0, v);
                         cx.notify();
                     }
-                }
-            }),
-            cx.subscribe(&struct_size_y_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
+                },
+            ),
+            cx.subscribe(
+                &struct_size_y_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                    {
                         this.resize_selected_structure_axis(1, v);
                         cx.notify();
                     }
-                }
-            }),
-            cx.subscribe(&struct_size_z_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
+                },
+            ),
+            cx.subscribe(
+                &struct_size_z_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                    {
                         this.resize_selected_structure_axis(2, v);
                         cx.notify();
                     }
-                }
-            }),
+                },
+            ),
             cx.subscribe(
                 &struct_anchor_x_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<i32>() {
-                            this.set_selected_structure_anchor_axis(0, v);
-                            cx.notify();
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_selected_structure_anchor_axis(0, v);
+                        cx.notify();
                     }
                 },
             ),
             cx.subscribe(
                 &struct_anchor_y_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<i32>() {
-                            this.set_selected_structure_anchor_axis(1, v);
-                            cx.notify();
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_selected_structure_anchor_axis(1, v);
+                        cx.notify();
                     }
                 },
             ),
             cx.subscribe(
                 &struct_anchor_z_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<i32>() {
-                            this.set_selected_structure_anchor_axis(2, v);
-                            cx.notify();
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_selected_structure_anchor_axis(2, v);
+                        cx.notify();
                     }
                 },
             ),
             cx.subscribe(
                 &sim_tick_period_input,
                 |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(ms) = state.read(cx).value().trim().parse::<u32>() {
-                            let clamped = ms.clamp(50, 60_000);
-                            this.sim_tick_period_ms = clamped;
-                            match this.selected_structure {
-                                SelectedStructureKind::Static(i) => {
-                                    if let Some(s) = this.project.static_structures.get_mut(i) {
-                                        s.tick_interval_ms = clamped;
-                                    }
-                                }
-                                SelectedStructureKind::Procedural(i) => {
-                                    if let Some(p) = this.project.procedural_structures.get_mut(i) {
-                                        p.tick_interval_ms = clamped;
-                                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(ms) = state.read(cx).value().trim().parse::<u32>()
+                    {
+                        let clamped = ms.clamp(50, 60_000);
+                        this.sim_tick_period_ms = clamped;
+                        match this.selected_structure {
+                            SelectedStructureKind::Static(i) => {
+                                if let Some(s) = this.project.static_structures.get_mut(i) {
+                                    s.tick_interval_ms = clamped;
                                 }
                             }
-                            cx.notify();
+                            SelectedStructureKind::Procedural(i) => {
+                                if let Some(p) = this.project.procedural_structures.get_mut(i) {
+                                    p.tick_interval_ms = clamped;
+                                }
+                            }
                         }
+                        cx.notify();
                     }
                 },
             ),
@@ -681,12 +682,11 @@ impl VoxModStudioApp {
                         ScriptEditorMode::Wasm => {
                             if let Some(script) =
                                 this.project.scripts.get_mut(this.selected_script_index)
+                                && script.name != val
                             {
-                                if script.name != val {
-                                    script.name = val;
-                                    this.mark_project_dirty();
-                                    cx.notify();
-                                }
+                                script.name = val;
+                                this.mark_project_dirty();
+                                cx.notify();
                             }
                         }
                         ScriptEditorMode::WorldgenSlang => {
@@ -694,64 +694,67 @@ impl VoxModStudioApp {
                                 .project
                                 .worldgen_scripts
                                 .get_mut(this.selected_worldgen_script_index)
+                                && script.name != val
                             {
-                                if script.name != val {
-                                    script.name = val;
-                                    this.mark_project_dirty();
-                                    cx.notify();
-                                }
+                                script.name = val;
+                                this.mark_project_dirty();
+                                cx.notify();
                             }
                         }
                     }
                 }
             }),
-            cx.subscribe(&script_code_editor, |this, state, event: &InputEvent, cx| {
-                if this.suppress_script_editor_sync {
-                    return;
-                }
-                if matches!(event, InputEvent::Change) {
-                    let val = state.read(cx).value().to_string();
-                    match this.script_editor_mode {
-                        ScriptEditorMode::Wasm => {
-                            if let Some(script) =
-                                this.project.scripts.get_mut(this.selected_script_index)
-                            {
-                                if script.source != val {
+            cx.subscribe(
+                &script_code_editor,
+                |this, state, event: &InputEvent, cx| {
+                    if this.suppress_script_editor_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().to_string();
+                        match this.script_editor_mode {
+                            ScriptEditorMode::Wasm => {
+                                if let Some(script) =
+                                    this.project.scripts.get_mut(this.selected_script_index)
+                                    && script.source != val
+                                {
+                                    script.source = val;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }
+                            ScriptEditorMode::WorldgenSlang => {
+                                if let Some(script) = this
+                                    .project
+                                    .worldgen_scripts
+                                    .get_mut(this.selected_worldgen_script_index)
+                                    && script.source != val
+                                {
                                     script.source = val;
                                     this.mark_project_dirty();
                                     cx.notify();
                                 }
                             }
                         }
-                        ScriptEditorMode::WorldgenSlang => {
-                            if let Some(script) = this
-                                .project
-                                .worldgen_scripts
-                                .get_mut(this.selected_worldgen_script_index)
-                            {
-                                if script.source != val {
-                                    script.source = val;
-                                    this.mark_project_dirty();
-                                    cx.notify();
-                                }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &biome_generator_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index) {
+                            let next = if val.is_empty() { None } else { Some(val) };
+                            if bio.generator != next {
+                                bio.generator = next;
+                                this.mark_project_dirty();
+                                cx.notify();
                             }
                         }
                     }
-                }
-            }),
-            cx.subscribe(&biome_generator_input, |this, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let val = state.read(cx).value().trim().to_string();
-                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index) {
-                        let next = if val.is_empty() { None } else { Some(val) };
-                        if bio.generator != next {
-                            bio.generator = next;
-                            this.mark_project_dirty();
-                            cx.notify();
-                        }
-                    }
-                }
-            }),
+                },
+            ),
             cx.subscribe(
                 &manifest_wg_pipeline_input,
                 |this, state, event: &InputEvent, cx| {
@@ -911,7 +914,12 @@ impl VoxModStudioApp {
         self.suppress_script_editor_sync = true;
         match self.script_editor_mode {
             ScriptEditorMode::Wasm => {
-                if let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() {
+                if let Some(script) = self
+                    .project
+                    .scripts
+                    .get(self.selected_script_index)
+                    .cloned()
+                {
                     self.script_name_input.update(cx, |input, cx| {
                         input.set_value(script.name.clone(), window, cx);
                     });
@@ -1065,11 +1073,7 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn remove_selected_worldgen_script(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn remove_selected_worldgen_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_worldgen_script_index < self.project.worldgen_scripts.len() {
             let removed = self
                 .project
@@ -1162,11 +1166,7 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn discard_worldgen_scripts_edits(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn discard_worldgen_scripts_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.worldgen_scripts = self.saved_worldgen_scripts.clone();
         self.selected_worldgen_script_index = self
             .selected_worldgen_script_index
@@ -1231,12 +1231,7 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn select_script(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn select_script(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index < self.project.scripts.len() {
             self.selected_script_index = index;
             self.sync_script_editor(window, cx);
@@ -1245,7 +1240,12 @@ impl VoxModStudioApp {
     }
 
     pub fn duplicate_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut cloned) = self.project.scripts.get(self.selected_script_index).cloned() else {
+        let Some(mut cloned) = self
+            .project
+            .scripts
+            .get(self.selected_script_index)
+            .cloned()
+        else {
             return;
         };
         let mut suffix = 2usize;
@@ -1319,7 +1319,12 @@ impl VoxModStudioApp {
         if self.script_compiling {
             return;
         }
-        let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() else {
+        let Some(script) = self
+            .project
+            .scripts
+            .get(self.selected_script_index)
+            .cloned()
+        else {
             return;
         };
         let target_index = self.selected_script_index;
@@ -1352,8 +1357,7 @@ impl VoxModStudioApp {
                         );
                         this.mark_project_dirty();
                     } else {
-                        this.status_message =
-                            format!("Falha ao compilar '{}'", target.name);
+                        this.status_message = format!("Falha ao compilar '{}'", target.name);
                         this.revalidate();
                     }
                 }
@@ -1408,8 +1412,11 @@ impl VoxModStudioApp {
                 SelectedStructureKind::Static(idx) => {
                     self.project.static_structures.get(idx).cloned()
                 }
-                SelectedStructureKind::Procedural(idx) => {
-                    self.project.procedural_structures.get(idx).map(|proc_struct| {
+                SelectedStructureKind::Procedural(idx) => self
+                    .project
+                    .procedural_structures
+                    .get(idx)
+                    .map(|proc_struct| {
                         let mut canvas = StaticStructureAsset::default_new(
                             proc_struct.name.clone(),
                             proc_struct.max_extents,
@@ -1417,8 +1424,7 @@ impl VoxModStudioApp {
                         canvas.anchor_offset = proc_struct.anchor_offset;
                         canvas.handler = Some(proc_struct.handler.clone());
                         canvas
-                    })
-                }
+                    }),
             };
         }
         self.sim_canvas.as_mut()
@@ -1680,8 +1686,8 @@ impl VoxModStudioApp {
             }
         };
 
-        let handler_name = handler_opt
-            .ok_or_else(|| "Estrutura nao possui script Wasm associado".to_string())?;
+        let handler_name =
+            handler_opt.ok_or_else(|| "Estrutura nao possui script Wasm associado".to_string())?;
         let script_idx = self
             .find_script_index_by_handler(&handler_name)
             .ok_or_else(|| format!("Script '{}' nao encontrado no projeto", handler_name))?;
@@ -1689,7 +1695,10 @@ impl VoxModStudioApp {
         if self.project.scripts[script_idx].wasm_bytes.is_none() {
             let script = self.project.scripts[script_idx].clone();
             if script.source.trim().is_empty() {
-                return Err(format!("Script '{}' sem codigo fonte nem .wasm", script.name));
+                return Err(format!(
+                    "Script '{}' sem codigo fonte nem .wasm",
+                    script.name
+                ));
             }
             let compiled = compile_script_to_wasm(script.language, &script.name, &script.source);
             self.project.scripts[script_idx].last_compile_log = compiled.log.clone();
@@ -1697,7 +1706,10 @@ impl VoxModStudioApp {
             if let Some(bytes) = compiled.wasm_bytes {
                 self.project.scripts[script_idx].wasm_bytes = Some(bytes);
             } else {
-                return Err(format!("Falha ao compilar '{}': {}", script.name, compiled.log));
+                return Err(format!(
+                    "Falha ao compilar '{}': {}",
+                    script.name, compiled.log
+                ));
             }
         }
 
@@ -2006,26 +2018,26 @@ impl VoxModStudioApp {
             "on_broken [{}, {}, {}] (id={})",
             coord[0], coord[1], coord[2], old_block_id
         ));
-        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm() {
-            if let Some(simulator) = self.wasm_simulator.as_ref() {
-                match simulator.run_event(
-                    &wasm_bytes,
-                    context,
-                    SIM_EVENT_VOXEL_BROKEN,
-                    coord,
-                    old_block_id,
-                    0,
-                ) {
-                    Ok(output) => {
-                        if let Some(canvas) = self.sim_canvas.as_mut() {
-                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
-                        }
-                        for log in output.logs {
-                            self.push_sim_log(log);
-                        }
+        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm()
+            && let Some(simulator) = self.wasm_simulator.as_ref()
+        {
+            match simulator.run_event(
+                &wasm_bytes,
+                context,
+                SIM_EVENT_VOXEL_BROKEN,
+                coord,
+                old_block_id,
+                0,
+            ) {
+                Ok(output) => {
+                    if let Some(canvas) = self.sim_canvas.as_mut() {
+                        apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
                     }
-                    Err(err) => self.push_sim_log(format!("on_broken ERRO: {}", err)),
+                    for log in output.logs {
+                        self.push_sim_log(log);
+                    }
                 }
+                Err(err) => self.push_sim_log(format!("on_broken ERRO: {}", err)),
             }
         }
         self.structure_preview_dirty = true;
@@ -2117,26 +2129,26 @@ impl VoxModStudioApp {
             "on_replaced [{}, {}, {}] ({} -> {})",
             coord[0], coord[1], coord[2], old_block_id, brush_name
         ));
-        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm() {
-            if let Some(simulator) = self.wasm_simulator.as_ref() {
-                match simulator.run_event(
-                    &wasm_bytes,
-                    context,
-                    SIM_EVENT_VOXEL_REPLACED,
-                    coord,
-                    old_block_id,
-                    new_block_id,
-                ) {
-                    Ok(output) => {
-                        if let Some(canvas) = self.sim_canvas.as_mut() {
-                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
-                        }
-                        for log in output.logs {
-                            self.push_sim_log(log);
-                        }
+        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm()
+            && let Some(simulator) = self.wasm_simulator.as_ref()
+        {
+            match simulator.run_event(
+                &wasm_bytes,
+                context,
+                SIM_EVENT_VOXEL_REPLACED,
+                coord,
+                old_block_id,
+                new_block_id,
+            ) {
+                Ok(output) => {
+                    if let Some(canvas) = self.sim_canvas.as_mut() {
+                        apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
                     }
-                    Err(err) => self.push_sim_log(format!("on_replaced ERRO: {}", err)),
+                    for log in output.logs {
+                        self.push_sim_log(log);
+                    }
                 }
+                Err(err) => self.push_sim_log(format!("on_replaced ERRO: {}", err)),
             }
         }
         self.structure_preview_dirty = true;
@@ -2245,11 +2257,7 @@ impl VoxModStudioApp {
                 .get(idx)
                 .map(|p| {
                     if !p.handler.trim().is_empty() {
-                        p.handler
-                            .rsplit(':')
-                            .next()
-                            .unwrap_or(&p.name)
-                            .to_string()
+                        p.handler.rsplit(':').next().unwrap_or(&p.name).to_string()
                     } else {
                         p.name.clone()
                     }
@@ -2323,7 +2331,12 @@ impl VoxModStudioApp {
     }
 
     pub fn link_selected_script_to_procedural_structure(&mut self, cx: &mut Context<Self>) {
-        let Some(script) = self.project.scripts.get(self.selected_script_index).cloned() else {
+        let Some(script) = self
+            .project
+            .scripts
+            .get(self.selected_script_index)
+            .cloned()
+        else {
             return;
         };
         let canonical_handler = format!("{}:{}", self.project.manifest.id, script.name);
@@ -2459,7 +2472,10 @@ impl VoxModStudioApp {
                 }
             }
         } else {
-            self.status_message = format!("{} na memoria (use Salvar Pasta ou Exportar .vmod)", base_message);
+            self.status_message = format!(
+                "{} na memoria (use Salvar Pasta ou Exportar .vmod)",
+                base_message
+            );
         }
     }
 
@@ -2499,21 +2515,21 @@ impl VoxModStudioApp {
     fn set_selected_structure_anchor_axis(&mut self, axis: usize, value: i32) {
         match self.selected_structure {
             SelectedStructureKind::Static(idx) => {
-                if let Some(s) = self.project.static_structures.get_mut(idx) {
-                    if s.anchor_offset[axis] != value {
-                        s.anchor_offset[axis] = value;
-                        this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
-                        self.revalidate();
-                    }
+                if let Some(s) = self.project.static_structures.get_mut(idx)
+                    && s.anchor_offset[axis] != value
+                {
+                    s.anchor_offset[axis] = value;
+                    this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
+                    self.revalidate();
                 }
             }
             SelectedStructureKind::Procedural(idx) => {
-                if let Some(p) = self.project.procedural_structures.get_mut(idx) {
-                    if p.anchor_offset[axis] != value {
-                        p.anchor_offset[axis] = value;
-                        this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
-                        self.revalidate();
-                    }
+                if let Some(p) = self.project.procedural_structures.get_mut(idx)
+                    && p.anchor_offset[axis] != value
+                {
+                    p.anchor_offset[axis] = value;
+                    this_dirty_struct(&mut self.project, &mut self.structure_preview_dirty);
+                    self.revalidate();
                 }
             }
         }
@@ -2521,8 +2537,9 @@ impl VoxModStudioApp {
 
     pub fn refresh_mesh_select_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = build_mesh_select_items(&self.project);
-        self.mesh_select
-            .update(cx, |s, cx| s.set_items(SearchableVec::new(items), window, cx));
+        self.mesh_select.update(cx, |s, cx| {
+            s.set_items(SearchableVec::new(items), window, cx)
+        });
         self.sync_block_controls(window, cx);
     }
 
@@ -2592,14 +2609,18 @@ impl VoxModStudioApp {
         if let Some(bio) = self.project.biomes.get(self.selected_biome_index).cloned() {
             self.biome_name_input
                 .update(cx, |s, cx| s.set_value(bio.name, window, cx));
-            self.biome_temp_input
-                .update(cx, |s, cx| s.set_value(format!("{:.2}", bio.temperature), window, cx));
-            self.biome_hum_input
-                .update(cx, |s, cx| s.set_value(format!("{:.2}", bio.humidity), window, cx));
-            self.biome_base_height_input
-                .update(cx, |s, cx| s.set_value(format!("{:.1}", bio.base_height), window, cx));
-            self.biome_sub_depth_input
-                .update(cx, |s, cx| s.set_value(bio.subsurface_depth.to_string(), window, cx));
+            self.biome_temp_input.update(cx, |s, cx| {
+                s.set_value(format!("{:.2}", bio.temperature), window, cx)
+            });
+            self.biome_hum_input.update(cx, |s, cx| {
+                s.set_value(format!("{:.2}", bio.humidity), window, cx)
+            });
+            self.biome_base_height_input.update(cx, |s, cx| {
+                s.set_value(format!("{:.1}", bio.base_height), window, cx)
+            });
+            self.biome_sub_depth_input.update(cx, |s, cx| {
+                s.set_value(bio.subsurface_depth.to_string(), window, cx)
+            });
             self.biome_generator_input.update(cx, |s, cx| {
                 s.set_value(bio.generator.unwrap_or_default(), window, cx)
             });
@@ -2632,12 +2653,15 @@ impl VoxModStudioApp {
                 .update(cx, |s, cx| s.set_value(st.size[1].to_string(), window, cx));
             self.struct_size_z_input
                 .update(cx, |s, cx| s.set_value(st.size[2].to_string(), window, cx));
-            self.struct_anchor_x_input
-                .update(cx, |s, cx| s.set_value(st.anchor_offset[0].to_string(), window, cx));
-            self.struct_anchor_y_input
-                .update(cx, |s, cx| s.set_value(st.anchor_offset[1].to_string(), window, cx));
-            self.struct_anchor_z_input
-                .update(cx, |s, cx| s.set_value(st.anchor_offset[2].to_string(), window, cx));
+            self.struct_anchor_x_input.update(cx, |s, cx| {
+                s.set_value(st.anchor_offset[0].to_string(), window, cx)
+            });
+            self.struct_anchor_y_input.update(cx, |s, cx| {
+                s.set_value(st.anchor_offset[1].to_string(), window, cx)
+            });
+            self.struct_anchor_z_input.update(cx, |s, cx| {
+                s.set_value(st.anchor_offset[2].to_string(), window, cx)
+            });
         }
     }
 
@@ -2653,23 +2677,23 @@ impl VoxModStudioApp {
 
         for (pidx, &param_val) in biome.custom_params.iter().enumerate() {
             let input = cx.new(|cx| InputState::new(window, cx));
-            input.update(cx, |s, cx| s.set_value(format!("{:.3}", param_val), window, cx));
+            input.update(cx, |s, cx| {
+                s.set_value(format!("{:.3}", param_val), window, cx)
+            });
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &input,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                            if let Some(slot) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.custom_params.get_mut(pidx))
-                            {
-                                *slot = v;
-                                this.mark_project_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(slot) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.custom_params.get_mut(pidx))
+                    {
+                        *slot = v;
+                        this.mark_project_dirty();
+                        cx.notify();
                     }
                 },
             ));
@@ -2689,7 +2713,9 @@ impl VoxModStudioApp {
             frequency.update(cx, |s, cx| {
                 s.set_value(format!("{:.4}", layer.frequency), window, cx)
             });
-            octaves.update(cx, |s, cx| s.set_value(layer.octaves.to_string(), window, cx));
+            octaves.update(cx, |s, cx| {
+                s.set_value(layer.octaves.to_string(), window, cx)
+            });
 
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &name,
@@ -2712,60 +2738,54 @@ impl VoxModStudioApp {
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &amplitude,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                            if let Some(l) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.layers.get_mut(lidx))
-                            {
-                                l.amplitude = v.clamp(0.0, 256.0);
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(l) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.layers.get_mut(lidx))
+                    {
+                        l.amplitude = v.clamp(0.0, 256.0);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
                     }
                 },
             ));
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &frequency,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<f32>() {
-                            if let Some(l) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.layers.get_mut(lidx))
-                            {
-                                l.frequency = v.clamp(0.0001, 1.0);
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(l) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.layers.get_mut(lidx))
+                    {
+                        l.frequency = v.clamp(0.0001, 1.0);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
                     }
                 },
             ));
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &octaves,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
-                            if let Some(l) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.layers.get_mut(lidx))
-                            {
-                                l.octaves = v.clamp(1, 8);
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                        && let Some(l) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.layers.get_mut(lidx))
+                    {
+                        l.octaves = v.clamp(1, 8);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
                     }
                 },
             ));
@@ -2796,63 +2816,57 @@ impl VoxModStudioApp {
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &chance,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<u32>() {
-                            if let Some(sp) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.structures.get_mut(sidx))
-                            {
-                                sp.chance_per_mille = v.min(1000);
-                                this.mark_project_dirty();
-                                this.biome_chunk_mesh_dirty = true;
-                                this.biome_chunk_render_dirty = true;
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
+                        && let Some(sp) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.structures.get_mut(sidx))
+                    {
+                        sp.chance_per_mille = v.min(1000);
+                        this.mark_project_dirty();
+                        this.biome_chunk_mesh_dirty = true;
+                        this.biome_chunk_render_dirty = true;
+                        cx.notify();
                     }
                 },
             ));
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &min_y,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<i32>() {
-                            if let Some(sp) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.structures.get_mut(sidx))
-                            {
-                                sp.min_terrain_y = v;
-                                this.mark_project_dirty();
-                                this.biome_chunk_mesh_dirty = true;
-                                this.biome_chunk_render_dirty = true;
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                        && let Some(sp) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.structures.get_mut(sidx))
+                    {
+                        sp.min_terrain_y = v;
+                        this.mark_project_dirty();
+                        this.biome_chunk_mesh_dirty = true;
+                        this.biome_chunk_render_dirty = true;
+                        cx.notify();
                     }
                 },
             ));
             self.biome_dynamic_subscriptions.push(cx.subscribe(
                 &max_y,
                 move |this, state, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        if let Ok(v) = state.read(cx).value().trim().parse::<i32>() {
-                            if let Some(sp) = this
-                                .project
-                                .biomes
-                                .get_mut(this.selected_biome_index)
-                                .and_then(|b| b.structures.get_mut(sidx))
-                            {
-                                sp.max_terrain_y = v;
-                                this.mark_project_dirty();
-                                this.biome_chunk_mesh_dirty = true;
-                                this.biome_chunk_render_dirty = true;
-                                cx.notify();
-                            }
-                        }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                        && let Some(sp) = this
+                            .project
+                            .biomes
+                            .get_mut(this.selected_biome_index)
+                            .and_then(|b| b.structures.get_mut(sidx))
+                    {
+                        sp.max_terrain_y = v;
+                        this.mark_project_dirty();
+                        this.biome_chunk_mesh_dirty = true;
+                        this.biome_chunk_render_dirty = true;
+                        cx.notify();
                     }
                 },
             ));
@@ -2974,11 +2988,10 @@ impl VoxModStudioApp {
                     96,
                 )
                 .ok()
-            }) {
-                if let Some(img) = bgra_to_render_image(96, 96, bgra) {
-                    self.structure_thumbnails
-                        .insert(structure.name.clone(), img);
-                }
+            }) && let Some(img) = bgra_to_render_image(96, 96, bgra)
+            {
+                self.structure_thumbnails
+                    .insert(structure.name.clone(), img);
             }
         }
 
@@ -2994,18 +3007,16 @@ impl VoxModStudioApp {
             if let (Some(renderer), Some(block)) = (
                 self.gl_renderer.as_mut(),
                 self.project.blocks.get(self.selected_block_index),
+            ) && let Ok(pixels) = renderer.render_block_preview(
+                block,
+                &self.project.textures,
+                &self.project.vmeshes,
+                &self.block_camera,
+                480,
+                360,
             ) {
-                if let Ok(pixels) = renderer.render_block_preview(
-                    block,
-                    &self.project.textures,
-                    &self.project.vmeshes,
-                    &self.block_camera,
-                    480,
-                    360,
-                ) {
-                    self.block_viewport_cache
-                        .update_bgra(window, 480, 360, pixels);
-                }
+                self.block_viewport_cache
+                    .update_bgra(window, 480, 360, pixels);
             }
             self.block_preview_dirty = false;
         }
@@ -3019,8 +3030,12 @@ impl VoxModStudioApp {
                 );
                 self.last_noise_stats =
                     Some((output.min_height, output.mean_height, output.max_height));
-                self.noise_2d_cache
-                    .update_bgra(window, output.width, output.height, output.bgra_2d);
+                self.noise_2d_cache.update_bgra(
+                    window,
+                    output.width,
+                    output.height,
+                    output.bgra_2d,
+                );
                 self.noise_cross_cache.update_bgra(
                     window,
                     output.cross_section_width,
@@ -3041,13 +3056,11 @@ impl VoxModStudioApp {
                 self.biome_chunk_render_dirty = true;
             }
             if self.biome_chunk_render_dirty {
-                if let Some(renderer) = self.gl_renderer.as_mut() {
-                    if let Ok(pixels) =
+                if let Some(renderer) = self.gl_renderer.as_mut()
+                    && let Ok(pixels) =
                         renderer.render_biome_chunk_128_preview(&self.biome_chunk_camera, 360, 280)
-                    {
-                        self.biome_chunk_cache
-                            .update_bgra(window, 360, 280, pixels);
-                    }
+                {
+                    self.biome_chunk_cache.update_bgra(window, 360, 280, pixels);
                 }
                 self.biome_chunk_render_dirty = false;
             }
@@ -3055,7 +3068,8 @@ impl VoxModStudioApp {
 
         if self.active_tab == StudioTab::Structures && self.structure_preview_dirty {
             let canvas_opt = self.active_structure_canvas().cloned();
-            if let (Some(renderer), Some(structure)) = (self.gl_renderer.as_mut(), canvas_opt.as_ref())
+            if let (Some(renderer), Some(structure)) =
+                (self.gl_renderer.as_mut(), canvas_opt.as_ref())
             {
                 let hover_voxel = self.hover_hit.map(|h| h.voxel);
                 let hover_place = if self.gameplay_mode {
@@ -3142,45 +3156,134 @@ impl Render for VoxModStudioApp {
                             .items_center()
                             .gap_2()
                             .child(Label::new(title_badge).text_sm())
-                            .child(
-                                Button::new("btn-new-mod")
-                                    .label("Novo Mod")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.reset_project(
-                                            ModProject::new_starter(),
-                                            "Novo mod criado".to_string(),
-                                            window,
-                                            cx,
-                                        );
+                            .child(Button::new("btn-new-mod").label("Novo Mod").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.reset_project(
+                                        ModProject::new_starter(),
+                                        "Novo mod criado".to_string(),
+                                        window,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(Button::new("btn-open-dir").label("Abrir Pasta").on_click(
+                                cx.listener(|_, _, window, cx| {
+                                    cx.spawn_in(window, async move |this, cx| {
+                                        if let Some(handle) =
+                                            rfd::AsyncFileDialog::new().pick_folder().await
+                                        {
+                                            let dir = handle.path().to_path_buf();
+                                            let loaded = load_mod_directory(&dir);
+                                            let _ = this.update_in(cx, |this, window, cx| {
+                                                match loaded {
+                                                    Ok(proj) => {
+                                                        let msg = format!(
+                                                            "Mod '{}' carregado de {}",
+                                                            proj.manifest.id,
+                                                            dir.display()
+                                                        );
+                                                        this.reset_project(proj, msg, window, cx);
+                                                    }
+                                                    Err(err) => {
+                                                        this.status_message =
+                                                            format!("Erro ao abrir pasta: {err}");
+                                                    }
+                                                }
+                                                cx.notify();
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                            .child(Button::new("btn-open-vmod").label("Abrir .vmod").on_click(
+                                cx.listener(|_, _, window, cx| {
+                                    cx.spawn_in(window, async move |this, cx| {
+                                        if let Some(handle) = rfd::AsyncFileDialog::new()
+                                            .add_filter("Vox Mod", &["vmod"])
+                                            .pick_file()
+                                            .await
+                                        {
+                                            let path = handle.path().to_path_buf();
+                                            let loaded = load_vmod_file(&path);
+                                            let _ = this.update_in(cx, |this, window, cx| {
+                                                match loaded {
+                                                    Ok(proj) => {
+                                                        let msg = format!(
+                                                            "Pacote '{}' carregado de {}",
+                                                            proj.manifest.id,
+                                                            path.display()
+                                                        );
+                                                        this.reset_project(proj, msg, window, cx);
+                                                    }
+                                                    Err(err) => {
+                                                        this.status_message =
+                                                            format!("Erro ao abrir .vmod: {err}");
+                                                    }
+                                                }
+                                                cx.notify();
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                            .child(Button::new("btn-save-dir").label("Salvar Pasta").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    if let Some(dir) =
+                                        this.project.source_path.clone().filter(|p| p.is_dir())
+                                    {
+                                        match save_mod_directory(&this.project, &dir) {
+                                            Ok(()) => {
+                                                this.project.dirty = false;
+                                                this.saved_blocks = this.project.blocks.clone();
+                                                this.saved_biomes = this.project.biomes.clone();
+                                                this.saved_static_structures =
+                                                    this.project.static_structures.clone();
+                                                this.status_message =
+                                                    format!("Mod salvo em {}", dir.display());
+                                            }
+                                            Err(err) => {
+                                                this.status_message =
+                                                    format!("Erro ao salvar: {err}");
+                                            }
+                                        }
                                         cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-open-dir")
-                                    .label("Abrir Pasta")
-                                    .on_click(cx.listener(|_, _, window, cx| {
+                                    } else {
                                         cx.spawn_in(window, async move |this, cx| {
                                             if let Some(handle) =
                                                 rfd::AsyncFileDialog::new().pick_folder().await
                                             {
                                                 let dir = handle.path().to_path_buf();
-                                                let loaded = load_mod_directory(&dir);
-                                                let _ = this.update_in(cx, |this, window, cx| {
-                                                    match loaded {
-                                                        Ok(proj) => {
-                                                            let msg = format!(
-                                                                "Mod '{}' carregado de {}",
-                                                                proj.manifest.id,
+                                                let _ = this.update_in(cx, |this, _, cx| {
+                                                    match save_mod_directory(&this.project, &dir) {
+                                                        Ok(()) => {
+                                                            this.project.dirty = false;
+                                                            this.project.source_path =
+                                                                Some(dir.clone());
+                                                            this.saved_blocks =
+                                                                this.project.blocks.clone();
+                                                            this.saved_biomes =
+                                                                this.project.biomes.clone();
+                                                            this.saved_static_structures = this
+                                                                .project
+                                                                .static_structures
+                                                                .clone();
+                                                            this.saved_procedural_structures = this
+                                                                .project
+                                                                .procedural_structures
+                                                                .clone();
+                                                            this.saved_scripts =
+                                                                this.project.scripts.clone();
+                                                            this.status_message = format!(
+                                                                "Mod salvo em {}",
                                                                 dir.display()
                                                             );
-                                                            this.reset_project(
-                                                                proj, msg, window, cx,
-                                                            );
                                                         }
                                                         Err(err) => {
-                                                            this.status_message = format!(
-                                                                "Erro ao abrir pasta: {err}"
-                                                            );
+                                                            this.status_message =
+                                                                format!("Erro ao salvar: {err}");
                                                         }
                                                     }
                                                     cx.notify();
@@ -3188,122 +3291,9 @@ impl Render for VoxModStudioApp {
                                             }
                                         })
                                         .detach();
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-open-vmod")
-                                    .label("Abrir .vmod")
-                                    .on_click(cx.listener(|_, _, window, cx| {
-                                        cx.spawn_in(window, async move |this, cx| {
-                                            if let Some(handle) = rfd::AsyncFileDialog::new()
-                                                .add_filter("Vox Mod", &["vmod"])
-                                                .pick_file()
-                                                .await
-                                            {
-                                                let path = handle.path().to_path_buf();
-                                                let loaded = load_vmod_file(&path);
-                                                let _ = this.update_in(cx, |this, window, cx| {
-                                                    match loaded {
-                                                        Ok(proj) => {
-                                                            let msg = format!(
-                                                                "Pacote '{}' carregado de {}",
-                                                                proj.manifest.id,
-                                                                path.display()
-                                                            );
-                                                            this.reset_project(
-                                                                proj, msg, window, cx,
-                                                            );
-                                                        }
-                                                        Err(err) => {
-                                                            this.status_message = format!(
-                                                                "Erro ao abrir .vmod: {err}"
-                                                            );
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-save-dir")
-                                    .label("Salvar Pasta")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if let Some(dir) = this
-                                            .project
-                                            .source_path
-                                            .clone()
-                                            .filter(|p| p.is_dir())
-                                        {
-                                            match save_mod_directory(&this.project, &dir) {
-                                                Ok(()) => {
-                                                    this.project.dirty = false;
-                                                    this.saved_blocks = this.project.blocks.clone();
-                                                    this.saved_biomes = this.project.biomes.clone();
-                                                    this.saved_static_structures =
-                                                        this.project.static_structures.clone();
-                                                    this.status_message = format!(
-                                                        "Mod salvo em {}",
-                                                        dir.display()
-                                                    );
-                                                }
-                                                Err(err) => {
-                                                    this.status_message =
-                                                        format!("Erro ao salvar: {err}");
-                                                }
-                                            }
-                                            cx.notify();
-                                        } else {
-                                            cx.spawn_in(window, async move |this, cx| {
-                                                if let Some(handle) =
-                                                    rfd::AsyncFileDialog::new().pick_folder().await
-                                                {
-                                                    let dir = handle.path().to_path_buf();
-                                                    let _ =
-                                                        this.update_in(cx, |this, _, cx| {
-                                                            match save_mod_directory(
-                                                                &this.project,
-                                                                &dir,
-                                                            ) {
-                                                                Ok(()) => {
-                                                                    this.project.dirty = false;
-                                                                    this.project.source_path =
-                                                                        Some(dir.clone());
-                                                                    this.saved_blocks =
-                                                                        this.project.blocks.clone();
-                                                                    this.saved_biomes =
-                                                                        this.project.biomes.clone();
-                                                                    this.saved_static_structures =
-                                                                        this.project
-                                                                            .static_structures
-                                                                            .clone();
-                                                                    this.saved_procedural_structures =
-                                                                        this.project
-                                                                            .procedural_structures
-                                                                            .clone();
-                                                                    this.saved_scripts =
-                                                                        this.project.scripts.clone();
-                                                                    this.status_message = format!(
-                                                                        "Mod salvo em {}",
-                                                                        dir.display()
-                                                                    );
-                                                                }
-                                                                Err(err) => {
-                                                                    this.status_message = format!(
-                                                                        "Erro ao salvar: {err}"
-                                                                    );
-                                                                }
-                                                            }
-                                                            cx.notify();
-                                                        });
-                                                }
-                                            })
-                                            .detach();
-                                        }
-                                    })),
-                            )
+                                    }
+                                }),
+                            ))
                             .child(
                                 Button::new("btn-export-vmod")
                                     .primary()
@@ -3367,22 +3357,22 @@ impl Render for VoxModStudioApp {
                                 cx.notify();
                             }))
                             .child(
-                                Tab::new()
-                                    .label(format!("Blocos ({})", self.project.blocks.len())),
+                                Tab::new().label(format!("Blocos ({})", self.project.blocks.len())),
                             )
                             .child(
-                                Tab::new()
-                                    .label(format!("Biomas ({})", self.project.biomes.len())),
+                                Tab::new().label(format!("Biomas ({})", self.project.biomes.len())),
                             )
                             .child(Tab::new().label(format!(
                                 "Estruturas ({})",
                                 self.project.static_structures.len()
                                     + self.project.procedural_structures.len()
                             )))
-                            .child(Tab::new().label(format!(
-                                "Scripts Wasm ({})",
-                                self.project.scripts.len()
-                            )))
+                            .child(
+                                Tab::new().label(format!(
+                                    "Scripts Wasm ({})",
+                                    self.project.scripts.len()
+                                )),
+                            )
                             .child(Tab::new().label("Manifesto & Validacao")),
                     ),
             )
@@ -3446,10 +3436,10 @@ fn load_initial_project(initial_path: Option<PathBuf>) -> (ModProject, String) {
             if let Ok(proj) = load_mod_directory(&path) {
                 return (proj, format!("Mod aberto de {}", path.display()));
             }
-        } else if path.is_file() {
-            if let Ok(proj) = load_vmod_file(&path) {
-                return (proj, format!("Pacote .vmod aberto de {}", path.display()));
-            }
+        } else if path.is_file()
+            && let Ok(proj) = load_vmod_file(&path)
+        {
+            return (proj, format!("Pacote .vmod aberto de {}", path.display()));
         }
     }
 
@@ -3459,13 +3449,13 @@ fn load_initial_project(initial_path: Option<PathBuf>) -> (ModProject, String) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/core"),
     ];
     for candidate in core_candidates {
-        if candidate.join("mod.json").is_file() {
-            if let Ok(proj) = load_mod_directory(&candidate) {
-                return (
-                    proj,
-                    format!("Mod 'core' carregado de {}", candidate.display()),
-                );
-            }
+        if candidate.join("mod.json").is_file()
+            && let Ok(proj) = load_mod_directory(&candidate)
+        {
+            return (
+                proj,
+                format!("Mod 'core' carregado de {}", candidate.display()),
+            );
         }
     }
 

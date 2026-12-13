@@ -4,9 +4,9 @@ use std::process::Command;
 
 use serde_json::Value;
 use thiserror::Error;
+use vox_vpack::MAX_ASSET_TEXTURE_DIM;
 use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
-use vox_vpack::MAX_ASSET_TEXTURE_DIM;
 
 use crate::model::{
     BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, ProceduralStructureAsset,
@@ -108,8 +108,8 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
                 StaticStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
             project.static_structures.push(structure);
         } else if kind == "procedural" {
-            let structure =
-                ProceduralStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            let structure = ProceduralStructureAsset::from_json_value(&value)
+                .map_err(StudioIoError::Message)?;
             project.procedural_structures.push(structure);
         } else {
             project.raw_other_structures.push(RawJsonFile {
@@ -122,40 +122,46 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     let mut script_map: BTreeMap<String, ScriptAsset> = BTreeMap::new();
     for (rel, bytes) in collect_files(root, "scripts", ".rs")? {
         let stem = script_stem_from_path(&rel, ".rs");
-        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
-            name: stem,
-            language: ScriptLanguage::Rust,
-            source: String::new(),
-            wasm_bytes: None,
-            last_compile_log: String::new(),
-            last_compile_ok: None,
-        });
+        let entry = script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::Rust,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
         entry.language = ScriptLanguage::Rust;
         entry.source = String::from_utf8_lossy(&bytes).into_owned();
     }
     for (rel, bytes) in collect_files(root, "scripts", ".c")? {
         let stem = script_stem_from_path(&rel, ".c");
-        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
-            name: stem,
-            language: ScriptLanguage::C,
-            source: String::new(),
-            wasm_bytes: None,
-            last_compile_log: String::new(),
-            last_compile_ok: None,
-        });
+        let entry = script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::C,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
         entry.language = ScriptLanguage::C;
         entry.source = String::from_utf8_lossy(&bytes).into_owned();
     }
     for (rel, bytes) in collect_files(root, "scripts", ".wasm")? {
         let stem = script_stem_from_path(&rel, ".wasm");
-        let entry = script_map.entry(stem.clone()).or_insert_with(|| ScriptAsset {
-            name: stem,
-            language: ScriptLanguage::Rust,
-            source: String::new(),
-            wasm_bytes: None,
-            last_compile_log: String::new(),
-            last_compile_ok: None,
-        });
+        let entry = script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::Rust,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
         entry.wasm_bytes = Some(bytes);
         entry.last_compile_ok = Some(true);
     }
@@ -248,7 +254,12 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         .worldgen_scripts
         .iter()
         .filter(|s| !s.source.is_empty())
-        .map(|s| (format!("worldgen/{}.slang", s.name), s.source.as_bytes().to_vec()))
+        .map(|s| {
+            (
+                format!("worldgen/{}.slang", s.name),
+                s.source.as_bytes().to_vec(),
+            )
+        })
         .collect();
     if !worldgen_files.is_empty() || root.join("worldgen").exists() {
         write_category_dir(root, "worldgen", &worldgen_files)?;
@@ -269,7 +280,12 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
     let texture_files: Vec<(String, Vec<u8>)> = project
         .textures
         .values()
-        .map(|t| (format!("textures/{}.png", t.logical_name), t.png_bytes.clone()))
+        .map(|t| {
+            (
+                format!("textures/{}.png", t.logical_name),
+                t.png_bytes.clone(),
+            )
+        })
         .collect();
     if !texture_files.is_empty() {
         write_category_dir(root, "textures", &texture_files)?;
@@ -450,7 +466,11 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
 pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), StudioIoError> {
     let mut owned_entries: Vec<(VmodEntryKind, String, Vec<u8>)> = Vec::new();
     let manifest_bytes = serde_json::to_vec_pretty(&project.manifest)?;
-    owned_entries.push((VmodEntryKind::Manifest, "mod.json".to_string(), manifest_bytes));
+    owned_entries.push((
+        VmodEntryKind::Manifest,
+        "mod.json".to_string(),
+        manifest_bytes,
+    ));
 
     for block in &project.blocks {
         let bytes = serde_json::to_vec_pretty(&block.to_json_value())?;
@@ -561,11 +581,15 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
         })
         .collect();
 
-    let encoded = vmod_encode(&project.manifest.id, &project.manifest.version, &input_entries)?;
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
+    let encoded = vmod_encode(
+        &project.manifest.id,
+        &project.manifest.version,
+        &input_entries,
+    )?;
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
     }
     std::fs::write(output_path, encoded)?;
     Ok(())
@@ -604,10 +628,8 @@ pub fn import_magicavoxel_vox(
     };
 
     let clean_name = sanitize_asset_stem(mesh_name);
-    let temp_dir = std::env::temp_dir().join(format!(
-        "vox_mod_studio_convert_{}",
-        std::process::id()
-    ));
+    let temp_dir =
+        std::env::temp_dir().join(format!("vox_mod_studio_convert_{}", std::process::id()));
     std::fs::create_dir_all(&temp_dir)?;
     let out_prefix = temp_dir.join(&clean_name);
     let output = Command::new(&converter)
@@ -640,21 +662,25 @@ pub fn locate_vox2vmesh_executable() -> Option<PathBuf> {
         candidates.push(cwd.join("../tools/vox2vmesh/vox2vmesh.exe"));
         candidates.push(cwd.join("../../tools/vox2vmesh/vox2vmesh.exe"));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("vox2vmesh.exe"));
-            candidates.push(dir.join("../../tools/vox2vmesh/vox2vmesh.exe"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("vox2vmesh.exe"));
+        candidates.push(dir.join("../../tools/vox2vmesh/vox2vmesh.exe"));
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vox2vmesh/vox2vmesh.exe"));
     candidates.into_iter().find(|path| path.is_file())
 }
 
-fn decode_texture_bytes(logical_name: String, png_bytes: Vec<u8>) -> Result<TextureAsset, StudioIoError> {
+fn decode_texture_bytes(
+    logical_name: String,
+    png_bytes: Vec<u8>,
+) -> Result<TextureAsset, StudioIoError> {
     let dynamic = image::load_from_memory(&png_bytes)?;
     let rgba = dynamic.to_rgba8();
     let (width, height) = rgba.dimensions();
-    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM {
+    if width == 0 || height == 0 || width > MAX_ASSET_TEXTURE_DIM || height > MAX_ASSET_TEXTURE_DIM
+    {
         return Err(StudioIoError::Message(format!(
             "textura '{}' com dimensoes invalidas {}x{} (max {}x{})",
             logical_name, width, height, MAX_ASSET_TEXTURE_DIM, MAX_ASSET_TEXTURE_DIM
@@ -672,7 +698,10 @@ fn decode_texture_bytes(logical_name: String, png_bytes: Vec<u8>) -> Result<Text
     })
 }
 
-fn decode_vmesh_bytes(logical_path: String, raw_bytes: Vec<u8>) -> Result<MeshAsset, StudioIoError> {
+fn decode_vmesh_bytes(
+    logical_path: String,
+    raw_bytes: Vec<u8>,
+) -> Result<MeshAsset, StudioIoError> {
     let parsed = parse_vmesh(&raw_bytes)?;
     Ok(MeshAsset {
         logical_path,
@@ -748,12 +777,9 @@ fn order_blocks_by_manifest(project: &mut ModProject) {
         .enumerate()
         .map(|(i, name)| (name.clone(), i))
         .collect();
-    project.blocks.sort_by_key(|block| {
-        order_map
-            .get(&block.name)
-            .copied()
-            .unwrap_or(usize::MAX)
-    });
+    project
+        .blocks
+        .sort_by_key(|block| order_map.get(&block.name).copied().unwrap_or(usize::MAX));
 }
 
 fn sanitize_asset_stem(raw: &str) -> String {
@@ -818,7 +844,10 @@ mod tests {
         assert_eq!(reloaded.textures.len(), project.textures.len());
         assert_eq!(reloaded.vmeshes.len(), project.vmeshes.len());
         assert!(project.worldgen_scripts.len() >= 2);
-        assert_eq!(reloaded.worldgen_scripts.len(), project.worldgen_scripts.len());
+        assert_eq!(
+            reloaded.worldgen_scripts.len(),
+            project.worldgen_scripts.len()
+        );
         assert_eq!(
             reloaded
                 .manifest

@@ -10,18 +10,18 @@ use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu_pipelines::{create_composite_pipeline, init_pipelines_and_descriptors};
 use crate::voxel_gpu_uploads::upload_initial_assets;
 use crate::voxel_types::{
-    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition, CHUNK_EMITTER_MASK_WORDS_PER_SLOT,
-    CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT, COARSE_CELL_COUNT,
-    COARSE_CHUNKS_PER_BATCH, COARSE_OCCUPANCY_WORDS_PER_SLOT, ChunkGenerationJob, ChunkHeader,
-    CoarseChunkHeader, CoarseGenerationJob, CoarseStampJob, EditChunkJob, HEAVY_QUEUE_CAPACITY,
-    HeavyTemplate, HeavyWorkItem, HiZGlobals, LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X,
-    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR,
-    LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals, LightJob, MATERIAL_WORDS_PER_CHUNK,
-    MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_FLUSH,
-    MAX_LIGHT_JOBS_PER_FLUSH, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, NEIGHBOR_SLOT_INVALID,
-    OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK, SparseTemplateDescriptor,
-    SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo, TemplateMeshlet, VisibleChunk,
-    VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
+    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition,
+    CHUNK_EMITTER_MASK_WORDS_PER_SLOT, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT,
+    COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH, COARSE_OCCUPANCY_WORDS_PER_SLOT,
+    ChunkGenerationJob, ChunkHeader, CoarseChunkHeader, CoarseGenerationJob, CoarseStampJob,
+    EditChunkJob, HEAVY_QUEUE_CAPACITY, HeavyTemplate, HeavyWorkItem, HiZGlobals,
+    LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON,
+    LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
+    LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
+    MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate,
+    NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
+    SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
+    TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
 };
 use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, fill_buffer_zero};
 
@@ -374,8 +374,10 @@ impl VoxelGpu {
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
         unsafe {
-            let slice =
-                std::slice::from_raw_parts_mut(chunk_grid.mapped_ptr as *mut u32, LIGHT_GRID_CELL_COUNT);
+            let slice = std::slice::from_raw_parts_mut(
+                chunk_grid.mapped_ptr as *mut u32,
+                LIGHT_GRID_CELL_COUNT,
+            );
             slice.fill(NEIGHBOR_SLOT_INVALID);
         }
 
@@ -402,7 +404,8 @@ impl VoxelGpu {
 
         let light_emitter_definitions = GpuBuffer::create(
             gpu,
-            ((assets.emitter_definitions.len() as u64) * (size_of::<LightEmitterDefinition>() as u64))
+            ((assets.emitter_definitions.len() as u64)
+                * (size_of::<LightEmitterDefinition>() as u64))
                 .max(16),
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
@@ -465,7 +468,8 @@ impl VoxelGpu {
             unsafe {
                 let dst = light_globals_ubo
                     .mapped_ptr
-                    .add(frame_slot * alignment as usize) as *mut LightGlobals;
+                    .add(frame_slot * alignment as usize)
+                    as *mut LightGlobals;
                 *dst = defaults;
             }
         }
@@ -484,7 +488,8 @@ impl VoxelGpu {
             for frame_slot in 0..config.frames_in_flight as usize {
                 let dst = rt_globals_ubo
                     .mapped_ptr
-                    .add(frame_slot * alignment as usize) as *mut RtGlobals;
+                    .add(frame_slot * alignment as usize)
+                    as *mut RtGlobals;
                 *dst = RtGlobals::default();
             }
         }
@@ -494,7 +499,12 @@ impl VoxelGpu {
             256,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
-        fill_buffer_zero(gpu, compute_command_buffers[0], hiz_rejected_dummy.handle, 256)?;
+        fill_buffer_zero(
+            gpu,
+            compute_command_buffers[0],
+            hiz_rejected_dummy.handle,
+            256,
+        )?;
         let rejected_base_address = hiz_rejected_dummy.device_address(gpu);
 
         let hiz_globals_ubo = GpuBuffer::create_host_sequential(
@@ -511,7 +521,8 @@ impl VoxelGpu {
             for frame_slot in 0..config.frames_in_flight as usize {
                 let dst = hiz_globals_ubo
                     .mapped_ptr
-                    .add(frame_slot * alignment as usize) as *mut HiZGlobals;
+                    .add(frame_slot * alignment as usize)
+                    as *mut HiZGlobals;
                 *dst = HiZGlobals {
                     rejected_full_chunks_address: rejected_base_address,
                     rejected_full_bricks_address: rejected_base_address + 32,
@@ -837,7 +848,8 @@ impl VoxelGpu {
         info!("Destruindo recursos GPU do voxel engine");
         unsafe {
             if self.descriptor_pool != vk::DescriptorPool::null() {
-                gpu.device.destroy_descriptor_pool(self.descriptor_pool, None);
+                gpu.device
+                    .destroy_descriptor_pool(self.descriptor_pool, None);
                 self.descriptor_pool = vk::DescriptorPool::null();
             }
             for pipeline in [
@@ -1010,7 +1022,8 @@ pub(crate) fn probe_worldgen_columns_raw(
     for chunk in columns.chunks(4096) {
         let count = chunk.len() as u32;
         unsafe {
-            let req_slice = std::slice::from_raw_parts_mut(requests_ptr as *mut [i32; 2], chunk.len());
+            let req_slice =
+                std::slice::from_raw_parts_mut(requests_ptr as *mut [i32; 2], chunk.len());
             req_slice.copy_from_slice(chunk);
             *(globals_ptr as *mut crate::voxel_types::WorldgenProbeGlobals) =
                 crate::voxel_types::WorldgenProbeGlobals {

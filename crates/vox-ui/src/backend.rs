@@ -52,7 +52,8 @@ impl UiBackend {
                 .get_physical_device_properties(setup.physical_device)
         };
         let offset_alignment = properties.limits.min_storage_buffer_offset_alignment.max(1);
-        let slot_range = (max_elements as vk::DeviceSize) * (size_of::<UiElement>() as vk::DeviceSize);
+        let slot_range =
+            (max_elements as vk::DeviceSize) * (size_of::<UiElement>() as vk::DeviceSize);
         let slot_stride = slot_range.div_ceil(offset_alignment) * offset_alignment;
         let total_buffer_size = slot_stride * (setup.frames_in_flight.max(1) as vk::DeviceSize);
 
@@ -117,7 +118,11 @@ impl UiBackend {
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let set_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        let set_layout = unsafe { setup.device.create_descriptor_set_layout(&set_layout_info, None)? };
+        let set_layout = unsafe {
+            setup
+                .device
+                .create_descriptor_set_layout(&set_layout_info, None)?
+        };
 
         let pool_sizes = [
             vk::DescriptorPoolSize {
@@ -172,7 +177,11 @@ impl UiBackend {
             .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
             .collect();
         let shader_module_info = vk::ShaderModuleCreateInfo::default().code(&spirv_words);
-        let shader_module = unsafe { setup.device.create_shader_module(&shader_module_info, None)? };
+        let shader_module = unsafe {
+            setup
+                .device
+                .create_shader_module(&shader_module_info, None)?
+        };
 
         let mesh_entry: &CStr = c"mesh_main";
         let frag_entry: &CStr = c"frag_main";
@@ -354,8 +363,10 @@ impl UiBackend {
     pub fn destroy(&mut self, allocator: &vk_mem::Allocator) {
         unsafe {
             self.device.destroy_pipeline(self.pipeline, None);
-            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
-            self.device.destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
             self.device
                 .destroy_descriptor_set_layout(self.set_layout, None);
             self.device.destroy_sampler(self.sampler, None);

@@ -225,13 +225,14 @@ pub fn upload_bytes_to_device_buffer(
         return Ok(());
     }
     let byte_size = source_bytes.len() as vk::DeviceSize;
-    let mut staging = GpuBuffer::create_host_sequential(
-        context,
-        byte_size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-    )?;
+    let mut staging =
+        GpuBuffer::create_host_sequential(context, byte_size, vk::BufferUsageFlags::TRANSFER_SRC)?;
     unsafe {
-        ptr::copy_nonoverlapping(source_bytes.as_ptr(), staging.mapped_ptr, source_bytes.len());
+        ptr::copy_nonoverlapping(
+            source_bytes.as_ptr(),
+            staging.mapped_ptr,
+            source_bytes.len(),
+        );
     }
     let copy_result = submit_one_time_compute(context, command_buffer, |device, cmd| {
         let region = vk::BufferCopy::default().size(byte_size);
