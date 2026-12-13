@@ -1,14 +1,17 @@
 use vox_vpack::{
     BIOME_MAX_HEIGHT, BIOME_MIN_HEIGHT, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
-    biome_height, worldgen_column_cpu,
+    CompiledNoiseGraphs, GraphEvalContext, NOISE_GRAPH_INVALID_ID, NoiseGraphDocument,
+    biome_height, compile_noise_graphs, eval_graph_value_cpu, worldgen_column_cpu,
+    worldgen_column_topographic_cpu,
 };
 
-use crate::model::{ModProject, WorldgenConfig};
+use crate::model::ModProject;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoisePreviewMode {
     IsolatedBiome,
     MultiBiomeWorld,
+    SelectedGraph,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,11 @@ pub struct NoisePreviewParams {
     pub mode: NoisePreviewMode,
     pub color_map: NoiseColorMap,
     pub show_contours: bool,
+    pub selected_graph_id: Option<String>,
+    pub graph_context_base_height: f32,
+    pub graph_context_eroded_height: f32,
+    pub graph_context_temperature: f32,
+    pub graph_context_humidity: f32,
 }
 
 impl Default for NoisePreviewParams {
@@ -44,6 +52,11 @@ impl Default for NoisePreviewParams {
             mode: NoisePreviewMode::IsolatedBiome,
             color_map: NoiseColorMap::Topographic,
             show_contours: true,
+            selected_graph_id: None,
+            graph_context_base_height: 0.25,
+            graph_context_eroded_height: 0.25,
+            graph_context_temperature: 0.0,
+            graph_context_humidity: 0.0,
         }
     }
 }
@@ -61,6 +74,26 @@ pub struct NoisePreviewOutput {
     pub mean_height: f32,
 }
 
+pub fn generate_graph_preview(
+    project: &ModProject,
+    graph_id: &str,
+    params: &NoisePreviewParams,
+) -> Result<NoisePreviewOutput, String> {
+    let documents: Vec<NoiseGraphDocument> = project
+        .worldgen_graphs
+        .iter()
+        .map(|graph| graph.document.clone())
+        .collect();
+    let compiled = compile_noise_graphs(&documents).map_err(|err| err.to_string())?;
+    if compiled.find_graph_id(graph_id) == NOISE_GRAPH_INVALID_ID {
+        return Err(format!("grafo '{}' nao encontrado", graph_id));
+    }
+    let mut graph_params = params.clone();
+    graph_params.mode = NoisePreviewMode::SelectedGraph;
+    graph_params.selected_graph_id = Some(graph_id.to_string());
+    Ok(generate_noise_preview(project, 0, &graph_params))
+}
+
 pub fn generate_noise_preview(
     project: &ModProject,
     selected_biome_index: usize,
@@ -70,8 +103,15 @@ pub fn generate_noise_preview(
     let height = params.height.max(16);
     let cross_h = params.cross_section_height.max(32);
 
-    let (globals, biome_defs, noise_layers) = build_vpack_biomes(project, params.seed);
+    let compiled_graphs = compile_project_graphs(project);
+    let (globals, biome_defs, noise_layers) =
+        build_vpack_biomes_with_graphs(project, params.seed, compiled_graphs.as_ref());
     let clamped_index = selected_biome_index.min(biome_defs.len().saturating_sub(1));
+    let selected_graph_index = params
+        .selected_graph_id
+        .as_deref()
+        .and_then(|id| compiled_graphs.as_ref().map(|c| c.find_graph_id(id)))
+        .unwrap_or(NOISE_GRAPH_INVALID_ID);
 
     let pixel_count = (width as usize) * (height as usize);
     let mut heights = vec![32.0f32; pixel_count];
@@ -89,11 +129,11 @@ pub fn generate_noise_preview(
         let wz = params.center_z + (py as f32 - half_h) * scale;
         for px in 0..width {
             let wx = params.center_x + (px as f32 - half_w) * scale;
-            let (h, b_id) = if biome_defs.is_empty() {
-                (32.0, 0)
-            } else {
-                match params.mode {
-                    NoisePreviewMode::IsolatedBiome => {
+            let (h, b_id) = match params.mode {
+                NoisePreviewMode::IsolatedBiome => {
+                    if biome_defs.is_empty() {
+                        (32.0, 0)
+                    } else {
                         let raw = biome_height(
                             biome_defs[clamped_index],
                             clamped_index as u32,
@@ -106,7 +146,23 @@ pub fn generate_noise_preview(
                             clamped_index as u32,
                         )
                     }
-                    NoisePreviewMode::MultiBiomeWorld => {
+                }
+                NoisePreviewMode::MultiBiomeWorld => {
+                    if biome_defs.is_empty() {
+                        (32.0, 0)
+                    } else if let Some(compiled) = compiled_graphs.as_ref()
+                        && globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID
+                    {
+                        let (col_h, col_b, _raw_h) = worldgen_column_topographic_cpu(
+                            globals,
+                            &biome_defs,
+                            &noise_layers,
+                            compiled,
+                            wx.round() as i32,
+                            wz.round() as i32,
+                        );
+                        (col_h as f32, col_b)
+                    } else {
                         let (col_h, col_b) = worldgen_column_cpu(
                             globals,
                             &biome_defs,
@@ -115,6 +171,27 @@ pub fn generate_noise_preview(
                             wz.round() as i32,
                         );
                         (col_h as f32, col_b)
+                    }
+                }
+                NoisePreviewMode::SelectedGraph => {
+                    if let Some(compiled) = compiled_graphs.as_ref()
+                        && selected_graph_index != NOISE_GRAPH_INVALID_ID
+                    {
+                        let context = GraphEvalContext {
+                            raw_x: wx,
+                            raw_z: wz,
+                            warped_x: wx,
+                            warped_z: wz,
+                            base_height: params.graph_context_base_height,
+                            eroded_height: params.graph_context_eroded_height,
+                            temperature: params.graph_context_temperature,
+                            humidity: params.graph_context_humidity,
+                        };
+                        let value =
+                            eval_graph_value_cpu(compiled, selected_graph_index, params.seed, context);
+                        (value, 0)
+                    } else {
+                        (0.0, 0)
                     }
                 }
             };
@@ -142,13 +219,15 @@ pub fn generate_noise_preview(
             let norm = ((h - min_height) / span).clamp(0.0, 1.0);
 
             let mut rgb = match params.mode {
-                NoisePreviewMode::IsolatedBiome => match params.color_map {
-                    NoiseColorMap::Grayscale => {
-                        let v = (norm * 255.0) as u8;
-                        [v, v, v]
+                NoisePreviewMode::IsolatedBiome | NoisePreviewMode::SelectedGraph => {
+                    match params.color_map {
+                        NoiseColorMap::Grayscale => {
+                            let v = (norm * 255.0) as u8;
+                            [v, v, v]
+                        }
+                        NoiseColorMap::Topographic => topographic_ramp(norm),
                     }
-                    NoiseColorMap::Topographic => topographic_ramp(norm),
-                },
+                }
                 NoisePreviewMode::MultiBiomeWorld => {
                     let base = biome_tint(biome_ids[idx]);
                     let shade = 0.45 + 0.55 * norm;
@@ -188,6 +267,7 @@ pub fn generate_noise_preview(
     let bgra_cross_section = render_cross_section(
         project,
         clamped_index,
+        params.mode,
         &heights,
         width,
         height,
@@ -212,6 +292,27 @@ pub fn generate_noise_preview(
 pub fn build_vpack_biomes(
     project: &ModProject,
     seed_override: u32,
+) -> (BiomeGlobals, Vec<BiomeDefinition>, Vec<BiomeNoiseLayer>) {
+    let compiled_graphs = compile_project_graphs(project);
+    build_vpack_biomes_with_graphs(project, seed_override, compiled_graphs.as_ref())
+}
+
+fn compile_project_graphs(project: &ModProject) -> Option<CompiledNoiseGraphs> {
+    if project.worldgen_graphs.is_empty() {
+        return None;
+    }
+    let documents: Vec<NoiseGraphDocument> = project
+        .worldgen_graphs
+        .iter()
+        .map(|graph| graph.document.clone())
+        .collect();
+    compile_noise_graphs(&documents).ok()
+}
+
+fn build_vpack_biomes_with_graphs(
+    project: &ModProject,
+    seed_override: u32,
+    compiled_graphs: Option<&CompiledNoiseGraphs>,
 ) -> (BiomeGlobals, Vec<BiomeDefinition>, Vec<BiomeNoiseLayer>) {
     let wg = project.manifest.worldgen.clone().unwrap_or_default();
     let mut defs = Vec::with_capacity(project.biomes.len());
@@ -243,8 +344,19 @@ pub fn build_vpack_biomes(
             generator_type_id: 0,
             custom_params_size: 0,
             custom_params_address: 0,
+            altura_ideal: biome.ideal_height,
+            peso_altura: biome.height_weight,
+            topo_padding: [0; 2],
         });
     }
+    let lookup_graph = |name: &str| -> u32 {
+        if name.trim().is_empty() {
+            return NOISE_GRAPH_INVALID_ID;
+        }
+        compiled_graphs
+            .map(|compiled| compiled.find_graph_id(name.trim()))
+            .unwrap_or(NOISE_GRAPH_INVALID_ID)
+    };
     let globals = BiomeGlobals {
         semente: seed_override,
         num_biomas: defs.len() as u32,
@@ -254,6 +366,14 @@ pub fn build_vpack_biomes(
         frequencia_temperatura: wg.temperature_frequency,
         frequencia_umidade: wg.humidity_frequency,
         offset_mundial: wg.world_offset,
+        terrain_graph_id: lookup_graph(&wg.terrain_graph),
+        erosion_graph_id: lookup_graph(&wg.erosion_graph),
+        temperature_graph_id: lookup_graph(&wg.temperature_graph),
+        humidity_graph_id: lookup_graph(&wg.humidity_graph),
+        sea_level: wg.sea_level,
+        lapse_rate: wg.lapse_rate,
+        height_scale: wg.height_scale,
+        cliff_slope_threshold: wg.cliff_slope_threshold,
         ..BiomeGlobals::default()
     };
     (globals, defs, layers)
@@ -262,6 +382,7 @@ pub fn build_vpack_biomes(
 fn render_cross_section(
     project: &ModProject,
     biome_index: usize,
+    mode: NoisePreviewMode,
     heights: &[f32],
     width: u32,
     height: u32,
@@ -272,6 +393,39 @@ fn render_cross_section(
     let mut bgra = vec![0u8; (width as usize) * (cross_h as usize) * 4];
     for chunk in bgra.as_chunks_mut::<4>().0 {
         chunk.copy_from_slice(&[34, 28, 24, 255]);
+    }
+
+    let row_y = (height / 2) as usize;
+    if mode == NoisePreviewMode::SelectedGraph {
+        let span = (max_h - min_h).max(1e-4);
+        let ref_norm = if min_h < 0.0 && max_h > 0.0 {
+            ((0.0 - min_h) / span).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let ref_py = ((1.0 - ref_norm) * (cross_h.saturating_sub(1) as f32)).round() as u32;
+        for px in 0..width {
+            let val = heights[row_y * (width as usize) + (px as usize)];
+            let norm = ((val - min_h) / span).clamp(0.0, 1.0);
+            let fill_top = ((1.0 - norm) * (cross_h.saturating_sub(1) as f32)).round() as u32;
+            let top_rgb = topographic_ramp(norm);
+            for py in 0..cross_h {
+                let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+                if py == ref_py {
+                    bgra[idx] = 110;
+                    bgra[idx + 1] = 200;
+                    bgra[idx + 2] = 235;
+                    bgra[idx + 3] = 255;
+                } else if py >= fill_top {
+                    let shade = if py <= fill_top + 1 { 1.0 } else { 0.68 };
+                    bgra[idx] = (top_rgb[2] as f32 * shade).clamp(0.0, 255.0) as u8;
+                    bgra[idx + 1] = (top_rgb[1] as f32 * shade).clamp(0.0, 255.0) as u8;
+                    bgra[idx + 2] = (top_rgb[0] as f32 * shade).clamp(0.0, 255.0) as u8;
+                    bgra[idx + 3] = 255;
+                }
+            }
+        }
+        return bgra;
     }
 
     let biome = project.biomes.get(biome_index);

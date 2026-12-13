@@ -93,16 +93,58 @@ struct MeshTemplate {
     uint heavy_index;
 };
 
+struct NoiseGraphHeader {
+    uint  op_start;
+    uint  op_count;
+    uint  seed_salt;
+    float default_value;
+};
+
+struct NoiseNodeOp {
+    uint  kind;
+    uint  sub_op;
+    uint  dst_reg;
+    uint  src_a;
+    uint  src_b;
+    uint  src_c;
+    uint  jump_if_false;
+    uint  seed_offset;
+    uint  noise_type;
+    uint  octaves;
+    float param0;
+    float param1;
+    float param2;
+    float param3;
+    uint  extra0;
+    uint  extra1;
+};
+
+struct ColumnTileSample {
+    uint  packed_height_biome; // bits 0..15 = height | bits 16..31 = biome_index
+    float raw_height;
+};
+
 struct BiomeGlobals {
-    float2 offset_mundial;
-    uint   semente;
-    uint   num_biomas;
-    uint   num_camadas_total;
-    float  forca_distorcao;
-    float  limiar_transicao;
-    float  frequencia_temperatura;
-    float  frequencia_umidade;
-    uint   _padding[3];
+    float2   offset_mundial;
+    uint     semente;
+    uint     num_biomas;
+    uint     num_camadas_total;
+    float    forca_distorcao;
+    float    limiar_transicao;
+    float    frequencia_temperatura;
+    float    frequencia_umidade;
+    uint     num_graphs;
+    uint     terrain_graph_id;
+    uint     erosion_graph_id;
+    uint     temperature_graph_id;
+    uint     humidity_graph_id;
+    float    sea_level;
+    float    lapse_rate;
+    float    height_scale;
+    float    cliff_slope_threshold;
+    uint64_t graph_headers_address;
+    uint64_t graph_ops_address;
+    uint64_t column_tiles_address;
 };
 
 struct BiomeDefinition {
@@ -120,6 +162,9 @@ struct BiomeDefinition {
     uint     generator_type_id;
     uint     custom_params_size;
     uint64_t custom_params_address;
+    float    altura_ideal;
+    float    peso_altura;
+    uint     topo_padding[2];
 };
 
 struct WorldgenProbeGlobals {

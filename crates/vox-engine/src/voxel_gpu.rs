@@ -4,6 +4,7 @@ use std::ptr;
 
 use ash::vk;
 use tracing::info;
+use vox_vpack::{ColumnTileSample, NoiseGraphHeader, NoiseNodeOp};
 
 use crate::config::Config;
 use crate::voxel_assets::VoxelAssets;
@@ -57,6 +58,9 @@ pub struct VoxelGpu {
     pub biome_noise_layers: GpuBuffer,
     pub biome_globals: GpuBuffer,
     pub biome_custom_params: GpuBuffer,
+    pub noise_graph_headers: GpuBuffer,
+    pub noise_graph_ops: GpuBuffer,
+    pub column_tiles_scratch: GpuBuffer,
     pub worldgen_probe_globals: GpuBuffer,
     pub worldgen_probe_requests: GpuBuffer,
     pub worldgen_probe_results: GpuBuffer,
@@ -102,6 +106,7 @@ pub struct VoxelGpu {
     pub heavy_shader_module: vk::ShaderModule,
     pub lod_shader_module: vk::ShaderModule,
     pub light_shader_module: vk::ShaderModule,
+    pub worldgen_columns_pipeline: vk::Pipeline,
     pub generation_pipeline: vk::Pipeline,
     pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
@@ -559,6 +564,29 @@ impl VoxelGpu {
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
+        let noise_graph_headers = GpuBuffer::create(
+            gpu,
+            ((assets.compiled_noise_graphs.headers.len() as u64)
+                * (size_of::<NoiseGraphHeader>() as u64))
+                .max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let noise_graph_ops = GpuBuffer::create(
+            gpu,
+            ((assets.compiled_noise_graphs.ops.len() as u64) * (size_of::<NoiseNodeOp>() as u64))
+                .max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let column_tiles_scratch = GpuBuffer::create(
+            gpu,
+            ((config.scratch_chunks as u64) * 1156 * (size_of::<ColumnTileSample>() as u64))
+                .max(16),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
         let worldgen_probe_globals = GpuBuffer::create_host_sequential(
             gpu,
             size_of::<crate::voxel_types::WorldgenProbeGlobals>() as u64,
@@ -698,6 +726,9 @@ impl VoxelGpu {
             biome_noise_layers,
             biome_globals,
             biome_custom_params,
+            noise_graph_headers,
+            noise_graph_ops,
+            column_tiles_scratch,
             worldgen_probe_globals,
             worldgen_probe_requests,
             worldgen_probe_results,
@@ -743,6 +774,7 @@ impl VoxelGpu {
             heavy_shader_module: vk::ShaderModule::null(),
             lod_shader_module: vk::ShaderModule::null(),
             light_shader_module: vk::ShaderModule::null(),
+            worldgen_columns_pipeline: vk::Pipeline::null(),
             generation_pipeline: vk::Pipeline::null(),
             worldgen_probe_pipeline: vk::Pipeline::null(),
             packing_pipeline: vk::Pipeline::null(),
@@ -887,6 +919,7 @@ impl VoxelGpu {
                 &mut self.packing_pipeline,
                 &mut self.worldgen_probe_pipeline,
                 &mut self.generation_pipeline,
+                &mut self.worldgen_columns_pipeline,
             ] {
                 if *pipeline != vk::Pipeline::null() {
                     gpu.device.destroy_pipeline(*pipeline, None);
@@ -964,6 +997,9 @@ impl VoxelGpu {
         self.worldgen_probe_results.destroy(gpu);
         self.worldgen_probe_requests.destroy(gpu);
         self.worldgen_probe_globals.destroy(gpu);
+        self.column_tiles_scratch.destroy(gpu);
+        self.noise_graph_ops.destroy(gpu);
+        self.noise_graph_headers.destroy(gpu);
         self.biome_custom_params.destroy(gpu);
         self.biome_globals.destroy(gpu);
         self.biome_noise_layers.destroy(gpu);

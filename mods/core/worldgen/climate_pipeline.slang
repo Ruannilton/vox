@@ -51,9 +51,9 @@ public struct CoreClimatePipeline : IWorldPipeline {
         out_biome_index = primary_biome;
     }
 
-    public uint evaluate_block(BiomeDefinition biome, uint column_height, int3 voxel_world_position) {
+    public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {
         BiomeGlobals globals = biome_globals[0];
         IBiomeGenerator generator = resolve_biome_generator(biome.generator_type_id);
-        return generator.sample_block(biome, column_height, voxel_world_position, globals.semente);
+        return generator.sample_block(biome, column, voxel_world_position, globals.semente);
     }
 };

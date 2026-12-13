@@ -1,10 +1,12 @@
 {
   "name": "planicies",
   "climate": {
-    "temperature": 0.30000001192092896,
-    "humidity": 0.20000000298023224
+    "temperature": 0.25,
+    "humidity": 0.08
   },
-  "base_height": 32.0,
+  "base_height": 143.0,
+  "ideal_height": 0.12,
+  "height_weight": 0.9,
   "surface_block": "grama",
   "subsurface_block": "terra",
   "deep_block": "pedra",
@@ -12,18 +14,18 @@
   "plant_block": "bush",
   "layers": [
     {
-      "name": "Camada 1",
-      "amplitude": 10.0,
-      "frequency": 0.004999999888241291,
-      "octaves": 1,
+      "name": "Ondulacao Suave",
+      "amplitude": 2.200000047683716,
+      "frequency": 0.017999999225139618,
+      "octaves": 2,
       "type": "simplex",
       "op": "add"
     },
     {
-      "name": "Camada 2",
-      "amplitude": 5.0,
-      "frequency": 0.009999999776482582,
-      "octaves": 1,
+      "name": "Detalhe Solo",
+      "amplitude": 0.800000011920929,
+      "frequency": 0.054999999701976776,
+      "octaves": 2,
       "type": "perlin",
       "op": "add"
     }
@@ -32,14 +34,14 @@
     {
       "structure": "stone_monolith",
       "chance_per_mille": 15,
-      "min_terrain_y": 20,
-      "max_terrain_y": 64
+      "min_terrain_y": 129,
+      "max_terrain_y": 230
     },
     {
       "structure": "procedural_tree",
       "chance_per_mille": 80,
-      "min_terrain_y": 22,
-      "max_terrain_y": 64
+      "min_terrain_y": 132,
+      "max_terrain_y": 230
     }
   ]
 }

@@ -9,8 +9,8 @@ use vox_vpack::{
     BIOME_DEFAULT_SUBSURFACE_DEPTH, BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
     BIOME_DEFAULT_TRANSITION_THRESHOLD, BIOME_NOISE_OP_ADD, BIOME_NOISE_OP_SUBTRACT,
     BIOME_NOISE_TYPE_CELLULAR, BIOME_NOISE_TYPE_PERLIN, BIOME_NOISE_TYPE_SIMPLEX,
-    MAX_ASSET_TEXTURE_DIM, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
-    PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION,
+    MAX_ASSET_TEXTURE_DIM, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, NoiseGraphDocument,
+    PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
 pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
@@ -21,6 +21,22 @@ pub struct WorldgenConfig {
     pub pipeline: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_biome_generator: Option<String>,
+    #[serde(default)]
+    pub terrain_graph: String,
+    #[serde(default)]
+    pub erosion_graph: String,
+    #[serde(default)]
+    pub temperature_graph: String,
+    #[serde(default)]
+    pub humidity_graph: String,
+    #[serde(default = "default_sea_level")]
+    pub sea_level: f32,
+    #[serde(default = "default_lapse_rate")]
+    pub lapse_rate: f32,
+    #[serde(default = "default_height_scale")]
+    pub height_scale: f32,
+    #[serde(default = "default_cliff_slope_threshold")]
+    pub cliff_slope_threshold: f32,
     pub seed: u32,
     pub distortion_strength: f32,
     pub transition_threshold: f32,
@@ -34,6 +50,14 @@ impl Default for WorldgenConfig {
         Self {
             pipeline: None,
             default_biome_generator: None,
+            terrain_graph: String::new(),
+            erosion_graph: String::new(),
+            temperature_graph: String::new(),
+            humidity_graph: String::new(),
+            sea_level: default_sea_level(),
+            lapse_rate: default_lapse_rate(),
+            height_scale: default_height_scale(),
+            cliff_slope_threshold: default_cliff_slope_threshold(),
             seed: BIOME_DEFAULT_SEED,
             distortion_strength: BIOME_DEFAULT_DISTORTION,
             transition_threshold: BIOME_DEFAULT_TRANSITION_THRESHOLD,
@@ -744,6 +768,8 @@ pub struct BiomeAsset {
     pub temperature: f32,
     pub humidity: f32,
     pub base_height: f32,
+    pub ideal_height: f32,
+    pub height_weight: f32,
     pub surface_block: String,
     pub subsurface_block: String,
     pub deep_block: String,
@@ -762,6 +788,8 @@ impl BiomeAsset {
             temperature: 0.2,
             humidity: 0.2,
             base_height: 32.0,
+            ideal_height: 0.0,
+            height_weight: 0.0,
             surface_block: default_block.clone(),
             subsurface_block: default_block.clone(),
             deep_block: default_block,
@@ -782,6 +810,10 @@ impl BiomeAsset {
             json!({ "temperature": self.temperature, "humidity": self.humidity }),
         );
         obj.insert("base_height".to_string(), json!(self.base_height));
+        if self.ideal_height.abs() > 1e-6 || self.height_weight.abs() > 1e-6 {
+            obj.insert("ideal_height".to_string(), json!(self.ideal_height));
+            obj.insert("height_weight".to_string(), json!(self.height_weight));
+        }
         obj.insert("surface_block".to_string(), json!(self.surface_block));
         obj.insert("subsurface_block".to_string(), json!(self.subsurface_block));
         obj.insert("deep_block".to_string(), json!(self.deep_block));
@@ -860,6 +892,14 @@ impl BiomeAsset {
             .get("base_height")
             .and_then(Value::as_f64)
             .unwrap_or(32.0) as f32;
+        let ideal_height = obj
+            .get("ideal_height")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let height_weight = obj
+            .get("height_weight")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
         let surface_block = obj
             .get("surface_block")
             .and_then(Value::as_str)
@@ -982,6 +1022,8 @@ impl BiomeAsset {
             temperature,
             humidity,
             base_height,
+            ideal_height,
+            height_weight,
             surface_block,
             subsurface_block,
             deep_block,
@@ -1498,6 +1540,13 @@ pub struct WorldgenScriptAsset {
     pub last_validate_ok: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldgenGraphAsset {
+    pub name: String,
+    pub document: NoiseGraphDocument,
+    pub dirty: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct ModProject {
     pub manifest: ModManifest,
@@ -1507,6 +1556,7 @@ pub struct ModProject {
     pub procedural_structures: Vec<ProceduralStructureAsset>,
     pub scripts: Vec<ScriptAsset>,
     pub worldgen_scripts: Vec<WorldgenScriptAsset>,
+    pub worldgen_graphs: Vec<WorldgenGraphAsset>,
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
@@ -1564,6 +1614,7 @@ impl ModProject {
             procedural_structures: Vec::new(),
             scripts: Vec::new(),
             worldgen_scripts: Vec::new(),
+            worldgen_graphs: Vec::new(),
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
@@ -1915,6 +1966,42 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         }
     }
 
+    if !project.worldgen_graphs.is_empty() {
+        let mut seen_graphs = BTreeSet::new();
+        for graph in &project.worldgen_graphs {
+            let valid_name = !graph.name.is_empty()
+                && graph
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !valid_name {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("worldgen_graph:{}", graph.name),
+                    message: "nome de grafo worldgen invalido (use [a-zA-Z0-9_])".to_string(),
+                });
+            } else if !seen_graphs.insert(graph.name.clone()) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("worldgen_graph:{}", graph.name),
+                    message: format!("grafo worldgen '{}' duplicado", graph.name),
+                });
+            }
+        }
+        let documents: Vec<NoiseGraphDocument> = project
+            .worldgen_graphs
+            .iter()
+            .map(|graph| graph.document.clone())
+            .collect();
+        if let Err(err) = compile_noise_graphs(&documents) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: "worldgen_graphs".to_string(),
+                message: err.to_string(),
+            });
+        }
+    }
+
     issues
 }
 
@@ -1979,6 +2066,22 @@ pub fn compute_average_rgba(rgba_pixels: &[u8]) -> [f32; 4] {
         (sum[2] * scale) as f32,
         (sum[3] * scale) as f32,
     ]
+}
+
+fn default_sea_level() -> f32 {
+    28.0
+}
+
+fn default_lapse_rate() -> f32 {
+    0.45
+}
+
+fn default_height_scale() -> f32 {
+    48.0
+}
+
+fn default_cliff_slope_threshold() -> f32 {
+    1.5
 }
 
 fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {

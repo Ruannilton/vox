@@ -208,10 +208,48 @@ fn upload_biome_tables(
             voxel_gpu.biome_noise_layers.handle,
         )?;
     }
+    if !assets.compiled_noise_graphs.headers.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&assets.compiled_noise_graphs.headers),
+            voxel_gpu.noise_graph_headers.handle,
+        )?;
+    }
+    if !assets.compiled_noise_graphs.ops.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&assets.compiled_noise_graphs.ops),
+            voxel_gpu.noise_graph_ops.handle,
+        )?;
+    }
+    let graph_headers_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.noise_graph_headers.handle),
+        )
+    };
+    let graph_ops_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.noise_graph_ops.handle),
+        )
+    };
+    let column_tiles_address = unsafe {
+        gpu.device.get_buffer_device_address(
+            &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.column_tiles_scratch.handle),
+        )
+    };
+    let mut patched_globals = assets.biomes.globals;
+    if patched_globals.num_graphs == 0 {
+        patched_globals.num_graphs = assets.compiled_noise_graphs.headers.len() as u32;
+    }
+    patched_globals.graph_headers_address = graph_headers_address;
+    patched_globals.graph_ops_address = graph_ops_address;
+    patched_globals.column_tiles_address = column_tiles_address;
     upload_bytes_to_device_buffer(
         gpu,
         command_buffer,
-        bytemuck::bytes_of(&assets.biomes.globals),
+        bytemuck::bytes_of(&patched_globals),
         voxel_gpu.biome_globals.handle,
     )?;
     Ok(())

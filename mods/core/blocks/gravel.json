@@ -1,0 +1,5 @@
+{
+  "name": "gravel",
+  "mesh": "builtin:cube",
+  "texture": "gravel"
+}

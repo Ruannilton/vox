@@ -1,37 +1,31 @@
 {
   "name": "montanhoso",
   "climate": {
-    "temperature": -0.10000000149011612,
-    "humidity": -0.30000001192092896
+    "temperature": -0.15,
+    "humidity": -0.2
   },
-  "base_height": 40.0,
+  "base_height": 207.0,
+  "ideal_height": 0.62,
+  "height_weight": 1.6,
   "surface_block": "pedra",
   "subsurface_block": "pedra",
   "deep_block": "pedra",
   "subsurface_depth": 4,
   "layers": [
     {
-      "name": "Camada 1",
-      "amplitude": 10.0,
-      "frequency": 0.009999999776482582,
-      "octaves": 8,
-      "type": "simplex",
-      "op": "add"
-    },
-    {
-      "name": "Camada 2",
-      "amplitude": 40.0,
-      "frequency": 0.0020000000949949026,
-      "octaves": 6,
-      "type": "perlin",
-      "op": "add"
-    },
-    {
-      "name": "Camada 3",
-      "amplitude": 1.0,
-      "frequency": 0.10000000149011612,
+      "name": "Cristas Rochosas",
+      "amplitude": 4.5,
+      "frequency": 0.02800000086426735,
       "octaves": 3,
       "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Aspereza",
+      "amplitude": 1.7999999523162842,
+      "frequency": 0.07500000298023224,
+      "octaves": 3,
+      "type": "perlin",
       "op": "subtract"
     }
   ]

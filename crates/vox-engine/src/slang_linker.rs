@@ -160,6 +160,8 @@ pub fn link_worldgen_shaders(
         .arg("-O0")
         .arg("-emit-spirv-directly")
         .arg("-entry")
+        .arg("worldgen_columns_2d")
+        .arg("-entry")
         .arg("generate_voxels")
         .arg("-entry")
         .arg("lod_generate")
@@ -457,8 +459,8 @@ public struct TestPlateauBiomeGen : IBiomeGenerator {
         return definition.altura_base + bonus;
     }
 
-    public uint sample_block(BiomeDefinition definition, uint column_height, int3 voxel_world_position, uint seed) {
-        if (voxel_world_position.y <= int(column_height)) {
+    public uint sample_block(BiomeDefinition definition, ColumnSample column, int3 voxel_world_position, uint seed) {
+        if (voxel_world_position.y <= int(column.height)) {
             return definition.bloco_superficie;
         }
         return 0u;
@@ -494,8 +496,8 @@ public struct TestFlatPipeline : IWorldPipeline {
         out_biome_index = 0u;
     }
 
-    public uint evaluate_block(BiomeDefinition biome, uint column_height, int3 voxel_world_position) {
-        return voxel_world_position.y <= int(column_height) ? biome.bloco_superficie : 0u;
+    public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {
+        return voxel_world_position.y <= int(column.height) ? biome.bloco_superficie : 0u;
     }
 };
 "#

@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 32
+VPACK_SECTION_COUNT :: 33
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -41,6 +41,7 @@ VpackSectionId :: enum u32 {
 	WORLDGEN_CONFIG           = 29,
 	BIOME_GENERATORS          = 30,
 	BIOME_CUSTOM_PARAMS       = 31,
+	WORLDGEN_GRAPHS           = 32,
 }
 
 VpackSection :: struct #packed {
@@ -75,6 +76,7 @@ VpackHeader :: struct #packed {
 	biome_structure_count:      u32,
 	wasm_module_count:          u32,
 	worldgen_module_count:      u32,
+	worldgen_graph_count:       u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -122,10 +124,11 @@ VpackData :: struct {
 	worldgen_config:           VpackWorldgenConfig,
 	biome_generators:          []string,
 	biome_custom_params:       []u8,
+	worldgen_graphs:           []VpackWorldgenGraph,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 860)
+#assert(size_of(VpackHeader) == 880)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -159,6 +162,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		return nil, wasm_err
 	}
 	worldgen_modules_bytes := encode_worldgen_modules(data.worldgen_modules, context.temp_allocator)
+	worldgen_graphs_bytes := encode_worldgen_graphs(data.worldgen_graphs, context.temp_allocator)
 	worldgen_config_strings := [2]string{
 		data.worldgen_config.pipeline_name,
 		data.worldgen_config.default_biome_generator,
@@ -204,6 +208,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.WORLDGEN_CONFIG] = worldgen_config_bytes
 	section_payloads[VpackSectionId.BIOME_GENERATORS] = biome_generators_bytes
 	section_payloads[VpackSectionId.BIOME_CUSTOM_PARAMS] = data.biome_custom_params
+	section_payloads[VpackSectionId.WORLDGEN_GRAPHS] = worldgen_graphs_bytes
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -231,6 +236,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		biome_structure_count     = u32(len(data.biome_structures)),
 		wasm_module_count         = u32(len(data.wasm_modules)),
 		worldgen_module_count     = u32(len(data.worldgen_modules)),
+		worldgen_graph_count      = u32(len(data.worldgen_graphs)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -427,6 +433,10 @@ vpack_decode :: proc(
 		return {}, biome_generators_err
 	}
 	biome_custom_params := slice.clone(section_bytes(raw_data_bytes, &header, .BIOME_CUSTOM_PARAMS), allocator)
+	worldgen_graphs, worldgen_graphs_err := decode_worldgen_graphs(section_bytes(raw_data_bytes, &header, .WORLDGEN_GRAPHS), int(header.worldgen_graph_count), allocator)
+	if worldgen_graphs_err != "" {
+		return {}, worldgen_graphs_err
+	}
 
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
@@ -467,6 +477,7 @@ vpack_decode :: proc(
 		worldgen_config           = worldgen_config,
 		biome_generators          = biome_generators,
 		biome_custom_params       = biome_custom_params,
+		worldgen_graphs           = worldgen_graphs,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -538,6 +549,11 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	}
 	delete(data.biome_generators, allocator)
 	delete(data.biome_custom_params, allocator)
+	for graph in data.worldgen_graphs {
+		if graph.graph_name != "" do delete(graph.graph_name, allocator)
+		if graph.json_source != "" do delete(graph.json_source, allocator)
+	}
+	delete(data.worldgen_graphs, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }
@@ -789,6 +805,36 @@ decode_worldgen_modules :: proc(raw_bytes: []u8, module_count: int, allocator :=
 		output[index] = VpackWorldgenModule {
 			module_name  = pairs[index * 2],
 			slang_source = pairs[index * 2 + 1],
+		}
+	}
+	return output, ""
+}
+
+@(private="file")
+encode_worldgen_graphs :: proc(graphs: []VpackWorldgenGraph, allocator := context.allocator) -> []u8 {
+	flattened := make([]string, len(graphs) * 2, context.temp_allocator)
+	for graph, index in graphs {
+		flattened[index * 2] = graph.graph_name
+		flattened[index * 2 + 1] = graph.json_source
+	}
+	return encode_string_table(flattened, allocator)
+}
+
+@(private="file")
+decode_worldgen_graphs :: proc(raw_bytes: []u8, graph_count: int, allocator := context.allocator) -> ([]VpackWorldgenGraph, string) {
+	if graph_count == 0 {
+		return nil, ""
+	}
+	pairs, err := decode_string_table(raw_bytes, graph_count * 2, allocator)
+	if err != "" {
+		return nil, err
+	}
+	defer delete(pairs, allocator)
+	output := make([]VpackWorldgenGraph, graph_count, allocator)
+	for index in 0 ..< graph_count {
+		output[index] = VpackWorldgenGraph {
+			graph_name  = pairs[index * 2],
+			json_source = pairs[index * 2 + 1],
 		}
 	}
 	return output, ""

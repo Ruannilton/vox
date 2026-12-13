@@ -1,28 +1,30 @@
 {
   "name": "deserto",
   "climate": {
-    "temperature": 0.800000011920929,
-    "humidity": -0.699999988079071
+    "temperature": 0.72,
+    "humidity": -0.62
   },
-  "base_height": 34.0,
+  "base_height": 143.0,
+  "ideal_height": 0.12,
+  "height_weight": 0.8,
   "surface_block": "sand",
   "subsurface_block": "sand",
   "deep_block": "sand",
   "subsurface_depth": 4,
   "layers": [
     {
-      "name": "Camada 1",
-      "amplitude": 6.0,
-      "frequency": 0.00800000037997961,
-      "octaves": 1,
+      "name": "Dunas",
+      "amplitude": 4.0,
+      "frequency": 0.024000000208616257,
+      "octaves": 2,
       "type": "simplex",
       "op": "add"
     },
     {
-      "name": "Camada 2",
-      "amplitude": 2.0,
-      "frequency": 0.019999999552965164,
-      "octaves": 1,
+      "name": "Ondulacoes Areia",
+      "amplitude": 1.2000000476837158,
+      "frequency": 0.06499999761581421,
+      "octaves": 2,
       "type": "perlin",
       "op": "add"
     }
@@ -31,8 +33,8 @@
     {
       "structure": "cacto",
       "chance_per_mille": 25,
-      "min_terrain_y": 16,
-      "max_terrain_y": 64
+      "min_terrain_y": 129,
+      "max_terrain_y": 230
     }
   ]
 }

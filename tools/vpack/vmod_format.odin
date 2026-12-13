@@ -19,6 +19,7 @@ VmodEntryKind :: enum u32 {
 	WASM_MODULE    = 9,
 	SCRIPT_SOURCE  = 10,
 	WORLDGEN_SLANG = 11,
+	WORLDGEN_GRAPH = 12,
 }
 
 VmodHeader :: struct #packed {

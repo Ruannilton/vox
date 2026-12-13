@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
+use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, IndexPath};
 use gpui_kit::*;
@@ -17,14 +18,26 @@ use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_d
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
-    WorldgenScriptAsset, extract_slang_implementations, validate_project,
+    WorldgenGraphAsset, WorldgenScriptAsset, extract_slang_implementations, validate_project,
 };
-use crate::noise_preview::{NoisePreviewOutput, NoisePreviewParams, generate_noise_preview};
+use crate::noise_preview::{
+    NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
+};
 use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
+use crate::ui::controls::{
+    NumericSliderConfig, NumericSliderField, SearchableOption, create_searchable_select,
+    sync_searchable_select,
+};
+use crate::ui::graphs_tab::{
+    copy_nodes_to_clipboard, create_template_graph_document, default_node_for_kind,
+    delete_nodes_from_document, filtered_quick_add_node_kinds, input_pins_for_kind,
+    node_has_output, nodes_in_selection_box, noise_type_options, paste_clipboard_into_document,
+    preview_mode_options, render_graphs_tab, sub_op_options_for_kind,
+};
 use crate::ui::manifest_tab::render_manifest_tab;
 use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
@@ -55,7 +68,8 @@ pub enum StudioTab {
     Biomes = 1,
     Structures = 2,
     Scripts = 3,
-    Manifest = 4,
+    WorldgenGraphs = 4,
+    Manifest = 5,
 }
 
 impl StudioTab {
@@ -65,9 +79,36 @@ impl StudioTab {
             1 => Self::Biomes,
             2 => Self::Structures,
             3 => Self::Scripts,
+            4 => Self::WorldgenGraphs,
             _ => Self::Manifest,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphCenterView {
+    NodeEditor,
+    Voxel3D,
+    Map2D,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingGraphPin {
+    Output { node_id: u32 },
+    Input { node_id: u32, slot: u32 },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GraphQuickAddMenu {
+    pub canvas_pos: [f32; 2],
+    pub world_pos: [f32; 2],
+    pub pending_pin: Option<PendingGraphPin>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GraphClipboard {
+    pub nodes: Vec<vox_vpack::NoiseGraphNode>,
+    pub connections: Vec<vox_vpack::NoiseConnection>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +119,11 @@ pub enum DragMode {
     PanStructure,
     OrbitBiomeChunk,
     PanBiomeChunk,
+    DragGraphNode,
+    PanGraphCanvas,
+    BoxSelectGraphNodes,
+    OrbitGraphChunk,
+    PanGraphChunk,
 }
 
 pub struct BiomeLayerInputs {
@@ -168,6 +214,50 @@ pub struct VoxModStudioApp {
     pub manifest_version_input: Entity<InputState>,
     pub manifest_wg_pipeline_input: Entity<InputState>,
     pub manifest_wg_default_gen_input: Entity<InputState>,
+    pub manifest_wg_terrain_graph_input: Entity<InputState>,
+    pub manifest_wg_erosion_graph_input: Entity<InputState>,
+    pub manifest_wg_temperature_graph_input: Entity<InputState>,
+    pub manifest_wg_humidity_graph_input: Entity<InputState>,
+    pub manifest_wg_sea_level_input: Entity<InputState>,
+    pub manifest_wg_lapse_rate_input: Entity<InputState>,
+    pub manifest_wg_height_scale_input: Entity<InputState>,
+    pub manifest_wg_cliff_slope_input: Entity<InputState>,
+
+    pub selected_graph_index: usize,
+    pub selected_graph_node_id: Option<u32>,
+    pub selected_graph_node_ids: BTreeSet<u32>,
+    pub graph_selection_box: Option<([f32; 2], [f32; 2])>,
+    pub graph_clipboard: Option<GraphClipboard>,
+    pub graph_center_view: GraphCenterView,
+    pub graph_pending_pin: Option<PendingGraphPin>,
+    pub graph_quick_add_menu: Option<GraphQuickAddMenu>,
+    pub graph_quick_add_filter_input: Entity<InputState>,
+    pub graph_right_press_pos: Option<Point<Pixels>>,
+    pub graph_canvas_pan: [f32; 2],
+    pub graph_canvas_zoom: f32,
+    pub graph_canvas_bounds: Bounds<Pixels>,
+    pub graph_cursor_canvas_pos: Option<[f32; 2]>,
+    pub graph_preview_world_mode: bool,
+    pub graph_chunk_camera: OrbitCamera,
+    pub graph_chunk_cache: ViewportImageCache,
+    pub graph_chunk_mesh_dirty: bool,
+    pub graph_chunk_render_dirty: bool,
+    pub suppress_graph_inspector_sync: bool,
+    pub graph_preview_2d_cache: ViewportImageCache,
+    pub graph_preview_cross_cache: ViewportImageCache,
+    pub graph_preview_dirty: bool,
+    pub last_graph_preview_stats: Option<(f32, f32, f32)>,
+    pub graph_node_noise_type_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub graph_node_sub_op_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub graph_node_subgraph_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub graph_preview_mode_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub graph_node_octaves_slider: NumericSliderField,
+    pub graph_node_seed_offset_slider: NumericSliderField,
+    pub graph_node_param0_slider: NumericSliderField,
+    pub graph_node_param1_slider: NumericSliderField,
+    pub graph_node_param2_slider: NumericSliderField,
+    pub graph_node_param3_slider: NumericSliderField,
+    graph_slider_subscriptions: Vec<Subscription>,
 
     pub block_name_input: Entity<InputState>,
     pub block_filter_input: Entity<InputState>,
@@ -182,6 +272,8 @@ pub struct VoxModStudioApp {
     pub biome_hum_input: Entity<InputState>,
     pub biome_base_height_input: Entity<InputState>,
     pub biome_sub_depth_input: Entity<InputState>,
+    pub biome_ideal_height_input: Entity<InputState>,
+    pub biome_height_weight_input: Entity<InputState>,
     pub biome_generator_input: Entity<InputState>,
     pub biome_custom_param_inputs: Vec<Entity<InputState>>,
     pub noise_seed_input: Entity<InputState>,
@@ -280,12 +372,113 @@ impl VoxModStudioApp {
         let biome_hum_input = cx.new(|cx| InputState::new(window, cx));
         let biome_base_height_input = cx.new(|cx| InputState::new(window, cx));
         let biome_sub_depth_input = cx.new(|cx| InputState::new(window, cx));
+        let biome_ideal_height_input = cx.new(|cx| InputState::new(window, cx));
+        let biome_height_weight_input = cx.new(|cx| InputState::new(window, cx));
         let biome_generator_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("(padrao do mod)"));
         let manifest_wg_pipeline_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreClimatePipeline"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreTopographicPipeline"));
         let manifest_wg_default_gen_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:CoreLayeredBiomeGen"));
+        let manifest_wg_terrain_graph_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:base_terrain"));
+        let manifest_wg_erosion_graph_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:erosion"));
+        let manifest_wg_temperature_graph_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:temperature"));
+        let manifest_wg_humidity_graph_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("ex.: core:humidity"));
+        let manifest_wg_sea_level_input = cx.new(|cx| InputState::new(window, cx));
+        let manifest_wg_lapse_rate_input = cx.new(|cx| InputState::new(window, cx));
+        let manifest_wg_height_scale_input = cx.new(|cx| InputState::new(window, cx));
+        let manifest_wg_cliff_slope_input = cx.new(|cx| InputState::new(window, cx));
+
+        let graph_node_noise_type_select =
+            create_searchable_select(noise_type_options(), Some("0"), window, cx);
+        let graph_node_sub_op_select = create_searchable_select(
+            sub_op_options_for_kind(vox_vpack::NoiseNodeKind::Noise2D),
+            Some("0"),
+            window,
+            cx,
+        );
+        let initial_subgraph_options: Vec<SearchableOption> = project
+            .worldgen_graphs
+            .iter()
+            .map(|g| SearchableOption::new(g.document.id.clone(), g.document.id.clone()))
+            .collect();
+        let graph_node_subgraph_select =
+            create_searchable_select(initial_subgraph_options, None, window, cx);
+        let graph_preview_mode_select =
+            create_searchable_select(preview_mode_options(), Some("isolated"), window, cx);
+        let graph_quick_add_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar no..."));
+
+        let graph_node_octaves_slider = NumericSliderField::new(
+            4.0,
+            NumericSliderConfig {
+                min: 1.0,
+                max: 8.0,
+                step: 1.0,
+                is_integer: true,
+            },
+            window,
+            cx,
+        );
+        let graph_node_seed_offset_slider = NumericSliderField::new(
+            0.0,
+            NumericSliderConfig {
+                min: 0.0,
+                max: 4096.0,
+                step: 1.0,
+                is_integer: true,
+            },
+            window,
+            cx,
+        );
+        let graph_node_param0_slider = NumericSliderField::new(
+            0.005,
+            NumericSliderConfig {
+                min: -4.0,
+                max: 4.0,
+                step: 0.001,
+                is_integer: false,
+            },
+            window,
+            cx,
+        );
+        let graph_node_param1_slider = NumericSliderField::new(
+            2.0,
+            NumericSliderConfig {
+                min: -4.0,
+                max: 4.0,
+                step: 0.01,
+                is_integer: false,
+            },
+            window,
+            cx,
+        );
+        let graph_node_param2_slider = NumericSliderField::new(
+            0.5,
+            NumericSliderConfig {
+                min: -4.0,
+                max: 4.0,
+                step: 0.01,
+                is_integer: false,
+            },
+            window,
+            cx,
+        );
+        let graph_node_param3_slider = NumericSliderField::new(
+            0.0,
+            NumericSliderConfig {
+                min: -4.0,
+                max: 4.0,
+                step: 0.01,
+                is_integer: false,
+            },
+            window,
+            cx,
+        );
         let noise_seed_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_x_input = cx.new(|cx| InputState::new(window, cx));
         let noise_cam_z_input = cx.new(|cx| InputState::new(window, cx));
@@ -793,6 +986,576 @@ impl VoxModStudioApp {
                     }
                 },
             ),
+            cx.subscribe(
+                &manifest_wg_terrain_graph_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if wg.terrain_graph != val {
+                            wg.terrain_graph = val;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_erosion_graph_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if wg.erosion_graph != val {
+                            wg.erosion_graph = val;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_temperature_graph_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if wg.temperature_graph != val {
+                            wg.temperature_graph = val;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_humidity_graph_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = state.read(cx).value().trim().to_string();
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if wg.humidity_graph != val {
+                            wg.humidity_graph = val;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_sea_level_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if (wg.sea_level - v).abs() > 1e-4 {
+                            wg.sea_level = v;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_lapse_rate_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if (wg.lapse_rate - v).abs() > 1e-4 {
+                            wg.lapse_rate = v;
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_height_scale_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if (wg.height_scale - v).abs() > 1e-4 {
+                            wg.height_scale = v.max(1.0);
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &manifest_wg_cliff_slope_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let wg = this
+                            .project
+                            .manifest
+                            .worldgen
+                            .get_or_insert_with(WorldgenConfig::default);
+                        if (wg.cliff_slope_threshold - v).abs() > 1e-4 {
+                            wg.cliff_slope_threshold = v.max(0.0);
+                            this.mark_project_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.subscribe(
+                &biome_ideal_height_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index)
+                        && (bio.ideal_height - v).abs() > 1e-4
+                    {
+                        bio.ideal_height = v;
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &biome_height_weight_input,
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                        && let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index)
+                        && (bio.height_weight - v).abs() > 1e-4
+                    {
+                        bio.height_weight = v.max(0.0);
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &graph_node_noise_type_select,
+                |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if let SelectEvent::Confirm(Some(val)) = event
+                        && let Ok(parsed) = val.parse::<u32>()
+                    {
+                        this.update_selected_graph_node(|n| n.noise_type = parsed);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &graph_node_sub_op_select,
+                |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if let SelectEvent::Confirm(Some(val)) = event
+                        && let Ok(parsed) = val.parse::<u32>()
+                    {
+                        this.update_selected_graph_node(|n| n.sub_op = parsed);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &graph_node_subgraph_select,
+                |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    let SelectEvent::Confirm(val) = event;
+                    let owned = val.clone().filter(|s| !s.is_empty());
+                    this.update_selected_graph_node(|n| n.subgraph_id = owned);
+                    cx.notify();
+                },
+            ),
+            cx.subscribe(
+                &graph_preview_mode_select,
+                |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if let SelectEvent::Confirm(Some(val)) = event {
+                        this.graph_preview_world_mode = val == "world";
+                        this.graph_chunk_mesh_dirty = true;
+                        this.graph_chunk_render_dirty = true;
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_octaves_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let clamped = v.round().clamp(1.0, 8.0);
+                        this.graph_node_octaves_slider.value = clamped;
+                        this.graph_node_octaves_slider.slider.update(cx, |s, cx| {
+                            s.set_value(
+                                clamped.clamp(
+                                    this.graph_node_octaves_slider.min,
+                                    this.graph_node_octaves_slider.max,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                        this.update_selected_graph_node(|n| n.octaves = clamped as u32);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_seed_offset_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        let clamped = v.round().max(0.0);
+                        this.graph_node_seed_offset_slider.value = clamped;
+                        this.graph_node_seed_offset_slider
+                            .slider
+                            .update(cx, |s, cx| {
+                                s.set_value(
+                                    clamped.clamp(
+                                        this.graph_node_seed_offset_slider.min,
+                                        this.graph_node_seed_offset_slider.max,
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        this.update_selected_graph_node(|n| n.seed_offset = clamped as u32);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param0_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        this.graph_node_param0_slider.value = v;
+                        this.graph_node_param0_slider.slider.update(cx, |s, cx| {
+                            s.set_value(
+                                v.clamp(
+                                    this.graph_node_param0_slider.min,
+                                    this.graph_node_param0_slider.max,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                        this.update_selected_graph_node(|n| n.param0 = v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param1_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        this.graph_node_param1_slider.value = v;
+                        this.graph_node_param1_slider.slider.update(cx, |s, cx| {
+                            s.set_value(
+                                v.clamp(
+                                    this.graph_node_param1_slider.min,
+                                    this.graph_node_param1_slider.max,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                        this.update_selected_graph_node(|n| n.param1 = v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param2_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        this.graph_node_param2_slider.value = v;
+                        this.graph_node_param2_slider.slider.update(cx, |s, cx| {
+                            s.set_value(
+                                v.clamp(
+                                    this.graph_node_param2_slider.min,
+                                    this.graph_node_param2_slider.max,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                        this.update_selected_graph_node(|n| n.param2 = v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param3_slider.input,
+                window,
+                |this, state, event: &InputEvent, window, cx| {
+                    if this.suppress_graph_inspector_sync {
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<f32>()
+                    {
+                        this.graph_node_param3_slider.value = v;
+                        this.graph_node_param3_slider.slider.update(cx, |s, cx| {
+                            s.set_value(
+                                v.clamp(
+                                    this.graph_node_param3_slider.min,
+                                    this.graph_node_param3_slider.max,
+                                ),
+                                window,
+                                cx,
+                            );
+                        });
+                        this.update_selected_graph_node(|n| n.param3 = v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_octaves_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(0, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_octaves_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(0, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_octaves_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(0, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_seed_offset_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(1, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_seed_offset_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(1, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_seed_offset_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(1, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param0_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(2, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param0_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(2, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param0_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(2, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param1_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(3, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param1_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(3, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param1_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(3, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param2_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(4, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param2_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(4, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param2_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(4, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param3_slider.min_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(5, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param3_slider.max_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(5, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &graph_node_param3_slider.step_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if !this.suppress_graph_inspector_sync && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.rebuild_graph_slider_range(5, window, cx);
+                    }
+                },
+            ),
+        ];
+
+        let graph_slider_subscriptions = vec![
+            subscribe_graph_slider(&graph_node_octaves_slider.slider, 0, window, cx),
+            subscribe_graph_slider(&graph_node_seed_offset_slider.slider, 1, window, cx),
+            subscribe_graph_slider(&graph_node_param0_slider.slider, 2, window, cx),
+            subscribe_graph_slider(&graph_node_param1_slider.slider, 3, window, cx),
+            subscribe_graph_slider(&graph_node_param2_slider.slider, 4, window, cx),
+            subscribe_graph_slider(&graph_node_param3_slider.slider, 5, window, cx),
         ];
 
         let mut app = Self {
@@ -861,6 +1624,49 @@ impl VoxModStudioApp {
             manifest_version_input,
             manifest_wg_pipeline_input,
             manifest_wg_default_gen_input,
+            manifest_wg_terrain_graph_input,
+            manifest_wg_erosion_graph_input,
+            manifest_wg_temperature_graph_input,
+            manifest_wg_humidity_graph_input,
+            manifest_wg_sea_level_input,
+            manifest_wg_lapse_rate_input,
+            manifest_wg_height_scale_input,
+            manifest_wg_cliff_slope_input,
+            selected_graph_index: 0,
+            selected_graph_node_id: None,
+            selected_graph_node_ids: BTreeSet::new(),
+            graph_selection_box: None,
+            graph_clipboard: None,
+            graph_center_view: GraphCenterView::NodeEditor,
+            graph_pending_pin: None,
+            graph_quick_add_menu: None,
+            graph_quick_add_filter_input,
+            graph_right_press_pos: None,
+            graph_canvas_pan: [0.0, 0.0],
+            graph_canvas_zoom: 1.0,
+            graph_canvas_bounds: Bounds::default(),
+            graph_cursor_canvas_pos: None,
+            graph_preview_world_mode: false,
+            graph_chunk_camera: OrbitCamera::for_biome_chunk_128(),
+            graph_chunk_cache: ViewportImageCache::default(),
+            graph_chunk_mesh_dirty: true,
+            graph_chunk_render_dirty: true,
+            suppress_graph_inspector_sync: false,
+            graph_preview_2d_cache: ViewportImageCache::default(),
+            graph_preview_cross_cache: ViewportImageCache::default(),
+            graph_preview_dirty: true,
+            last_graph_preview_stats: None,
+            graph_node_noise_type_select,
+            graph_node_sub_op_select,
+            graph_node_subgraph_select,
+            graph_preview_mode_select,
+            graph_node_octaves_slider,
+            graph_node_seed_offset_slider,
+            graph_node_param0_slider,
+            graph_node_param1_slider,
+            graph_node_param2_slider,
+            graph_node_param3_slider,
+            graph_slider_subscriptions,
             block_name_input,
             block_filter_input,
             texture_filter_input,
@@ -873,6 +1679,8 @@ impl VoxModStudioApp {
             biome_hum_input,
             biome_base_height_input,
             biome_sub_depth_input,
+            biome_ideal_height_input,
+            biome_height_weight_input,
             biome_generator_input,
             biome_custom_param_inputs: Vec::new(),
             noise_seed_input,
@@ -2599,10 +3407,31 @@ impl VoxModStudioApp {
             .as_ref()
             .and_then(|w| w.default_biome_generator.clone())
             .unwrap_or_default();
+        let wg_cfg = self.project.manifest.worldgen.clone().unwrap_or_default();
         self.manifest_wg_pipeline_input
             .update(cx, |s, cx| s.set_value(wg_pipeline, window, cx));
         self.manifest_wg_default_gen_input
             .update(cx, |s, cx| s.set_value(wg_default_gen, window, cx));
+        self.manifest_wg_terrain_graph_input
+            .update(cx, |s, cx| s.set_value(wg_cfg.terrain_graph, window, cx));
+        self.manifest_wg_erosion_graph_input
+            .update(cx, |s, cx| s.set_value(wg_cfg.erosion_graph, window, cx));
+        self.manifest_wg_temperature_graph_input
+            .update(cx, |s, cx| s.set_value(wg_cfg.temperature_graph, window, cx));
+        self.manifest_wg_humidity_graph_input
+            .update(cx, |s, cx| s.set_value(wg_cfg.humidity_graph, window, cx));
+        self.manifest_wg_sea_level_input.update(cx, |s, cx| {
+            s.set_value(format!("{:.1}", wg_cfg.sea_level), window, cx)
+        });
+        self.manifest_wg_lapse_rate_input.update(cx, |s, cx| {
+            s.set_value(format!("{:.3}", wg_cfg.lapse_rate), window, cx)
+        });
+        self.manifest_wg_height_scale_input.update(cx, |s, cx| {
+            s.set_value(format!("{:.1}", wg_cfg.height_scale), window, cx)
+        });
+        self.manifest_wg_cliff_slope_input.update(cx, |s, cx| {
+            s.set_value(format!("{:.2}", wg_cfg.cliff_slope_threshold), window, cx)
+        });
 
         self.sync_block_controls(window, cx);
 
@@ -2620,6 +3449,12 @@ impl VoxModStudioApp {
             });
             self.biome_sub_depth_input.update(cx, |s, cx| {
                 s.set_value(bio.subsurface_depth.to_string(), window, cx)
+            });
+            self.biome_ideal_height_input.update(cx, |s, cx| {
+                s.set_value(format!("{:.2}", bio.ideal_height), window, cx)
+            });
+            self.biome_height_weight_input.update(cx, |s, cx| {
+                s.set_value(format!("{:.2}", bio.height_weight), window, cx)
             });
             self.biome_generator_input.update(cx, |s, cx| {
                 s.set_value(bio.generator.unwrap_or_default(), window, cx)
@@ -3102,6 +3937,808 @@ impl VoxModStudioApp {
             }
             self.structure_preview_dirty = false;
         }
+
+        if self.active_tab == StudioTab::WorldgenGraphs {
+            if self.graph_preview_dirty {
+                self.refresh_graph_preview(window);
+            }
+            if self.graph_chunk_mesh_dirty {
+                if let Some(renderer) = self.gl_renderer.as_mut() {
+                    renderer.rebuild_graph_chunk_128(
+                        &self.project,
+                        self.selected_graph_index,
+                        &self.noise_params,
+                        self.graph_preview_world_mode,
+                    );
+                }
+                self.graph_chunk_mesh_dirty = false;
+                self.graph_chunk_render_dirty = true;
+            }
+            if self.graph_chunk_render_dirty {
+                let (render_w, render_h) = if self.graph_center_view == GraphCenterView::Voxel3D {
+                    (768, 540)
+                } else {
+                    (340, 240)
+                };
+                if let Some(renderer) = self.gl_renderer.as_mut()
+                    && let Ok(pixels) =
+                        renderer.render_graph_chunk_128(render_w, render_h, &self.graph_chunk_camera)
+                {
+                    self.graph_chunk_cache
+                        .update_bgra(window, render_w, render_h, pixels);
+                }
+                self.graph_chunk_render_dirty = false;
+            }
+        }
+    }
+
+    pub fn set_graph_center_view(&mut self, view: GraphCenterView, cx: &mut Context<Self>) {
+        if self.graph_center_view != view {
+            self.graph_center_view = view;
+            self.graph_preview_dirty = true;
+            self.graph_chunk_render_dirty = true;
+            self.graph_quick_add_menu = None;
+            self.graph_selection_box = None;
+            cx.notify();
+        }
+    }
+
+    pub fn open_graph_quick_add_menu(
+        &mut self,
+        canvas_pos: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inv_zoom = 1.0 / self.graph_canvas_zoom.max(0.01);
+        let world_pos = [
+            (canvas_pos[0] - self.graph_canvas_pan[0]) * inv_zoom,
+            (canvas_pos[1] - self.graph_canvas_pan[1]) * inv_zoom,
+        ];
+        self.graph_quick_add_menu = Some(GraphQuickAddMenu {
+            canvas_pos,
+            world_pos,
+            pending_pin: self.graph_pending_pin,
+        });
+        self.graph_quick_add_filter_input.update(cx, |state, cx| {
+            state.set_value(String::new(), window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn close_graph_quick_add_menu(&mut self, cx: &mut Context<Self>) {
+        if self.graph_quick_add_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn spawn_graph_node_from_quick_menu(
+        &mut self,
+        kind: vox_vpack::NoiseNodeKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = self.graph_quick_add_menu.take() else {
+            return;
+        };
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            self.graph_pending_pin = None;
+            cx.notify();
+            return;
+        };
+        let next_id = graph
+            .document
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        graph
+            .document
+            .nodes
+            .push(default_node_for_kind(next_id, kind, menu.world_pos));
+        graph.dirty = true;
+        self.selected_graph_node_id = Some(next_id);
+        self.selected_graph_node_ids.clear();
+        self.selected_graph_node_ids.insert(next_id);
+        self.graph_pending_pin = None;
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+
+        if let Some(pending) = menu.pending_pin {
+            match pending {
+                PendingGraphPin::Output { node_id } => {
+                    if !input_pins_for_kind(kind).is_empty() {
+                        self.connect_graph_nodes(node_id, next_id, 0);
+                    }
+                }
+                PendingGraphPin::Input { node_id, slot } => {
+                    if node_has_output(kind) {
+                        self.connect_graph_nodes(next_id, node_id, slot);
+                    }
+                }
+            }
+        }
+
+        self.sync_graph_node_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn select_worldgen_graph(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index < self.project.worldgen_graphs.len() {
+            self.selected_graph_index = index;
+            let first_id = self.project.worldgen_graphs[index]
+                .document
+                .nodes
+                .first()
+                .map(|n| n.id);
+            self.selected_graph_node_id = first_id;
+            self.selected_graph_node_ids.clear();
+            if let Some(id) = first_id {
+                self.selected_graph_node_ids.insert(id);
+            }
+            self.graph_pending_pin = None;
+            self.graph_quick_add_menu = None;
+            self.graph_selection_box = None;
+            self.graph_preview_dirty = true;
+            self.graph_chunk_mesh_dirty = true;
+            self.graph_chunk_render_dirty = true;
+            self.sync_graph_node_inputs(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn add_new_worldgen_graph(
+        &mut self,
+        template: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut suffix = self.project.worldgen_graphs.len() + 1;
+        let name = loop {
+            let candidate = format!("{}_{}", template, suffix);
+            if !self
+                .project
+                .worldgen_graphs
+                .iter()
+                .any(|g| g.name == candidate)
+            {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let document = create_template_graph_document(&self.project.manifest.id, &name, template);
+        let first_node_id = document.nodes.first().map(|n| n.id);
+        self.project.worldgen_graphs.push(WorldgenGraphAsset {
+            name: name.clone(),
+            document,
+            dirty: true,
+        });
+        self.selected_graph_index = self.project.worldgen_graphs.len().saturating_sub(1);
+        self.selected_graph_node_id = first_node_id;
+        self.selected_graph_node_ids.clear();
+        if let Some(id) = first_node_id {
+            self.selected_graph_node_ids.insert(id);
+        }
+        self.graph_pending_pin = None;
+        self.graph_quick_add_menu = None;
+        self.graph_selection_box = None;
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        self.status_message = format!("Grafo '{}' criado ({})", name, template);
+        cx.notify();
+    }
+
+    pub fn save_selected_worldgen_graph(&mut self) {
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        let name = graph.name.clone();
+        if let Some(root) = self.project.source_path.clone().filter(|p| p.is_dir()) {
+            let dir = root.join("worldgen/graphs");
+            if let Ok(()) = std::fs::create_dir_all(&dir)
+                && let Ok(bytes) = serde_json::to_vec_pretty(&graph.document)
+                && std::fs::write(dir.join(format!("{}.vgraph.json", name)), bytes).is_ok()
+            {
+                graph.dirty = false;
+                self.status_message = format!("Grafo '{}.vgraph.json' salvo", name);
+                return;
+            }
+        }
+        graph.dirty = false;
+        self.status_message = format!("Grafo '{}' marcado como salvo no projeto", name);
+    }
+
+    pub fn delete_selected_worldgen_graph(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_graph_index >= self.project.worldgen_graphs.len() {
+            return;
+        }
+        let removed = self.project.worldgen_graphs.remove(self.selected_graph_index);
+        if self.selected_graph_index >= self.project.worldgen_graphs.len()
+            && self.selected_graph_index > 0
+        {
+            self.selected_graph_index -= 1;
+        }
+        let first_id = self
+            .project
+            .worldgen_graphs
+            .get(self.selected_graph_index)
+            .and_then(|g| g.document.nodes.first().map(|n| n.id));
+        self.selected_graph_node_id = first_id;
+        self.selected_graph_node_ids.clear();
+        if let Some(id) = first_id {
+            self.selected_graph_node_ids.insert(id);
+        }
+        self.graph_pending_pin = None;
+        self.graph_quick_add_menu = None;
+        self.graph_selection_box = None;
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        self.status_message = format!("Grafo '{}' excluido", removed.name);
+        cx.notify();
+    }
+
+    pub fn select_graph_node(
+        &mut self,
+        node_id: u32,
+        additive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if additive {
+            if self.selected_graph_node_ids.contains(&node_id) {
+                self.selected_graph_node_ids.remove(&node_id);
+                if self.selected_graph_node_id == Some(node_id) {
+                    self.selected_graph_node_id =
+                        self.selected_graph_node_ids.iter().next_back().copied();
+                }
+            } else {
+                self.selected_graph_node_ids.insert(node_id);
+                self.selected_graph_node_id = Some(node_id);
+            }
+        } else if !self.selected_graph_node_ids.contains(&node_id) {
+            self.selected_graph_node_ids.clear();
+            self.selected_graph_node_ids.insert(node_id);
+            self.selected_graph_node_id = Some(node_id);
+        } else {
+            self.selected_graph_node_id = Some(node_id);
+        }
+        self.sync_graph_node_inputs(window, cx);
+    }
+
+    pub fn select_graph_nodes_in_box(
+        &mut self,
+        box_min: [f32; 2],
+        box_max: [f32; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(graph) = self.project.worldgen_graphs.get(self.selected_graph_index) else {
+            return;
+        };
+        let selected = nodes_in_selection_box(&graph.document, box_min, box_max);
+        self.selected_graph_node_ids = selected;
+        self.selected_graph_node_id = self.selected_graph_node_ids.iter().next_back().copied();
+        self.sync_graph_node_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn move_selected_graph_nodes(&mut self, delta_x: f32, delta_y: f32) {
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        let mut moved = false;
+        if self.selected_graph_node_ids.is_empty() {
+            if let Some(node_id) = self.selected_graph_node_id
+                && let Some(node) = graph.document.nodes.iter_mut().find(|n| n.id == node_id)
+            {
+                node.position[0] += delta_x;
+                node.position[1] += delta_y;
+                moved = true;
+            }
+        } else {
+            for node in &mut graph.document.nodes {
+                if self.selected_graph_node_ids.contains(&node.id) {
+                    node.position[0] += delta_x;
+                    node.position[1] += delta_y;
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            graph.dirty = true;
+            self.mark_project_dirty();
+        }
+    }
+
+    pub fn copy_selected_graph_nodes(&mut self) {
+        let Some(graph) = self.project.worldgen_graphs.get(self.selected_graph_index) else {
+            return;
+        };
+        if let Some(clipboard) =
+            copy_nodes_to_clipboard(&graph.document, &self.selected_graph_node_ids)
+        {
+            let count = clipboard.nodes.len();
+            self.graph_clipboard = Some(clipboard);
+            self.status_message = format!("{} no(s) copiado(s)", count);
+        }
+    }
+
+    pub fn paste_graph_nodes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clipboard) = self.graph_clipboard.clone() else {
+            return;
+        };
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        let new_ids = paste_clipboard_into_document(&mut graph.document, &clipboard, [40.0, 40.0]);
+        if new_ids.is_empty() {
+            return;
+        }
+        graph.dirty = true;
+        self.selected_graph_node_ids.clear();
+        for id in &new_ids {
+            self.selected_graph_node_ids.insert(*id);
+        }
+        self.selected_graph_node_id = new_ids.last().copied();
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        self.status_message = format!("{} no(s) colado(s)", new_ids.len());
+        cx.notify();
+    }
+
+    pub fn duplicate_selected_graph_nodes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_graph_nodes();
+        self.paste_graph_nodes(window, cx);
+    }
+
+    pub fn delete_selected_graph_nodes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_graph_node_ids.is_empty() {
+            if let Some(node_id) = self.selected_graph_node_id {
+                self.delete_node_from_selected_graph(node_id, window, cx);
+            }
+            return;
+        }
+        let ids_to_delete = self.selected_graph_node_ids.clone();
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        delete_nodes_from_document(&mut graph.document, &ids_to_delete);
+        graph.dirty = true;
+        self.selected_graph_node_ids.clear();
+        self.selected_graph_node_id = graph.document.nodes.first().map(|n| n.id);
+        if let Some(first_id) = self.selected_graph_node_id {
+            self.selected_graph_node_ids.insert(first_id);
+        }
+        if let Some(pending) = self.graph_pending_pin {
+            let pending_node_id = match pending {
+                PendingGraphPin::Output { node_id } => node_id,
+                PendingGraphPin::Input { node_id, .. } => node_id,
+            };
+            if ids_to_delete.contains(&pending_node_id) {
+                self.graph_pending_pin = None;
+            }
+        }
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        self.status_message = format!("{} no(s) excluido(s)", ids_to_delete.len());
+        cx.notify();
+    }
+
+    pub fn add_node_to_selected_graph(
+        &mut self,
+        kind: vox_vpack::NoiseNodeKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        let next_id = graph
+            .document
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let offset = (graph.document.nodes.len() as f32) * 24.0;
+        let pos = [
+            120.0 + (offset % 240.0) - self.graph_canvas_pan[0],
+            120.0 + (offset % 180.0) - self.graph_canvas_pan[1],
+        ];
+        graph
+            .document
+            .nodes
+            .push(default_node_for_kind(next_id, kind, pos));
+        graph.dirty = true;
+        self.selected_graph_node_id = Some(next_id);
+        self.selected_graph_node_ids.clear();
+        self.selected_graph_node_ids.insert(next_id);
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn delete_node_from_selected_graph(
+        &mut self,
+        node_id: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        let mut to_remove = BTreeSet::new();
+        to_remove.insert(node_id);
+        delete_nodes_from_document(&mut graph.document, &to_remove);
+        graph.dirty = true;
+        self.selected_graph_node_ids.remove(&node_id);
+        if self.selected_graph_node_id == Some(node_id) {
+            self.selected_graph_node_id = self
+                .selected_graph_node_ids
+                .iter()
+                .next_back()
+                .copied()
+                .or_else(|| graph.document.nodes.first().map(|n| n.id));
+            if let Some(id) = self.selected_graph_node_id {
+                self.selected_graph_node_ids.insert(id);
+            }
+        }
+        if let Some(pending) = self.graph_pending_pin {
+            let pending_node_id = match pending {
+                PendingGraphPin::Output { node_id } => node_id,
+                PendingGraphPin::Input { node_id, .. } => node_id,
+            };
+            if pending_node_id == node_id {
+                self.graph_pending_pin = None;
+            }
+        }
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+        self.sync_graph_node_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn connect_graph_nodes(&mut self, from_node: u32, to_node: u32, to_slot: u32) {
+        if from_node == to_node {
+            return;
+        }
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        graph
+            .document
+            .connections
+            .retain(|c| !(c.to_node == to_node && c.to_slot == to_slot));
+        graph
+            .document
+            .connections
+            .push(vox_vpack::NoiseConnection {
+                from_node,
+                to_node,
+                to_slot,
+            });
+        graph.dirty = true;
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+    }
+
+    pub fn disconnect_graph_slot(&mut self, to_node: u32, to_slot: u32) {
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        graph
+            .document
+            .connections
+            .retain(|c| !(c.to_node == to_node && c.to_slot == to_slot));
+        graph.dirty = true;
+        self.graph_preview_dirty = true;
+        self.mark_project_dirty();
+    }
+
+    pub fn update_selected_graph_node<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut vox_vpack::NoiseGraphNode),
+    {
+        let Some(node_id) = self.selected_graph_node_id else {
+            return;
+        };
+        let Some(graph) = self
+            .project
+            .worldgen_graphs
+            .get_mut(self.selected_graph_index)
+        else {
+            return;
+        };
+        if let Some(node) = graph.document.nodes.iter_mut().find(|n| n.id == node_id) {
+            f(node);
+            graph.dirty = true;
+            self.graph_preview_dirty = true;
+            self.graph_chunk_mesh_dirty = true;
+            self.graph_chunk_render_dirty = true;
+            self.mark_project_dirty();
+        }
+    }
+
+    pub fn set_graph_canvas_zoom(&mut self, new_zoom: f32, anchor_local: Option<[f32; 2]>) {
+        let clamped_zoom = new_zoom.clamp(0.35, 2.2);
+        let old_zoom = self.graph_canvas_zoom.max(0.01);
+        if let Some([ax, ay]) = anchor_local {
+            let world_x = (ax - self.graph_canvas_pan[0]) / old_zoom;
+            let world_y = (ay - self.graph_canvas_pan[1]) / old_zoom;
+            self.graph_canvas_pan[0] = ax - world_x * clamped_zoom;
+            self.graph_canvas_pan[1] = ay - world_y * clamped_zoom;
+        }
+        self.graph_canvas_zoom = clamped_zoom;
+    }
+
+    pub fn frame_graph_canvas(&mut self) {
+        let Some(graph) = self.project.worldgen_graphs.get(self.selected_graph_index) else {
+            self.graph_canvas_pan = [0.0, 0.0];
+            self.graph_canvas_zoom = 1.0;
+            return;
+        };
+        if graph.document.nodes.is_empty() {
+            self.graph_canvas_pan = [0.0, 0.0];
+            self.graph_canvas_zoom = 1.0;
+            return;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for node in &graph.document.nodes {
+            min_x = min_x.min(node.position[0]);
+            min_y = min_y.min(node.position[1]);
+            max_x = max_x.max(node.position[0] + 200.0);
+            max_y = max_y.max(node.position[1] + 150.0);
+        }
+        let canvas_w = f32::from(self.graph_canvas_bounds.size.width).max(600.0);
+        let canvas_h = f32::from(self.graph_canvas_bounds.size.height).max(400.0);
+        let span_x = (max_x - min_x).max(200.0);
+        let span_y = (max_y - min_y).max(160.0);
+        let zoom = ((canvas_w - 80.0) / span_x)
+            .min((canvas_h - 80.0) / span_y)
+            .clamp(0.45, 1.35);
+        let center_x = (min_x + max_x) * 0.5;
+        let center_y = (min_y + max_y) * 0.5;
+        self.graph_canvas_zoom = zoom;
+        self.graph_canvas_pan = [
+            canvas_w * 0.5 - center_x * zoom,
+            canvas_h * 0.5 - center_y * zoom,
+        ];
+    }
+
+    pub fn toggle_graph_slider_config(&mut self, slot: usize, cx: &mut Context<Self>) {
+        let field = match slot {
+            0 => &mut self.graph_node_octaves_slider,
+            1 => &mut self.graph_node_seed_offset_slider,
+            2 => &mut self.graph_node_param0_slider,
+            3 => &mut self.graph_node_param1_slider,
+            4 => &mut self.graph_node_param2_slider,
+            _ => &mut self.graph_node_param3_slider,
+        };
+        field.config_open = !field.config_open;
+        cx.notify();
+    }
+
+    pub fn rebuild_graph_slider_range(
+        &mut self,
+        slot: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (min_text, max_text, step_text, cur_min, cur_max, cur_step) = {
+            let field = match slot {
+                0 => &self.graph_node_octaves_slider,
+                1 => &self.graph_node_seed_offset_slider,
+                2 => &self.graph_node_param0_slider,
+                3 => &self.graph_node_param1_slider,
+                4 => &self.graph_node_param2_slider,
+                _ => &self.graph_node_param3_slider,
+            };
+            (
+                field.min_input.read(cx).value().to_string(),
+                field.max_input.read(cx).value().to_string(),
+                field.step_input.read(cx).value().to_string(),
+                field.min,
+                field.max,
+                field.step,
+            )
+        };
+        let new_min = min_text.trim().parse::<f32>().unwrap_or(cur_min);
+        let new_max = max_text.trim().parse::<f32>().unwrap_or(cur_max);
+        let new_step = step_text.trim().parse::<f32>().unwrap_or(cur_step);
+        let new_slider = {
+            let field = match slot {
+                0 => &mut self.graph_node_octaves_slider,
+                1 => &mut self.graph_node_seed_offset_slider,
+                2 => &mut self.graph_node_param0_slider,
+                3 => &mut self.graph_node_param1_slider,
+                4 => &mut self.graph_node_param2_slider,
+                _ => &mut self.graph_node_param3_slider,
+            };
+            let slider = field.rebuild_slider(new_min, new_max, new_step, cx);
+            self.suppress_graph_inspector_sync = true;
+            field.sync_range_inputs(window, cx);
+            self.suppress_graph_inspector_sync = false;
+            slider
+        };
+        if slot < self.graph_slider_subscriptions.len() {
+            self.graph_slider_subscriptions[slot] =
+                subscribe_graph_slider(&new_slider, slot, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn sync_graph_node_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node_id) = self.selected_graph_node_id else {
+            return;
+        };
+        let Some(node) = self
+            .project
+            .worldgen_graphs
+            .get(self.selected_graph_index)
+            .and_then(|g| g.document.nodes.iter().find(|n| n.id == node_id))
+            .cloned()
+        else {
+            return;
+        };
+        self.suppress_graph_inspector_sync = true;
+
+        sync_searchable_select(
+            &self.graph_node_noise_type_select,
+            None,
+            Some(&node.noise_type.to_string()),
+            window,
+            cx,
+        );
+        sync_searchable_select(
+            &self.graph_node_sub_op_select,
+            Some(sub_op_options_for_kind(node.kind)),
+            Some(&node.sub_op.to_string()),
+            window,
+            cx,
+        );
+        let subgraph_options: Vec<SearchableOption> = self
+            .project
+            .worldgen_graphs
+            .iter()
+            .map(|g| SearchableOption::new(g.document.id.clone(), g.document.id.clone()))
+            .collect();
+        sync_searchable_select(
+            &self.graph_node_subgraph_select,
+            Some(subgraph_options),
+            node.subgraph_id.as_deref(),
+            window,
+            cx,
+        );
+
+        self.graph_node_octaves_slider
+            .sync_value(node.octaves as f32, window, cx);
+        self.graph_node_seed_offset_slider
+            .sync_value(node.seed_offset as f32, window, cx);
+        self.graph_node_param0_slider
+            .sync_value(node.param0, window, cx);
+        self.graph_node_param1_slider
+            .sync_value(node.param1, window, cx);
+        self.graph_node_param2_slider
+            .sync_value(node.param2, window, cx);
+        self.graph_node_param3_slider
+            .sync_value(node.param3, window, cx);
+
+        self.suppress_graph_inspector_sync = false;
+    }
+
+    fn refresh_graph_preview(&mut self, window: &mut Window) {
+        self.graph_preview_dirty = false;
+        self.graph_chunk_mesh_dirty = true;
+        self.graph_chunk_render_dirty = true;
+        let Some(graph) = self.project.worldgen_graphs.get(self.selected_graph_index) else {
+            self.last_graph_preview_stats = None;
+            return;
+        };
+        let mut params = self.noise_params.clone();
+        if self.graph_center_view == GraphCenterView::Map2D {
+            params.width = 512;
+            params.height = 512;
+            params.cross_section_height = 128;
+        } else {
+            params.width = 256;
+            params.height = 256;
+            params.cross_section_height = 84;
+        }
+        if let Ok(output) = generate_graph_preview(&self.project, &graph.document.id, &params) {
+            self.last_graph_preview_stats =
+                Some((output.min_height, output.max_height, output.mean_height));
+            self.graph_preview_2d_cache.update_bgra(
+                window,
+                output.width,
+                output.height,
+                output.bgra_2d,
+            );
+            self.graph_preview_cross_cache.update_bgra(
+                window,
+                output.cross_section_width,
+                output.cross_section_height,
+                output.bgra_cross_section,
+            );
+        } else {
+            self.last_graph_preview_stats = None;
+        }
+    }
+
+    fn is_any_graph_slider_input_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let fields = [
+            &self.graph_node_octaves_slider,
+            &self.graph_node_seed_offset_slider,
+            &self.graph_node_param0_slider,
+            &self.graph_node_param1_slider,
+            &self.graph_node_param2_slider,
+            &self.graph_node_param3_slider,
+        ];
+        fields.iter().any(|field| {
+            field.input.read(cx).focus_handle(cx).is_focused(window)
+                || field.min_input.read(cx).focus_handle(cx).is_focused(window)
+                || field.max_input.read(cx).focus_handle(cx).is_focused(window)
+                || field.step_input.read(cx).focus_handle(cx).is_focused(window)
+        })
     }
 }
 
@@ -3125,14 +4762,66 @@ impl Render for VoxModStudioApp {
             StudioTab::Biomes => render_biomes_tab(self, window, cx).into_any_element(),
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
+            StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
             StudioTab::Manifest => render_manifest_tab(self, window, cx).into_any_element(),
         };
 
         div()
             .track_focus(&self.root_focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("escape") && this.gameplay_mode {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if key.eq_ignore_ascii_case("escape") && this.gameplay_mode {
                     this.disable_gameplay_mode(cx);
+                    return;
+                }
+                if this.active_tab == StudioTab::WorldgenGraphs {
+                    if key.eq_ignore_ascii_case("escape") {
+                        this.graph_quick_add_menu = None;
+                        this.graph_pending_pin = None;
+                        this.graph_selection_box = None;
+                        if this.drag_mode == DragMode::BoxSelectGraphNodes {
+                            this.drag_mode = DragMode::None;
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    if key.eq_ignore_ascii_case("enter")
+                        && let Some(menu) = this.graph_quick_add_menu
+                    {
+                        let filter = this
+                            .graph_quick_add_filter_input
+                            .read(cx)
+                            .value()
+                            .to_string();
+                        if let Some((_, kind, _)) =
+                            filtered_quick_add_node_kinds(menu.pending_pin, &filter).first()
+                        {
+                            this.spawn_graph_node_from_quick_menu(*kind, window, cx);
+                        }
+                        return;
+                    }
+                    let quick_menu_focused = this
+                        .graph_quick_add_filter_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window);
+                    let any_slider_focused = this.is_any_graph_slider_input_focused(window, cx);
+                    if !quick_menu_focused && !any_slider_focused {
+                        let ctrl = event.keystroke.modifiers.control
+                            || event.keystroke.modifiers.platform;
+                        if ctrl && key.eq_ignore_ascii_case("c") {
+                            this.copy_selected_graph_nodes();
+                            cx.notify();
+                        } else if ctrl && key.eq_ignore_ascii_case("v") {
+                            this.paste_graph_nodes(window, cx);
+                        } else if ctrl && key.eq_ignore_ascii_case("d") {
+                            this.duplicate_selected_graph_nodes(window, cx);
+                        } else if key.eq_ignore_ascii_case("delete")
+                            || key.eq_ignore_ascii_case("backspace")
+                        {
+                            this.delete_selected_graph_nodes(window, cx);
+                        }
+                    }
                 }
             }))
             .flex()
@@ -3373,6 +5062,10 @@ impl Render for VoxModStudioApp {
                                     self.project.scripts.len()
                                 )),
                             )
+                            .child(Tab::new().label(format!(
+                                "Grafos ({})",
+                                self.project.worldgen_graphs.len()
+                            )))
                             .child(Tab::new().label("Manifesto & Validacao")),
                     ),
             )
@@ -3411,6 +5104,58 @@ impl Render for VoxModStudioApp {
                     ),
             )
     }
+}
+
+fn subscribe_graph_slider(
+    slider: &Entity<gpui_kit::component::slider::SliderState>,
+    slot: usize,
+    window: &mut Window,
+    cx: &mut Context<VoxModStudioApp>,
+) -> Subscription {
+    cx.subscribe_in(
+        slider,
+        window,
+        move |this, _, event: &SliderEvent, window, cx| {
+            if this.suppress_graph_inspector_sync {
+                return;
+            }
+            let raw_val = match event {
+                SliderEvent::Change(val) | SliderEvent::Release(val) => val.start(),
+            };
+            this.suppress_graph_inspector_sync = true;
+            match slot {
+                0 => {
+                    let clamped = raw_val.round().clamp(1.0, 8.0);
+                    this.graph_node_octaves_slider.sync_value(clamped, window, cx);
+                    this.update_selected_graph_node(|n| n.octaves = clamped as u32);
+                }
+                1 => {
+                    let clamped = raw_val.round().max(0.0);
+                    this.graph_node_seed_offset_slider
+                        .sync_value(clamped, window, cx);
+                    this.update_selected_graph_node(|n| n.seed_offset = clamped as u32);
+                }
+                2 => {
+                    this.graph_node_param0_slider.sync_value(raw_val, window, cx);
+                    this.update_selected_graph_node(|n| n.param0 = raw_val);
+                }
+                3 => {
+                    this.graph_node_param1_slider.sync_value(raw_val, window, cx);
+                    this.update_selected_graph_node(|n| n.param1 = raw_val);
+                }
+                4 => {
+                    this.graph_node_param2_slider.sync_value(raw_val, window, cx);
+                    this.update_selected_graph_node(|n| n.param2 = raw_val);
+                }
+                _ => {
+                    this.graph_node_param3_slider.sync_value(raw_val, window, cx);
+                    this.update_selected_graph_node(|n| n.param3 = raw_val);
+                }
+            }
+            this.suppress_graph_inspector_sync = false;
+            cx.notify();
+        },
+    )
 }
 
 fn this_dirty_struct(project: &mut ModProject, preview_dirty: &mut bool) {

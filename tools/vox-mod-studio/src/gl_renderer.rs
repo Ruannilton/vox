@@ -14,8 +14,10 @@ use crate::model::{
 };
 use crate::noise_preview::{NoisePreviewMode, NoisePreviewParams, build_vpack_biomes};
 use vox_vpack::{
-    BIOME_MAX_HEIGHT, BIOME_MIN_HEIGHT, STRUCTURE_CELL_SIZE, biome_height,
-    structure_cell_candidate, worldgen_column_cpu,
+    BIOME_MAX_HEIGHT, BIOME_MIN_HEIGHT, GraphEvalContext, NOISE_GRAPH_INVALID_ID,
+    NoiseGraphDocument, STRUCTURE_CELL_SIZE, biome_height, compile_noise_graphs,
+    eval_graph_value_cpu, structure_cell_candidate, worldgen_column_cpu,
+    worldgen_column_topographic_cpu,
 };
 
 const MESH_VERTEX_SHADER: &str = r#"#version 330 core
@@ -211,6 +213,7 @@ pub struct GlSceneRenderer {
     line_vbo: glow::Buffer,
     texture_handle: glow::Texture,
     biome_chunk_cache: BiomeChunkMeshCache,
+    graph_chunk_cache: BiomeChunkMeshCache,
 }
 
 impl GlSceneRenderer {
@@ -282,6 +285,7 @@ impl GlSceneRenderer {
             line_vbo,
             texture_handle,
             biome_chunk_cache: BiomeChunkMeshCache::default(),
+            graph_chunk_cache: BiomeChunkMeshCache::default(),
         })
     }
 
@@ -474,7 +478,7 @@ impl GlSceneRenderer {
                             .clamp(BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT);
                             (raw.round() as i32, clamped_index)
                         }
-                        NoisePreviewMode::MultiBiomeWorld => {
+                        NoisePreviewMode::MultiBiomeWorld | NoisePreviewMode::SelectedGraph => {
                             let (col_h, col_b) =
                                 worldgen_column_cpu(globals, &biome_defs, &noise_layers, wx, wz);
                             (col_h as i32, (col_b as usize).min(biome_defs.len() - 1))
@@ -636,6 +640,274 @@ impl GlSceneRenderer {
 
         self.biome_chunk_cache.vertices = vertices;
         self.biome_chunk_cache.lines = lines;
+    }
+
+    pub fn rebuild_graph_chunk_128(
+        &mut self,
+        project: &ModProject,
+        graph_index: usize,
+        params: &NoisePreviewParams,
+        world_mode: bool,
+    ) {
+        const DIM: usize = 128;
+        let documents: Vec<NoiseGraphDocument> = project
+            .worldgen_graphs
+            .iter()
+            .map(|graph| graph.document.clone())
+            .collect();
+        let compiled = compile_noise_graphs(&documents).ok();
+        let (globals, biome_defs, noise_layers) = build_vpack_biomes(project, params.seed);
+
+        let origin_x = params.center_x.round() as i32 - 64;
+        let origin_z = params.center_z.round() as i32 - 64;
+        let scale = params.scale_blocks_per_pixel.max(0.25);
+
+        let mut heights = vec![16i32; DIM * DIM];
+        let mut top_colors = vec![[0.35f32, 0.65, 0.35, 1.0]; DIM * DIM];
+        let mut wall_colors = vec![[0.45f32, 0.42, 0.38, 1.0]; DIM * DIM];
+
+        let use_world_mode = world_mode
+            && compiled.is_some()
+            && !biome_defs.is_empty()
+            && globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID;
+
+        if use_world_mode {
+            let compiled_ref = compiled.as_ref().unwrap();
+            let biome_colors: Vec<([f32; 4], [f32; 4], [f32; 4])> = project
+                .biomes
+                .iter()
+                .map(|b| {
+                    (
+                        project.block_preview_color(&b.surface_block),
+                        project.block_preview_color(&b.subsurface_block),
+                        project.block_preview_color(&b.deep_block),
+                    )
+                })
+                .collect();
+
+            let max_world_y = (globals.sea_level + globals.height_scale).max(64.0);
+            let sea_y_scaled =
+                ((globals.sea_level / max_world_y).clamp(0.0, 1.0) * 60.0 + 2.0).round() as i32;
+
+            for z in 0..DIM {
+                let wz = origin_z + ((z as f32) * scale).round() as i32;
+                for x in 0..DIM {
+                    let wx = origin_x + ((x as f32) * scale).round() as i32;
+                    let (col_h, col_b, _raw_h) = worldgen_column_topographic_cpu(
+                        globals,
+                        &biome_defs,
+                        &noise_layers,
+                        compiled_ref,
+                        wx,
+                        wz,
+                    );
+                    let idx = z * DIM + x;
+                    let scaled_h = (((col_h as f32) / max_world_y).clamp(0.0, 1.0) * 60.0 + 2.0)
+                        .round() as i32;
+                    if (col_h as f32) < globals.sea_level {
+                        let depth_ratio = ((globals.sea_level - col_h as f32)
+                            / globals.sea_level.max(1.0))
+                        .clamp(0.0, 1.0);
+                        let water_top = [
+                            0.10 + (1.0 - depth_ratio) * 0.12,
+                            0.32 + (1.0 - depth_ratio) * 0.24,
+                            0.62 + (1.0 - depth_ratio) * 0.22,
+                            1.0,
+                        ];
+                        let water_wall = [
+                            water_top[0] * 0.72,
+                            water_top[1] * 0.72,
+                            water_top[2] * 0.72,
+                            1.0,
+                        ];
+                        heights[idx] = sea_y_scaled.clamp(2, 62);
+                        top_colors[idx] = water_top;
+                        wall_colors[idx] = water_wall;
+                    } else {
+                        let b_idx = (col_b as usize).min(biome_colors.len().saturating_sub(1));
+                        let (surf, sub, _deep) = biome_colors.get(b_idx).copied().unwrap_or((
+                            [0.35, 0.65, 0.30, 1.0],
+                            [0.50, 0.38, 0.25, 1.0],
+                            [0.48, 0.50, 0.54, 1.0],
+                        ));
+                        heights[idx] = scaled_h.clamp(2, 62);
+                        top_colors[idx] = surf;
+                        wall_colors[idx] = sub;
+                    }
+                }
+            }
+        } else {
+            let selected_graph_id = project
+                .worldgen_graphs
+                .get(graph_index)
+                .map(|g| g.document.id.as_str());
+            let selected_compiled_idx = compiled
+                .as_ref()
+                .zip(selected_graph_id)
+                .map(|(c, id)| c.find_graph_id(id))
+                .unwrap_or(NOISE_GRAPH_INVALID_ID);
+
+            let mut raw_values = vec![0.0f32; DIM * DIM];
+            let mut min_v = f32::INFINITY;
+            let mut max_v = f32::NEG_INFINITY;
+
+            for z in 0..DIM {
+                let wz = params.center_z + (z as f32 - 64.0) * scale;
+                for x in 0..DIM {
+                    let wx = params.center_x + (x as f32 - 64.0) * scale;
+                    let val = if let Some(compiled_ref) = compiled.as_ref()
+                        && selected_compiled_idx != NOISE_GRAPH_INVALID_ID
+                    {
+                        let context = GraphEvalContext {
+                            raw_x: wx,
+                            raw_z: wz,
+                            warped_x: wx,
+                            warped_z: wz,
+                            base_height: params.graph_context_base_height,
+                            eroded_height: params.graph_context_eroded_height,
+                            temperature: params.graph_context_temperature,
+                            humidity: params.graph_context_humidity,
+                        };
+                        eval_graph_value_cpu(
+                            compiled_ref,
+                            selected_compiled_idx,
+                            params.seed,
+                            context,
+                        )
+                    } else {
+                        0.0
+                    };
+                    let idx = z * DIM + x;
+                    raw_values[idx] = val;
+                    min_v = min_v.min(val);
+                    max_v = max_v.max(val);
+                }
+            }
+
+            let span = (max_v - min_v).max(1e-4);
+            for idx in 0..(DIM * DIM) {
+                let norm = ((raw_values[idx] - min_v) / span).clamp(0.0, 1.0);
+                let h = (4.0 + norm * 54.0).round() as i32;
+                let top_c = graph_topographic_color(norm);
+                let wall_c = [
+                    (top_c[0] * 0.72).clamp(0.0, 1.0),
+                    (top_c[1] * 0.72).clamp(0.0, 1.0),
+                    (top_c[2] * 0.72).clamp(0.0, 1.0),
+                    1.0,
+                ];
+                heights[idx] = h;
+                top_colors[idx] = top_c;
+                wall_colors[idx] = wall_c;
+            }
+        }
+
+        let mut vertices = Vec::with_capacity(DIM * DIM * 12);
+        for z in 0..DIM {
+            for x in 0..DIM {
+                let idx = z * DIM + x;
+                let h = heights[idx];
+                let top_c = top_colors[idx];
+                let wall_c = wall_colors[idx];
+                let fx = x as f32;
+                let fy = h as f32;
+                let fz = z as f32;
+
+                push_colored_quad(
+                    &mut vertices,
+                    [
+                        [fx, fy, fz + 1.0],
+                        [fx + 1.0, fy, fz + 1.0],
+                        [fx + 1.0, fy, fz],
+                        [fx, fy, fz],
+                    ],
+                    [0.0, 1.0, 0.0],
+                    top_c,
+                );
+
+                let neighbors: [(isize, isize, [f32; 3], [[f32; 2]; 2]); 4] = [
+                    (
+                        1,
+                        0,
+                        [1.0, 0.0, 0.0],
+                        [[fx + 1.0, fz + 1.0], [fx + 1.0, fz]],
+                    ),
+                    (-1, 0, [-1.0, 0.0, 0.0], [[fx, fz], [fx, fz + 1.0]]),
+                    (
+                        0,
+                        1,
+                        [0.0, 0.0, 1.0],
+                        [[fx, fz + 1.0], [fx + 1.0, fz + 1.0]],
+                    ),
+                    (0, -1, [0.0, 0.0, -1.0], [[fx + 1.0, fz], [fx, fz]]),
+                ];
+                for (dx, dz, normal, edge) in neighbors {
+                    let nx = x as isize + dx;
+                    let nz = z as isize + dz;
+                    let nh = if nx >= 0 && nx < DIM as isize && nz >= 0 && nz < DIM as isize {
+                        heights[(nz as usize) * DIM + (nx as usize)]
+                    } else {
+                        0
+                    };
+                    if nh < h {
+                        let y0 = nh as f32;
+                        let y1 = fy;
+                        push_colored_quad(
+                            &mut vertices,
+                            [
+                                [edge[0][0], y0, edge[0][1]],
+                                [edge[1][0], y0, edge[1][1]],
+                                [edge[1][0], y1, edge[1][1]],
+                                [edge[0][0], y1, edge[0][1]],
+                            ],
+                            normal,
+                            wall_c,
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut lines = Vec::new();
+        push_wire_box(
+            &mut lines,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(128.0, 64.0, 128.0),
+            [0.32, 0.38, 0.50, 1.0],
+        );
+        push_axes(&mut lines, Vec3::ZERO, 12.0);
+
+        self.graph_chunk_cache.vertices = vertices;
+        self.graph_chunk_cache.lines = lines;
+    }
+
+    pub fn render_graph_chunk_128(
+        &mut self,
+        width: u32,
+        height: u32,
+        camera: &OrbitCamera,
+    ) -> Result<Vec<u8>, String> {
+        self.context.ensure_size(width, height)?;
+        self.context.bind_framebuffer();
+
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let mvp = camera.view_projection(aspect);
+
+        unsafe {
+            let gl = &self.context.gl;
+            gl.enable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.08, 0.10, 0.14, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+
+        let vertices = std::mem::take(&mut self.graph_chunk_cache.vertices);
+        let lines = std::mem::take(&mut self.graph_chunk_cache.lines);
+        self.draw_mesh(&vertices, mvp, None, [0.0, 0.0, 0.0]);
+        self.draw_lines(&lines, mvp);
+        self.graph_chunk_cache.vertices = vertices;
+        self.graph_chunk_cache.lines = lines;
+
+        Ok(self.context.read_bgra_top_down())
     }
 
     pub fn render_biome_chunk_128_preview(
@@ -1134,6 +1406,31 @@ fn compile_program(
     }
 }
 
+fn graph_topographic_color(norm: f32) -> [f32; 4] {
+    let stops: &[(f32, [f32; 3])] = &[
+        (0.00, [0.14, 0.30, 0.58]),
+        (0.22, [0.20, 0.52, 0.72]),
+        (0.32, [0.30, 0.66, 0.36]),
+        (0.62, [0.52, 0.70, 0.34]),
+        (0.80, [0.54, 0.50, 0.46]),
+        (1.00, [0.94, 0.96, 0.99]),
+    ];
+    for window in stops.windows(2) {
+        let (t0, c0) = window[0];
+        let (t1, c1) = window[1];
+        if norm >= t0 && norm <= t1 {
+            let local = (norm - t0) / (t1 - t0).max(1e-5);
+            return [
+                c0[0] + (c1[0] - c0[0]) * local,
+                c0[1] + (c1[1] - c0[1]) * local,
+                c0[2] + (c1[2] - c0[2]) * local,
+                1.0,
+            ];
+        }
+    }
+    [0.94, 0.96, 0.99, 1.0]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1177,5 +1474,25 @@ mod tests {
             .render_biome_chunk_128_preview(&chunk_cam, 128, 128)
             .expect("render chunk 128x128");
         assert_eq!(chunk_pixels.len(), 128 * 128 * 4);
+    }
+
+    #[test]
+    fn gl_scene_renderer_renders_graph_chunk_128() {
+        let project = ModProject::new_starter();
+        let mut renderer = GlSceneRenderer::create(128, 128).expect("criar GlSceneRenderer");
+        let cam = OrbitCamera::for_biome_chunk_128();
+        let params = NoisePreviewParams::default();
+
+        renderer.rebuild_graph_chunk_128(&project, 0, &params, false);
+        let isolated_pixels = renderer
+            .render_graph_chunk_128(128, 128, &cam)
+            .expect("render graph chunk isolado");
+        assert_eq!(isolated_pixels.len(), 128 * 128 * 4);
+
+        renderer.rebuild_graph_chunk_128(&project, 0, &params, true);
+        let world_pixels = renderer
+            .render_graph_chunk_128(128, 128, &cam)
+            .expect("render graph chunk mundo");
+        assert_eq!(world_pixels.len(), 128 * 128 * 4);
     }
 }

@@ -43,16 +43,17 @@ public struct {name} : IBiomeGenerator {{
         return height;
     }}
 
-    public uint sample_block(BiomeDefinition definition, uint column_height, int3 voxel_world_position, uint seed) {{
+    public uint sample_block(BiomeDefinition definition, ColumnSample column, int3 voxel_world_position, uint seed) {{
         int subsurface_depth = int(min(definition.profundidade_subsuperficie, 65536u));
         int y = voxel_world_position.y;
-        if (y > int(column_height)) {{
+        int column_height = int(column.height);
+        if (y > column_height) {{
             return 0u;
         }}
-        if (y <= int(column_height) - subsurface_depth) {{
+        if (y <= column_height - subsurface_depth) {{
             return definition.bloco_profundo;
         }}
-        if (y < int(column_height)) {{
+        if (y < column_height) {{
             return definition.bloco_subsuperficie;
         }}
         return definition.bloco_superficie;
@@ -79,10 +80,10 @@ public struct {name} : IWorldPipeline {{
         out_biome_index = biome_index;
     }}
 
-    public uint evaluate_block(BiomeDefinition biome, uint column_height, int3 voxel_world_position) {{
+    public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {{
         BiomeGlobals globals = biome_globals[0];
         IBiomeGenerator generator = resolve_biome_generator(biome.generator_type_id);
-        return generator.sample_block(biome, column_height, voxel_world_position, globals.semente);
+        return generator.sample_block(biome, column, voxel_world_position, globals.semente);
     }}
 }};
 "#,
@@ -191,10 +192,10 @@ public struct StudioStubWorldPipeline : IWorldPipeline {
         out_height = uint(clamp(floor(h + 0.5), 1.0, 32767.0));
         out_biome_index = 0u;
     }
-    public uint evaluate_block(BiomeDefinition biome, uint column_height, int3 voxel_world_position) {
+    public uint evaluate_block(BiomeDefinition biome, ColumnSample column, int3 voxel_world_position) {
         BiomeGlobals globals = biome_globals[0];
         IBiomeGenerator gen = resolve_biome_generator(biome.generator_type_id);
-        return gen.sample_block(biome, column_height, voxel_world_position, globals.semente);
+        return gen.sample_block(biome, column, voxel_world_position, globals.semente);
     }
 };
 "#,
@@ -210,8 +211,8 @@ public struct StudioStubBiomeGen : IBiomeGenerator {
     public float sample_height(BiomeDefinition definition, uint biome_index, uint seed, float2 sample_position) {
         return definition.altura_base;
     }
-    public uint sample_block(BiomeDefinition definition, uint column_height, int3 voxel_world_position, uint seed) {
-        return voxel_world_position.y <= int(column_height) ? definition.bloco_superficie : 0u;
+    public uint sample_block(BiomeDefinition definition, ColumnSample column, int3 voxel_world_position, uint seed) {
+        return voxel_world_position.y <= int(column.height) ? definition.bloco_superficie : 0u;
     }
 };
 "#,

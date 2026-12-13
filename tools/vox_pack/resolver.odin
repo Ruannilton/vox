@@ -10,6 +10,14 @@ import vpack "../vpack"
 ModWorldgenConfig :: struct {
 	pipeline:                Maybe(string)  `json:"pipeline"`,
 	default_biome_generator: Maybe(string)  `json:"default_biome_generator"`,
+	terrain_graph:           Maybe(string)  `json:"terrain_graph"`,
+	erosion_graph:           Maybe(string)  `json:"erosion_graph"`,
+	temperature_graph:       Maybe(string)  `json:"temperature_graph"`,
+	humidity_graph:          Maybe(string)  `json:"humidity_graph"`,
+	sea_level:               Maybe(f64)     `json:"sea_level"`,
+	lapse_rate:              Maybe(f64)     `json:"lapse_rate"`,
+	height_scale:            Maybe(f64)     `json:"height_scale"`,
+	cliff_slope_threshold:   Maybe(f64)     `json:"cliff_slope_threshold"`,
 	seed:                    Maybe(i64)     `json:"seed"`,
 	distortion_strength:     Maybe(f64)     `json:"distortion_strength"`,
 	transition_threshold:    Maybe(f64)     `json:"transition_threshold"`,
@@ -85,11 +93,22 @@ ResolvedWorldgenModuleEntry :: struct {
 	content_hash: u64,
 }
 
+ResolvedWorldgenGraphEntry :: struct {
+	graph_name:   string,
+	owner_mod:    string,
+	json_source:  string,
+	content_hash: u64,
+}
+
 ResolvedPack :: struct {
 	mods:                            []vpack.VpackModInfo,
 	worldgen:                        vpack.BiomeGlobals,
 	worldgen_pipeline:               string,
 	worldgen_default_biome_generator: string,
+	worldgen_terrain_graph:          string,
+	worldgen_erosion_graph:          string,
+	worldgen_temperature_graph:      string,
+	worldgen_humidity_graph:         string,
 	textures:                        map[string]ResolvedTextureEntry,
 	meshes:                          map[string]ResolvedMeshEntry,
 	emitters:                        map[string]ResolvedEmitterEntry,
@@ -103,6 +122,8 @@ ResolvedPack :: struct {
 	wasm_index:                      map[string]int,
 	worldgen_modules:                [dynamic]ResolvedWorldgenModuleEntry,
 	worldgen_module_index:           map[string]int,
+	worldgen_graphs:                 [dynamic]ResolvedWorldgenGraphEntry,
+	worldgen_graph_index:            map[string]int,
 	block_id_order:                  [dynamic]int,
 }
 
@@ -174,6 +195,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.wasm_index = make(map[string]int, 8)
 	resolved.worldgen_modules = make([dynamic]ResolvedWorldgenModuleEntry, 0, 8)
 	resolved.worldgen_module_index = make(map[string]int, 8)
+	resolved.worldgen_graphs = make([dynamic]ResolvedWorldgenGraphEntry, 0, 8)
+	resolved.worldgen_graph_index = make(map[string]int, 8)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -182,6 +205,14 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 		limiar_transicao       = vpack.BIOME_DEFAULT_TRANSITION_THRESHOLD,
 		frequencia_temperatura = vpack.BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
 		frequencia_umidade     = vpack.BIOME_DEFAULT_HUMIDITY_FREQUENCY,
+		terrain_graph_id       = vpack.NOISE_GRAPH_INVALID_ID,
+		erosion_graph_id       = vpack.NOISE_GRAPH_INVALID_ID,
+		temperature_graph_id   = vpack.NOISE_GRAPH_INVALID_ID,
+		humidity_graph_id      = vpack.NOISE_GRAPH_INVALID_ID,
+		sea_level              = vpack.BIOME_DEFAULT_SEA_LEVEL,
+		lapse_rate             = vpack.BIOME_DEFAULT_LAPSE_RATE,
+		height_scale           = vpack.BIOME_DEFAULT_HEIGHT_SCALE,
+		cliff_slope_threshold  = vpack.BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD,
 	}
 
 	for mod_entry, mod_index in loaded_mods {
@@ -206,6 +237,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_wasm_module(&resolved, mod_id, entry)
 			case .WORLDGEN_SLANG:
 				register_worldgen_module(&resolved, mod_id, entry)
+			case .WORLDGEN_GRAPH:
+				register_worldgen_graph(&resolved, mod_id, entry)
 			}
 		}
 	}
@@ -252,6 +285,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.wasm_index)
 	delete(resolved.worldgen_modules)
 	delete(resolved.worldgen_module_index)
+	delete(resolved.worldgen_graphs)
+	delete(resolved.worldgen_graph_index)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }
@@ -272,6 +307,46 @@ apply_worldgen_config :: proc(resolved: ^ResolvedPack, config_maybe: Maybe(ModWo
 		if gen_name != "" {
 			resolved.worldgen_default_biome_generator = gen_name
 		}
+	}
+	if cfg.terrain_graph != nil {
+		graph_name := strings.trim_space(cfg.terrain_graph.?)
+		if graph_name != "" {
+			resolved.worldgen_terrain_graph = vpack.canonicalize_resource_id(mod_id, graph_name, context.temp_allocator)
+		}
+	}
+	if cfg.erosion_graph != nil {
+		graph_name := strings.trim_space(cfg.erosion_graph.?)
+		if graph_name != "" {
+			resolved.worldgen_erosion_graph = vpack.canonicalize_resource_id(mod_id, graph_name, context.temp_allocator)
+		}
+	}
+	if cfg.temperature_graph != nil {
+		graph_name := strings.trim_space(cfg.temperature_graph.?)
+		if graph_name != "" {
+			resolved.worldgen_temperature_graph = vpack.canonicalize_resource_id(mod_id, graph_name, context.temp_allocator)
+		}
+	}
+	if cfg.humidity_graph != nil {
+		graph_name := strings.trim_space(cfg.humidity_graph.?)
+		if graph_name != "" {
+			resolved.worldgen_humidity_graph = vpack.canonicalize_resource_id(mod_id, graph_name, context.temp_allocator)
+		}
+	}
+	if cfg.sea_level != nil {
+		globals.sea_level = f32(cfg.sea_level.?)
+	}
+	if cfg.lapse_rate != nil {
+		globals.lapse_rate = f32(cfg.lapse_rate.?)
+	}
+	if cfg.height_scale != nil {
+		value := f32(cfg.height_scale.?)
+		if value <= 0 do fatal("mod '{}': worldgen.height_scale deve ser > 0", mod_id)
+		globals.height_scale = value
+	}
+	if cfg.cliff_slope_threshold != nil {
+		value := f32(cfg.cliff_slope_threshold.?)
+		if value <= 0 do fatal("mod '{}': worldgen.cliff_slope_threshold deve ser > 0", mod_id)
+		globals.cliff_slope_threshold = value
 	}
 	if cfg.seed != nil {
 		seed := cfg.seed.?
@@ -392,6 +467,26 @@ register_worldgen_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry:
 		new_index := len(resolved.worldgen_modules)
 		append(&resolved.worldgen_modules, record)
 		resolved.worldgen_module_index[module_name] = new_index
+	}
+}
+
+@(private="file")
+register_worldgen_graph :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	relative := strings.trim_prefix(entry.path, "worldgen/graphs/")
+	stem := strings.trim_suffix(relative, ".vgraph.json")
+	graph_name := vpack.canonicalize_resource_id(mod_id, stem, context.temp_allocator)
+	record := ResolvedWorldgenGraphEntry {
+		graph_name   = graph_name,
+		owner_mod    = mod_id,
+		json_source  = string(entry.data),
+		content_hash = entry.content_hash,
+	}
+	if existing_index, exists := resolved.worldgen_graph_index[graph_name]; exists {
+		resolved.worldgen_graphs[existing_index] = record
+	} else {
+		new_index := len(resolved.worldgen_graphs)
+		append(&resolved.worldgen_graphs, record)
+		resolved.worldgen_graph_index[graph_name] = new_index
 	}
 }
 

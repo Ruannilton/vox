@@ -1,10 +1,12 @@
 {
   "name": "Ice",
   "climate": {
-    "temperature": -0.800000011920929,
-    "humidity": 0.0
+    "temperature": -0.85,
+    "humidity": -0.1
   },
-  "base_height": 32.0,
+  "base_height": 237.0,
+  "ideal_height": 0.85,
+  "height_weight": 1.3,
   "surface_block": "ice",
   "subsurface_block": "ice",
   "deep_block": "ice",
@@ -12,20 +14,20 @@
   "plant_block": "snow",
   "layers": [
     {
-      "name": "Camada",
-      "amplitude": 12.0,
-      "frequency": 0.009999999776482582,
-      "octaves": 3,
+      "name": "Placas de Gelo",
+      "amplitude": 3.200000047683716,
+      "frequency": 0.02500000037252903,
+      "octaves": 2,
       "type": "cellular",
       "op": "add"
     },
     {
-      "name": "Camada 2",
-      "amplitude": 5.0,
-      "frequency": 0.029999999329447746,
-      "octaves": 1,
+      "name": "Fissuras",
+      "amplitude": 1.100000023841858,
+      "frequency": 0.06499999761581421,
+      "octaves": 2,
       "type": "simplex",
-      "op": "add"
+      "op": "subtract"
     }
   ]
 }

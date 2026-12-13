@@ -30,6 +30,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-11 | **Atalho CPU "provavelmente vazio" por teto de worldgen** | Complemento ao `EMPTY` empírico sem gerar na GPU |
 | BLK-12 | **Reconfigurar raios de streaming em runtime** | Alterar raios sem reiniciar a aplicação (drenar/recarregar mundo) |
 | BLK-32 | **Alinhar `heights` do mirror abaixo de `y = 0`** | Garantir consistência entre `heights` exportado e ocupação densa em chunks sub-zero |
+| BLK-CPU-POST | **Pós-processamento 3D pós-voxels na CPU** | Etapa opcional `CpuPostProcessing` para regras que precisem inspecionar o volume 3D gerado antes da exposição ao render/física |
 
 ## Assets, Mods e Ferramentas
 

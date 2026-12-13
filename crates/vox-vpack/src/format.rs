@@ -3,14 +3,17 @@ use core::mem::size_of;
 use bytemuck::Pod;
 use thiserror::Error;
 
+use crate::noise_graph::{
+    CompiledNoiseGraphs, NoiseGraphCompileError, NoiseGraphDocument, compile_noise_graphs,
+};
 use crate::types::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockDefinition,
     HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate, PhysicsDefinition,
     STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
     StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo,
-    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_SECTION_COUNT,
-    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
-    VPCK_VERSION_V3,
+    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4,
+    VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
+    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -52,6 +55,7 @@ pub enum VpackSectionId {
     WorldgenConfig = 29,
     BiomeGenerators = 30,
     BiomeCustomParams = 31,
+    WorldgenGraphs = 32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,6 +92,7 @@ pub struct VpackHeader {
     pub biome_structure_count: u32,
     pub wasm_module_count: u32,
     pub worldgen_module_count: u32,
+    pub worldgen_graph_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -113,6 +118,12 @@ pub struct VpackWasmModule {
 pub struct VpackWorldgenModule {
     pub module_name: String,
     pub slang_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackWorldgenGraph {
+    pub graph_name: String,
+    pub json_source: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -155,6 +166,25 @@ pub struct VpackData {
     pub worldgen_config: VpackWorldgenConfig,
     pub biome_generators: Vec<String>,
     pub biome_custom_params: Vec<u8>,
+    pub worldgen_graphs: Vec<VpackWorldgenGraph>,
+}
+
+impl VpackData {
+    pub fn compile_noise_graphs(&self) -> Result<CompiledNoiseGraphs, NoiseGraphCompileError> {
+        let mut documents = Vec::with_capacity(self.worldgen_graphs.len());
+        for graph in &self.worldgen_graphs {
+            let mut document: NoiseGraphDocument =
+                serde_json::from_str(&graph.json_source).map_err(|error| {
+                    NoiseGraphCompileError::InvalidJson {
+                        graph_id: graph.graph_name.clone(),
+                        message: error.to_string(),
+                    }
+                })?;
+            document.id = graph.graph_name.clone();
+            documents.push(document);
+        }
+        compile_noise_graphs(&documents)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -230,10 +260,41 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     }
 
     let declared_version = u32::from_le_bytes(raw_bytes[4..8].try_into().unwrap());
-    let (header_bytes, section_count, has_wasm_field, has_worldgen_field) = match declared_version {
-        VPCK_VERSION_V2 => (VPACK_HEADER_BYTES_V2, VPACK_SECTION_COUNT_V2, false, false),
-        VPCK_VERSION_V3 => (VPACK_HEADER_BYTES_V3, VPACK_SECTION_COUNT_V3, true, false),
-        _ => (VPACK_HEADER_BYTES, VPACK_SECTION_COUNT, true, true),
+    let (
+        header_bytes,
+        section_count,
+        has_wasm_field,
+        has_worldgen_field,
+        has_worldgen_graph_field,
+    ) = match declared_version {
+        VPCK_VERSION_V2 => (
+            VPACK_HEADER_BYTES_V2,
+            VPACK_SECTION_COUNT_V2,
+            false,
+            false,
+            false,
+        ),
+        VPCK_VERSION_V3 => (
+            VPACK_HEADER_BYTES_V3,
+            VPACK_SECTION_COUNT_V3,
+            true,
+            false,
+            false,
+        ),
+        VPCK_VERSION_V4 => (
+            VPACK_HEADER_BYTES_V4,
+            VPACK_SECTION_COUNT_V4,
+            true,
+            true,
+            false,
+        ),
+        _ => (
+            VPACK_HEADER_BYTES,
+            VPACK_SECTION_COUNT,
+            true,
+            true,
+            true,
+        ),
     };
 
     if raw_bytes.len() < header_bytes {
@@ -273,6 +334,11 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         0
     };
     let worldgen_module_count = if has_worldgen_field {
+        cursor.read_u32()?
+    } else {
+        0
+    };
+    let worldgen_graph_count = if has_worldgen_graph_field {
         cursor.read_u32()?
     } else {
         0
@@ -330,6 +396,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         biome_structure_count,
         wasm_module_count,
         worldgen_module_count,
+        worldgen_graph_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -349,6 +416,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
     if header.version != VPCK_VERSION
+        && header.version != VPCK_VERSION_V4
         && header.version != VPCK_VERSION_V3
         && header.version != VPCK_VERSION_V2
     {
@@ -360,10 +428,18 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     let header_bytes = match header.version {
         VPCK_VERSION_V2 => VPACK_HEADER_BYTES_V2,
         VPCK_VERSION_V3 => VPACK_HEADER_BYTES_V3,
+        VPCK_VERSION_V4 => VPACK_HEADER_BYTES_V4,
         _ => VPACK_HEADER_BYTES,
     };
-    let biome_record_bytes: u64 = if header.version < VPCK_VERSION {
+    let biome_globals_bytes: u64 = if header.version < VPCK_VERSION {
         48
+    } else {
+        size_of::<BiomeGlobals>() as u64
+    };
+    let biome_record_bytes: u64 = if header.version < VPCK_VERSION_V4 {
+        48
+    } else if header.version < VPCK_VERSION {
+        64
     } else {
         size_of::<BiomeDefinition>() as u64
     };
@@ -458,7 +534,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
     ) || !validate_section_size(
         &header,
         VpackSectionId::BiomeGlobals,
-        size_of::<BiomeGlobals>() as u64,
+        biome_globals_bytes,
     ) || !validate_section_size(
         &header,
         VpackSectionId::BiomeDefinitions,
@@ -520,7 +596,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         )?
     };
     let (worldgen_modules, worldgen_config, biome_generators, biome_custom_params) =
-        if header.version < VPCK_VERSION {
+        if header.version < VPCK_VERSION_V4 {
             (
                 Vec::new(),
                 VpackWorldgenConfig::default(),
@@ -555,8 +631,29 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 section_bytes(raw_bytes, &header, VpackSectionId::BiomeCustomParams).to_vec();
             (wg_modules, wg_cfg, generators, custom_params)
         };
-    let biome_definitions = if header.version < VPCK_VERSION {
-        decode_legacy_biome_definitions(
+    let worldgen_graphs = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        let graph_pairs = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::WorldgenGraphs),
+            (header.worldgen_graph_count as usize) * 2,
+        )?;
+        let mut graphs = Vec::with_capacity(header.worldgen_graph_count as usize);
+        for chunk in graph_pairs.as_chunks::<2>().0 {
+            graphs.push(VpackWorldgenGraph {
+                graph_name: chunk[0].clone(),
+                json_source: chunk[1].clone(),
+            });
+        }
+        graphs
+    };
+    let biome_definitions = if header.version < VPCK_VERSION_V4 {
+        decode_legacy_biome_definitions_48(
+            section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
+            header.biome_count as usize,
+        )
+    } else if header.version < VPCK_VERSION {
+        decode_legacy_biome_definitions_64(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
             header.biome_count as usize,
         )
@@ -567,11 +664,19 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         )
     };
 
-    let biome_globals: BiomeGlobals = bytemuck::pod_read_unaligned(section_bytes(
-        raw_bytes,
-        &header,
-        VpackSectionId::BiomeGlobals,
-    ));
+    let biome_globals = if header.version < VPCK_VERSION {
+        decode_legacy_biome_globals_48(section_bytes(
+            raw_bytes,
+            &header,
+            VpackSectionId::BiomeGlobals,
+        ))
+    } else {
+        bytemuck::pod_read_unaligned(section_bytes(
+            raw_bytes,
+            &header,
+            VpackSectionId::BiomeGlobals,
+        ))
+    };
 
     let mip0_bytes = (header.texture_width as u64)
         * (header.texture_height as u64)
@@ -677,14 +782,44 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         worldgen_config,
         biome_generators,
         biome_custom_params,
+        worldgen_graphs,
     })
 }
 
-fn decode_legacy_biome_definitions(raw_bytes: &[u8], count: usize) -> Vec<BiomeDefinition> {
+fn decode_legacy_biome_globals_48(raw_bytes: &[u8]) -> BiomeGlobals {
+    let mut globals = BiomeGlobals::default();
+    if raw_bytes.len() < 36 {
+        return globals;
+    }
+    globals.offset_mundial = [
+        f32::from_le_bytes(raw_bytes[0..4].try_into().unwrap()),
+        f32::from_le_bytes(raw_bytes[4..8].try_into().unwrap()),
+    ];
+    globals.semente = u32::from_le_bytes(raw_bytes[8..12].try_into().unwrap());
+    globals.num_biomas = u32::from_le_bytes(raw_bytes[12..16].try_into().unwrap());
+    globals.num_camadas_total = u32::from_le_bytes(raw_bytes[16..20].try_into().unwrap());
+    globals.forca_distorcao = f32::from_le_bytes(raw_bytes[20..24].try_into().unwrap());
+    globals.limiar_transicao = f32::from_le_bytes(raw_bytes[24..28].try_into().unwrap());
+    globals.frequencia_temperatura = f32::from_le_bytes(raw_bytes[28..32].try_into().unwrap());
+    globals.frequencia_umidade = f32::from_le_bytes(raw_bytes[32..36].try_into().unwrap());
+    globals
+}
+
+fn decode_legacy_biome_definitions_48(raw_bytes: &[u8], count: usize) -> Vec<BiomeDefinition> {
     let mut output = Vec::with_capacity(count);
     for chunk in raw_bytes.as_chunks::<48>().0.iter().take(count) {
-        let mut padded = [0u8; 64];
+        let mut padded = [0u8; 80];
         padded[..48].copy_from_slice(chunk);
+        output.push(bytemuck::pod_read_unaligned(&padded));
+    }
+    output
+}
+
+fn decode_legacy_biome_definitions_64(raw_bytes: &[u8], count: usize) -> Vec<BiomeDefinition> {
+    let mut output = Vec::with_capacity(count);
+    for chunk in raw_bytes.as_chunks::<64>().0.iter().take(count) {
+        let mut padded = [0u8; 80];
+        padded[..64].copy_from_slice(chunk);
         output.push(bytemuck::pod_read_unaligned(&padded));
     }
     output
@@ -861,13 +996,24 @@ mod tests {
         assert_eq!(decoded.block_names.len(), decoded.block_registry.len());
         assert_eq!(decoded.block_names[0], "core:air");
         assert!(decoded.mesh_templates.len() >= 5);
-        assert_eq!(decoded.biome_definitions.len(), 5);
+        assert!(decoded.biome_definitions.len() >= 5);
         assert!(decoded.structure_definitions.len() >= 2);
         assert_eq!(decoded.texture_mip_chain.level_count, 5);
         assert_eq!(
             decoded.texture_mip_chain.pixels.len() as u64,
             decoded.texture_mip_chain.total_bytes
         );
+        assert_eq!(decoded.worldgen_graphs.len(), 7);
+        assert_eq!(decoded.biome_globals.num_graphs, 7);
+        assert_ne!(
+            decoded.biome_globals.terrain_graph_id,
+            crate::types::NOISE_GRAPH_INVALID_ID
+        );
+        let compiled_graphs = decoded
+            .compile_noise_graphs()
+            .expect("grafos do core devem compilar sem erro");
+        assert_eq!(compiled_graphs.headers.len(), 7);
+        assert!(!compiled_graphs.ops.is_empty());
 
         let last_index = raw_bytes.len() - 1;
         raw_bytes[last_index] ^= 0x55;

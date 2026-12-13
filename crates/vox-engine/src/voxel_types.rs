@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(size_of::<VisibleChunk>(), 48);
         assert_eq!(size_of::<EditChunkJob>(), 16);
         assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 51);
-        assert_eq!(size_of::<BiomeDefinition>(), 64);
+        assert_eq!(size_of::<BiomeDefinition>(), 80);
         assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert!(size_of::<VoxelPushConstants>() <= 128);
         assert_eq!(size_of::<VoxelPushConstants>(), 96);

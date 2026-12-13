@@ -19,13 +19,15 @@ use crate::voxel_types::{
     SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
 
-const COMPUTE_GPU_QUERY_COUNT: u32 = 6;
-const COMPUTE_QUERY_GENERATE_START: u32 = 0;
-const COMPUTE_QUERY_GENERATE_END: u32 = 1;
-const COMPUTE_QUERY_STAMP_START: u32 = 2;
-const COMPUTE_QUERY_STAMP_END: u32 = 3;
-const COMPUTE_QUERY_PACK_START: u32 = 4;
-const COMPUTE_QUERY_PACK_END: u32 = 5;
+const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
+const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
+const COMPUTE_QUERY_COLUMNS_END: u32 = 1;
+const COMPUTE_QUERY_GENERATE_START: u32 = 2;
+const COMPUTE_QUERY_GENERATE_END: u32 = 3;
+const COMPUTE_QUERY_STAMP_START: u32 = 4;
+const COMPUTE_QUERY_STAMP_END: u32 = 5;
+const COMPUTE_QUERY_PACK_START: u32 = 6;
+const COMPUTE_QUERY_PACK_END: u32 = 7;
 
 struct ComputeGpuTelemetry {
     tracy_gpu: Option<vox_tracy::TracyGpuContext>,
@@ -424,6 +426,7 @@ fn service_completions(
                 }
 
                 if task.mirror_ring_slot >= 0 {
+                    handles.invalidate_mirror_export_ring();
                     let active_matches = state
                         .active_chunks
                         .get(&task.coordinate)
@@ -833,7 +836,7 @@ fn worker_try_submit_full_batch(
     let task_count = claimed_tasks.len() as u32;
     let command_buffer = handles.compute_command_buffers[ring_index];
     let query_pool = compute_telemetry.pool(ring_index);
-    let mut gpu_spans = Vec::with_capacity(3);
+    let mut gpu_spans = Vec::with_capacity(4);
     unsafe {
         handles
             .gpu
@@ -884,12 +887,61 @@ fn worker_try_submit_full_batch(
             bytemuck::bytes_of(&push_constants),
         );
 
+        let mut columns_span = None;
+        if let Some(pool) = query_pool {
+            columns_span = compute_telemetry.begin_span("WorldgenColumns2D");
+            handles.gpu.device.cmd_write_timestamp2(
+                command_buffer,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                pool,
+                COMPUTE_QUERY_COLUMNS_START,
+            );
+        }
+
+        handles.gpu.device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            handles.worldgen_columns_pipeline,
+        );
+        handles
+            .gpu
+            .device
+            .cmd_dispatch(command_buffer, 5, 5, task_count);
+
+        if let Some(pool) = query_pool {
+            handles.gpu.device.cmd_write_timestamp2(
+                command_buffer,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                pool,
+                COMPUTE_QUERY_COLUMNS_END,
+            );
+            if let Some(mut span) = columns_span {
+                span.end_zone();
+                gpu_spans.push((
+                    COMPUTE_QUERY_COLUMNS_START,
+                    COMPUTE_QUERY_COLUMNS_END,
+                    span,
+                ));
+            }
+        }
+
+        let columns_barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
+        let dep_columns = vk::DependencyInfo::default().memory_barriers(&columns_barrier);
+        handles
+            .gpu
+            .device
+            .cmd_pipeline_barrier2(command_buffer, &dep_columns);
+
         let mut generate_span = None;
         if let Some(pool) = query_pool {
             generate_span = compute_telemetry.begin_span("GenerateVoxels");
             handles.gpu.device.cmd_write_timestamp2(
                 command_buffer,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
                 pool,
                 COMPUTE_QUERY_GENERATE_START,
             );
@@ -903,7 +955,7 @@ fn worker_try_submit_full_batch(
         handles
             .gpu
             .device
-            .cmd_dispatch(command_buffer, task_count, 1, 1);
+            .cmd_dispatch(command_buffer, 4, 4, 4 * task_count);
 
         if let Some(pool) = query_pool {
             handles.gpu.device.cmd_write_timestamp2(

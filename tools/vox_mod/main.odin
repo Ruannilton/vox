@@ -158,6 +158,7 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "scripts", ".c", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "scripts", ".h", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "worldgen", ".slang", .WORLDGEN_SLANG, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "worldgen/graphs", ".vgraph.json", .WORLDGEN_GRAPH, &entries, &owned_buffers, &owned_paths)
 
 	encoded_bytes, encode_error := vpack.vmod_encode(manifest.id, manifest.version, entries[:])
 	if encode_error != "" {
@@ -242,7 +243,7 @@ walk_files_recursive :: proc(
 @(private="file")
 validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []u8) {
 	#partial switch kind {
-	case .BLOCK_JSON, .OVERRIDE_JSON, .BIOME_JSON, .EMITTER_JSON, .MESH_JSON:
+	case .BLOCK_JSON, .OVERRIDE_JSON, .BIOME_JSON, .EMITTER_JSON, .MESH_JSON, .WORLDGEN_GRAPH:
 		parsed_value, parse_error := json.parse(data, allocator = context.temp_allocator)
 		if parse_error != .None {
 			fatal("{}: JSON inválido ({})", logical_path, parse_error)

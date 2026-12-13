@@ -256,6 +256,43 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 	}
 
+	worldgen_graphs_slice: []vpack.VpackWorldgenGraph = nil
+	graph_id_by_name := make(map[string]u32, len(resolved.worldgen_graphs), context.temp_allocator)
+	if len(resolved.worldgen_graphs) > 0 {
+		sorted_graph_names := make([]string, len(resolved.worldgen_graphs), context.temp_allocator)
+		for graph_entry, index in resolved.worldgen_graphs {
+			sorted_graph_names[index] = graph_entry.graph_name
+		}
+		slice.sort(sorted_graph_names)
+		worldgen_graphs_slice = make([]vpack.VpackWorldgenGraph, len(sorted_graph_names))
+		for graph_name, index in sorted_graph_names {
+			graph_index := resolved.worldgen_graph_index[graph_name]
+			graph_entry := resolved.worldgen_graphs[graph_index]
+			worldgen_graphs_slice[index] = vpack.VpackWorldgenGraph {
+				graph_name  = strings.clone(graph_entry.graph_name),
+				json_source = strings.clone(graph_entry.json_source),
+			}
+			graph_id_by_name[graph_name] = u32(index)
+		}
+	}
+
+	resolve_graph_id :: proc(graph_id_by_name: map[string]u32, label: string, graph_name: string) -> u32 {
+		if graph_name == "" {
+			return vpack.NOISE_GRAPH_INVALID_ID
+		}
+		resolved_id, found := graph_id_by_name[graph_name]
+		if !found {
+			fatal("worldgen.{}: grafo '{}' não encontrado nos mods carregados", label, graph_name)
+		}
+		return resolved_id
+	}
+
+	biome_globals.num_graphs = u32(len(worldgen_graphs_slice))
+	biome_globals.terrain_graph_id = resolve_graph_id(graph_id_by_name, "terrain_graph", resolved.worldgen_terrain_graph)
+	biome_globals.erosion_graph_id = resolve_graph_id(graph_id_by_name, "erosion_graph", resolved.worldgen_erosion_graph)
+	biome_globals.temperature_graph_id = resolve_graph_id(graph_id_by_name, "temperature_graph", resolved.worldgen_temperature_graph)
+	biome_globals.humidity_graph_id = resolve_graph_id(graph_id_by_name, "humidity_graph", resolved.worldgen_humidity_graph)
+
 	return vpack.VpackData {
 		mods                      = mods_copy,
 		block_names               = block_names,
@@ -292,6 +329,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		},
 		biome_generators          = biome_generators,
 		biome_custom_params       = biome_custom_params,
+		worldgen_graphs           = worldgen_graphs_slice,
 	}
 }
 
@@ -1393,6 +1431,24 @@ build_biomes :: proc(
 			}
 		}
 
+		ideal_height := f32(0.0)
+		if ideal_val, has_ideal := fields["ideal_height"]; has_ideal && ideal_val != nil {
+			ideal_num, ok_ideal := json_number(ideal_val)
+			if !ok_ideal {
+				fatal("{}: 'ideal_height' deve ser numérico", context_label)
+			}
+			ideal_height = f32(ideal_num)
+		}
+
+		height_weight := f32(0.0)
+		if weight_val, has_weight := fields["height_weight"]; has_weight && weight_val != nil {
+			weight_num, ok_weight := json_number(weight_val)
+			if !ok_weight || weight_num < 0 {
+				fatal("{}: 'height_weight' deve ser numérico >= 0", context_label)
+			}
+			height_weight = f32(weight_num)
+		}
+
 		biomes[biome_index] = vpack.BiomeDefinition {
 			centro_climatico           = {f32(temperature), f32(humidity)},
 			altura_base                = clamp(f32(base_height_val), vpack.BIOME_MIN_HEIGHT, vpack.BIOME_MAX_HEIGHT),
@@ -1408,6 +1464,8 @@ build_biomes :: proc(
 			generator_type_id          = 0,
 			custom_params_size         = custom_params_size,
 			custom_params_address      = custom_params_offset,
+			altura_ideal               = ideal_height,
+			peso_altura                = height_weight,
 		}
 	}
 

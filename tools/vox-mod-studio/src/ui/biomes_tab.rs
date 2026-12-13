@@ -453,7 +453,7 @@ fn render_noise_layers_panel(
                 .justify_between()
                 .items_center()
                 .child(Label::new(format!(
-                    "Composicao de Ruidos ({} camadas)",
+                    "Micro-Relevo do Bioma ({} camadas de detalhe sobre o relevo global)",
                     biome.layers.len()
                 )))
                 .child(
@@ -622,7 +622,17 @@ fn render_biome_properties(
                     &app.biome_base_height_input,
                     90.0,
                 ))
-                .child(labeled_input("Sub Prof.", &app.biome_sub_depth_input, 80.0)),
+                .child(labeled_input("Sub Prof.", &app.biome_sub_depth_input, 80.0))
+                .child(labeled_input(
+                    "Alt. Ideal",
+                    &app.biome_ideal_height_input,
+                    85.0,
+                ))
+                .child(labeled_input(
+                    "Peso Alt.",
+                    &app.biome_height_weight_input,
+                    85.0,
+                )),
         )
         .child(Label::new("Blocos Utilizados (com preview)").text_sm())
         .child(block_preview_row(

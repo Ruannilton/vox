@@ -1,0 +1,220 @@
+{
+  "id": "core:base_terrain",
+  "seed_salt": 1001,
+  "default_value": 0.0,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "Noise2D",
+      "position": [
+        60.0,
+        60.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 11,
+      "noise_type": 0,
+      "octaves": 3,
+      "param0": 0.00055,
+      "param1": 2.0,
+      "param2": 0.5,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 2,
+      "kind": "Noise2D",
+      "position": [
+        60.0,
+        220.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 23,
+      "noise_type": 0,
+      "octaves": 3,
+      "param0": 0.0016,
+      "param1": 2.0,
+      "param2": 0.5,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 3,
+      "kind": "SubGraph",
+      "position": [
+        60.0,
+        380.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": "core:ocean_terrain"
+    },
+    {
+      "id": 4,
+      "kind": "SubGraph",
+      "position": [
+        60.0,
+        520.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": "core:island_terrain"
+    },
+    {
+      "id": 5,
+      "kind": "SubGraph",
+      "position": [
+        60.0,
+        660.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": "core:continent_terrain"
+    },
+    {
+      "id": 6,
+      "kind": "SmoothSelect",
+      "position": [
+        400.0,
+        320.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.38,
+      "param1": 0.14,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 7,
+      "kind": "SmoothSelect",
+      "position": [
+        720.0,
+        260.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.05,
+      "param1": 0.18,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 8,
+      "kind": "Clamp",
+      "position": [
+        1020.0,
+        260.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": -1.0,
+      "param1": 1.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 9,
+      "kind": "Output",
+      "position": [
+        1280.0,
+        260.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    }
+  ],
+  "connections": [
+    {
+      "from_node": 2,
+      "to_node": 6,
+      "to_slot": 0
+    },
+    {
+      "from_node": 3,
+      "to_node": 6,
+      "to_slot": 1
+    },
+    {
+      "from_node": 4,
+      "to_node": 6,
+      "to_slot": 2
+    },
+    {
+      "from_node": 1,
+      "to_node": 7,
+      "to_slot": 0
+    },
+    {
+      "from_node": 6,
+      "to_node": 7,
+      "to_slot": 1
+    },
+    {
+      "from_node": 5,
+      "to_node": 7,
+      "to_slot": 2
+    },
+    {
+      "from_node": 7,
+      "to_node": 8,
+      "to_slot": 0
+    },
+    {
+      "from_node": 8,
+      "to_node": 9,
+      "to_slot": 0
+    }
+  ]
+}

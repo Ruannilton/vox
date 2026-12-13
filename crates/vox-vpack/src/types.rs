@@ -62,6 +62,14 @@ pub const BIOME_NOISE_OP_SUBTRACT: u32 = 1;
 
 pub const BIOME_FLAG_PERMITE_PLANTAS: u32 = 1;
 
+pub const BIOME_DEFAULT_SEA_LEVEL: f32 = 28.0;
+pub const BIOME_DEFAULT_LAPSE_RATE: f32 = 0.45;
+pub const BIOME_DEFAULT_HEIGHT_SCALE: f32 = 48.0;
+pub const BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD: f32 = 1.5;
+
+pub const NOISE_GRAPH_INVALID_ID: u32 = u32::MAX;
+pub const NOISE_GRAPH_MAX_REGISTERS: usize = 16;
+
 pub const BIOME_MIN_HEIGHT: f32 = 1.0;
 pub const BIOME_MAX_HEIGHT: f32 = 32767.0;
 
@@ -71,15 +79,18 @@ pub const VMOD_VERSION: u32 = 1;
 pub const VPCK_MAGIC: [u8; 4] = *b"VPCK";
 pub const VPCK_VERSION_V2: u32 = 2;
 pub const VPCK_VERSION_V3: u32 = 3;
-pub const VPCK_VERSION: u32 = 4;
+pub const VPCK_VERSION_V4: u32 = 4;
+pub const VPCK_VERSION: u32 = 5;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
 pub const VPACK_SECTION_COUNT_V3: usize = 28;
-pub const VPACK_SECTION_COUNT: usize = 32;
+pub const VPACK_SECTION_COUNT_V4: usize = 32;
+pub const VPACK_SECTION_COUNT: usize = 33;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
-pub const VPACK_HEADER_BYTES: usize = 860;
+pub const VPACK_HEADER_BYTES_V4: usize = 860;
+pub const VPACK_HEADER_BYTES: usize = 880;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;
@@ -215,6 +226,44 @@ pub struct TemplateMeshlet {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct NoiseGraphHeader {
+    pub op_start: u32,
+    pub op_count: u32,
+    pub seed_salt: u32,
+    pub default_value: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct NoiseNodeOp {
+    pub kind: u32,
+    pub sub_op: u32,
+    pub dst_reg: u32,
+    pub src_a: u32,
+    pub src_b: u32,
+    pub src_c: u32,
+    pub jump_if_false: u32,
+    pub seed_offset: u32,
+    pub noise_type: u32,
+    pub octaves: u32,
+    pub param0: f32,
+    pub param1: f32,
+    pub param2: f32,
+    pub param3: f32,
+    pub extra0: u32,
+    pub extra1: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct ColumnTileSample {
+    // bits 0..15 = height | bits 16..31 = biome_index
+    pub packed_height_biome: u32,
+    pub raw_height: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct BiomeGlobals {
     pub offset_mundial: [f32; 2],
     pub semente: u32,
@@ -224,7 +273,45 @@ pub struct BiomeGlobals {
     pub limiar_transicao: f32,
     pub frequencia_temperatura: f32,
     pub frequencia_umidade: f32,
-    pub padding: [u32; 3],
+    pub num_graphs: u32,
+    pub terrain_graph_id: u32,
+    pub erosion_graph_id: u32,
+    pub temperature_graph_id: u32,
+    pub humidity_graph_id: u32,
+    pub sea_level: f32,
+    pub lapse_rate: f32,
+    pub height_scale: f32,
+    pub cliff_slope_threshold: f32,
+    pub graph_headers_address: u64,
+    pub graph_ops_address: u64,
+    pub column_tiles_address: u64,
+}
+
+impl Default for BiomeGlobals {
+    fn default() -> Self {
+        Self {
+            offset_mundial: [0.0, 0.0],
+            semente: 0,
+            num_biomas: 0,
+            num_camadas_total: 0,
+            forca_distorcao: 0.0,
+            limiar_transicao: 0.0,
+            frequencia_temperatura: 0.0,
+            frequencia_umidade: 0.0,
+            num_graphs: 0,
+            terrain_graph_id: NOISE_GRAPH_INVALID_ID,
+            erosion_graph_id: NOISE_GRAPH_INVALID_ID,
+            temperature_graph_id: NOISE_GRAPH_INVALID_ID,
+            humidity_graph_id: NOISE_GRAPH_INVALID_ID,
+            sea_level: BIOME_DEFAULT_SEA_LEVEL,
+            lapse_rate: BIOME_DEFAULT_LAPSE_RATE,
+            height_scale: BIOME_DEFAULT_HEIGHT_SCALE,
+            cliff_slope_threshold: BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD,
+            graph_headers_address: 0,
+            graph_ops_address: 0,
+            column_tiles_address: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -246,6 +333,9 @@ pub struct BiomeDefinition {
     pub generator_type_id: u32,
     pub custom_params_size: u32,
     pub custom_params_address: u64,
+    pub altura_ideal: f32,
+    pub peso_altura: f32,
+    pub topo_padding: [u32; 2],
 }
 
 #[repr(C)]
@@ -388,13 +478,23 @@ mod tests {
         assert_eq!(size_of::<SparseTemplateDescriptor>(), 32);
         assert_eq!(size_of::<HeavyTemplate>(), 16);
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
-        assert_eq!(size_of::<BiomeGlobals>(), 48);
-        assert_eq!(size_of::<BiomeDefinition>(), 64);
+        assert_eq!(size_of::<NoiseGraphHeader>(), 16);
+        assert_eq!(size_of::<NoiseNodeOp>(), 64);
+        assert_eq!(size_of::<ColumnTileSample>(), 8);
+        assert_eq!(size_of::<BiomeGlobals>(), 96);
+        assert_eq!(offset_of!(BiomeGlobals, num_graphs), 36);
+        assert_eq!(offset_of!(BiomeGlobals, sea_level), 56);
+        assert_eq!(offset_of!(BiomeGlobals, graph_headers_address), 72);
+        assert_eq!(offset_of!(BiomeGlobals, graph_ops_address), 80);
+        assert_eq!(offset_of!(BiomeGlobals, column_tiles_address), 88);
+        assert_eq!(size_of::<BiomeDefinition>(), 80);
         assert_eq!(offset_of!(BiomeDefinition, plant_block_id), 40);
         assert_eq!(offset_of!(BiomeDefinition, packed_structures), 44);
         assert_eq!(offset_of!(BiomeDefinition, generator_type_id), 48);
         assert_eq!(offset_of!(BiomeDefinition, custom_params_size), 52);
         assert_eq!(offset_of!(BiomeDefinition, custom_params_address), 56);
+        assert_eq!(offset_of!(BiomeDefinition, altura_ideal), 64);
+        assert_eq!(offset_of!(BiomeDefinition, peso_altura), 68);
         assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert_eq!(size_of::<BiomeNoiseLayer>(), 32);
         assert_eq!(size_of::<TextureMipLevelInfo>(), 24);

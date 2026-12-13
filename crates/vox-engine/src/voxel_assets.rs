@@ -5,9 +5,10 @@ use std::time::Instant;
 use thiserror::Error;
 use tracing::info;
 use vox_vpack::{
-    MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, PHYSICS_DEFAULT_RESTITUTION,
-    PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE, STRUCTURE_KEY_CAPACITY,
-    STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackData, decode_vpack,
+    CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
+    PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
+    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackData,
+    decode_vpack,
 };
 
 use crate::voxel_types::{
@@ -79,6 +80,8 @@ pub struct VoxelAssets {
     pub worldgen_config: VpackWorldgenConfig,
     pub biome_generators: Vec<String>,
     pub biome_custom_params: Vec<u8>,
+    pub compiled_noise_graphs: CompiledNoiseGraphs,
+    pub can_use_cpu_worldgen_parity: bool,
     pub biomes: VoxelBiomes,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
@@ -138,6 +141,19 @@ impl VoxelAssets {
         let texture_layers = decoded.texture_mip_chain.layers;
         let emitter_count = decoded.emitter_definitions.len() as u32;
 
+        let compiled_noise_graphs =
+            decoded
+                .compile_noise_graphs()
+                .map_err(|error| AssetsError::Validation {
+                    path: target_path.clone(),
+                    message: format!("falha ao compilar grafos de ruido: {}", error),
+                })?;
+        let can_use_cpu_worldgen_parity = supports_cpu_worldgen_parity(
+            &decoded.worldgen_config.pipeline_name,
+            &decoded.worldgen_config.default_biome_generator,
+            &decoded.biome_generators,
+        );
+
         let biomes = VoxelBiomes {
             loaded: true,
             globals: decoded.biome_globals,
@@ -181,6 +197,8 @@ impl VoxelAssets {
             worldgen_config: decoded.worldgen_config,
             biome_generators: decoded.biome_generators,
             biome_custom_params: decoded.biome_custom_params,
+            compiled_noise_graphs,
+            can_use_cpu_worldgen_parity,
             biomes,
             stats_load_ms,
             stats_file_bytes,
@@ -257,6 +275,32 @@ impl VoxelAssets {
         self.sparse_colors.clear();
         self.sparse_colors.shrink_to_fit();
     }
+}
+
+fn supports_cpu_worldgen_parity(
+    pipeline_name: &str,
+    default_biome_generator: &str,
+    biome_generators: &[String],
+) -> bool {
+    let pipeline_ok = matches!(
+        pipeline_name.trim(),
+        "CoreTopographicPipeline"
+            | "core:CoreTopographicPipeline"
+            | "CoreClimatePipeline"
+            | "core:CoreClimatePipeline"
+    );
+    let default_trimmed = default_biome_generator.trim();
+    let default_ok = default_trimmed.is_empty()
+        || matches!(
+            default_trimmed,
+            "CoreLayeredBiomeGen" | "core:CoreLayeredBiomeGen"
+        );
+    let biomes_ok = biome_generators.iter().all(|generator| {
+        let trimmed = generator.trim();
+        trimmed.is_empty()
+            || matches!(trimmed, "CoreLayeredBiomeGen" | "core:CoreLayeredBiomeGen")
+    });
+    pipeline_ok && default_ok && biomes_ok
 }
 
 fn validate_vpack_structure_bounds(

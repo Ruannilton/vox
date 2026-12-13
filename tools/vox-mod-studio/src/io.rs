@@ -4,14 +4,14 @@ use std::process::Command;
 
 use serde_json::Value;
 use thiserror::Error;
-use vox_vpack::MAX_ASSET_TEXTURE_DIM;
 use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
+use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
 
 use crate::model::{
     BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, ProceduralStructureAsset,
     RawJsonFile, ScriptAsset, ScriptLanguage, StaticStructureAsset, TextureAsset,
-    WorldgenScriptAsset, compute_average_rgba,
+    WorldgenGraphAsset, WorldgenScriptAsset, compute_average_rgba,
 };
 
 #[derive(Debug, Error)]
@@ -43,6 +43,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
+        worldgen_graphs: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -181,6 +182,20 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.worldgen_scripts.sort_by(|a, b| a.name.cmp(&b.name));
 
+    for (rel, bytes) in collect_files(root, "worldgen/graphs", ".vgraph.json")? {
+        let stem = rel
+            .trim_start_matches("worldgen/graphs/")
+            .trim_end_matches(".vgraph.json")
+            .to_string();
+        let document: NoiseGraphDocument = serde_json::from_slice(&bytes)?;
+        project.worldgen_graphs.push(WorldgenGraphAsset {
+            name: stem,
+            document,
+            dirty: false,
+        });
+    }
+    project.worldgen_graphs.sort_by(|a, b| a.name.cmp(&b.name));
+
     order_blocks_by_manifest(&mut project);
     project.sync_block_order();
     Ok(project)
@@ -265,6 +280,18 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "worldgen", &worldgen_files)?;
     }
 
+    let graph_files: Vec<(String, Vec<u8>)> = project
+        .worldgen_graphs
+        .iter()
+        .map(|graph| {
+            let bytes = serde_json::to_vec_pretty(&graph.document).unwrap_or_default();
+            (format!("worldgen/graphs/{}.vgraph.json", graph.name), bytes)
+        })
+        .collect();
+    if !graph_files.is_empty() || root.join("worldgen/graphs").exists() {
+        write_category_dir(root, "worldgen/graphs", &graph_files)?;
+    }
+
     let mut mesh_files: Vec<(String, Vec<u8>)> = project
         .vmeshes
         .values()
@@ -330,6 +357,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
+        worldgen_graphs: Vec::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -354,6 +382,19 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     source: String::from_utf8_lossy(&entry.data).into_owned(),
                     last_validate_log: String::new(),
                     last_validate_ok: None,
+                });
+            }
+            VmodEntryKind::WorldgenGraph => {
+                let stem = entry
+                    .path
+                    .trim_start_matches("worldgen/graphs/")
+                    .trim_end_matches(".vgraph.json")
+                    .to_string();
+                let document: NoiseGraphDocument = serde_json::from_slice(&entry.data)?;
+                project.worldgen_graphs.push(WorldgenGraphAsset {
+                    name: stem,
+                    document,
+                    dirty: false,
                 });
             }
             VmodEntryKind::TexturePng => {
@@ -458,6 +499,8 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         }
     }
 
+    project.worldgen_scripts.sort_by(|a, b| a.name.cmp(&b.name));
+    project.worldgen_graphs.sort_by(|a, b| a.name.cmp(&b.name));
     order_blocks_by_manifest(&mut project);
     project.sync_block_order();
     Ok(project)
@@ -549,6 +592,14 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
                 wg_script.source.as_bytes().to_vec(),
             ));
         }
+    }
+    for graph in &project.worldgen_graphs {
+        let bytes = serde_json::to_vec_pretty(&graph.document)?;
+        owned_entries.push((
+            VmodEntryKind::WorldgenGraph,
+            format!("worldgen/graphs/{}.vgraph.json", graph.name),
+            bytes,
+        ));
     }
     for raw in &project.raw_json_meshes {
         owned_entries.push((
@@ -848,13 +899,15 @@ mod tests {
             reloaded.worldgen_scripts.len(),
             project.worldgen_scripts.len()
         );
+        assert_eq!(project.worldgen_graphs.len(), 7);
+        assert_eq!(reloaded.worldgen_graphs, project.worldgen_graphs);
         assert_eq!(
             reloaded
                 .manifest
                 .worldgen
                 .as_ref()
                 .and_then(|w| w.pipeline.as_deref()),
-            Some("core:CoreClimatePipeline")
+            Some("core:CoreTopographicPipeline")
         );
     }
 

@@ -26,6 +26,7 @@ pub fn render_manifest_tab(
         .overflow_hidden()
         .child(
             div()
+                .id("manifest-left-scroll")
                 .flex()
                 .flex_col()
                 .w(px(460.0))
@@ -35,6 +36,7 @@ pub fn render_manifest_tab(
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.secondary)
+                .overflow_y_scroll()
                 .child(Label::new("Manifesto do Mod (mod.json)").text_base())
                 .child(Label::new("ID do Mod").text_xs())
                 .child(Input::new(&app.manifest_id_input))
@@ -91,6 +93,56 @@ pub fn render_manifest_tab(
                 .child(Input::new(&app.manifest_wg_pipeline_input))
                 .child(Label::new("Gerador Padrao (worldgen.default_biome_generator)").text_xs())
                 .child(Input::new(&app.manifest_wg_default_gen_input))
+                .child(Label::new("Grafo de Relevo (terrain_graph)").text_xs())
+                .child(Input::new(&app.manifest_wg_terrain_graph_input))
+                .child(Label::new("Grafo de Erosao (erosion_graph)").text_xs())
+                .child(Input::new(&app.manifest_wg_erosion_graph_input))
+                .child(Label::new("Grafo de Temperatura (temperature_graph)").text_xs())
+                .child(Input::new(&app.manifest_wg_temperature_graph_input))
+                .child(Label::new("Grafo de Umidade (humidity_graph)").text_xs())
+                .child(Input::new(&app.manifest_wg_humidity_graph_input))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w(px(100.0))
+                                .gap_1()
+                                .child(Label::new("Sea Level").text_xs())
+                                .child(Input::new(&app.manifest_wg_sea_level_input)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w(px(100.0))
+                                .gap_1()
+                                .child(Label::new("Lapse Rate").text_xs())
+                                .child(Input::new(&app.manifest_wg_lapse_rate_input)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w(px(100.0))
+                                .gap_1()
+                                .child(Label::new("Height Scale").text_xs())
+                                .child(Input::new(&app.manifest_wg_height_scale_input)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w(px(100.0))
+                                .gap_1()
+                                .child(Label::new("Cliff Slope").text_xs())
+                                .child(Input::new(&app.manifest_wg_cliff_slope_input)),
+                        ),
+                )
                 .child(info_row("seed", &wg.seed.to_string()))
                 .child(info_row(
                     "distortion_strength",

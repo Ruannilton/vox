@@ -1,36 +1,30 @@
 {
   "name": "gelado",
   "climate": {
-    "temperature": -0.699999988079071,
-    "humidity": 0.0
+    "temperature": -0.55,
+    "humidity": 0.15
   },
-  "base_height": 36.0,
+  "base_height": 198.0,
+  "ideal_height": 0.55,
+  "height_weight": 1.0,
   "surface_block": "snow",
   "subsurface_block": "ice",
   "deep_block": "pedra",
   "subsurface_depth": 4,
   "layers": [
     {
-      "name": "Camada 1",
-      "amplitude": 15.0,
-      "frequency": 0.0005000000237487257,
-      "octaves": 1,
-      "type": "cellular",
-      "op": "add"
-    },
-    {
-      "name": "Camada 2",
-      "amplitude": 10.0,
-      "frequency": 0.014999999664723873,
-      "octaves": 1,
+      "name": "Bancos de Neve",
+      "amplitude": 2.799999952316284,
+      "frequency": 0.019999999552965164,
+      "octaves": 2,
       "type": "perlin",
       "op": "add"
     },
     {
-      "name": "Camada 3",
+      "name": "Textura Gelo",
       "amplitude": 1.0,
       "frequency": 0.05999999865889549,
-      "octaves": 3,
+      "octaves": 2,
       "type": "simplex",
       "op": "subtract"
     }

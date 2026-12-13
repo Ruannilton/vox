@@ -25,6 +25,7 @@ pub enum VmodEntryKind {
     WasmModule = 9,
     ScriptSource = 10,
     WorldgenSlang = 11,
+    WorldgenGraph = 12,
 }
 
 impl VmodEntryKind {
@@ -42,6 +43,7 @@ impl VmodEntryKind {
             9 => Some(Self::WasmModule),
             10 => Some(Self::ScriptSource),
             11 => Some(Self::WorldgenSlang),
+            12 => Some(Self::WorldgenGraph),
             _ => None,
         }
     }

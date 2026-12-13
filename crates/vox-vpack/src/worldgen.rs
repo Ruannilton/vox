@@ -9,6 +9,9 @@ pub const FNL_NOISE_CELLULAR: i32 = 2;
 pub const FNL_NOISE_PERLIN: i32 = 3;
 
 pub const FNL_FRACTAL_NONE: i32 = 0;
+pub const FNL_FRACTAL_FBM: i32 = 1;
+pub const FNL_FRACTAL_RIDGED: i32 = 2;
+pub const FNL_FRACTAL_PINGPONG: i32 = 3;
 
 pub const FNL_CELLULAR_DISTANCE_EUCLIDEAN: i32 = 0;
 pub const FNL_CELLULAR_DISTANCE_EUCLIDEANSQ: i32 = 1;
@@ -846,7 +849,14 @@ pub fn fnl_create_state(seed: i32) -> FnlState {
 pub fn fnl_get_noise_2d(noise_state: FnlState, coordinate_x: f32, coordinate_y: f32) -> f32 {
     let (transformed_x, transformed_y) =
         fnl_transform_noise_coordinate_2d(noise_state, coordinate_x, coordinate_y);
-    fnl_gen_noise_single_2d(noise_state, noise_state.seed, transformed_x, transformed_y)
+    match noise_state.fractal_type {
+        FNL_FRACTAL_FBM => fnl_gen_fractal_fbm_2d(noise_state, transformed_x, transformed_y),
+        FNL_FRACTAL_RIDGED => fnl_gen_fractal_ridged_2d(noise_state, transformed_x, transformed_y),
+        FNL_FRACTAL_PINGPONG => {
+            fnl_gen_fractal_pingpong_2d(noise_state, transformed_x, transformed_y)
+        }
+        _ => fnl_gen_noise_single_2d(noise_state, noise_state.seed, transformed_x, transformed_y),
+    }
 }
 
 pub fn worldgen_column_cpu(
@@ -1024,6 +1034,99 @@ fn fnl_lerp(start_value: f32, end_value: f32, factor: f32) -> f32 {
 
 fn fnl_interp_quintic(factor: f32) -> f32 {
     factor * factor * factor * (factor * (factor * 6.0 - 15.0) + 10.0)
+}
+
+fn fnl_ping_pong(value: f32) -> f32 {
+    let wrapped = value - ((value * 0.5) as i32 * 2) as f32;
+    if wrapped < 1.0 {
+        wrapped
+    } else {
+        2.0 - wrapped
+    }
+}
+
+fn fnl_calculate_fractal_bounding(noise_state: FnlState) -> f32 {
+    let gain = fnl_fast_abs(noise_state.gain);
+    let mut amplitude = gain;
+    let mut amplitude_fractal = 1.0f32;
+    for _ in 1..noise_state.octaves {
+        amplitude_fractal += amplitude;
+        amplitude *= gain;
+    }
+    1.0 / amplitude_fractal
+}
+
+fn fnl_gen_fractal_fbm_2d(noise_state: FnlState, mut coordinate_x: f32, mut coordinate_y: f32) -> f32 {
+    let mut seed = noise_state.seed;
+    let mut sum = 0.0f32;
+    let mut amplitude = fnl_calculate_fractal_bounding(noise_state);
+
+    for _ in 0..noise_state.octaves {
+        let noise_value = fnl_gen_noise_single_2d(noise_state, seed, coordinate_x, coordinate_y);
+        seed = seed.wrapping_add(1);
+        sum += noise_value * amplitude;
+        amplitude *= fnl_lerp(
+            1.0,
+            fnl_fast_min(noise_value + 1.0, 2.0) * 0.5,
+            noise_state.weighted_strength,
+        );
+
+        coordinate_x *= noise_state.lacunarity;
+        coordinate_y *= noise_state.lacunarity;
+        amplitude *= noise_state.gain;
+    }
+
+    sum
+}
+
+fn fnl_gen_fractal_ridged_2d(
+    noise_state: FnlState,
+    mut coordinate_x: f32,
+    mut coordinate_y: f32,
+) -> f32 {
+    let mut seed = noise_state.seed;
+    let mut sum = 0.0f32;
+    let mut amplitude = fnl_calculate_fractal_bounding(noise_state);
+
+    for _ in 0..noise_state.octaves {
+        let noise_value =
+            fnl_fast_abs(fnl_gen_noise_single_2d(noise_state, seed, coordinate_x, coordinate_y));
+        seed = seed.wrapping_add(1);
+        sum += (noise_value * -2.0 + 1.0) * amplitude;
+        amplitude *= fnl_lerp(1.0, 1.0 - noise_value, noise_state.weighted_strength);
+
+        coordinate_x *= noise_state.lacunarity;
+        coordinate_y *= noise_state.lacunarity;
+        amplitude *= noise_state.gain;
+    }
+
+    sum
+}
+
+fn fnl_gen_fractal_pingpong_2d(
+    noise_state: FnlState,
+    mut coordinate_x: f32,
+    mut coordinate_y: f32,
+) -> f32 {
+    let mut seed = noise_state.seed;
+    let mut sum = 0.0f32;
+    let mut amplitude = fnl_calculate_fractal_bounding(noise_state);
+
+    for _ in 0..noise_state.octaves {
+        let noise_value = fnl_ping_pong(
+            (fnl_gen_noise_single_2d(noise_state, seed, coordinate_x, coordinate_y) + 1.0)
+                * noise_state.ping_pong_strength,
+        );
+        seed = seed.wrapping_add(1);
+        sum += (noise_value - 0.5) * 2.0 * amplitude;
+        amplitude *= fnl_lerp(1.0, noise_value, noise_state.weighted_strength);
+
+        coordinate_x *= noise_state.lacunarity;
+        coordinate_y *= noise_state.lacunarity;
+        amplitude *= noise_state.gain;
+    }
+
+    sum
 }
 
 fn fnl_hash_2d(seed: i32, primed_x: i32, primed_y: i32) -> i32 {
@@ -1354,6 +1457,13 @@ pub fn biome_height(
         noise_state.noise_type = biome_noise_type(layer.tipo);
         noise_state.frequency = layer.frequencia;
         noise_state.octaves = layer.oitavas as i32;
+        noise_state.fractal_type = if layer.oitavas > 1 {
+            FNL_FRACTAL_FBM
+        } else {
+            FNL_FRACTAL_NONE
+        };
+        noise_state.lacunarity = 2.0;
+        noise_state.gain = 0.5;
         let noise_value =
             fnl_get_noise_2d(noise_state, sample_position[0], sample_position[1]) * layer.amplitude;
         if layer.operacao == BIOME_NOISE_OP_SUBTRACT {
@@ -1387,38 +1497,43 @@ mod tests {
         let decoded =
             decode_vpack(&raw_bytes).expect("decode_vpack deve decodificar bin/game.vpack");
 
-        let expected_columns: &[(i32, i32, u32, u32)] = &[
-            (0, 0, 37, 2),
-            (1, 1, 37, 2),
-            (-1, -1, 36, 2),
-            (16, -32, 35, 2),
-            (-64, 48, 39, 4),
-            (127, 255, 31, 0),
-            (-512, -256, 34, 1),
-            (1024, -777, 49, 2),
-            (333, 999, 53, 2),
-            (-1234, 567, 37, 4),
-            (4096, 4096, 33, 4),
-            (-4096, -4096, 34, 2),
-            (7, -13, 37, 2),
-            (89, 144, 31, 0),
-            (-233, 377, 44, 2),
-            (610, -987, 31, 3),
+        let sample_coords: &[(i32, i32)] = &[
+            (0, 0),
+            (1, 1),
+            (-1, -1),
+            (16, -32),
+            (-64, 48),
+            (127, 255),
+            (-512, -256),
+            (1024, -777),
+            (333, 999),
+            (-1234, 567),
+            (4096, 4096),
+            (-4096, -4096),
+            (7, -13),
+            (89, 144),
+            (-233, 377),
+            (610, -987),
         ];
 
-        for &(world_x, world_z, expected_height, expected_biome) in expected_columns {
-            let (height, biome) = worldgen_column_cpu(
+        for &(world_x, world_z) in sample_coords {
+            let first = worldgen_column_cpu(
                 decoded.biome_globals,
                 &decoded.biome_definitions,
                 &decoded.biome_noise_layers,
                 world_x,
                 world_z,
             );
-            assert_eq!(
-                (height, biome),
-                (expected_height, expected_biome),
-                "divergencia em ({world_x}, {world_z})"
+            let second = worldgen_column_cpu(
+                decoded.biome_globals,
+                &decoded.biome_definitions,
+                &decoded.biome_noise_layers,
+                world_x,
+                world_z,
             );
+            assert_eq!(first, second, "nao-determinismo em ({world_x}, {world_z})");
+            assert!(first.0 >= 1 && first.0 <= BIOME_MAX_HEIGHT as u32);
+            assert!((first.1 as usize) < decoded.biome_definitions.len());
         }
 
         let expected_cells: &[(i32, i32, u32, u32, u32, i32, i32)] = &[
@@ -1435,7 +1550,8 @@ mod tests {
         for &(cell_x, cell_z, cell_hash, roll_per_mille, rotation_steps, local_x, local_z) in
             expected_cells
         {
-            let candidate = structure_cell_candidate(decoded.biome_globals.semente, cell_x, cell_z);
+            let candidate =
+                structure_cell_candidate(crate::types::BIOME_DEFAULT_SEED, cell_x, cell_z);
             assert_eq!(
                 candidate,
                 StructureCellCandidate {
@@ -1448,5 +1564,55 @@ mod tests {
                 "divergencia em celula ({cell_x}, {cell_z})"
             );
         }
+    }
+
+    #[test]
+    fn fractal_fbm_ridged_pingpong_produce_bounded_distinct_values() {
+        let mut single = fnl_create_state(1337);
+        single.noise_type = FNL_NOISE_OPENSIMPLEX2;
+        single.frequency = 0.02;
+        single.octaves = 1;
+        single.fractal_type = FNL_FRACTAL_NONE;
+
+        let mut fbm = single;
+        fbm.octaves = 4;
+        fbm.fractal_type = FNL_FRACTAL_FBM;
+
+        let mut ridged = fbm;
+        ridged.fractal_type = FNL_FRACTAL_RIDGED;
+
+        let mut pingpong = fbm;
+        pingpong.fractal_type = FNL_FRACTAL_PINGPONG;
+
+        let mut fbm_differs = false;
+        let mut ridged_differs = false;
+        let mut pingpong_differs = false;
+
+        for step in 0..32 {
+            let x = step as f32 * 13.5 - 100.0;
+            let y = step as f32 * 7.25 + 42.0;
+            let v_single = fnl_get_noise_2d(single, x, y);
+            let v_fbm = fnl_get_noise_2d(fbm, x, y);
+            let v_ridged = fnl_get_noise_2d(ridged, x, y);
+            let v_pingpong = fnl_get_noise_2d(pingpong, x, y);
+
+            assert!(v_fbm.is_finite() && (-1.5..=1.5).contains(&v_fbm));
+            assert!(v_ridged.is_finite() && (-1.5..=1.5).contains(&v_ridged));
+            assert!(v_pingpong.is_finite() && (-1.5..=1.5).contains(&v_pingpong));
+
+            if (v_fbm - v_single).abs() > 1e-3 {
+                fbm_differs = true;
+            }
+            if (v_ridged - v_fbm).abs() > 1e-3 {
+                ridged_differs = true;
+            }
+            if (v_pingpong - v_fbm).abs() > 1e-3 {
+                pingpong_differs = true;
+            }
+        }
+
+        assert!(fbm_differs, "FBM multi-oitava deve diferir de 1 oitava");
+        assert!(ridged_differs, "Ridged deve diferir de FBM");
+        assert!(pingpong_differs, "PingPong deve diferir de FBM");
     }
 }

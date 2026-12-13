@@ -32,6 +32,11 @@ pub(crate) fn init_pipelines_and_descriptors(
     voxel_gpu.lod_shader_module = load_shader_module(&gpu.device, &shader_dir.join("lod.spv"))?;
     voxel_gpu.light_shader_module = load_shader_module(&gpu.device, &shader_dir.join("light.spv"))?;
 
+    voxel_gpu.worldgen_columns_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_module,
+        c"worldgen_columns_2d",
+    )?;
     voxel_gpu.generation_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.worldgen_shader_module, c"generate_voxels")?;
     voxel_gpu.worldgen_probe_pipeline = create_compute_pipeline(

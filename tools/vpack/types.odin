@@ -62,6 +62,12 @@ BIOME_NOISE_OP_SUBTRACT :: u32(1)
 
 BIOME_FLAG_PERMITE_PLANTAS :: u32(1)
 
+BIOME_DEFAULT_SEA_LEVEL :: f32(28.0)
+BIOME_DEFAULT_LAPSE_RATE :: f32(0.45)
+BIOME_DEFAULT_HEIGHT_SCALE :: f32(48.0)
+BIOME_DEFAULT_CLIFF_SLOPE_THRESHOLD :: f32(1.5)
+NOISE_GRAPH_INVALID_ID :: u32(0xFFFFFFFF)
+
 BIOME_MIN_HEIGHT :: f32(1)
 BIOME_MAX_HEIGHT :: f32(32767)
 
@@ -69,7 +75,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(4)
+VPCK_VERSION :: u32(5)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 
@@ -81,6 +87,11 @@ VpackWasmModule :: struct {
 VpackWorldgenModule :: struct {
 	module_name:  string,
 	slang_source: string,
+}
+
+VpackWorldgenGraph :: struct {
+	graph_name:  string,
+	json_source: string,
 }
 
 VpackWorldgenConfig :: struct {
@@ -212,7 +223,18 @@ BiomeGlobals :: struct {
 	limiar_transicao:       f32,
 	frequencia_temperatura: f32,
 	frequencia_umidade:     f32,
-	padding:                [3]u32,
+	num_graphs:             u32,
+	terrain_graph_id:       u32,
+	erosion_graph_id:       u32,
+	temperature_graph_id:   u32,
+	humidity_graph_id:      u32,
+	sea_level:              f32,
+	lapse_rate:             f32,
+	height_scale:           f32,
+	cliff_slope_threshold:  f32,
+	graph_headers_address:  u64,
+	graph_ops_address:      u64,
+	column_tiles_address:   u64,
 }
 
 BiomeDefinition :: struct {
@@ -230,6 +252,9 @@ BiomeDefinition :: struct {
 	generator_type_id:          u32,
 	custom_params_size:         u32,
 	custom_params_address:      u64,
+	altura_ideal:               f32,
+	peso_altura:                f32,
+	topo_padding:               [2]u32,
 }
 
 BiomeNoiseLayer :: struct {
@@ -320,8 +345,8 @@ StructureParam :: struct {
 #assert(size_of(SparseTemplateDescriptor) == 32)
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
-#assert(size_of(BiomeGlobals) == 48)
-#assert(size_of(BiomeDefinition) == 64)
+#assert(size_of(BiomeGlobals) == 96)
+#assert(size_of(BiomeDefinition) == 80)
 #assert(offset_of(BiomeDefinition, plant_block_id) == 40)
 #assert(offset_of(BiomeDefinition, packed_structures) == 44)
 #assert(offset_of(BiomeDefinition, generator_type_id) == 48)

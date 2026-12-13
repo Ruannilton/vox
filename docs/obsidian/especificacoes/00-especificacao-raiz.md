@@ -34,7 +34,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 3. Assets, Mods e Compilação AOT
 
-- **Pipeline AOT em 2 estágios**: diretórios de mod (`mods/<id>/`) → `.vmod` (`vox-mod`) → `bin/game.vpack` v2 com `payload_crc32` (`vox-pack`).
+- **Pipeline AOT em 2 estágios**: diretórios de mod (`mods/<id>/`) → `.vmod` (`vox-mod`, incluindo `worldgen/graphs/*.vgraph.json` como `WorldgenGraph = 12`) → `bin/game.vpack` v5 (33 seções, retrocompatível v2/v3/v4) com `payload_crc32` (`vox-pack`).
 - **Namespaces e IDs**: recursos endereçados como `mod_id:recurso`, overrides explícitos entre mods e atribuição dinâmica de IDs numéricos no `.vpack` (slot `0` sempre reservado para AR).
 - **Texturas**: `Texture2DArray` RGBA8 com `albedo_faces[6]` (`top/bottom/front/back/left/right`), flip Y no carregamento, mipmaps gerados em CPU (box filter `REPEAT` com suporte a dimensões ímpares, cor ponderada por alfa e preservação de cobertura no limiar `0.5`), filtragem `trilinear` + mag `NEAREST` + anisotropia configurável e `SampleGrad` antes do `discard`.
 - **Templates de malha (Caminho B)**:
@@ -58,10 +58,11 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 5. Geração Procedural, Biomas, Plantas e Multiblocos
 
-- **`generate_voxels`**: `[numthreads(8,8,8)]`, dispatch `(4, 4, 4·N)` (`job = thread_id.z / 32`).
-  - Biomas climáticos data-driven (temperatura/umidade, domain warping, ecótonos com blending limitado a `0.5`).
-  - Heightmap calculado em `groupshared` e exportado via binding `20`.
-  - Plantas: spawn determinístico por coluna `(x, z)` com `10%`, usando `biome.plant_block_id` e alpha-test cutout no fragment.
+- **Geração Topográfica e Grafos Modulares de Ruído (`worldgen-noise-graphs`)**:
+  - **Passe 1A (`worldgen_columns_2d`)**: `[numthreads(8,8,1)]`, dispatch `(5, 5, N)` avaliando tile `34×34` (com halo de 1 voxel, layout x-contíguo via BDA) executando `CoreTopographicPipeline` (`Relevo -> Erosão -> Clima com lapse_rate -> Bioma 3D (T, H, h_norm)`) via `eval_graph_value` (VM linearizada `regs[16]` com *inlining* estático de `SubGraph` e FBM/Ridged/PingPong multi-oitava).
+  - **Passe 1B (`generate_voxels`)**: `[numthreads(8,8,8)]`, dispatch `(4, 4, 4·N)` leve sem `FastNoiseLite`, lendo o tile `34×34` para calcular declividade $|\nabla h|$ (`ColumnSample`) e aplicar estratigrafia/penhascos.
+  - **LOD Coarse (`lod_generate`)**: cache 2D `groupshared` de `1024` colunas compartilhando os mesmos grafos de `worldgen_columns_2d`.
+  - **Paridade CPU**: `MultiblockRegistry` avalia colunas de célula diretamente via `worldgen_column_topographic_cpu` quando o pipeline usa grafos padrão (sem stall de fence), com fallback para `probe_worldgen_columns` em pipelines Slang customizados.
 - **`pack_chunk`** (dispatch `(N, 1, 1)`): 4 fases (ocupação/custo, coarse/prefixo, paleta com índice `rank + 1` mantendo slot `0` = AR e até `255` sólidos, planos e subdivisão de bricks em `1`/`2`/`4` grupos). Excedentes recebem `CHUNK_FLAG_PALETTE_OVERFLOW` (chunk somente-leitura) + `SpecialVoxelRecord`.
 - **Multiblocos e Estruturas**: `MultiblockRegistry` em CPU, `worldgen_cpu` bit-exato ao Slang, Stamp Buffer unificado (`stamp_chunk_voxels` no full e `lod_stamp_cells` no coarse `8³`), ativação *any-chunk*, barramento Pub/Sub em `gameplay_update`, cache `pending_chunk_mutations` e desconexão via BFS-6.
 

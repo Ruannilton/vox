@@ -20,11 +20,20 @@
     "castle",
     "tocha",
     "cristal",
-    "leaves"
+    "leaves",
+    "gravel"
   ],
   "worldgen": {
-    "pipeline": "core:CoreClimatePipeline",
+    "pipeline": "core:CoreTopographicPipeline",
     "default_biome_generator": "core:CoreLayeredBiomeGen",
+    "terrain_graph": "core:base_terrain",
+    "erosion_graph": "core:erosion",
+    "temperature_graph": "core:temperature",
+    "humidity_graph": "core:humidity",
+    "sea_level": 128.0,
+    "lapse_rate": 0.55,
+    "height_scale": 128.0,
+    "cliff_slope_threshold": 1.8,
     "seed": 13388,
     "distortion_strength": 16.0,
     "transition_threshold": 0.1,

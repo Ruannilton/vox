@@ -134,6 +134,7 @@ pub struct StreamingCursor {
 pub struct WorkerGpuHandles {
     pub gpu: Arc<GpuContext>,
     pub descriptor_set: vk::DescriptorSet,
+    pub worldgen_columns_pipeline: vk::Pipeline,
     pub generation_pipeline: vk::Pipeline,
     pub worldgen_probe_pipeline: vk::Pipeline,
     pub packing_pipeline: vk::Pipeline,
@@ -159,6 +160,10 @@ pub struct WorkerGpuHandles {
     pub chunk_grid_ptr: *mut u32,
     pub chunk_result_flags_size: usize,
     pub mirror_export_ring_ptr: *const u16,
+    pub mirror_export_ring_memory: vk::DeviceMemory,
+    pub mirror_export_ring_memory_offset: vk::DeviceSize,
+    pub mirror_export_ring_memory_size: vk::DeviceSize,
+    pub mirror_export_ring_needs_invalidate: bool,
     pub edit_results_ptr: *const u32,
     pub edit_jobs_ptr: *const EditChunkJob,
     pub voxel_edits_ptr: *const u32,
@@ -169,6 +174,21 @@ unsafe impl Send for WorkerGpuHandles {}
 unsafe impl Sync for WorkerGpuHandles {}
 
 impl WorkerGpuHandles {
+    pub fn invalidate_mirror_export_ring(&self) {
+        if !self.mirror_export_ring_needs_invalidate
+            || self.mirror_export_ring_memory == vk::DeviceMemory::null()
+        {
+            return;
+        }
+        let range = [vk::MappedMemoryRange::default()
+            .memory(self.mirror_export_ring_memory)
+            .offset(self.mirror_export_ring_memory_offset)
+            .size(self.mirror_export_ring_memory_size)];
+        unsafe {
+            let _ = self.gpu.device.invalidate_mapped_memory_ranges(&range);
+        }
+    }
+
     pub fn probe_worldgen_columns(&self, columns: &[[i32; 2]]) -> Vec<(u32, u32)> {
         crate::voxel_gpu::probe_worldgen_columns_raw(
             &self.gpu,
@@ -322,9 +342,43 @@ impl VoxelEngine {
         } else {
             None
         };
+        let (
+            mirror_export_ring_memory,
+            mirror_export_ring_memory_offset,
+            mirror_export_ring_memory_size,
+            mirror_export_ring_needs_invalidate,
+        ) = {
+            let allocator_guard = gpu.allocator.lock();
+            if let (Some(allocator), Some(allocation)) = (
+                allocator_guard.as_ref(),
+                voxel_gpu.mirror_export_ring.allocation.as_ref(),
+            ) {
+                let info = allocator.get_allocation_info(allocation);
+                let memory_props = unsafe {
+                    gpu.instance
+                        .get_physical_device_memory_properties(gpu.physical_device)
+                };
+                let memory_flags = memory_props.memory_types[info.memory_type as usize].property_flags;
+                let coherent = memory_flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
+                let atom = unsafe {
+                    gpu.instance
+                        .get_physical_device_properties(gpu.physical_device)
+                        .limits
+                        .non_coherent_atom_size
+                }
+                .max(1);
+                let aligned_offset = (info.offset / atom) * atom;
+                let end = info.offset + info.size;
+                let aligned_size = ((end - aligned_offset).div_ceil(atom)) * atom;
+                (info.device_memory, aligned_offset, aligned_size, !coherent)
+            } else {
+                (vk::DeviceMemory::null(), 0, 0, false)
+            }
+        };
         let handles = WorkerGpuHandles {
             gpu,
             descriptor_set: voxel_gpu.descriptor_set,
+            worldgen_columns_pipeline: voxel_gpu.worldgen_columns_pipeline,
             generation_pipeline: voxel_gpu.generation_pipeline,
             worldgen_probe_pipeline: voxel_gpu.worldgen_probe_pipeline,
             packing_pipeline: voxel_gpu.packing_pipeline,
@@ -351,6 +405,10 @@ impl VoxelEngine {
             chunk_grid_ptr: voxel_gpu.chunk_grid.mapped_ptr as *mut u32,
             chunk_result_flags_size: voxel_gpu.chunk_result_flags.size as usize,
             mirror_export_ring_ptr: voxel_gpu.mirror_export_ring.mapped_ptr as *const u16,
+            mirror_export_ring_memory,
+            mirror_export_ring_memory_offset,
+            mirror_export_ring_memory_size,
+            mirror_export_ring_needs_invalidate,
             edit_results_ptr: voxel_gpu.edit_results.mapped_ptr as *const u32,
             edit_jobs_ptr: voxel_gpu.edit_jobs.mapped_ptr as *const EditChunkJob,
             voxel_edits_ptr: voxel_gpu.voxel_edits.mapped_ptr as *const u32,

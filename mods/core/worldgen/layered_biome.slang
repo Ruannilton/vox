@@ -19,8 +19,9 @@ public struct CoreLayeredBiomeGen : IBiomeGenerator {
         return height;
     }
 
-    public uint sample_block(BiomeDefinition definition, uint column_height, int3 voxel_world_position, uint seed) {
+    public uint sample_block(BiomeDefinition definition, ColumnSample column, int3 voxel_world_position, uint seed) {
         uint block_id = 0u;
+        uint column_height = column.height;
         int subsurface_depth = int(min(definition.profundidade_subsuperficie, 65536u));
         int y = voxel_world_position.y;
         if (y > int(column_height)) {
@@ -31,6 +32,8 @@ public struct CoreLayeredBiomeGen : IBiomeGenerator {
                 block_id = definition.plant_block_id;
             }
         } else if (y <= int(column_height) - subsurface_depth) {
+            block_id = definition.bloco_profundo;
+        } else if (column.slope > biome_globals[0].cliff_slope_threshold) {
             block_id = definition.bloco_profundo;
         } else if (y < int(column_height)) {
             block_id = definition.bloco_subsuperficie;

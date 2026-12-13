@@ -1,0 +1,316 @@
+{
+  "id": "core:ocean_terrain",
+  "seed_salt": 1101,
+  "default_value": -0.53125,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "Noise2D",
+      "position": [
+        60.0,
+        80.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 101,
+      "noise_type": 0,
+      "octaves": 3,
+      "param0": 0.0014,
+      "param1": 2.0,
+      "param2": 0.5,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 2,
+      "kind": "MathBinary",
+      "position": [
+        320.0,
+        80.0
+      ],
+      "sub_op": 2,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.18,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 3,
+      "kind": "MathBinary",
+      "position": [
+        560.0,
+        80.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": -0.53125,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 4,
+      "kind": "Noise2D",
+      "position": [
+        60.0,
+        260.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 102,
+      "noise_type": 0,
+      "octaves": 2,
+      "param0": 0.0032,
+      "param1": 2.0,
+      "param2": 0.5,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 5,
+      "kind": "MathUnary",
+      "position": [
+        320.0,
+        260.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 6,
+      "kind": "Remap",
+      "position": [
+        560.0,
+        260.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.12,
+      "param2": 1.0,
+      "param3": 0.0,
+      "extra0": 1,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 7,
+      "kind": "Noise2D",
+      "position": [
+        60.0,
+        440.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 103,
+      "noise_type": 0,
+      "octaves": 2,
+      "param0": 0.0009,
+      "param1": 2.0,
+      "param2": 0.5,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 8,
+      "kind": "Remap",
+      "position": [
+        320.0,
+        440.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.3,
+      "param1": 0.65,
+      "param2": 0.0,
+      "param3": 1.0,
+      "extra0": 1,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 9,
+      "kind": "MathBinary",
+      "position": [
+        800.0,
+        320.0
+      ],
+      "sub_op": 2,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 10,
+      "kind": "MathBinary",
+      "position": [
+        1040.0,
+        320.0
+      ],
+      "sub_op": 2,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.28,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 11,
+      "kind": "MathBinary",
+      "position": [
+        1280.0,
+        180.0
+      ],
+      "sub_op": 1,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 12,
+      "kind": "Clamp",
+      "position": [
+        1520.0,
+        180.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": -1.0,
+      "param1": -0.04,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    },
+    {
+      "id": 13,
+      "kind": "Output",
+      "position": [
+        1760.0,
+        180.0
+      ],
+      "sub_op": 0,
+      "seed_offset": 0,
+      "noise_type": 0,
+      "octaves": 1,
+      "param0": 0.0,
+      "param1": 0.0,
+      "param2": 0.0,
+      "param3": 0.0,
+      "extra0": 0,
+      "extra1": 0,
+      "subgraph_id": null
+    }
+  ],
+  "connections": [
+    {
+      "from_node": 1,
+      "to_node": 2,
+      "to_slot": 0
+    },
+    {
+      "from_node": 2,
+      "to_node": 3,
+      "to_slot": 0
+    },
+    {
+      "from_node": 4,
+      "to_node": 5,
+      "to_slot": 0
+    },
+    {
+      "from_node": 5,
+      "to_node": 6,
+      "to_slot": 0
+    },
+    {
+      "from_node": 7,
+      "to_node": 8,
+      "to_slot": 0
+    },
+    {
+      "from_node": 6,
+      "to_node": 9,
+      "to_slot": 0
+    },
+    {
+      "from_node": 8,
+      "to_node": 9,
+      "to_slot": 1
+    },
+    {
+      "from_node": 9,
+      "to_node": 10,
+      "to_slot": 0
+    },
+    {
+      "from_node": 3,
+      "to_node": 11,
+      "to_slot": 0
+    },
+    {
+      "from_node": 10,
+      "to_node": 11,
+      "to_slot": 1
+    },
+    {
+      "from_node": 11,
+      "to_node": 12,
+      "to_slot": 0
+    },
+    {
+      "from_node": 12,
+      "to_node": 13,
+      "to_slot": 0
+    }
+  ]
+}

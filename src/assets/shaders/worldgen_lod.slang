@@ -6,8 +6,8 @@ static const uint LOD_CANDIDATE_CAPACITY = 8u;
 static const uint LOD_COLUMN_COUNT = 1024u;
 
 groupshared uint shared_occupied_count;
-groupshared uint shared_column_height[LOD_COLUMN_COUNT];
-groupshared uint shared_column_biome[LOD_COLUMN_COUNT];
+groupshared uint16_t shared_lod_heights[LOD_COLUMN_COUNT];
+groupshared uint16_t shared_lod_biomes[LOD_COLUMN_COUNT];
 
 struct CoarseCandidates {
     uint ids[LOD_CANDIDATE_CAPACITY];
@@ -72,8 +72,8 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
             uint column_height;
             uint column_biome;
             worldgen_column(world_x, world_z, column_height, column_biome);
-            shared_column_height[column] = column_height;
-            shared_column_biome[column] = column_biome;
+            shared_lod_heights[column] = uint16_t(column_height);
+            shared_lod_biomes[column] = uint16_t(column_biome);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -103,12 +103,18 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
             for (uint sx = 0u; sx < uint(COARSE_VOXEL_SCALE); sx++) {
                 for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
                     uint column = uint(base_local.x + int(sx)) | (uint(base_local.z + int(sz)) << 5u);
-                    uint column_height = shared_column_height[column];
-                    BiomeDefinition biome = biome_definitions[shared_column_biome[column]];
+                    uint column_height = uint(shared_lod_heights[column]);
+                    uint column_biome = uint(shared_lod_biomes[column]);
+                    BiomeDefinition biome = biome_definitions[column_biome];
+                    ColumnSample column_sample;
+                    column_sample.height = column_height;
+                    column_sample.biome_index = column_biome;
+                    column_sample.raw_height = float(column_height);
+                    column_sample.slope = 0.0;
                     int3 column_world = job.chunk_world_origin + int3(base_local.x + int(sx), base_local.y, base_local.z + int(sz));
                     for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
                         int3 world = column_world + int3(0, int(sy), 0);
-                        uint block_id = worldgen_block_at(biome, column_height, world);
+                        uint block_id = worldgen_block_at(biome, column_sample, world);
                         if (!lod_block_is_coarse_solid(block_id)) continue;
                         candidates.add(block_id);
                         occupied_samples++;

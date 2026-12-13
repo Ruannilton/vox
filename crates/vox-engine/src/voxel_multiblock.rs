@@ -2,11 +2,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use vox_vpack::{
-    BiomeStructureEntry, MAX_STRUCTURE_EXTENT_XZ, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
-    STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_EVENT_ON_TICK,
-    STRUCTURE_FLAG_RANDOM_YAW, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC,
-    StructureDefinition, StructurePaletteEntry, StructureParam, structure_cell_candidate,
-    structure_rotate_local_coordinate, worldgen_column_cpu,
+    BiomeStructureEntry, CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, NOISE_GRAPH_INVALID_ID,
+    STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN, STRUCTURE_EVENT_ON_REPLACED,
+    STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_EVENT_ON_TICK, STRUCTURE_FLAG_RANDOM_YAW,
+    STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, StructureDefinition, StructurePaletteEntry,
+    StructureParam, structure_cell_candidate, structure_rotate_local_coordinate,
+    worldgen_column_cpu, worldgen_column_topographic_cpu,
 };
 
 use crate::voxel_assets::VoxelAssets;
@@ -82,6 +83,8 @@ pub struct MultiblockAssetsView {
     pub biome_globals: BiomeGlobals,
     pub biomes: Vec<BiomeDefinition>,
     pub biome_layers: Vec<BiomeNoiseLayer>,
+    pub compiled_noise_graphs: CompiledNoiseGraphs,
+    pub can_use_cpu_worldgen_parity: bool,
     pub registry: Vec<BlockDefinition>,
     pub templates: Vec<MeshTemplate>,
     pub block_names: Vec<String>,
@@ -99,6 +102,8 @@ impl MultiblockAssetsView {
             biome_globals: assets.biomes.globals,
             biomes: assets.biomes.biomes.clone(),
             biome_layers: assets.biomes.layers.clone(),
+            compiled_noise_graphs: assets.compiled_noise_graphs.clone(),
+            can_use_cpu_worldgen_parity: assets.can_use_cpu_worldgen_parity,
             registry: assets.registry.clone(),
             templates: assets.templates.clone(),
             block_names: assets.block_names.clone(),
@@ -830,7 +835,7 @@ impl MultiblockRegistry {
     }
 
     pub fn collect_missing_cell_columns(
-        &self,
+        &mut self,
         chunk_coords: &[ChunkCoordinate],
     ) -> Vec<([i32; 2], [i32; 2])> {
         if self.assets.structure_definitions.is_empty() || self.assets.biome_structures.is_empty() {
@@ -862,7 +867,12 @@ impl MultiblockRegistry {
                         structure_cell_candidate(self.assets.biome_globals.semente, cell_x, cell_z);
                     let anchor_x = cell_x * STRUCTURE_CELL_SIZE + candidate.local_x;
                     let anchor_z = cell_z * STRUCTURE_CELL_SIZE + candidate.local_z;
-                    missing.push((cell_coord, [anchor_x, anchor_z]));
+                    if self.assets.can_use_cpu_worldgen_parity {
+                        let column = evaluate_column_cpu(&self.assets, anchor_x, anchor_z);
+                        self.cell_column_cache.insert(cell_coord, column);
+                    } else {
+                        missing.push((cell_coord, [anchor_x, anchor_z]));
+                    }
                 }
             }
         }
@@ -1266,13 +1276,7 @@ impl MultiblockRegistry {
             if let Some(&cached) = self.cell_column_cache.get(&cell_coord) {
                 cached
             } else {
-                worldgen_column_cpu(
-                    self.assets.biome_globals,
-                    &self.assets.biomes,
-                    &self.assets.biome_layers,
-                    anchor_x,
-                    anchor_z,
-                )
+                evaluate_column_cpu(&self.assets, anchor_x, anchor_z)
             };
         let terrain_y = terrain_y_u32 as i32;
 
@@ -1698,6 +1702,28 @@ fn expand_bounds_and_rebuild_occupancy(header: &mut MultiblockHeader, point: [i3
     rebuild_occupancy_bits(header);
 }
 
+fn evaluate_column_cpu(assets: &MultiblockAssetsView, world_x: i32, world_z: i32) -> (u32, u32) {
+    if assets.biome_globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID {
+        let (height, biome_index, _) = worldgen_column_topographic_cpu(
+            assets.biome_globals,
+            &assets.biomes,
+            &assets.biome_layers,
+            &assets.compiled_noise_graphs,
+            world_x,
+            world_z,
+        );
+        (height, biome_index)
+    } else {
+        worldgen_column_cpu(
+            assets.biome_globals,
+            &assets.biomes,
+            &assets.biome_layers,
+            world_x,
+            world_z,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1724,6 +1750,8 @@ mod tests {
             biome_globals: BiomeGlobals::default(),
             biomes: Vec::new(),
             biome_layers: Vec::new(),
+            compiled_noise_graphs: CompiledNoiseGraphs::default(),
+            can_use_cpu_worldgen_parity: true,
             registry: Vec::new(),
             templates: Vec::new(),
             block_names: Vec::new(),
