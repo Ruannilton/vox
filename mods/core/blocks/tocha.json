@@ -34,5 +34,14 @@
   },
   "physics": {
     "blocking": true
+  },
+  "fuel": {
+    "capacity": 3600.0,
+    "burn_rate_per_tick": 1.0,
+    "depleted_block": "core:tocha_apagada",
+    "modulate_light": true,
+    "low_fuel_threshold": 0.25,
+    "min_light_scale": 0.2,
+    "tick_period": 30
   }
 }

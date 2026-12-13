@@ -9,7 +9,7 @@ use crate::voxel_engine::{
     ChunkRecord, ChunkState, GenerationTask, PUBLISH_SNAPSHOT_SLOT_COUNT, RetiringComputeSlot,
     RetiringSlot, STREAMING_SLICE_BUDGET_MS, STREAMING_TICK_INTERVAL, SubmittedBatch,
     TASK_DISTANCE_BUCKET_COUNT, VisibleSetEntry, VoxelEngineShared, WorkerGpuHandles, WorkerState,
-    WorldSnapshotMeta, calculate_squared_distance, full_link_slot_neighbors,
+    WorldLifecycleEvent, WorldSnapshotMeta, calculate_squared_distance, full_link_slot_neighbors,
     full_unlink_slot_neighbors, light_grid_publish, light_grid_recenter, task_bucket_index,
     task_matches, unpack_chunk_coordinate,
 };
@@ -410,6 +410,12 @@ fn service_completions(
                         to_empty = true;
                     } else {
                         record.state = ChunkState::Cached;
+                        shared
+                            .lifecycle_events
+                            .lock()
+                            .push_back(WorldLifecycleEvent::ChunkLoaded {
+                                coordinate: task.coordinate,
+                            });
                         let in_vision =
                             calculate_squared_distance(state.last_camera_chunk, task.coordinate)
                                 <= vision_radius_squared;
@@ -653,6 +659,10 @@ fn streaming_unload_chunk(
     };
     let unload_callbacks =
         if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
+            shared
+                .lifecycle_events
+                .lock()
+                .push_back(WorldLifecycleEvent::ChunkUnloaded { coordinate });
             shared.multiblock.lock().on_chunk_unloaded(coordinate)
         } else {
             Vec::new()
@@ -1435,8 +1445,20 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
 
     if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
         let mut mirror = shared.mirror.lock();
+        let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         for (chunk, world_voxel, block_id) in staged_mirror_updates {
+            let old_block_id = mirror
+                .voxel_get(world_voxel)
+                .map_or(0, |sample| sample.block_id as u32);
             mirror.journal_apply(chunk, world_voxel, block_id, &shared.solid_table);
+            edited_events.push(WorldLifecycleEvent::VoxelEdited {
+                world_voxel,
+                old_block_id,
+                new_block_id: block_id,
+            });
+        }
+        if !edited_events.is_empty() {
+            shared.lifecycle_events.lock().extend(edited_events);
         }
         for (coord, rejected) in rejected_items {
             if let Some(&page_idx) = mirror.pages.get(&coord) {

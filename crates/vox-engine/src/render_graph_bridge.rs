@@ -104,6 +104,7 @@ pub struct WorldFrameInput<'a> {
     pub torch_enabled: bool,
     pub tick: u64,
     pub current_time_seconds: f32,
+    pub dynamic_voxel_lights: &'a [crate::voxel_types::LightInstance],
 }
 
 impl RenderTargets {
@@ -370,6 +371,7 @@ where
         input.extent,
         input.tick,
         input.current_time_seconds,
+        input.dynamic_voxel_lights,
     );
 
     input.voxel_hiz.update_globals(

@@ -106,8 +106,10 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 ## 9. Input, ECS (`bevy_ecs`), Física Voxel (`rapier3d`) e Gameplay
 
 - **Input e Replay**: `winit` é produtor puro no `EventBus` (`events.rs`), com gravação/replay JSONL e tabela determinística `winit` ↔ GLFW.
-- **ECS (`ecs.rs`, `bevy_ecs 0.20`)**:
-  - `fixed_schedule` (`1/60 s`, clamp `0.25 s`, máx. `5` passos/frame) e `update_schedule`.
+- **ECS (`ecs.rs`, `tick_schedule.rs`, `stateful_voxel.rs`, `bevy_ecs 0.20`)**:
+  - `fixed_schedule` (`1/60 s`, clamp `0.25 s`, máx. `5` passos/frame) com `SimulationClock { tick: u64 }`, `FixedTickSet` (`EveryTick = 1`, `Fast = 3`, `Medium = 10`, `Slow = 30`, `VerySlow = 60`, fases escalonadas) e helper `on_tick_interval(period, phase)`.
+  - Voxels stateful esparsos (`VoxelPosition`, `VoxelChunk`, `VoxelBlockId`, `LastSimulatedTick`, `FuelConsumer`, `DepleteToBlock`, `DynamicLightModulator`, `Burning`), índice `VoxelEntityIndex` mantido por Observers (`On<Add<VoxelPosition>>`, `On<Remove<VoxelPosition>>`), `DormantVoxelStore` (catch-up analítico no unload/reload de chunks na mesma sessão) e fila `WorldLifecycleEvent` da `voxel_worker` → `EcsWorld`.
+  - Blocos stateful definidos via `"fuel"` no `.vmod`/`.vpack` V6 (seção `BlockBehaviors = 33`, `BlockBehaviorDefinition`, `BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER`), com iluminação híbrida: `entity_light.slang` ignora emissores dinâmicos na coleta estática, enquanto `EcsWorld` submete `LightInstance`s modulados por combustível até `MAX_DYNAMIC_ENTITY_LIGHTS` e troca para `depleted_block` (ex.: `core:tocha` → `core:tocha_apagada`) ao zerar.
   - `InputState` (`HashSet<i32>`), `Messages<MouseDelta>` e `Messages<GameCollisionEvent>` (rotação explícita `.update()` ao fim de cada frame), `Observers` (`JumpAction`, `MouseButtonAction`, `TeleportAction`, `LookAtAction`, `VoxelEditAction`, `CycleSelectedBlockAction`).
   - Extração para render interpola `PreviousTransform` → `Transform` com `render_alpha`.
 - **Física (`physics_world.rs`, `rapier3d 0.36`)**:

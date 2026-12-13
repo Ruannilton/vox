@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 33
+VPACK_SECTION_COUNT :: 34
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -42,6 +42,7 @@ VpackSectionId :: enum u32 {
 	BIOME_GENERATORS          = 30,
 	BIOME_CUSTOM_PARAMS       = 31,
 	WORLDGEN_GRAPHS           = 32,
+	BLOCK_BEHAVIORS           = 33,
 }
 
 VpackSection :: struct #packed {
@@ -96,6 +97,7 @@ VpackData :: struct {
 	block_names:               []string,
 	block_registry:            []BlockDefinition,
 	block_physics:             []PhysicsDefinition,
+	block_behaviors:           []BlockBehaviorDefinition,
 	mesh_templates:            []MeshTemplate,
 	heavy_templates:           []HeavyTemplate,
 	template_meshlets:         []TemplateMeshlet,
@@ -128,7 +130,7 @@ VpackData :: struct {
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 880)
+#assert(size_of(VpackHeader) == 896)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -209,6 +211,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.BIOME_GENERATORS] = biome_generators_bytes
 	section_payloads[VpackSectionId.BIOME_CUSTOM_PARAMS] = data.biome_custom_params
 	section_payloads[VpackSectionId.WORLDGEN_GRAPHS] = worldgen_graphs_bytes
+	block_behaviors_slice := data.block_behaviors
+	if len(block_behaviors_slice) == 0 {
+		block_behaviors_slice = make([]BlockBehaviorDefinition, len(data.block_registry), context.temp_allocator)
+	}
+	section_payloads[VpackSectionId.BLOCK_BEHAVIORS] = slice.to_bytes(block_behaviors_slice)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -337,7 +344,8 @@ vpack_decode :: proc(
 	   !validate_section_size(&header, .STRUCTURE_VOXELS, u64(header.structure_voxel_count) * size_of(u32)) ||
 	   !validate_section_size(&header, .STRUCTURE_PALETTE_ENTRIES, u64(header.structure_palette_count) * size_of(StructurePaletteEntry)) ||
 	   !validate_section_size(&header, .STRUCTURE_PARAMS, u64(header.structure_param_count) * size_of(StructureParam)) ||
-	   !validate_section_size(&header, .BIOME_STRUCTURES, u64(header.biome_structure_count) * size_of(BiomeStructureEntry)) {
+	   !validate_section_size(&header, .BIOME_STRUCTURES, u64(header.biome_structure_count) * size_of(BiomeStructureEntry)) ||
+	   !validate_section_size(&header, .BLOCK_BEHAVIORS, u64(header.block_count) * size_of(BlockBehaviorDefinition)) {
 		return {}, "tamanho de seção inconsistente com os contadores do header .vpack"
 	}
 
@@ -450,6 +458,7 @@ vpack_decode :: proc(
 		block_names               = block_names,
 		block_registry            = clone_typed_section(BlockDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_REGISTRY), int(header.block_count), allocator),
 		block_physics             = clone_typed_section(PhysicsDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_PHYSICS), int(header.block_count), allocator),
+		block_behaviors           = clone_typed_section(BlockBehaviorDefinition, section_bytes(raw_data_bytes, &header, .BLOCK_BEHAVIORS), int(header.block_count), allocator),
 		mesh_templates            = clone_typed_section(MeshTemplate, section_bytes(raw_data_bytes, &header, .MESH_TEMPLATES), int(header.template_count), allocator),
 		heavy_templates           = clone_typed_section(HeavyTemplate, section_bytes(raw_data_bytes, &header, .HEAVY_TEMPLATES), int(header.heavy_template_count), allocator),
 		template_meshlets         = clone_typed_section(TemplateMeshlet, section_bytes(raw_data_bytes, &header, .TEMPLATE_MESHLETS), int(header.meshlet_count), allocator),

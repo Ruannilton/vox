@@ -100,6 +100,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	block_names := make([]string, block_count)
 	block_registry := make([]vpack.BlockDefinition, block_count)
 	block_physics := make([]vpack.PhysicsDefinition, block_count)
+	block_behaviors := make([]vpack.BlockBehaviorDefinition, block_count)
 	block_names[0] = strings.clone("core:air")
 
 	for block_id in 1 ..< block_count {
@@ -175,6 +176,81 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 				fatal("{}: campo 'light' deve ser string ou objeto", context_label)
 			}
 		}
+
+		behavior_def := vpack.BlockBehaviorDefinition {
+			depleted_block_id = vpack.BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME,
+		}
+		if fuel_val, has_fuel := fields["fuel"]; has_fuel && fuel_val != nil {
+			fuel_object, is_obj := fuel_val.(json.Object)
+			if !is_obj do fatal("{}: campo 'fuel' deve ser objeto", context_label)
+			cap_num, ok_cap := json_number(fuel_object["capacity"])
+			if !ok_cap || cap_num <= 0.0 do fatal("{}: 'fuel.capacity' deve ser numero positivo", context_label)
+			capacity := f32(cap_num)
+			burn_num, ok_burn := json_number(fuel_object["burn_rate_per_tick"])
+			if !ok_burn || burn_num <= 0.0 do fatal("{}: 'fuel.burn_rate_per_tick' deve ser numero positivo", context_label)
+			burn_rate := f32(burn_num)
+			modulate_light := true
+			if mod_val, has_mod := fuel_object["modulate_light"]; has_mod {
+				bool_val, ok := mod_val.(bool)
+				if !ok do fatal("{}: 'fuel.modulate_light' deve ser booleano", context_label)
+				modulate_light = bool_val
+			}
+			low_fuel_threshold: f32 = 0.25
+			if thr_val, has_thr := fuel_object["low_fuel_threshold"]; has_thr {
+				thr_num, ok_thr := json_number(thr_val)
+				if !ok_thr do fatal("{}: 'fuel.low_fuel_threshold' deve ser numero", context_label)
+				low_fuel_threshold = clamp(f32(thr_num), 0.0, 1.0)
+			}
+			min_light_scale: f32 = 0.2
+			if min_val, has_min := fuel_object["min_light_scale"]; has_min {
+				min_num, ok_min := json_number(min_val)
+				if !ok_min do fatal("{}: 'fuel.min_light_scale' deve ser numero", context_label)
+				min_light_scale = clamp(f32(min_num), 0.0, 1.0)
+			}
+			tick_period: u32 = 30
+			if tp_val, has_tp := fuel_object["tick_period"]; has_tp {
+				tp_num, ok_tp := json_number(tp_val)
+				if !ok_tp do fatal("{}: 'fuel.tick_period' deve ser numero", context_label)
+				if tp_num >= 1.0 {
+					tick_period = u32(tp_num)
+				}
+			}
+			depleted_block_id: u32 = vpack.BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME
+			if dep_val, has_dep := fuel_object["depleted_block"]; has_dep && dep_val != nil {
+				dep_str, ok := dep_val.(string)
+				if !ok do fatal("{}: 'fuel.depleted_block' deve ser string", context_label)
+				if dep_str == "air" || dep_str == "core:air" {
+					depleted_block_id = 0
+				} else if dep_str != "" {
+					target_name := dep_str
+					if !strings.contains_rune(target_name, ':') {
+						colon_idx := strings.index_byte(block_entry.canonical_name, ':')
+						if colon_idx > 0 {
+							target_name = fmt.tprintf("{}:{}", block_entry.canonical_name[:colon_idx], dep_str)
+						}
+					}
+					dep_idx, found := resolved.block_index[target_name]
+					if !found do fatal("{}: fuel.depleted_block '{}' não encontrado", context_label, target_name)
+					depleted_block_id = resolved.blocks[dep_idx].assigned_id
+				}
+			}
+			behavior_flags: u32 = vpack.BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER
+			if modulate_light && emitter_def_index != 0 {
+				behavior_flags |= vpack.BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT
+				flags |= vpack.BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER
+			}
+			behavior_def = vpack.BlockBehaviorDefinition {
+				flags                   = behavior_flags,
+				fuel_capacity           = capacity,
+				fuel_burn_rate_per_tick = burn_rate,
+				depleted_block_id       = depleted_block_id,
+				tick_period             = tick_period,
+				min_light_scale         = min_light_scale,
+				low_fuel_threshold      = low_fuel_threshold,
+				reserved                = 0,
+			}
+		}
+		block_behaviors[block_id] = behavior_def
 
 		block_registry[block_id] = vpack.BlockDefinition {
 			mesh_template_index = template_index,
@@ -298,6 +374,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		block_names               = block_names,
 		block_registry            = block_registry,
 		block_physics             = block_physics,
+		block_behaviors           = block_behaviors,
 		mesh_templates            = state.templates[:],
 		heavy_templates           = state.heavy_templates[:],
 		template_meshlets         = state.meshlets[:],

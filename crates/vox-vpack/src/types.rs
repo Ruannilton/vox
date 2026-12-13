@@ -28,6 +28,12 @@ pub const SPARSE_CELL_COUNT: usize = 32768;
 pub const BLOCK_DEFINITION_FLAG_TRANSPARENT: u32 = 1;
 pub const BLOCK_DEFINITION_FLAG_NON_SOLID: u32 = 2;
 pub const BLOCK_DEFINITION_FLAG_CAST_SHADOWS: u32 = 4;
+pub const BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER: u32 = 1 << 3;
+
+// bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
+pub const BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER: u32 = 1 << 0;
+pub const BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT: u32 = 1 << 1;
+pub const BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME: u32 = u32::MAX;
 
 pub const PHYSICS_FLAG_BLOCKING: u32 = 1;
 pub const PHYSICS_FLAG_HITTABLE: u32 = 2;
@@ -80,17 +86,20 @@ pub const VPCK_MAGIC: [u8; 4] = *b"VPCK";
 pub const VPCK_VERSION_V2: u32 = 2;
 pub const VPCK_VERSION_V3: u32 = 3;
 pub const VPCK_VERSION_V4: u32 = 4;
-pub const VPCK_VERSION: u32 = 5;
+pub const VPCK_VERSION_V5: u32 = 5;
+pub const VPCK_VERSION: u32 = 6;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
 pub const VPACK_SECTION_COUNT_V3: usize = 28;
 pub const VPACK_SECTION_COUNT_V4: usize = 32;
-pub const VPACK_SECTION_COUNT: usize = 33;
+pub const VPACK_SECTION_COUNT_V5: usize = 33;
+pub const VPACK_SECTION_COUNT: usize = 34;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
-pub const VPACK_HEADER_BYTES: usize = 880;
+pub const VPACK_HEADER_BYTES_V5: usize = 880;
+pub const VPACK_HEADER_BYTES: usize = 896;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;
@@ -132,6 +141,20 @@ pub struct PhysicsDefinition {
     pub flags: u32,
     pub friction: f32,
     pub restitution: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct BlockBehaviorDefinition {
+    // bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
+    pub flags: u32,
+    pub fuel_capacity: f32,
+    pub fuel_burn_rate_per_tick: f32,
+    pub depleted_block_id: u32,
+    pub tick_period: u32,
+    pub min_light_scale: f32,
+    pub low_fuel_threshold: f32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -471,6 +494,7 @@ mod tests {
         assert_eq!(offset_of!(BlockDefinition, emitter_def_index), 40);
         assert_eq!(offset_of!(BlockDefinition, emission_color), 48);
         assert_eq!(size_of::<PhysicsDefinition>(), 12);
+        assert_eq!(size_of::<BlockBehaviorDefinition>(), 32);
         assert_eq!(size_of::<LightEmitterDefinition>(), 80);
         assert_eq!(size_of::<MeshTemplate>(), 32);
         assert_eq!(size_of::<VmeshHeader>(), 32);

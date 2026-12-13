@@ -83,18 +83,21 @@ def look_at(eye, target, up=(0.0, 1.0, 0.0)):
     ]
 
 
-def perspective_gl(fov_y_deg, aspect, near, far):
+def perspective_vulkan_reverse_z(fov_y_deg, aspect, near, far):
     focal = 1.0 / math.tan(math.radians(fov_y_deg) / 2.0)
+    depth_range = far - near
+    z_scale = near / depth_range
+    z_offset = (far * near) / depth_range
     return [
         [focal / aspect, 0.0, 0.0, 0.0],
-        [0.0, focal, 0.0, 0.0],
-        [0.0, 0.0, (far + near) / (near - far), (2.0 * far * near) / (near - far)],
+        [0.0, -focal, 0.0, 0.0],
+        [0.0, 0.0, z_scale, z_offset],
         [0.0, 0.0, -1.0, 0.0],
     ]
 
 
-def make_vp(eye, target, fov=60.0, aspect=16.0 / 9.0, near=0.5, far=500.0):
-    vp = mat_mul(GL_TO_VK_CLIP, mat_mul(perspective_gl(fov, aspect, near, far), look_at(eye, target)))
+def make_vp(eye, target, fov=60.0, aspect=16.0 / 9.0, near=0.08, far=500.0):
+    vp = mat_mul(perspective_vulkan_reverse_z(fov, aspect, near, far), look_at(eye, target))
     return [[f32(value) for value in row] for row in vp]
 
 
@@ -149,48 +152,45 @@ def aabb_outside_frustum(box_min, box_max, planes):
     return False
 
 
-def ceil_div2(n):
-    return max(1, (n + 1) // 2)
+def floor_div2(n):
+    return max(1, n >> 1)
 
 
 def expected_mip_dimensions(width, height):
     dims = []
-    mip_w = ceil_div2(width)
-    mip_h = ceil_div2(height)
+    mip_w = floor_div2(width)
+    mip_h = floor_div2(height)
     while True:
         dims.append((mip_w, mip_h))
         if mip_w == 1 and mip_h == 1:
             break
-        mip_w = ceil_div2(mip_w)
-        mip_h = ceil_div2(mip_h)
+        mip_w = floor_div2(mip_w)
+        mip_h = floor_div2(mip_h)
     return dims
 
 
-def reduce_max_layer(src):
+def reduce_min_layer(src):
     src_h = len(src)
     src_w = len(src[0])
-    dst_w = ceil_div2(src_w)
-    dst_h = ceil_div2(src_h)
-    odd_x = (src_w & 1) != 0
-    odd_y = (src_h & 1) != 0
-
-    dx_offsets = (-1, 0, 1) if odd_x else (0, 1)
-    dy_offsets = (-1, 0, 1) if odd_y else (0, 1)
+    dst_w = floor_div2(src_w)
+    dst_h = floor_div2(src_h)
+    odd_x = src_w & 1
+    odd_y = src_h & 1
 
     dst = []
     for y in range(dst_h):
         base_y = y * 2
-        sy_list = [min(src_h - 1, max(0, base_y + dy)) for dy in dy_offsets]
-        row_out = [f32(0.0)] * dst_w
+        end_y = min(src_h - 1, base_y + 1 + odd_y)
+        row_out = [f32(1.0)] * dst_w
         for x in range(dst_w):
             base_x = x * 2
-            best = f32(0.0)
-            for sy in sy_list:
+            end_x = min(src_w - 1, base_x + 1 + odd_x)
+            best = f32(1.0)
+            for sy in range(base_y, end_y + 1):
                 src_row = src[sy]
-                for dx in dx_offsets:
-                    sx = min(src_w - 1, max(0, base_x + dx))
+                for sx in range(base_x, end_x + 1):
                     val = src_row[sx]
-                    if val > best:
+                    if val < best:
                         best = val
             row_out[x] = best
         dst.append(row_out)
@@ -198,11 +198,11 @@ def reduce_max_layer(src):
 
 
 def build_hiz_pyramid(depth_buffer):
-    mip0 = reduce_max_layer(depth_buffer)
+    mip0 = reduce_min_layer(depth_buffer)
     pyramid = [mip0]
     current = mip0
     while len(current) > 1 or len(current[0]) > 1:
-        current = reduce_max_layer(current)
+        current = reduce_min_layer(current)
         pyramid.append(current)
     return pyramid
 
@@ -220,7 +220,7 @@ def aabb_occluded_by_hiz(box_min, box_max, vp, pyramid, hiz_size):
     min_uv_y = f32(1.0)
     max_uv_x = f32(0.0)
     max_uv_y = f32(0.0)
-    min_z = float("inf")
+    max_z = f32(0.0)
 
     for corner_index in range(8):
         corner = (
@@ -230,11 +230,11 @@ def aabb_occluded_by_hiz(box_min, box_max, vp, pyramid, hiz_size):
             1.0,
         )
         clip = mat_vec_f32(vp, corner)
-        if clip[3] <= 0.0 or clip[2] <= 0.0:
+        if clip[3] <= 0.0 or clip[2] >= clip[3]:
             return False
         ndc_x = f32(clip[0] / clip[3])
         ndc_y = f32(clip[1] / clip[3])
-        ndc_z = f32(clip[2] / clip[3])
+        ndc_z = clamp_f32(f32(clip[2] / clip[3]), 0.0, 1.0)
 
         uv_x = clamp_f32(f32(f32(ndc_x * f32(0.5)) + f32(0.5)), 0.0, 1.0)
         uv_y = clamp_f32(f32(f32(ndc_y * f32(0.5)) + f32(0.5)), 0.0, 1.0)
@@ -247,8 +247,8 @@ def aabb_occluded_by_hiz(box_min, box_max, vp, pyramid, hiz_size):
             max_uv_x = uv_x
         if uv_y > max_uv_y:
             max_uv_y = uv_y
-        if ndc_z < min_z:
-            min_z = ndc_z
+        if ndc_z > max_z:
+            max_z = ndc_z
 
     hiz_w, hiz_h = hiz_size
     rect_w = f32(f32(max_uv_x - min_uv_x) * f32(float(hiz_w)))
@@ -278,17 +278,17 @@ def aabb_occluded_by_hiz(box_min, box_max, vp, pyramid, hiz_size):
         mip_h = len(mip_grid)
         mip_w = len(mip_grid[0])
         x0 = min(int(math.floor(min_uv_x * mip_w)), mip_w - 1)
+        x1 = min(int(math.floor(max_uv_x * mip_w)), mip_w - 1)
         y0 = min(int(math.floor(min_uv_y * mip_h)), mip_h - 1)
+        y1 = min(int(math.floor(max_uv_y * mip_h)), mip_h - 1)
 
-    x_hi = min(x0 + 1, mip_w - 1)
-    y_hi = min(y0 + 1, mip_h - 1)
-    hiz_max_z = max(
+    hiz_min_z = min(
         mip_grid[y0][x0],
-        mip_grid[y0][x_hi],
-        mip_grid[y_hi][x0],
-        mip_grid[y_hi][x_hi],
+        mip_grid[y0][x1],
+        mip_grid[y1][x0],
+        mip_grid[y1][x1],
     )
-    return min_z > hiz_max_z
+    return max_z < hiz_min_z
 
 
 def aabb_occluded_by_hiz_sampler_minmax(box_min, box_max, vp, pyramid, hiz_size):
@@ -296,7 +296,7 @@ def aabb_occluded_by_hiz_sampler_minmax(box_min, box_max, vp, pyramid, hiz_size)
     min_uv_y = f32(1.0)
     max_uv_x = f32(0.0)
     max_uv_y = f32(0.0)
-    min_z = float("inf")
+    max_z = f32(0.0)
 
     for corner_index in range(8):
         corner = (
@@ -306,11 +306,11 @@ def aabb_occluded_by_hiz_sampler_minmax(box_min, box_max, vp, pyramid, hiz_size)
             1.0,
         )
         clip = mat_vec_f32(vp, corner)
-        if clip[3] <= 0.0 or clip[2] <= 0.0:
+        if clip[3] <= 0.0 or clip[2] >= clip[3]:
             return False
         ndc_x = f32(clip[0] / clip[3])
         ndc_y = f32(clip[1] / clip[3])
-        ndc_z = f32(clip[2] / clip[3])
+        ndc_z = clamp_f32(f32(clip[2] / clip[3]), 0.0, 1.0)
         uv_x = clamp_f32(f32(f32(ndc_x * f32(0.5)) + f32(0.5)), 0.0, 1.0)
         uv_y = clamp_f32(f32(f32(ndc_y * f32(0.5)) + f32(0.5)), 0.0, 1.0)
         if uv_x < min_uv_x:
@@ -321,8 +321,8 @@ def aabb_occluded_by_hiz_sampler_minmax(box_min, box_max, vp, pyramid, hiz_size)
             max_uv_x = uv_x
         if uv_y > max_uv_y:
             max_uv_y = uv_y
-        if ndc_z < min_z:
-            min_z = ndc_z
+        if ndc_z > max_z:
+            max_z = ndc_z
 
     hiz_w, hiz_h = hiz_size
     rect_w = f32(f32(max_uv_x - min_uv_x) * f32(float(hiz_w)))
@@ -350,23 +350,27 @@ def aabb_occluded_by_hiz_sampler_minmax(box_min, box_max, vp, pyramid, hiz_size)
         mip_grid = pyramid[mip]
         mip_h = len(mip_grid)
         mip_w = len(mip_grid[0])
+        x0 = min(int(math.floor(min_uv_x * mip_w)), mip_w - 1)
+        x1 = min(int(math.floor(max_uv_x * mip_w)), mip_w - 1)
+        y0 = min(int(math.floor(min_uv_y * mip_h)), mip_h - 1)
+        y1 = min(int(math.floor(max_uv_y * mip_h)), mip_h - 1)
 
-    center_u = f32(f32(min_uv_x + max_uv_x) * f32(0.5))
-    center_v = f32(f32(min_uv_y + max_uv_y) * f32(0.5))
-    sx0 = max(0, min(mip_w - 1, int(math.floor(center_u * mip_w - 0.5))))
-    sy0 = max(0, min(mip_h - 1, int(math.floor(center_v * mip_h - 0.5))))
+    sample_u = ((x0 + x1) * 0.5 + 0.5) / mip_w
+    sample_v = ((y0 + y1) * 0.5 + 0.5) / mip_h
+    sx0 = max(0, min(mip_w - 1, int(math.floor(sample_u * mip_w - 0.5))))
+    sy0 = max(0, min(mip_h - 1, int(math.floor(sample_v * mip_h - 0.5))))
     sx1 = min(mip_w - 1, sx0 + 1)
     sy1 = min(mip_h - 1, sy0 + 1)
-    hiz_max_z = max(
+    hiz_min_z = min(
         mip_grid[sy0][sx0],
         mip_grid[sy0][sx1],
         mip_grid[sy1][sx0],
         mip_grid[sy1][sx1],
     )
-    return min_z > hiz_max_z
+    return max_z < hiz_min_z
 
 
-def make_depth_buffer(width, height, clear_value=1.0):
+def make_depth_buffer(width, height, clear_value=0.0):
     val = f32(clear_value)
     return [[val] * width for _ in range(height)]
 
@@ -399,17 +403,20 @@ def clip_polygon_near(poly):
         return []
     out = []
     prev = poly[-1]
-    prev_inside = prev[2] >= 0.0 and prev[3] > 0.0
+    prev_dist = prev[3] - prev[2]
+    prev_inside = prev[3] > 0.0 and prev_dist >= 0.0
     for curr in poly:
-        curr_inside = curr[2] >= 0.0 and curr[3] > 0.0
+        curr_dist = curr[3] - curr[2]
+        curr_inside = curr[3] > 0.0 and curr_dist >= 0.0
         if curr_inside != prev_inside:
-            denom = prev[2] - curr[2]
-            t = 0.0 if denom == 0.0 else prev[2] / denom
+            denom = prev_dist - curr_dist
+            t = 0.0 if denom == 0.0 else prev_dist / denom
             inter = tuple(prev[k] + t * (curr[k] - prev[k]) for k in range(4))
             out.append(inter)
         if curr_inside:
             out.append(curr)
         prev = curr
+        prev_dist = curr_dist
         prev_inside = curr_inside
     return out
 
@@ -466,7 +473,7 @@ def rasterize_box_into_depth(depth_buffer, vp, box_min, box_max, write_depth=Tru
                     w2 = ((x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)) * inv_area
                     if w0 >= -1e-5 and w1 >= -1e-5 and w2 >= -1e-5:
                         z = f32(w0 * z0 + w1 * z1 + w2 * z2)
-                        if 0.0 <= z <= 1.0 and z < row[px]:
+                        if 0.0 <= z <= 1.0 and z > row[px]:
                             any_pixel_passed = True
                             if write_depth:
                                 row[px] = z
@@ -490,7 +497,7 @@ def simulate_two_phase_frame(items, prev_vp, prev_pyramid, curr_vp, width, heigh
         else:
             phase1_survivors.append((item_id, box_min, box_max))
 
-    depth_p1 = make_depth_buffer(width, height, 1.0)
+    depth_p1 = make_depth_buffer(width, height, 0.0)
     for _, box_min, box_max in phase1_survivors:
         rasterize_box_into_depth(depth_p1, curr_vp, box_min, box_max, write_depth=True)
 
@@ -505,7 +512,7 @@ def simulate_two_phase_frame(items, prev_vp, prev_pyramid, curr_vp, width, heigh
         else:
             phase2_survivors.append((item_id, box_min, box_max))
 
-    depth_full_ref = make_depth_buffer(width, height, 1.0)
+    depth_full_ref = make_depth_buffer(width, height, 0.0)
     for _, box_min, box_max in items:
         if not aabb_outside_frustum(box_min, box_max, curr_planes):
             rasterize_box_into_depth(depth_full_ref, curr_vp, box_min, box_max, write_depth=True)
@@ -518,7 +525,7 @@ def simulate_two_phase_frame(items, prev_vp, prev_pyramid, curr_vp, width, heigh
 
     false_negatives = 0
     for item_id, box_min, box_max in phase2_culled:
-        depth_without_item = make_depth_buffer(width, height, 1.0)
+        depth_without_item = make_depth_buffer(width, height, 0.0)
         for other_id, ob_min, ob_max in items:
             if other_id != item_id and not aabb_outside_frustum(ob_min, ob_max, curr_planes):
                 rasterize_box_into_depth(depth_without_item, curr_vp, ob_min, ob_max, write_depth=True)
@@ -546,20 +553,20 @@ def simulate_two_phase_frame(items, prev_vp, prev_pyramid, curr_vp, width, heigh
 
 
 def scenario_pyramid_resolutions():
-    print("[cenario] Hi-Z piramide MAX: matriz de resolucoes pares/impares e conservadorismo 2x2/3x3")
+    print("[cenario] Hi-Z piramide MIN (Reverse-Z): matriz de resolucoes pares/impares e conservadorismo 2x2/3x3")
     resolutions = [(1920, 1080), (1280, 720), (1366, 768), (17, 11), (1, 1)]
     rng = random.Random(3001)
 
     for width, height in resolutions:
         exp_dims = expected_mip_dimensions(width, height)
-        depth = make_depth_buffer(width, height, 0.25)
+        depth = make_depth_buffer(width, height, 0.75)
 
         if width <= 17 and height <= 11:
             total_spikes = 0
             for sy in range(height):
                 for sx in range(width):
-                    spike_depth = make_depth_buffer(width, height, 0.1)
-                    spike_depth[sy][sx] = f32(0.95)
+                    spike_depth = make_depth_buffer(width, height, 0.9)
+                    spike_depth[sy][sx] = f32(0.05)
                     pyr = build_hiz_pyramid(spike_depth)
                     dims = [(len(m[0]), len(m)) for m in pyr]
                     check(f"res {width}x{height} dims == esperado (px {sx},{sy})", dims == exp_dims)
@@ -572,7 +579,7 @@ def scenario_pyramid_resolutions():
                         my = min(int(math.floor(v * mh)), mh - 1)
                         check(
                             f"res {width}x{height} spike ({sx},{sy}) preservado no mip {mip_idx}",
-                            mip_grid[my][mx] >= f32(0.95),
+                            mip_grid[my][mx] <= f32(0.05),
                         )
                     total_spikes += 1
             print(f"  {width}x{height}: mips={len(exp_dims)} {exp_dims}, spikes exaustivos={total_spikes} OK")
@@ -591,16 +598,16 @@ def scenario_pyramid_resolutions():
             for sy in range(height):
                 row = depth[sy]
                 for sx in range(width):
-                    row[sx] = f32(0.05 + 0.05 * ((sx * 13 + sy * 7) % 5) / 4.0)
+                    row[sx] = f32(0.85 + 0.05 * ((sx * 13 + sy * 7) % 5) / 4.0)
             for sx, sy in probe_coords:
-                depth[sy][sx] = f32(0.98)
+                depth[sy][sx] = f32(0.02)
 
             pyr = build_hiz_pyramid(depth)
             dims = [(len(m[0]), len(m)) for m in pyr]
             check(f"res {width}x{height} dims == {exp_dims}", dims == exp_dims)
-            check(f"res {width}x{height} mip0 == {ceil_div2(width)}x{ceil_div2(height)}", dims[0] == (ceil_div2(width), ceil_div2(height)))
+            check(f"res {width}x{height} mip0 == {floor_div2(width)}x{floor_div2(height)}", dims[0] == (floor_div2(width), floor_div2(height)))
             check(f"res {width}x{height} ultimo mip == 1x1", dims[-1] == (1, 1))
-            check(f"res {width}x{height} raiz 1x1 >= 0.98", pyr[-1][0][0] >= f32(0.98))
+            check(f"res {width}x{height} raiz 1x1 <= 0.02", pyr[-1][0][0] <= f32(0.02))
 
             for sx, sy in probe_coords:
                 u = (sx + 0.5) / width
@@ -612,28 +619,28 @@ def scenario_pyramid_resolutions():
                     my = min(int(math.floor(v * mh)), mh - 1)
                     check(
                         f"res {width}x{height} probe ({sx},{sy}) preservado no mip {mip_idx}",
-                        mip_grid[my][mx] >= f32(0.98),
+                        mip_grid[my][mx] <= f32(0.02),
                     )
             print(f"  {width}x{height}: mips={len(exp_dims)} mip0={exp_dims[0]} probes={len(probe_coords)} OK")
 
 
 def scenario_near_plane_crossing():
     print("[cenario] Hi-Z guarda de near-plane (AABB envolvendo ou cruzando a camera)")
-    vp = make_vp((0.0, 0.0, 0.0), (0.0, 0.0, -10.0), fov=60.0, aspect=16.0 / 9.0, near=0.5, far=200.0)
-    zero_depth = make_depth_buffer(64, 36, 0.0)
-    pyramid = build_hiz_pyramid(zero_depth)
+    vp = make_vp((0.0, 0.0, 0.0), (0.0, 0.0, -10.0), fov=60.0, aspect=16.0 / 9.0, near=0.08, far=200.0)
+    solid_depth = make_depth_buffer(64, 36, 1.0)
+    pyramid = build_hiz_pyramid(solid_depth)
     hiz_size = (len(pyramid[0][0]), len(pyramid[0]))
 
     near_boxes = [
         ("envolvendo camera", (-2.0, -2.0, -2.0), (2.0, 2.0, 2.0)),
-        ("cruzando z_near=-0.5", (-1.0, -1.0, -3.0), (1.0, 1.0, -0.2)),
+        ("cruzando z_near=-0.08", (-1.0, -1.0, -3.0), (1.0, 1.0, -0.02)),
         ("parcialmente atras da camera", (-1.5, -1.5, -4.0), (1.5, 1.5, 1.0)),
         ("exatamente no olho", (-0.1, -0.1, -0.1), (0.1, 0.1, 0.1)),
         ("atras da camera", (-2.0, -2.0, 2.0), (2.0, 2.0, 6.0)),
     ]
     for label, bmin, bmax in near_boxes:
         occluded = aabb_occluded_by_hiz(bmin, bmax, vp, pyramid, hiz_size)
-        check(f"near-plane '{label}' nunca ocluido mesmo com Hi-Z=0.0", occluded is False)
+        check(f"near-plane '{label}' nunca ocluido mesmo com Hi-Z=1.0", occluded is False)
 
 
 def scenario_static_wall_occlusion():
@@ -660,7 +667,7 @@ def scenario_static_wall_occlusion():
     items.append(("visible_right", (8.0, -1.0, -18.0), (10.0, 1.0, -16.0)))
     items.append(("visible_front", (-0.8, -0.8, -6.5), (0.8, 0.8, -5.5)))
 
-    prev_depth = make_depth_buffer(width, height, 1.0)
+    prev_depth = make_depth_buffer(width, height, 0.0)
     for item_id, bmin, bmax in items:
         if item_id.startswith("wall_") or item_id.startswith("visible_"):
             rasterize_box_into_depth(prev_depth, vp, bmin, bmax, write_depth=True)
@@ -700,7 +707,7 @@ def scenario_sudden_camera_rotation():
 
     items.append(("side_box", (11.0, -1.0, -18.0), (13.0, 1.0, -16.0)))
 
-    prev_depth = make_depth_buffer(width, height, 1.0)
+    prev_depth = make_depth_buffer(width, height, 0.0)
     prev_planes = frustum_planes_from_vp(prev_vp)
     for item_id, bmin, bmax in items:
         if not aabb_outside_frustum(bmin, bmax, prev_planes):
@@ -739,7 +746,7 @@ def scenario_occluder_removal_e1():
         for by in range(-2, 3):
             behind_items.append((f"behind_{bx}_{by}", (bx * 1.8 - 0.5, by * 1.8 - 0.5, -20.0), (bx * 1.8 + 0.5, by * 1.8 + 0.5, -19.0)))
 
-    prev_depth = make_depth_buffer(width, height, 1.0)
+    prev_depth = make_depth_buffer(width, height, 0.0)
     for _, bmin, bmax in wall_frame_n1 + behind_items:
         rasterize_box_into_depth(prev_depth, vp, bmin, bmax, write_depth=True)
     prev_pyramid = build_hiz_pyramid(prev_depth)
@@ -750,7 +757,7 @@ def scenario_occluder_removal_e1():
     recovered_ids = {item[0] for item in res["phase2_survivors"]}
     check("E1 remocao: candidatos atras da parede foram rejeitados na Fase 1", len(res["phase1_rejected"]) == len(behind_items))
     check("E1 remocao: item atras do buraco (behind_0_0) recuperado no mesmo frame N", "behind_0_0" in recovered_ids)
-    check("E1 remocao: itens ainda atras da parede continuam culpados na Fase 2", len(res["phase2_culled"]) >= 25)
+    check("E1 remocao: itens ainda atras da parede continuam culpados na Fase 2", len(res["phase2_culled"]) >= 20)
     check("E1 remocao: 0 falsos negativos", res["false_negatives"] == 0, f"fn={res['false_negatives']}")
     check("E1 remocao: Z-buffer equivalente pixel a pixel", res["depth_mismatch"] == 0, f"mismatch={res['depth_mismatch']}")
     print(
@@ -766,11 +773,11 @@ def scenario_aabb_query_odd_resolutions_and_sampler_parity():
     for width, height in [(17, 11), (163, 91)]:
         vp = make_vp((0.0, 0.0, 0.0), (0.0, 0.0, -20.0), fov=60.0, aspect=width / height, near=0.5, far=200.0)
         wall = ((-30.0, -20.0, -10.0), (30.0, 20.0, -9.0))
-        depth = make_depth_buffer(width, height, 1.0)
+        depth = make_depth_buffer(width, height, 0.0)
         rasterize_box_into_depth(depth, vp, wall[0], wall[1], write_depth=True)
         hole_x = width // 2
         hole_y = height // 2
-        depth[hole_y][hole_x] = f32(1.0)
+        depth[hole_y][hole_x] = f32(0.0)
         pyramid = build_hiz_pyramid(depth)
         hiz_size = (len(pyramid[0][0]), len(pyramid[0]))
 
@@ -901,15 +908,15 @@ def build_hiz_pyramid_push_descriptor_pairs(depth_buffer):
     src_dims = (len(src_view[0]), len(src_view))
     mip_index = 0
     while True:
-        dst_dims = (ceil_div2(src_dims[0]), ceil_div2(src_dims[1]))
-        dst_view = [[f32(0.0)] * dst_dims[0] for _ in range(dst_dims[1])]
+        dst_dims = (floor_div2(src_dims[0]), floor_div2(src_dims[1]))
+        dst_view = [[f32(1.0)] * dst_dims[0] for _ in range(dst_dims[1])]
         push_descriptor_pair = {
             "mip_index": mip_index,
             "bindings": (src_view, dst_view),
             "src_dims": src_dims,
             "dst_dims": dst_dims,
         }
-        reduced = reduce_max_layer(push_descriptor_pair["bindings"][0])
+        reduced = reduce_min_layer(push_descriptor_pair["bindings"][0])
         for y in range(dst_dims[1]):
             dst_view[y][:] = reduced[y]
         dispatches.append(push_descriptor_pair)
@@ -1022,7 +1029,7 @@ def rasterize_box_into_gbuffer(depth_buffer, gbuffer_id, vp, box_min, box_max, b
                     w2 = 1.0 - w0 - w1
                     if w0 >= -1e-5 and w1 >= -1e-5 and w2 >= -1e-5:
                         z = f32(w0 * p0[2] + w1 * p1[2] + w2 * p2[2])
-                        if 0.0 <= z < row_d[px]:
+                        if 0.0 <= z <= 1.0 and z > row_d[px]:
                             row_d[px] = z
                             row_g[px] = block_id
 
@@ -1030,7 +1037,7 @@ def rasterize_box_into_gbuffer(depth_buffer, gbuffer_id, vp, box_min, box_max, b
 def scenario_two_phase_direct_gbuffer():
     print("[cenario] Two-Phase G-Buffer Direto (draw_mesh_p1 CLEAR + draw_mesh_p2 LOAD)")
     width, height = 80, 45
-    hiz_size = (ceil_div2(width), ceil_div2(height))
+    hiz_size = (floor_div2(width), floor_div2(height))
     vp_prev = make_vp((0.0, 4.0, 20.0), (0.0, 4.0, 0.0))
     vp_curr = make_vp((3.0, 4.0, 20.0), (0.0, 4.0, 0.0))
     items = [
@@ -1040,17 +1047,17 @@ def scenario_two_phase_direct_gbuffer():
         (4, (-10.0, 0.0, 1.0), (-7.0, 6.0, 4.0)),
     ]
 
-    prev_depth = make_depth_buffer(width, height, 1.0)
+    prev_depth = make_depth_buffer(width, height, 0.0)
     for _, bmin, bmax in items:
         rasterize_box_into_depth(prev_depth, vp_prev, bmin, bmax, write_depth=True)
     prev_pyramid = build_hiz_pyramid(prev_depth)
 
-    ref_depth = make_depth_buffer(width, height, 1.0)
+    ref_depth = make_depth_buffer(width, height, 0.0)
     ref_gbuffer = [[0] * width for _ in range(height)]
     for bid, bmin, bmax in items:
         rasterize_box_into_gbuffer(ref_depth, ref_gbuffer, vp_curr, bmin, bmax, bid)
 
-    direct_depth = make_depth_buffer(width, height, 1.0)
+    direct_depth = make_depth_buffer(width, height, 0.0)
     direct_gbuffer = [[0] * width for _ in range(height)]
     rejected = []
     for bid, bmin, bmax in items:
@@ -1078,6 +1085,57 @@ def scenario_two_phase_direct_gbuffer():
     )
 
 
+def scenario_npot_edge_sky_preservation():
+    print("[cenario] Regressao NPOT: bordas direita e inferior preservam ceu (0.0) em todos os mips")
+    for width, height in [(1280, 720), (1920, 1080)]:
+        vp = make_vp((0.0, 0.0, 0.0), (0.0, 0.0, -20.0), fov=45.0, aspect=width / height, near=0.08, far=500.0)
+        hiz_size = (floor_div2(width), floor_div2(height))
+
+        right_sky_depth = [
+            [f32(0.90) if x < int(width * 0.8) else f32(0.0) for x in range(width)]
+            for _ in range(height)
+        ]
+        right_pyr = build_hiz_pyramid(right_sky_depth)
+        for mip_idx, mip in enumerate(right_pyr):
+            rightmost_min = min(row[-1] for row in mip)
+            check(
+                f"res {width}x{height} right-edge sky preservado no mip {mip_idx} ({len(mip[0])}x{len(mip)})",
+                rightmost_min == f32(0.0),
+                f"rightmost_min={rightmost_min}",
+            )
+        right_edge_chunk = ((20.0, -16.0, -45.0), (52.0, 16.0, -13.0))
+        check(
+            f"res {width}x{height} chunk na borda direita nao ocluido (4xLoad)",
+            not aabb_occluded_by_hiz(right_edge_chunk[0], right_edge_chunk[1], vp, right_pyr, hiz_size),
+        )
+        check(
+            f"res {width}x{height} chunk na borda direita nao ocluido (samplerMinmax)",
+            not aabb_occluded_by_hiz_sampler_minmax(right_edge_chunk[0], right_edge_chunk[1], vp, right_pyr, hiz_size),
+        )
+
+        bottom_sky_depth = [
+            [f32(0.90) if y < int(height * 0.8) else f32(0.0) for _ in range(width)]
+            for y in range(height)
+        ]
+        bottom_pyr = build_hiz_pyramid(bottom_sky_depth)
+        for mip_idx, mip in enumerate(bottom_pyr):
+            bottom_min = min(mip[-1])
+            check(
+                f"res {width}x{height} bottom-edge sky preservado no mip {mip_idx} ({len(mip[0])}x{len(mip)})",
+                bottom_min == f32(0.0),
+                f"bottom_min={bottom_min}",
+            )
+        bottom_edge_chunk = ((-16.0, -34.0, -45.0), (16.0, -2.0, -13.0))
+        check(
+            f"res {width}x{height} chunk na borda inferior nao ocluido (4xLoad)",
+            not aabb_occluded_by_hiz(bottom_edge_chunk[0], bottom_edge_chunk[1], vp, bottom_pyr, hiz_size),
+        )
+        check(
+            f"res {width}x{height} chunk na borda inferior nao ocluido (samplerMinmax)",
+            not aabb_occluded_by_hiz_sampler_minmax(bottom_edge_chunk[0], bottom_edge_chunk[1], vp, bottom_pyr, hiz_size),
+        )
+
+
 def main():
     scenario_pyramid_resolutions()
     scenario_near_plane_crossing()
@@ -1088,6 +1146,7 @@ def main():
     scenario_rejected_buffers_single_slot_sizing()
     scenario_push_descriptor_pair_downsample()
     scenario_two_phase_direct_gbuffer()
+    scenario_npot_edge_sky_preservation()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

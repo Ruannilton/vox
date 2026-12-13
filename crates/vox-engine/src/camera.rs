@@ -10,6 +10,8 @@ pub const OPENGL_TO_VULKAN_CLIP_CORRECTION: Mat4 = Mat4::from_cols_array_2d(&[
     [0.0, 0.0, 0.5, 1.0],
 ]);
 
+pub const CAMERA_NEAR_PLANE: f32 = 0.08;
+
 pub fn perspective_vulkan_reverse_z(
     fov_y_radians: f32,
     aspect_ratio: f32,
@@ -68,8 +70,12 @@ impl Camera {
         let max_render_chunks = config.radius_vision.max(config.lod_radius_coarse);
         let far_plane = 500.0f32.max(((max_render_chunks + 3) as f32) * (CHUNK_SIZE as f32));
         let aspect = (width.max(1) as f32) / (height.max(1) as f32);
-        self.projection =
-            perspective_vulkan_reverse_z(self.fov.to_radians(), aspect, 0.5, far_plane);
+        self.projection = perspective_vulkan_reverse_z(
+            self.fov.to_radians(),
+            aspect,
+            CAMERA_NEAR_PLANE,
+            far_plane,
+        );
     }
 
     pub fn view(&self) -> Mat4 {
@@ -122,11 +128,16 @@ mod tests {
 
     #[test]
     fn test_vulkan_clip_correction_maps_depth_and_y() {
-        let projection = perspective_vulkan_reverse_z(45.0f32.to_radians(), 16.0 / 9.0, 0.5, 500.0);
+        let projection = perspective_vulkan_reverse_z(
+            45.0f32.to_radians(),
+            16.0 / 9.0,
+            CAMERA_NEAR_PLANE,
+            500.0,
+        );
         let view = Mat4::look_at_rh(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
         let view_projection = projection * view;
 
-        let near_clip = view_projection * Vec4::new(0.0, 0.0, -0.5, 1.0);
+        let near_clip = view_projection * Vec4::new(0.0, 0.0, -CAMERA_NEAR_PLANE, 1.0);
         let near_ndc_z = near_clip.z / near_clip.w;
         assert!((near_ndc_z - 1.0).abs() < 1e-4, "near_ndc_z={}", near_ndc_z);
 
@@ -137,6 +148,32 @@ mod tests {
         let up_clip = view_projection * Vec4::new(0.0, 1.0, -5.0, 1.0);
         let up_ndc_y = up_clip.y / up_clip.w;
         assert!(up_ndc_y < 0.0, "up_ndc_y={}", up_ndc_y);
+    }
+
+    #[test]
+    fn test_near_plane_corner_fits_inside_player_hull() {
+        use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_SIZE};
+
+        let half_fov_tan = (45.0f32.to_radians() * 0.5).tan();
+        let ceiling_clearance = PLAYER_SIZE[1] - PLAYER_EYE_HEIGHT;
+        for aspect in [16.0f32 / 9.0, 21.0f32 / 9.0] {
+            let corner_radius = CAMERA_NEAR_PLANE
+                * (1.0 + half_fov_tan * half_fov_tan * (1.0 + aspect * aspect)).sqrt();
+            assert!(
+                corner_radius < PLAYER_HALF_WIDTH,
+                "aspect={} corner_radius={} >= PLAYER_HALF_WIDTH={}",
+                aspect,
+                corner_radius,
+                PLAYER_HALF_WIDTH
+            );
+            assert!(
+                corner_radius < ceiling_clearance,
+                "aspect={} corner_radius={} >= ceiling_clearance={}",
+                aspect,
+                corner_radius,
+                ceiling_clearance
+            );
+        }
     }
 
     #[test]

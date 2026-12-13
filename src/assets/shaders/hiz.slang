@@ -30,10 +30,10 @@ void hiz_build_mip0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     int source_max_x = int(source_size.x) - 1;
     int source_max_y = int(source_size.y) - 1;
 
-    int start_x = (source_size.x & 1u) != 0u ? max(0, base_x - 1) : base_x;
-    int end_x = min(source_max_x, base_x + 1);
-    int start_y = (source_size.y & 1u) != 0u ? max(0, base_y - 1) : base_y;
-    int end_y = min(source_max_y, base_y + 1);
+    int start_x = base_x;
+    int end_x = min(source_max_x, base_x + 1 + int(source_size.x & 1u));
+    int start_y = base_y;
+    int end_y = min(source_max_y, base_y + 1 + int(source_size.y & 1u));
 
     float min_depth = 1.0;
     for (int source_y = start_y; source_y <= end_y; source_y++) {
@@ -62,10 +62,10 @@ void hiz_downsample(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     int source_max_x = int(source_width) - 1;
     int source_max_y = int(source_height) - 1;
 
-    int start_x = (source_width & 1u) != 0u ? max(0, base_x - 1) : base_x;
-    int end_x = min(source_max_x, base_x + 1);
-    int start_y = (source_height & 1u) != 0u ? max(0, base_y - 1) : base_y;
-    int end_y = min(source_max_y, base_y + 1);
+    int start_x = base_x;
+    int end_x = min(source_max_x, base_x + 1 + int(source_width & 1u));
+    int start_y = base_y;
+    int end_y = min(source_max_y, base_y + 1 + int(source_height & 1u));
 
     float min_depth = 1.0;
     for (int source_y = start_y; source_y <= end_y; source_y++) {

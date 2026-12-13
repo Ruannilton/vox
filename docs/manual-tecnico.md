@@ -639,3 +639,9 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Manifesto (`mod.json`)**: campos opcionais `worldgen.pipeline` e `worldgen.default_biome_generator` (ordem de carga no `vox-pack` define prioridade).
 - **Biomas (`biomes/*.json`)**: campos opcionais `generator` (`"mod:StructName"`) e `custom_params` (array numérico `f32` exposto via BDA em `BiomeDefinition.custom_params_address`).
 - **Cache**: `bin/cache/worldgen/worldgen_<hash>.spv` é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.
+
+
+## Voxels Stateful (`stateful-voxels-ecs`, `.vpack` V6)
+
+- **Formato `.vpack` V6 (`BlockBehaviors = 33`)**: `BlockBehaviorDefinition` (32 bytes, 1:1 com `block_count`) armazena `flags` (`FUEL_CONSUMER`, `MODULATE_LIGHT`), `fuel_capacity`, `fuel_burn_rate_per_tick`, `depleted_block_id`, `tick_period`, `min_light_scale` e `low_fuel_threshold`, compilado a partir do bloco `"fuel"` nos JSONs de bloco do `.vmod` e editável no `vox-mod-studio`.
+- **Simulação e iluminação**: `fuel_consumption_system` roda em `FixedTickSet::Slow` (a cada 30 ticks) calculando `(clock.tick - last_simulated_tick) * burn_rate_per_tick`; `collect_active_voxel_lights` prioriza até `MAX_DYNAMIC_ENTITY_LIGHTS` luzes por distância até a câmera com `stable_id` determinístico na faixa `2..2047` (disjunto da lanterna do jogador `1` e dos emissores estáticos `>= 2048`).

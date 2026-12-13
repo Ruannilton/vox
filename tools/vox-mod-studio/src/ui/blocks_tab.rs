@@ -9,7 +9,9 @@ use gpui_kit::*;
 
 use crate::gl_renderer::OrbitCamera;
 use crate::io::{import_magicavoxel_vox, import_texture_png};
-use crate::model::{BlockAsset, BlockLightSpec, BlockMeshSpec, BlockTextureSpec, LightKind};
+use crate::model::{
+    BlockAsset, BlockFuelSpec, BlockLightSpec, BlockMeshSpec, BlockTextureSpec, LightKind,
+};
 use crate::ui::app_shell::{DragMode, VoxModStudioApp};
 
 pub fn render_blocks_tab(
@@ -858,4 +860,129 @@ fn render_block_properties(
                         })),
                 ),
         )
+        .child(Label::new("Combustivel (Stateful)").text_sm())
+        .child(
+            Checkbox::new("blk-fuel-enabled")
+                .label("Habilitar consumo de combustivel")
+                .checked(block.fuel.is_some())
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index) {
+                        blk.fuel = if *checked {
+                            Some(BlockFuelSpec::default())
+                        } else {
+                            None
+                        };
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                })),
+        )
+        .children(block.fuel.clone().map(|fuel| {
+            let mod_id = app.project.manifest.id.clone();
+            let block_names: Vec<String> = app
+                .project
+                .blocks
+                .iter()
+                .map(|item| format!("{}:{}", mod_id, item.name))
+                .collect();
+            let current_depleted = if fuel.depleted_block.is_empty() {
+                "Manter".to_string()
+            } else {
+                fuel.depleted_block.clone()
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Label::new(format!(
+                                "Capacidade: {:.0} | Taxa/tick: {:.2} | Periodo: {} ticks",
+                                fuel.capacity, fuel.burn_rate_per_tick, fuel.tick_period
+                            ))
+                            .text_xs(),
+                        )
+                        .child(
+                            Button::new("fuel-cap-minus")
+                                .label("-600")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(blk) =
+                                        this.project.blocks.get_mut(this.selected_block_index)
+                                        && let Some(spec) = &mut blk.fuel
+                                    {
+                                        spec.capacity = (spec.capacity - 600.0).max(60.0);
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("fuel-cap-plus")
+                                .label("+600")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(blk) =
+                                        this.project.blocks.get_mut(this.selected_block_index)
+                                        && let Some(spec) = &mut blk.fuel
+                                    {
+                                        spec.capacity += 600.0;
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                .child(
+                    Checkbox::new("blk-fuel-modulate-light")
+                        .label(format!(
+                            "Modular luz (limiar {:.2}, min {:.2})",
+                            fuel.low_fuel_threshold, fuel.min_light_scale
+                        ))
+                        .checked(fuel.modulate_light)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            if let Some(blk) =
+                                this.project.blocks.get_mut(this.selected_block_index)
+                                && let Some(spec) = &mut blk.fuel
+                            {
+                                spec.modulate_light = *checked;
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Label::new(format!("Bloco ao esgotar: {}", current_depleted)).text_xs(),
+                        )
+                        .child(
+                            Button::new("fuel-depleted-cycle")
+                                .label("Proximo bloco")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(blk) =
+                                        this.project.blocks.get_mut(this.selected_block_index)
+                                        && let Some(spec) = &mut blk.fuel
+                                    {
+                                        let mut options =
+                                            vec![String::new(), "air".to_string()];
+                                        options.extend(block_names.iter().cloned());
+                                        let next_index = options
+                                            .iter()
+                                            .position(|item| item == &spec.depleted_block)
+                                            .map(|index| (index + 1) % options.len())
+                                            .unwrap_or(0);
+                                        spec.depleted_block = options[next_index].clone();
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+        }))
 }

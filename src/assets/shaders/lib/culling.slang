@@ -85,26 +85,26 @@ bool aabb_occluded_by_hiz(float3 box_min, float3 box_max, column_major float4x4 
         mip_level = min(uint(ceil(log2(max_dimension))), mip_count - 1u);
     }
 
-    uint2 mip_size = max(uint2(1u, 1u), (hiz_size + ((1u << mip_level) - 1u)) >> mip_level);
+    uint2 mip_size = max(uint2(1u, 1u), hiz_size >> mip_level);
     int2 coord_min = min(int2(floor(minimum_uv * float2(mip_size))), int2(mip_size) - 1);
     int2 coord_max = min(int2(floor(maximum_uv * float2(mip_size))), int2(mip_size) - 1);
 
     if ((coord_max.x - coord_min.x > 1 || coord_max.y - coord_min.y > 1) && mip_level + 1u < mip_count) {
         mip_level += 1u;
-        mip_size = max(uint2(1u, 1u), (hiz_size + ((1u << mip_level) - 1u)) >> mip_level);
+        mip_size = max(uint2(1u, 1u), hiz_size >> mip_level);
         coord_min = min(int2(floor(minimum_uv * float2(mip_size))), int2(mip_size) - 1);
+        coord_max = min(int2(floor(maximum_uv * float2(mip_size))), int2(mip_size) - 1);
     }
 
     float hiz_minimum_depth;
     if ((hiz_globals.hiz_dims.w & HIZ_FLAG_USE_MINMAX_SAMPLER) != 0u) {
-        float2 uv_center = (minimum_uv + maximum_uv) * 0.5;
-        hiz_minimum_depth = hiz_pyramid_sampled.SampleLevel(uv_center, float(mip_level)).r;
+        float2 sample_uv = (float2(coord_min + coord_max) * 0.5 + 0.5) / float2(mip_size);
+        hiz_minimum_depth = hiz_pyramid_sampled.SampleLevel(sample_uv, float(mip_level)).r;
     } else {
-        int2 coord_high = min(coord_min + int2(1, 1), int2(mip_size) - 1);
         float depth_00 = hiz_pyramid_sampled.Load(int3(coord_min, int(mip_level))).r;
-        float depth_10 = hiz_pyramid_sampled.Load(int3(coord_high.x, coord_min.y, int(mip_level))).r;
-        float depth_01 = hiz_pyramid_sampled.Load(int3(coord_min.x, coord_high.y, int(mip_level))).r;
-        float depth_11 = hiz_pyramid_sampled.Load(int3(coord_high, int(mip_level))).r;
+        float depth_10 = hiz_pyramid_sampled.Load(int3(coord_max.x, coord_min.y, int(mip_level))).r;
+        float depth_01 = hiz_pyramid_sampled.Load(int3(coord_min.x, coord_max.y, int(mip_level))).r;
+        float depth_11 = hiz_pyramid_sampled.Load(int3(coord_max, int(mip_level))).r;
         hiz_minimum_depth = min(min(depth_00, depth_10), min(depth_01, depth_11));
     }
 

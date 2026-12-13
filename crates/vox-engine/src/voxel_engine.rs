@@ -94,6 +94,21 @@ pub struct PublishSnapshotSlot {
     pub active_leases: AtomicI32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldLifecycleEvent {
+    VoxelEdited {
+        world_voxel: [i32; 3],
+        old_block_id: u32,
+        new_block_id: u32,
+    },
+    ChunkLoaded {
+        coordinate: ChunkCoordinate,
+    },
+    ChunkUnloaded {
+        coordinate: ChunkCoordinate,
+    },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct GenerationTask {
     pub coordinate: ChunkCoordinate,
@@ -222,6 +237,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) multiblock: Mutex<MultiblockRegistry>,
     pub(crate) solid_table: Arc<Vec<bool>>,
     pub(crate) physics_chunk_requests: Mutex<Vec<ChunkCoordinate>>,
+    pub(crate) lifecycle_events: Mutex<VecDeque<WorldLifecycleEvent>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
 }
@@ -333,6 +349,7 @@ impl VoxelEngine {
             multiblock: Mutex::new(multiblock_registry),
             solid_table,
             physics_chunk_requests: Mutex::new(Vec::new()),
+            lifecycle_events: Mutex::new(VecDeque::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
         });
@@ -491,6 +508,11 @@ impl VoxelEngine {
             .on_external_voxel_edit(world_voxel, block_id);
         self.shared.edit.lock().enqueue(world_voxel, block_id);
         worker_wake(&self.shared);
+    }
+
+    pub fn drain_lifecycle_events(&self, destination: &mut Vec<WorldLifecycleEvent>) {
+        let mut queue = self.shared.lifecycle_events.lock();
+        destination.extend(queue.drain(..));
     }
 
     pub fn multiblock_gameplay_update(&self) {

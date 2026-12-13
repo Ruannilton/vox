@@ -28,6 +28,12 @@ SPARSE_CELL_COUNT :: 32768
 BLOCK_DEFINITION_FLAG_TRANSPARENT :: u32(1)
 BLOCK_DEFINITION_FLAG_NON_SOLID :: u32(2)
 BLOCK_DEFINITION_FLAG_CAST_SHADOWS :: u32(4)
+BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER :: u32(8)
+
+// bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
+BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER :: u32(1)
+BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT :: u32(2)
+BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME :: u32(0xFFFFFFFF)
 
 PHYSICS_FLAG_BLOCKING :: u32(1)
 PHYSICS_FLAG_HITTABLE :: u32(2)
@@ -75,7 +81,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(5)
+VPCK_VERSION :: u32(6)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 
@@ -138,6 +144,20 @@ PhysicsDefinition :: struct {
 	friction:    f32,
 	restitution: f32,
 }
+
+BlockBehaviorDefinition :: struct #packed {
+	// bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
+	flags:                   u32,
+	fuel_capacity:           f32,
+	fuel_burn_rate_per_tick: f32,
+	depleted_block_id:       u32,
+	tick_period:             u32,
+	min_light_scale:         f32,
+	low_fuel_threshold:      f32,
+	reserved:                u32,
+}
+
+#assert(size_of(BlockBehaviorDefinition) == 32)
 
 LightEmitterDefinition :: struct {
 	color:          [3]f32,

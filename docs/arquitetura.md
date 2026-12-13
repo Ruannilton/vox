@@ -310,3 +310,10 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 ## Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)
 
 A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).
+
+
+## Voxels Stateful e Agendamento Multi-Taxa (`stateful-voxels-ecs`)
+
+- **Relógio 60 TPS e cadências (`tick_schedule.rs`)**: `SimulationClock` avança 1 tick a cada passo fixo de `1/60 s` no `fixed_schedule`; `FixedTickSet` (`EveryTick = 1`, `Fast = 3`, `Medium = 10`, `Slow = 30`, `VerySlow = 60`) e `on_tick_interval(period, phase)` permitem sistemas em múltiplas frequências sem perder ticks em catch-up.
+- **Entidades esparsas (`stateful_voxel.rs`)**: apenas voxels com `BlockBehaviorDefinition` (seção `BlockBehaviors = 33` do `.vpack` V6) geram entidades no `bevy_ecs 0.20`, indexadas por `VoxelEntityIndex` via Observers e sincronizadas pela fila `WorldLifecycleEvent` da `voxel_worker`. No unload/reload de chunk, `DormantVoxelStore` aplica catch-up analítico via `LastSimulatedTick`.
+- **Iluminação híbrida**: blocos com `BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER` são pulados na coleta estática (`entity_light.slang`) e submetidos dinamicamente pelo `EcsWorld` com intensidade/flicker modulados pelo combustível restante; ao zerar, o bloco é substituído por `depleted_block` (ex.: `core:tocha` → `core:tocha_apagada`).

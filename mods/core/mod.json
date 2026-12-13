@@ -21,7 +21,8 @@
     "tocha",
     "cristal",
     "leaves",
-    "gravel"
+    "gravel",
+    "tocha_apagada"
   ],
   "worldgen": {
     "pipeline": "core:CoreTopographicPipeline",

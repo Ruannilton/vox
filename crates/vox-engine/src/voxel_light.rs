@@ -35,6 +35,7 @@ pub fn update_light_globals(
     extent: vk::Extent2D,
     tick: u64,
     current_time_seconds: f32,
+    dynamic_voxel_lights: &[LightInstance],
 ) {
     let _zone = vox_tracy::zone_span("light.globals_update");
     let grid_min = if has_published {
@@ -68,6 +69,9 @@ pub fn update_light_globals(
                 packed_extra: 0,
             },
         );
+    }
+    for &instance in dynamic_voxel_lights {
+        entity_light.submit_entity(frame_slot, instance);
     }
 
     let mut entity_light_flags = ENTITY_LIGHT_GLOBAL_FLAG_ENABLED;

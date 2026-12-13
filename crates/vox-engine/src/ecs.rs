@@ -23,9 +23,16 @@ use crate::player::{
     PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_MOUSE_SENSITIVITY, PLAYER_SIZE,
     PLAYER_SPRINT_FACTOR, PLAYER_WALK_SPEED,
 };
+use crate::stateful_voxel::{
+    DormantVoxelStore, VoxelEntityIndex, collect_active_voxel_lights, dehydrate_chunk,
+    fuel_consumption_system, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position,
+    spawn_or_replace_stateful_voxel,
+};
+use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_engine::{VoxelEngine, chunk_coordinate_from_world};
+use crate::voxel_engine::{VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world};
 use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_types::LightInstance;
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
 pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
@@ -248,6 +255,7 @@ impl EcsWorld {
         let mut world = World::new();
         world.insert_resource(InputState::default());
         world.insert_resource(FixedTimeAccumulator::default());
+        world.insert_resource(SimulationClock::default());
         world.insert_resource(GameplayState::default());
         world.insert_resource(PendingWorldCommands::default());
         world.insert_resource(InterpolatedRenderPose::default());
@@ -255,6 +263,8 @@ impl EcsWorld {
         world.insert_resource(Messages::<GameCollisionEvent>::default());
         world.insert_resource(PhysicsWorld::new());
         world.insert_resource(VoxelColliderCache::default());
+        world.insert_resource(VoxelEntityIndex::default());
+        world.insert_resource(DormantVoxelStore::default());
 
         world.add_observer(on_jump_action);
         world.add_observer(on_mouse_button_action);
@@ -263,8 +273,11 @@ impl EcsWorld {
         world.add_observer(on_voxel_edit_action);
         world.add_observer(on_cycle_selected_block);
         world.add_observer(on_remove_physics_handle);
+        world.add_observer(on_add_voxel_position);
+        world.add_observer(on_remove_voxel_position);
 
         let mut fixed_schedule = Schedule::default();
+        configure_fixed_tick_sets(&mut fixed_schedule);
         fixed_schedule.add_systems(
             (
                 spawn_physics_bodies_system,
@@ -272,8 +285,10 @@ impl EcsWorld {
                 step_physics_world_system,
                 sync_physics_to_ecs_system,
             )
-                .chain(),
+                .chain()
+                .in_set(FixedTickSet::EveryTick),
         );
+        fixed_schedule.add_systems(fuel_consumption_system.in_set(FixedTickSet::Slow));
 
         let mut pre_fixed_schedule = Schedule::default();
         pre_fixed_schedule
@@ -502,6 +517,34 @@ impl EcsWorld {
         };
 
         {
+            let _sync_zone = vox_tracy::zone_span("ecs_stateful_sync");
+            let mut lifecycle_events = Vec::new();
+            voxel_engine.drain_lifecycle_events(&mut lifecycle_events);
+            for event in lifecycle_events {
+                match event {
+                    WorldLifecycleEvent::VoxelEdited {
+                        world_voxel,
+                        new_block_id,
+                        ..
+                    } => {
+                        spawn_or_replace_stateful_voxel(
+                            &mut self.world,
+                            world_voxel,
+                            new_block_id,
+                            assets,
+                        );
+                    }
+                    WorldLifecycleEvent::ChunkUnloaded { coordinate } => {
+                        dehydrate_chunk(&mut self.world, coordinate);
+                    }
+                    WorldLifecycleEvent::ChunkLoaded { coordinate } => {
+                        hydrate_chunk(&mut self.world, coordinate);
+                    }
+                }
+            }
+        }
+
+        {
             let _pre_fixed_zone = vox_tracy::zone_span("ecs_pre_fixed");
             self.pre_fixed_schedule.run(&mut self.world);
         }
@@ -520,6 +563,8 @@ impl EcsWorld {
                 let _ = self.world.resource_mut::<PhysicsWorld>().step(0.0);
             }
             for _ in 0..fixed_steps {
+                let _tick_zone = vox_tracy::zone_span("ecs_fixed_tick");
+                self.world.resource_mut::<SimulationClock>().advance_tick();
                 self.step_player_character_controller(fixed_dt, voxel_engine);
                 self.fixed_schedule.run(&mut self.world);
             }
@@ -613,6 +658,24 @@ impl EcsWorld {
             .resource::<GameplayState>()
             .manager
             .selected_block
+    }
+
+    pub fn collect_dynamic_voxel_lights(
+        &mut self,
+        camera_position: [f32; 3],
+        assets: &VoxelAssets,
+        current_time_seconds: f32,
+        max_lights: usize,
+        out_lights: &mut Vec<LightInstance>,
+    ) {
+        collect_active_voxel_lights(
+            &mut self.world,
+            camera_position,
+            assets,
+            current_time_seconds,
+            max_lights,
+            out_lights,
+        );
     }
 
     fn step_player_character_controller(&mut self, dt: f32, voxel_engine: &VoxelEngine) {

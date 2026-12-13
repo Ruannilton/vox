@@ -13,10 +13,10 @@ use vox_vpack::{
 
 use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_NON_SOLID, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
-    BiomeStructureEntry, BlockDefinition, HeavyTemplate, LightEmitterDefinition, MeshTemplate,
-    PhysicsDefinition, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
-    StructureParam, TemplateMeshlet, TextureMipChain, VpackModInfo, VpackWasmModule,
-    VpackWorldgenConfig, VpackWorldgenModule,
+    BiomeStructureEntry, BlockBehaviorDefinition, BlockDefinition, HeavyTemplate,
+    LightEmitterDefinition, MeshTemplate, PhysicsDefinition, SparseTemplateDescriptor,
+    StructureDefinition, StructurePaletteEntry, StructureParam, TemplateMeshlet, TextureMipChain,
+    VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
 };
 
 pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
@@ -58,6 +58,7 @@ pub struct VoxelAssets {
     pub registry: Vec<BlockDefinition>,
     pub block_names: Vec<String>,
     pub block_physics: Vec<PhysicsDefinition>,
+    pub block_behaviors: Vec<BlockBehaviorDefinition>,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -175,6 +176,7 @@ impl VoxelAssets {
             registry: decoded.block_registry,
             block_names: decoded.block_names,
             block_physics: decoded.block_physics,
+            block_behaviors: decoded.block_behaviors,
             texture_width,
             texture_height,
             texture_layers,
@@ -243,6 +245,10 @@ impl VoxelAssets {
             .get(block_id as usize)
             .map(|physics| (physics.flags & PHYSICS_FLAG_BLOCKING) != 0)
             .unwrap_or(false)
+    }
+
+    pub fn block_behavior(&self, block_id: u32) -> Option<BlockBehaviorDefinition> {
+        self.block_behaviors.get(block_id as usize).copied()
     }
 
     pub fn block_is_hittable(&self, block_id: u32) -> bool {

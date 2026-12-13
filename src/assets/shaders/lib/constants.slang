@@ -77,9 +77,10 @@ static const uint HEAVY_MESHLET_MAX_TRIANGLES = 126;
 static const uint HEAVY_QUEUE_CAPACITY        = 131072;
 static const uint HEAVY_DISPATCH_STRIDE_X     = 32768;
 
-static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT  = 1;
-static const uint BLOCK_DEFINITION_FLAG_NON_SOLID    = 2;
-static const uint BLOCK_DEFINITION_FLAG_CAST_SHADOWS = 4;
+static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT           = 1;
+static const uint BLOCK_DEFINITION_FLAG_NON_SOLID             = 2;
+static const uint BLOCK_DEFINITION_FLAG_CAST_SHADOWS          = 4;
+static const uint BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER = 8;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
 
 static const uint LIGHT_EMITTER_CAPACITY                    = 256;

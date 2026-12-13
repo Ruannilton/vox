@@ -7,13 +7,15 @@ use crate::noise_graph::{
     CompiledNoiseGraphs, NoiseGraphCompileError, NoiseGraphDocument, compile_noise_graphs,
 };
 use crate::types::{
-    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockDefinition,
-    HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate, PhysicsDefinition,
-    STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition, StructurePaletteEntry,
-    StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo,
-    VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4,
-    VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
-    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4,
+    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockBehaviorDefinition,
+    BlockDefinition, HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate,
+    PhysicsDefinition, STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition,
+    StructurePaletteEntry, StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet,
+    TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2,
+    VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5, VPACK_SECTION_COUNT,
+    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
+    VPACK_SECTION_COUNT_V5, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
+    VPCK_VERSION_V4, VPCK_VERSION_V5,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -56,6 +58,7 @@ pub enum VpackSectionId {
     BiomeGenerators = 30,
     BiomeCustomParams = 31,
     WorldgenGraphs = 32,
+    BlockBehaviors = 33,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,6 +141,7 @@ pub struct VpackData {
     pub block_names: Vec<String>,
     pub block_registry: Vec<BlockDefinition>,
     pub block_physics: Vec<PhysicsDefinition>,
+    pub block_behaviors: Vec<BlockBehaviorDefinition>,
     pub mesh_templates: Vec<MeshTemplate>,
     pub heavy_templates: Vec<HeavyTemplate>,
     pub template_meshlets: Vec<TemplateMeshlet>,
@@ -288,6 +292,13 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             false,
         ),
+        VPCK_VERSION_V5 => (
+            VPACK_HEADER_BYTES_V5,
+            VPACK_SECTION_COUNT_V5,
+            true,
+            true,
+            true,
+        ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
@@ -416,6 +427,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
     if header.version != VPCK_VERSION
+        && header.version != VPCK_VERSION_V5
         && header.version != VPCK_VERSION_V4
         && header.version != VPCK_VERSION_V3
         && header.version != VPCK_VERSION_V2
@@ -429,16 +441,17 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V2 => VPACK_HEADER_BYTES_V2,
         VPCK_VERSION_V3 => VPACK_HEADER_BYTES_V3,
         VPCK_VERSION_V4 => VPACK_HEADER_BYTES_V4,
+        VPCK_VERSION_V5 => VPACK_HEADER_BYTES_V5,
         _ => VPACK_HEADER_BYTES,
     };
-    let biome_globals_bytes: u64 = if header.version < VPCK_VERSION {
+    let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
         48
     } else {
         size_of::<BiomeGlobals>() as u64
     };
     let biome_record_bytes: u64 = if header.version < VPCK_VERSION_V4 {
         48
-    } else if header.version < VPCK_VERSION {
+    } else if header.version < VPCK_VERSION_V5 {
         64
     } else {
         size_of::<BiomeDefinition>() as u64
@@ -567,7 +580,12 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         &header,
         VpackSectionId::BiomeStructures,
         header.biome_structure_count as u64 * size_of::<BiomeStructureEntry>() as u64,
-    ) {
+    ) || (header.version >= VPCK_VERSION
+        && !validate_section_size(
+            &header,
+            VpackSectionId::BlockBehaviors,
+            header.block_count as u64 * size_of::<BlockBehaviorDefinition>() as u64,
+        )) {
         return Err(VpackError::SectionSizeMismatch);
     }
 
@@ -631,7 +649,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 section_bytes(raw_bytes, &header, VpackSectionId::BiomeCustomParams).to_vec();
             (wg_modules, wg_cfg, generators, custom_params)
         };
-    let worldgen_graphs = if header.version < VPCK_VERSION {
+    let worldgen_graphs = if header.version < VPCK_VERSION_V5 {
         Vec::new()
     } else {
         let graph_pairs = decode_string_table(
@@ -647,12 +665,20 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         }
         graphs
     };
+    let block_behaviors = if header.version < VPCK_VERSION {
+        vec![BlockBehaviorDefinition::default(); header.block_count as usize]
+    } else {
+        clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::BlockBehaviors),
+            header.block_count as usize,
+        )
+    };
     let biome_definitions = if header.version < VPCK_VERSION_V4 {
         decode_legacy_biome_definitions_48(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
             header.biome_count as usize,
         )
-    } else if header.version < VPCK_VERSION {
+    } else if header.version < VPCK_VERSION_V5 {
         decode_legacy_biome_definitions_64(
             section_bytes(raw_bytes, &header, VpackSectionId::BiomeDefinitions),
             header.biome_count as usize,
@@ -664,7 +690,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         )
     };
 
-    let biome_globals = if header.version < VPCK_VERSION {
+    let biome_globals = if header.version < VPCK_VERSION_V5 {
         decode_legacy_biome_globals_48(section_bytes(
             raw_bytes,
             &header,
@@ -694,6 +720,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             section_bytes(raw_bytes, &header, VpackSectionId::BlockPhysics),
             header.block_count as usize,
         ),
+        block_behaviors,
         mesh_templates: clone_typed_section(
             section_bytes(raw_bytes, &header, VpackSectionId::MeshTemplates),
             header.template_count as usize,

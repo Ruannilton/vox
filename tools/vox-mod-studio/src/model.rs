@@ -307,6 +307,31 @@ impl Default for BlockLightSpec {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockFuelSpec {
+    pub capacity: f32,
+    pub burn_rate_per_tick: f32,
+    pub depleted_block: String,
+    pub modulate_light: bool,
+    pub low_fuel_threshold: f32,
+    pub min_light_scale: f32,
+    pub tick_period: u32,
+}
+
+impl Default for BlockFuelSpec {
+    fn default() -> Self {
+        Self {
+            capacity: 3600.0,
+            burn_rate_per_tick: 1.0,
+            depleted_block: String::new(),
+            modulate_light: true,
+            low_fuel_threshold: 0.25,
+            min_light_scale: 0.2,
+            tick_period: 30,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BlockAsset {
     pub name: String,
@@ -319,6 +344,7 @@ pub struct BlockAsset {
     pub physics: BlockPhysicsSpec,
     pub light: Option<BlockLightSpec>,
     pub light_reference: Option<String>,
+    pub fuel: Option<BlockFuelSpec>,
 }
 
 impl BlockAsset {
@@ -334,6 +360,7 @@ impl BlockAsset {
             physics: BlockPhysicsSpec::default(),
             light: None,
             light_reference: None,
+            fuel: None,
         }
     }
 
@@ -453,6 +480,26 @@ impl BlockAsset {
                 phys_obj.insert("restitution".to_string(), json!(self.physics.restitution));
             }
             object.insert("physics".to_string(), Value::Object(phys_obj));
+        }
+
+        if let Some(fuel) = &self.fuel {
+            let mut fuel_obj = Map::new();
+            fuel_obj.insert("capacity".to_string(), json!(fuel.capacity));
+            fuel_obj.insert(
+                "burn_rate_per_tick".to_string(),
+                json!(fuel.burn_rate_per_tick),
+            );
+            if !fuel.depleted_block.is_empty() {
+                fuel_obj.insert("depleted_block".to_string(), json!(fuel.depleted_block));
+            }
+            fuel_obj.insert("modulate_light".to_string(), json!(fuel.modulate_light));
+            fuel_obj.insert(
+                "low_fuel_threshold".to_string(),
+                json!(fuel.low_fuel_threshold),
+            );
+            fuel_obj.insert("min_light_scale".to_string(), json!(fuel.min_light_scale));
+            fuel_obj.insert("tick_period".to_string(), json!(fuel.tick_period));
+            object.insert("fuel".to_string(), Value::Object(fuel_obj));
         }
 
         Value::Object(object)
@@ -641,6 +688,46 @@ impl BlockAsset {
             }
         }
 
+        let fuel = obj.get("fuel").and_then(Value::as_object).map(|fuel_obj| {
+            let defaults = BlockFuelSpec::default();
+            BlockFuelSpec {
+                capacity: fuel_obj
+                    .get("capacity")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+                    .unwrap_or(defaults.capacity),
+                burn_rate_per_tick: fuel_obj
+                    .get("burn_rate_per_tick")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+                    .unwrap_or(defaults.burn_rate_per_tick),
+                depleted_block: fuel_obj
+                    .get("depleted_block")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                modulate_light: fuel_obj
+                    .get("modulate_light")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(defaults.modulate_light),
+                low_fuel_threshold: fuel_obj
+                    .get("low_fuel_threshold")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+                    .unwrap_or(defaults.low_fuel_threshold),
+                min_light_scale: fuel_obj
+                    .get("min_light_scale")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+                    .unwrap_or(defaults.min_light_scale),
+                tick_period: fuel_obj
+                    .get("tick_period")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32)
+                    .unwrap_or(defaults.tick_period),
+            }
+        });
+
         Ok(Self {
             name,
             mesh,
@@ -652,6 +739,7 @@ impl BlockAsset {
             physics,
             light,
             light_reference,
+            fuel,
         })
     }
 }

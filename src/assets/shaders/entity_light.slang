@@ -400,7 +400,7 @@ void light_collect_chunks(
                 continue;
             }
             BlockDefinition block_def = global_block_registry[block_id];
-            if (block_def.emitter_def_index == 0u) {
+            if (block_def.emitter_def_index == 0u || (block_def.flags & BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER) != 0u) {
                 continue;
             }
             LightEmitterDefinition emitter_def = light_emitter_definitions[block_def.emitter_def_index];

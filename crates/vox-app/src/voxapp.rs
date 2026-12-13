@@ -779,6 +779,19 @@ impl VoxApp {
             on_pass_end: Some(&mut on_pass_end),
         };
 
+        let current_time_seconds = self.start_instant.elapsed().as_secs_f32();
+        let mut dynamic_voxel_lights = Vec::new();
+        let max_dynamic_voxel_lights =
+            vox_engine::voxel_types::MAX_DYNAMIC_ENTITY_LIGHTS
+                .saturating_sub(usize::from(self.torch_enabled));
+        self.ecs.collect_dynamic_voxel_lights(
+            camera_position,
+            voxel_assets,
+            current_time_seconds,
+            max_dynamic_voxel_lights,
+            &mut dynamic_voxel_lights,
+        );
+
         let mut world_input = WorldFrameInput {
             gpu,
             voxel_gpu,
@@ -801,7 +814,8 @@ impl VoxApp {
             debug_light_mode: self.debug_light_mode,
             torch_enabled: self.torch_enabled,
             tick: self.total_frames,
-            current_time_seconds: self.start_instant.elapsed().as_secs_f32(),
+            current_time_seconds,
+            dynamic_voxel_lights: &dynamic_voxel_lights,
         };
 
         let recorded =
