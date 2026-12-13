@@ -61,9 +61,8 @@ struct AlbedoGradients {
 };
 
 struct GBufferOutput {
-    float4 gbuffer0 : SV_Target0;
-    float4 gbuffer1 : SV_Target1;
-    float4 gbuffer2 : SV_Target2;
+    uint   guide_normal_block : SV_Target0;
+    float4 albedo_roughness   : SV_Target1;
 };
 
 struct CompositeVertexOutput {
@@ -627,9 +626,8 @@ GBufferOutput shade_voxel(MeshVertex input) {
     }
 
     GBufferOutput output;
-    output.gbuffer0 = float4(input.world_position, float(input.block_id));
-    output.gbuffer1 = float4(normal, block_definition.base_metallic);
-    output.gbuffer2 = float4(albedo.rgb, block_definition.base_roughness);
+    output.guide_normal_block = pack_guide_normal_block(normal, input.block_id);
+    output.albedo_roughness = float4(albedo.rgb, block_definition.base_roughness);
     return output;
 }
 
@@ -641,23 +639,31 @@ CompositeVertexOutput composite_vertex(uint vertex_index : SV_VertexID) {
     return output;
 }
 
+float3 aces_tonemap(float3 color) {
+    float a = 2.51;
+    float b = 0.03;
+    float c = 2.43;
+    float d = 0.59;
+    float e = 0.14;
+    return saturate((color * (a * color + b)) / (color * (c * color + d) + e));
+}
+
 [shader("fragment")]
 float4 composite_image(CompositeVertexOutput input) : SV_Target {
     int2 pixel = int2(input.clip_position.xy);
 
-    float4 gbuffer0 = gbuffer0_image[pixel];
-    uint block_id = uint(gbuffer0.w);
+    uint packed_guide = guide_normal_block_image[pixel];
+    uint block_id;
+    float3 normal;
+    unpack_guide_normal_block(packed_guide, normal, block_id);
     if (block_id == 0u) {
         return float4(0.0, 0.2, 0.8, 1.0);
     }
 
-    float3 world_position = gbuffer0.xyz;
-    float4 gbuffer1 = gbuffer1_image[pixel];
-    float3 normal = normalize(gbuffer1.xyz);
-    float4 gbuffer2 = gbuffer2_image[pixel];
-    float3 albedo = gbuffer2.rgb;
-
-    float3 final_color = shade_surface(world_position, normal, albedo, block_id, pixel);
+    float depth = depth_image.Load(int3(pixel, 0));
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float3 world_position = reconstruct_world_position(pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    float3 albedo = albedo_roughness_image[pixel].rgb;
 
     uint flags = uint(rt_globals.viewport_and_flags.w);
     bool gi_enabled = (flags & 1u) != 0u;
@@ -671,6 +677,9 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
     }
 
+    float ambient_weight = (gi_enabled && debug_view == 0u) ? (1.0 - rt_weight) : 1.0;
+    float3 final_color = shade_surface(world_position, normal, albedo, block_id, pixel, ambient_weight);
+
     float3 indirect_radiance = float3(0.0);
     if (rt_weight > 0.0 || debug_view == 2u) {
         indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
@@ -682,9 +691,15 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         final_color = indirect_radiance * albedo;
     }
 
+    int3 highlight_voxel;
+    float3 unused_origin = compute_voxel_ray_origin(world_position, normal, block_id, highlight_voxel);
     if (target_highlight.target_valid != 0u
-        && all(int3(floor(world_position)) == target_highlight.target_voxel)) {
+        && all(highlight_voxel == target_highlight.target_voxel)) {
         final_color *= 1.4;
+    }
+
+    if (light_globals.counts.y == 0u) {
+        final_color = aces_tonemap(final_color);
     }
 
     return float4(final_color, 1.0);

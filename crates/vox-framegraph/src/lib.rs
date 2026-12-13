@@ -530,4 +530,131 @@ mod tests {
             reflect_spirv(&voxel_bytes).expect("reflexao de voxel.spv deve suceder");
         assert!(!voxel_summary.bindings.is_empty());
     }
+
+    #[test]
+    fn test_hdr_intermediates_alias_three_disjoint_into_one_block() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let full_desc = ImageDesc {
+            extent: vk::Extent3D {
+                width: 1920,
+                height: 1080,
+                depth: 1,
+            },
+            format: vk::Format::B10G11R11_UFLOAT_PACK32,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        };
+        let half_desc = ImageDesc {
+            extent: vk::Extent3D {
+                width: 960,
+                height: 1080,
+                depth: 1,
+            },
+            ..full_desc
+        };
+        let eight_mib = 8 * 1024 * 1024;
+        let four_mib = 4 * 1024 * 1024;
+
+        let direct_radiance = graph.create_image("direct_radiance", full_desc, eight_mib, 1);
+        let direct_filtered = graph.create_image("direct_filtered", full_desc, eight_mib, 1);
+        let rt_radiance = graph.create_image("rt_radiance", half_desc, four_mib, 1);
+        let rt_filtered = graph.create_image("rt_filtered_output", full_desc, eight_mib, 1);
+
+        let p_di_init = graph.add_pass("di_init", QueueType::Graphics, None, false, 0);
+        let dr_v1 = graph.write(p_di_init, direct_radiance, ResourceUsage::ComputeWrite);
+        let df_v1 = graph.write(p_di_init, direct_filtered, ResourceUsage::ComputeWrite);
+
+        let p_di_atrous = graph.add_pass("di_atrous", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p_di_atrous, dr_v1, ResourceUsage::ComputeRead);
+        let df_v2 = graph.write(p_di_atrous, df_v1, ResourceUsage::ComputeWrite);
+
+        let p_rt_trace = graph.add_pass("rt_trace", QueueType::Graphics, None, false, 0);
+        let rr_v1 = graph.write(p_rt_trace, rt_radiance, ResourceUsage::ComputeWrite);
+
+        let p_rt_accum = graph.add_pass("rt_accum", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(p_rt_accum, rr_v1, ResourceUsage::ComputeRead);
+
+        let p_rt_denoise = graph.add_pass("rt_denoise", QueueType::Graphics, None, false, 0);
+        let rf_v1 = graph.write(p_rt_denoise, rt_filtered, ResourceUsage::ComputeWrite);
+
+        let p_composite = graph.add_pass("composite", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(p_composite, df_v2, ResourceUsage::FragmentRead);
+        let _ = graph.read(p_composite, rf_v1, ResourceUsage::FragmentRead);
+
+        let (err, blocks, unaliased, aliased) = graph.compile_with_cpu_aliasing(None);
+        assert_eq!(err, CompileError::None);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(unaliased, 28 * 1024 * 1024);
+        assert_eq!(aliased, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn test_wavefront_queues_alias_into_two_blocks() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let ray_bytes = 24 * 1024 * 1024;
+        let hit_bytes = 24 * 1024 * 1024;
+        let shadow_bytes = 28 * 1024 * 1024;
+        let gi_temp_bytes = 24 * 1024 * 1024;
+
+        let wf_ray = graph.create_buffer(
+            "wf_ray_queue",
+            BufferDesc {
+                size: ray_bytes,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let wf_hit = graph.create_buffer(
+            "wf_hit_queue",
+            BufferDesc {
+                size: hit_bytes,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let wf_shadow = graph.create_buffer(
+            "wf_shadow_queue",
+            BufferDesc {
+                size: shadow_bytes,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+        let gi_temp = graph.create_buffer(
+            "gi_reservoirs_temp",
+            BufferDesc {
+                size: gi_temp_bytes,
+                usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+            },
+            1,
+        );
+
+        let p_raygen = graph.add_pass("wf_raygen", QueueType::Graphics, None, false, 0);
+        let ray_v1 = graph.write(p_raygen, wf_ray, ResourceUsage::ComputeWrite);
+
+        let p_intersect = graph.add_pass("wf_intersect", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p_intersect, ray_v1, ResourceUsage::ComputeRead);
+        let hit_v1 = graph.write(p_intersect, wf_hit, ResourceUsage::ComputeWrite);
+
+        let p_hit_shade = graph.add_pass("wf_hit_shade", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(p_hit_shade, hit_v1, ResourceUsage::ComputeRead);
+        let shadow_v1 = graph.write(p_hit_shade, wf_shadow, ResourceUsage::ComputeWrite);
+
+        let p_shadow = graph.add_pass("wf_shadow_traverse", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(p_shadow, shadow_v1, ResourceUsage::ComputeRead);
+
+        let p_temporal = graph.add_pass("gi_restir_temporal", QueueType::Graphics, None, false, 0);
+        let temp_v1 = graph.write(p_temporal, gi_temp, ResourceUsage::ComputeWrite);
+
+        let p_spatial = graph.add_pass("gi_restir_spatial", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(p_spatial, temp_v1, ResourceUsage::ComputeRead);
+
+        let (err, blocks, unaliased, aliased) = graph.compile_with_cpu_aliasing(None);
+        assert_eq!(err, CompileError::None);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(unaliased, ray_bytes + hit_bytes + shadow_bytes + gi_temp_bytes);
+        assert_eq!(aliased, shadow_bytes + hit_bytes);
+    }
 }

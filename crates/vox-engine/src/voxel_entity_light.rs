@@ -12,7 +12,7 @@ use crate::voxel_types::{
 use crate::vulkan::{GpuBuffer, GpuContext, submit_one_time_graphics};
 
 const DI_CAMERA_CUT_DISTANCE_SQUARED: f32 = 16.0 * 16.0;
-const DIRECT_RESERVOIR_BYTES: u64 = 32;
+const DIRECT_RESERVOIR_BYTES: u64 = 16;
 
 pub struct EntityLightFrameBuffers {
     pub instances: GpuBuffer,

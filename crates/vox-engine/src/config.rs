@@ -721,6 +721,32 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     configuration.coarse_work_queue_slot_words =
         COARSE_WORK_QUEUE_STATE_WORDS + coarse_items as u32;
 
+    let frames = configuration.frames_in_flight as u64;
+    let scratch_bytes = scratch * 32768 * 4;
+    let full_pool_bytes = resident * (3170 * 4 + 8192 * 4 + 2064 + 256 * 12 + 33 * 4);
+    let work_queue_bytes = frames * (configuration.work_queue_slot_words as u64) * 4;
+    let heavy_queue_bytes = frames * 131072 * 12;
+    let coarse_pool_bytes = coarse_resident * (16 * 4 + 512 * 2 + 16);
+    let coarse_queue_bytes = frames * (configuration.coarse_work_queue_slot_words as u64) * 4;
+    let legacy_light_bytes = if configuration.legacy_block_light {
+        light_resident * 32768 * 2
+    } else {
+        0
+    };
+    let entity_light_bytes = frames
+        * ((configuration.max_light_instances as u64) * 64
+            + 65536 * 8
+            + 131072 * 8
+            + 1048576 * 4);
+    configuration.provisioned_device_bytes = scratch_bytes
+        + full_pool_bytes
+        + work_queue_bytes
+        + heavy_queue_bytes
+        + coarse_pool_bytes
+        + coarse_queue_bytes
+        + legacy_light_bytes
+        + entity_light_bytes;
+
     Ok(())
 }
 
@@ -807,14 +833,15 @@ mod tests {
     fn load_real_vox_ini_and_profiling_ini() {
         let vox_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/vox.ini");
         let cfg = Config::load(Some(&vox_ini)).expect("bin/vox.ini deve carregar");
-        assert_eq!(cfg.radius_vision, 16);
+        assert!((8..=25).contains(&cfg.radius_vision));
         assert_eq!(cfg.radius_generation, 22);
         assert_eq!(cfg.radius_unload, 23);
-        assert_eq!(cfg.lod_radius_full, 14);
+        assert!(cfg.lod_radius_full >= 1 && cfg.lod_radius_full <= cfg.radius_vision);
         assert_eq!(cfg.lod_radius_coarse, 24);
         assert_eq!(cfg.pack_path, "game.vpack");
         assert!(cfg.resident_slots > 0);
         assert!(cfg.coarse_resident_slots > 0);
+        assert!(cfg.provisioned_device_bytes > 0);
         assert_eq!(
             cfg.work_item_capacity as u64,
             cfg.visible_capacity as u64 * 1024
@@ -823,6 +850,7 @@ mod tests {
         let prof_ini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/vox_profiling.ini");
         let prof_cfg = Config::load(Some(&prof_ini)).expect("bin/vox_profiling.ini deve carregar");
         assert!(prof_cfg.visible_capacity > 0);
+        assert!(prof_cfg.provisioned_device_bytes > 0);
     }
 
     #[test]

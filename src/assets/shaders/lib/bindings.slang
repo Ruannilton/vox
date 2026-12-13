@@ -58,9 +58,9 @@ import lib.gpu_types;
 [[vk::binding(49, 0)]] StructuredBuffer<uint>                       coarse_stamp_cells;
 [[vk::binding(50, 0)]] StructuredBuffer<WorldgenProbeGlobals>       worldgen_probe_globals;
 
-[[vk::binding(0, 1)]]  RWTexture2D<float4>        gbuffer0_image;
-[[vk::binding(1, 1)]]  RWTexture2D<float4>        gbuffer1_image;
-[[vk::binding(2, 1)]]  RWTexture2D<float4>        gbuffer2_image;
+[[vk::binding(0, 1)]]  Texture2D<float>           depth_image;
+[[vk::binding(1, 1)]]  RWTexture2D<uint>          guide_normal_block_image;
+[[vk::binding(2, 1)]]  RWTexture2D<float4>        albedo_roughness_image;
 [[vk::binding(3, 1)]]  RWTexture2D<float4>        radiance_image;
 [[vk::binding(4, 1)]]  RWTexture2D<float4>        history_a_image;
 [[vk::binding(5, 1)]]  RWTexture2D<float4>        history_b_image;
@@ -70,8 +70,8 @@ import lib.gpu_types;
 [[vk::binding(9, 1)]]  Sampler2D                  hiz_pyramid_sampled;
 [[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
 [[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
-[[vk::binding(12, 1)]] RWTexture2D<float4>        prev_gbuffer0_image;
-[[vk::binding(13, 1)]] RWTexture2D<float4>        prev_gbuffer1_image;
+[[vk::binding(12, 1)]] Texture2D<float>           prev_depth_image;
+[[vk::binding(13, 1)]] RWTexture2D<uint>          prev_guide_normal_block_image;
 
 uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
 uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }
@@ -88,3 +88,11 @@ uint2*         entity_light_grid_headers_ptr() { return (uint2*)rt_globals.light
 uint*          entity_light_grid_indices_ptr() { return (uint*)rt_globals.light_grid_indices_address; }
 uint4*         entity_di_reservoirs_a_ptr()    { return (uint4*)rt_globals.di_reservoirs_a_address; }
 uint4*         entity_di_reservoirs_b_ptr()    { return (uint4*)rt_globals.di_reservoirs_b_address; }
+
+WfRayItem*       wf_ray_queue_ptr()            { return (WfRayItem*)rt_globals.wf_ray_queue_address; }
+WfHitItem*       wf_hit_queue_ptr()            { return (WfHitItem*)rt_globals.wf_hit_queue_address; }
+WfShadowRayItem* wf_shadow_queue_ptr()         { return (WfShadowRayItem*)rt_globals.wf_shadow_queue_address; }
+uint*            wf_counters_ptr()             { return (uint*)rt_globals.wf_counters_address; }
+GiReservoir*     gi_reservoirs_a_ptr()         { return (GiReservoir*)rt_globals.gi_reservoirs_a_address; }
+GiReservoir*     gi_reservoirs_b_ptr()         { return (GiReservoir*)rt_globals.gi_reservoirs_b_address; }
+GiReservoir*     gi_reservoirs_temp_ptr()      { return (GiReservoir*)rt_globals.gi_reservoirs_temp_address; }

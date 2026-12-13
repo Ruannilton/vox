@@ -21,7 +21,7 @@ void hiz_build_mip0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     uint2 source_size = uint2(hiz_push.source_width, hiz_push.source_height);
     if (source_size.x == 0u || source_size.y == 0u) {
-        hiz_dst_mip[int2(dispatch_thread_id.xy)] = 1.0;
+        hiz_dst_mip[int2(dispatch_thread_id.xy)] = 0.0;
         return;
     }
 
@@ -35,15 +35,15 @@ void hiz_build_mip0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     int start_y = (source_size.y & 1u) != 0u ? max(0, base_y - 1) : base_y;
     int end_y = min(source_max_y, base_y + 1);
 
-    float max_depth = 0.0;
+    float min_depth = 1.0;
     for (int source_y = start_y; source_y <= end_y; source_y++) {
         for (int source_x = start_x; source_x <= end_x; source_x++) {
             float sample_depth = depth_buffer_sampled.Load(int3(source_x, source_y, 0)).r;
-            max_depth = max(max_depth, sample_depth);
+            min_depth = min(min_depth, sample_depth);
         }
     }
 
-    hiz_dst_mip[int2(dispatch_thread_id.xy)] = max_depth;
+    hiz_dst_mip[int2(dispatch_thread_id.xy)] = min_depth;
 }
 
 [shader("compute")]
@@ -67,13 +67,13 @@ void hiz_downsample(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     int start_y = (source_height & 1u) != 0u ? max(0, base_y - 1) : base_y;
     int end_y = min(source_max_y, base_y + 1);
 
-    float max_depth = 0.0;
+    float min_depth = 1.0;
     for (int source_y = start_y; source_y <= end_y; source_y++) {
         for (int source_x = start_x; source_x <= end_x; source_x++) {
             float sample_depth = hiz_src_mip[int2(source_x, source_y)];
-            max_depth = max(max_depth, sample_depth);
+            min_depth = min(min_depth, sample_depth);
         }
     }
 
-    hiz_dst_mip[int2(dispatch_thread_id.xy)] = max_depth;
+    hiz_dst_mip[int2(dispatch_thread_id.xy)] = min_depth;
 }

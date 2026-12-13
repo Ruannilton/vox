@@ -37,9 +37,10 @@ float voxel_ao(float3 world_position, float3 normal) {
     int3 tangent_u = (abs_normal.x > 0.5) ? int3(0, 1, 0) : int3(1, 0, 0);
     int3 tangent_v = (abs_normal.z > 0.5) ? int3(1, 0, 0) : int3(0, 0, 1);
 
-    int3   own_voxel = int3(floor(world_position - normal * 0.01));
+    float3 snapped_position = lerp(world_position, round(world_position), step(0.99, abs_normal));
+    int3   own_voxel = int3(floor(snapped_position - normal * 0.01));
     int3   neighbor_voxel = own_voxel + normal_step;
-    float3 fraction = world_position - float3(own_voxel);
+    float3 fraction = snapped_position - float3(own_voxel);
     float  weight_u = saturate(dot(fraction, float3(tangent_u)) * AO_FRACTION_SOFTEN);
     float  weight_v = saturate(dot(fraction, float3(tangent_v)) * AO_FRACTION_SOFTEN);
 
@@ -107,9 +108,16 @@ float3 sample_block_light(float3 world_position, float3 normal) {
     return lerp(cxy0, cxy1, frac.z) / 15.0;
 }
 
-float3 shade_surface(float3 world_position, float3 normal, float3 albedo, uint block_id, int2 pixel) {
-    float3 ray_origin = world_position + normal * 0.01;
-    int3   own_voxel  = int3(floor(world_position - normal * 0.01));
+float3 shade_surface(
+    float3 world_position,
+    float3 normal,
+    float3 albedo,
+    uint block_id,
+    int2 pixel,
+    float ambient_weight
+) {
+    int3   own_voxel;
+    float3 ray_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
 
     float3 sun_direction = light_globals.sun_direction.xyz;
     float  normal_dot_sun = max(dot(normal, sun_direction), 0.0);
@@ -129,7 +137,7 @@ float3 shade_surface(float3 world_position, float3 normal, float3 albedo, uint b
     float ao = lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y);
     if (light_globals.counts.y == 2u) return float3(ao);
     float3 ambient = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb,
-                          normal.y * 0.5 + 0.5) * ao;
+                          normal.y * 0.5 + 0.5) * (ao * ambient_weight);
 
     float3 block_light = float3(0.0);
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT) != 0u) {
@@ -137,7 +145,9 @@ float3 shade_surface(float3 world_position, float3 normal, float3 albedo, uint b
     }
     if (light_globals.counts.y == 3u) return block_light;
 
-    float3 entity_direct = direct_filtered_image[pixel].rgb;
+    float3 entity_direct = (light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR) != 0u
+        ? direct_filtered_image[pixel].rgb
+        : float3(0.0);
     if (light_globals.counts.y == 4u) return entity_direct;
 
     float3 emission = global_block_registry[block_id & 0x7FFFFFFFu].emission_color;

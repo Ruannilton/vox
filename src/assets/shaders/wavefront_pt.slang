@@ -1,0 +1,811 @@
+import common;
+import lighting;
+import rt;
+
+// bits 28 = x_parity | bit 29 = template_color (HitItem) or emitter_ray (ShadowRayItem)
+static const uint  WF_FLAG_X_PARITY          = 1u << 28u;
+static const uint  WF_FLAG_TEMPLATE_COLOR    = 1u << 29u;
+static const uint  WF_FLAG_EMITTER_RAY       = 1u << 29u;
+
+// bits 30 = valid | bit 31 = sky_miss
+static const uint  GI_FLAG_VALID             = 1u << 30u;
+static const uint  GI_FLAG_SKY_MISS          = 1u << 31u;
+
+static const uint  RT_FLAG_GI_ENABLED        = 1u << 0u;
+static const uint  RT_FLAG_HISTORY_VALID     = 1u << 3u;
+static const uint  RT_FLAG_HISTORY_INDEX     = 1u << 4u;
+
+static const uint  GI_RESTIR_MAX_M           = 12u;
+static const uint  GI_RESTIR_MAX_AGE         = 24u;
+static const float GI_JACOBIAN_CLAMP         = 2.0;
+static const float GI_RADIANCE_CLAMP         = 16.0;
+static const float GI_REL_DEPTH_TOLERANCE    = 0.05;
+static const float GI_NORMAL_MIN_DOT         = 0.9;
+static const int   GI_SPATIAL_RADIUS         = 6;
+
+GiReservoir* curr_gi_reservoirs_ptr() {
+    bool use_a = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_INDEX) != 0u;
+    return use_a ? gi_reservoirs_a_ptr() : gi_reservoirs_b_ptr();
+}
+
+GiReservoir* prev_gi_reservoirs_ptr() {
+    bool use_a = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_INDEX) != 0u;
+    return use_a ? gi_reservoirs_b_ptr() : gi_reservoirs_a_ptr();
+}
+
+// bits 0..16 = unorm16 weight_y (0..4.0) | bits 16..24 = M | bits 24..32 = age
+uint pack_gi_weight_meta(float weight_y, uint confidence_m, uint age) {
+    uint w16 = uint(round(saturate(weight_y / GI_WEIGHT_CLAMP) * 65535.0)) & 0xFFFFu;
+    return w16 | ((min(confidence_m, 255u) & 0xFFu) << 16u) | ((min(age, 255u) & 0xFFu) << 24u);
+}
+
+void unpack_gi_weight_meta(uint packed, out float weight_y, out uint confidence_m, out uint age) {
+    weight_y = float(packed & 0xFFFFu) * (GI_WEIGHT_CLAMP / 65535.0);
+    confidence_m = (packed >> 16u) & 0xFFu;
+    age = (packed >> 24u) & 0xFFu;
+}
+
+float gi_luminance(float3 color) {
+    return dot(color, float3(0.2126, 0.7152, 0.0722));
+}
+
+float evaluate_gi_target_pdf(
+    GiReservoir sample_res,
+    float3 surface_position,
+    float3 surface_normal,
+    out float3 out_direction,
+    out float out_distance
+) {
+    out_direction = float3(0.0, 1.0, 0.0);
+    out_distance = 0.0;
+    if ((sample_res.hit_normal_flags & GI_FLAG_VALID) == 0u) {
+        return 0.0;
+    }
+    float3 radiance = unpack_rgb9e5(sample_res.radiance_rgb9e5);
+    float lum = gi_luminance(radiance);
+    if (lum <= 1e-6) {
+        return 0.0;
+    }
+    if ((sample_res.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u) {
+        out_direction = normalize(float3(sample_res.hit_x, sample_res.hit_y, sample_res.hit_z));
+        out_distance = rt_globals.gi_parameters.y;
+        float cos_theta = dot(surface_normal, out_direction);
+        return cos_theta > 0.05 ? (lum * cos_theta) : 0.0;
+    }
+    float3 hit_pos = float3(sample_res.hit_x, sample_res.hit_y, sample_res.hit_z);
+    float3 delta = hit_pos - surface_position;
+    float dist = length(delta);
+    if (dist <= 0.15) {
+        return 0.0;
+    }
+    out_direction = delta / dist;
+    out_distance = dist;
+    float cos_theta = dot(surface_normal, out_direction);
+    if (cos_theta <= 0.05) {
+        return 0.0;
+    }
+    float3 hit_normal;
+    uint dummy_block;
+    unpack_guide_normal_block(sample_res.hit_normal_flags & 0xFFFFFu, hit_normal, dummy_block);
+    if (dot(hit_normal, -out_direction) <= 0.05) {
+        return 0.0;
+    }
+    return lum * cos_theta;
+}
+
+float compute_gi_jacobian(GiReservoir sample_res, float3 target_pos, float3 source_pos) {
+    if ((sample_res.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u) {
+        return 1.0;
+    }
+    float3 hit_pos = float3(sample_res.hit_x, sample_res.hit_y, sample_res.hit_z);
+    float3 hit_normal;
+    uint dummy_block;
+    unpack_guide_normal_block(sample_res.hit_normal_flags & 0xFFFFFu, hit_normal, dummy_block);
+
+    float3 v_src = hit_pos - source_pos;
+    float dist2_src = max(dot(v_src, v_src), 1e-4);
+    float cos_src = max(dot(hit_normal, -v_src * rsqrt(dist2_src)), 0.05);
+
+    float3 v_dst = hit_pos - target_pos;
+    float dist2_dst = max(dot(v_dst, v_dst), 1e-4);
+    float cos_dst = dot(hit_normal, -v_dst * rsqrt(dist2_dst));
+    if (cos_dst <= 0.05) {
+        return 0.0;
+    }
+    return clamp((cos_dst / cos_src) * (dist2_src / dist2_dst), 0.0, GI_JACOBIAN_CLAMP);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) {
+        return;
+    }
+
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    uint x_parity = (dispatch_thread_id.y ^ frame_index) & 1u;
+    int2 half_pixel = int2(int(dispatch_thread_id.x), int(dispatch_thread_id.y));
+    int2 pixel = int2(int(dispatch_thread_id.x * 2u + x_parity), int(dispatch_thread_id.y));
+    uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
+    uint capacity = half_width * viewport_height;
+
+    GiReservoir empty_res;
+    empty_res.hit_x = 0.0;
+    empty_res.hit_y = 0.0;
+    empty_res.hit_z = 0.0;
+    empty_res.hit_normal_flags = 0u;
+    empty_res.radiance_rgb9e5 = 0u;
+    empty_res.weight_and_meta = 0u;
+    curr_gi_reservoirs_ptr()[half_index] = empty_res;
+    radiance_image[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
+
+    bool active = false;
+    WfRayItem ray_item;
+    ray_item.origin_x = 0.0;
+    ray_item.origin_y = 0.0;
+    ray_item.origin_z = 0.0;
+    ray_item.oct_dir = 0u;
+    ray_item.pixel_and_flags = 0u;
+    ray_item.throughput_rgb9e5 = 0u;
+
+    bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_ENABLED) != 0u;
+    if (gi_enabled && uint(pixel.x) < viewport_width) {
+        uint packed_guide = guide_normal_block_image[pixel];
+        uint block_id;
+        float3 normal;
+        unpack_guide_normal_block(packed_guide, normal, block_id);
+        if (block_id != 0u) {
+            float2 viewport_size = rt_globals.viewport_and_flags.xy;
+            float depth = depth_image.Load(int3(pixel, 0));
+            float3 world_position = reconstruct_world_position(
+                pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+            if (rt_within_radius(world_position)) {
+                uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
+                uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
+                float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
+                float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
+                float3 bounce_direction = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
+                int3 unused_own_voxel;
+                float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, unused_own_voxel);
+
+                ray_item.origin_x = bounce_origin.x;
+                ray_item.origin_y = bounce_origin.y;
+                ray_item.origin_z = bounce_origin.z;
+                ray_item.oct_dir = pack_oct_dir16(bounce_direction);
+                ray_item.pixel_and_flags = pack_wf_pixel(
+                    dispatch_thread_id.x,
+                    dispatch_thread_id.y,
+                    x_parity != 0u ? WF_FLAG_X_PARITY : 0u);
+                ray_item.throughput_rgb9e5 = pack_rgb9e5(float3(1.0, 1.0, 1.0));
+                active = true;
+            }
+        }
+    }
+
+    uint lane_offset = WavePrefixCountBits(active);
+    uint wave_total = WaveActiveCountBits(active);
+    uint wave_base = 0u;
+    if (WaveIsFirstLane() && wave_total > 0u) {
+        InterlockedAdd(wf_counters_ptr()[0], wave_total, wave_base);
+    }
+    wave_base = WaveReadLaneFirst(wave_base);
+    if (active) {
+        uint slot = wave_base + lane_offset;
+        if (slot < capacity) {
+            wf_ray_queue_ptr()[slot] = ray_item;
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void wf_finalize_ray_queue() {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint capacity = ((viewport_width + 1u) >> 1u) * viewport_height;
+    uint* counters = wf_counters_ptr();
+    uint count = min(counters[0], capacity);
+    counters[4] = (count + 63u) / 64u;
+    counters[5] = 1u;
+    counters[6] = 1u;
+    counters[7] = 0u;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    uint capacity = half_width * viewport_height;
+    uint ray_count = min(wf_counters_ptr()[0], capacity);
+
+    bool emitted_hit = false;
+    WfHitItem hit_item;
+    hit_item.hit_x = 0.0;
+    hit_item.hit_y = 0.0;
+    hit_item.hit_z = 0.0;
+    hit_item.t = 0.0;
+    hit_item.normal_block = 0u;
+    hit_item.pixel_and_flags = 0u;
+
+    uint index = dispatch_thread_id.x;
+    if (index < ray_count) {
+        WfRayItem ray_item = wf_ray_queue_ptr()[index];
+        int2 half_pixel = unpack_wf_half_pixel(ray_item.pixel_and_flags);
+        uint x_parity = (ray_item.pixel_and_flags & WF_FLAG_X_PARITY) != 0u ? 1u : 0u;
+        int2 pixel = int2(half_pixel.x * 2 + int(x_parity), half_pixel.y);
+        uint half_index = uint(half_pixel.x) + uint(half_pixel.y) * half_width;
+
+        float3 origin = float3(ray_item.origin_x, ray_item.origin_y, ray_item.origin_z);
+        float3 direction = unpack_oct_dir16(ray_item.oct_dir);
+        float3 surface_normal;
+        uint surface_block_id;
+        unpack_guide_normal_block(guide_normal_block_image[pixel], surface_normal, surface_block_id);
+        float origin_bias = voxel_ray_bias(origin, surface_block_id);
+        int3 own_voxel = int3(floor(origin - surface_normal * (origin_bias * 2.0)));
+        float secondary_t_max = rt_globals.gi_parameters.y;
+
+        RayHit bounce_hit = trace_ray(origin, direction, secondary_t_max, own_voxel);
+        if (!bounce_hit.hit) {
+            float3 sky = lerp(
+                light_globals.sky_horizon.rgb,
+                light_globals.sky_zenith.rgb,
+                direction.y * 0.5 + 0.5);
+            radiance_image[half_pixel] = float4(sky, 1.0);
+
+            GiReservoir sky_res;
+            sky_res.hit_x = direction.x;
+            sky_res.hit_y = direction.y;
+            sky_res.hit_z = direction.z;
+            sky_res.hit_normal_flags =
+                (pack_guide_normal_block(-direction, 0u) & 0xFFFFFu) | GI_FLAG_VALID | GI_FLAG_SKY_MISS;
+            sky_res.radiance_rgb9e5 = pack_rgb9e5(sky);
+            sky_res.weight_and_meta = 0u;
+            curr_gi_reservoirs_ptr()[half_index] = sky_res;
+        } else {
+            float3 hit_point = origin + direction * bounce_hit.t;
+            uint normal_block = pack_guide_normal_block(bounce_hit.face_normal, bounce_hit.block_id);
+            uint flags = x_parity != 0u ? WF_FLAG_X_PARITY : 0u;
+            if (bounce_hit.has_template_color) {
+                radiance_image[half_pixel] = float4(bounce_hit.template_color, 1.0);
+                flags |= WF_FLAG_TEMPLATE_COLOR;
+            }
+
+            GiReservoir hit_res;
+            hit_res.hit_x = hit_point.x;
+            hit_res.hit_y = hit_point.y;
+            hit_res.hit_z = hit_point.z;
+            hit_res.hit_normal_flags = (normal_block & 0xFFFFFu) | GI_FLAG_VALID;
+            hit_res.radiance_rgb9e5 = 0u;
+            hit_res.weight_and_meta = 0u;
+            curr_gi_reservoirs_ptr()[half_index] = hit_res;
+
+            hit_item.hit_x = hit_point.x;
+            hit_item.hit_y = hit_point.y;
+            hit_item.hit_z = hit_point.z;
+            hit_item.t = bounce_hit.t;
+            hit_item.normal_block = normal_block;
+            hit_item.pixel_and_flags = pack_wf_pixel(uint(half_pixel.x), uint(half_pixel.y), flags);
+            emitted_hit = true;
+        }
+    }
+
+    uint lane_offset = WavePrefixCountBits(emitted_hit);
+    uint wave_total = WaveActiveCountBits(emitted_hit);
+    uint wave_base = 0u;
+    if (WaveIsFirstLane() && wave_total > 0u) {
+        InterlockedAdd(wf_counters_ptr()[1], wave_total, wave_base);
+    }
+    wave_base = WaveReadLaneFirst(wave_base);
+    if (emitted_hit) {
+        uint slot = wave_base + lane_offset;
+        if (slot < capacity) {
+            wf_hit_queue_ptr()[slot] = hit_item;
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void wf_finalize_hit_queue() {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint capacity = ((viewport_width + 1u) >> 1u) * viewport_height;
+    uint* counters = wf_counters_ptr();
+    uint count = min(counters[1], capacity);
+    counters[8] = (count + 63u) / 64u;
+    counters[9] = 1u;
+    counters[10] = 1u;
+    counters[11] = 0u;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    uint capacity = half_width * viewport_height;
+    uint hit_count = min(wf_counters_ptr()[1], capacity);
+
+    bool emitted_shadow = false;
+    WfShadowRayItem shadow_item;
+    shadow_item.origin_x = 0.0;
+    shadow_item.origin_y = 0.0;
+    shadow_item.origin_z = 0.0;
+    shadow_item.oct_dir = 0u;
+    shadow_item.t_max = 0.0;
+    shadow_item.radiance_rgb9e5 = 0u;
+    shadow_item.pixel_and_flags = 0u;
+
+    uint index = dispatch_thread_id.x;
+    if (index < hit_count) {
+        WfHitItem hit_item = wf_hit_queue_ptr()[index];
+        int2 half_pixel = unpack_wf_half_pixel(hit_item.pixel_and_flags);
+        uint x_parity = (hit_item.pixel_and_flags & WF_FLAG_X_PARITY) != 0u ? 1u : 0u;
+        int2 pixel = int2(half_pixel.x * 2 + int(x_parity), half_pixel.y);
+        uint frame_index = uint(rt_globals.viewport_and_flags.z);
+        uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
+        uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
+
+        float3 hit_point = float3(hit_item.hit_x, hit_item.hit_y, hit_item.hit_z);
+        float3 hit_normal;
+        uint block_id;
+        unpack_guide_normal_block(hit_item.normal_block, hit_normal, block_id);
+        BlockDefinition hit_definition = global_block_registry[block_id];
+
+        float3 hit_albedo;
+        if ((hit_item.pixel_and_flags & WF_FLAG_TEMPLATE_COLOR) != 0u) {
+            hit_albedo = radiance_image[half_pixel].rgb;
+        } else {
+            uint face_index = rt_face_index_from_normal(hit_normal);
+            hit_albedo = rt_sample_triplanar_albedo(
+                hit_point,
+                hit_normal,
+                hit_definition.albedo_faces[face_index],
+                float(rt_globals.albedo_mip_level));
+        }
+
+        float3 immediate_radiance = hit_definition.emission_color;
+        float3 shadow_origin = hit_point + hit_normal * 0.01;
+
+        float3 sun_direction = light_globals.sun_direction.xyz;
+        float ndl = max(dot(hit_normal, sun_direction), 0.0);
+        float3 sun_contrib = ndl > 0.0 ? (light_globals.sun_color.rgb * ndl * hit_albedo) : float3(0.0);
+        float sun_lum = gi_luminance(sun_contrib);
+
+        float3 nee_contrib = float3(0.0);
+        float3 nee_direction = float3(0.0, 1.0, 0.0);
+        float nee_distance = 0.0;
+        bool nee_needs_shadow = false;
+
+        int cell_index = entity_light_grid_cell_from_world(hit_point);
+        if (cell_index >= 0) {
+            uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
+            uint cell_count = header.y;
+            if (cell_count > 0u) {
+                uint base_offset = header.x & 0xFFFFFu;
+                uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
+                uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
+                uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
+                LightInstance instance = entity_light_instances_ptr()[instance_index];
+                uint packed_sample = 0u;
+                float3 sample_point = resolve_light_sample_point(
+                    instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
+                float3 local_radiance;
+                float3 local_direction;
+                float local_distance;
+                evaluate_light_sample(
+                    instance, hit_point, hit_normal, sample_point,
+                    local_radiance, local_direction, local_distance);
+                if (entity_light_luminance(local_radiance) > 1e-5) {
+                    float3 scaled_nee = min(local_radiance * float(cell_count) * hit_albedo, float3(GI_RADIANCE_CLAMP));
+                    bool cast_shadow = (instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u
+                        && shadow_distance_fade(hit_point) > 0.0
+                        && min(max(local_distance - 0.02, 0.0), light_globals.params.x) > 0.02;
+                    if (cast_shadow) {
+                        nee_contrib = scaled_nee;
+                        nee_direction = local_direction;
+                        nee_distance = local_distance;
+                        nee_needs_shadow = true;
+                    } else {
+                        immediate_radiance += scaled_nee;
+                    }
+                }
+            }
+        }
+
+        radiance_image[half_pixel] = float4(immediate_radiance, 1.0);
+
+        float nee_lum = nee_needs_shadow ? gi_luminance(nee_contrib) : 0.0;
+        float total_lum = sun_lum + nee_lum;
+        if (total_lum > 1e-6) {
+            bool pick_sun = true;
+            float3 chosen_contrib = sun_contrib;
+            if (sun_lum > 0.0 && nee_lum > 0.0) {
+                float p_sun = sun_lum / total_lum;
+                float rand_val = float(pcg_hash(seed ^ 0xC2B2AE35u)) * (1.0 / 4294967296.0);
+                if (rand_val < p_sun) {
+                    pick_sun = true;
+                    chosen_contrib = min(sun_contrib / max(p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
+                } else {
+                    pick_sun = false;
+                    chosen_contrib = min(nee_contrib / max(1.0 - p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
+                }
+            } else if (nee_lum > 0.0) {
+                pick_sun = false;
+                chosen_contrib = nee_contrib;
+            }
+
+            shadow_item.origin_x = shadow_origin.x;
+            shadow_item.origin_y = shadow_origin.y;
+            shadow_item.origin_z = shadow_origin.z;
+            shadow_item.oct_dir = pack_oct_dir16(pick_sun ? sun_direction : nee_direction);
+            shadow_item.t_max = pick_sun ? light_globals.params.x : nee_distance;
+            shadow_item.radiance_rgb9e5 = pack_rgb9e5(chosen_contrib);
+            uint shadow_flags = (x_parity != 0u ? WF_FLAG_X_PARITY : 0u)
+                | (pick_sun ? 0u : WF_FLAG_EMITTER_RAY);
+            shadow_item.pixel_and_flags = pack_wf_pixel(uint(half_pixel.x), uint(half_pixel.y), shadow_flags);
+            emitted_shadow = true;
+        }
+    }
+
+    uint lane_offset = WavePrefixCountBits(emitted_shadow);
+    uint wave_total = WaveActiveCountBits(emitted_shadow);
+    uint wave_base = 0u;
+    if (WaveIsFirstLane() && wave_total > 0u) {
+        InterlockedAdd(wf_counters_ptr()[2], wave_total, wave_base);
+    }
+    wave_base = WaveReadLaneFirst(wave_base);
+    if (emitted_shadow) {
+        uint slot = wave_base + lane_offset;
+        if (slot < capacity) {
+            wf_shadow_queue_ptr()[slot] = shadow_item;
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void wf_finalize_shadow_queue() {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint capacity = ((viewport_width + 1u) >> 1u) * viewport_height;
+    uint* counters = wf_counters_ptr();
+    uint count = min(counters[2], capacity);
+    counters[12] = (count + 63u) / 64u;
+    counters[13] = 1u;
+    counters[14] = 1u;
+    counters[15] = 0u;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void wf_shadow_traverse(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    uint capacity = half_width * viewport_height;
+    uint shadow_count = min(wf_counters_ptr()[2], capacity);
+    uint index = dispatch_thread_id.x;
+    if (index >= shadow_count) {
+        return;
+    }
+
+    WfShadowRayItem item = wf_shadow_queue_ptr()[index];
+    int2 half_pixel = unpack_wf_half_pixel(item.pixel_and_flags);
+    uint half_index = uint(half_pixel.x) + uint(half_pixel.y) * half_width;
+    float3 origin = float3(item.origin_x, item.origin_y, item.origin_z);
+    float3 direction = unpack_oct_dir16(item.oct_dir);
+
+    GiReservoir hit_res = curr_gi_reservoirs_ptr()[half_index];
+    float3 hit_normal;
+    uint dummy_block;
+    unpack_guide_normal_block(hit_res.hit_normal_flags & 0xFFFFFu, hit_normal, dummy_block);
+    int3 own_voxel = int3(floor(origin - hit_normal * 0.02));
+
+    bool occluded;
+    if ((item.pixel_and_flags & WF_FLAG_EMITTER_RAY) != 0u) {
+        int3 emitter_voxel = int3(floor(origin + direction * item.t_max));
+        float ray_limit = min(max(item.t_max - 0.02, 0.0), light_globals.params.x);
+        occluded = ray_limit > 0.02
+            && trace_occluded_emitter(origin, direction, ray_limit, own_voxel, emitter_voxel);
+    } else {
+        occluded = trace_occluded(origin, direction, item.t_max, own_voxel);
+    }
+
+    if (!occluded) {
+        float3 contrib = unpack_rgb9e5(item.radiance_rgb9e5);
+        float3 prev = radiance_image[half_pixel].rgb;
+        radiance_image[half_pixel] = float4(prev + contrib, 1.0);
+    }
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) {
+        return;
+    }
+
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    uint x_parity = (dispatch_thread_id.y ^ frame_index) & 1u;
+    int2 half_pixel = int2(int(dispatch_thread_id.x), int(dispatch_thread_id.y));
+    int2 pixel = int2(int(dispatch_thread_id.x * 2u + x_parity), int(dispatch_thread_id.y));
+    uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
+
+    GiReservoir out_res;
+    out_res.hit_x = 0.0;
+    out_res.hit_y = 0.0;
+    out_res.hit_z = 0.0;
+    out_res.hit_normal_flags = 0u;
+    out_res.radiance_rgb9e5 = 0u;
+    out_res.weight_and_meta = 0u;
+
+    if (uint(pixel.x) >= viewport_width) {
+        gi_reservoirs_temp_ptr()[half_index] = out_res;
+        return;
+    }
+
+    uint packed_guide = guide_normal_block_image[pixel];
+    uint block_id;
+    float3 normal;
+    unpack_guide_normal_block(packed_guide, normal, block_id);
+    if (block_id == 0u) {
+        gi_reservoirs_temp_ptr()[half_index] = out_res;
+        return;
+    }
+
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float depth = depth_image.Load(int3(pixel, 0));
+    float3 world_position = reconstruct_world_position(
+        pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    if (!rt_within_radius(world_position)) {
+        gi_reservoirs_temp_ptr()[half_index] = out_res;
+        return;
+    }
+
+    GiReservoir curr_sample = curr_gi_reservoirs_ptr()[half_index];
+    float3 curr_radiance = min(radiance_image[half_pixel].rgb, float3(GI_RADIANCE_CLAMP));
+    curr_sample.radiance_rgb9e5 = pack_rgb9e5(curr_radiance);
+
+    float3 dummy_dir;
+    float dummy_dist;
+    float p_hat_curr = evaluate_gi_target_pdf(curr_sample, world_position, normal, dummy_dir, dummy_dist);
+    float w_sum = (p_hat_curr > 1e-6) ? gi_luminance(curr_radiance) : 0.0;
+    uint total_m = (curr_sample.hit_normal_flags & GI_FLAG_VALID) != 0u ? 1u : 0u;
+    uint age = 0u;
+    GiReservoir selected = curr_sample;
+    float selected_p_hat = p_hat_curr;
+
+    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u;
+    if (history_valid) {
+        float4 clip = mul(rt_globals.previous_view_projection_matrix, float4(world_position, 1.0));
+        if (clip.w > 0.0) {
+            float2 uv = clip.xy / clip.w * 0.5 + 0.5;
+            if (all(uv >= 0.0) && all(uv <= 1.0)) {
+                int2 base_prev_pixel = min(
+                    int2(uv * viewport_size),
+                    int2(int(viewport_width) - 1, int(viewport_height) - 1));
+                uint prev_frame_index = (frame_index ^ 1u) & 1u;
+                uint prev_parity = (uint(base_prev_pixel.y) ^ prev_frame_index) & 1u;
+                int2 prev_pixel = base_prev_pixel;
+                bool matched_guide = false;
+                if ((uint(base_prev_pixel.x) & 1u) == prev_parity) {
+                    uint prev_packed = prev_guide_normal_block_image[prev_pixel];
+                    uint prev_block_id;
+                    float3 prev_normal;
+                    unpack_guide_normal_block(prev_packed, prev_normal, prev_block_id);
+                    matched_guide = (prev_block_id == block_id && dot(prev_normal, normal) > GI_NORMAL_MIN_DOT);
+                } else {
+                    float subpixel_x = uv.x * viewport_size.x - float(base_prev_pixel.x) - 0.5;
+                    int preferred = (abs(subpixel_x) > 1e-3)
+                        ? (subpixel_x > 0.0 ? 1 : -1)
+                        : (((frame_index & 1u) != 0u) ? 1 : -1);
+                    int2 cand_a = int2(clamp(base_prev_pixel.x + preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
+                    uint packed_a = prev_guide_normal_block_image[cand_a];
+                    uint block_a;
+                    float3 norm_a;
+                    unpack_guide_normal_block(packed_a, norm_a, block_a);
+                    if ((uint(cand_a.x) & 1u) == prev_parity && block_a == block_id && dot(norm_a, normal) > GI_NORMAL_MIN_DOT) {
+                        prev_pixel = cand_a;
+                        matched_guide = true;
+                    } else {
+                        int2 cand_b = int2(clamp(base_prev_pixel.x - preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
+                        uint packed_b = prev_guide_normal_block_image[cand_b];
+                        uint block_b;
+                        float3 norm_b;
+                        unpack_guide_normal_block(packed_b, norm_b, block_b);
+                        if ((uint(cand_b.x) & 1u) == prev_parity && block_b == block_id && dot(norm_b, normal) > GI_NORMAL_MIN_DOT) {
+                            prev_pixel = cand_b;
+                            matched_guide = true;
+                        }
+                    }
+                }
+
+                if (matched_guide) {
+                    float prev_depth = prev_depth_image.Load(int3(prev_pixel, 0));
+                    float3 prev_world_pos = reconstruct_world_position(
+                        prev_pixel, prev_depth, viewport_size, rt_globals.prev_inv_view_projection_matrix);
+                    float self_dist = length(world_position - rt_globals.previous_camera_position.xyz);
+                    float prev_dist = length(prev_world_pos - rt_globals.previous_camera_position.xyz);
+                    if (abs(self_dist - prev_dist) <= GI_REL_DEPTH_TOLERANCE * max(self_dist, 1e-3)) {
+                        uint prev_half_idx = uint(prev_pixel.x >> 1) + uint(prev_pixel.y) * half_width;
+                        GiReservoir prev_res = prev_gi_reservoirs_ptr()[prev_half_idx];
+                        float prev_weight_y;
+                        uint prev_m;
+                        uint prev_age;
+                        unpack_gi_weight_meta(prev_res.weight_and_meta, prev_weight_y, prev_m, prev_age);
+                        if ((prev_res.hit_normal_flags & GI_FLAG_VALID) != 0u
+                            && prev_m > 0u
+                            && prev_age < GI_RESTIR_MAX_AGE
+                            && prev_weight_y > 0.0) {
+                            uint clamped_prev_m = min(prev_m, GI_RESTIR_MAX_M);
+                            float p_hat_prev = evaluate_gi_target_pdf(
+                                prev_res, world_position, normal, dummy_dir, dummy_dist);
+                            float jacobian = compute_gi_jacobian(prev_res, world_position, prev_world_pos);
+                            float w_prev = p_hat_prev * prev_weight_y * float(clamped_prev_m) * jacobian;
+                            if (w_prev > 0.0) {
+                                w_sum += w_prev;
+                                total_m += clamped_prev_m;
+                                uint seed = (uint(pixel.x) + uint(pixel.y) * viewport_width)
+                                    ^ (frame_index * 0x27D4EB2Du);
+                                float rand_val = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
+                                if (rand_val * w_sum <= w_prev) {
+                                    selected = prev_res;
+                                    selected_p_hat = p_hat_prev;
+                                    age = min(prev_age + 1u, GI_RESTIR_MAX_AGE);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    float final_weight = (total_m > 0u && selected_p_hat > 1e-6)
+        ? clamp(w_sum / (float(total_m) * selected_p_hat), 0.0, GI_WEIGHT_CLAMP)
+        : 0.0;
+    uint out_m = min(total_m, GI_RESTIR_MAX_M);
+    selected.weight_and_meta = pack_gi_weight_meta(final_weight, out_m, age);
+    gi_reservoirs_temp_ptr()[half_index] = selected;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) {
+        return;
+    }
+
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    uint x_parity = (dispatch_thread_id.y ^ frame_index) & 1u;
+    int2 pixel = int2(int(dispatch_thread_id.x * 2u + x_parity), int(dispatch_thread_id.y));
+    uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
+
+    GiReservoir center_res = gi_reservoirs_temp_ptr()[half_index];
+    if (uint(pixel.x) >= viewport_width) {
+        curr_gi_reservoirs_ptr()[half_index] = center_res;
+        return;
+    }
+
+    uint packed_guide = guide_normal_block_image[pixel];
+    uint block_id;
+    float3 normal;
+    unpack_guide_normal_block(packed_guide, normal, block_id);
+    if (block_id == 0u) {
+        curr_gi_reservoirs_ptr()[half_index] = center_res;
+        return;
+    }
+
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float depth = depth_image.Load(int3(pixel, 0));
+    float3 world_position = reconstruct_world_position(
+        pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    if (!rt_within_radius(world_position)) {
+        curr_gi_reservoirs_ptr()[half_index] = center_res;
+        return;
+    }
+
+    float center_weight_y;
+    uint center_m;
+    uint center_age;
+    unpack_gi_weight_meta(center_res.weight_and_meta, center_weight_y, center_m, center_age);
+
+    float3 sel_dir;
+    float sel_dist;
+    float center_p_hat = evaluate_gi_target_pdf(center_res, world_position, normal, sel_dir, sel_dist);
+    float w_sum = center_p_hat * center_weight_y * float(center_m);
+    uint total_m = center_m;
+    uint age = center_age;
+    GiReservoir selected = center_res;
+    float selected_p_hat = center_p_hat;
+    bool switched_from_neighbor = false;
+
+    float self_cam_dist = length(world_position - push_constants.camera_position);
+    uint base_seed = (uint(pixel.x) + uint(pixel.y) * viewport_width) ^ (frame_index * 0x85EBCA6Bu);
+
+    [unroll]
+    for (uint tap_idx = 0u; tap_idx < 3u; tap_idx++) {
+        uint tap_seed = pcg_hash(base_seed ^ (tap_idx * 0x9E3779B9u));
+        int ox = int(tap_seed % uint(GI_SPATIAL_RADIUS * 2 + 1)) - GI_SPATIAL_RADIUS;
+        int oy = int((tap_seed >> 8u) % uint(GI_SPATIAL_RADIUS * 2 + 1)) - GI_SPATIAL_RADIUS;
+        if (ox == 0 && oy == 0) continue;
+        int2 tap_half = int2(int(dispatch_thread_id.x) + ox, int(dispatch_thread_id.y) + oy);
+        if (tap_half.x < 0 || tap_half.x >= int(half_width) || tap_half.y < 0 || tap_half.y >= int(viewport_height)) {
+            continue;
+        }
+        uint tap_parity = (uint(tap_half.y) ^ frame_index) & 1u;
+        int2 tap_pixel = int2(tap_half.x * 2 + int(tap_parity), tap_half.y);
+        if (uint(tap_pixel.x) >= viewport_width) continue;
+
+        uint tap_packed = guide_normal_block_image[tap_pixel];
+        uint tap_block_id;
+        float3 tap_normal;
+        unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+        if (tap_block_id != block_id || dot(normal, tap_normal) <= GI_NORMAL_MIN_DOT) continue;
+
+        float tap_depth = depth_image.Load(int3(tap_pixel, 0));
+        float3 tap_world_pos = reconstruct_world_position(
+            tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+        float tap_cam_dist = length(tap_world_pos - push_constants.camera_position);
+        if (abs(self_cam_dist - tap_cam_dist) > GI_REL_DEPTH_TOLERANCE * max(self_cam_dist, 1e-3)) continue;
+
+        uint tap_half_idx = uint(tap_half.x) + uint(tap_half.y) * half_width;
+        GiReservoir tap_res = gi_reservoirs_temp_ptr()[tap_half_idx];
+        float tap_weight_y;
+        uint tap_m;
+        uint tap_age;
+        unpack_gi_weight_meta(tap_res.weight_and_meta, tap_weight_y, tap_m, tap_age);
+        if ((tap_res.hit_normal_flags & GI_FLAG_VALID) == 0u || tap_m == 0u || tap_weight_y <= 0.0) continue;
+
+        uint clamped_tap_m = min(tap_m, 4u);
+        float3 tap_dir;
+        float tap_dist;
+        float p_hat_tap = evaluate_gi_target_pdf(tap_res, world_position, normal, tap_dir, tap_dist);
+        float jacobian = compute_gi_jacobian(tap_res, world_position, tap_world_pos);
+        float w_tap = p_hat_tap * tap_weight_y * float(clamped_tap_m) * jacobian;
+        if (w_tap <= 0.0) continue;
+
+        w_sum += w_tap;
+        total_m += clamped_tap_m;
+        float rand_val = float(pcg_hash(tap_seed ^ 0x517CC1B7u)) * (1.0 / 4294967296.0);
+        if (rand_val * w_sum <= w_tap) {
+            selected = tap_res;
+            selected_p_hat = p_hat_tap;
+            sel_dir = tap_dir;
+            sel_dist = tap_dist;
+            age = tap_age;
+            switched_from_neighbor = true;
+        }
+    }
+
+    if (switched_from_neighbor) {
+        int3 own_voxel;
+        float3 ray_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
+        bool is_sky = (selected.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u;
+        float check_t_max = is_sky ? rt_globals.gi_parameters.y : max(sel_dist - 0.08, 0.02);
+        if ((is_sky || sel_dist > 0.15) && trace_occluded(ray_origin, sel_dir, check_t_max, own_voxel)) {
+            curr_gi_reservoirs_ptr()[half_index] = center_res;
+            return;
+        }
+    }
+
+    float final_weight = (total_m > 0u && selected_p_hat > 1e-6)
+        ? clamp(w_sum / (float(total_m) * selected_p_hat), 0.0, GI_WEIGHT_CLAMP)
+        : 0.0;
+    uint out_m = min(total_m, GI_RESTIR_MAX_M);
+    selected.weight_and_meta = pack_gi_weight_meta(final_weight, out_m, age);
+    curr_gi_reservoirs_ptr()[half_index] = selected;
+}

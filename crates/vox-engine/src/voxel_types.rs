@@ -60,9 +60,9 @@ pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 51;
 pub const PUSH_CONSTANTS_SIZE: u32 = 96;
 
 pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 14;
-pub const FRAME_PUSH_BINDING_GBUFFER0: u32 = 0;
-pub const FRAME_PUSH_BINDING_GBUFFER1: u32 = 1;
-pub const FRAME_PUSH_BINDING_GBUFFER2: u32 = 2;
+pub const FRAME_PUSH_BINDING_DEPTH: u32 = 0;
+pub const FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK: u32 = 1;
+pub const FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS: u32 = 2;
 pub const FRAME_PUSH_BINDING_RADIANCE: u32 = 3;
 pub const FRAME_PUSH_BINDING_HISTORY_A: u32 = 4;
 pub const FRAME_PUSH_BINDING_HISTORY_B: u32 = 5;
@@ -72,13 +72,14 @@ pub const FRAME_PUSH_BINDING_DIRECT_FILTERED: u32 = 8;
 pub const FRAME_PUSH_BINDING_HIZ_PYRAMID: u32 = 9;
 pub const FRAME_PUSH_BINDING_RT_GLOBALS: u32 = 10;
 pub const FRAME_PUSH_BINDING_HIZ_GLOBALS: u32 = 11;
-pub const FRAME_PUSH_BINDING_PREV_GBUFFER0: u32 = 12;
-pub const FRAME_PUSH_BINDING_PREV_GBUFFER1: u32 = 13;
+pub const FRAME_PUSH_BINDING_PREV_DEPTH: u32 = 12;
+pub const FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK: u32 = 13;
 
 pub const CHUNK_EMITTER_MASK_WORDS_PER_SLOT: usize = 33;
 pub const ENTITY_LIGHT_GRID_DIM_X: u32 = 64;
 pub const ENTITY_LIGHT_GRID_DIM_Y: u32 = 32;
 pub const ENTITY_LIGHT_GRID_DIM_Z: u32 = 64;
+pub const ENTITY_LIGHT_GRID_CELL_SIZE: i32 = 8;
 pub const ENTITY_LIGHT_GRID_CELL_COUNT: usize = 64 * 32 * 64;
 pub const MAX_ENTITY_LIGHT_GRID_INDICES: usize = 1048576;
 pub const LIGHT_ID_TABLE_CAPACITY: usize = 65536;
@@ -291,6 +292,72 @@ pub struct RtGlobals {
     pub light_grid_indices_address: u64,
     pub di_reservoirs_a_address: u64,
     pub di_reservoirs_b_address: u64,
+    pub inv_view_projection_matrix: [[f32; 4]; 4],
+    pub prev_inv_view_projection_matrix: [[f32; 4]; 4],
+    pub wf_ray_queue_address: u64,
+    pub wf_hit_queue_address: u64,
+    pub wf_shadow_queue_address: u64,
+    pub wf_counters_address: u64,
+    pub gi_reservoirs_a_address: u64,
+    pub gi_reservoirs_b_address: u64,
+    pub gi_reservoirs_temp_address: u64,
+    pub wf_padding_address: u64,
+}
+
+pub const WF_COUNTERS_BYTES: u64 = 64;
+pub const WF_RAY_DISPATCH_OFFSET: u64 = 16;
+pub const WF_HIT_DISPATCH_OFFSET: u64 = 32;
+pub const WF_SHADOW_DISPATCH_OFFSET: u64 = 48;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct WfRayItem {
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub origin_z: f32,
+    pub oct_dir: u32,
+    pub pixel_and_flags: u32,
+    pub throughput_rgb9e5: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct WfHitItem {
+    pub hit_x: f32,
+    pub hit_y: f32,
+    pub hit_z: f32,
+    pub t: f32,
+    pub normal_block: u32,
+    pub pixel_and_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct WfShadowRayItem {
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub origin_z: f32,
+    pub oct_dir: u32,
+    pub t_max: f32,
+    pub radiance_rgb9e5: u32,
+    pub pixel_and_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct WfQueueCounters {
+    pub words: [u32; 16],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct GiReservoir {
+    pub hit_x: f32,
+    pub hit_y: f32,
+    pub hit_z: f32,
+    pub hit_normal_flags: u32,
+    pub radiance_rgb9e5: u32,
+    pub weight_and_meta: u32,
 }
 
 #[repr(C)]
@@ -434,9 +501,18 @@ mod tests {
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
         assert_eq!(size_of::<LightGlobals>(), 176);
-        assert_eq!(size_of::<RtGlobals>(), 192);
+        assert_eq!(size_of::<RtGlobals>(), 384);
         assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
         assert_eq!(offset_of!(RtGlobals, light_state_address), 128);
+        assert_eq!(offset_of!(RtGlobals, inv_view_projection_matrix), 192);
+        assert_eq!(offset_of!(RtGlobals, prev_inv_view_projection_matrix), 256);
+        assert_eq!(offset_of!(RtGlobals, wf_ray_queue_address), 320);
+        assert_eq!(offset_of!(RtGlobals, gi_reservoirs_a_address), 352);
+        assert_eq!(size_of::<WfRayItem>(), 24);
+        assert_eq!(size_of::<WfHitItem>(), 24);
+        assert_eq!(size_of::<WfShadowRayItem>(), 28);
+        assert_eq!(size_of::<WfQueueCounters>(), 64);
+        assert_eq!(size_of::<GiReservoir>(), 24);
         assert_eq!(size_of::<HiZGlobals>(), 160);
         assert_eq!(offset_of!(HiZGlobals, hiz_dims), 64);
         assert_eq!(offset_of!(HiZGlobals, full_dims), 80);

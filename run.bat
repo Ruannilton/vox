@@ -38,7 +38,7 @@ for %%I in ("%IN_DIR%\*.slang") do (
                         if /I not "%%~nxI"=="worldgen_lod.slang" (
                             if /I not "%%~nxI"=="worldgen_probe.slang" (
                                 echo [BUILD] %%~nxI
-                                slangc "%%I" -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformArithmetic %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
+                                slangc "%%I" -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
                             )
                         )
                     )
@@ -49,7 +49,7 @@ for %%I in ("%IN_DIR%\*.slang") do (
 )
 
 echo [BUILD] rt.slang (VS-24)
-slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_trace -entry rt_accumulate_a -entry rt_accumulate_b -entry rt_denoise_a1 -entry rt_denoise_a2 -entry rt_denoise_a3 -entry rt_denoise_b1 -entry rt_denoise_b2 -entry rt_denoise_b3 || exit /b 1
+slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_denoise_0 -entry rt_denoise_1 -entry rt_denoise_2 || exit /b 1
 
 echo.
 echo Compilando ferramentas de mods e .vpack (VS-33)...

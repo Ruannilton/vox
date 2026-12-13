@@ -37,6 +37,26 @@ impl FrameGraph {
         infer_barriers(self, transient_pool.as_deref_mut());
         (CompileError::None, blocks, unaliased_bytes, aliased_bytes)
     }
+
+    pub fn compile_vulkan(
+        &mut self,
+        device: &ash::Device,
+        allocator: &vk_mem::Allocator,
+        transient_pool: &mut TransientResourcePool,
+    ) -> Result<(), CompileError> {
+        let error = compile_topology_and_lifetimes(self);
+        if error != CompileError::None {
+            return Err(error);
+        }
+        if transient_pool
+            .materialize_vulkan(device, allocator, self)
+            .is_err()
+        {
+            return Err(CompileError::InvalidHandle);
+        }
+        infer_barriers(self, Some(transient_pool));
+        Ok(())
+    }
 }
 
 fn compile_topology_and_lifetimes(frame_graph: &mut FrameGraph) -> CompileError {

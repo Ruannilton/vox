@@ -4,10 +4,10 @@ use crate::config::Config;
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::{
-    CHUNK_SIZE, ChunkCoordinate, ENTITY_LIGHT_GRID_CELL_COUNT, ENTITY_LIGHT_GRID_DIM_X,
-    ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID, LIGHT_GRID_DIM_X,
-    LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR,
-    LIGHT_SUN_DIRECTION, LightGlobals, LightInstance,
+    CHUNK_SIZE, ChunkCoordinate, ENTITY_LIGHT_GRID_CELL_COUNT, ENTITY_LIGHT_GRID_CELL_SIZE,
+    ENTITY_LIGHT_GRID_DIM_X, ENTITY_LIGHT_GRID_DIM_Y, ENTITY_LIGHT_GRID_DIM_Z, GRID_SLOT_INVALID,
+    LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON, LIGHT_SKY_ZENITH,
+    LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightGlobals, LightInstance,
 };
 
 const LIGHT_AO_STRENGTH: f32 = 1.0;
@@ -16,7 +16,6 @@ const LIGHT_TORCH_RADIUS: f32 = 14.0;
 const LIGHT_TORCH_COLOR: [f32; 3] = [1.0, 0.75, 0.45];
 const LIGHT_TYPE_POINT: u32 = 0;
 const LIGHT_FLAG_CAST_SHADOWS: u32 = 1 << 4;
-const ENTITY_LIGHT_GRID_CELL_SIZE: i32 = 4;
 const ENTITY_LIGHT_GLOBAL_FLAG_ENABLED: u32 = 1 << 0;
 const ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR: u32 = 1 << 1;
 const ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT: u32 = 1 << 2;
@@ -200,5 +199,21 @@ mod tests {
             light_pack_grid_slots(u32::MAX, u32::MAX),
             GRID_SLOT_INVALID | (GRID_SLOT_INVALID << 16)
         );
+
+        let camera_position = [2048.0f32, 145.0f32, -1024.0f32];
+        let origin_cell = [
+            floor_div_i32(camera_position[0].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
+                - (ENTITY_LIGHT_GRID_DIM_X as i32) / 2,
+            floor_div_i32(camera_position[1].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
+                - (ENTITY_LIGHT_GRID_DIM_Y as i32) / 2,
+            floor_div_i32(camera_position[2].floor() as i32, ENTITY_LIGHT_GRID_CELL_SIZE)
+                - (ENTITY_LIGHT_GRID_DIM_Z as i32) / 2,
+            ENTITY_LIGHT_GRID_CELL_SIZE,
+        ];
+        assert_eq!(origin_cell[3], 8);
+        let cell_x = floor_div_i32(camera_position[0].floor() as i32, origin_cell[3]) - origin_cell[0];
+        let cell_y = floor_div_i32(camera_position[1].floor() as i32, origin_cell[3]) - origin_cell[1];
+        let cell_z = floor_div_i32(camera_position[2].floor() as i32, origin_cell[3]) - origin_cell[2];
+        assert_eq!([cell_x, cell_y, cell_z], [32, 16, 32]);
     }
 }

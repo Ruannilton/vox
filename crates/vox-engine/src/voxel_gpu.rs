@@ -476,21 +476,23 @@ impl VoxelGpu {
             }
         }
 
+        let rt_globals_alignment =
+            (size_of::<RtGlobals>() as vk::DeviceSize).div_ceil(alignment) * alignment;
         let rt_globals_ubo = GpuBuffer::create_host_sequential(
             gpu,
-            (config.frames_in_flight as u64) * alignment,
+            (config.frames_in_flight as u64) * rt_globals_alignment,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
         )?;
         unsafe {
             ptr::write_bytes(
                 rt_globals_ubo.mapped_ptr,
                 0,
-                (config.frames_in_flight as usize) * (alignment as usize),
+                (config.frames_in_flight as usize) * (rt_globals_alignment as usize),
             );
             for frame_slot in 0..config.frames_in_flight as usize {
                 let dst = rt_globals_ubo
                     .mapped_ptr
-                    .add(frame_slot * alignment as usize)
+                    .add(frame_slot * rt_globals_alignment as usize)
                     as *mut RtGlobals;
                 *dst = RtGlobals::default();
             }
@@ -754,7 +756,7 @@ impl VoxelGpu {
             chunk_emitter_masks,
             dummy_buffer,
             rt_globals_ubo,
-            rt_globals_alignment: alignment,
+            rt_globals_alignment,
             hiz_globals_ubo,
             hiz_globals_alignment: alignment,
             hiz_rejected_dummy,

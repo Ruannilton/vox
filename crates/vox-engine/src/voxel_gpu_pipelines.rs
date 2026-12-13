@@ -10,9 +10,8 @@ use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::DESCRIPTOR_SET_BINDING_COUNT;
 use crate::vulkan::GpuContext;
 
-pub const RT_GBUFFER0_FORMAT: vk::Format = vk::Format::R32G32B32A32_SFLOAT;
-pub const RT_GBUFFER1_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
-pub const RT_GBUFFER2_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+pub const RT_GUIDE_NORMAL_BLOCK_FORMAT: vk::Format = vk::Format::R32_UINT;
+pub const RT_ALBEDO_ROUGHNESS_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
 pub(crate) fn init_pipelines_and_descriptors(
     gpu: &GpuContext,
@@ -332,7 +331,7 @@ fn create_mesh_pipeline(
             .name(fragment_entry),
     ];
 
-    let gbuffer_formats = [RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT];
+    let gbuffer_formats = [RT_GUIDE_NORMAL_BLOCK_FORMAT, RT_ALBEDO_ROUGHNESS_FORMAT];
     let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
         .color_attachment_formats(&gbuffer_formats)
         .depth_attachment_format(gpu.depth_format);
@@ -353,10 +352,8 @@ fn create_mesh_pipeline(
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
         .depth_write_enable(true)
-        .depth_compare_op(vk::CompareOp::LESS);
+        .depth_compare_op(vk::CompareOp::GREATER);
     let blend_attachments = [
-        vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA),
         vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA),
         vk::PipelineColorBlendAttachmentState::default()

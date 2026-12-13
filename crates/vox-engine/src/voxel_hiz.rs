@@ -137,7 +137,7 @@ impl VoxelHiZ {
             create_hiz_compute_pipeline(gpu, shader_module, c"hiz_downsample")?;
 
         let mut reduction_info = vk::SamplerReductionModeCreateInfo::default()
-            .reduction_mode(vk::SamplerReductionMode::MAX);
+            .reduction_mode(vk::SamplerReductionMode::MIN);
         let mut minmax_info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
             .min_filter(vk::Filter::LINEAR)
@@ -528,8 +528,8 @@ fn create_pyramid_resources(
             .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
             .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
         let dep_in = vk::DependencyInfo::default().image_memory_barriers(&to_clear);
-        let one_clear = vk::ClearColorValue {
-            float32: [1.0, 1.0, 1.0, 1.0],
+        let zero_clear = vk::ClearColorValue {
+            float32: [0.0, 0.0, 0.0, 0.0],
         };
         let to_read = [vk::ImageMemoryBarrier2::default()
             .image(pyramid_image.image)
@@ -547,7 +547,7 @@ fn create_pyramid_resources(
                 cmd,
                 pyramid_image.image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &one_clear,
+                &zero_clear,
                 &[full_range],
             );
             device.cmd_pipeline_barrier2(cmd, &dep_out);

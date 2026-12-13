@@ -2,29 +2,35 @@ use std::mem::size_of;
 
 use ash::vk;
 use glam::Mat4;
-use tracing::error;
+use tracing::{error, info};
 use vox_framegraph::{
-    CompileError, ExecutorHooks, FrameGraph, QueueType, ResourceUsage, push_descriptors,
+    BufferDesc, CompileError, ExecutorHooks, FrameGraph, ImageDesc, QueueType, ResourceUsage,
+    TransientResourcePool, get_buffer_address, push_descriptors,
 };
 
 use crate::config::Config;
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
-use crate::voxel_gpu_pipelines::{RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT};
+use crate::voxel_gpu_pipelines::{RT_ALBEDO_ROUGHNESS_FORMAT, RT_GUIDE_NORMAL_BLOCK_FORMAT};
 use crate::voxel_hiz::VoxelHiZ;
 use crate::voxel_light::update_light_globals;
-use crate::voxel_rt::{RT_CAMERA_CUT_DISTANCE_SQUARED, RT_HDR_FORMAT, VoxelRt};
+use crate::voxel_rt::{
+    RT_CAMERA_CUT_DISTANCE_SQUARED, VoxelRt, select_compact_hdr_format,
+};
 use crate::voxel_types::{
     COARSE_WORK_QUEUE_STATE_WORDS, ENTITY_LIGHT_GRID_CELL_COUNT,
+    FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
     FRAME_PUSH_BINDING_DIRECT_FILTERED, FRAME_PUSH_BINDING_DIRECT_RADIANCE,
-    FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GBUFFER0, FRAME_PUSH_BINDING_GBUFFER1,
-    FRAME_PUSH_BINDING_GBUFFER2, FRAME_PUSH_BINDING_HISTORY_A, FRAME_PUSH_BINDING_HISTORY_B,
-    FRAME_PUSH_BINDING_HIZ_GLOBALS, FRAME_PUSH_BINDING_HIZ_PYRAMID,
-    FRAME_PUSH_BINDING_PREV_GBUFFER0, FRAME_PUSH_BINDING_PREV_GBUFFER1,
-    FRAME_PUSH_BINDING_RADIANCE, FRAME_PUSH_BINDING_RT_GLOBALS, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS, HiZGlobals,
-    LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH, RtGlobals,
-    VoxelPushConstants, WORK_QUEUE_INDIRECT_X_WORD, WORK_QUEUE_STATE_WORDS,
+    FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK,
+    FRAME_PUSH_BINDING_HISTORY_A, FRAME_PUSH_BINDING_HISTORY_B, FRAME_PUSH_BINDING_HIZ_GLOBALS,
+    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_PREV_DEPTH,
+    FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RADIANCE,
+    FRAME_PUSH_BINDING_RT_GLOBALS, GiReservoir, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS,
+    HiZGlobals, LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH,
+    RtGlobals, VoxelPushConstants, WF_COUNTERS_BYTES, WF_HIT_DISPATCH_OFFSET,
+    WF_RAY_DISPATCH_OFFSET, WF_SHADOW_DISPATCH_OFFSET, WORK_QUEUE_INDIRECT_X_WORD,
+    WORK_QUEUE_STATE_WORDS, WfHitItem, WfRayItem, WfShadowRayItem,
 };
 use crate::vulkan::{GpuContext, GpuImage, submit_one_time_graphics};
 
@@ -51,12 +57,16 @@ pub const TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL: u32 = 18;
 pub const TELEMETRY_TAG_DIRECT_SPATIAL: u32 = 19;
 pub const TELEMETRY_TAG_DIRECT_ATROUS_BEGIN: u32 = 20;
 pub const TELEMETRY_TAG_DIRECT_ATROUS_END: u32 = 21;
-pub const TELEMETRY_TAG_RT_TRACE: u32 = 22;
-pub const TELEMETRY_TAG_RT_ACCUMULATE: u32 = 23;
+pub const TELEMETRY_TAG_WF_RAYGEN: u32 = 22;
+pub const TELEMETRY_TAG_WF_INTERSECT: u32 = 23;
 pub const TELEMETRY_TAG_RT_DENOISE_BEGIN: u32 = 24;
 pub const TELEMETRY_TAG_RT_DENOISE_END: u32 = 25;
 pub const TELEMETRY_TAG_COMPOSITE: u32 = 26;
 pub const TELEMETRY_TAG_UI_PASS: u32 = 27;
+pub const TELEMETRY_TAG_WF_HIT_SHADE: u32 = 28;
+pub const TELEMETRY_TAG_WF_SHADOW_TRAVERSE: u32 = 29;
+pub const TELEMETRY_TAG_GI_RESTIR_TEMPORAL: u32 = 30;
+pub const TELEMETRY_TAG_GI_RESTIR_SPATIAL: u32 = 31;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -65,14 +75,10 @@ const ENTITY_LIGHT_ALLOCATE_GROUPS: u32 = 512;
 
 pub struct RenderTargets {
     pub extent: vk::Extent2D,
-    pub depth_buffer: GpuImage,
-    pub gbuffer0: [GpuImage; 2],
-    pub gbuffer1: [GpuImage; 2],
-    pub gbuffer2: GpuImage,
-    pub rt_radiance: GpuImage,
-    pub rt_filtered_output: GpuImage,
-    pub direct_radiance: GpuImage,
-    pub direct_filtered: GpuImage,
+    pub depth_buffer: [GpuImage; 2],
+    pub guide_normal_block: [GpuImage; 2],
+    pub albedo_roughness: GpuImage,
+    pub hdr_intermediate_format: vk::Format,
 }
 
 pub struct WorldFrameInput<'a> {
@@ -82,6 +88,7 @@ pub struct WorldFrameInput<'a> {
     pub entity_light: &'a mut VoxelEntityLight,
     pub voxel_rt: &'a mut VoxelRt,
     pub render_targets: &'a RenderTargets,
+    pub transient_pool: &'a mut TransientResourcePool,
     pub config: &'a Config,
     pub command_buffer: vk::CommandBuffer,
     pub frame_index: u32,
@@ -107,24 +114,38 @@ impl RenderTargets {
     ) -> ash::prelude::VkResult<Self> {
         let width = extent.width.max(1);
         let height = extent.height.max(1);
+        let hdr_intermediate_format = select_compact_hdr_format(gpu);
 
-        let depth_buffer = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            gpu.depth_format,
-            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
-            vk::ImageAspectFlags::DEPTH,
-        )?;
+        let depth_usage = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_DST;
+        let depth_buffer = [
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                gpu.depth_format,
+                depth_usage,
+                vk::ImageAspectFlags::DEPTH,
+            )?,
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                gpu.depth_format,
+                depth_usage,
+                vk::ImageAspectFlags::DEPTH,
+            )?,
+        ];
         let gbuffer_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let gbuffer0 = [
+        let guide_normal_block = [
             GpuImage::create_2d(
                 gpu,
                 width,
                 height,
-                RT_GBUFFER0_FORMAT,
+                RT_GUIDE_NORMAL_BLOCK_FORMAT,
                 gbuffer_usage,
                 vk::ImageAspectFlags::COLOR,
             )?,
@@ -132,110 +153,81 @@ impl RenderTargets {
                 gpu,
                 width,
                 height,
-                RT_GBUFFER0_FORMAT,
-                gbuffer_usage,
-                vk::ImageAspectFlags::COLOR,
-            )?,
-        ];
-        let gbuffer1 = [
-            GpuImage::create_2d(
-                gpu,
-                width,
-                height,
-                RT_GBUFFER1_FORMAT,
-                gbuffer_usage,
-                vk::ImageAspectFlags::COLOR,
-            )?,
-            GpuImage::create_2d(
-                gpu,
-                width,
-                height,
-                RT_GBUFFER1_FORMAT,
+                RT_GUIDE_NORMAL_BLOCK_FORMAT,
                 gbuffer_usage,
                 vk::ImageAspectFlags::COLOR,
             )?,
         ];
-        let gbuffer2 = GpuImage::create_2d(
+        let albedo_roughness = GpuImage::create_2d(
             gpu,
             width,
             height,
-            RT_GBUFFER2_FORMAT,
+            RT_ALBEDO_ROUGHNESS_FORMAT,
             gbuffer_usage,
             vk::ImageAspectFlags::COLOR,
         )?;
-        let hdr_usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
-        let rt_radiance = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_HDR_FORMAT,
-            hdr_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-        let rt_filtered_output = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_HDR_FORMAT,
-            hdr_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-        let direct_radiance = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_HDR_FORMAT,
-            hdr_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-        let direct_filtered = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_HDR_FORMAT,
-            hdr_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
 
-        let range = vk::ImageSubresourceRange::default()
+        let color_range = vk::ImageSubresourceRange::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .base_mip_level(0)
             .level_count(1)
             .base_array_layer(0)
             .layer_count(1);
+        let depth_range = vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::DEPTH)
+            .base_mip_level(0)
+            .level_count(1)
+            .base_array_layer(0)
+            .layer_count(1);
         submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| {
-            let images = [
-                gbuffer0[0].image,
-                gbuffer0[1].image,
-                gbuffer1[0].image,
-                gbuffer1[1].image,
-                rt_radiance.image,
-                rt_filtered_output.image,
-                direct_radiance.image,
-                direct_filtered.image,
+            let color_images = [
+                guide_normal_block[0].image,
+                guide_normal_block[1].image,
+                albedo_roughness.image,
             ];
-            let to_clear: Vec<vk::ImageMemoryBarrier2<'_>> = images
-                .iter()
-                .map(|&image| {
+            let depth_images = [depth_buffer[0].image, depth_buffer[1].image];
+            let mut to_clear: Vec<vk::ImageMemoryBarrier2<'_>> =
+                Vec::with_capacity(color_images.len() + depth_images.len());
+            for &image in &color_images {
+                to_clear.push(
                     vk::ImageMemoryBarrier2::default()
                         .image(image)
-                        .subresource_range(range)
+                        .subresource_range(color_range)
                         .old_layout(vk::ImageLayout::UNDEFINED)
                         .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                         .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
-                        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                })
-                .collect();
-            let dep_in = vk::DependencyInfo::default().image_memory_barriers(&to_clear);
-            let zero = vk::ClearColorValue {
-                float32: [0.0, 0.0, 0.0, 0.0],
-            };
-            let to_general: Vec<vk::ImageMemoryBarrier2<'_>> = images
-                .iter()
-                .map(|&image| {
+                        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
+                );
+            }
+            for &image in &depth_images {
+                to_clear.push(
                     vk::ImageMemoryBarrier2::default()
                         .image(image)
-                        .subresource_range(range)
+                        .subresource_range(depth_range)
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                        .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
+                        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
+                );
+            }
+            let dep_in = vk::DependencyInfo::default().image_memory_barriers(&to_clear);
+            let zero_uint = vk::ClearColorValue {
+                uint32: [0, 0, 0, 0],
+            };
+            let zero_float = vk::ClearColorValue {
+                float32: [0.0, 0.0, 0.0, 0.0],
+            };
+            let clear_depth = vk::ClearDepthStencilValue {
+                depth: 0.0,
+                stencil: 0,
+            };
+            let mut to_ready: Vec<vk::ImageMemoryBarrier2<'_>> =
+                Vec::with_capacity(color_images.len() + depth_images.len());
+            for &image in &color_images {
+                to_ready.push(
+                    vk::ImageMemoryBarrier2::default()
+                        .image(image)
+                        .subresource_range(color_range)
                         .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                         .new_layout(vk::ImageLayout::GENERAL)
                         .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
@@ -244,35 +236,70 @@ impl RenderTargets {
                         .dst_access_mask(
                             vk::AccessFlags2::SHADER_STORAGE_READ
                                 | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                        )
-                })
-                .collect();
-            let dep_out = vk::DependencyInfo::default().image_memory_barriers(&to_general);
+                        ),
+                );
+            }
+            for &image in &depth_images {
+                to_ready.push(
+                    vk::ImageMemoryBarrier2::default()
+                        .image(image)
+                        .subresource_range(depth_range)
+                        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
+                        .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ),
+                );
+            }
+            let dep_out = vk::DependencyInfo::default().image_memory_barriers(&to_ready);
             unsafe {
                 device.cmd_pipeline_barrier2(cmd, &dep_in);
-                for &image in &images {
-                    device.cmd_clear_color_image(
+                device.cmd_clear_color_image(
+                    cmd,
+                    guide_normal_block[0].image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &zero_uint,
+                    &[color_range],
+                );
+                device.cmd_clear_color_image(
+                    cmd,
+                    guide_normal_block[1].image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &zero_uint,
+                    &[color_range],
+                );
+                device.cmd_clear_color_image(
+                    cmd,
+                    albedo_roughness.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &zero_float,
+                    &[color_range],
+                );
+                for &image in &depth_images {
+                    device.cmd_clear_depth_stencil_image(
                         cmd,
                         image,
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                        &zero,
-                        &[range],
+                        &clear_depth,
+                        &[depth_range],
                     );
                 }
                 device.cmd_pipeline_barrier2(cmd, &dep_out);
             }
         })?;
 
+        info!(
+            "RenderTargets criados: {}x{}, guide_gbuffer=depth[2]+R32U[2]+RGBA8, hdr_intermediate={:?}",
+            width, height, hdr_intermediate_format
+        );
+
         Ok(Self {
             extent: vk::Extent2D { width, height },
             depth_buffer,
-            gbuffer0,
-            gbuffer1,
-            gbuffer2,
-            rt_radiance,
-            rt_filtered_output,
-            direct_radiance,
-            direct_filtered,
+            guide_normal_block,
+            albedo_roughness,
+            hdr_intermediate_format,
         })
     }
 
@@ -288,16 +315,11 @@ impl RenderTargets {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
-        self.direct_filtered.destroy(gpu);
-        self.direct_radiance.destroy(gpu);
-        self.rt_filtered_output.destroy(gpu);
-        self.rt_radiance.destroy(gpu);
-        self.gbuffer2.destroy(gpu);
-        self.gbuffer1[1].destroy(gpu);
-        self.gbuffer1[0].destroy(gpu);
-        self.gbuffer0[1].destroy(gpu);
-        self.gbuffer0[0].destroy(gpu);
-        self.depth_buffer.destroy(gpu);
+        self.albedo_roughness.destroy(gpu);
+        self.guide_normal_block[1].destroy(gpu);
+        self.guide_normal_block[0].destroy(gpu);
+        self.depth_buffer[1].destroy(gpu);
+        self.depth_buffer[0].destroy(gpu);
     }
 }
 
@@ -331,6 +353,9 @@ where
     if has_world {
         input.voxel_rt.check_camera_cut(input.camera_position);
     }
+    if input.edit_job_count > 0 {
+        input.voxel_rt.invalidate_history();
+    }
 
     update_light_globals(
         input.voxel_gpu,
@@ -354,15 +379,8 @@ where
         input.gpu.device_sampler_filter_minmax_supported,
         input.extent,
     );
+    let inv_view_projection = input.view_projection.inverse();
     let light_addresses = input.entity_light.light_addresses(input.gpu, frame_slot);
-    input.voxel_rt.update_globals(
-        input.voxel_gpu,
-        input.config,
-        frame_slot,
-        input.extent,
-        input.tick,
-        light_addresses,
-    );
 
     let highlight_offset = (input.voxel_gpu.target_highlight_alignment as u32) * frame_slot;
     let light_offset = (input.voxel_gpu.light_globals_alignment as u32) * frame_slot;
@@ -413,22 +431,6 @@ where
     };
 
     let rt_history_index = input.voxel_rt.history_index;
-    let (history_in_img, history_in_view, history_out_img, history_out_view) =
-        if rt_history_index == 0 {
-            (
-                input.voxel_rt.history_a.image,
-                input.voxel_rt.history_a.view,
-                input.voxel_rt.history_b.image,
-                input.voxel_rt.history_b.view,
-            )
-        } else {
-            (
-                input.voxel_rt.history_b.image,
-                input.voxel_rt.history_b.view,
-                input.voxel_rt.history_a.image,
-                input.voxel_rt.history_a.view,
-            )
-        };
 
     let rejected_frame = &input.voxel_hiz.rejected_frames[frame_slot as usize];
     let entity_frame = &input.entity_light.frame_buffers[frame_slot as usize];
@@ -599,10 +601,12 @@ where
         1,
         vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
+    let gbuffer_current = (rt_history_index as usize) & 1;
+    let gbuffer_previous = 1 - gbuffer_current;
     let mut depth_buffer = graph.import_image(
         "depth_buffer",
-        input.render_targets.depth_buffer.image,
-        input.render_targets.depth_buffer.view,
+        input.render_targets.depth_buffer[gbuffer_current].image,
+        input.render_targets.depth_buffer[gbuffer_current].view,
         input.gpu.depth_format,
         screen_extent,
         vk::ImageAspectFlags::DEPTH,
@@ -610,15 +614,27 @@ where
         1,
         1,
         vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
-            | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS
+            | vk::PipelineStageFlags2::COMPUTE_SHADER
+            | vk::PipelineStageFlags2::FRAGMENT_SHADER,
     );
-    let gbuffer_current = (rt_history_index as usize) & 1;
-    let gbuffer_previous = 1 - gbuffer_current;
-    let mut gbuffer0 = graph.import_image(
-        "gbuffer0",
-        input.render_targets.gbuffer0[gbuffer_current].image,
-        input.render_targets.gbuffer0[gbuffer_current].view,
-        RT_GBUFFER0_FORMAT,
+    let prev_depth = graph.import_image(
+        "prev_depth",
+        input.render_targets.depth_buffer[gbuffer_previous].image,
+        input.render_targets.depth_buffer[gbuffer_previous].view,
+        input.gpu.depth_format,
+        screen_extent,
+        vk::ImageAspectFlags::DEPTH,
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        1,
+        1,
+        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+    );
+    let mut guide_normal_block = graph.import_image(
+        "guide_normal_block",
+        input.render_targets.guide_normal_block[gbuffer_current].image,
+        input.render_targets.guide_normal_block[gbuffer_current].view,
+        RT_GUIDE_NORMAL_BLOCK_FORMAT,
         screen_extent,
         vk::ImageAspectFlags::COLOR,
         vk::ImageLayout::UNDEFINED,
@@ -628,127 +644,167 @@ where
             | vk::PipelineStageFlags2::FRAGMENT_SHADER
             | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
     );
-    let mut gbuffer1 = graph.import_image(
-        "gbuffer1",
-        input.render_targets.gbuffer1[gbuffer_current].image,
-        input.render_targets.gbuffer1[gbuffer_current].view,
-        RT_GBUFFER1_FORMAT,
+    let prev_guide_normal_block = graph.import_image(
+        "prev_guide_normal_block",
+        input.render_targets.guide_normal_block[gbuffer_previous].image,
+        input.render_targets.guide_normal_block[gbuffer_previous].view,
+        RT_GUIDE_NORMAL_BLOCK_FORMAT,
+        screen_extent,
+        vk::ImageAspectFlags::COLOR,
+        vk::ImageLayout::GENERAL,
+        1,
+        1,
+        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+    );
+    let mut albedo_roughness = graph.import_image(
+        "albedo_roughness",
+        input.render_targets.albedo_roughness.image,
+        input.render_targets.albedo_roughness.view,
+        RT_ALBEDO_ROUGHNESS_FORMAT,
         screen_extent,
         vk::ImageAspectFlags::COLOR,
         vk::ImageLayout::UNDEFINED,
         1,
         1,
-        vk::PipelineStageFlags2::COMPUTE_SHADER
+        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
             | vk::PipelineStageFlags2::FRAGMENT_SHADER
-            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+            | vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
-    let prev_gbuffer0 = graph.import_image(
-        "prev_gbuffer0",
-        input.render_targets.gbuffer0[gbuffer_previous].image,
-        input.render_targets.gbuffer0[gbuffer_previous].view,
-        RT_GBUFFER0_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
-    let prev_gbuffer1 = graph.import_image(
-        "prev_gbuffer1",
-        input.render_targets.gbuffer1[gbuffer_previous].image,
-        input.render_targets.gbuffer1[gbuffer_previous].view,
-        RT_GBUFFER1_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
-    let mut gbuffer2 = graph.import_image(
-        "gbuffer2",
-        input.render_targets.gbuffer2.image,
-        input.render_targets.gbuffer2.view,
-        RT_GBUFFER2_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::UNDEFINED,
-        1,
-        1,
-        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-    );
-    let mut rt_radiance = graph.import_image(
+    let hdr_format = input.render_targets.hdr_intermediate_format;
+    let half_screen_extent = vk::Extent3D {
+        width: screen_extent.width.div_ceil(2).max(1),
+        height: screen_extent.height,
+        depth: 1,
+    };
+    let half_pixels = (half_screen_extent.width as u64) * (half_screen_extent.height as u64);
+    let mut rt_radiance = graph.create_image(
         "rt_radiance",
-        input.render_targets.rt_radiance.image,
-        input.render_targets.rt_radiance.view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
+        ImageDesc {
+            extent: half_screen_extent,
+            format: hdr_format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        },
+        0,
+        0,
+    );
+    let mut rt_denoise_scratch = graph.create_image(
+        "rt_denoise_scratch",
+        ImageDesc {
+            extent: screen_extent,
+            format: hdr_format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        },
+        0,
+        0,
+    );
+    let gi_res_a = graph.import_buffer(
+        "gi_reservoirs_a",
+        input.voxel_rt.gi_reservoirs_a.handle,
+        input.voxel_rt.gi_reservoirs_a.size,
         vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
-    let mut rt_history_in = graph.import_image(
-        "rt_history_in",
-        history_in_img,
-        history_in_view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
+    let gi_res_b = graph.import_buffer(
+        "gi_reservoirs_b",
+        input.voxel_rt.gi_reservoirs_b.handle,
+        input.voxel_rt.gi_reservoirs_b.size,
         vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
-    let mut rt_history_out = graph.import_image(
-        "rt_history_out",
-        history_out_img,
-        history_out_view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
+    let (prev_gi_reservoirs, mut curr_gi_reservoirs) = if rt_history_index == 0 {
+        (gi_res_a, gi_res_b)
+    } else {
+        (gi_res_b, gi_res_a)
+    };
+    let mut wf_ray_queue = graph.create_buffer(
+        "wf_ray_queue",
+        BufferDesc {
+            size: (half_pixels * (size_of::<WfRayItem>() as u64)).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
     );
-    let mut rt_filtered_output = graph.import_image(
+    let mut wf_hit_queue = graph.create_buffer(
+        "wf_hit_queue",
+        BufferDesc {
+            size: (half_pixels * (size_of::<WfHitItem>() as u64)).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let mut wf_shadow_queue = graph.create_buffer(
+        "wf_shadow_queue",
+        BufferDesc {
+            size: (half_pixels * (size_of::<WfShadowRayItem>() as u64)).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let mut gi_reservoirs_temp = graph.create_buffer(
+        "gi_reservoirs_temp",
+        BufferDesc {
+            size: (half_pixels * (size_of::<GiReservoir>() as u64)).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let mut wf_counters = graph.create_buffer(
+        "wf_counters",
+        BufferDesc {
+            size: WF_COUNTERS_BYTES,
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        },
+        0,
+    );
+    let wf_ray_handle_bda = wf_ray_queue;
+    let wf_hit_handle_bda = wf_hit_queue;
+    let wf_shadow_handle_bda = wf_shadow_queue;
+    let wf_counters_handle_bda = wf_counters;
+    let gi_temp_handle_bda = gi_reservoirs_temp;
+    let mut rt_filtered_output = graph.create_image(
         "rt_filtered_output",
-        input.render_targets.rt_filtered_output.image,
-        input.render_targets.rt_filtered_output.view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        ImageDesc {
+            extent: screen_extent,
+            format: hdr_format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        },
+        0,
+        0,
     );
-    let mut direct_radiance = graph.import_image(
+    let mut direct_radiance = graph.create_image(
         "direct_radiance",
-        input.render_targets.direct_radiance.image,
-        input.render_targets.direct_radiance.view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        ImageDesc {
+            extent: screen_extent,
+            format: hdr_format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        },
+        0,
+        0,
     );
-    let mut direct_filtered = graph.import_image(
+    let mut direct_filtered = graph.create_image(
         "direct_filtered",
-        input.render_targets.direct_filtered.image,
-        input.render_targets.direct_filtered.view,
-        RT_HDR_FORMAT,
-        screen_extent,
-        vk::ImageAspectFlags::COLOR,
-        vk::ImageLayout::GENERAL,
-        1,
-        1,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
+        ImageDesc {
+            extent: screen_extent,
+            format: hdr_format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            aspect: vk::ImageAspectFlags::COLOR,
+            mip_levels: 1,
+            array_layers: 1,
+        },
+        0,
+        0,
     );
     let mut swapchain = graph.import_image(
         "swapchain",
@@ -1213,25 +1269,22 @@ where
             false,
             TELEMETRY_TAG_DRAW_MESH_P1,
         );
-        gbuffer0 = graph.attach_color(
+        let clear_uint_zero = vk::ClearValue {
+            color: vk::ClearColorValue {
+                uint32: [0, 0, 0, 0],
+            },
+        };
+        guide_normal_block = graph.attach_color(
             draw_mesh_p1,
-            gbuffer0,
+            guide_normal_block,
             vk::AttachmentLoadOp::CLEAR,
             vk::AttachmentStoreOp::STORE,
-            clear_zero,
+            clear_uint_zero,
             false,
         );
-        gbuffer1 = graph.attach_color(
+        albedo_roughness = graph.attach_color(
             draw_mesh_p1,
-            gbuffer1,
-            vk::AttachmentLoadOp::CLEAR,
-            vk::AttachmentStoreOp::STORE,
-            clear_zero,
-            false,
-        );
-        gbuffer2 = graph.attach_color(
-            draw_mesh_p1,
-            gbuffer2,
+            albedo_roughness,
             vk::AttachmentLoadOp::CLEAR,
             vk::AttachmentStoreOp::STORE,
             clear_zero,
@@ -1244,7 +1297,7 @@ where
             vk::AttachmentStoreOp::STORE,
             vk::ClearValue {
                 depth_stencil: vk::ClearDepthStencilValue {
-                    depth: 1.0,
+                    depth: 0.0,
                     stencil: 0,
                 },
             },
@@ -1297,7 +1350,13 @@ where
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
                     let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
-                    hiz.record_mip_chain(device, gpu, cmd, targets.depth_buffer.view, extent);
+                    hiz.record_mip_chain(
+                        device,
+                        gpu,
+                        cmd,
+                        targets.depth_buffer[gbuffer_current].view,
+                        extent,
+                    );
                 })),
                 !hiz_active,
                 TELEMETRY_TAG_HIZ_BUILD_P1,
@@ -1702,25 +1761,17 @@ where
                 false,
                 TELEMETRY_TAG_DRAW_MESH_P2,
             );
-            gbuffer0 = graph.attach_color(
+            guide_normal_block = graph.attach_color(
                 draw_mesh_p2,
-                gbuffer0,
+                guide_normal_block,
                 vk::AttachmentLoadOp::LOAD,
                 vk::AttachmentStoreOp::STORE,
                 vk::ClearValue::default(),
                 false,
             );
-            gbuffer1 = graph.attach_color(
+            albedo_roughness = graph.attach_color(
                 draw_mesh_p2,
-                gbuffer1,
-                vk::AttachmentLoadOp::LOAD,
-                vk::AttachmentStoreOp::STORE,
-                vk::ClearValue::default(),
-                false,
-            );
-            gbuffer2 = graph.attach_color(
-                draw_mesh_p2,
-                gbuffer2,
+                albedo_roughness,
                 vk::AttachmentLoadOp::LOAD,
                 vk::AttachmentStoreOp::STORE,
                 vk::ClearValue::default(),
@@ -1803,7 +1854,13 @@ where
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
                     let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
-                    hiz.record_mip_chain(device, gpu, cmd, targets.depth_buffer.view, extent);
+                    hiz.record_mip_chain(
+                        device,
+                        gpu,
+                        cmd,
+                        targets.depth_buffer[gbuffer_current].view,
+                        extent,
+                    );
                 })),
                 true,
                 TELEMETRY_TAG_HIZ_BUILD_P2,
@@ -2121,10 +2178,12 @@ where
         );
 
         if lighting_direct_restir {
+            let dr_handle = direct_radiance;
+            let df_handle = direct_filtered;
             let direct_initial = graph.add_pass(
                 "light_direct_initial_temporal",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
@@ -2135,6 +2194,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        fg.get_vk_image_view(dr_handle),
+                        fg.get_vk_image_view(df_handle),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -2147,11 +2208,23 @@ where
                 false,
                 TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL,
             );
-            let _ = graph.read(direct_initial, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_initial, gbuffer1, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_initial, gbuffer2, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_initial, prev_gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_initial, prev_gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_initial, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(
+                direct_initial,
+                guide_normal_block,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                direct_initial,
+                albedo_roughness,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(direct_initial, prev_depth, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(
+                direct_initial,
+                prev_guide_normal_block,
+                ResourceUsage::ComputeRead,
+            );
             let _ = graph.read(direct_initial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_initial,
@@ -2173,6 +2246,8 @@ where
                 entity_light_grid_indices,
                 ResourceUsage::ComputeRead,
             );
+            let _ = graph.read(direct_initial, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_initial, chunk_headers, ResourceUsage::ComputeRead);
             di_reservoirs_a = graph.read_write(
                 direct_initial,
                 di_reservoirs_a,
@@ -2183,11 +2258,23 @@ where
                 di_reservoirs_b,
                 ResourceUsage::ComputeReadWrite,
             );
+            direct_radiance = graph.write(
+                direct_initial,
+                direct_radiance,
+                ResourceUsage::ComputeWrite,
+            );
+            direct_filtered = graph.write(
+                direct_initial,
+                direct_filtered,
+                ResourceUsage::ComputeWrite,
+            );
 
+            let dr_handle_spatial = direct_radiance;
+            let df_handle_spatial = direct_filtered;
             let direct_spatial = graph.add_pass(
                 "light_direct_spatial",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
@@ -2198,6 +2285,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        fg.get_vk_image_view(dr_handle_spatial),
+                        fg.get_vk_image_view(df_handle_spatial),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -2210,24 +2299,41 @@ where
                 false,
                 TELEMETRY_TAG_DIRECT_SPATIAL,
             );
-            let _ = graph.read(direct_spatial, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_spatial, gbuffer1, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_spatial, gbuffer2, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_spatial, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(
+                direct_spatial,
+                guide_normal_block,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                direct_spatial,
+                albedo_roughness,
+                ResourceUsage::ComputeRead,
+            );
             let _ = graph.read(direct_spatial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_spatial,
                 entity_light_instances,
                 ResourceUsage::ComputeRead,
             );
+            let _ = graph.read(
+                direct_spatial,
+                entity_light_id_table,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(direct_spatial, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_spatial, chunk_headers, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, di_reservoirs_a, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, di_reservoirs_b, ResourceUsage::ComputeRead);
             direct_radiance =
                 graph.write(direct_spatial, direct_radiance, ResourceUsage::ComputeWrite);
 
+            let dr_handle_a1 = direct_radiance;
+            let df_handle_a1 = direct_filtered;
             let atrous1 = graph.add_pass(
                 "light_direct_atrous_1",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
@@ -2238,6 +2344,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        fg.get_vk_image_view(dr_handle_a1),
+                        fg.get_vk_image_view(df_handle_a1),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -2250,16 +2358,18 @@ where
                 false,
                 TELEMETRY_TAG_DIRECT_ATROUS_BEGIN,
             );
-            let _ = graph.read(atrous1, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(atrous1, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous1, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(atrous1, guide_normal_block, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous1, direct_filtered, ResourceUsage::ComputeWrite);
 
+            let dr_handle_a2 = direct_radiance;
+            let df_handle_a2 = direct_filtered;
             let atrous2 = graph.add_pass(
                 "light_direct_atrous_2",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
@@ -2270,6 +2380,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        fg.get_vk_image_view(dr_handle_a2),
+                        fg.get_vk_image_view(df_handle_a2),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -2282,16 +2394,18 @@ where
                 false,
                 TELEMETRY_TAG_NONE,
             );
-            let _ = graph.read(atrous2, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(atrous2, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous2, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(atrous2, guide_normal_block, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, direct_filtered, ResourceUsage::ComputeRead);
             direct_radiance = graph.write(atrous2, direct_radiance, ResourceUsage::ComputeWrite);
 
+            let dr_handle_a3 = direct_radiance;
+            let df_handle_a3 = direct_filtered;
             let atrous3 = graph.add_pass(
                 "light_direct_atrous_3",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
@@ -2302,6 +2416,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        fg.get_vk_image_view(dr_handle_a3),
+                        fg.get_vk_image_view(df_handle_a3),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
@@ -2314,18 +2430,34 @@ where
                 false,
                 TELEMETRY_TAG_DIRECT_ATROUS_END,
             );
-            let _ = graph.read(atrous3, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(atrous3, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous3, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(atrous3, guide_normal_block, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
         }
 
         if gi_active {
-            let rt_trace = graph.add_pass(
-                "rt_trace",
+            let wf_cnt_clear = wf_counters;
+            let wf_clear = graph.add_pass(
+                "wf_clear_counters",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
+                    let buf = fg.get_vk_buffer(wf_cnt_clear);
+                    unsafe { device.cmd_fill_buffer(cmd, buf, 0, WF_COUNTERS_BYTES, 0) };
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            wf_counters = graph.write(wf_clear, wf_counters, ResourceUsage::TransferDst);
+
+            let rt_rad_rg = rt_radiance;
+            let rt_scr_rg = rt_denoise_scratch;
+            let rt_flt_rg = rt_filtered_output;
+            let wf_raygen = graph.add_pass(
+                "wf_raygen",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
@@ -2335,43 +2467,283 @@ where
                         cmd,
                         gpu,
                         voxel_gpu,
-                        rt,
                         targets,
+                        fg.get_vk_image_view(rt_rad_rg),
+                        fg.get_vk_image_view(rt_scr_rg),
+                        fg.get_vk_image_view(rt_flt_rg),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        rt.rt_trace_pipeline,
+                        rt.wf_raygen_pipeline,
                         extent,
                         true,
                     );
                 })),
                 false,
-                TELEMETRY_TAG_RT_TRACE,
+                TELEMETRY_TAG_WF_RAYGEN,
             );
-            let _ = graph.read(rt_trace, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_trace, gbuffer1, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_trace, gbuffer2, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_trace, entity_light_instances, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_raygen, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(wf_raygen, guide_normal_block, ResourceUsage::ComputeRead);
+            wf_ray_queue = graph.write(wf_raygen, wf_ray_queue, ResourceUsage::ComputeWrite);
+            curr_gi_reservoirs =
+                graph.write(wf_raygen, curr_gi_reservoirs, ResourceUsage::ComputeWrite);
+            rt_radiance = graph.write(wf_raygen, rt_radiance, ResourceUsage::ComputeWrite);
+            wf_counters = graph.read_write(wf_raygen, wf_counters, ResourceUsage::ComputeReadWrite);
+
+            let wf_finalize_ray = graph.add_pass(
+                "wf_finalize_ray",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    dispatch_rt_single(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_finalize_ray_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            wf_counters =
+                graph.read_write(wf_finalize_ray, wf_counters, ResourceUsage::ComputeReadWrite);
+
+            let rt_rad_is = rt_radiance;
+            let rt_scr_is = rt_denoise_scratch;
+            let rt_flt_is = rt_filtered_output;
+            let wf_cnt_is = wf_counters;
+            let wf_intersect = graph.add_pass(
+                "wf_intersect",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_rt_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets,
+                        fg.get_vk_image_view(rt_rad_is),
+                        fg.get_vk_image_view(rt_scr_is),
+                        fg.get_vk_image_view(rt_flt_is),
+                        gbuffer_current,
+                        gbuffer_previous,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_intersect_pipeline,
+                        fg.get_vk_buffer(wf_cnt_is),
+                        WF_RAY_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_WF_INTERSECT,
+            );
+            let _ = graph.read(wf_intersect, wf_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(wf_intersect, wf_ray_queue, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_intersect, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_intersect, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_intersect, chunk_headers, ResourceUsage::ComputeRead);
+            wf_hit_queue = graph.write(wf_intersect, wf_hit_queue, ResourceUsage::ComputeWrite);
+            curr_gi_reservoirs = graph.read_write(
+                wf_intersect,
+                curr_gi_reservoirs,
+                ResourceUsage::ComputeReadWrite,
+            );
+            rt_radiance =
+                graph.read_write(wf_intersect, rt_radiance, ResourceUsage::ComputeReadWrite);
+            wf_counters =
+                graph.read_write(wf_intersect, wf_counters, ResourceUsage::ComputeReadWrite);
+
+            let wf_finalize_hit = graph.add_pass(
+                "wf_finalize_hit",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    dispatch_rt_single(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_finalize_hit_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            wf_counters =
+                graph.read_write(wf_finalize_hit, wf_counters, ResourceUsage::ComputeReadWrite);
+
+            let rt_rad_hs = rt_radiance;
+            let rt_scr_hs = rt_denoise_scratch;
+            let rt_flt_hs = rt_filtered_output;
+            let wf_cnt_hs = wf_counters;
+            let wf_hit_shade = graph.add_pass(
+                "wf_hit_shade",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_rt_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets,
+                        fg.get_vk_image_view(rt_rad_hs),
+                        fg.get_vk_image_view(rt_scr_hs),
+                        fg.get_vk_image_view(rt_flt_hs),
+                        gbuffer_current,
+                        gbuffer_previous,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_hit_shade_pipeline,
+                        fg.get_vk_buffer(wf_cnt_hs),
+                        WF_HIT_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_WF_HIT_SHADE,
+            );
+            let _ = graph.read(wf_hit_shade, wf_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(wf_hit_shade, wf_hit_queue, ResourceUsage::ComputeRead);
             let _ = graph.read(
-                rt_trace,
+                wf_hit_shade,
+                entity_light_instances,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                wf_hit_shade,
                 entity_light_grid_headers,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(
-                rt_trace,
+                wf_hit_shade,
                 entity_light_grid_indices,
                 ResourceUsage::ComputeRead,
             );
-            let _ = graph.read(rt_trace, occupancy_pool, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_trace, chunk_headers, ResourceUsage::ComputeRead);
-            rt_radiance = graph.write(rt_trace, rt_radiance, ResourceUsage::ComputeWrite);
+            rt_radiance =
+                graph.read_write(wf_hit_shade, rt_radiance, ResourceUsage::ComputeReadWrite);
+            wf_shadow_queue =
+                graph.write(wf_hit_shade, wf_shadow_queue, ResourceUsage::ComputeWrite);
+            wf_counters =
+                graph.read_write(wf_hit_shade, wf_counters, ResourceUsage::ComputeReadWrite);
 
-            let rt_accumulate = graph.add_pass(
-                "rt_accumulate",
+            let wf_finalize_shadow = graph.add_pass(
+                "wf_finalize_shadow",
                 QueueType::Graphics,
                 Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    dispatch_rt_single(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_finalize_shadow_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            wf_counters = graph.read_write(
+                wf_finalize_shadow,
+                wf_counters,
+                ResourceUsage::ComputeReadWrite,
+            );
+
+            let rt_rad_sh = rt_radiance;
+            let rt_scr_sh = rt_denoise_scratch;
+            let rt_flt_sh = rt_filtered_output;
+            let wf_cnt_sh = wf_counters;
+            let wf_shadow_traverse = graph.add_pass(
+                "wf_shadow_traverse",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_rt_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets,
+                        fg.get_vk_image_view(rt_rad_sh),
+                        fg.get_vk_image_view(rt_scr_sh),
+                        fg.get_vk_image_view(rt_flt_sh),
+                        gbuffer_current,
+                        gbuffer_previous,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.wf_shadow_traverse_pipeline,
+                        fg.get_vk_buffer(wf_cnt_sh),
+                        WF_SHADOW_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_WF_SHADOW_TRAVERSE,
+            );
+            let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::ComputeRead);
+            let _ = graph.read(
+                wf_shadow_traverse,
+                wf_shadow_queue,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                wf_shadow_traverse,
+                curr_gi_reservoirs,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                wf_shadow_traverse,
+                occupancy_pool,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                wf_shadow_traverse,
+                chunk_headers,
+                ResourceUsage::ComputeRead,
+            );
+            rt_radiance = graph.read_write(
+                wf_shadow_traverse,
+                rt_radiance,
+                ResourceUsage::ComputeReadWrite,
+            );
+
+            let rt_rad_gt = rt_radiance;
+            let rt_scr_gt = rt_denoise_scratch;
+            let rt_flt_gt = rt_filtered_output;
+            let gi_temporal = graph.add_pass(
+                "gi_restir_temporal",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
@@ -2381,35 +2753,85 @@ where
                         cmd,
                         gpu,
                         voxel_gpu,
-                        rt,
                         targets,
+                        fg.get_vk_image_view(rt_rad_gt),
+                        fg.get_vk_image_view(rt_scr_gt),
+                        fg.get_vk_image_view(rt_flt_gt),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        rt.accumulate_pipelines[rt_history_index as usize],
+                        rt.gi_restir_temporal_pipeline,
                         extent,
-                        false,
+                        true,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_GI_RESTIR_TEMPORAL,
+            );
+            let _ = graph.read(gi_temporal, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(gi_temporal, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_temporal, prev_depth, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(
+                gi_temporal,
+                prev_guide_normal_block,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(gi_temporal, rt_radiance, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_temporal, curr_gi_reservoirs, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_temporal, prev_gi_reservoirs, ResourceUsage::ComputeRead);
+            gi_reservoirs_temp =
+                graph.write(gi_temporal, gi_reservoirs_temp, ResourceUsage::ComputeWrite);
+
+            let rt_rad_gs = rt_radiance;
+            let rt_scr_gs = rt_denoise_scratch;
+            let rt_flt_gs = rt_filtered_output;
+            let gi_spatial = graph.add_pass(
+                "gi_restir_spatial",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_rt_screen(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets,
+                        fg.get_vk_image_view(rt_rad_gs),
+                        fg.get_vk_image_view(rt_scr_gs),
+                        fg.get_vk_image_view(rt_flt_gs),
+                        gbuffer_current,
+                        gbuffer_previous,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        rt.gi_restir_spatial_pipeline,
+                        extent,
+                        true,
                     );
                 })),
                 true,
-                TELEMETRY_TAG_RT_ACCUMULATE,
+                TELEMETRY_TAG_GI_RESTIR_SPATIAL,
             );
-            let _ = graph.read(rt_accumulate, rt_radiance, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_accumulate, rt_history_in, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_accumulate, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_accumulate, gbuffer1, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_accumulate, prev_gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_accumulate, prev_gbuffer1, ResourceUsage::ComputeRead);
-            rt_history_out =
-                graph.write(rt_accumulate, rt_history_out, ResourceUsage::ComputeWrite);
+            let _ = graph.read(gi_spatial, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(gi_spatial, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_spatial, gi_reservoirs_temp, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_spatial, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(gi_spatial, chunk_headers, ResourceUsage::ComputeRead);
+            curr_gi_reservoirs =
+                graph.write(gi_spatial, curr_gi_reservoirs, ResourceUsage::ComputeWrite);
 
-            let denoise_base: usize = if rt_history_index == 0 { 3 } else { 0 };
+            let rt_rad_d0 = rt_radiance;
+            let rt_scr_d0 = rt_denoise_scratch;
+            let rt_flt_d0 = rt_filtered_output;
             let rt_denoise0 = graph.add_pass(
                 "rt_denoise_pass0",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
@@ -2419,14 +2841,16 @@ where
                         cmd,
                         gpu,
                         voxel_gpu,
-                        rt,
                         targets,
+                        fg.get_vk_image_view(rt_rad_d0),
+                        fg.get_vk_image_view(rt_scr_d0),
+                        fg.get_vk_image_view(rt_flt_d0),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        rt.denoise_pipelines[denoise_base],
+                        rt.denoise_pipelines[0],
                         extent,
                         false,
                     );
@@ -2434,15 +2858,19 @@ where
                 false,
                 TELEMETRY_TAG_RT_DENOISE_BEGIN,
             );
-            let _ = graph.read(rt_denoise0, rt_history_out, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise0, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise0, gbuffer1, ResourceUsage::ComputeRead);
-            rt_radiance = graph.write(rt_denoise0, rt_radiance, ResourceUsage::ComputeWrite);
+            let _ = graph.read(rt_denoise0, curr_gi_reservoirs, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise0, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(rt_denoise0, guide_normal_block, ResourceUsage::ComputeRead);
+            rt_filtered_output =
+                graph.write(rt_denoise0, rt_filtered_output, ResourceUsage::ComputeWrite);
 
+            let rt_rad_d1 = rt_radiance;
+            let rt_scr_d1 = rt_denoise_scratch;
+            let rt_flt_d1 = rt_filtered_output;
             let rt_denoise1 = graph.add_pass(
                 "rt_denoise_pass1",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
@@ -2452,14 +2880,16 @@ where
                         cmd,
                         gpu,
                         voxel_gpu,
-                        rt,
                         targets,
+                        fg.get_vk_image_view(rt_rad_d1),
+                        fg.get_vk_image_view(rt_scr_d1),
+                        fg.get_vk_image_view(rt_flt_d1),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        rt.denoise_pipelines[denoise_base + 1],
+                        rt.denoise_pipelines[1],
                         extent,
                         false,
                     );
@@ -2467,15 +2897,19 @@ where
                 false,
                 TELEMETRY_TAG_NONE,
             );
-            let _ = graph.read(rt_denoise1, rt_radiance, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise1, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise1, gbuffer1, ResourceUsage::ComputeRead);
-            rt_history_in = graph.write(rt_denoise1, rt_history_in, ResourceUsage::ComputeWrite);
+            let _ = graph.read(rt_denoise1, rt_filtered_output, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise1, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(rt_denoise1, guide_normal_block, ResourceUsage::ComputeRead);
+            rt_denoise_scratch =
+                graph.write(rt_denoise1, rt_denoise_scratch, ResourceUsage::ComputeWrite);
 
+            let rt_rad_d2 = rt_radiance;
+            let rt_scr_d2 = rt_denoise_scratch;
+            let rt_flt_d2 = rt_filtered_output;
             let rt_denoise2 = graph.add_pass(
                 "rt_denoise_pass2",
                 QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
+                Some(Box::new(move |device, cmd, fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                     let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                     let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
@@ -2485,14 +2919,16 @@ where
                         cmd,
                         gpu,
                         voxel_gpu,
-                        rt,
                         targets,
+                        fg.get_vk_image_view(rt_rad_d2),
+                        fg.get_vk_image_view(rt_scr_d2),
+                        fg.get_vk_image_view(rt_flt_d2),
                         gbuffer_current,
                         gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
-                        rt.denoise_pipelines[denoise_base + 2],
+                        rt.denoise_pipelines[2],
                         extent,
                         false,
                     );
@@ -2500,34 +2936,45 @@ where
                 false,
                 TELEMETRY_TAG_RT_DENOISE_END,
             );
-            let _ = graph.read(rt_denoise2, rt_history_in, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise2, gbuffer0, ResourceUsage::ComputeRead);
-            let _ = graph.read(rt_denoise2, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise2, rt_denoise_scratch, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_denoise2, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(rt_denoise2, guide_normal_block, ResourceUsage::ComputeRead);
             rt_filtered_output =
                 graph.write(rt_denoise2, rt_filtered_output, ResourceUsage::ComputeWrite);
         }
 
+        let comp_rt_filtered_handle = rt_filtered_output;
+        let comp_direct_filtered_handle = direct_filtered;
         let composite = graph.add_graphics_pass(
             "composite",
             extent,
-            Some(Box::new(move |device, cmd, _fg| {
+            Some(Box::new(move |device, cmd, fg| {
                 let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                 let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
                 let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                let rt_filtered_view = if gi_active {
+                    fg.get_vk_image_view(comp_rt_filtered_handle)
+                } else {
+                    targets.albedo_roughness.view
+                };
+                let direct_filtered_view = if lighting_direct_restir {
+                    fg.get_vk_image_view(comp_direct_filtered_handle)
+                } else {
+                    targets.albedo_roughness.view
+                };
                 record_composite_pass(
                     device,
                     cmd,
                     gpu,
                     voxel_gpu,
-                    rt,
                     targets,
+                    rt_filtered_view,
+                    direct_filtered_view,
                     gbuffer_current,
                     extent,
                     dynamic_offsets,
                     rt_globals_offset,
                     &push_constants,
-                    gi_active,
                 );
             })),
             false,
@@ -2545,10 +2992,12 @@ where
             },
             false,
         );
-        let _ = graph.read(composite, gbuffer0, ResourceUsage::FragmentRead);
-        let _ = graph.read(composite, gbuffer1, ResourceUsage::FragmentRead);
-        let _ = graph.read(composite, gbuffer2, ResourceUsage::FragmentRead);
-        let _ = graph.read(composite, direct_filtered, ResourceUsage::FragmentRead);
+        let _ = graph.read(composite, depth_buffer, ResourceUsage::DepthSampledRead);
+        let _ = graph.read(composite, guide_normal_block, ResourceUsage::FragmentRead);
+        let _ = graph.read(composite, albedo_roughness, ResourceUsage::FragmentRead);
+        if lighting_direct_restir {
+            let _ = graph.read(composite, direct_filtered, ResourceUsage::FragmentRead);
+        }
         if gi_active {
             let _ = graph.read(composite, rt_filtered_output, ResourceUsage::FragmentRead);
         }
@@ -2596,22 +3045,55 @@ where
     );
     let _ = graph.read(present_pass, swapchain, ResourceUsage::Present);
 
-    let compile_err = graph.compile(None);
-    if compile_err != CompileError::None {
+    let compile_result = {
+        let allocator_guard = input.gpu.allocator.lock();
+        if let Some(allocator) = allocator_guard.as_ref() {
+            graph.compile_vulkan(&input.gpu.device, allocator, input.transient_pool)
+        } else {
+            Err(CompileError::InvalidHandle)
+        }
+    };
+    if let Err(compile_err) = compile_result {
         error!("Frame Graph compile falhou: {:?}", compile_err);
         return false;
     }
+
+    let (wf_addresses, gi_reservoirs_temp_address) = if has_world && gi_active {
+        let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
+        let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
+        let shadow_addr = get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda);
+        let counters_addr = get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
+        let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
+        ([ray_addr, hit_addr, shadow_addr, counters_addr], temp_addr)
+    } else {
+        ([0u64; 4], 0u64)
+    };
+    input.voxel_rt.update_globals(
+        input.gpu,
+        input.voxel_gpu,
+        input.config,
+        frame_slot,
+        input.extent,
+        input.tick,
+        inv_view_projection,
+        light_addresses,
+        wf_addresses,
+        gi_reservoirs_temp_address,
+    );
 
     let cross_frame_barrier = [vk::MemoryBarrier2::default()
         .src_stage_mask(
             vk::PipelineStageFlags2::COMPUTE_SHADER
                 | vk::PipelineStageFlags2::TRANSFER
-                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+                | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
         )
         .src_access_mask(
             vk::AccessFlags2::SHADER_STORAGE_WRITE
                 | vk::AccessFlags2::TRANSFER_WRITE
-                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+                | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
         )
         .dst_stage_mask(
             vk::PipelineStageFlags2::COMPUTE_SHADER
@@ -2619,7 +3101,9 @@ where
                 | vk::PipelineStageFlags2::TASK_SHADER_EXT
                 | vk::PipelineStageFlags2::MESH_SHADER_EXT
                 | vk::PipelineStageFlags2::FRAGMENT_SHADER
-                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+                | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
         )
         .dst_access_mask(
             vk::AccessFlags2::SHADER_STORAGE_READ
@@ -2628,7 +3112,9 @@ where
                 | vk::AccessFlags2::TRANSFER_READ
                 | vk::AccessFlags2::TRANSFER_WRITE
                 | vk::AccessFlags2::COLOR_ATTACHMENT_READ
-                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+                | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ
+                | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
         )];
     let dep_info = vk::DependencyInfo::default().memory_barriers(&cross_frame_barrier);
     unsafe {
@@ -2655,6 +3141,7 @@ where
         input.voxel_hiz.hiz_valid = input.config.occlusion_hiz;
 
         input.voxel_rt.previous_view_projection = input.view_projection;
+        input.voxel_rt.previous_inv_view_projection = inv_view_projection;
         input.voxel_rt.previous_camera_position = input.camera_position;
         input.voxel_rt.history_valid = true;
         input.voxel_rt.history_index = (input.voxel_rt.history_index + 1) % 2;
@@ -2847,6 +3334,8 @@ fn dispatch_light_direct_screen(
     gpu: &GpuContext,
     voxel_gpu: &VoxelGpu,
     targets: &RenderTargets,
+    direct_radiance_view: vk::ImageView,
+    direct_filtered_view: vk::ImageView,
     gbuffer_current: usize,
     gbuffer_previous: usize,
     dynamic_offsets: [u32; 2],
@@ -2873,26 +3362,26 @@ fn dispatch_light_direct_screen(
         );
     }
     if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
-        let g0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0[gbuffer_current].view)
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let g1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1[gbuffer_current].view)
+        let albedo_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.albedo_roughness.view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let g2 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer2.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let pg0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0[gbuffer_previous].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let pg1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1[gbuffer_previous].view)
+        let prev_depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_previous].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let prev_guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let dr = [vk::DescriptorImageInfo::default()
-            .image_view(targets.direct_radiance.view)
+            .image_view(direct_radiance_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let df = [vk::DescriptorImageInfo::default()
-            .image_view(targets.direct_filtered.view)
+            .image_view(direct_filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let rtg = [vk::DescriptorBufferInfo::default()
             .buffer(voxel_gpu.rt_globals_ubo.handle)
@@ -2900,25 +3389,25 @@ fn dispatch_light_direct_screen(
             .range(size_of::<RtGlobals>() as vk::DeviceSize)];
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g0),
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER1)
+                .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g1),
+                .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER2)
+                .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g2),
+                .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&pg0),
+                .dst_binding(FRAME_PUSH_BINDING_PREV_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&prev_depth_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER1)
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&pg1),
+                .image_info(&prev_guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_DIRECT_RADIANCE)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
@@ -2953,21 +3442,20 @@ fn dispatch_light_direct_screen(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn dispatch_rt_screen(
+fn bind_rt_compute_descriptors(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
     gpu: &GpuContext,
     voxel_gpu: &VoxelGpu,
-    voxel_rt: &VoxelRt,
     targets: &RenderTargets,
+    rt_radiance_view: vk::ImageView,
+    rt_denoise_scratch_view: vk::ImageView,
+    rt_filtered_view: vk::ImageView,
     gbuffer_current: usize,
     gbuffer_previous: usize,
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
-    pipeline: vk::Pipeline,
-    extent: vk::Extent2D,
-    half_width_checkerboard: bool,
 ) {
     unsafe {
         device.cmd_bind_descriptor_sets(
@@ -2987,32 +3475,29 @@ fn dispatch_rt_screen(
         );
     }
     if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
-        let g0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0[gbuffer_current].view)
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let g1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1[gbuffer_current].view)
+        let albedo_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.albedo_roughness.view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let g2 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer2.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let pg0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0[gbuffer_previous].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let pg1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1[gbuffer_previous].view)
+        let prev_depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_previous].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let prev_guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let rad = [vk::DescriptorImageInfo::default()
-            .image_view(targets.rt_radiance.view)
+            .image_view(rt_radiance_view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let ha = [vk::DescriptorImageInfo::default()
-            .image_view(voxel_rt.history_a.view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let hb = [vk::DescriptorImageInfo::default()
-            .image_view(voxel_rt.history_b.view)
+        let scratch = [vk::DescriptorImageInfo::default()
+            .image_view(rt_denoise_scratch_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let fo = [vk::DescriptorImageInfo::default()
-            .image_view(targets.rt_filtered_output.view)
+            .image_view(rt_filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let rtg = [vk::DescriptorBufferInfo::default()
             .buffer(voxel_gpu.rt_globals_ubo.handle)
@@ -3020,25 +3505,25 @@ fn dispatch_rt_screen(
             .range(size_of::<RtGlobals>() as vk::DeviceSize)];
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g0),
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER1)
+                .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g1),
+                .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER2)
+                .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&g2),
+                .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&pg0),
+                .dst_binding(FRAME_PUSH_BINDING_PREV_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&prev_depth_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER1)
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&pg1),
+                .image_info(&prev_guide_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_RADIANCE)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
@@ -3046,11 +3531,11 @@ fn dispatch_rt_screen(
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_HISTORY_A)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&ha),
+                .image_info(&scratch),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_HISTORY_B)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&hb),
+                .image_info(&scratch),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_FILTERED_OUT)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
@@ -3069,6 +3554,42 @@ fn dispatch_rt_screen(
             &writes,
         );
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_rt_screen(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    targets: &RenderTargets,
+    rt_radiance_view: vk::ImageView,
+    rt_denoise_scratch_view: vk::ImageView,
+    rt_filtered_view: vk::ImageView,
+    gbuffer_current: usize,
+    gbuffer_previous: usize,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+    extent: vk::Extent2D,
+    half_width_checkerboard: bool,
+) {
+    bind_rt_compute_descriptors(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        targets,
+        rt_radiance_view,
+        rt_denoise_scratch_view,
+        rt_filtered_view,
+        gbuffer_current,
+        gbuffer_previous,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
     let dispatch_width = if half_width_checkerboard {
         extent.width.max(1).div_ceil(2)
     } else {
@@ -3082,6 +3603,72 @@ fn dispatch_rt_screen(
             extent.height.max(1).div_ceil(8),
             1,
         );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_rt_indirect(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    targets: &RenderTargets,
+    rt_radiance_view: vk::ImageView,
+    rt_denoise_scratch_view: vk::ImageView,
+    rt_filtered_view: vk::ImageView,
+    gbuffer_current: usize,
+    gbuffer_previous: usize,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+    indirect_buffer: vk::Buffer,
+    indirect_offset: vk::DeviceSize,
+) {
+    bind_rt_compute_descriptors(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        targets,
+        rt_radiance_view,
+        rt_denoise_scratch_view,
+        rt_filtered_view,
+        gbuffer_current,
+        gbuffer_previous,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch_indirect(command_buffer, indirect_buffer, indirect_offset);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_rt_single(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+) {
+    bind_compute_and_push_rt_globals(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch(command_buffer, 1, 1, 1);
     }
 }
 
@@ -3198,14 +3785,14 @@ fn record_composite_pass(
     command_buffer: vk::CommandBuffer,
     gpu: &GpuContext,
     voxel_gpu: &VoxelGpu,
-    voxel_rt: &VoxelRt,
     targets: &RenderTargets,
+    filtered_view: vk::ImageView,
+    direct_filtered_view: vk::ImageView,
     gbuffer_current: usize,
     extent: vk::Extent2D,
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
-    gi_active: bool,
 ) {
     let viewport = [vk::Viewport::default()
         .width(extent.width as f32)
@@ -3226,25 +3813,20 @@ fn record_composite_pass(
         );
     }
     if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
-        let filtered_view = if gi_active {
-            targets.rt_filtered_output.view
-        } else {
-            voxel_rt.history_a.view
-        };
-        let gbuffer0_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0[gbuffer_current].view)
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
-        let gbuffer1_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1[gbuffer_current].view)
-            .image_layout(vk::ImageLayout::GENERAL)];
-        let gbuffer2_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer2.view)
+        let albedo_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.albedo_roughness.view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let filtered_out_info = [vk::DescriptorImageInfo::default()
             .image_view(filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let direct_filtered_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.direct_filtered.view)
+            .image_view(direct_filtered_view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let rt_globals_info = [vk::DescriptorBufferInfo::default()
             .buffer(voxel_gpu.rt_globals_ubo.handle)
@@ -3252,17 +3834,17 @@ fn record_composite_pass(
             .range(size_of::<RtGlobals>() as vk::DeviceSize)];
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&gbuffer0_info),
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER1)
+                .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&gbuffer1_info),
+                .image_info(&guide_info),
             vk::WriteDescriptorSet::default()
-                .dst_binding(FRAME_PUSH_BINDING_GBUFFER2)
+                .dst_binding(FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&gbuffer2_info),
+                .image_info(&albedo_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_FILTERED_OUT)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)

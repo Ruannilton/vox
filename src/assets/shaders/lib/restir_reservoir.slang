@@ -136,7 +136,7 @@ void emit_individual_voxel_light(
 bool compute_light_cell_bounds(LightInstance instance, out int3 cell_min, out int3 cell_max) {
     int3 dims = int3(light_globals.entity_grid_dims.xyz);
     int3 origin_cell = light_globals.entity_grid_origin_cell.xyz;
-    float cell_size = float(ENTITY_LIGHT_GRID_CELL_SIZE);
+    float cell_size = float(max(light_globals.entity_grid_origin_cell.w, 1));
     float3 aabb_min = instance.position - float3(instance.range);
     float3 aabb_max = instance.position + float3(instance.range);
     int3 raw_min = int3(floor(aabb_min / cell_size)) - origin_cell;
@@ -201,6 +201,7 @@ void evaluate_fallback_topk(
     int cell_index,
     float3 surface_position,
     float3 surface_normal,
+    float3 ray_origin,
     float shadow_fade,
     int3 own_voxel,
     out float3 out_radiance
@@ -268,7 +269,6 @@ void evaluate_fallback_topk(
         }
     }
 
-    float3 ray_origin = surface_position + surface_normal * 0.01;
     float max_shadow_distance = light_globals.params.x;
     for (uint k = 0u; k < top_count; k++) {
         LightInstance instance = light_instances[top_instance[k]];

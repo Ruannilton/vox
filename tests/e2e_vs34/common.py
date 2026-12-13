@@ -31,15 +31,9 @@ SUITE_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = SUITE_DIR / "fixtures"
 
 RT_ENTRIES = [
-    "rt_trace",
-    "rt_accumulate_a",
-    "rt_accumulate_b",
-    "rt_denoise_a1",
-    "rt_denoise_a2",
-    "rt_denoise_a3",
-    "rt_denoise_b1",
-    "rt_denoise_b2",
-    "rt_denoise_b3",
+    "rt_denoise_0",
+    "rt_denoise_1",
+    "rt_denoise_2",
 ]
 
 SHADER_SPECS: list[tuple[str, str, list[str] | None]] = [
@@ -53,6 +47,7 @@ SHADER_SPECS: list[tuple[str, str, list[str] | None]] = [
     ("rt", "rt.slang", RT_ENTRIES),
     ("ui", "ui.slang", None),
     ("voxel", "voxel.slang", None),
+    ("wavefront_pt", "wavefront_pt.slang", None),
 ]
 
 _RUNTIME_LOCK = threading.Lock()

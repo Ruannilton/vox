@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-06
+ultima_atualizacao: 2026-12-13
 ---
 
 # Backlog consolidado
@@ -19,6 +19,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-29 | **Translucidez real (vidro, água)** | Blending com ordenação de transparência (OIT ou por chunk); hoje só cutout opaco |
 | BLK-30 | **Alpha-to-coverage para folhagem** | Depende de MSAA na pipeline |
 | BLK-47 | **Fog de distância no horizonte coarse LOD** | Suavizar transição e flicker distante no anel coarse |
+| BLK-49 | **Visibility Buffer na passagem primária (Fase 3)** | Emitir VisID 64-bit (`R32G32_UINT`) na passagem primária para blocos opacos e resolver materiais em compute alimentando o G-Buffer mínimo de guias + Wavefront RayGen; depende de `vram-gbuffer-wavefront-pt` e justifica-se com `BLK-02`/`BLK-09` |
 
 ## Mundo e Streaming
 

@@ -6,6 +6,27 @@ static const float SPARSE_AXIS_EPSILON        = 1e-6;
 static const float SPARSE_STEP_EPSILON        = 1e-4;
 static const int   SPARSE_DDA_MAX_STEPS       = 96;
 
+float voxel_ray_bias(float3 position, uint block_id) {
+    BlockDefinition def = global_block_registry[block_id & 0x7FFFFFFFu];
+    bool is_full_cube = (mesh_templates[def.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
+    if (is_full_cube) return 0.01;
+    float cam_dist = length(position - push_constants.camera_position);
+    return max(0.01, cam_dist * 5e-4);
+}
+
+float3 compute_voxel_ray_origin(float3 world_position, float3 normal, uint block_id, out int3 own_voxel) {
+    BlockDefinition def = global_block_registry[block_id & 0x7FFFFFFFu];
+    bool is_full_cube = (mesh_templates[def.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
+    float3 abs_normal = abs(normal);
+    float3 snapped = world_position;
+    if (is_full_cube && max(abs_normal.x, max(abs_normal.y, abs_normal.z)) > 0.99) {
+        snapped = lerp(world_position, round(world_position), step(0.99, abs_normal));
+    }
+    float bias = voxel_ray_bias(snapped, block_id);
+    own_voxel = int3(floor(snapped - normal * bias));
+    return snapped + normal * bias;
+}
+
 float exit_t(float3 ray_origin, float3 inverse_direction, float3 ray_direction, int3 cell_min, int3 cell_size) {
     float3 bound = float3(cell_min) + float3(
         ray_direction.x > 0 ? float(cell_size.x) : 0.0,

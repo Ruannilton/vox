@@ -10,6 +10,7 @@ void sample_initial_cell_candidate(
     int cell_index,
     float3 surface_position,
     float3 surface_normal,
+    float3 ray_origin,
     float shadow_fade,
     int3 own_voxel,
     uint pixel_seed,
@@ -98,7 +99,6 @@ void sample_initial_cell_candidate(
         out_initial_weight_y > 0.0 &&
         shadow_fade > 0.0 &&
         (chosen_flags & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-        float3 ray_origin = surface_position + surface_normal * 0.01;
         float ray_limit = min(max(chosen_distance - 0.02, 0.0), light_globals.params.x);
         if (ray_limit > 0.02 &&
             trace_occluded_emitter(ray_origin, chosen_direction, ray_limit, own_voxel, chosen_emitter_voxel)) {
@@ -119,6 +119,7 @@ bool try_temporal_reservoir_reuse(
     uint pixel_seed,
     float3 surface_position,
     float3 surface_normal,
+    float3 ray_origin,
     float shadow_fade,
     int3 own_voxel,
     inout uint out_stable_id,
@@ -143,18 +144,24 @@ bool try_temporal_reservoir_reuse(
         return false;
     }
 
+    float2 viewport_size = float2(float(viewport_width), float(viewport_height));
     int2 previous_pixel = clamp(
-        int2(uv * float2(float(viewport_width), float(viewport_height))),
+        int2(uv * viewport_size),
         int2(0, 0),
         int2(int(viewport_width) - 1, int(viewport_height) - 1));
-    float4 previous_gbuffer0 = prev_gbuffer0_image[previous_pixel];
-    float3 previous_normal = normalize(prev_gbuffer1_image[previous_pixel].xyz);
+    uint prev_packed = prev_guide_normal_block_image[previous_pixel];
+    uint previous_block_id;
+    float3 previous_normal;
+    unpack_guide_normal_block(prev_packed, previous_normal, previous_block_id);
+    if (previous_block_id == 0u || dot(surface_normal, previous_normal) <= 0.9) {
+        return false;
+    }
+    float prev_depth = prev_depth_image.Load(int3(previous_pixel, 0));
+    float3 previous_world_pos = reconstruct_world_position(
+        previous_pixel, prev_depth, viewport_size, rt_globals.prev_inv_view_projection_matrix);
     float current_depth = length(surface_position - rt_globals.previous_camera_position.xyz);
-    float previous_depth = length(previous_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
-    bool surface_matches = uint(previous_gbuffer0.w) != 0u &&
-        dot(surface_normal, previous_normal) > 0.9 &&
-        abs(current_depth - previous_depth) <= 0.1 * max(current_depth, 1e-3);
-    if (!surface_matches) {
+    float previous_depth = length(previous_world_pos - rt_globals.previous_camera_position.xyz);
+    if (abs(current_depth - previous_depth) > 0.1 * max(current_depth, 1e-3)) {
         return false;
     }
 
@@ -200,7 +207,6 @@ bool try_temporal_reservoir_reuse(
         validate_ray &&
         shadow_fade > 0.0 &&
         (moved_instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-        float3 ray_origin = surface_position + surface_normal * 0.01;
         float ray_limit = min(max(temporal_distance - 0.02, 0.0), light_globals.params.x);
         if (ray_limit > 0.02 &&
             trace_occluded_emitter(ray_origin, temporal_direction, ray_limit, own_voxel, moved_instance.emitter_voxel)) {
@@ -242,8 +248,11 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         return;
     }
 
-    float4 center_gbuffer0 = gbuffer0_image[pixel];
-    if (uint(center_gbuffer0.w) == 0u) {
+    uint center_packed = guide_normal_block_image[pixel];
+    uint center_block_id;
+    float3 center_normal;
+    unpack_guide_normal_block(center_packed, center_normal, center_block_id);
+    if (center_block_id == 0u) {
         if (read_from_radiance) {
             direct_filtered_image[pixel] = float4(0.0);
         } else {
@@ -252,8 +261,10 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         return;
     }
 
-    float3 center_position = center_gbuffer0.xyz;
-    float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
+    float2 viewport_size = float2(float(viewport_width), float(viewport_height));
+    float center_depth = depth_image.Load(int3(pixel, 0));
+    float3 center_position = reconstruct_world_position(
+        pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
     float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
     float  center_luma = entity_light_luminance(center_color);
 
@@ -270,15 +281,20 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
             uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
             continue;
         }
-        float4 tap_gbuffer0 = gbuffer0_image[tap_pixel];
-        if (uint(tap_gbuffer0.w) == 0u) {
+        uint tap_packed = guide_normal_block_image[tap_pixel];
+        uint tap_block_id;
+        float3 tap_normal;
+        unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+        if (tap_block_id == 0u) {
             continue;
         }
 
-        float3 tap_normal = normalize(gbuffer1_image[tap_pixel].xyz);
+        float tap_depth = depth_image.Load(int3(tap_pixel, 0));
+        float3 tap_position = reconstruct_world_position(
+            tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         float normal_dot = max(dot(center_normal, tap_normal), 0.0);
         float normal_weight = pow(normal_dot, 32.0);
-        float plane_distance = abs(dot(center_normal, tap_gbuffer0.xyz - center_position));
+        float plane_distance = abs(dot(center_normal, tap_position - center_position));
         float plane_weight = exp(-plane_distance * 4.0);
 
         float3 tap_color = read_from_radiance ? direct_radiance_image[tap_pixel].rgb : direct_filtered_image[tap_pixel].rgb;
@@ -598,8 +614,10 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         return;
     }
 
-    float4 gbuffer0 = gbuffer0_image[pixel];
-    uint block_id = uint(gbuffer0.w);
+    uint packed_guide = guide_normal_block_image[pixel];
+    uint block_id;
+    float3 surface_normal;
+    unpack_guide_normal_block(packed_guide, surface_normal, block_id);
     if (block_id == 0u) {
         write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
         direct_radiance_image[pixel] = float4(0.0);
@@ -607,15 +625,18 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         return;
     }
 
-    float3 surface_position = gbuffer0.xyz;
-    float3 surface_normal = normalize(gbuffer1_image[pixel].xyz);
+    float2 viewport_size = float2(float(viewport_width), float(viewport_height));
+    float depth = depth_image.Load(int3(pixel, 0));
+    float3 surface_position = reconstruct_world_position(
+        pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
     float shadow_fade = shadow_distance_fade(surface_position);
-    int3 own_voxel = int3(floor(surface_position - surface_normal * 0.01));
-    int cell_index = entity_light_grid_cell_from_world(surface_position);
+    int3 own_voxel;
+    float3 ray_origin = compute_voxel_ray_origin(surface_position, surface_normal, block_id, own_voxel);
+    int cell_index = entity_light_grid_cell_from_world(ray_origin);
 
     if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR) == 0u) {
         float3 fallback_radiance;
-        evaluate_fallback_topk(cell_index, surface_position, surface_normal, shadow_fade, own_voxel, fallback_radiance);
+        evaluate_fallback_topk(cell_index, surface_position, surface_normal, ray_origin, shadow_fade, own_voxel, fallback_radiance);
         write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
         direct_filtered_image[pixel] = float4(fallback_radiance, 1.0);
         return;
@@ -632,6 +653,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
         cell_index,
         surface_position,
         surface_normal,
+        ray_origin,
         shadow_fade,
         own_voxel,
         pixel_seed,
@@ -656,6 +678,7 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
             pixel_seed,
             surface_position,
             surface_normal,
+            ray_origin,
             shadow_fade,
             own_voxel,
             out_stable_id,
@@ -694,16 +717,22 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    float4 gbuffer0 = gbuffer0_image[pixel];
-    if (uint(gbuffer0.w) == 0u) {
+    uint packed_guide = guide_normal_block_image[pixel];
+    uint block_id;
+    float3 surface_normal;
+    unpack_guide_normal_block(packed_guide, surface_normal, block_id);
+    if (block_id == 0u) {
         direct_radiance_image[pixel] = float4(0.0);
         return;
     }
 
-    float3 surface_position = gbuffer0.xyz;
-    float3 surface_normal = normalize(gbuffer1_image[pixel].xyz);
+    float2 viewport_size = float2(float(viewport_width), float(viewport_height));
+    float depth = depth_image.Load(int3(pixel, 0));
+    float3 surface_position = reconstruct_world_position(
+        pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
     float shadow_fade = shadow_distance_fade(surface_position);
-    int3 own_voxel = int3(floor(surface_position - surface_normal * 0.01));
+    int3 own_voxel;
+    float3 spatial_ray_origin = compute_voxel_ray_origin(surface_position, surface_normal, block_id, own_voxel);
 
     uint pixel_linear = uint(pixel.y) * viewport_width + uint(pixel.x);
     uint frame_tick = light_globals.viewport_and_frame.z;
@@ -764,15 +793,20 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             continue;
         }
 
-        float4 neighbor_gbuffer0 = gbuffer0_image[neighbor_pixel];
-        if (uint(neighbor_gbuffer0.w) == 0u) {
+        uint neighbor_packed = guide_normal_block_image[neighbor_pixel];
+        uint neighbor_block_id;
+        float3 neighbor_normal;
+        unpack_guide_normal_block(neighbor_packed, neighbor_normal, neighbor_block_id);
+        if (neighbor_block_id == 0u) {
             continue;
         }
-        float3 neighbor_normal = normalize(gbuffer1_image[neighbor_pixel].xyz);
         if (dot(surface_normal, neighbor_normal) < 0.9) {
             continue;
         }
-        float plane_distance = abs(dot(surface_normal, neighbor_gbuffer0.xyz - surface_position));
+        float neighbor_depth = depth_image.Load(int3(neighbor_pixel, 0));
+        float3 neighbor_position = reconstruct_world_position(
+            neighbor_pixel, neighbor_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+        float plane_distance = abs(dot(surface_normal, neighbor_position - surface_position));
         if (plane_distance > 0.35) {
             continue;
         }
@@ -852,10 +886,9 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float final_weight = clamp(weight_sum / (float(total_m) * winner_p_hat), 0.0, ENTITY_LIGHT_WEIGHT_CLAMP);
             float visibility = 1.0;
             if (shadow_fade > 0.0 && (winner.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
-                float3 ray_origin = surface_position + surface_normal * 0.01;
                 float ray_limit = min(max(winner_distance - 0.02, 0.0), light_globals.params.x);
                 if (ray_limit > 0.02 &&
-                    trace_occluded_emitter(ray_origin, winner_direction, ray_limit, own_voxel, winner.emitter_voxel)) {
+                    trace_occluded_emitter(spatial_ray_origin, winner_direction, ray_limit, own_voxel, winner.emitter_voxel)) {
                     visibility = 1.0 - shadow_fade;
                 }
             }

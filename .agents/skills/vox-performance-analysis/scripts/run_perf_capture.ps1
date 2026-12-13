@@ -153,7 +153,7 @@ if (-not $SkipBuild) {
         }
         $outputSpirvPath = Join-Path $binDirectory ($shaderFile.BaseName + ".spv")
         Write-Output "[BUILD] $($shaderFile.Name)"
-        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformArithmetic $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
+        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Falha ao compilar shader: $($shaderFile.Name)."
             exit $LASTEXITCODE
@@ -164,15 +164,9 @@ if (-not $SkipBuild) {
     $rayTracingOutputPath = Join-Path $binDirectory "rt.spv"
     Write-Output "[BUILD] rt.slang"
     & slangc $rayTracingShaderPath -target spirv -profile spirv_1_6 $shaderOptFlags -emit-spirv-directly -o $rayTracingOutputPath `
-        -entry rt_trace `
-        -entry rt_accumulate_a `
-        -entry rt_accumulate_b `
-        -entry rt_denoise_a1 `
-        -entry rt_denoise_a2 `
-        -entry rt_denoise_a3 `
-        -entry rt_denoise_b1 `
-        -entry rt_denoise_b2 `
-        -entry rt_denoise_b3
+        -entry rt_denoise_0 `
+        -entry rt_denoise_1 `
+        -entry rt_denoise_2
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Falha ao compilar shader rt.slang."
         exit $LASTEXITCODE

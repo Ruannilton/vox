@@ -183,7 +183,8 @@ void evaluate_light_sample(
 }
 
 int entity_light_grid_cell_from_world(float3 world_position) {
-    int3 cell = int3(floor(world_position / float(ENTITY_LIGHT_GRID_CELL_SIZE))) - light_globals.entity_grid_origin_cell.xyz;
+    float cell_size = float(max(light_globals.entity_grid_origin_cell.w, 1));
+    int3 cell = int3(floor(world_position / cell_size)) - light_globals.entity_grid_origin_cell.xyz;
     int3 dimensions = int3(light_globals.entity_grid_dims.xyz);
     if (any(cell < 0) || any(cell >= dimensions)) return -1;
     return cell.x + dimensions.x * (cell.z + dimensions.z * cell.y);

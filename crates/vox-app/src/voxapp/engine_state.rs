@@ -15,6 +15,7 @@ use vox_engine::voxel_gpu::VoxelGpu;
 use vox_engine::voxel_hiz::VoxelHiZ;
 use vox_engine::voxel_rt::VoxelRt;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
+use vox_framegraph::{TransientPoolConfig, TransientResourcePool};
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
 use winit::dpi::LogicalSize;
 use winit::event_loop::ActiveEventLoop;
@@ -36,7 +37,8 @@ pub(crate) struct EngineState {
     pub(crate) telemetry: Telemetry,
     pub(crate) gpu_crash_dump: GpuCrashDump,
     pub(crate) voxel_engine: VoxelEngine,
-    pub(crate) render_targets: Vec<RenderTargets>,
+    pub(crate) render_targets: RenderTargets,
+    pub(crate) transient_pool: TransientResourcePool,
     pub(crate) ui_system: UiSystem,
 }
 
@@ -92,12 +94,16 @@ impl EngineState {
             event_loop,
         )?;
 
-        let render_targets = Self::init_render_targets(
-            &gpu,
-            swapchain.extent,
-            event_loop,
-            vox_app.config.frames_in_flight,
-        )?;
+        let render_targets = Self::init_render_targets(&gpu, swapchain.extent, event_loop)?;
+
+        let transient_pool = TransientResourcePool::new(TransientPoolConfig {
+            graphics_family: gpu.queues.graphics.family_index,
+            compute_family: gpu.queues.compute.family_index,
+            has_async_compute: gpu.queues.async_frame_graph_enabled,
+            enable_buffer_device_address: gpu.device_buffer_device_address_supported,
+            on_vram_alloc: Some(|ptr, size| vox_tracy::vram_alloc(ptr, size as usize)),
+            on_vram_free: Some(vox_tracy::vram_free),
+        });
 
         let ui_system = Self::init_ui_system(
             &gpu,
@@ -124,6 +130,7 @@ impl EngineState {
             gpu_crash_dump,
             voxel_engine,
             render_targets,
+            transient_pool,
             ui_system,
         })
     }
@@ -308,20 +315,15 @@ impl EngineState {
         gpu: &GpuContext,
         extent: vk::Extent2D,
         event_loop: &ActiveEventLoop,
-        frames_in_flight: u32,
-    ) -> Result<Vec<RenderTargets>, Box<dyn std::error::Error>> {
-        let mut render_targets = Vec::with_capacity(frames_in_flight as usize);
-        for _ in 0..frames_in_flight {
-            match RenderTargets::create(gpu, gpu.frames[0].command_buffer, extent) {
-                Ok(targets) => render_targets.push(targets),
-                Err(err) => {
-                    error!("Falha ao criar RenderTargets: {}", err);
-                    event_loop.exit();
-                    return Err(err.into());
-                }
+    ) -> Result<RenderTargets, Box<dyn std::error::Error>> {
+        match RenderTargets::create(gpu, gpu.frames[0].command_buffer, extent) {
+            Ok(targets) => Ok(targets),
+            Err(err) => {
+                error!("Falha ao criar RenderTargets: {}", err);
+                event_loop.exit();
+                Err(err.into())
             }
         }
-        Ok(render_targets)
     }
 
     fn init_ui_system(

@@ -129,6 +129,7 @@ impl VoxApp {
             let swapchain = &mut engine_state.swapchain;
             let voxel_gpu = &mut engine_state.voxel_gpu;
             let render_targets = &mut engine_state.render_targets;
+            let transient_pool = &mut engine_state.transient_pool;
             let hiz = &mut engine_state.voxel_hiz;
             let light = &mut engine_state.voxel_entity_light;
             let rt = &mut engine_state.voxel_rt;
@@ -137,18 +138,22 @@ impl VoxApp {
                 unsafe {
                     let _ = gpu.device.device_wait_idle();
                 }
+                {
+                    let allocator_guard = gpu.allocator.lock();
+                    if let Some(allocator) = allocator_guard.as_ref() {
+                        transient_pool.destroy_vulkan(&gpu.device, allocator);
+                    }
+                }
                 let old_format = swapchain.format;
                 swapchain.destroy(gpu);
                 match SwapchainState::create(gpu, new_size.width, new_size.height) {
                     Ok(new_swapchain) => {
                         *swapchain = new_swapchain;
-                        for targets in render_targets {
-                            let _ = targets.recreate(
-                                gpu,
-                                gpu.frames[0].command_buffer,
-                                swapchain.extent,
-                            );
-                        }
+                        let _ = render_targets.recreate(
+                            gpu,
+                            gpu.frames[0].command_buffer,
+                            swapchain.extent,
+                        );
 
                         let _ =
                             hiz.recreate_pyramid(gpu, gpu.frames[0].command_buffer, swapchain.extent);

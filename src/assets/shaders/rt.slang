@@ -200,8 +200,11 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
     return miss;
 }
 
-static const float RT_ACCUM_RELATIVE_DEPTH_TOLERANCE = 0.05;
-static const float RT_ACCUM_NORMAL_MIN_DOT           = 0.9;
+static const float RT_DENOISE_PLANE_SIGMA        = 4.0;
+static const float RT_DENOISE_NORMAL_POWER       = 32.0;
+static const uint  RT_DENOISE_FLAG_HISTORY_INDEX = 1u << 4u;
+static const uint  RT_DENOISE_GI_FLAG_VALID      = 1u << 30u;
+static const uint  RT_DENOISE_GI_FLAG_SKY_MISS   = 1u << 31u;
 
 bool rt_within_radius(float3 world_position) {
     float maximum_distance = rt_globals.gi_parameters.w;
@@ -210,100 +213,33 @@ bool rt_within_radius(float3 world_position) {
     return dot(delta, delta) < maximum_distance * maximum_distance;
 }
 
-void rt_accumulate_impl(
-    RWTexture2D<float4> history_in,
-    RWTexture2D<float4> history_out,
-    int2 pixel
+float3 rt_resolve_gi_reservoir(
+    GiReservoir* reservoirs,
+    int2 pixel,
+    uint half_width,
+    float3 surface_position,
+    float3 surface_normal
 ) {
-    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
-    uint viewport_height = uint(rt_globals.viewport_and_flags.y);
-    if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
-
-    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & 8u) != 0u;
-
-    float4 gbuffer0 = gbuffer0_image[pixel];
-    uint block_id = uint(gbuffer0.w);
-    if (block_id == 0u || !rt_within_radius(gbuffer0.xyz)) {
-        history_out[pixel] = float4(0.0, 0.0, 0.0, 0.0);
-        return;
+    uint half_index = uint(pixel.x >> 1) + uint(pixel.y) * half_width;
+    GiReservoir res = reservoirs[half_index];
+    if ((res.hit_normal_flags & RT_DENOISE_GI_FLAG_VALID) == 0u) {
+        return float3(0.0);
     }
-
-    uint frame_index = uint(rt_globals.viewport_and_flags.z);
-    bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
-    float3 normal = normalize(gbuffer1_image[pixel].xyz);
-
-    bool has_valid_history = false;
-    float4 history_sample = float4(0.0);
-    if (history_valid) {
-        float4 clip = mul(rt_globals.previous_view_projection_matrix, float4(gbuffer0.xyz, 1.0));
-        if (clip.w > 0.0) {
-            float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-            if (all(uv >= 0.0) && all(uv <= 1.0)) {
-                int2 history_pixel = int2(uv * float2(float(viewport_width), float(viewport_height)));
-                history_pixel = min(history_pixel, int2(int(viewport_width) - 1, int(viewport_height) - 1));
-                history_sample = history_in[history_pixel];
-                if (history_sample.a > 0.0) {
-                    float4 history_gbuffer0 = prev_gbuffer0_image[history_pixel];
-                    float3 history_normal = normalize(prev_gbuffer1_image[history_pixel].xyz);
-                    float self_depth = length(gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
-                    float history_depth = length(history_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
-                    has_valid_history = uint(history_gbuffer0.w) == block_id
-                        && dot(history_normal, normal) > RT_ACCUM_NORMAL_MIN_DOT
-                        && abs(self_depth - history_depth) <= RT_ACCUM_RELATIVE_DEPTH_TOLERANCE * max(self_depth, 1e-3);
-                }
-            }
-        }
-    }
-
-    if (traced_this_frame) {
-        float3 current = radiance_image[pixel].rgb;
-        if (has_valid_history) {
-            float alpha = rt_globals.gi_parameters.x;
-            history_out[pixel] = float4(lerp(history_sample.rgb, current, alpha), alpha);
-        } else {
-            history_out[pixel] = float4(current, 1.0);
-        }
-        return;
-    }
-
-    if (has_valid_history) {
-        history_out[pixel] = history_sample;
-        return;
-    }
-
-    float3 recon_sum = float3(0.0);
-    float recon_weight = 0.0;
-    [unroll]
-    for (int axis = 0; axis < 2; axis++) {
-        [unroll]
-        for (int direction = -1; direction <= 1; direction += 2) {
-            int2 tap = pixel;
-            tap[axis] += direction;
-            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            float4 tap_rad = radiance_image[tap];
-            if (tap_rad.a <= 0.0) continue;
-            float4 tap_g0 = gbuffer0_image[tap];
-            if (uint(tap_g0.w) != block_id) continue;
-            float3 delta = tap_g0.xyz - gbuffer0.xyz;
-            float pos_w = exp(-dot(delta, delta) * RT_DENOISE_POSITION_SIGMA);
-            float3 tap_n = normalize(gbuffer1_image[tap].xyz);
-            float norm_w = pow(max(dot(normal, tap_n), 0.0), RT_DENOISE_NORMAL_POWER);
-            float w = pos_w * norm_w;
-            recon_sum += tap_rad.rgb * w;
-            recon_weight += w;
-        }
-    }
-    if (recon_weight > 1e-5) {
-        history_out[pixel] = float4(recon_sum / recon_weight, 1.0);
+    float3 dir;
+    if ((res.hit_normal_flags & RT_DENOISE_GI_FLAG_SKY_MISS) != 0u) {
+        dir = normalize(float3(res.hit_x, res.hit_y, res.hit_z));
     } else {
-        history_out[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        float3 delta = float3(res.hit_x, res.hit_y, res.hit_z) - surface_position;
+        float len2 = dot(delta, delta);
+        if (len2 <= 1e-6) return float3(0.0);
+        dir = delta * rsqrt(len2);
     }
+    float cos_theta = max(dot(surface_normal, dir), 0.0);
+    float weight_y = float(res.weight_and_meta & 0xFFFFu) * (GI_WEIGHT_CLAMP / 65535.0);
+    return unpack_rgb9e5(res.radiance_rgb9e5) * (weight_y * cos_theta);
 }
 
-static const float RT_DENOISE_POSITION_SIGMA = 0.25;
-static const float RT_DENOISE_NORMAL_POWER   = 32.0;
-
-void rt_denoise_impl(
+void rt_denoise_image_impl(
     RWTexture2D<float4> source,
     RWTexture2D<float4> destination,
     int2 pixel,
@@ -313,17 +249,24 @@ void rt_denoise_impl(
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    float4 center_gbuffer0 = gbuffer0_image[pixel];
-    if (uint(center_gbuffer0.w) == 0u || !rt_within_radius(center_gbuffer0.xyz)) {
+    uint center_packed = guide_normal_block_image[pixel];
+    uint center_block_id;
+    float3 center_normal;
+    unpack_guide_normal_block(center_packed, center_normal, center_block_id);
+    if (center_block_id == 0u) {
+        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float center_depth = depth_image.Load(int3(pixel, 0));
+    float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    if (!rt_within_radius(center_world_pos)) {
         destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
-    float4 center = source[pixel];
-    float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
-
-    float3 weighted_sum = center.a > 0.0 ? center.rgb : float3(0.0);
-    float weight_sum = center.a > 0.0 ? 1.0 : 0.0;
+    float3 weighted_sum = source[pixel].rgb;
+    float weight_sum = 1.0;
     [unroll]
     for (int axis = 0; axis < 2; axis++) {
         [unroll]
@@ -331,21 +274,23 @@ void rt_denoise_impl(
             int2 tap = pixel;
             tap[axis] += direction * step;
             if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            float4 tap_sample = source[tap];
-            if (tap_sample.a <= 0.0) continue;
-            float4 tap_gbuffer0 = gbuffer0_image[tap];
-            if (uint(tap_gbuffer0.w) != uint(center_gbuffer0.w)) continue;
-            float3 delta = tap_gbuffer0.xyz - center_gbuffer0.xyz;
-            float position_weight = exp(-dot(delta, delta) * RT_DENOISE_POSITION_SIGMA);
-            float3 tap_normal = normalize(gbuffer1_image[tap].xyz);
+            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_block_id;
+            float3 tap_normal;
+            unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+            if (tap_block_id != center_block_id) continue;
+            float tap_depth = depth_image.Load(int3(tap, 0));
+            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+            if (!rt_within_radius(tap_world_pos)) continue;
+            float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+            float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
             float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
             float weight = position_weight * normal_weight;
-            weighted_sum += tap_sample.rgb * weight;
+            weighted_sum += source[tap].rgb * weight;
             weight_sum += weight;
         }
     }
-    float out_alpha = weight_sum > 0.0 ? max(center.a, 0.08) : 0.0;
-    destination[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), out_alpha);
+    destination[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
 }
 
 float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
@@ -377,154 +322,78 @@ float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, ui
     return (x_projection * blend_weights.x + y_projection * blend_weights.y + z_projection * blend_weights.z).rgb;
 }
 
-float3 evaluate_secondary_bounce_radiance(RayHit bounce_hit, float3 hit_point, uint seed) {
-    BlockDefinition hit_definition = global_block_registry[bounce_hit.block_id];
-    float3 hit_albedo;
-    if (bounce_hit.has_template_color) {
-        hit_albedo = bounce_hit.template_color;
-    } else {
-        uint face_index = rt_face_index_from_normal(bounce_hit.face_normal);
-        hit_albedo = rt_sample_triplanar_albedo(
-            hit_point, bounce_hit.face_normal, hit_definition.albedo_faces[face_index], float(rt_globals.albedo_mip_level));
-    }
-
-    float3 bounce_radiance = hit_definition.emission_color;
-    float3 sun_direction = light_globals.sun_direction.xyz;
-    float ndl = max(dot(bounce_hit.face_normal, sun_direction), 0.0);
-    if (ndl > 0.0) {
-        float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
-        if (!trace_occluded(shadow_origin, sun_direction, light_globals.params.x, bounce_hit.voxel)) {
-            bounce_radiance += light_globals.sun_color.rgb * ndl * hit_albedo;
-        }
-    }
-
-    int cell_index = entity_light_grid_cell_from_world(hit_point);
-    if (cell_index >= 0) {
-        uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
-        uint cell_count = header.y;
-        if (cell_count > 0u) {
-            uint base_offset = header.x & 0xFFFFFu;
-            uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
-            uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
-            uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
-            LightInstance instance = entity_light_instances_ptr()[instance_index];
-            uint packed_sample = 0u;
-            float3 sample_point = resolve_light_sample_point(instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
-            float3 local_radiance;
-            float3 local_direction;
-            float local_distance;
-            evaluate_light_sample(instance, hit_point, bounce_hit.face_normal, sample_point, local_radiance, local_direction, local_distance);
-            if (entity_light_luminance(local_radiance) > 1e-5) {
-                bool visible = true;
-                if ((instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u && shadow_distance_fade(hit_point) > 0.0) {
-                    float3 shadow_origin = hit_point + bounce_hit.face_normal * 0.01;
-                    float ray_limit = min(max(local_distance - 0.02, 0.0), light_globals.params.x);
-                    if (ray_limit > 0.02 && trace_occluded_emitter(shadow_origin, local_direction, ray_limit, bounce_hit.voxel, instance.emitter_voxel)) {
-                        visible = false;
-                    }
-                }
-                if (visible) {
-                    float3 nee_contrib = min(local_radiance * float(cell_count) * hit_albedo, float3(16.0));
-                    bounce_radiance += nee_contrib;
-                }
-            }
-        }
-    }
-    return bounce_radiance;
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void rt_accumulate_a(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_accumulate_impl(history_a_image, history_b_image, int2(dispatch_thread_id.xy));
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_accumulate_b(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_accumulate_impl(history_b_image, history_a_image, int2(dispatch_thread_id.xy));
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_a1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(history_a_image, radiance_image, int2(dispatch_thread_id.xy), 1);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_a2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(radiance_image, history_a_image, int2(dispatch_thread_id.xy), 2);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_a3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_b1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(history_b_image, radiance_image, int2(dispatch_thread_id.xy), 1);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_b2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(radiance_image, history_b_image, int2(dispatch_thread_id.xy), 2);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_denoise_b3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_impl(history_b_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
-}
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    uint frame_index = uint(rt_globals.viewport_and_flags.z);
-    int2 pixel = int2(
-        int(dispatch_thread_id.x * 2u + ((dispatch_thread_id.y ^ frame_index) & 1u)),
-        int(dispatch_thread_id.y));
+void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    int2 pixel = int2(dispatch_thread_id.xy);
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & 1u) != 0u;
-
-    float4 gbuffer0 = gbuffer0_image[pixel];
-    uint block_id = uint(gbuffer0.w);
-    if (block_id == 0u || !gi_enabled || !rt_within_radius(gbuffer0.xyz)) {
-        radiance_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+    uint center_packed = guide_normal_block_image[pixel];
+    uint center_block_id;
+    float3 center_normal;
+    unpack_guide_normal_block(center_packed, center_normal, center_block_id);
+    if (center_block_id == 0u) {
+        filtered_output_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
-    float3 world_position = gbuffer0.xyz;
-    float3 normal = normalize(gbuffer1_image[pixel].xyz);
-
-    uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
-    uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
-    float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
-    float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
-
-    float3 bounce_direction = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
-    float3 bounce_origin = world_position + normal * 0.01;
-    int3   own_voxel = int3(floor(world_position - normal * 0.01));
-    float  secondary_t_max = rt_globals.gi_parameters.y;
-
-    RayHit bounce_hit = trace_ray(bounce_origin, bounce_direction, secondary_t_max, own_voxel);
-
-    float3 indirect_radiance;
-    if (!bounce_hit.hit) {
-        indirect_radiance = lerp(light_globals.sky_horizon.rgb, light_globals.sky_zenith.rgb,
-                                 bounce_direction.y * 0.5 + 0.5);
-    } else {
-        float3 hit_point = bounce_origin + bounce_direction * bounce_hit.t;
-        indirect_radiance = evaluate_secondary_bounce_radiance(bounce_hit, hit_point, seed);
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float center_depth = depth_image.Load(int3(pixel, 0));
+    float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+    if (!rt_within_radius(center_world_pos)) {
+        filtered_output_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
     }
 
-    radiance_image[pixel] = float4(indirect_radiance, 1.0);
+    uint half_width = (viewport_width + 1u) >> 1u;
+    bool use_a = (uint(rt_globals.viewport_and_flags.w) & RT_DENOISE_FLAG_HISTORY_INDEX) != 0u;
+    GiReservoir* curr_reservoirs = use_a ? gi_reservoirs_a_ptr() : gi_reservoirs_b_ptr();
+
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
+    float3 weighted_sum = traced_this_frame
+        ? rt_resolve_gi_reservoir(curr_reservoirs, pixel, half_width, center_world_pos, center_normal)
+        : float3(0.0);
+    float weight_sum = traced_this_frame ? 1.0 : 0.0;
+    int tap_step = traced_this_frame ? 2 : 1;
+
+    [unroll]
+    for (int axis = 0; axis < 2; axis++) {
+        [unroll]
+        for (int direction = -1; direction <= 1; direction += 2) {
+            int2 tap = pixel;
+            tap[axis] += direction * tap_step;
+            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_block_id;
+            float3 tap_normal;
+            unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
+            if (tap_block_id != center_block_id) continue;
+            float tap_depth = depth_image.Load(int3(tap, 0));
+            float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
+            if (!rt_within_radius(tap_world_pos)) continue;
+            float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
+            float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
+            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float weight = position_weight * normal_weight;
+            weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
+            weight_sum += weight;
+        }
+    }
+    filtered_output_image[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_image_impl(filtered_output_image, history_a_image, int2(dispatch_thread_id.xy), 2);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rt_denoise_2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
 }
 

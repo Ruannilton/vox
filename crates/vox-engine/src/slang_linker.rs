@@ -23,6 +23,7 @@ const ENGINE_WORLDGEN_BASE_FILES: &[&str] = &[
     "lib/bindings.slang",
     "lib/voxel_grid.slang",
     "lib/culling.slang",
+    "lib/gbuffer_guides.slang",
     "lib/FastNoiseLite.slang",
 ];
 

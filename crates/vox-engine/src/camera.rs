@@ -6,9 +6,27 @@ use crate::voxel_types::CHUNK_SIZE;
 pub const OPENGL_TO_VULKAN_CLIP_CORRECTION: Mat4 = Mat4::from_cols_array_2d(&[
     [1.0, 0.0, 0.0, 0.0],
     [0.0, -1.0, 0.0, 0.0],
-    [0.0, 0.0, 0.5, 0.0],
+    [0.0, 0.0, -0.5, 0.0],
     [0.0, 0.0, 0.5, 1.0],
 ]);
+
+pub fn perspective_vulkan_reverse_z(
+    fov_y_radians: f32,
+    aspect_ratio: f32,
+    near_plane: f32,
+    far_plane: f32,
+) -> Mat4 {
+    let focal_length = 1.0 / (fov_y_radians * 0.5).tan();
+    let depth_range = far_plane - near_plane;
+    let z_scale = near_plane / depth_range;
+    let z_offset = (far_plane * near_plane) / depth_range;
+    Mat4::from_cols_array_2d(&[
+        [focal_length / aspect_ratio, 0.0, 0.0, 0.0],
+        [0.0, -focal_length, 0.0, 0.0],
+        [0.0, 0.0, z_scale, -1.0],
+        [0.0, 0.0, z_offset, 0.0],
+    ])
+}
 
 #[derive(Clone, Debug)]
 pub struct Camera {
@@ -50,7 +68,8 @@ impl Camera {
         let max_render_chunks = config.radius_vision.max(config.lod_radius_coarse);
         let far_plane = 500.0f32.max(((max_render_chunks + 3) as f32) * (CHUNK_SIZE as f32));
         let aspect = (width.max(1) as f32) / (height.max(1) as f32);
-        self.projection = Mat4::perspective_rh_gl(self.fov.to_radians(), aspect, 0.5, far_plane);
+        self.projection =
+            perspective_vulkan_reverse_z(self.fov.to_radians(), aspect, 0.5, far_plane);
     }
 
     pub fn view(&self) -> Mat4 {
@@ -58,7 +77,7 @@ impl Camera {
     }
 
     pub fn get_view_projection(&self) -> Mat4 {
-        OPENGL_TO_VULKAN_CLIP_CORRECTION * self.projection * self.view()
+        self.projection * self.view()
     }
 
     pub fn rotate(&mut self, delta_rotation: Vec3) {
@@ -103,17 +122,17 @@ mod tests {
 
     #[test]
     fn test_vulkan_clip_correction_maps_depth_and_y() {
-        let projection = Mat4::perspective_rh_gl(45.0f32.to_radians(), 16.0 / 9.0, 0.5, 500.0);
+        let projection = perspective_vulkan_reverse_z(45.0f32.to_radians(), 16.0 / 9.0, 0.5, 500.0);
         let view = Mat4::look_at_rh(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
-        let view_projection = OPENGL_TO_VULKAN_CLIP_CORRECTION * projection * view;
+        let view_projection = projection * view;
 
         let near_clip = view_projection * Vec4::new(0.0, 0.0, -0.5, 1.0);
         let near_ndc_z = near_clip.z / near_clip.w;
-        assert!(near_ndc_z.abs() < 1e-4, "near_ndc_z={}", near_ndc_z);
+        assert!((near_ndc_z - 1.0).abs() < 1e-4, "near_ndc_z={}", near_ndc_z);
 
         let far_clip = view_projection * Vec4::new(0.0, 0.0, -500.0, 1.0);
         let far_ndc_z = far_clip.z / far_clip.w;
-        assert!((far_ndc_z - 1.0).abs() < 1e-4, "far_ndc_z={}", far_ndc_z);
+        assert!(far_ndc_z.abs() < 1e-4, "far_ndc_z={}", far_ndc_z);
 
         let up_clip = view_projection * Vec4::new(0.0, 1.0, -5.0, 1.0);
         let up_ndc_y = up_clip.y / up_clip.w;

@@ -23,12 +23,14 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
     TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL,
     TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
-    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
+    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_GI_RESTIR_SPATIAL,
+    TELEMETRY_TAG_GI_RESTIR_TEMPORAL, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
     TELEMETRY_TAG_HIZ_BUILD_P1, TELEMETRY_TAG_HIZ_BUILD_P2, TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
     TELEMETRY_TAG_LIGHT_GRID_ALLOCATE, TELEMETRY_TAG_LIGHT_GRID_COUNT,
     TELEMETRY_TAG_LIGHT_GRID_SCATTER, TELEMETRY_TAG_LOD_WQ_BEGIN, TELEMETRY_TAG_LOD_WQ_END,
-    TELEMETRY_TAG_RT_ACCUMULATE, TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END,
-    TELEMETRY_TAG_RT_TRACE, TELEMETRY_TAG_UI_PASS, WorldFrameInput, record_world_and_ui_frame,
+    TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END, TELEMETRY_TAG_UI_PASS,
+    TELEMETRY_TAG_WF_HIT_SHADE, TELEMETRY_TAG_WF_INTERSECT, TELEMETRY_TAG_WF_RAYGEN,
+    TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
 use vox_engine::telemetry::Telemetry;
 use vox_engine::ui_hud::{UiHudMetrics, UiHudState};
@@ -169,12 +171,11 @@ impl VoxApp {
             voxel_rt.destroy(gpu);
             entity_light.destroy(gpu);
             voxel_hiz.destroy(gpu);
-            for mut targets in engine_state.render_targets.drain(..) {
-                targets.destroy(gpu);
-            }
+            engine_state.render_targets.destroy(gpu);
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
+                    engine_state.transient_pool.destroy_vulkan(&gpu.device, allocator);
                     ui_system.destroy(allocator);
                 }
             }
@@ -196,6 +197,7 @@ impl VoxApp {
             );
             std::process::exit(0);
         }
+        self.engine_state = None;
     }
 
     pub fn render_frame(&mut self, delta_seconds: f32) {
@@ -218,9 +220,8 @@ impl VoxApp {
         let voxel_assets = &engine_state.voxel_assets;
         let gpu_crash_dump = &engine_state.gpu_crash_dump;
 
-        let Some(render_targets) = engine_state.render_targets.get(self.frame_index) else {
-            return;
-        };
+        let render_targets = &engine_state.render_targets;
+        let transient_pool = &mut engine_state.transient_pool;
 
         voxel_engine.pump_physics_chunk_requests();
         voxel_engine.multiblock_gameplay_update();
@@ -581,25 +582,69 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    TELEMETRY_TAG_RT_TRACE => {
+                    TELEMETRY_TAG_WF_RAYGEN => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             38,
                             39,
-                            "RtTrace",
+                            "WfRayGen",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    TELEMETRY_TAG_RT_ACCUMULATE => {
+                    TELEMETRY_TAG_WF_INTERSECT => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             40,
                             41,
-                            "RtAccumulate",
+                            "WfIntersect",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_WF_HIT_SHADE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            48,
+                            49,
+                            "WfHitShade",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_WF_SHADOW_TRAVERSE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            50,
+                            51,
+                            "WfShadowTraverse",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_GI_RESTIR_TEMPORAL => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            52,
+                            53,
+                            "GiRestirTemporal",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_GI_RESTIR_SPATIAL => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            54,
+                            55,
+                            "GiRestirSpatial",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
@@ -699,11 +744,23 @@ impl VoxApp {
                     TELEMETRY_TAG_DIRECT_ATROUS_END => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 37)
                     }
-                    TELEMETRY_TAG_RT_TRACE => {
+                    TELEMETRY_TAG_WF_RAYGEN => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 39)
                     }
-                    TELEMETRY_TAG_RT_ACCUMULATE => {
+                    TELEMETRY_TAG_WF_INTERSECT => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 41)
+                    }
+                    TELEMETRY_TAG_WF_HIT_SHADE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 49)
+                    }
+                    TELEMETRY_TAG_WF_SHADOW_TRAVERSE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 51)
+                    }
+                    TELEMETRY_TAG_GI_RESTIR_TEMPORAL => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 53)
+                    }
+                    TELEMETRY_TAG_GI_RESTIR_SPATIAL => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 55)
                     }
                     TELEMETRY_TAG_RT_DENOISE_END => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 43)
@@ -729,6 +786,7 @@ impl VoxApp {
             entity_light,
             voxel_rt,
             render_targets,
+            transient_pool,
             config: &self.config,
             command_buffer: frame.command_buffer,
             frame_index: self.frame_index as u32,

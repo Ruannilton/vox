@@ -8,10 +8,10 @@ use tracing::{error, info, warn};
 use winit::window::Window;
 
 use crate::voxel_types::{
-    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_HIZ_GLOBALS, FRAME_PUSH_BINDING_HIZ_PYRAMID,
-    FRAME_PUSH_BINDING_PREV_GBUFFER0, FRAME_PUSH_BINDING_PREV_GBUFFER1,
-    FRAME_PUSH_BINDING_RT_GLOBALS, FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants,
-    PUSH_CONSTANTS_SIZE,
+    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_DEPTH, FRAME_PUSH_BINDING_HIZ_GLOBALS,
+    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_PREV_DEPTH,
+    FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
+    FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants, PUSH_CONSTANTS_SIZE,
 };
 use crate::vulkan::queues::GpuQueues;
 
@@ -619,6 +619,8 @@ fn create_voxel_layouts(
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);
     }
+    frame_push_bindings[FRAME_PUSH_BINDING_DEPTH as usize].descriptor_type =
+        vk::DescriptorType::SAMPLED_IMAGE;
     frame_push_bindings[FRAME_PUSH_BINDING_HIZ_PYRAMID as usize] =
         vk::DescriptorSetLayoutBinding::default()
             .binding(FRAME_PUSH_BINDING_HIZ_PYRAMID)
@@ -637,15 +639,15 @@ fn create_voxel_layouts(
             .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
             .descriptor_count(1)
             .stage_flags(frame_push_all);
-    frame_push_bindings[FRAME_PUSH_BINDING_PREV_GBUFFER0 as usize] =
+    frame_push_bindings[FRAME_PUSH_BINDING_PREV_DEPTH as usize] =
         vk::DescriptorSetLayoutBinding::default()
-            .binding(FRAME_PUSH_BINDING_PREV_GBUFFER0)
-            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .binding(FRAME_PUSH_BINDING_PREV_DEPTH)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);
-    frame_push_bindings[FRAME_PUSH_BINDING_PREV_GBUFFER1 as usize] =
+    frame_push_bindings[FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK as usize] =
         vk::DescriptorSetLayoutBinding::default()
-            .binding(FRAME_PUSH_BINDING_PREV_GBUFFER1)
+            .binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
             .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);

@@ -321,6 +321,53 @@ struct RtGlobals {
     uint64_t light_grid_indices_address;
     uint64_t di_reservoirs_a_address;
     uint64_t di_reservoirs_b_address;
+    column_major float4x4 inv_view_projection_matrix;
+    column_major float4x4 prev_inv_view_projection_matrix;
+    uint64_t wf_ray_queue_address;
+    uint64_t wf_hit_queue_address;
+    uint64_t wf_shadow_queue_address;
+    uint64_t wf_counters_address;
+    uint64_t gi_reservoirs_a_address;
+    uint64_t gi_reservoirs_b_address;
+    uint64_t gi_reservoirs_temp_address;
+    uint64_t wf_padding_address;
+};
+
+struct WfRayItem {
+    float origin_x;
+    float origin_y;
+    float origin_z;
+    uint  oct_dir;
+    uint  pixel_and_flags; // bits 0..14 = half_x | bits 14..28 = pixel_y | bits 28..32 = flags
+    uint  throughput_rgb9e5;
+};
+
+struct WfHitItem {
+    float hit_x;
+    float hit_y;
+    float hit_z;
+    float t;
+    uint  normal_block; // bits 0..10 = oct_x | bits 10..20 = oct_y | bits 20..32 = block_id
+    uint  pixel_and_flags; // bits 0..14 = half_x | bits 14..28 = pixel_y | bit 28 = parity | bit 29 = template_color
+};
+
+struct WfShadowRayItem {
+    float origin_x;
+    float origin_y;
+    float origin_z;
+    uint  oct_dir;
+    float t_max;
+    uint  radiance_rgb9e5;
+    uint  pixel_and_flags; // bits 0..14 = half_x | bits 14..28 = pixel_y | bit 28 = parity | bit 29 = emitter_ray
+};
+
+struct GiReservoir {
+    float hit_x;
+    float hit_y;
+    float hit_z;
+    uint  hit_normal_flags; // bits 0..10 = oct_x | bits 10..20 = oct_y | bit 30 = valid | bit 31 = sky_miss
+    uint  radiance_rgb9e5;
+    uint  weight_and_meta; // bits 0..16 = f16 weight_y | bits 16..24 = M | bits 24..32 = age
 };
 
 struct TargetHighlight {

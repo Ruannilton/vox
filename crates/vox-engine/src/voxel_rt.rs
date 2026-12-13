@@ -1,3 +1,4 @@
+use std::mem::size_of;
 use std::path::Path;
 
 use ash::vk;
@@ -6,30 +7,58 @@ use glam::Mat4;
 use crate::config::Config;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
-use crate::voxel_types::{CHUNK_SIZE, RtGlobals};
-use crate::vulkan::{GpuContext, GpuImage, submit_one_time_graphics};
+use crate::voxel_types::{CHUNK_SIZE, GiReservoir, RtGlobals};
+use crate::vulkan::{GpuBuffer, GpuContext, submit_one_time_graphics};
 
 pub const RT_HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const RT_CAMERA_CUT_DISTANCE_SQUARED: f32 = 16.0 * 16.0;
+
 const RT_ACCUMULATION_ALPHA: f32 = 0.08;
 const RT_SECONDARY_T_MAX: f32 = 48.0;
 const RT_FLAG_GI_ENABLED: u32 = 1 << 0;
 const RT_FLAG_DEBUG_VIEW_SHIFT: u32 = 1;
 const RT_FLAG_HISTORY_VALID: u32 = 1 << 3;
+const RT_FLAG_HISTORY_INDEX: u32 = 1 << 4;
 
 pub struct VoxelRt {
-    pub shader_module: vk::ShaderModule,
-    pub rt_trace_pipeline: vk::Pipeline,
-    pub accumulate_pipelines: [vk::Pipeline; 2],
-    pub denoise_pipelines: [vk::Pipeline; 6],
-    pub history_a: GpuImage,
-    pub history_b: GpuImage,
+    pub rt_shader_module: vk::ShaderModule,
+    pub wf_shader_module: vk::ShaderModule,
+    pub wf_raygen_pipeline: vk::Pipeline,
+    pub wf_finalize_ray_pipeline: vk::Pipeline,
+    pub wf_intersect_pipeline: vk::Pipeline,
+    pub wf_finalize_hit_pipeline: vk::Pipeline,
+    pub wf_hit_shade_pipeline: vk::Pipeline,
+    pub wf_finalize_shadow_pipeline: vk::Pipeline,
+    pub wf_shadow_traverse_pipeline: vk::Pipeline,
+    pub gi_restir_temporal_pipeline: vk::Pipeline,
+    pub gi_restir_spatial_pipeline: vk::Pipeline,
+    pub denoise_pipelines: [vk::Pipeline; 3],
+    pub gi_reservoirs_a: GpuBuffer,
+    pub gi_reservoirs_b: GpuBuffer,
     pub gi_enabled: bool,
     pub gi_debug_view: u32,
     pub history_valid: bool,
     pub history_index: u32,
     pub previous_view_projection: Mat4,
+    pub previous_inv_view_projection: Mat4,
     pub previous_camera_position: [f32; 3],
+}
+
+pub fn select_compact_hdr_format(gpu: &GpuContext) -> vk::Format {
+    let properties = unsafe {
+        gpu.instance.get_physical_device_format_properties(
+            gpu.physical_device,
+            vk::Format::B10G11R11_UFLOAT_PACK32,
+        )
+    };
+    if properties
+        .optimal_tiling_features
+        .contains(vk::FormatFeatureFlags::STORAGE_IMAGE)
+    {
+        vk::Format::B10G11R11_UFLOAT_PACK32
+    } else {
+        RT_HDR_FORMAT
+    }
 }
 
 impl VoxelRt {
@@ -39,35 +68,58 @@ impl VoxelRt {
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
     ) -> ash::prelude::VkResult<Self> {
-        let shader_module = load_shader_module(&gpu.device, &shader_dir.join("rt.spv"))?;
-        let rt_trace_pipeline = create_compute_pipeline(gpu, shader_module, c"rt_trace")?;
-        let accumulate_pipelines = [
-            create_compute_pipeline(gpu, shader_module, c"rt_accumulate_a")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_accumulate_b")?,
-        ];
+        let rt_shader_module = load_shader_module(&gpu.device, &shader_dir.join("rt.spv"))?;
+        let wf_shader_module =
+            load_shader_module(&gpu.device, &shader_dir.join("wavefront_pt.spv"))?;
+
+        let wf_raygen_pipeline = create_compute_pipeline(gpu, wf_shader_module, c"wf_raygen")?;
+        let wf_finalize_ray_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_finalize_ray_queue")?;
+        let wf_intersect_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_intersect")?;
+        let wf_finalize_hit_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_finalize_hit_queue")?;
+        let wf_hit_shade_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_hit_shade")?;
+        let wf_finalize_shadow_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_finalize_shadow_queue")?;
+        let wf_shadow_traverse_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_shadow_traverse")?;
+        let gi_restir_temporal_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"gi_restir_temporal")?;
+        let gi_restir_spatial_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"gi_restir_spatial")?;
+
         let denoise_pipelines = [
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_b1")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_b2")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_b3")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_a1")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_a2")?,
-            create_compute_pipeline(gpu, shader_module, c"rt_denoise_a3")?,
+            create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_0")?,
+            create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_1")?,
+            create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_2")?,
         ];
 
-        let (history_a, history_b) = create_history_images(gpu, one_time_cmd, extent)?;
+        let (gi_reservoirs_a, gi_reservoirs_b) =
+            create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
 
         Ok(Self {
-            shader_module,
-            rt_trace_pipeline,
-            accumulate_pipelines,
+            rt_shader_module,
+            wf_shader_module,
+            wf_raygen_pipeline,
+            wf_finalize_ray_pipeline,
+            wf_intersect_pipeline,
+            wf_finalize_hit_pipeline,
+            wf_hit_shade_pipeline,
+            wf_finalize_shadow_pipeline,
+            wf_shadow_traverse_pipeline,
+            gi_restir_temporal_pipeline,
+            gi_restir_spatial_pipeline,
             denoise_pipelines,
-            history_a,
-            history_b,
+            gi_reservoirs_a,
+            gi_reservoirs_b,
             gi_enabled: true,
             gi_debug_view: 0,
             history_valid: false,
             history_index: 0,
             previous_view_projection: Mat4::IDENTITY,
+            previous_inv_view_projection: Mat4::IDENTITY,
             previous_camera_position: [0.0; 3],
         })
     }
@@ -78,11 +130,11 @@ impl VoxelRt {
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
     ) -> ash::prelude::VkResult<()> {
-        self.history_b.destroy(gpu);
-        self.history_a.destroy(gpu);
-        let (a, b) = create_history_images(gpu, one_time_cmd, extent)?;
-        self.history_a = a;
-        self.history_b = b;
+        self.gi_reservoirs_b.destroy(gpu);
+        self.gi_reservoirs_a.destroy(gpu);
+        let (a, b) = create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
+        self.gi_reservoirs_a = a;
+        self.gi_reservoirs_b = b;
         self.history_valid = false;
         Ok(())
     }
@@ -103,14 +155,19 @@ impl VoxelRt {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_globals(
         &self,
+        gpu: &GpuContext,
         voxel_gpu: &VoxelGpu,
         config: &Config,
         frame_slot: u32,
         extent: vk::Extent2D,
         tick: u64,
+        inv_view_projection: Mat4,
         light_addresses: [u64; 8],
+        wf_addresses: [u64; 4],
+        gi_reservoirs_temp_address: u64,
     ) {
         let mut flags = 0u32;
         if self.gi_enabled {
@@ -119,6 +176,9 @@ impl VoxelRt {
         flags |= (self.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT;
         if self.history_valid {
             flags |= RT_FLAG_HISTORY_VALID;
+        }
+        if self.history_index != 0 {
+            flags |= RT_FLAG_HISTORY_INDEX;
         }
         let history_invalid = if self.history_valid { 0.0 } else { 1.0 };
         let path_tracing_max_distance = (config.path_tracing_radius * (CHUNK_SIZE as u32)) as f32;
@@ -156,6 +216,16 @@ impl VoxelRt {
             light_grid_indices_address: light_addresses[5],
             di_reservoirs_a_address: light_addresses[6],
             di_reservoirs_b_address: light_addresses[7],
+            inv_view_projection_matrix: inv_view_projection.to_cols_array_2d(),
+            prev_inv_view_projection_matrix: self.previous_inv_view_projection.to_cols_array_2d(),
+            wf_ray_queue_address: wf_addresses[0],
+            wf_hit_queue_address: wf_addresses[1],
+            wf_shadow_queue_address: wf_addresses[2],
+            wf_counters_address: wf_addresses[3],
+            gi_reservoirs_a_address: self.gi_reservoirs_a.device_address(gpu),
+            gi_reservoirs_b_address: self.gi_reservoirs_b.device_address(gpu),
+            gi_reservoirs_temp_address,
+            wf_padding_address: 0,
         };
         unsafe {
             let dst = voxel_gpu
@@ -168,8 +238,8 @@ impl VoxelRt {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
-        self.history_b.destroy(gpu);
-        self.history_a.destroy(gpu);
+        self.gi_reservoirs_b.destroy(gpu);
+        self.gi_reservoirs_a.destroy(gpu);
         unsafe {
             for pipeline in &mut self.denoise_pipelines {
                 if *pipeline != vk::Pipeline::null() {
@@ -177,119 +247,51 @@ impl VoxelRt {
                     *pipeline = vk::Pipeline::null();
                 }
             }
-            for pipeline in &mut self.accumulate_pipelines {
+            let wf_pipelines = [
+                &mut self.gi_restir_spatial_pipeline,
+                &mut self.gi_restir_temporal_pipeline,
+                &mut self.wf_shadow_traverse_pipeline,
+                &mut self.wf_finalize_shadow_pipeline,
+                &mut self.wf_hit_shade_pipeline,
+                &mut self.wf_finalize_hit_pipeline,
+                &mut self.wf_intersect_pipeline,
+                &mut self.wf_finalize_ray_pipeline,
+                &mut self.wf_raygen_pipeline,
+            ];
+            for pipeline in wf_pipelines {
                 if *pipeline != vk::Pipeline::null() {
                     gpu.device.destroy_pipeline(*pipeline, None);
                     *pipeline = vk::Pipeline::null();
                 }
             }
-            if self.rt_trace_pipeline != vk::Pipeline::null() {
-                gpu.device.destroy_pipeline(self.rt_trace_pipeline, None);
-                self.rt_trace_pipeline = vk::Pipeline::null();
+            if self.wf_shader_module != vk::ShaderModule::null() {
+                gpu.device.destroy_shader_module(self.wf_shader_module, None);
+                self.wf_shader_module = vk::ShaderModule::null();
             }
-            if self.shader_module != vk::ShaderModule::null() {
-                gpu.device.destroy_shader_module(self.shader_module, None);
-                self.shader_module = vk::ShaderModule::null();
+            if self.rt_shader_module != vk::ShaderModule::null() {
+                gpu.device.destroy_shader_module(self.rt_shader_module, None);
+                self.rt_shader_module = vk::ShaderModule::null();
             }
         }
     }
 }
 
-fn create_history_images(
+fn create_gi_reservoir_buffers(
     gpu: &GpuContext,
     one_time_cmd: vk::CommandBuffer,
     extent: vk::Extent2D,
-) -> ash::prelude::VkResult<(GpuImage, GpuImage)> {
-    let width = extent.width.max(1);
-    let height = extent.height.max(1);
-    let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
-    let history_a = GpuImage::create_2d(
-        gpu,
-        width,
-        height,
-        RT_HDR_FORMAT,
-        usage,
-        vk::ImageAspectFlags::COLOR,
-    )?;
-    let history_b = GpuImage::create_2d(
-        gpu,
-        width,
-        height,
-        RT_HDR_FORMAT,
-        usage,
-        vk::ImageAspectFlags::COLOR,
-    )?;
-
-    let range = vk::ImageSubresourceRange::default()
-        .aspect_mask(vk::ImageAspectFlags::COLOR)
-        .base_mip_level(0)
-        .level_count(1)
-        .base_array_layer(0)
-        .layer_count(1);
-    submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| {
-        let to_clear = [
-            vk::ImageMemoryBarrier2::default()
-                .image(history_a.image)
-                .subresource_range(range)
-                .old_layout(vk::ImageLayout::UNDEFINED)
-                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
-            vk::ImageMemoryBarrier2::default()
-                .image(history_b.image)
-                .subresource_range(range)
-                .old_layout(vk::ImageLayout::UNDEFINED)
-                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
-        ];
-        let dep_in = vk::DependencyInfo::default().image_memory_barriers(&to_clear);
-        let zero = vk::ClearColorValue {
-            float32: [0.0, 0.0, 0.0, 0.0],
-        };
-        let to_general = [
-            vk::ImageMemoryBarrier2::default()
-                .image(history_a.image)
-                .subresource_range(range)
-                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .new_layout(vk::ImageLayout::GENERAL)
-                .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .dst_access_mask(
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                ),
-            vk::ImageMemoryBarrier2::default()
-                .image(history_b.image)
-                .subresource_range(range)
-                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .new_layout(vk::ImageLayout::GENERAL)
-                .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .dst_access_mask(
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                ),
-        ];
-        let dep_out = vk::DependencyInfo::default().image_memory_barriers(&to_general);
-        unsafe {
-            device.cmd_pipeline_barrier2(cmd, &dep_in);
-            device.cmd_clear_color_image(
-                cmd,
-                history_a.image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &zero,
-                &[range],
-            );
-            device.cmd_clear_color_image(
-                cmd,
-                history_b.image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &zero,
-                &[range],
-            );
-            device.cmd_pipeline_barrier2(cmd, &dep_out);
-        }
+) -> ash::prelude::VkResult<(GpuBuffer, GpuBuffer)> {
+    let half_width = extent.width.max(1).div_ceil(2) as u64;
+    let height = extent.height.max(1) as u64;
+    let byte_size = (half_width * height * (size_of::<GiReservoir>() as u64)).max(64);
+    let usage = vk::BufferUsageFlags::STORAGE_BUFFER
+        | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+        | vk::BufferUsageFlags::TRANSFER_DST;
+    let reservoirs_a = GpuBuffer::create(gpu, byte_size, usage)?;
+    let reservoirs_b = GpuBuffer::create(gpu, byte_size, usage)?;
+    submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| unsafe {
+        device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
+        device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);
     })?;
-    Ok((history_a, history_b))
+    Ok((reservoirs_a, reservoirs_b))
 }
