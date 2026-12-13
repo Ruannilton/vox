@@ -9,11 +9,42 @@ groupshared uint shared_surviving_bricks[32];
 groupshared uint shared_chunk_item_total;
 groupshared uint shared_chunk_item_base;
 groupshared uint shared_chunk_rejected;
-groupshared uint shared_vertex_count[VOXELS_PER_BRICK];
-groupshared uint shared_triangle_count[VOXELS_PER_BRICK];
-groupshared uint shared_face_mask[VOXELS_PER_BRICK];
+groupshared uint shared_brick_solidity[7];
+groupshared uint shared_material_planes[MATERIAL_PLANE_COUNT_MAXIMUM];
+groupshared uint shared_occupancy_word;
+groupshared uint shared_plane_count;
+groupshared uint shared_palette_size;
+groupshared uint shared_wave_vertex_totals[4];
+groupshared uint shared_wave_triangle_totals[4];
 groupshared uint shared_total_vertices;
 groupshared uint shared_total_triangles;
+
+static const float3 FAST_CUBE_FACE_CORNERS[24] = {
+    float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0), float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 0.0),
+    float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 1.0), float3(0.0, 1.0, 0.0),
+    float3(0.0, 1.0, 1.0), float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 0.0), float3(0.0, 1.0, 0.0),
+    float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0), float3(0.0, 0.0, 1.0),
+    float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 1.0), float3(1.0, 1.0, 1.0), float3(0.0, 1.0, 1.0),
+    float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 1.0, 0.0),
+};
+
+static const float2 FAST_CUBE_FACE_UVS[24] = {
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0),
+    float2(0.0, 0.0), float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0),
+};
+
+static const uint3 FAST_CUBE_FACE_TRIS[12] = {
+    uint3(0u, 2u, 1u), uint3(0u, 3u, 2u),
+    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
+    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
+    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
+    uint3(0u, 1u, 2u), uint3(0u, 2u, 3u),
+    uint3(0u, 1u, 3u), uint3(0u, 3u, 2u),
+};
 
 static const uint LOD_BAYER4X4[16] = {
     0u, 8u, 2u, 10u,
@@ -166,8 +197,7 @@ void build_work_queue(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThre
         return;
     }
 
-    ChunkHeader header = chunk_headers[chunk.storage_slot_index];
-    if ((header.flags & CHUNK_FLAG_EMPTY) != 0) {
+    if ((chunk_headers[chunk.storage_slot_index].flags & CHUNK_FLAG_EMPTY) != 0u) {
         return;
     }
 
@@ -372,6 +402,29 @@ void finalize_work_queue_p2() {
     work_queue[queue_base + HIZ_P2_INDIRECT_X_WORD + 2] = 1u;
 }
 
+uint compute_visible_face_mask_cached(uint voxel_slot, int3 local_in_brick, float3 voxel_min_world, float3 camera_position) {
+    uint face_mask = 0u;
+    bool solid_pos_x = (((local_in_brick.x < 3 ? (shared_brick_solidity[0] >> (voxel_slot + 1u)) : (shared_brick_solidity[1] >> (voxel_slot - 3u))) & 1u) != 0u);
+    if (!solid_pos_x && camera_position.x > voxel_min_world.x + 1.0) face_mask |= 1u << 0u;
+
+    bool solid_neg_x = (((local_in_brick.x > 0 ? (shared_brick_solidity[0] >> (voxel_slot - 1u)) : (shared_brick_solidity[2] >> (voxel_slot + 3u))) & 1u) != 0u);
+    if (!solid_neg_x && camera_position.x < voxel_min_world.x) face_mask |= 1u << 1u;
+
+    bool solid_pos_y = (((local_in_brick.y < 1 ? (shared_brick_solidity[0] >> (voxel_slot + 16u)) : (shared_brick_solidity[3] >> (voxel_slot - 16u))) & 1u) != 0u);
+    if (!solid_pos_y && camera_position.y > voxel_min_world.y + 1.0) face_mask |= 1u << 2u;
+
+    bool solid_neg_y = (((local_in_brick.y > 0 ? (shared_brick_solidity[0] >> (voxel_slot - 16u)) : (shared_brick_solidity[4] >> (voxel_slot + 16u))) & 1u) != 0u);
+    if (!solid_neg_y && camera_position.y < voxel_min_world.y) face_mask |= 1u << 3u;
+
+    bool solid_pos_z = (((local_in_brick.z < 3 ? (shared_brick_solidity[0] >> (voxel_slot + 4u)) : (shared_brick_solidity[5] >> (voxel_slot - 12u))) & 1u) != 0u);
+    if (!solid_pos_z && camera_position.z > voxel_min_world.z + 1.0) face_mask |= 1u << 4u;
+
+    bool solid_neg_z = (((local_in_brick.z > 0 ? (shared_brick_solidity[0] >> (voxel_slot - 4u)) : (shared_brick_solidity[6] >> (voxel_slot + 12u))) & 1u) != 0u);
+    if (!solid_neg_z && camera_position.z < voxel_min_world.z) face_mask |= 1u << 5u;
+
+    return face_mask;
+}
+
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(32, 1, 1)]
@@ -390,11 +443,33 @@ void build_brick_mesh(
 
     VisibleChunk chunk = visible_chunks[push_constants.visible_chunk_offset + visible_index];
     uint slot = chunk.storage_slot_index;
+    int3 brick_coord = brick_coordinate_from_index(brick_idx);
+
+    if (local_id.x == 0u) {
+        shared_occupancy_word = occupancy_pool[slot * OCCUPANCY_WORDS_PER_CHUNK + brick_idx];
+        shared_plane_count = chunk_headers[slot].plane_count;
+        shared_palette_size = chunk_headers[slot].palette_size;
+        shared_brick_solidity[0] = read_brick_solidity(slot, brick_coord);
+    } else if (local_id.x < 7u) {
+        shared_brick_solidity[local_id.x] = read_brick_solidity_b2(
+            slot,
+            brick_coord + FACE_NORMALS[local_id.x - 1u],
+            chunk.neighbor_slots);
+    }
+    if (local_id.x < MATERIAL_PLANE_COUNT_MAXIMUM) {
+        uint plane_count_local = chunk_headers[slot].plane_count;
+        shared_material_planes[local_id.x] = (local_id.x < plane_count_local)
+            ? material_plane_pool[slot * MATERIAL_WORDS_PER_CHUNK + local_id.x * BRICKS_PER_CHUNK + brick_idx]
+            : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
     uint voxels_in_group  = VOXELS_PER_BRICK >> subdivision_log2;
     bool active           = local_id.x < voxels_in_group;
     uint voxel_slot       = part * voxels_in_group + min(local_id.x, voxels_in_group - 1u);
-    int3 voxel_coord      = brick_coordinate_from_index(brick_idx) * BRICK_SIZE + local_coordinate_from_bit_index(voxel_slot);
+    int3 local_in_brick   = local_coordinate_from_bit_index(voxel_slot);
+    int3 voxel_coord      = brick_coord * BRICK_SIZE + local_in_brick;
+    float3 voxel_min_world = float3(chunk.chunk_world_origin + voxel_coord);
 
     uint vertex_count = 0u;
     uint triangle_count = 0u;
@@ -402,62 +477,120 @@ void build_brick_mesh(
     MeshTemplate mesh_template = {};
     BlockDefinition block_definition = {};
     uint block_id = 0u;
+    bool is_fast_cube = false;
 
-    if (active) {
-        ChunkHeader header = chunk_headers[slot];
-        block_id = read_block_identifier(slot, header, voxel_coord);
+    if (active && (((shared_occupancy_word >> voxel_slot) & 1u) != 0u)) {
+        uint palette_index = 0u;
+        uint plane_count = shared_plane_count;
+        for (uint plane = 0u; plane < plane_count; plane++) {
+            palette_index |= ((shared_material_planes[plane] >> voxel_slot) & 1u) << plane;
+        }
+        block_id = chunk_headers[slot].palette[min(palette_index, max(shared_palette_size, 1u) - 1u)];
         block_definition = global_block_registry[block_id];
         mesh_template = mesh_templates[block_definition.mesh_template_index];
 
         if (mesh_template.triangle_count > 0u) {
             if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
-                face_mask = compute_visible_face_mask(slot, voxel_coord,
-                    chunk.chunk_world_origin, push_constants.camera_position,
-                    chunk.neighbor_slots);
+                face_mask = compute_visible_face_mask_cached(
+                    voxel_slot,
+                    local_in_brick,
+                    voxel_min_world,
+                    push_constants.camera_position);
             }
 
-            for (uint triangle_index = 0; triangle_index < mesh_template.triangle_count; triangle_index++) {
-                uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
-                if (triangle_survives_culling(packed_triangle, block_definition.rotation, face_mask)) {
-                    triangle_count++;
+            is_fast_cube = (mesh_template.flags & TEMPLATE_FLAG_FULL_CUBE) != 0u
+                && (mesh_template.flags & TEMPLATE_FLAG_VMESH) == 0u
+                && (block_definition.rotation & 3u) == 0u;
+
+            if (is_fast_cube) {
+                uint visible_faces = uint(countbits(face_mask));
+                vertex_count = visible_faces * 4u;
+                triangle_count = visible_faces * 2u;
+            } else {
+                for (uint triangle_index = 0u; triangle_index < mesh_template.triangle_count; triangle_index++) {
+                    uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
+                    if (triangle_survives_culling(packed_triangle, block_definition.rotation, face_mask)) {
+                        triangle_count++;
+                    }
                 }
+                if (triangle_count > 0u) vertex_count = mesh_template.vertex_count;
             }
-
-            if (triangle_count > 0u) vertex_count = mesh_template.vertex_count;
         }
     }
 
-    shared_vertex_count[local_id.x] = vertex_count;
-    shared_triangle_count[local_id.x] = triangle_count;
-    shared_face_mask[local_id.x] = face_mask;
-    GroupMemoryBarrierWithGroupSync();
+    uint wave_lane_count = WaveGetLaneCount();
+    uint first_vertex = WavePrefixSum(vertex_count);
+    uint first_triangle = WavePrefixSum(triangle_count);
+    uint wave_vertex_total = WaveActiveSum(vertex_count);
+    uint wave_triangle_total = WaveActiveSum(triangle_count);
+    uint total_vertices = wave_vertex_total;
+    uint total_triangles = wave_triangle_total;
 
-    if (local_id.x == 0) {
-        uint vertex_accumulator = 0u;
-        uint triangle_accumulator = 0u;
-        for (uint voxel_index = 0; voxel_index < VOXELS_PER_BRICK; voxel_index++) {
-            uint voxel_vertices = shared_vertex_count[voxel_index];
-            uint voxel_triangles = shared_triangle_count[voxel_index];
-            shared_vertex_count[voxel_index] = vertex_accumulator;
-            shared_triangle_count[voxel_index] = triangle_accumulator;
-            vertex_accumulator += voxel_vertices;
-            triangle_accumulator += voxel_triangles;
+    if (wave_lane_count < VOXELS_PER_BRICK) {
+        uint wave_index = local_id.x / wave_lane_count;
+        uint wave_count = (VOXELS_PER_BRICK + wave_lane_count - 1u) / wave_lane_count;
+        if (WaveIsFirstLane()) {
+            shared_wave_vertex_totals[wave_index] = wave_vertex_total;
+            shared_wave_triangle_totals[wave_index] = wave_triangle_total;
         }
-        shared_total_vertices = vertex_accumulator;
-        shared_total_triangles = triangle_accumulator;
+        GroupMemoryBarrierWithGroupSync();
+        if (local_id.x == 0u) {
+            uint v_acc = 0u;
+            uint t_acc = 0u;
+            for (uint w = 0u; w < wave_count; w++) {
+                uint wv = shared_wave_vertex_totals[w];
+                uint wt = shared_wave_triangle_totals[w];
+                shared_wave_vertex_totals[w] = v_acc;
+                shared_wave_triangle_totals[w] = t_acc;
+                v_acc += wv;
+                t_acc += wt;
+            }
+            shared_total_vertices = v_acc;
+            shared_total_triangles = t_acc;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        first_vertex += shared_wave_vertex_totals[wave_index];
+        first_triangle += shared_wave_triangle_totals[wave_index];
+        total_vertices = shared_total_vertices;
+        total_triangles = shared_total_triangles;
     }
-    GroupMemoryBarrierWithGroupSync();
 
-    uint first_vertex = shared_vertex_count[local_id.x];
-    uint first_triangle = shared_triangle_count[local_id.x];
-
-    SetMeshOutputCounts(shared_total_vertices, shared_total_triangles);
+    SetMeshOutputCounts(total_vertices, total_triangles);
 
     if (!active || vertex_count == 0u) return;
 
     bool has_uvs = mesh_template.uv_offset != NO_TEMPLATE_UV_OFFSET;
-    float3 voxel_min_world = float3(chunk.chunk_world_origin + voxel_coord);
-    for (uint vertex_index = 0; vertex_index < mesh_template.vertex_count; vertex_index++) {
+    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
+
+    if (is_fast_cube) {
+        uint vertex_cursor = first_vertex;
+        uint triangle_cursor = first_triangle;
+        uint remaining_faces = face_mask;
+        while (remaining_faces != 0u) {
+            uint face_index = firstbitlow(remaining_faces);
+            remaining_faces &= ~(1u << face_index);
+            uint corner_base = face_index * 4u;
+            [unroll]
+            for (uint c = 0u; c < 4u; c++) {
+                MeshVertex vertex;
+                vertex.world_position = voxel_min_world + FAST_CUBE_FACE_CORNERS[corner_base + c];
+                vertex.clip_position = mul(push_constants.view_projection_matrix, float4(vertex.world_position, 1.0));
+                vertex.block_id = block_id;
+                vertex.uv = has_uvs ? FAST_CUBE_FACE_UVS[corner_base + c] : float2(-1.0, -1.0);
+                vertex.color = 0u;
+                vertex.transition = chunk_transition;
+                verts[vertex_cursor + c] = vertex;
+            }
+            uint tri_base = face_index * 2u;
+            tris[triangle_cursor + 0u] = FAST_CUBE_FACE_TRIS[tri_base + 0u] + vertex_cursor;
+            tris[triangle_cursor + 1u] = FAST_CUBE_FACE_TRIS[tri_base + 1u] + vertex_cursor;
+            vertex_cursor += 4u;
+            triangle_cursor += 2u;
+        }
+        return;
+    }
+
+    for (uint vertex_index = 0u; vertex_index < mesh_template.vertex_count; vertex_index++) {
         float3 local_position = template_vertices[mesh_template.vertex_offset + vertex_index].xyz;
         local_position = rotate_vertex_yaw(local_position, block_definition.rotation);
 
@@ -467,15 +600,14 @@ void build_brick_mesh(
         vertex.block_id = block_id;
         vertex.uv = has_uvs ? template_uvs[mesh_template.uv_offset + vertex_index] : float2(-1.0, -1.0);
         vertex.color = template_colors[mesh_template.vertex_offset + vertex_index];
-        vertex.transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
+        vertex.transition = chunk_transition;
         verts[first_vertex + vertex_index] = vertex;
     }
 
-    uint mask = shared_face_mask[local_id.x];
     uint triangle_cursor = first_triangle;
-    for (uint triangle_index = 0; triangle_index < mesh_template.triangle_count; triangle_index++) {
+    for (uint triangle_index = 0u; triangle_index < mesh_template.triangle_count; triangle_index++) {
         uint packed_triangle = template_triangles[mesh_template.triangle_offset + triangle_index];
-        if (!triangle_survives_culling(packed_triangle, block_definition.rotation, mask)) continue;
+        if (!triangle_survives_culling(packed_triangle, block_definition.rotation, face_mask)) continue;
 
         uint3 triangle_indices = uint3(packed_triangle & 0xFFu, (packed_triangle >> 8u) & 0xFFu, (packed_triangle >> 16u) & 0xFFu);
         tris[triangle_cursor++] = triangle_indices + first_vertex;
@@ -499,16 +631,6 @@ GBufferOutput shade_voxel(MeshVertex input) {
     output.gbuffer1 = float4(normal, block_definition.base_metallic);
     output.gbuffer2 = float4(albedo.rgb, block_definition.base_roughness);
     return output;
-}
-
-[shader("fragment")]
-void depth_prepass(MeshVertex input) {
-    AlbedoGradients gradients = compute_albedo_gradients(input);
-    float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
-    lod_transition_discard(input);
-    BlockDefinition block_definition = global_block_registry[input.block_id];
-    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) == 0u) return;
-    if (resolve_albedo(input, block_definition, normal, gradients).a < 0.5) discard;
 }
 
 [shader("vertex")]

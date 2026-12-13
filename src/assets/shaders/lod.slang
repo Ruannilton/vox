@@ -375,29 +375,36 @@ void build_coarse_region_mesh(
         plane_cell_base[plane_axis] = region_base[plane_axis] + layer;
         plane_cell_base[axis_u] = region_base[axis_u];
         plane_cell_base[axis_v] = region_base[axis_v];
-        int3 face_offset = FACE_NORMALS[plane_direction];
+        float plane_world_check = float(chunk.chunk_world_origin[plane_axis]) +
+            float(plane_cell_base[plane_axis] + (plane_positive ? 1 : 0)) * float(COARSE_VOXEL_SCALE);
+        bool camera_sees_face = plane_positive
+            ? (push_constants.camera_position[plane_axis] > plane_world_check)
+            : (push_constants.camera_position[plane_axis] < plane_world_check);
+        if (camera_sees_face) {
+            int3 face_offset = FACE_NORMALS[plane_direction];
 
-        for (uint i = 0u; i < 4u; i++) {
-            int3 cell = plane_cell_base;
-            cell[axis_u] += int(i & 1u);
-            cell[axis_v] += int(i >> 1u);
-            uint material;
-            if (!coarse_grid_cell(slot, cell, chunk.neighbor_slots, material)) continue;
-            uint neighbor_material;
-            if (coarse_grid_cell(slot, cell + face_offset, chunk.neighbor_slots, neighbor_material)) continue;
-            plane_exposed_mask |= 1u << i;
-            plane_materials[i] = material;
-        }
+            for (uint i = 0u; i < 4u; i++) {
+                int3 cell = plane_cell_base;
+                cell[axis_u] += int(i & 1u);
+                cell[axis_v] += int(i >> 1u);
+                uint material;
+                if (!coarse_grid_cell(slot, cell, chunk.neighbor_slots, material)) continue;
+                uint neighbor_material;
+                if (coarse_grid_cell(slot, cell + face_offset, chunk.neighbor_slots, neighbor_material)) continue;
+                plane_exposed_mask |= 1u << i;
+                plane_materials[i] = material;
+            }
 
-        if (plane_exposed_mask == 0xFu &&
-            plane_materials[0] == plane_materials[1] &&
-            plane_materials[1] == plane_materials[2] &&
-            plane_materials[2] == plane_materials[3]) {
-            plane_merged = true;
-            plane_merged_material = plane_materials[0];
-            plane_quad_count = 1u;
-        } else {
-            plane_quad_count = uint(countbits(plane_exposed_mask));
+            if (plane_exposed_mask == 0xFu &&
+                plane_materials[0] == plane_materials[1] &&
+                plane_materials[1] == plane_materials[2] &&
+                plane_materials[2] == plane_materials[3]) {
+                plane_merged = true;
+                plane_merged_material = plane_materials[0];
+                plane_quad_count = 1u;
+            } else {
+                plane_quad_count = uint(countbits(plane_exposed_mask));
+            }
         }
     }
 

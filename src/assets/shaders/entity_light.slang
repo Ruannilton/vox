@@ -147,8 +147,8 @@ bool try_temporal_reservoir_reuse(
         int2(uv * float2(float(viewport_width), float(viewport_height))),
         int2(0, 0),
         int2(int(viewport_width) - 1, int(viewport_height) - 1));
-    float4 previous_gbuffer0 = gbuffer0_image[previous_pixel];
-    float3 previous_normal = normalize(gbuffer1_image[previous_pixel].xyz);
+    float4 previous_gbuffer0 = prev_gbuffer0_image[previous_pixel];
+    float3 previous_normal = normalize(prev_gbuffer1_image[previous_pixel].xyz);
     float current_depth = length(surface_position - rt_globals.previous_camera_position.xyz);
     float previous_depth = length(previous_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
     bool surface_matches = uint(previous_gbuffer0.w) != 0u &&
@@ -235,6 +235,13 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         return;
     }
 
+    uint* light_state = entity_light_state_ptr();
+    uint frame_slot = light_globals.viewport_and_frame.w;
+    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
+    if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
+        return;
+    }
+
     float4 center_gbuffer0 = gbuffer0_image[pixel];
     if (uint(center_gbuffer0.w) == 0u) {
         if (read_from_radiance) {
@@ -250,40 +257,37 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
     float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
     float  center_luma = entity_light_luminance(center_color);
 
-    static const float ATROUS_KERNEL[3] = { 0.25, 0.5, 0.25 };
-    float3 color_sum = center_color * (ATROUS_KERNEL[1] * ATROUS_KERNEL[1]);
-    float  weight_sum = ATROUS_KERNEL[1] * ATROUS_KERNEL[1];
+    static const int2 CROSS_OFFSETS[4] = {
+        int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)
+    };
+    float3 color_sum = center_color * 0.5;
+    float  weight_sum = 0.5;
 
-    for (int offset_y = -1; offset_y <= 1; offset_y++) {
-        for (int offset_x = -1; offset_x <= 1; offset_x++) {
-            if (offset_x == 0 && offset_y == 0) {
-                continue;
-            }
-            int2 tap_pixel = pixel + int2(offset_x * step_width, offset_y * step_width);
-            if (tap_pixel.x < 0 || tap_pixel.y < 0 ||
-                uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
-                continue;
-            }
-            float4 tap_gbuffer0 = gbuffer0_image[tap_pixel];
-            if (uint(tap_gbuffer0.w) == 0u) {
-                continue;
-            }
-
-            float3 tap_normal = normalize(gbuffer1_image[tap_pixel].xyz);
-            float normal_dot = max(dot(center_normal, tap_normal), 0.0);
-            float normal_weight = pow(normal_dot, 32.0);
-            float plane_distance = abs(dot(center_normal, tap_gbuffer0.xyz - center_position));
-            float plane_weight = exp(-plane_distance * 4.0);
-
-            float3 tap_color = read_from_radiance ? direct_radiance_image[tap_pixel].rgb : direct_filtered_image[tap_pixel].rgb;
-            float tap_luma = entity_light_luminance(tap_color);
-            float luma_weight = exp(-abs(center_luma - tap_luma) / (0.5 + 1.5 * center_luma));
-
-            float kernel_weight = ATROUS_KERNEL[offset_x + 1] * ATROUS_KERNEL[offset_y + 1];
-            float weight = kernel_weight * normal_weight * plane_weight * luma_weight;
-            color_sum += tap_color * weight;
-            weight_sum += weight;
+    [unroll]
+    for (int tap_index = 0; tap_index < 4; tap_index++) {
+        int2 tap_pixel = pixel + CROSS_OFFSETS[tap_index] * step_width;
+        if (tap_pixel.x < 0 || tap_pixel.y < 0 ||
+            uint(tap_pixel.x) >= viewport_width || uint(tap_pixel.y) >= viewport_height) {
+            continue;
         }
+        float4 tap_gbuffer0 = gbuffer0_image[tap_pixel];
+        if (uint(tap_gbuffer0.w) == 0u) {
+            continue;
+        }
+
+        float3 tap_normal = normalize(gbuffer1_image[tap_pixel].xyz);
+        float normal_dot = max(dot(center_normal, tap_normal), 0.0);
+        float normal_weight = pow(normal_dot, 32.0);
+        float plane_distance = abs(dot(center_normal, tap_gbuffer0.xyz - center_position));
+        float plane_weight = exp(-plane_distance * 4.0);
+
+        float3 tap_color = read_from_radiance ? direct_radiance_image[tap_pixel].rgb : direct_filtered_image[tap_pixel].rgb;
+        float tap_luma = entity_light_luminance(tap_color);
+        float luma_weight = exp(-abs(center_luma - tap_luma) / (0.5 + 1.5 * center_luma));
+
+        float weight = 0.25 * normal_weight * plane_weight * luma_weight;
+        color_sum += tap_color * weight;
+        weight_sum += weight;
     }
 
     float3 filtered = min(color_sum / max(weight_sum, 1e-5), float3(ENTITY_LIGHT_RADIANCE_CLAMP));
@@ -486,6 +490,11 @@ void light_grid_count(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [numthreads(256, 1, 1)]
 void light_grid_allocate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint* light_state = entity_light_state_ptr();
+    uint frame_slot = light_globals.viewport_and_frame.w;
+    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
+    if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
+        return;
+    }
     uint2* light_grid_headers = entity_light_grid_headers_ptr();
     uint cell_index = dispatch_thread_id.x;
     if (cell_index >= ENTITY_LIGHT_GRID_CELL_COUNT) {
@@ -497,8 +506,6 @@ void light_grid_allocate(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    uint frame_slot = light_globals.viewport_and_frame.w;
-    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
     uint previous_nonempty = 0u;
     InterlockedAdd(light_state[state_base + 4u], 1u, previous_nonempty);
 
@@ -581,6 +588,16 @@ void light_direct_initial_temporal(uint3 dispatch_thread_id : SV_DispatchThreadI
     }
 
     uint pixel_linear = uint(pixel.y) * viewport_width + uint(pixel.x);
+    uint* light_state = entity_light_state_ptr();
+    uint frame_slot = light_globals.viewport_and_frame.w;
+    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
+    if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
+        write_current_reservoir(pixel_linear, uint4(0u, 0u, 0u, 0u));
+        direct_radiance_image[pixel] = float4(0.0);
+        direct_filtered_image[pixel] = float4(0.0);
+        return;
+    }
+
     float4 gbuffer0 = gbuffer0_image[pixel];
     uint block_id = uint(gbuffer0.w);
     if (block_id == 0u) {
@@ -667,6 +684,13 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint viewport_width = light_globals.viewport_and_frame.x;
     uint viewport_height = light_globals.viewport_and_frame.y;
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) {
+        return;
+    }
+
+    uint* light_state = entity_light_state_ptr();
+    uint frame_slot = light_globals.viewport_and_frame.w;
+    uint state_base = frame_slot * LIGHT_STATE_WORDS_PER_FRAME;
+    if (min(light_state[state_base + 0u], light_globals.counts.w) == 0u) {
         return;
     }
 

@@ -156,15 +156,17 @@ impl VoxApp {
                             );
                         }
 
-                        hiz.recreate_pyramid(gpu, gpu.frames[0].command_buffer, swapchain.extent);
+                        let _ =
+                            hiz.recreate_pyramid(gpu, gpu.frames[0].command_buffer, swapchain.extent);
 
-                        light.recreate_screen_buffers(
+                        let _ = light.recreate_screen_buffers(
                             gpu,
                             gpu.frames[0].command_buffer,
                             swapchain.extent,
                         );
 
-                        rt.recreate_history(gpu, gpu.frames[0].command_buffer, swapchain.extent);
+                        let _ =
+                            rt.recreate_history(gpu, gpu.frames[0].command_buffer, swapchain.extent);
 
                         self.ecs.resize_camera(
                             swapchain.extent.width,

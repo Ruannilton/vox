@@ -259,16 +259,24 @@ bool trace_occluded_emitter(
         abs(ray_direction_in.z) < 1e-6 ? 1e-6 : ray_direction_in.z);
     float3 inverse_direction = 1.0 / ray_direction;
     float t = 0.0;
+    int3 cached_chunk_coordinate = int3(2147483647, 2147483647, 2147483647);
+    uint cached_slot = NEIGHBOR_SLOT_INVALID;
+    bool cached_empty = true;
 
     [loop] for (uint iteration = 0; iteration < 192 && t < maximum_distance; iteration++) {
         float3 position = ray_origin + ray_direction * (t + 1e-3);
         int3 world_voxel = int3(floor(position));
         int3 chunk_coordinate = world_voxel >> 5;
-        uint slot = chunk_slot_at(chunk_coordinate);
+        if (any(chunk_coordinate != cached_chunk_coordinate)) {
+            cached_chunk_coordinate = chunk_coordinate;
+            cached_slot = chunk_slot_at(chunk_coordinate);
+            cached_empty = cached_slot == NEIGHBOR_SLOT_INVALID ||
+                (chunk_headers[cached_slot].flags & CHUNK_FLAG_EMPTY) != 0u;
+        }
+        uint slot = cached_slot;
 
         int3 cell_min, cell_size;
-        if (slot == NEIGHBOR_SLOT_INVALID ||
-            (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
+        if (cached_empty) {
             cell_min = chunk_coordinate << 5;
             cell_size = int3(32);
         } else {

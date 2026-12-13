@@ -20,8 +20,9 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_DIRECT_FILTERED, FRAME_PUSH_BINDING_DIRECT_RADIANCE,
     FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GBUFFER0, FRAME_PUSH_BINDING_GBUFFER1,
     FRAME_PUSH_BINDING_GBUFFER2, FRAME_PUSH_BINDING_HISTORY_A, FRAME_PUSH_BINDING_HISTORY_B,
-    FRAME_PUSH_BINDING_HIZ_GLOBALS, FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_RADIANCE,
-    FRAME_PUSH_BINDING_RT_GLOBALS, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS, HiZGlobals,
+    FRAME_PUSH_BINDING_HIZ_GLOBALS, FRAME_PUSH_BINDING_HIZ_PYRAMID,
+    FRAME_PUSH_BINDING_PREV_GBUFFER0, FRAME_PUSH_BINDING_PREV_GBUFFER1,
+    FRAME_PUSH_BINDING_RADIANCE, FRAME_PUSH_BINDING_RT_GLOBALS, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS, HiZGlobals,
     LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH, RtGlobals,
     VoxelPushConstants, WORK_QUEUE_INDIRECT_X_WORD, WORK_QUEUE_STATE_WORDS,
 };
@@ -33,21 +34,29 @@ pub const TELEMETRY_TAG_NONE: u32 = 0;
 pub const TELEMETRY_TAG_APPLY_EDITS: u32 = 1;
 pub const TELEMETRY_TAG_BUILD_WORK_QUEUE: u32 = 2;
 pub const TELEMETRY_TAG_FINALIZE_WORK_QUEUE: u32 = 3;
-pub const TELEMETRY_TAG_MESH_DRAW_BEGIN: u32 = 4;
-pub const TELEMETRY_TAG_MESH_DRAW_END: u32 = 5;
-pub const TELEMETRY_TAG_LOD_WQ_BEGIN: u32 = 6;
-pub const TELEMETRY_TAG_LOD_WQ_END: u32 = 7;
-pub const TELEMETRY_TAG_HEAVY_WQ_BEGIN: u32 = 8;
-pub const TELEMETRY_TAG_HEAVY_WQ_END: u32 = 9;
-pub const TELEMETRY_TAG_HIZ_BUILD: u32 = 10;
-pub const TELEMETRY_TAG_LIGHT_GRID_BEGIN: u32 = 11;
-pub const TELEMETRY_TAG_LIGHT_GRID_END: u32 = 12;
-pub const TELEMETRY_TAG_DIRECT_LIGHT_BEGIN: u32 = 13;
-pub const TELEMETRY_TAG_DIRECT_LIGHT_END: u32 = 14;
-pub const TELEMETRY_TAG_RT_GI_BEGIN: u32 = 15;
-pub const TELEMETRY_TAG_RT_GI_END: u32 = 16;
-pub const TELEMETRY_TAG_COMPOSITE: u32 = 17;
-pub const TELEMETRY_TAG_UI_PASS: u32 = 18;
+pub const TELEMETRY_TAG_DRAW_MESH_P1: u32 = 4;
+pub const TELEMETRY_TAG_DRAW_MESH_P2: u32 = 5;
+pub const TELEMETRY_TAG_LOD_WQ_BEGIN: u32 = 7;
+pub const TELEMETRY_TAG_LOD_WQ_END: u32 = 8;
+pub const TELEMETRY_TAG_HEAVY_WQ_BEGIN: u32 = 9;
+pub const TELEMETRY_TAG_HEAVY_WQ_END: u32 = 10;
+pub const TELEMETRY_TAG_HIZ_BUILD_P1: u32 = 11;
+pub const TELEMETRY_TAG_HIZ_BUILD_P2: u32 = 12;
+pub const TELEMETRY_TAG_ENTITY_LIGHT_CLEAR: u32 = 13;
+pub const TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS: u32 = 14;
+pub const TELEMETRY_TAG_LIGHT_GRID_COUNT: u32 = 15;
+pub const TELEMETRY_TAG_LIGHT_GRID_ALLOCATE: u32 = 16;
+pub const TELEMETRY_TAG_LIGHT_GRID_SCATTER: u32 = 17;
+pub const TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL: u32 = 18;
+pub const TELEMETRY_TAG_DIRECT_SPATIAL: u32 = 19;
+pub const TELEMETRY_TAG_DIRECT_ATROUS_BEGIN: u32 = 20;
+pub const TELEMETRY_TAG_DIRECT_ATROUS_END: u32 = 21;
+pub const TELEMETRY_TAG_RT_TRACE: u32 = 22;
+pub const TELEMETRY_TAG_RT_ACCUMULATE: u32 = 23;
+pub const TELEMETRY_TAG_RT_DENOISE_BEGIN: u32 = 24;
+pub const TELEMETRY_TAG_RT_DENOISE_END: u32 = 25;
+pub const TELEMETRY_TAG_COMPOSITE: u32 = 26;
+pub const TELEMETRY_TAG_UI_PASS: u32 = 27;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -57,8 +66,8 @@ const ENTITY_LIGHT_ALLOCATE_GROUPS: u32 = 512;
 pub struct RenderTargets {
     pub extent: vk::Extent2D,
     pub depth_buffer: GpuImage,
-    pub gbuffer0: GpuImage,
-    pub gbuffer1: GpuImage,
+    pub gbuffer0: [GpuImage; 2],
+    pub gbuffer1: [GpuImage; 2],
     pub gbuffer2: GpuImage,
     pub rt_radiance: GpuImage,
     pub rt_filtered_output: GpuImage,
@@ -110,22 +119,42 @@ impl RenderTargets {
         let gbuffer_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let gbuffer0 = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_GBUFFER0_FORMAT,
-            gbuffer_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
-        let gbuffer1 = GpuImage::create_2d(
-            gpu,
-            width,
-            height,
-            RT_GBUFFER1_FORMAT,
-            gbuffer_usage,
-            vk::ImageAspectFlags::COLOR,
-        )?;
+        let gbuffer0 = [
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                RT_GBUFFER0_FORMAT,
+                gbuffer_usage,
+                vk::ImageAspectFlags::COLOR,
+            )?,
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                RT_GBUFFER0_FORMAT,
+                gbuffer_usage,
+                vk::ImageAspectFlags::COLOR,
+            )?,
+        ];
+        let gbuffer1 = [
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                RT_GBUFFER1_FORMAT,
+                gbuffer_usage,
+                vk::ImageAspectFlags::COLOR,
+            )?,
+            GpuImage::create_2d(
+                gpu,
+                width,
+                height,
+                RT_GBUFFER1_FORMAT,
+                gbuffer_usage,
+                vk::ImageAspectFlags::COLOR,
+            )?,
+        ];
         let gbuffer2 = GpuImage::create_2d(
             gpu,
             width,
@@ -176,6 +205,10 @@ impl RenderTargets {
             .layer_count(1);
         submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| {
             let images = [
+                gbuffer0[0].image,
+                gbuffer0[1].image,
+                gbuffer1[0].image,
+                gbuffer1[1].image,
                 rt_radiance.image,
                 rt_filtered_output.image,
                 direct_radiance.image,
@@ -260,8 +293,10 @@ impl RenderTargets {
         self.rt_filtered_output.destroy(gpu);
         self.rt_radiance.destroy(gpu);
         self.gbuffer2.destroy(gpu);
-        self.gbuffer1.destroy(gpu);
-        self.gbuffer0.destroy(gpu);
+        self.gbuffer1[1].destroy(gpu);
+        self.gbuffer1[0].destroy(gpu);
+        self.gbuffer0[1].destroy(gpu);
+        self.gbuffer0[0].destroy(gpu);
         self.depth_buffer.destroy(gpu);
     }
 }
@@ -577,29 +612,59 @@ where
         vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
             | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
     );
+    let gbuffer_current = (rt_history_index as usize) & 1;
+    let gbuffer_previous = 1 - gbuffer_current;
     let mut gbuffer0 = graph.import_image(
         "gbuffer0",
-        input.render_targets.gbuffer0.image,
-        input.render_targets.gbuffer0.view,
+        input.render_targets.gbuffer0[gbuffer_current].image,
+        input.render_targets.gbuffer0[gbuffer_current].view,
         RT_GBUFFER0_FORMAT,
         screen_extent,
         vk::ImageAspectFlags::COLOR,
         vk::ImageLayout::UNDEFINED,
         1,
         1,
-        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        vk::PipelineStageFlags2::COMPUTE_SHADER
+            | vk::PipelineStageFlags2::FRAGMENT_SHADER
+            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
     );
     let mut gbuffer1 = graph.import_image(
         "gbuffer1",
-        input.render_targets.gbuffer1.image,
-        input.render_targets.gbuffer1.view,
+        input.render_targets.gbuffer1[gbuffer_current].image,
+        input.render_targets.gbuffer1[gbuffer_current].view,
         RT_GBUFFER1_FORMAT,
         screen_extent,
         vk::ImageAspectFlags::COLOR,
         vk::ImageLayout::UNDEFINED,
         1,
         1,
-        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        vk::PipelineStageFlags2::COMPUTE_SHADER
+            | vk::PipelineStageFlags2::FRAGMENT_SHADER
+            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+    );
+    let prev_gbuffer0 = graph.import_image(
+        "prev_gbuffer0",
+        input.render_targets.gbuffer0[gbuffer_previous].image,
+        input.render_targets.gbuffer0[gbuffer_previous].view,
+        RT_GBUFFER0_FORMAT,
+        screen_extent,
+        vk::ImageAspectFlags::COLOR,
+        vk::ImageLayout::GENERAL,
+        1,
+        1,
+        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+    );
+    let prev_gbuffer1 = graph.import_image(
+        "prev_gbuffer1",
+        input.render_targets.gbuffer1[gbuffer_previous].image,
+        input.render_targets.gbuffer1[gbuffer_previous].view,
+        RT_GBUFFER1_FORMAT,
+        screen_extent,
+        vk::ImageAspectFlags::COLOR,
+        vk::ImageLayout::GENERAL,
+        1,
+        1,
+        vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
     );
     let mut gbuffer2 = graph.import_image(
         "gbuffer2",
@@ -1111,8 +1176,13 @@ where
             );
         }
 
-        let depth_prepass = graph.add_graphics_pass(
-            "depth_prepass",
+        let clear_zero = vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: [0.0, 0.0, 0.0, 0.0],
+            },
+        };
+        let draw_mesh_p1 = graph.add_graphics_pass(
+            "draw_mesh_p1",
             extent,
             Some(Box::new(move |device, cmd, _fg| {
                 let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
@@ -1135,16 +1205,40 @@ where
                     heavy_state_offset,
                     coarse_state_offset,
                     (WORK_QUEUE_INDIRECT_X_WORD * 4) as vk::DeviceSize,
-                    voxel_gpu.mesh_prepass_pipeline,
-                    voxel_gpu.heavy_mesh_prepass_pipeline,
-                    voxel_gpu.coarse_mesh_prepass_pipeline,
+                    voxel_gpu.mesh_pipeline,
+                    voxel_gpu.heavy_mesh_pipeline,
+                    voxel_gpu.coarse_mesh_pipeline,
                 );
             })),
             false,
-            TELEMETRY_TAG_MESH_DRAW_BEGIN,
+            TELEMETRY_TAG_DRAW_MESH_P1,
+        );
+        gbuffer0 = graph.attach_color(
+            draw_mesh_p1,
+            gbuffer0,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            clear_zero,
+            false,
+        );
+        gbuffer1 = graph.attach_color(
+            draw_mesh_p1,
+            gbuffer1,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            clear_zero,
+            false,
+        );
+        gbuffer2 = graph.attach_color(
+            draw_mesh_p1,
+            gbuffer2,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            clear_zero,
+            false,
         );
         depth_buffer = graph.attach_depth(
-            depth_prepass,
+            draw_mesh_p1,
             depth_buffer,
             vk::AttachmentLoadOp::CLEAR,
             vk::AttachmentStoreOp::STORE,
@@ -1156,40 +1250,40 @@ where
             },
             false,
         );
-        let _ = graph.read(depth_prepass, occupancy_pool, ResourceUsage::MeshShaderRead);
+        let _ = graph.read(draw_mesh_p1, occupancy_pool, ResourceUsage::MeshShaderRead);
         let _ = graph.read(
-            depth_prepass,
+            draw_mesh_p1,
             material_plane_pool,
             ResourceUsage::MeshShaderRead,
         );
-        let _ = graph.read(depth_prepass, chunk_headers, ResourceUsage::MeshShaderRead);
+        let _ = graph.read(draw_mesh_p1, chunk_headers, ResourceUsage::MeshShaderRead);
         if visible_count > 0 {
-            let _ = graph.read(depth_prepass, work_queue, ResourceUsage::IndirectRead);
-            let _ = graph.read(depth_prepass, work_queue, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(draw_mesh_p1, work_queue, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw_mesh_p1, work_queue, ResourceUsage::MeshShaderRead);
             let _ = graph.read(
-                depth_prepass,
+                draw_mesh_p1,
                 heavy_queue_state,
                 ResourceUsage::IndirectRead,
             );
             let _ = graph.read(
-                depth_prepass,
+                draw_mesh_p1,
                 heavy_queue_state,
                 ResourceUsage::MeshShaderRead,
             );
             let _ = graph.read(
-                depth_prepass,
+                draw_mesh_p1,
                 heavy_queue_items,
                 ResourceUsage::MeshShaderRead,
             );
         }
         if coarse_visible_count > 0 {
             let _ = graph.read(
-                depth_prepass,
+                draw_mesh_p1,
                 coarse_work_queue,
                 ResourceUsage::IndirectRead,
             );
             let _ = graph.read(
-                depth_prepass,
+                draw_mesh_p1,
                 coarse_work_queue,
                 ResourceUsage::MeshShaderRead,
             );
@@ -1206,7 +1300,7 @@ where
                     hiz.record_mip_chain(device, gpu, cmd, targets.depth_buffer.view, extent);
                 })),
                 !hiz_active,
-                TELEMETRY_TAG_HIZ_BUILD,
+                TELEMETRY_TAG_HIZ_BUILD_P1,
             );
             let _ = graph.read(hiz_build_p1, depth_buffer, ResourceUsage::DepthSampledRead);
             hiz_pyramid = graph.write(hiz_build_p1, hiz_pyramid, ResourceUsage::ComputeWrite);
@@ -1576,8 +1670,8 @@ where
                 );
             }
 
-            let depth_prepass_p2 = graph.add_graphics_pass(
-                "depth_prepass_p2",
+            let draw_mesh_p2 = graph.add_graphics_pass(
+                "draw_mesh_p2",
                 extent,
                 Some(Box::new(move |device, cmd, _fg| {
                     let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
@@ -1600,16 +1694,40 @@ where
                         heavy_state_offset,
                         coarse_state_offset,
                         (HIZ_P2_INDIRECT_X_WORD * 4) as vk::DeviceSize,
-                        voxel_gpu.mesh_prepass_p2_pipeline,
-                        voxel_gpu.heavy_mesh_prepass_p2_pipeline,
-                        voxel_gpu.coarse_mesh_prepass_p2_pipeline,
+                        voxel_gpu.mesh_p2_pipeline,
+                        voxel_gpu.heavy_mesh_p2_pipeline,
+                        voxel_gpu.coarse_mesh_p2_pipeline,
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_DRAW_MESH_P2,
+            );
+            gbuffer0 = graph.attach_color(
+                draw_mesh_p2,
+                gbuffer0,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            gbuffer1 = graph.attach_color(
+                draw_mesh_p2,
+                gbuffer1,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            gbuffer2 = graph.attach_color(
+                draw_mesh_p2,
+                gbuffer2,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
             );
             depth_buffer = graph.attach_depth(
-                depth_prepass_p2,
+                draw_mesh_p2,
                 depth_buffer,
                 vk::AttachmentLoadOp::LOAD,
                 vk::AttachmentStoreOp::STORE,
@@ -1617,62 +1735,62 @@ where
                 false,
             );
             let _ = graph.read(
-                depth_prepass_p2,
+                draw_mesh_p2,
                 occupancy_pool,
                 ResourceUsage::MeshShaderRead,
             );
             let _ = graph.read(
-                depth_prepass_p2,
+                draw_mesh_p2,
                 material_plane_pool,
                 ResourceUsage::MeshShaderRead,
             );
             let _ = graph.read(
-                depth_prepass_p2,
+                draw_mesh_p2,
                 chunk_headers,
                 ResourceUsage::MeshShaderRead,
             );
             if visible_count > 0 {
-                let _ = graph.read(depth_prepass_p2, work_queue, ResourceUsage::IndirectRead);
-                let _ = graph.read(depth_prepass_p2, work_queue, ResourceUsage::MeshShaderRead);
+                let _ = graph.read(draw_mesh_p2, work_queue, ResourceUsage::IndirectRead);
+                let _ = graph.read(draw_mesh_p2, work_queue, ResourceUsage::MeshShaderRead);
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     heavy_queue_state,
                     ResourceUsage::IndirectRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     heavy_queue_state,
                     ResourceUsage::MeshShaderRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     heavy_queue_items,
                     ResourceUsage::MeshShaderRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     rejected_full_bricks,
                     ResourceUsage::MeshShaderRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     rejected_heavy_items,
                     ResourceUsage::MeshShaderRead,
                 );
             }
             if coarse_visible_count > 0 {
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     coarse_work_queue,
                     ResourceUsage::IndirectRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     coarse_work_queue,
                     ResourceUsage::MeshShaderRead,
                 );
                 let _ = graph.read(
-                    depth_prepass_p2,
+                    draw_mesh_p2,
                     rejected_coarse_regions,
                     ResourceUsage::MeshShaderRead,
                 );
@@ -1688,95 +1806,13 @@ where
                     hiz.record_mip_chain(device, gpu, cmd, targets.depth_buffer.view, extent);
                 })),
                 true,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_HIZ_BUILD_P2,
             );
             let _ = graph.read(hiz_build_p2, depth_buffer, ResourceUsage::DepthSampledRead);
             let _ = graph.write(hiz_build_p2, hiz_pyramid, ResourceUsage::ComputeWrite);
         }
 
-        let draw_mesh = graph.add_graphics_pass(
-            "draw_mesh",
-            extent,
-            Some(Box::new(move |device, cmd, _fg| {
-                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let hiz = unsafe { &*(hiz_ptr as *const VoxelHiZ) };
-                record_mesh_draw_commands(
-                    device,
-                    cmd,
-                    gpu,
-                    voxel_gpu,
-                    hiz,
-                    extent,
-                    dynamic_offsets,
-                    hiz_globals_offset,
-                    &push_constants,
-                    &coarse_push_constants,
-                    visible_count,
-                    coarse_visible_count,
-                    state_offset,
-                    heavy_state_offset,
-                    coarse_state_offset,
-                    (WORK_QUEUE_INDIRECT_X_WORD * 4) as vk::DeviceSize,
-                    voxel_gpu.mesh_pipeline,
-                    voxel_gpu.heavy_mesh_pipeline,
-                    voxel_gpu.coarse_mesh_pipeline,
-                );
-            })),
-            false,
-            TELEMETRY_TAG_MESH_DRAW_END,
-        );
-        let clear_zero = vk::ClearValue {
-            color: vk::ClearColorValue {
-                float32: [0.0, 0.0, 0.0, 0.0],
-            },
-        };
-        gbuffer0 = graph.attach_color(
-            draw_mesh,
-            gbuffer0,
-            vk::AttachmentLoadOp::CLEAR,
-            vk::AttachmentStoreOp::STORE,
-            clear_zero,
-            false,
-        );
-        gbuffer1 = graph.attach_color(
-            draw_mesh,
-            gbuffer1,
-            vk::AttachmentLoadOp::CLEAR,
-            vk::AttachmentStoreOp::STORE,
-            clear_zero,
-            false,
-        );
-        gbuffer2 = graph.attach_color(
-            draw_mesh,
-            gbuffer2,
-            vk::AttachmentLoadOp::CLEAR,
-            vk::AttachmentStoreOp::STORE,
-            clear_zero,
-            false,
-        );
-        let _ = graph.attach_depth(
-            draw_mesh,
-            depth_buffer,
-            vk::AttachmentLoadOp::LOAD,
-            vk::AttachmentStoreOp::DONT_CARE,
-            vk::ClearValue::default(),
-            true,
-        );
-        let _ = graph.read(draw_mesh, occupancy_pool, ResourceUsage::MeshShaderRead);
-        let _ = graph.read(
-            draw_mesh,
-            material_plane_pool,
-            ResourceUsage::MeshShaderRead,
-        );
-        let _ = graph.read(draw_mesh, chunk_headers, ResourceUsage::MeshShaderRead);
         if visible_count > 0 {
-            let _ = graph.read(draw_mesh, work_queue, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_mesh, work_queue, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_mesh, heavy_queue_state, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_mesh, heavy_queue_state, ResourceUsage::MeshShaderRead);
-            let _ = graph.read(draw_mesh, heavy_queue_items, ResourceUsage::MeshShaderRead);
-
             let heavy_readback = graph.add_pass(
                 "heavy_queue_readback",
                 QueueType::Graphics,
@@ -1808,10 +1844,6 @@ where
                 heavy_queue_readback,
                 ResourceUsage::TransferDst,
             );
-        }
-        if coarse_visible_count > 0 {
-            let _ = graph.read(draw_mesh, coarse_work_queue, ResourceUsage::IndirectRead);
-            let _ = graph.read(draw_mesh, coarse_work_queue, ResourceUsage::MeshShaderRead);
         }
 
         let light_clear = graph.add_pass(
@@ -1845,7 +1877,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_LIGHT_GRID_BEGIN,
+            TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
         );
         entity_light_state =
             graph.write(light_clear, entity_light_state, ResourceUsage::TransferDst);
@@ -1899,7 +1931,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
         );
         let _ = graph.read(light_collect, occupancy_pool, ResourceUsage::ComputeRead);
         let _ = graph.read(light_collect, chunk_headers, ResourceUsage::ComputeRead);
@@ -1950,7 +1982,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_LIGHT_GRID_COUNT,
         );
         let _ = graph.read(
             light_grid_count,
@@ -1994,7 +2026,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_NONE,
+            TELEMETRY_TAG_LIGHT_GRID_ALLOCATE,
         );
         entity_light_state = graph.read_write(
             light_grid_allocate,
@@ -2033,7 +2065,7 @@ where
                 }
             })),
             false,
-            TELEMETRY_TAG_LIGHT_GRID_END,
+            TELEMETRY_TAG_LIGHT_GRID_SCATTER,
         );
         let _ = graph.read(
             light_grid_scatter,
@@ -2103,6 +2135,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -2111,11 +2145,14 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_DIRECT_LIGHT_BEGIN,
+                TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL,
             );
             let _ = graph.read(direct_initial, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_initial, gbuffer1, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_initial, gbuffer2, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_initial, prev_gbuffer0, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_initial, prev_gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_initial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_initial,
                 entity_light_instances,
@@ -2161,6 +2198,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -2169,11 +2208,12 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_DIRECT_SPATIAL,
             );
             let _ = graph.read(direct_spatial, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, gbuffer1, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, gbuffer2, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_spatial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_spatial,
                 entity_light_instances,
@@ -2198,6 +2238,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -2206,10 +2248,11 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_DIRECT_ATROUS_BEGIN,
             );
             let _ = graph.read(atrous1, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous1, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous1, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous1, direct_filtered, ResourceUsage::ComputeWrite);
 
@@ -2227,6 +2270,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -2239,6 +2284,7 @@ where
             );
             let _ = graph.read(atrous2, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous2, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous2, direct_filtered, ResourceUsage::ComputeRead);
             direct_radiance = graph.write(atrous2, direct_radiance, ResourceUsage::ComputeWrite);
 
@@ -2256,6 +2302,8 @@ where
                         gpu,
                         voxel_gpu,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
@@ -2264,10 +2312,11 @@ where
                     );
                 })),
                 false,
-                TELEMETRY_TAG_DIRECT_LIGHT_END,
+                TELEMETRY_TAG_DIRECT_ATROUS_END,
             );
             let _ = graph.read(atrous3, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(atrous3, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(atrous3, direct_radiance, ResourceUsage::ComputeRead);
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
         }
@@ -2288,15 +2337,18 @@ where
                         voxel_gpu,
                         rt,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.rt_trace_pipeline,
                         extent,
+                        true,
                     );
                 })),
                 false,
-                TELEMETRY_TAG_RT_GI_BEGIN,
+                TELEMETRY_TAG_RT_TRACE,
             );
             let _ = graph.read(rt_trace, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_trace, gbuffer1, ResourceUsage::ComputeRead);
@@ -2331,20 +2383,25 @@ where
                         voxel_gpu,
                         rt,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.accumulate_pipelines[rt_history_index as usize],
                         extent,
+                        false,
                     );
                 })),
                 true,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_RT_ACCUMULATE,
             );
             let _ = graph.read(rt_accumulate, rt_radiance, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_accumulate, rt_history_in, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_accumulate, gbuffer0, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_accumulate, gbuffer1, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_accumulate, prev_gbuffer0, ResourceUsage::ComputeRead);
+            let _ = graph.read(rt_accumulate, prev_gbuffer1, ResourceUsage::ComputeRead);
             rt_history_out =
                 graph.write(rt_accumulate, rt_history_out, ResourceUsage::ComputeWrite);
 
@@ -2364,15 +2421,18 @@ where
                         voxel_gpu,
                         rt,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.denoise_pipelines[denoise_base],
                         extent,
+                        false,
                     );
                 })),
                 false,
-                TELEMETRY_TAG_NONE,
+                TELEMETRY_TAG_RT_DENOISE_BEGIN,
             );
             let _ = graph.read(rt_denoise0, rt_history_out, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise0, gbuffer0, ResourceUsage::ComputeRead);
@@ -2394,11 +2454,14 @@ where
                         voxel_gpu,
                         rt,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.denoise_pipelines[denoise_base + 1],
                         extent,
+                        false,
                     );
                 })),
                 false,
@@ -2424,15 +2487,18 @@ where
                         voxel_gpu,
                         rt,
                         targets,
+                        gbuffer_current,
+                        gbuffer_previous,
                         dynamic_offsets,
                         rt_globals_offset,
                         &push_constants,
                         rt.denoise_pipelines[denoise_base + 2],
                         extent,
+                        false,
                     );
                 })),
                 false,
-                TELEMETRY_TAG_RT_GI_END,
+                TELEMETRY_TAG_RT_DENOISE_END,
             );
             let _ = graph.read(rt_denoise2, rt_history_in, ResourceUsage::ComputeRead);
             let _ = graph.read(rt_denoise2, gbuffer0, ResourceUsage::ComputeRead);
@@ -2456,6 +2522,7 @@ where
                     voxel_gpu,
                     rt,
                     targets,
+                    gbuffer_current,
                     extent,
                     dynamic_offsets,
                     rt_globals_offset,
@@ -2536,21 +2603,32 @@ where
     }
 
     let cross_frame_barrier = [vk::MemoryBarrier2::default()
-        .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::TRANSFER)
-        .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE)
+        .src_stage_mask(
+            vk::PipelineStageFlags2::COMPUTE_SHADER
+                | vk::PipelineStageFlags2::TRANSFER
+                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        )
+        .src_access_mask(
+            vk::AccessFlags2::SHADER_STORAGE_WRITE
+                | vk::AccessFlags2::TRANSFER_WRITE
+                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+        )
         .dst_stage_mask(
             vk::PipelineStageFlags2::COMPUTE_SHADER
                 | vk::PipelineStageFlags2::TRANSFER
                 | vk::PipelineStageFlags2::TASK_SHADER_EXT
                 | vk::PipelineStageFlags2::MESH_SHADER_EXT
-                | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                | vk::PipelineStageFlags2::FRAGMENT_SHADER
+                | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
         )
         .dst_access_mask(
             vk::AccessFlags2::SHADER_STORAGE_READ
                 | vk::AccessFlags2::SHADER_STORAGE_WRITE
                 | vk::AccessFlags2::SHADER_SAMPLED_READ
                 | vk::AccessFlags2::TRANSFER_READ
-                | vk::AccessFlags2::TRANSFER_WRITE,
+                | vk::AccessFlags2::TRANSFER_WRITE
+                | vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
         )];
     let dep_info = vk::DependencyInfo::default().memory_barriers(&cross_frame_barrier);
     unsafe {
@@ -2769,6 +2847,8 @@ fn dispatch_light_direct_screen(
     gpu: &GpuContext,
     voxel_gpu: &VoxelGpu,
     targets: &RenderTargets,
+    gbuffer_current: usize,
+    gbuffer_previous: usize,
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
@@ -2794,13 +2874,19 @@ fn dispatch_light_direct_screen(
     }
     if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
         let g0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0.view)
+            .image_view(targets.gbuffer0[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let g1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1.view)
+            .image_view(targets.gbuffer1[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let g2 = [vk::DescriptorImageInfo::default()
             .image_view(targets.gbuffer2.view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let pg0 = [vk::DescriptorImageInfo::default()
+            .image_view(targets.gbuffer0[gbuffer_previous].view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let pg1 = [vk::DescriptorImageInfo::default()
+            .image_view(targets.gbuffer1[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let dr = [vk::DescriptorImageInfo::default()
             .image_view(targets.direct_radiance.view)
@@ -2825,6 +2911,14 @@ fn dispatch_light_direct_screen(
                 .dst_binding(FRAME_PUSH_BINDING_GBUFFER2)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(&g2),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER0)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&pg0),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER1)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&pg1),
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_DIRECT_RADIANCE)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
@@ -2866,11 +2960,14 @@ fn dispatch_rt_screen(
     voxel_gpu: &VoxelGpu,
     voxel_rt: &VoxelRt,
     targets: &RenderTargets,
+    gbuffer_current: usize,
+    gbuffer_previous: usize,
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
     pipeline: vk::Pipeline,
     extent: vk::Extent2D,
+    half_width_checkerboard: bool,
 ) {
     unsafe {
         device.cmd_bind_descriptor_sets(
@@ -2891,13 +2988,19 @@ fn dispatch_rt_screen(
     }
     if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
         let g0 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0.view)
+            .image_view(targets.gbuffer0[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let g1 = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1.view)
+            .image_view(targets.gbuffer1[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let g2 = [vk::DescriptorImageInfo::default()
             .image_view(targets.gbuffer2.view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let pg0 = [vk::DescriptorImageInfo::default()
+            .image_view(targets.gbuffer0[gbuffer_previous].view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let pg1 = [vk::DescriptorImageInfo::default()
+            .image_view(targets.gbuffer1[gbuffer_previous].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let rad = [vk::DescriptorImageInfo::default()
             .image_view(targets.rt_radiance.view)
@@ -2929,6 +3032,14 @@ fn dispatch_rt_screen(
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(&g2),
             vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER0)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&pg0),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_PREV_GBUFFER1)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&pg1),
+            vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_RADIANCE)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(&rad),
@@ -2958,11 +3069,16 @@ fn dispatch_rt_screen(
             &writes,
         );
     }
+    let dispatch_width = if half_width_checkerboard {
+        extent.width.max(1).div_ceil(2)
+    } else {
+        extent.width.max(1)
+    };
     unsafe {
         device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
         device.cmd_dispatch(
             command_buffer,
-            extent.width.max(1).div_ceil(8),
+            dispatch_width.div_ceil(8),
             extent.height.max(1).div_ceil(8),
             1,
         );
@@ -3084,6 +3200,7 @@ fn record_composite_pass(
     voxel_gpu: &VoxelGpu,
     voxel_rt: &VoxelRt,
     targets: &RenderTargets,
+    gbuffer_current: usize,
     extent: vk::Extent2D,
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
@@ -3115,10 +3232,10 @@ fn record_composite_pass(
             voxel_rt.history_a.view
         };
         let gbuffer0_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer0.view)
+            .image_view(targets.gbuffer0[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let gbuffer1_info = [vk::DescriptorImageInfo::default()
-            .image_view(targets.gbuffer1.view)
+            .image_view(targets.gbuffer1[gbuffer_current].view)
             .image_layout(vk::ImageLayout::GENERAL)];
         let gbuffer2_info = [vk::DescriptorImageInfo::default()
             .image_view(targets.gbuffer2.view)

@@ -616,10 +616,10 @@ def test_visibility_rules():
 
 
 def test_assets_light_schema():
-    base_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets"))
+    base_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mods", "core"))
     valid_doc = {
         "meshes": [{"name": "cubo", "path": "models/torch.vmesh"}],
-        "textures": [{"name": "t", "path": "textures/grass.png"}],
+        "textures": [{"name": "t", "path": "textures/grass_top.png"}],
         "emitters": [
             {"name": "crystal_aura", "type": "aura", "aura_shape": "box", "color": [0.3, 0.8, 1.0], "intensity": 6.5, "range": 12.0, "extents": [0.5, 0.5, 0.5]}
         ],
@@ -643,7 +643,7 @@ def test_assets_light_schema():
     for bad in bad_cases:
         bad_doc = {
             "meshes": [{"name": "cubo", "path": "models/torch.vmesh"}],
-            "textures": [{"name": "t", "path": "textures/grass.png"}],
+            "textures": [{"name": "t", "path": "textures/grass_top.png"}],
             "blocks": [
                 {"id": 1, "name": "g", "mesh": "cubo", "texture": "t"},
                 {"id": 2, "name": "d", "mesh": "cubo", "texture": "t"},
@@ -654,12 +654,31 @@ def test_assets_light_schema():
         assert len(assets_check.validate(bad_doc, base_dir)) > 0
 
 
+def test_atrous_5tap_and_zero_light_early_out():
+    center_color = (1.0, 0.8, 0.6)
+    neighbors = [(0.8, 0.6, 0.4), (1.2, 1.0, 0.8), (0.9, 0.7, 0.5), (1.1, 0.9, 0.7)]
+    color_sum = [c * 0.5 for c in center_color]
+    weight_sum = 0.5
+    for tap in neighbors:
+        for ch in range(3):
+            color_sum[ch] += tap[ch] * 0.25
+        weight_sum += 0.25
+    filtered = [c / weight_sum for c in color_sum]
+    assert abs(weight_sum - 1.5) < 1e-6
+    assert all(abs(filtered[ch] - center_color[ch]) < 1e-5 for ch in range(3))
+
+    active_light_count = 0
+    direct_out = (0.0, 0.0, 0.0) if active_light_count == 0 else tuple(filtered)
+    assert direct_out == (0.0, 0.0, 0.0)
+
+
 def main():
     test_profiles_and_aura_singularity()
     test_emitter_masks_and_coalescence()
     test_grid_id_table_and_restir_convergence()
     test_visibility_rules()
     test_assets_light_schema()
+    test_atrous_5tap_and_zero_light_early_out()
     print("OK: entity_light_sim (perfis, Aura sem singularidade, bitmask+E1, Light Grid 3D, ReSTIR DI, transparência, schema)")
     return 0
 

@@ -129,7 +129,7 @@ impl Telemetry {
         };
         let mut pending_gpu_spans = Vec::with_capacity(frames_in_flight as usize);
         for _ in 0..frames_in_flight {
-            pending_gpu_spans.push(Vec::with_capacity(16));
+            pending_gpu_spans.push(Vec::with_capacity(32));
         }
 
         let perf_counters = GpuPerfCounters::create(gpu, enable_hardware_counters);
@@ -215,7 +215,7 @@ impl Telemetry {
             unsafe {
                 device.cmd_write_timestamp2(
                     command_buffer,
-                    vk::PipelineStageFlags2::TOP_OF_PIPE,
+                    vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
                     pool,
                     query_index,
                 );

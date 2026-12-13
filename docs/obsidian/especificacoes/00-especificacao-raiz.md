@@ -83,15 +83,16 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 - **Frame Graph (`vox-framegraph`)**: grafo declarativo Vulkan 1.4 (`Builder` → `Compiler` → `Executor`) com inferência de barreiras `sync2`, culling de passes mortos, `TransientResourcePool` (`CAN_ALIAS`), suporte a `.AsyncCompute` e validação SPIR-V via `rspirv-reflect`.
 - **Fronteiras entre chunks**: `VisibleChunk.neighbor_slots[6]` preenchido por frame (`NEIGHBOR_SLOT_INVALID` tratado como ar quando ausente/em geração).
-- **Fila de trabalho e orçamento mesh shader**: fila global com `visible_index` de 16 bits (`16|10|2|2`). Orçamento garantido por construção: `256v / 192t` no full, `192v / 96t` no coarse (`2³`), `64v / 126t` no heavy.
-- **Culling em duas fases**:
+- **Fila de trabalho e orçamento mesh shader**: fila global com `visible_index` de 16 bits (`16|10|2|2`). Orçamento garantido por construção: `256v / 192t` no full (`build_brick_mesh` com cache de 7 words de solidez + planos de material em `groupshared`, skip de ar, fast-path analítico de `TEMPLATE_FLAG_FULL_CUBE` e `WavePrefixSum`), `192v / 96t` no coarse (`2³`, backface culling por câmera + `CullModeFlags::BACK`), `64v / 126t` no heavy.
+- **Culling em duas fases (Two-Phase G-Buffer Direto)**:
   - Frustum culling Gribb-Hartmann por chunk e por brick no builder.
-  - Hi-Z Two-Phase Occlusion Culling: pirâmide `R32_SFLOAT` em meia resolução `((w+1)/2, (h+1)/2)` com redução `MAX` (`VK_SAMPLER_REDUCTION_MODE_MAX`).
-- **LOD Coarse 4×**: grade `8³` por chunk `32³`, anel full (`0..8`) → transição (`8..16`) → coarse (`16..24`), histerese de `1` chunk e transição complementar por dither (`250 ms`).
+  - Hi-Z Two-Phase Occlusion Culling: pirâmide `R32_SFLOAT` em meia resolução `((w+1)/2, (h+1)/2)` com redução `MAX` (`VK_SAMPLER_REDUCTION_MODE_MAX`). `draw_mesh_p1` (`CLEAR`) e `draw_mesh_p2` (`LOAD`, `MESH_PASS_PHASE = 1`) gravam diretamente em `gbuffer0/1/2 + depth_buffer` (`CompareOp::LESS`, `depth_write = true`), eliminando o passe duplicado de geometria.
+- **LOD Coarse 4×**: grade `8³` por chunk `32³`, anel full (`0..8`) → transição (`8..16`) → coarse (`16..24`), histerese de `1` chunk, transição complementar por dither (`250 ms`) e `coarse_lod_update` orientado a trabalho despachável/conclusões na `voxel_worker` (sem busy-spin).
 - **Shading, Iluminação e RT/GI**:
-  - Deferred G-buffer + Lambert + emissão.
-  - Iluminação unificada por entidades/Aura: `World-Space Light Grid 3D` + ReSTIR DI + NEE no RT (`legacy_block_light = false` por padrão).
-  - Path tracing / GI software em compute (`rt.slang`) com DDA hierárquico sobre ocupação + templates sparse voxel `32³`.
+  - Deferred G-buffer com ping-pong de `gbuffer0`/`gbuffer1` (push descriptors Set 1 bindings `12`/`13`) para validação temporal fiel + `voxel_ao` com cache de `chunk_slot_at` + Lambert + emissão.
+  - Iluminação unificada por entidades/Aura: `World-Space Light Grid 3D` + ReSTIR DI (early-out quando `active_light_count == 0` e filtro à-trous em cruz de 5 taps) + NEE no RT (`legacy_block_light = false` por padrão).
+  - Path tracing / GI software em compute (`rt.slang`) com cache de chunk no DDA, `rt_trace` em checkerboard 1/2 resolução (dispatch meia largura) com reconstrução temporal/espacial em `rt_accumulate`/`rt_denoise`, e templates sparse voxel `32³`.
+  - Shaders Slang compilados com `-O3` por padrão (`VOX_SHADER_DEBUG=1` / `-ShaderDebug` para `-g2 -O0`) e telemetria GPU granular (`BOTTOM_OF_PIPE` em `timestamp_begin` e `timestamp_end`).
 
 ---
 

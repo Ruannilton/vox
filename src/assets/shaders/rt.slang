@@ -31,17 +31,25 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
         abs(ray_direction_in.z) < 1e-6 ? 1e-6 : ray_direction_in.z);
     float3 inverse_direction = 1.0 / ray_direction;
     float t = 0.0;
+    int3 cached_chunk_coordinate = int3(2147483647, 2147483647, 2147483647);
+    uint cached_slot = NEIGHBOR_SLOT_INVALID;
+    bool cached_empty = true;
 
     [loop] for (uint iteration = 0; iteration < RT_TRACE_ITERATION_LIMIT && t < t_max; iteration++) {
         float3 position = ray_origin + ray_direction * (t + RT_RAY_EPSILON);
         int3   world_voxel = int3(floor(position));
         int3   chunk_coordinate = world_voxel >> 5;
-        uint   slot = chunk_slot_at(chunk_coordinate);
+        if (any(chunk_coordinate != cached_chunk_coordinate)) {
+            cached_chunk_coordinate = chunk_coordinate;
+            cached_slot = chunk_slot_at(chunk_coordinate);
+            cached_empty = cached_slot == NEIGHBOR_SLOT_INVALID ||
+                (chunk_headers[cached_slot].flags & CHUNK_FLAG_EMPTY) != 0u;
+        }
+        uint   slot = cached_slot;
 
         int3 cell_min;
         int3 cell_size;
-        if (slot == NEIGHBOR_SLOT_INVALID ||
-            (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
+        if (cached_empty) {
             cell_min = chunk_coordinate << 5;
             cell_size = int3(32);
         } else {
@@ -211,7 +219,7 @@ void rt_accumulate_impl(
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & 16u) != 0u;
+    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & 8u) != 0u;
 
     float4 gbuffer0 = gbuffer0_image[pixel];
     uint block_id = uint(gbuffer0.w);
@@ -220,10 +228,12 @@ void rt_accumulate_impl(
         return;
     }
 
-    float3 current = radiance_image[pixel].rgb;
-    float3 accumulated = current;
-    float history_alpha = 1.0;
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
+    float3 normal = normalize(gbuffer1_image[pixel].xyz);
 
+    bool has_valid_history = false;
+    float4 history_sample = float4(0.0);
     if (history_valid) {
         float4 clip = mul(rt_globals.previous_view_projection_matrix, float4(gbuffer0.xyz, 1.0));
         if (clip.w > 0.0) {
@@ -231,26 +241,63 @@ void rt_accumulate_impl(
             if (all(uv >= 0.0) && all(uv <= 1.0)) {
                 int2 history_pixel = int2(uv * float2(float(viewport_width), float(viewport_height)));
                 history_pixel = min(history_pixel, int2(int(viewport_width) - 1, int(viewport_height) - 1));
-                float4 history_sample = history_in[history_pixel];
+                history_sample = history_in[history_pixel];
                 if (history_sample.a > 0.0) {
-                    float4 history_gbuffer0 = gbuffer0_image[history_pixel];
-                    float3 history_normal = normalize(gbuffer1_image[history_pixel].xyz);
-                    float3 normal = normalize(gbuffer1_image[pixel].xyz);
+                    float4 history_gbuffer0 = prev_gbuffer0_image[history_pixel];
+                    float3 history_normal = normalize(prev_gbuffer1_image[history_pixel].xyz);
                     float self_depth = length(gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
                     float history_depth = length(history_gbuffer0.xyz - rt_globals.previous_camera_position.xyz);
-                    bool same_surface = uint(history_gbuffer0.w) == block_id
+                    has_valid_history = uint(history_gbuffer0.w) == block_id
                         && dot(history_normal, normal) > RT_ACCUM_NORMAL_MIN_DOT
                         && abs(self_depth - history_depth) <= RT_ACCUM_RELATIVE_DEPTH_TOLERANCE * max(self_depth, 1e-3);
-                    if (same_surface) {
-                        float alpha = rt_globals.gi_parameters.x;
-                        accumulated = lerp(history_sample.rgb, current, alpha);
-                        history_alpha = alpha;
-                    }
                 }
             }
         }
     }
-    history_out[pixel] = float4(accumulated, history_alpha);
+
+    if (traced_this_frame) {
+        float3 current = radiance_image[pixel].rgb;
+        if (has_valid_history) {
+            float alpha = rt_globals.gi_parameters.x;
+            history_out[pixel] = float4(lerp(history_sample.rgb, current, alpha), alpha);
+        } else {
+            history_out[pixel] = float4(current, 1.0);
+        }
+        return;
+    }
+
+    if (has_valid_history) {
+        history_out[pixel] = history_sample;
+        return;
+    }
+
+    float3 recon_sum = float3(0.0);
+    float recon_weight = 0.0;
+    [unroll]
+    for (int axis = 0; axis < 2; axis++) {
+        [unroll]
+        for (int direction = -1; direction <= 1; direction += 2) {
+            int2 tap = pixel;
+            tap[axis] += direction;
+            if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
+            float4 tap_rad = radiance_image[tap];
+            if (tap_rad.a <= 0.0) continue;
+            float4 tap_g0 = gbuffer0_image[tap];
+            if (uint(tap_g0.w) != block_id) continue;
+            float3 delta = tap_g0.xyz - gbuffer0.xyz;
+            float pos_w = exp(-dot(delta, delta) * RT_DENOISE_POSITION_SIGMA);
+            float3 tap_n = normalize(gbuffer1_image[tap].xyz);
+            float norm_w = pow(max(dot(normal, tap_n), 0.0), RT_DENOISE_NORMAL_POWER);
+            float w = pos_w * norm_w;
+            recon_sum += tap_rad.rgb * w;
+            recon_weight += w;
+        }
+    }
+    if (recon_weight > 1e-5) {
+        history_out[pixel] = float4(recon_sum / recon_weight, 1.0);
+    } else {
+        history_out[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+    }
 }
 
 static const float RT_DENOISE_POSITION_SIGMA = 0.25;
@@ -275,8 +322,8 @@ void rt_denoise_impl(
     float4 center = source[pixel];
     float3 center_normal = normalize(gbuffer1_image[pixel].xyz);
 
-    float3 weighted_sum = center.rgb;
-    float weight_sum = 1.0;
+    float3 weighted_sum = center.a > 0.0 ? center.rgb : float3(0.0);
+    float weight_sum = center.a > 0.0 ? 1.0 : 0.0;
     [unroll]
     for (int axis = 0; axis < 2; axis++) {
         [unroll]
@@ -297,7 +344,8 @@ void rt_denoise_impl(
             weight_sum += weight;
         }
     }
-    destination[pixel] = float4(weighted_sum / weight_sum, center.a);
+    float out_alpha = weight_sum > 0.0 ? max(center.a, 0.08) : 0.0;
+    destination[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), out_alpha);
 }
 
 float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
@@ -436,7 +484,10 @@ void rt_denoise_b3(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    int2 pixel = int2(dispatch_thread_id.xy);
+    uint frame_index = uint(rt_globals.viewport_and_flags.z);
+    int2 pixel = int2(
+        int(dispatch_thread_id.x * 2u + ((dispatch_thread_id.y ^ frame_index) & 1u)),
+        int(dispatch_thread_id.y));
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
@@ -454,7 +505,6 @@ void rt_trace(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     float3 normal = normalize(gbuffer1_image[pixel].xyz);
 
     uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
-    uint frame_index = uint(rt_globals.viewport_and_flags.z);
     uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
     float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
     float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);

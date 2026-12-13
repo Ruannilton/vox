@@ -7,6 +7,7 @@ param(
     [ValidateSet("dev", "release")]
     [string]$BuildProfile = "dev",
     [switch]$KillExisting,
+    [switch]$ShaderDebug,
     [int]$TimeoutSeconds = 90
 )
 
@@ -119,8 +120,32 @@ if (-not (Test-Path $binDirectory)) {
 }
 
 if (-not $SkipBuild) {
-    Write-Output "[PERF] Compilando shaders Slang -> bin\*.spv..."
-    $skippedShaderLibraries = @("common.slang", "lighting.slang", "rt.slang", "worldgen.slang")
+    [string[]]$shaderOptFlags = if ($ShaderDebug) { @("-g2", "-O0") } else { @("-O3") }
+    Write-Output "[PERF] Sincronizando shaders base -> bin\shaders..."
+    $binShadersDir = Join-Path $binDirectory "shaders"
+    $binShadersLibDir = Join-Path $binShadersDir "lib"
+    if (-not (Test-Path $binShadersLibDir)) {
+        New-Item -ItemType Directory -Path $binShadersLibDir -Force | Out-Null
+    }
+    foreach ($baseShader in @("common.slang", "worldgen_api.slang", "worldgen_chunk.slang", "worldgen_lod.slang", "worldgen_probe.slang")) {
+        $srcBase = Join-Path $shadersInputDirectory $baseShader
+        if (Test-Path $srcBase) {
+            Copy-Item -Path $srcBase -Destination $binShadersDir -Force
+        }
+    }
+    Copy-Item -Path (Join-Path $shadersInputDirectory "lib\*.slang") -Destination $binShadersLibDir -Force
+
+    Write-Output "[PERF] Compilando shaders Slang ($($shaderOptFlags -join ' ')) -> bin\*.spv..."
+    $skippedShaderLibraries = @(
+        "common.slang",
+        "lighting.slang",
+        "rt.slang",
+        "worldgen.slang",
+        "worldgen_api.slang",
+        "worldgen_chunk.slang",
+        "worldgen_lod.slang",
+        "worldgen_probe.slang"
+    )
     $shaderFiles = Get-ChildItem -Path $shadersInputDirectory -Filter "*.slang" -File
     foreach ($shaderFile in $shaderFiles) {
         if ($skippedShaderLibraries -contains $shaderFile.Name) {
@@ -128,7 +153,7 @@ if (-not $SkipBuild) {
         }
         $outputSpirvPath = Join-Path $binDirectory ($shaderFile.BaseName + ".spv")
         Write-Output "[BUILD] $($shaderFile.Name)"
-        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o $outputSpirvPath
+        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformArithmetic $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Falha ao compilar shader: $($shaderFile.Name)."
             exit $LASTEXITCODE
@@ -138,7 +163,7 @@ if (-not $SkipBuild) {
     $rayTracingShaderPath = Join-Path $shadersInputDirectory "rt.slang"
     $rayTracingOutputPath = Join-Path $binDirectory "rt.spv"
     Write-Output "[BUILD] rt.slang"
-    & slangc $rayTracingShaderPath -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o $rayTracingOutputPath `
+    & slangc $rayTracingShaderPath -target spirv -profile spirv_1_6 $shaderOptFlags -emit-spirv-directly -o $rayTracingOutputPath `
         -entry rt_trace `
         -entry rt_accumulate_a `
         -entry rt_accumulate_b `

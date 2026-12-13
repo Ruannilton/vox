@@ -381,7 +381,72 @@ def test_random_equivalence_and_terrain_reduction():
     print(f"lod_coarse_sim.py OK: 0 falsos negativos, coluna old={chunks_dispatched_old} -> new={chunks_dispatched_new}")
 
 
+def test_camera_backface_and_winding():
+    import hiz_sim
+
+    chunk_origin = (-32, 0, 64)
+    region_base = (2, 4, 2)
+    center = (
+        chunk_origin[0] + (region_base[0] + 1) * COARSE_VOXEL_SCALE,
+        chunk_origin[1] + (region_base[1] + 1) * COARSE_VOXEL_SCALE,
+        chunk_origin[2] + (region_base[2] + 1) * COARSE_VOXEL_SCALE,
+    )
+    camera_offsets = [
+        (30.0, 4.0, 2.0),
+        (-30.0, -4.0, 2.0),
+        (2.0, 30.0, 4.0),
+        (2.0, -30.0, -4.0),
+        (3.0, 5.0, 30.0),
+        (-3.0, -5.0, -30.0),
+    ]
+    for offset in camera_offsets:
+        cam = (center[0] + offset[0], center[1] + offset[1], center[2] + offset[2])
+        vp = hiz_sim.make_vp(cam, center)
+        for plane in range(12):
+            plane_direction = plane >> 1
+            layer = plane & 1
+            plane_axis = plane_direction >> 1
+            plane_positive = (plane_direction & 1) == 0
+            axis_u = (plane_axis + 1) % 3
+            axis_v = (plane_axis + 2) % 3
+            plane_cell = region_base[plane_axis] + layer
+            plane_world = float(chunk_origin[plane_axis]) + float(plane_cell + (1 if plane_positive else 0)) * float(COARSE_VOXEL_SCALE)
+
+            camera_sees_face = (cam[plane_axis] > plane_world) if plane_positive else (cam[plane_axis] < plane_world)
+            normal = FACE_NORMALS[plane_direction]
+            u0 = float(chunk_origin[axis_u]) + float(region_base[axis_u]) * float(COARSE_VOXEL_SCALE)
+            v0 = float(chunk_origin[axis_v]) + float(region_base[axis_v]) * float(COARSE_VOXEL_SCALE)
+            u1 = u0 + float(COARSE_VOXEL_SCALE)
+            v1 = v0 + float(COARSE_VOXEL_SCALE)
+
+            quad_center = [0.0, 0.0, 0.0]
+            quad_center[plane_axis] = plane_world
+            quad_center[axis_u] = 0.5 * (u0 + u1)
+            quad_center[axis_v] = 0.5 * (v0 + v1)
+            dot_cam = sum(normal[k] * (cam[k] - quad_center[k]) for k in range(3))
+            assert camera_sees_face == (dot_cam > 0.0), f"camera_sees_face mismatch plane={plane}"
+
+            if not camera_sees_face:
+                continue
+
+            corners = []
+            for cu, cv in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
+                pt = [0.0, 0.0, 0.0]
+                pt[plane_axis] = plane_world
+                pt[axis_u] = cu
+                pt[axis_v] = cv
+                clip = hiz_sim.mat_vec_f32(vp, (pt[0], pt[1], pt[2], 1.0))
+                corners.append((clip[0] / clip[3], clip[1] / clip[3]))
+
+            tris = ((0, 1, 2), (0, 2, 3)) if plane_positive else ((0, 2, 1), (0, 3, 2))
+            for i0, i1, i2 in tris:
+                p0, p1, p2 = corners[i0], corners[i1], corners[i2]
+                det_2d = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1])
+                assert det_2d < 0.0, f"winding invertido plane={plane} det_2d={det_2d}"
+
+
 if __name__ == "__main__":
     test_full_cube_aggregation()
     test_buried_solid_and_neighbors()
     test_random_equivalence_and_terrain_reduction()
+    test_camera_backface_and_winding()

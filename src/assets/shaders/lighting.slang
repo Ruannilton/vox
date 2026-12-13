@@ -16,6 +16,19 @@ float corner_ao(bool side1, bool side2, bool corner) {
     return AO_CURVE_CORNER;
 }
 
+bool opaque_in_slot(uint slot, int3 local_voxel) {
+    uint word = occupancy_pool[slot * OCCUPANCY_WORDS_PER_CHUNK + OPAQUE_WORD_BASE
+                               + brick_index_from_coordinate(local_voxel / BRICK_SIZE)];
+    return ((word >> bit_index_from_local_coordinate(local_voxel % BRICK_SIZE)) & 1u) != 0u;
+}
+
+bool opaque_at_world_cached(int3 world_voxel, int3 cached_chunk, uint cached_slot) {
+    int3 chunk_coord = world_voxel >> 5;
+    uint slot = all(chunk_coord == cached_chunk) ? cached_slot : chunk_slot_at(chunk_coord);
+    if (slot == NEIGHBOR_SLOT_INVALID) return false;
+    return opaque_in_slot(slot, world_voxel & 31);
+}
+
 float voxel_ao(float3 world_position, float3 normal) {
     float3 abs_normal = abs(normal);
     if (max(abs_normal.x, max(abs_normal.y, abs_normal.z)) < 0.99) return 1.0;
@@ -30,15 +43,44 @@ float voxel_ao(float3 world_position, float3 normal) {
     float  weight_u = saturate(dot(fraction, float3(tangent_u)) * AO_FRACTION_SOFTEN);
     float  weight_v = saturate(dot(fraction, float3(tangent_v)) * AO_FRACTION_SOFTEN);
 
-    bool edge_u_pos = opaque_at_world(neighbor_voxel + tangent_u);
-    bool edge_u_neg = opaque_at_world(neighbor_voxel - tangent_u);
-    bool edge_v_pos = opaque_at_world(neighbor_voxel + tangent_v);
-    bool edge_v_neg = opaque_at_world(neighbor_voxel - tangent_v);
+    int3 base_chunk = neighbor_voxel >> 5;
+    uint base_slot = chunk_slot_at(base_chunk);
+    int3 local_neighbor = neighbor_voxel & 31;
 
-    float ao_00 = corner_ao(edge_u_neg, edge_v_neg, opaque_at_world(neighbor_voxel - tangent_u - tangent_v));
-    float ao_10 = corner_ao(edge_u_pos, edge_v_neg, opaque_at_world(neighbor_voxel + tangent_u - tangent_v));
-    float ao_01 = corner_ao(edge_u_neg, edge_v_pos, opaque_at_world(neighbor_voxel - tangent_u + tangent_v));
-    float ao_11 = corner_ao(edge_u_pos, edge_v_pos, opaque_at_world(neighbor_voxel + tangent_u + tangent_v));
+    bool edge_u_pos;
+    bool edge_u_neg;
+    bool edge_v_pos;
+    bool edge_v_neg;
+    bool corner_00;
+    bool corner_10;
+    bool corner_01;
+    bool corner_11;
+
+    if (all(local_neighbor >= 1) && all(local_neighbor <= 30)) {
+        if (base_slot == NEIGHBOR_SLOT_INVALID) return AO_CURVE_OPEN;
+        edge_u_pos = opaque_in_slot(base_slot, local_neighbor + tangent_u);
+        edge_u_neg = opaque_in_slot(base_slot, local_neighbor - tangent_u);
+        edge_v_pos = opaque_in_slot(base_slot, local_neighbor + tangent_v);
+        edge_v_neg = opaque_in_slot(base_slot, local_neighbor - tangent_v);
+        corner_00  = opaque_in_slot(base_slot, local_neighbor - tangent_u - tangent_v);
+        corner_10  = opaque_in_slot(base_slot, local_neighbor + tangent_u - tangent_v);
+        corner_01  = opaque_in_slot(base_slot, local_neighbor - tangent_u + tangent_v);
+        corner_11  = opaque_in_slot(base_slot, local_neighbor + tangent_u + tangent_v);
+    } else {
+        edge_u_pos = opaque_at_world_cached(neighbor_voxel + tangent_u, base_chunk, base_slot);
+        edge_u_neg = opaque_at_world_cached(neighbor_voxel - tangent_u, base_chunk, base_slot);
+        edge_v_pos = opaque_at_world_cached(neighbor_voxel + tangent_v, base_chunk, base_slot);
+        edge_v_neg = opaque_at_world_cached(neighbor_voxel - tangent_v, base_chunk, base_slot);
+        corner_00  = opaque_at_world_cached(neighbor_voxel - tangent_u - tangent_v, base_chunk, base_slot);
+        corner_10  = opaque_at_world_cached(neighbor_voxel + tangent_u - tangent_v, base_chunk, base_slot);
+        corner_01  = opaque_at_world_cached(neighbor_voxel - tangent_u + tangent_v, base_chunk, base_slot);
+        corner_11  = opaque_at_world_cached(neighbor_voxel + tangent_u + tangent_v, base_chunk, base_slot);
+    }
+
+    float ao_00 = corner_ao(edge_u_neg, edge_v_neg, corner_00);
+    float ao_10 = corner_ao(edge_u_pos, edge_v_neg, corner_10);
+    float ao_01 = corner_ao(edge_u_neg, edge_v_pos, corner_01);
+    float ao_11 = corner_ao(edge_u_pos, edge_v_pos, corner_11);
     return lerp(lerp(ao_00, ao_10, weight_u), lerp(ao_01, ao_11, weight_u), weight_v);
 }
 

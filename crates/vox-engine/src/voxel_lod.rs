@@ -348,13 +348,70 @@ impl CoarseLodManager {
         let cursor_active = !self.cursor.pending_unload.is_empty()
             || !self.cursor.center_initialized
             || self.cursor.center != camera_chunk
-            || self.cursor.position < self.cursor.offsets.len();
-        if cursor_active || (!self.dirty_retry.is_empty() && !self.free_slots.is_empty()) {
+            || (self.cursor.position < self.cursor.offsets.len() && !self.free_slots.is_empty())
+            || (self.slots_starved && !self.free_slots.is_empty());
+        if cursor_active {
             return true;
+        }
+        if self.submitted_batches.len() >= COARSE_BATCHES_IN_FLIGHT {
+            return false;
         }
         let has_pending_tasks =
             self.priority_task_head < self.priority_tasks.len() || self.pending_task_count > 0;
-        has_pending_tasks && self.submitted_batches.len() < COARSE_BATCHES_IN_FLIGHT
+        (!self.dirty_retry.is_empty() && !self.free_slots.is_empty()) || has_pending_tasks
+    }
+
+    pub(crate) fn has_ready_completions(&self, handles: &WorkerGpuHandles) -> bool {
+        if !self.submitted_batches.is_empty() || !self.retiring_compute_slots.is_empty() {
+            let completed_coarse = unsafe {
+                handles
+                    .gpu
+                    .device
+                    .get_semaphore_counter_value(handles.gpu.coarse_timeline)
+                    .unwrap_or(0)
+            };
+            if self
+                .submitted_batches
+                .front()
+                .is_some_and(|front| front.compute_timeline_value <= completed_coarse)
+            {
+                return true;
+            }
+            if self
+                .retiring_compute_slots
+                .iter()
+                .any(|slot| slot.release_timeline_value <= completed_coarse)
+            {
+                return true;
+            }
+        }
+        if !self.retiring_graphics_slots.is_empty() {
+            let completed_graphics = unsafe {
+                handles
+                    .gpu
+                    .device
+                    .get_semaphore_counter_value(handles.gpu.graphics_timeline)
+                    .unwrap_or(0)
+            };
+            if self
+                .retiring_graphics_slots
+                .iter()
+                .any(|slot| slot.release_frame_value <= completed_graphics)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn should_update(
+        &self,
+        handles: &WorkerGpuHandles,
+        camera_chunk: ChunkCoordinate,
+    ) -> bool {
+        self.has_work(camera_chunk)
+            || self.has_ready_completions(handles)
+            || self.has_active_transitions()
     }
 
     pub(crate) fn has_in_flight_batches(&self) -> bool {

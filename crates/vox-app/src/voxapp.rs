@@ -18,7 +18,18 @@ use vox_engine::gpu_crash_dump::{
     BREADCRUMB_FRAME_GRAPH_PASS, BREADCRUMB_MESH_DRAW,
 };
 use vox_engine::logging::LogGuard;
-use vox_engine::render_graph_bridge::{WorldFrameInput, record_world_and_ui_frame};
+use vox_engine::render_graph_bridge::{
+    TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE, TELEMETRY_TAG_COMPOSITE,
+    TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
+    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL,
+    TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
+    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
+    TELEMETRY_TAG_HIZ_BUILD_P1, TELEMETRY_TAG_HIZ_BUILD_P2, TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
+    TELEMETRY_TAG_LIGHT_GRID_ALLOCATE, TELEMETRY_TAG_LIGHT_GRID_COUNT,
+    TELEMETRY_TAG_LIGHT_GRID_SCATTER, TELEMETRY_TAG_LOD_WQ_BEGIN, TELEMETRY_TAG_LOD_WQ_END,
+    TELEMETRY_TAG_RT_ACCUMULATE, TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END,
+    TELEMETRY_TAG_RT_TRACE, TELEMETRY_TAG_UI_PASS, WorldFrameInput, record_world_and_ui_frame,
+};
 use vox_engine::telemetry::Telemetry;
 use vox_engine::ui_hud::{UiHudMetrics, UiHudState};
 use vox_engine::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
@@ -374,7 +385,7 @@ impl VoxApp {
                 let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
                 let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
                 let marker = match pass.telemetry_tag {
-                    _telemetry_tag_apply_edits => {
+                    TELEMETRY_TAG_APPLY_EDITS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
@@ -385,7 +396,7 @@ impl VoxApp {
                         );
                         BREADCRUMB_APPLY_EDITS
                     }
-                    _telemetry_tag_build_work_queue => {
+                    TELEMETRY_TAG_BUILD_WORK_QUEUE => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
@@ -396,7 +407,7 @@ impl VoxApp {
                         );
                         BREADCRUMB_BUILD_WORK_QUEUE
                     }
-                    _telemetry_tag_finalize_work_queue => {
+                    TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
@@ -407,18 +418,18 @@ impl VoxApp {
                         );
                         BREADCRUMB_FINALIZE_WORK_QUEUE
                     }
-                    _telemetry_tag_mesh_draw_begin => {
+                    TELEMETRY_TAG_DRAW_MESH_P1 => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             8,
                             9,
-                            "MeshDraw",
+                            "DrawMeshP1",
                         );
                         BREADCRUMB_MESH_DRAW
                     }
-                    _telemetry_tag_lod_wq_begin => {
+                    TELEMETRY_TAG_LOD_WQ_BEGIN => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
@@ -429,7 +440,7 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    _telemetry_tag_heavy_wq_begin => {
+                    TELEMETRY_TAG_HEAVY_WQ_BEGIN => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
@@ -440,68 +451,178 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    _telemetry_tag_hiz_build => {
+                    TELEMETRY_TAG_HIZ_BUILD_P1 => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             14,
                             15,
-                            "HiZBuild",
+                            "HiZBuildP1",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    _telemetry_tag_light_grid_begin => {
+                    TELEMETRY_TAG_DRAW_MESH_P2 => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             16,
                             17,
-                            "LightGridBuild",
+                            "DrawMeshP2",
                         );
-                        BREADCRUMB_FRAME_GRAPH_PASS
+                        BREADCRUMB_MESH_DRAW
                     }
-                    _telemetry_tag_direct_light_begin => {
-                        tel.timestamp_begin(
-                            &gpu_ref.device,
-                            cmd,
-                            current_frame_index,
-                            18,
-                            19,
-                            "DirectLightingReSTIR",
-                        );
-                        BREADCRUMB_FRAME_GRAPH_PASS
-                    }
-                    _telemetry_tag_rt_gi_begin => {
+                    TELEMETRY_TAG_HIZ_BUILD_P2 => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             20,
                             21,
-                            "VoxelRtGi",
+                            "HiZBuildP2",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    _telemetry_tag_composite => {
+                    TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             22,
                             23,
-                            "Composite",
+                            "EntityLightClear",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
-                    _telemetry_tag_ui_pass => {
+                    TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
                             cmd,
                             current_frame_index,
                             24,
                             25,
+                            "LightCollectEmitters",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_COUNT => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            26,
+                            27,
+                            "LightGridCount",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            28,
+                            29,
+                            "LightGridAllocate",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_SCATTER => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            30,
+                            31,
+                            "LightGridScatter",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            32,
+                            33,
+                            "DirectInitialTemporal",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DIRECT_SPATIAL => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            34,
+                            35,
+                            "DirectSpatial",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DIRECT_ATROUS_BEGIN => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            36,
+                            37,
+                            "DirectAtrous",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_RT_TRACE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            38,
+                            39,
+                            "RtTrace",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_RT_ACCUMULATE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            40,
+                            41,
+                            "RtAccumulate",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_RT_DENOISE_BEGIN => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            42,
+                            43,
+                            "RtDenoise",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_COMPOSITE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            44,
+                            45,
+                            "Composite",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_UI_PASS => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            46,
+                            47,
                             "UiPass",
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
@@ -518,41 +639,71 @@ impl VoxApp {
                 let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
                 let tel = unsafe { &mut *(telemetry_ptr as *mut Telemetry) };
                 match pass.telemetry_tag {
-                    _telemetry_tag_apply_edits => {
+                    TELEMETRY_TAG_APPLY_EDITS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 3)
                     }
-                    _telemetry_tag_build_work_queue => {
+                    TELEMETRY_TAG_BUILD_WORK_QUEUE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 5)
                     }
-                    _telemetry_tag_finalize_work_queue => {
+                    TELEMETRY_TAG_FINALIZE_WORK_QUEUE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 7)
                     }
-                    _telemetry_tag_mesh_draw_end => {
+                    TELEMETRY_TAG_DRAW_MESH_P1 => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 9)
                     }
-                    _telemetry_tag_lod_wq_end => {
+                    TELEMETRY_TAG_LOD_WQ_END => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 11)
                     }
-                    _telemetry_tag_heavy_wq_end => {
+                    TELEMETRY_TAG_HEAVY_WQ_END => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 13)
                     }
-                    _telemetry_tag_hiz_build => {
+                    TELEMETRY_TAG_HIZ_BUILD_P1 => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 15)
                     }
-                    _telemetry_tag_light_grid_end => {
+                    TELEMETRY_TAG_DRAW_MESH_P2 => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 17)
                     }
-                    _telemetry_tag_direct_light_end => {
-                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 19)
-                    }
-                    _telemetry_tag_rt_gi_end => {
+                    TELEMETRY_TAG_HIZ_BUILD_P2 => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 21)
                     }
-                    _telemetry_tag_composite => {
+                    TELEMETRY_TAG_ENTITY_LIGHT_CLEAR => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 23)
                     }
-                    _telemetry_tag_ui_pass => {
+                    TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 25)
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_COUNT => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 27)
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_ALLOCATE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 29)
+                    }
+                    TELEMETRY_TAG_LIGHT_GRID_SCATTER => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 31)
+                    }
+                    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 33)
+                    }
+                    TELEMETRY_TAG_DIRECT_SPATIAL => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 35)
+                    }
+                    TELEMETRY_TAG_DIRECT_ATROUS_END => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 37)
+                    }
+                    TELEMETRY_TAG_RT_TRACE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 39)
+                    }
+                    TELEMETRY_TAG_RT_ACCUMULATE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 41)
+                    }
+                    TELEMETRY_TAG_RT_DENOISE_END => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 43)
+                    }
+                    TELEMETRY_TAG_COMPOSITE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 45)
+                    }
+                    TELEMETRY_TAG_UI_PASS => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)
                     }
                     _ => {}
                 }

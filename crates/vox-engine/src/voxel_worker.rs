@@ -177,16 +177,19 @@ pub(crate) fn worker_thread_process(
         let full_cursor_active = !state.streaming_cursor.center_initialized
             || state.streaming_cursor.center != camera_chunk
             || !state.streaming_cursor.pending_unload.is_empty()
-            || state.streaming_cursor.position < state.streaming_cursor.offsets.len();
+            || (state.streaming_cursor.position < state.streaming_cursor.offsets.len()
+                && !state.free_storage_slots.is_empty());
         if submitted_full || full_cursor_active || state.coarse_lod.has_work(camera_chunk) {
             continue;
         }
-        let has_gpu_in_flight = !state.submitted_batches.is_empty()
+        let has_full_in_flight = !state.submitted_batches.is_empty()
             || !state.retiring_compute_slots.is_empty()
-            || !state.retiring_slots.is_empty()
-            || state.coarse_lod.has_in_flight_batches();
-        if has_gpu_in_flight {
+            || !state.retiring_slots.is_empty();
+        let has_coarse_in_flight = state.coarse_lod.has_in_flight_batches();
+        if has_full_in_flight {
             worker_wait_for_work(&shared, Duration::from_millis(1), false, &state);
+        } else if has_coarse_in_flight {
+            worker_wait_for_work(&shared, Duration::from_millis(4), false, &state);
         } else {
             worker_wait_for_work(&shared, Duration::from_millis(2), true, &state);
         }
@@ -270,13 +273,15 @@ fn worker_service_frame(
 
     edit_service(shared, handles, state);
 
-    state.coarse_lod.update(
-        shared,
-        handles,
-        &state.active_chunks,
-        frame_value,
-        camera_chunk,
-    );
+    if state.coarse_lod.should_update(handles, camera_chunk) {
+        state.coarse_lod.update(
+            shared,
+            handles,
+            &state.active_chunks,
+            frame_value,
+            camera_chunk,
+        );
+    }
 
     if state.last_empty_log_instant.elapsed().as_secs_f64() >= 5.0 {
         log_empty_stats(state);

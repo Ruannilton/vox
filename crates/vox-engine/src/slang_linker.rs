@@ -79,8 +79,10 @@ pub fn link_worldgen_shaders(
     let slangc_path = resolve_slangc_path(shader_dir)?;
     let slangc_version = query_slangc_version(&slangc_path);
 
+    let shader_debug = shader_debug_enabled();
     let content_hash = compute_link_hash(
         &slangc_version,
+        shader_debug,
         &base_shader_dir,
         assets,
         pipeline_struct,
@@ -155,9 +157,13 @@ pub fn link_worldgen_shaders(
         .arg("-target")
         .arg("spirv")
         .arg("-profile")
-        .arg("spirv_1_6")
-        .arg("-g2")
-        .arg("-O0")
+        .arg("spirv_1_6");
+    if shader_debug {
+        command.arg("-g2").arg("-O0");
+    } else {
+        command.arg("-O3");
+    }
+    command
         .arg("-emit-spirv-directly")
         .arg("-entry")
         .arg("worldgen_columns_2d")
@@ -305,8 +311,14 @@ fn query_slangc_version(slangc_path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn shader_debug_enabled() -> bool {
+    env::var("VOX_SHADER_DEBUG")
+        .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+}
+
 fn compute_link_hash(
     slangc_version: &str,
+    shader_debug: bool,
     base_shader_dir: &Path,
     assets: &VoxelAssets,
     pipeline_struct: &str,
@@ -314,6 +326,12 @@ fn compute_link_hash(
 ) -> Result<u64, SlangLinkError> {
     let mut payload = Vec::with_capacity(64 * 1024);
     payload.extend_from_slice(slangc_version.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(if shader_debug {
+        b"shader_opt:g2-O0"
+    } else {
+        b"shader_opt:O3"
+    });
     payload.push(0);
     payload.extend_from_slice(pipeline_struct.as_bytes());
     payload.push(0);

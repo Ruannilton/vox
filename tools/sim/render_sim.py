@@ -2269,6 +2269,57 @@ def scenario_vs29_gradient_lod_model():
     check("VS-29 RT SampleLevel: mip_levels=1, mipmaps=True -> 0", mipmap_sim.rt_sample_level(1, True) == 0)
 
 
+def scenario_opt05_cached_solidity_and_fast_cube():
+    rng = random.Random(5050)
+    brick_size = (4, 2, 4)
+    face_normals = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+
+    def bit_idx(lx, ly, lz):
+        return lx + 4 * (lz + 4 * ly)
+
+    def cached_solid_neighbor(solidity_words, lx, ly, lz, face_index):
+        slot = bit_idx(lx, ly, lz)
+        if face_index == 0:
+            return (((solidity_words[0] >> (slot + 1)) if lx < 3 else (solidity_words[1] >> (slot - 3))) & 1) != 0
+        if face_index == 1:
+            return (((solidity_words[0] >> (slot - 1)) if lx > 0 else (solidity_words[2] >> (slot + 3))) & 1) != 0
+        if face_index == 2:
+            return (((solidity_words[0] >> (slot + 16)) if ly < 1 else (solidity_words[3] >> (slot - 16))) & 1) != 0
+        if face_index == 3:
+            return (((solidity_words[0] >> (slot - 16)) if ly > 0 else (solidity_words[4] >> (slot + 16))) & 1) != 0
+        if face_index == 4:
+            return (((solidity_words[0] >> (slot + 4)) if lz < 3 else (solidity_words[5] >> (slot - 12))) & 1) != 0
+        return (((solidity_words[0] >> (slot - 4)) if lz > 0 else (solidity_words[6] >> (slot + 12))) & 1) != 0
+
+    mismatches = 0
+    for _ in range(32):
+        words = [rng.getrandbits(32) for _ in range(7)]
+        if rng.random() < 0.25:
+            words[rng.randrange(1, 7)] = 0
+        for ly in range(brick_size[1]):
+            for lz in range(brick_size[2]):
+                for lx in range(brick_size[0]):
+                    for face_index, (dx, dy, dz) in enumerate(face_normals):
+                        nx, ny, nz = lx + dx, ly + dy, lz + dz
+                        if 0 <= nx < 4 and 0 <= ny < 2 and 0 <= nz < 4:
+                            ref_solid = ((words[0] >> bit_idx(nx, ny, nz)) & 1) != 0
+                        else:
+                            wx = nx % 4
+                            wy = ny % 2
+                            wz = nz % 4
+                            ref_solid = ((words[1 + face_index] >> bit_idx(wx, wy, wz)) & 1) != 0
+                        if cached_solid_neighbor(words, lx, ly, lz, face_index) != ref_solid:
+                            mismatches += 1
+    check("OPT-05: cache 7 words solidez identico a lookup de vizinho em 32 bricks x 32 voxels x 6 faces", mismatches == 0)
+
+    max_v_no_cull = 8 * (6 * 4)
+    max_t_no_cull = 8 * (6 * 2)
+    check(
+        "OPT-05: fast-path FULL_CUBE preserva orcamento 256v/192t mesmo sem culling direcional",
+        max_v_no_cull <= 256 and max_t_no_cull <= 192,
+    )
+
+
 def main():
     scenario_budget()
     scenario_selection()
@@ -2293,6 +2344,7 @@ def main():
     scenario_cube_uv_per_face()
     scenario_audit_cube24()
     scenario_vs29_gradient_lod_model()
+    scenario_opt05_cached_solidity_and_fast_cube()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

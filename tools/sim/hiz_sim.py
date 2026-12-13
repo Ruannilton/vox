@@ -982,6 +982,102 @@ def scenario_push_descriptor_pair_downsample():
         )
 
 
+def rasterize_box_into_gbuffer(depth_buffer, gbuffer_id, vp, box_min, box_max, block_id):
+    height = len(depth_buffer)
+    width = len(depth_buffer[0])
+    for v0, v1, v2 in box_triangles(box_min, box_max):
+        clip_poly = clip_polygon_near([
+            mat_vec_f32(vp, (v0[0], v0[1], v0[2], 1.0)),
+            mat_vec_f32(vp, (v1[0], v1[1], v1[2], 1.0)),
+            mat_vec_f32(vp, (v2[0], v2[1], v2[2], 1.0)),
+        ])
+        if len(clip_poly) < 3:
+            continue
+        screen = []
+        for cx, cy, cz, cw in clip_poly:
+            inv_w = 1.0 / cw
+            sx = (cx * inv_w * 0.5 + 0.5) * width
+            sy = (cy * inv_w * 0.5 + 0.5) * height
+            sz = cz * inv_w
+            screen.append((sx, sy, sz))
+        p0 = screen[0]
+        for idx in range(1, len(screen) - 1):
+            p1, p2 = screen[idx], screen[idx + 1]
+            area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0])
+            if abs(area) < 1e-8:
+                continue
+            min_x = max(0, int(math.floor(min(p0[0], p1[0], p2[0]))))
+            max_x = min(width - 1, int(math.ceil(max(p0[0], p1[0], p2[0]))))
+            min_y = max(0, int(math.floor(min(p0[1], p1[1], p2[1]))))
+            max_y = min(height - 1, int(math.ceil(max(p0[1], p1[1], p2[1]))))
+            inv_area = 1.0 / area
+            for py in range(min_y, max_y + 1):
+                cy_s = py + 0.5
+                row_d = depth_buffer[py]
+                row_g = gbuffer_id[py]
+                for px in range(min_x, max_x + 1):
+                    cx_s = px + 0.5
+                    w0 = ((p1[0] - cx_s) * (p2[1] - cy_s) - (p1[1] - cy_s) * (p2[0] - cx_s)) * inv_area
+                    w1 = ((p2[0] - cx_s) * (p0[1] - cy_s) - (p2[1] - cy_s) * (p0[0] - cx_s)) * inv_area
+                    w2 = 1.0 - w0 - w1
+                    if w0 >= -1e-5 and w1 >= -1e-5 and w2 >= -1e-5:
+                        z = f32(w0 * p0[2] + w1 * p1[2] + w2 * p2[2])
+                        if 0.0 <= z < row_d[px]:
+                            row_d[px] = z
+                            row_g[px] = block_id
+
+
+def scenario_two_phase_direct_gbuffer():
+    print("[cenario] Two-Phase G-Buffer Direto (draw_mesh_p1 CLEAR + draw_mesh_p2 LOAD)")
+    width, height = 80, 45
+    hiz_size = (ceil_div2(width), ceil_div2(height))
+    vp_prev = make_vp((0.0, 4.0, 20.0), (0.0, 4.0, 0.0))
+    vp_curr = make_vp((3.0, 4.0, 20.0), (0.0, 4.0, 0.0))
+    items = [
+        (1, (-6.0, 0.0, 6.0), (6.0, 8.0, 8.0)),
+        (2, (-2.0, 1.0, 0.0), (2.0, 6.0, 2.0)),
+        (3, (7.0, 0.0, 2.0), (11.0, 7.0, 5.0)),
+        (4, (-10.0, 0.0, 1.0), (-7.0, 6.0, 4.0)),
+    ]
+
+    prev_depth = make_depth_buffer(width, height, 1.0)
+    for _, bmin, bmax in items:
+        rasterize_box_into_depth(prev_depth, vp_prev, bmin, bmax, write_depth=True)
+    prev_pyramid = build_hiz_pyramid(prev_depth)
+
+    ref_depth = make_depth_buffer(width, height, 1.0)
+    ref_gbuffer = [[0] * width for _ in range(height)]
+    for bid, bmin, bmax in items:
+        rasterize_box_into_gbuffer(ref_depth, ref_gbuffer, vp_curr, bmin, bmax, bid)
+
+    direct_depth = make_depth_buffer(width, height, 1.0)
+    direct_gbuffer = [[0] * width for _ in range(height)]
+    rejected = []
+    for bid, bmin, bmax in items:
+        if aabb_occluded_by_hiz(bmin, bmax, vp_prev, prev_pyramid, hiz_size):
+            rejected.append((bid, bmin, bmax))
+        else:
+            rasterize_box_into_gbuffer(direct_depth, direct_gbuffer, vp_curr, bmin, bmax, bid)
+
+    p1_pyramid = build_hiz_pyramid(direct_depth)
+    p2_drawn = 0
+    for bid, bmin, bmax in rejected:
+        if not aabb_occluded_by_hiz(bmin, bmax, vp_curr, p1_pyramid, hiz_size):
+            rasterize_box_into_gbuffer(direct_depth, direct_gbuffer, vp_curr, bmin, bmax, bid)
+            p2_drawn += 1
+
+    mismatched_pixels = 0
+    for y in range(height):
+        for x in range(width):
+            if direct_gbuffer[y][x] != ref_gbuffer[y][x] or direct_depth[y][x] != ref_depth[y][x]:
+                mismatched_pixels += 1
+    check(
+        "Two-Phase G-Buffer Direto: cobertura depth+block_id identica a referencia single-pass",
+        mismatched_pixels == 0,
+        f"mismatched={mismatched_pixels}, rejected={len(rejected)}, p2_drawn={p2_drawn}",
+    )
+
+
 def main():
     scenario_pyramid_resolutions()
     scenario_near_plane_crossing()
@@ -991,6 +1087,7 @@ def main():
     scenario_occluder_removal_e1()
     scenario_rejected_buffers_single_slot_sizing()
     scenario_push_descriptor_pair_downsample()
+    scenario_two_phase_direct_gbuffer()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

@@ -70,6 +70,8 @@ import lib.gpu_types;
 [[vk::binding(9, 1)]]  Sampler2D                  hiz_pyramid_sampled;
 [[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
 [[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
+[[vk::binding(12, 1)]] RWTexture2D<float4>        prev_gbuffer0_image;
+[[vk::binding(13, 1)]] RWTexture2D<float4>        prev_gbuffer1_image;
 
 uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
 uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }

@@ -122,24 +122,6 @@ pub(crate) fn init_pipelines_and_descriptors(
     voxel_gpu.light_propagate_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.light_shader_module, c"light_propagate")?;
 
-    voxel_gpu.mesh_prepass_pipeline = create_mesh_pipeline(
-        gpu,
-        voxel_gpu.render_shader_module,
-        c"build_brick_mesh",
-        voxel_gpu.render_shader_module,
-        c"depth_prepass",
-        true,
-        false,
-    )?;
-    voxel_gpu.mesh_prepass_p2_pipeline = create_mesh_pipeline(
-        gpu,
-        voxel_gpu.render_shader_module,
-        c"build_brick_mesh",
-        voxel_gpu.render_shader_module,
-        c"depth_prepass",
-        true,
-        true,
-    )?;
     voxel_gpu.mesh_pipeline = create_mesh_pipeline(
         gpu,
         voxel_gpu.render_shader_module,
@@ -147,25 +129,16 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.render_shader_module,
         c"shade_voxel",
         false,
-        false,
+        vk::CullModeFlags::NONE,
     )?;
-    voxel_gpu.heavy_mesh_prepass_pipeline = create_mesh_pipeline(
+    voxel_gpu.mesh_p2_pipeline = create_mesh_pipeline(
         gpu,
-        voxel_gpu.heavy_shader_module,
-        c"build_heavy_meshlet",
         voxel_gpu.render_shader_module,
-        c"depth_prepass",
-        true,
-        false,
-    )?;
-    voxel_gpu.heavy_mesh_prepass_p2_pipeline = create_mesh_pipeline(
-        gpu,
-        voxel_gpu.heavy_shader_module,
-        c"build_heavy_meshlet",
+        c"build_brick_mesh",
         voxel_gpu.render_shader_module,
-        c"depth_prepass",
+        c"shade_voxel",
         true,
-        true,
+        vk::CullModeFlags::NONE,
     )?;
     voxel_gpu.heavy_mesh_pipeline = create_mesh_pipeline(
         gpu,
@@ -174,25 +147,16 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.render_shader_module,
         c"shade_voxel",
         false,
-        false,
+        vk::CullModeFlags::NONE,
     )?;
-    voxel_gpu.coarse_mesh_prepass_pipeline = create_mesh_pipeline(
+    voxel_gpu.heavy_mesh_p2_pipeline = create_mesh_pipeline(
         gpu,
-        voxel_gpu.lod_shader_module,
-        c"build_coarse_region_mesh",
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_meshlet",
         voxel_gpu.render_shader_module,
-        c"depth_prepass",
+        c"shade_voxel",
         true,
-        false,
-    )?;
-    voxel_gpu.coarse_mesh_prepass_p2_pipeline = create_mesh_pipeline(
-        gpu,
-        voxel_gpu.lod_shader_module,
-        c"build_coarse_region_mesh",
-        voxel_gpu.render_shader_module,
-        c"depth_prepass",
-        true,
-        true,
+        vk::CullModeFlags::NONE,
     )?;
     voxel_gpu.coarse_mesh_pipeline = create_mesh_pipeline(
         gpu,
@@ -201,7 +165,16 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.render_shader_module,
         c"shade_voxel",
         false,
-        false,
+        vk::CullModeFlags::BACK,
+    )?;
+    voxel_gpu.coarse_mesh_p2_pipeline = create_mesh_pipeline(
+        gpu,
+        voxel_gpu.lod_shader_module,
+        c"build_coarse_region_mesh",
+        voxel_gpu.render_shader_module,
+        c"shade_voxel",
+        true,
+        vk::CullModeFlags::BACK,
     )?;
 
     voxel_gpu.composite_pipeline =
@@ -331,8 +304,8 @@ fn create_mesh_pipeline(
     mesh_entry: &CStr,
     fragment_module: vk::ShaderModule,
     fragment_entry: &CStr,
-    depth_only: bool,
     phase_two: bool,
+    cull_mode: vk::CullModeFlags,
 ) -> ash::prelude::VkResult<vk::Pipeline> {
     let phase_two_bytes = 1u32.to_ne_bytes();
     let phase_two_map = [vk::SpecializationMapEntry::default()
@@ -360,13 +333,9 @@ fn create_mesh_pipeline(
     ];
 
     let gbuffer_formats = [RT_GBUFFER0_FORMAT, RT_GBUFFER1_FORMAT, RT_GBUFFER2_FORMAT];
-    let mut rendering_info = if depth_only {
-        vk::PipelineRenderingCreateInfo::default().depth_attachment_format(gpu.depth_format)
-    } else {
-        vk::PipelineRenderingCreateInfo::default()
-            .color_attachment_formats(&gbuffer_formats)
-            .depth_attachment_format(gpu.depth_format)
-    };
+    let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
+        .color_attachment_formats(&gbuffer_formats)
+        .depth_attachment_format(gpu.depth_format);
 
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic_state =
@@ -376,21 +345,15 @@ fn create_mesh_pipeline(
         .scissor_count(1);
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
-        .cull_mode(vk::CullModeFlags::NONE)
+        .cull_mode(cull_mode)
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
     let multisample = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth_stencil = if depth_only {
-        vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(true)
-            .depth_compare_op(vk::CompareOp::LESS)
-    } else {
-        vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(false)
-            .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL)
-    };
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(true)
+        .depth_compare_op(vk::CompareOp::LESS);
     let blend_attachments = [
         vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA),
@@ -402,18 +365,16 @@ fn create_mesh_pipeline(
     let color_blend =
         vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
 
-    let mut pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+    let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
         .push_next(&mut rendering_info)
         .stages(&stages)
         .viewport_state(&viewport_state)
         .rasterization_state(&rasterization)
         .multisample_state(&multisample)
         .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
         .dynamic_state(&dynamic_state)
         .layout(gpu.graphics_pipeline_layout);
-    if !depth_only {
-        pipeline_info = pipeline_info.color_blend_state(&color_blend);
-    }
 
     let pipelines = unsafe {
         gpu.device

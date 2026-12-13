@@ -175,6 +175,20 @@ def main():
     world3.set((10, 9, 11), 3)
     assert float(voxel_ao(world3, (10.5, 10.5, 10.999), (0, -1, 0))) == 1.0
 
+    # 6. OPT-08: cache de chunk_slot_at (fast-path interior + borda + coordenadas negativas)
+    rng_cache = random.Random(8080)
+    for _ in range(100):
+        world_c = World()
+        base = [rng_cache.choice([-33, -32, -1, 0, 1, 15, 30, 31, 32]) for _ in range(3)]
+        normal = rng_cache.choice([(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)])
+        for dx in range(-2, 3):
+            for dy in range(-2, 3):
+                for dz in range(-2, 3):
+                    if rng_cache.random() < 0.45:
+                        world_c.set((base[0] + dx, base[1] + dy, base[2] + dz), 1)
+        pos = (base[0] + 0.5 + normal[0] * 0.5, base[1] + 0.5 + normal[1] * 0.5, base[2] + 0.5 + normal[2] * 0.5)
+        assert abs(float(voxel_ao(world_c, pos, normal)) - float(reference_ao(world_c, pos, normal))) < 1e-6
+
     if errors == 0:
         print(f"SIM OK voxel_ao: {checked} posições conferem com gabarito independente; "
               "vidro não oclui, face diagonal sem AO, canto com dois lados = 0")

@@ -24,6 +24,8 @@ start "" ".\tools\tracy\tracy-profiler.exe"
 echo Compilando shaders...
 set "IN_DIR=.\src\assets\shaders"
 set "OUT_DIR=.\bin"
+set "SHADER_OPT_FLAGS=-O3"
+if /I "%VOX_SHADER_DEBUG%"=="1" set "SHADER_OPT_FLAGS=-g2 -O0"
 
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 if not exist "%OUT_DIR%\mods" mkdir "%OUT_DIR%\mods"
@@ -45,7 +47,7 @@ for %%I in ("%IN_DIR%\*.slang") do (
                         if /I not "%%~nxI"=="worldgen_lod.slang" (
                             if /I not "%%~nxI"=="worldgen_probe.slang" (
                                 echo [BUILD] %%~nxI
-                                slangc "%%I" -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
+                                slangc "%%I" -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformArithmetic %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
                             )
                         )
                     )
@@ -56,7 +58,7 @@ for %%I in ("%IN_DIR%\*.slang") do (
 )
 
 echo [BUILD] rt.slang
-slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 -g2 -O0 -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_trace -entry rt_accumulate_a -entry rt_accumulate_b -entry rt_denoise_a1 -entry rt_denoise_a2 -entry rt_denoise_a3 -entry rt_denoise_b1 -entry rt_denoise_b2 -entry rt_denoise_b3 || exit /b 1
+slangc "%IN_DIR%\rt.slang" -target spirv -profile spirv_1_6 %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\rt.spv" -entry rt_trace -entry rt_accumulate_a -entry rt_accumulate_b -entry rt_denoise_a1 -entry rt_denoise_a2 -entry rt_denoise_a3 -entry rt_denoise_b1 -entry rt_denoise_b2 -entry rt_denoise_b3 || exit /b 1
 
 echo.
 echo Compilando ferramentas de mods e .vpack (VS-33)...
