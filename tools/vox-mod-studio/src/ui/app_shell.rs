@@ -3,15 +3,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::slider::SliderEvent;
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, IndexPath};
+use gpui_kit::component::{ActiveTheme, Icon, IndexPath};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory};
@@ -112,6 +113,70 @@ pub struct GraphClipboard {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListCollectionKind {
+    Blocks,
+    Biomes,
+    Structures,
+    Scripts,
+    Graphs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberFieldTarget {
+    GraphOctaves,
+    GraphSeedOffset,
+    GraphParam(usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum ActivePopover {
+    FileMenu,
+    NumberFieldConfig {
+        target: NumberFieldTarget,
+        pos: Point<Pixels>,
+    },
+    AddStructureMenu {
+        pos: Point<Pixels>,
+    },
+    AddGraphMenu {
+        pos: Point<Pixels>,
+    },
+    BiomeNoiseCamera {
+        pos: Point<Pixels>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct ListContextMenu {
+    pub kind: ListCollectionKind,
+    pub index: usize,
+    pub pos: Point<Pixels>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StudioLayoutPrefs {
+    pub nav_width: f32,
+    pub inspector_width: f32,
+    pub dock_height: f32,
+    pub dock_collapsed: bool,
+    pub inspector_collapsed: bool,
+    pub collapsed_sections: BTreeSet<String>,
+}
+
+impl Default for StudioLayoutPrefs {
+    fn default() -> Self {
+        Self {
+            nav_width: crate::ui::theme::NAV_DEFAULT_WIDTH,
+            inspector_width: crate::ui::theme::INSPECTOR_DEFAULT_WIDTH,
+            dock_height: crate::ui::theme::DOCK_DEFAULT_HEIGHT,
+            dock_collapsed: false,
+            inspector_collapsed: false,
+            collapsed_sections: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragMode {
     None,
     OrbitBlock,
@@ -124,6 +189,14 @@ pub enum DragMode {
     BoxSelectGraphNodes,
     OrbitGraphChunk,
     PanGraphChunk,
+    ResizeNavPanel,
+    ResizeInspectorPanel,
+    ResizeBottomDock,
+    ScrubNumberField {
+        target: NumberFieldTarget,
+        start_x: f32,
+        start_value: f32,
+    },
 }
 
 pub struct BiomeLayerInputs {
@@ -305,6 +378,23 @@ pub struct VoxModStudioApp {
     pub selected_worldgen_script_index: usize,
     pub saved_worldgen_scripts: Vec<WorldgenScriptAsset>,
     pub worldgen_validating: bool,
+
+    pub saved_manifest: crate::model::ModManifest,
+    pub layout_prefs: StudioLayoutPrefs,
+    pub active_popover: Option<ActivePopover>,
+    pub list_context_menu: Option<ListContextMenu>,
+    pub structure_filter_input: Entity<InputState>,
+    pub graph_filter_input: Entity<InputState>,
+    pub biome_color_map_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub biome_generator_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub biome_surface_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub biome_subsurface_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub biome_deep_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub biome_plant_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub fuel_depleted_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub structures_dock_tab: usize,
+    pub resize_drag_start_pos: f32,
+    pub resize_drag_start_size: f32,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -523,7 +613,7 @@ impl VoxModStudioApp {
             editor
         });
 
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&manifest_id_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
@@ -1558,6 +1648,128 @@ impl VoxModStudioApp {
             subscribe_graph_slider(&graph_node_param3_slider.slider, 5, window, cx),
         ];
 
+        let saved_manifest = project.manifest.clone();
+        let layout_prefs = load_layout_prefs();
+        let structure_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar estruturas (Ctrl+F)"));
+        let graph_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar grafos (Ctrl+F)"));
+        let biome_color_map_select = create_searchable_select(
+            vec![
+                SearchableOption::new("topo", "Topográfico"),
+                SearchableOption::new("gray", "Escala de cinza"),
+            ],
+            Some("topo"),
+            window,
+            cx,
+        );
+        let biome_generator_select =
+            create_searchable_select(Vec::new(), Some(""), window, cx);
+        let biome_surface_select = create_searchable_select(Vec::new(), None, window, cx);
+        let biome_subsurface_select = create_searchable_select(Vec::new(), None, window, cx);
+        let biome_deep_select = create_searchable_select(Vec::new(), None, window, cx);
+        let biome_plant_select = create_searchable_select(Vec::new(), None, window, cx);
+        let fuel_depleted_select = create_searchable_select(Vec::new(), None, window, cx);
+
+        subscriptions.push(cx.subscribe_in(
+            &biome_color_map_select,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    this.noise_params.color_map = if value == "gray" {
+                        crate::noise_preview::NoiseColorMap::Grayscale
+                    } else {
+                        crate::noise_preview::NoiseColorMap::Topographic
+                    };
+                    this.noise_dirty = true;
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &biome_generator_select,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    let idx = this
+                        .selected_biome_index
+                        .min(this.project.biomes.len().saturating_sub(1));
+                    if let Some(biome) = this.project.biomes.get_mut(idx) {
+                        biome.generator = if value.is_empty() {
+                            None
+                        } else {
+                            Some(value.clone())
+                        };
+                        this.biome_generator_input.update(cx, |state, cx| {
+                            state.set_value(value.clone(), window, cx);
+                        });
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+
+        for (slot_idx, select_entity) in [
+            &biome_surface_select,
+            &biome_subsurface_select,
+            &biome_deep_select,
+            &biome_plant_select,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            subscriptions.push(cx.subscribe_in(
+                select_entity,
+                window,
+                move |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let idx = this
+                            .selected_biome_index
+                            .min(this.project.biomes.len().saturating_sub(1));
+                        if let Some(biome) = this.project.biomes.get_mut(idx) {
+                            match slot_idx {
+                                0 => biome.surface_block = value.clone(),
+                                1 => biome.subsurface_block = value.clone(),
+                                2 => biome.deep_block = value.clone(),
+                                _ => {
+                                    biome.plant_block = if value.is_empty() {
+                                        None
+                                    } else {
+                                        Some(value.clone())
+                                    };
+                                }
+                            }
+                            this.mark_project_dirty();
+                            this.mark_biome_visuals_dirty();
+                            cx.notify();
+                        }
+                    }
+                },
+            ));
+        }
+
+        subscriptions.push(cx.subscribe_in(
+            &fuel_depleted_select,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    let idx = this
+                        .selected_block_index
+                        .min(this.project.blocks.len().saturating_sub(1));
+                    if let Some(block) = this.project.blocks.get_mut(idx)
+                        && let Some(fuel) = block.fuel.as_mut()
+                    {
+                        fuel.depleted_block = value.clone();
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+
         let mut app = Self {
             project,
             saved_blocks,
@@ -1710,6 +1922,22 @@ impl VoxModStudioApp {
             selected_worldgen_script_index: 0,
             saved_worldgen_scripts,
             worldgen_validating: false,
+            saved_manifest,
+            layout_prefs,
+            active_popover: None,
+            list_context_menu: None,
+            structure_filter_input,
+            graph_filter_input,
+            biome_color_map_select,
+            biome_generator_select,
+            biome_surface_select,
+            biome_subsurface_select,
+            biome_deep_select,
+            biome_plant_select,
+            fuel_depleted_select,
+            structures_dock_tab: 0,
+            resize_drag_start_pos: 0.0,
+            resize_drag_start_size: 0.0,
             _subscriptions: subscriptions,
         };
         app.sync_inputs(window, cx);
@@ -4565,16 +4793,7 @@ impl VoxModStudioApp {
         ];
     }
 
-    pub fn toggle_graph_slider_config(&mut self, slot: usize, cx: &mut Context<Self>) {
-        let field = match slot {
-            0 => &mut self.graph_node_octaves_slider,
-            1 => &mut self.graph_node_seed_offset_slider,
-            2 => &mut self.graph_node_param0_slider,
-            3 => &mut self.graph_node_param1_slider,
-            4 => &mut self.graph_node_param2_slider,
-            _ => &mut self.graph_node_param3_slider,
-        };
-        field.config_open = !field.config_open;
+    pub fn toggle_graph_slider_config(&mut self, _slot: usize, cx: &mut Context<Self>) {
         cx.notify();
     }
 
@@ -4742,6 +4961,1082 @@ impl VoxModStudioApp {
     }
 }
 
+impl VoxModStudioApp {
+    pub(crate) fn is_tab_dirty(&self, tab: StudioTab) -> bool {
+        match tab {
+            StudioTab::Blocks => self.project.blocks != self.saved_blocks,
+            StudioTab::Biomes => self.project.biomes != self.saved_biomes,
+            StudioTab::Structures => {
+                self.project.static_structures != self.saved_static_structures
+                    || self.project.procedural_structures != self.saved_procedural_structures
+            }
+            StudioTab::Scripts => {
+                self.project.scripts != self.saved_scripts
+                    || self.project.worldgen_scripts != self.saved_worldgen_scripts
+            }
+            StudioTab::WorldgenGraphs => self.project.worldgen_graphs.iter().any(|g| g.dirty),
+            StudioTab::Manifest => self.project.manifest != self.saved_manifest,
+        }
+    }
+
+    pub(crate) fn is_section_collapsed(&self, id: &str) -> bool {
+        self.layout_prefs.collapsed_sections.contains(id)
+    }
+
+    pub(crate) fn toggle_section(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.layout_prefs.collapsed_sections.contains(id) {
+            self.layout_prefs.collapsed_sections.remove(id);
+        } else {
+            self.layout_prefs.collapsed_sections.insert(id.to_string());
+        }
+        save_layout_prefs(&self.layout_prefs);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_dock_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.layout_prefs.dock_collapsed = !self.layout_prefs.dock_collapsed;
+        save_layout_prefs(&self.layout_prefs);
+        cx.notify();
+    }
+
+    pub(crate) fn effective_inspector_collapsed(&self, window: &Window) -> bool {
+        self.layout_prefs.inspector_collapsed
+            || window.viewport_size().width < px(crate::ui::theme::MIN_WINDOW_WIDTH)
+    }
+
+    pub(crate) fn effective_dock_height(&self, window: &Window) -> f32 {
+        let max_h = (f32::from(window.viewport_size().height)
+            * crate::ui::theme::DOCK_MAX_HEIGHT_RATIO)
+            .max(crate::ui::theme::DOCK_MIN_HEIGHT);
+        self.layout_prefs
+            .dock_height
+            .clamp(crate::ui::theme::DOCK_MIN_HEIGHT, max_h)
+    }
+
+    pub(crate) fn start_nav_resize(&mut self, start_x: f32) {
+        self.drag_mode = DragMode::ResizeNavPanel;
+        self.resize_drag_start_pos = start_x;
+        self.resize_drag_start_size = self.layout_prefs.nav_width;
+    }
+
+    pub(crate) fn start_inspector_resize(&mut self, start_x: f32) {
+        self.drag_mode = DragMode::ResizeInspectorPanel;
+        self.resize_drag_start_pos = start_x;
+        self.resize_drag_start_size = self.layout_prefs.inspector_width;
+    }
+
+    pub(crate) fn start_dock_resize(&mut self, start_y: f32) {
+        self.drag_mode = DragMode::ResizeBottomDock;
+        self.resize_drag_start_pos = start_y;
+        self.resize_drag_start_size = self.layout_prefs.dock_height;
+    }
+
+    pub(crate) fn start_number_field_scrub(&mut self, target: NumberFieldTarget, start_x: f32) {
+        let start_value = self.number_field_ref(target).value;
+        self.drag_mode = DragMode::ScrubNumberField {
+            target,
+            start_x,
+            start_value,
+        };
+    }
+
+    pub(crate) fn open_number_field_config(
+        &mut self,
+        target: NumberFieldTarget,
+        pos: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            NumberFieldTarget::GraphOctaves => {
+                self.graph_node_octaves_slider.sync_range_inputs(window, cx);
+            }
+            NumberFieldTarget::GraphSeedOffset => {
+                self.graph_node_seed_offset_slider
+                    .sync_range_inputs(window, cx);
+            }
+            NumberFieldTarget::GraphParam(0) => {
+                self.graph_node_param0_slider.sync_range_inputs(window, cx);
+            }
+            NumberFieldTarget::GraphParam(1) => {
+                self.graph_node_param1_slider.sync_range_inputs(window, cx);
+            }
+            NumberFieldTarget::GraphParam(2) => {
+                self.graph_node_param2_slider.sync_range_inputs(window, cx);
+            }
+            NumberFieldTarget::GraphParam(_) => {
+                self.graph_node_param3_slider.sync_range_inputs(window, cx);
+            }
+        }
+        self.list_context_menu = None;
+        self.active_popover = Some(ActivePopover::NumberFieldConfig { target, pos });
+        cx.notify();
+    }
+
+    fn number_field_ref(&self, target: NumberFieldTarget) -> &NumericSliderField {
+        match target {
+            NumberFieldTarget::GraphOctaves => &self.graph_node_octaves_slider,
+            NumberFieldTarget::GraphSeedOffset => &self.graph_node_seed_offset_slider,
+            NumberFieldTarget::GraphParam(0) => &self.graph_node_param0_slider,
+            NumberFieldTarget::GraphParam(1) => &self.graph_node_param1_slider,
+            NumberFieldTarget::GraphParam(2) => &self.graph_node_param2_slider,
+            NumberFieldTarget::GraphParam(_) => &self.graph_node_param3_slider,
+        }
+    }
+
+    fn number_field_slot(target: NumberFieldTarget) -> usize {
+        match target {
+            NumberFieldTarget::GraphOctaves => 0,
+            NumberFieldTarget::GraphSeedOffset => 1,
+            NumberFieldTarget::GraphParam(idx) => 2 + idx.min(3),
+        }
+    }
+
+    pub(crate) fn apply_graph_slider_value(
+        &mut self,
+        slot: usize,
+        raw_val: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.suppress_graph_inspector_sync {
+            return;
+        }
+        self.suppress_graph_inspector_sync = true;
+        match slot {
+            0 => {
+                let clamped = raw_val.round().clamp(1.0, 8.0);
+                self.graph_node_octaves_slider.sync_value(clamped, window, cx);
+                self.update_selected_graph_node(|n| n.octaves = clamped as u32);
+            }
+            1 => {
+                let clamped = raw_val.round().max(0.0);
+                self.graph_node_seed_offset_slider
+                    .sync_value(clamped, window, cx);
+                self.update_selected_graph_node(|n| n.seed_offset = clamped as u32);
+            }
+            2 => {
+                self.graph_node_param0_slider.sync_value(raw_val, window, cx);
+                self.update_selected_graph_node(|n| n.param0 = raw_val);
+            }
+            3 => {
+                self.graph_node_param1_slider.sync_value(raw_val, window, cx);
+                self.update_selected_graph_node(|n| n.param1 = raw_val);
+            }
+            4 => {
+                self.graph_node_param2_slider.sync_value(raw_val, window, cx);
+                self.update_selected_graph_node(|n| n.param2 = raw_val);
+            }
+            _ => {
+                self.graph_node_param3_slider.sync_value(raw_val, window, cx);
+                self.update_selected_graph_node(|n| n.param3 = raw_val);
+            }
+        }
+        self.suppress_graph_inspector_sync = false;
+        cx.notify();
+    }
+
+    fn sync_all_saved_snapshots(&mut self) {
+        self.project.dirty = false;
+        self.saved_blocks = self.project.blocks.clone();
+        self.saved_biomes = self.project.biomes.clone();
+        self.saved_static_structures = self.project.static_structures.clone();
+        self.saved_procedural_structures = self.project.procedural_structures.clone();
+        self.saved_scripts = self.project.scripts.clone();
+        self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
+        self.saved_manifest = self.project.manifest.clone();
+        for graph in &mut self.project.worldgen_graphs {
+            graph.dirty = false;
+        }
+    }
+
+    fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dir) = self.project.source_path.clone().filter(|p| p.is_dir()) {
+            match save_mod_directory(&self.project, &dir) {
+                Ok(()) => {
+                    self.sync_all_saved_snapshots();
+                    self.status_message = format!("Mod salvo em {}", dir.display());
+                }
+                Err(err) => {
+                    self.status_message = format!("Erro ao salvar: {err}");
+                }
+            }
+            cx.notify();
+        } else {
+            self.save_project_as_action(window, cx);
+        }
+    }
+
+    fn save_project_as_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(handle) = rfd::AsyncFileDialog::new().pick_folder().await {
+                let dir = handle.path().to_path_buf();
+                let _ = this.update_in(cx, |this, _, cx| {
+                    match save_mod_directory(&this.project, &dir) {
+                        Ok(()) => {
+                            this.project.source_path = Some(dir.clone());
+                            this.sync_all_saved_snapshots();
+                            this.status_message = format!("Mod salvo em {}", dir.display());
+                        }
+                        Err(err) => {
+                            this.status_message = format!("Erro ao salvar: {err}");
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn export_vmod_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let default_name = format!("{}.vmod", self.project.manifest.id);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(handle) = rfd::AsyncFileDialog::new()
+                .set_file_name(&default_name)
+                .add_filter("Vox Mod", &["vmod"])
+                .save_file()
+                .await
+            {
+                let path = handle.path().to_path_buf();
+                let _ = this.update_in(cx, |this, _, cx| {
+                    match export_vmod_file(&this.project, &path) {
+                        Ok(()) => {
+                            this.status_message = format!("Exportado .vmod em {}", path.display());
+                        }
+                        Err(err) => {
+                            this.status_message = format!("Erro ao exportar .vmod: {err}");
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn discard_active_tab_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_tab {
+            StudioTab::Blocks => self.discard_blocks_edits(window, cx),
+            StudioTab::Biomes => self.discard_biomes_edits(window, cx),
+            StudioTab::Structures => self.discard_structures_edits(window, cx),
+            StudioTab::Scripts => {
+                if self.script_editor_mode == ScriptEditorMode::WorldgenSlang {
+                    self.discard_worldgen_scripts_edits(window, cx);
+                } else {
+                    self.discard_script_edits(window, cx);
+                }
+            }
+            StudioTab::WorldgenGraphs => {
+                self.status_message = "Use Ctrl+Z ou reabra o grafo para descartar".to_string();
+                cx.notify();
+            }
+            StudioTab::Manifest => {
+                self.project.manifest = self.saved_manifest.clone();
+                self.sync_inputs(window, cx);
+                self.revalidate();
+                self.status_message = "Edições do manifesto descartadas".to_string();
+                cx.notify();
+            }
+        }
+    }
+
+    fn handle_global_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.drag_mode {
+            DragMode::ResizeNavPanel => {
+                let delta = f32::from(event.position.x) - self.resize_drag_start_pos;
+                self.layout_prefs.nav_width = (self.resize_drag_start_size + delta).clamp(
+                    crate::ui::theme::NAV_MIN_WIDTH,
+                    crate::ui::theme::NAV_MAX_WIDTH,
+                );
+                cx.notify();
+            }
+            DragMode::ResizeInspectorPanel => {
+                let delta = self.resize_drag_start_pos - f32::from(event.position.x);
+                self.layout_prefs.inspector_width = (self.resize_drag_start_size + delta).clamp(
+                    crate::ui::theme::INSPECTOR_MIN_WIDTH,
+                    crate::ui::theme::INSPECTOR_MAX_WIDTH,
+                );
+                cx.notify();
+            }
+            DragMode::ResizeBottomDock => {
+                let delta = self.resize_drag_start_pos - f32::from(event.position.y);
+                let max_h = (f32::from(window.viewport_size().height)
+                    * crate::ui::theme::DOCK_MAX_HEIGHT_RATIO)
+                    .max(crate::ui::theme::DOCK_MIN_HEIGHT);
+                self.layout_prefs.dock_height = (self.resize_drag_start_size + delta)
+                    .clamp(crate::ui::theme::DOCK_MIN_HEIGHT, max_h);
+                cx.notify();
+            }
+            DragMode::ScrubNumberField {
+                target,
+                start_x,
+                start_value,
+            } => {
+                let field = self.number_field_ref(target);
+                let fine_factor = if event.modifiers.shift { 0.1 } else { 1.0 };
+                let step = field.step.max(0.0001) * fine_factor;
+                let delta_px = f32::from(event.position.x) - start_x;
+                let new_val = (start_value + (delta_px / 4.0) * step).clamp(field.min, field.max);
+                let slot = Self::number_field_slot(target);
+                self.apply_graph_slider_value(slot, new_val, window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_global_mouse_up(&mut self, cx: &mut Context<Self>) {
+        match self.drag_mode {
+            DragMode::ResizeNavPanel
+            | DragMode::ResizeInspectorPanel
+            | DragMode::ResizeBottomDock => {
+                self.drag_mode = DragMode::None;
+                save_layout_prefs(&self.layout_prefs);
+                cx.notify();
+            }
+            DragMode::ScrubNumberField { .. } => {
+                self.drag_mode = DragMode::None;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_global_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+
+        if key.eq_ignore_ascii_case("escape") {
+            if self.active_popover.is_some() || self.list_context_menu.is_some() {
+                self.active_popover = None;
+                self.list_context_menu = None;
+                cx.notify();
+                return;
+            }
+            if self.gameplay_mode {
+                self.disable_gameplay_mode(cx);
+                return;
+            }
+        }
+
+        if ctrl && key.eq_ignore_ascii_case("s") {
+            self.save_project_action(window, cx);
+            return;
+        }
+
+        if ctrl && key.eq_ignore_ascii_case("f") {
+            match self.active_tab {
+                StudioTab::Blocks => self.block_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Biomes => self.biome_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Structures => self.structure_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Scripts => self.script_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::WorldgenGraphs => self.graph_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Manifest => {}
+            }
+            return;
+        }
+
+        if self.active_tab == StudioTab::Structures {
+            if ctrl && event.keystroke.modifiers.shift && key.eq_ignore_ascii_case("z") {
+                if let SelectedStructureKind::Static(idx) = self.selected_structure
+                    && let Some(st) = self.project.static_structures.get_mut(idx)
+                    && self.structure_history.redo(&mut st.voxels)
+                {
+                    self.mark_project_dirty();
+                    self.structure_preview_dirty = true;
+                    cx.notify();
+                }
+                return;
+            }
+            if ctrl && key.eq_ignore_ascii_case("z") {
+                if let SelectedStructureKind::Static(idx) = self.selected_structure
+                    && let Some(st) = self.project.static_structures.get_mut(idx)
+                    && self.structure_history.undo(&mut st.voxels)
+                {
+                    self.mark_project_dirty();
+                    self.structure_preview_dirty = true;
+                    cx.notify();
+                }
+                return;
+            }
+        }
+
+        if self.active_tab == StudioTab::WorldgenGraphs {
+            if key.eq_ignore_ascii_case("escape") {
+                self.graph_quick_add_menu = None;
+                self.graph_pending_pin = None;
+                self.graph_selection_box = None;
+                if self.drag_mode == DragMode::BoxSelectGraphNodes {
+                    self.drag_mode = DragMode::None;
+                }
+                cx.notify();
+                return;
+            }
+            if key.eq_ignore_ascii_case("enter")
+                && let Some(menu) = self.graph_quick_add_menu
+            {
+                let filter = self
+                    .graph_quick_add_filter_input
+                    .read(cx)
+                    .value()
+                    .to_string();
+                if let Some((_, kind, _)) =
+                    filtered_quick_add_node_kinds(menu.pending_pin, &filter).first()
+                {
+                    self.spawn_graph_node_from_quick_menu(*kind, window, cx);
+                }
+                return;
+            }
+            let quick_menu_focused = self
+                .graph_quick_add_filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            let any_slider_focused = self.is_any_graph_slider_input_focused(window, cx);
+            if !quick_menu_focused && !any_slider_focused {
+                if ctrl && key.eq_ignore_ascii_case("c") {
+                    self.copy_selected_graph_nodes();
+                    cx.notify();
+                } else if ctrl && key.eq_ignore_ascii_case("v") {
+                    self.paste_graph_nodes(window, cx);
+                } else if ctrl && key.eq_ignore_ascii_case("d") {
+                    self.duplicate_selected_graph_nodes(window, cx);
+                } else if key.eq_ignore_ascii_case("delete") || key.eq_ignore_ascii_case("backspace") {
+                    self.delete_selected_graph_nodes(window, cx);
+                }
+            }
+        }
+    }
+
+    fn render_active_overlays(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(menu) = self.list_context_menu.clone() {
+            let popup = div()
+                .id("list-context-menu-popup")
+                .absolute()
+                .left(menu.pos.x)
+                .top(menu.pos.y)
+                .w(px(160.0))
+                .p(px(crate::ui::theme::SPACE_1))
+                .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                .bg(crate::ui::theme::studio_surface())
+                .border_1()
+                .border_color(crate::ui::theme::studio_border())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("ctx-dup")
+                        .ghost()
+                        .label("Duplicar")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_context_menu = None;
+                            this.duplicate_collection_item(menu.kind, menu.index, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("ctx-del")
+                        .ghost()
+                        .label("Excluir")
+                        .text_color(crate::ui::theme::studio_danger())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_context_menu = None;
+                            this.delete_collection_item(menu.kind, menu.index, window, cx);
+                        })),
+                );
+
+            return Some(
+                div()
+                    .id("overlay-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.list_context_menu = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child(popup)
+                    .into_any_element(),
+            );
+        }
+
+        let popover = self.active_popover.clone()?;
+        let popup_element: AnyElement = match popover {
+            ActivePopover::FileMenu => div()
+                .id("file-menu-popover")
+                .absolute()
+                .left(px(crate::ui::theme::SPACE_2))
+                .top(px(crate::ui::theme::TOP_BAR_HEIGHT))
+                .w(px(210.0))
+                .p(px(crate::ui::theme::SPACE_1))
+                .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                .bg(crate::ui::theme::studio_surface())
+                .border_1()
+                .border_color(crate::ui::theme::studio_border())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("fm-new")
+                        .ghost()
+                        .label("Novo Mod")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.reset_project(
+                                ModProject::new_starter(),
+                                "Novo mod criado".to_string(),
+                                window,
+                                cx,
+                            );
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("fm-open-dir")
+                        .ghost()
+                        .label("Abrir Pasta…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            cx.spawn_in(window, async move |this, cx| {
+                                if let Some(handle) =
+                                    rfd::AsyncFileDialog::new().pick_folder().await
+                                {
+                                    let dir = handle.path().to_path_buf();
+                                    let loaded = load_mod_directory(&dir);
+                                    let _ = this.update_in(cx, |this, window, cx| {
+                                        match loaded {
+                                            Ok(proj) => {
+                                                let msg = format!(
+                                                    "Mod '{}' carregado de {}",
+                                                    proj.manifest.id,
+                                                    dir.display()
+                                                );
+                                                this.reset_project(proj, msg, window, cx);
+                                            }
+                                            Err(err) => {
+                                                this.status_message =
+                                                    format!("Erro ao abrir pasta: {err}");
+                                            }
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .detach();
+                        })),
+                )
+                .child(
+                    Button::new("fm-open-vmod")
+                        .ghost()
+                        .label("Abrir .vmod…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            cx.spawn_in(window, async move |this, cx| {
+                                if let Some(handle) = rfd::AsyncFileDialog::new()
+                                    .add_filter("Vox Mod", &["vmod"])
+                                    .pick_file()
+                                    .await
+                                {
+                                    let path = handle.path().to_path_buf();
+                                    let loaded = load_vmod_file(&path);
+                                    let _ = this.update_in(cx, |this, window, cx| {
+                                        match loaded {
+                                            Ok(proj) => {
+                                                let msg = format!(
+                                                    "Pacote '{}' carregado de {}",
+                                                    proj.manifest.id,
+                                                    path.display()
+                                                );
+                                                this.reset_project(proj, msg, window, cx);
+                                            }
+                                            Err(err) => {
+                                                this.status_message =
+                                                    format!("Erro ao abrir .vmod: {err}");
+                                            }
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .detach();
+                        })),
+                )
+                .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
+                .child(
+                    Button::new("fm-save")
+                        .ghost()
+                        .label("Salvar (Ctrl+S)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.save_project_action(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("fm-save-as")
+                        .ghost()
+                        .label("Salvar Pasta como…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.save_project_as_action(window, cx);
+                        })),
+                )
+                .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
+                .child(
+                    Button::new("fm-discard")
+                        .ghost()
+                        .label("Descartar alterações")
+                        .text_color(crate::ui::theme::studio_danger())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.discard_active_tab_edits(window, cx);
+                        })),
+                )
+                .into_any_element(),
+
+            ActivePopover::NumberFieldConfig { target, pos } => {
+                let field = self.number_field_ref(target);
+                div()
+                    .id("number-field-config-popover")
+                    .absolute()
+                    .left((pos.x - px(180.0)).max(px(8.0)))
+                    .top(pos.y + px(8.0))
+                    .w(px(220.0))
+                    .p(px(crate::ui::theme::SPACE_2))
+                    .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                    .bg(crate::ui::theme::studio_surface())
+                    .border_1()
+                    .border_color(crate::ui::theme::studio_border())
+                    .shadow_md()
+                    .flex()
+                    .flex_col()
+                    .gap(px(crate::ui::theme::SPACE_2))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(crate::ui::theme::studio_text())
+                            .child("Limites do campo"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(crate::ui::theme::SPACE_1))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Mín"))
+                                    .child(Input::new(&field.min_input)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Máx"))
+                                    .child(Input::new(&field.max_input)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Passo"))
+                                    .child(Input::new(&field.step_input)),
+                            ),
+                    )
+                    .into_any_element()
+            }
+
+            ActivePopover::AddStructureMenu { pos } => div()
+                .id("add-structure-popover")
+                .absolute()
+                .left(pos.x)
+                .top(pos.y)
+                .w(px(168.0))
+                .p(px(crate::ui::theme::SPACE_1))
+                .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                .bg(crate::ui::theme::studio_surface())
+                .border_1()
+                .border_color(crate::ui::theme::studio_border())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("add-struct-static")
+                        .ghost()
+                        .label("+ Estática")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            let name =
+                                format!("estrutura_{}", this.project.static_structures.len() + 1);
+                            this.project
+                                .static_structures
+                                .push(StaticStructureAsset::default_new(name, [8, 8, 8]));
+                            let idx = this.project.static_structures.len() - 1;
+                            this.select_static_structure(idx, window, cx);
+                            this.mark_project_dirty();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("add-struct-proc")
+                        .ghost()
+                        .label("+ Dinâmica")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.add_new_procedural_structure(window, cx);
+                        })),
+                )
+                .into_any_element(),
+
+            ActivePopover::AddGraphMenu { pos } => div()
+                .id("add-graph-popover")
+                .absolute()
+                .left(pos.x)
+                .top(pos.y)
+                .w(px(168.0))
+                .p(px(crate::ui::theme::SPACE_1))
+                .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                .bg(crate::ui::theme::studio_surface())
+                .border_1()
+                .border_color(crate::ui::theme::studio_border())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("add-graph-terrain")
+                        .ghost()
+                        .label("+ Terreno")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.add_new_worldgen_graph("terrain", window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("add-graph-erosion")
+                        .ghost()
+                        .label("+ Erosão")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.add_new_worldgen_graph("erosion", window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("add-graph-climate")
+                        .ghost()
+                        .label("+ Clima")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.add_new_worldgen_graph("climate", window, cx);
+                        })),
+                )
+                .into_any_element(),
+
+            ActivePopover::BiomeNoiseCamera { pos } => div()
+                .id("biome-noise-cam-popover")
+                .absolute()
+                .left((pos.x - px(200.0)).max(px(8.0)))
+                .top(pos.y + px(8.0))
+                .w(px(230.0))
+                .p(px(crate::ui::theme::SPACE_2))
+                .rounded(px(crate::ui::theme::RADIUS_PANEL))
+                .bg(crate::ui::theme::studio_surface())
+                .border_1()
+                .border_color(crate::ui::theme::studio_border())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(crate::ui::theme::SPACE_2))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(crate::ui::theme::studio_text())
+                        .child("Parâmetros do Preview"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(crate::ui::theme::SPACE_2))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Seed"))
+                        .child(div().w(px(110.0)).child(Input::new(&self.noise_seed_input))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(crate::ui::theme::SPACE_2))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam X"))
+                        .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_x_input))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(crate::ui::theme::SPACE_2))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam Z"))
+                        .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_z_input))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(crate::ui::theme::SPACE_2))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Escala"))
+                        .child(div().w(px(110.0)).child(Input::new(&self.noise_scale_input))),
+                )
+                .into_any_element(),
+        };
+
+        Some(
+            div()
+                .id("overlay-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.active_popover = None;
+                        cx.notify();
+                    }),
+                )
+                .child(popup_element)
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn duplicate_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            ListCollectionKind::Blocks => {
+                if let Some(src) = self.project.blocks.get(index).cloned() {
+                    let mut copy = src;
+                    copy.name = format!("{}_copia", copy.name);
+                    self.project.blocks.push(copy);
+                    self.selected_block_index = self.project.blocks.len() - 1;
+                    self.mark_project_dirty();
+                    self.block_preview_dirty = true;
+                    self.thumbnails_dirty = true;
+                    self.sync_block_controls(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Biomes => {
+                if let Some(src) = self.project.biomes.get(index).cloned() {
+                    let mut copy = src;
+                    copy.name = format!("{}_copia", copy.name);
+                    self.project.biomes.push(copy);
+                    self.selected_biome_index = self.project.biomes.len() - 1;
+                    self.mark_project_dirty();
+                    self.mark_biome_visuals_dirty();
+                    self.sync_inputs(window, cx);
+                    self.sync_biome_dynamic_inputs(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Structures => {
+                let static_len = self.project.static_structures.len();
+                if index < static_len {
+                    if let Some(src) = self.project.static_structures.get(index).cloned() {
+                        let mut copy = src;
+                        copy.name = format!("{}_copia", copy.name);
+                        self.project.static_structures.push(copy);
+                        let new_idx = self.project.static_structures.len() - 1;
+                        self.selected_structure_index = new_idx;
+                        self.selected_structure = SelectedStructureKind::Static(new_idx);
+                        self.mark_project_dirty();
+                        self.structure_preview_dirty = true;
+                        self.thumbnails_dirty = true;
+                        self.sync_inputs(window, cx);
+                        cx.notify();
+                    }
+                } else {
+                    let proc_idx = index - static_len;
+                    if let Some(src) = self.project.procedural_structures.get(proc_idx).cloned() {
+                        let mut copy = src;
+                        copy.name = format!("{}_copia", copy.name);
+                        self.project.procedural_structures.push(copy);
+                        let new_idx = self.project.procedural_structures.len() - 1;
+                        self.selected_structure = SelectedStructureKind::Procedural(new_idx);
+                        self.mark_project_dirty();
+                        self.sync_inputs(window, cx);
+                        cx.notify();
+                    }
+                }
+            }
+            ListCollectionKind::Scripts => {
+                if self.script_editor_mode == ScriptEditorMode::WorldgenSlang {
+                    if let Some(src) = self.project.worldgen_scripts.get(index).cloned() {
+                        let mut copy = src;
+                        copy.name = format!("{}_copia.slang", copy.name.trim_end_matches(".slang"));
+                        self.project.worldgen_scripts.push(copy);
+                        self.selected_worldgen_script_index =
+                            self.project.worldgen_scripts.len() - 1;
+                        self.mark_project_dirty();
+                        self.sync_script_editor(window, cx);
+                        cx.notify();
+                    }
+                } else if let Some(src) = self.project.scripts.get(index).cloned() {
+                    let mut copy = src;
+                    copy.name = format!("{}_copia", copy.name);
+                    self.project.scripts.push(copy);
+                    self.selected_script_index = self.project.scripts.len() - 1;
+                    self.mark_project_dirty();
+                    self.sync_script_editor(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Graphs => {
+                if let Some(src) = self.project.worldgen_graphs.get(index).cloned() {
+                    let mut copy = src;
+                    copy.name = format!("{}_copia", copy.name);
+                    copy.dirty = true;
+                    self.project.worldgen_graphs.push(copy);
+                    self.selected_graph_index = self.project.worldgen_graphs.len() - 1;
+                    self.sync_graph_node_inputs(window, cx);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn delete_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            ListCollectionKind::Blocks => {
+                if self.project.blocks.len() > 1 && index < self.project.blocks.len() {
+                    self.project.blocks.remove(index);
+                    self.selected_block_index = self
+                        .selected_block_index
+                        .min(self.project.blocks.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    self.block_preview_dirty = true;
+                    self.thumbnails_dirty = true;
+                    self.sync_block_controls(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Biomes => {
+                if self.project.biomes.len() > 1 && index < self.project.biomes.len() {
+                    self.project.biomes.remove(index);
+                    self.selected_biome_index = self
+                        .selected_biome_index
+                        .min(self.project.biomes.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    self.mark_biome_visuals_dirty();
+                    self.sync_inputs(window, cx);
+                    self.sync_biome_dynamic_inputs(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Structures => {
+                let static_len = self.project.static_structures.len();
+                if index < static_len {
+                    if static_len > 1 {
+                        self.project.static_structures.remove(index);
+                        let new_idx = index.min(self.project.static_structures.len() - 1);
+                        self.selected_structure_index = new_idx;
+                        self.selected_structure = SelectedStructureKind::Static(new_idx);
+                        self.mark_project_dirty();
+                        self.structure_preview_dirty = true;
+                        self.thumbnails_dirty = true;
+                        self.sync_inputs(window, cx);
+                        cx.notify();
+                    }
+                } else {
+                    let proc_idx = index - static_len;
+                    if proc_idx < self.project.procedural_structures.len() {
+                        self.project.procedural_structures.remove(proc_idx);
+                        self.selected_structure = SelectedStructureKind::Static(
+                            self.selected_structure_index
+                                .min(self.project.static_structures.len().saturating_sub(1)),
+                        );
+                        self.mark_project_dirty();
+                        self.structure_preview_dirty = true;
+                        self.sync_inputs(window, cx);
+                        cx.notify();
+                    }
+                }
+            }
+            ListCollectionKind::Scripts => {
+                if self.script_editor_mode == ScriptEditorMode::WorldgenSlang {
+                    if index < self.project.worldgen_scripts.len() {
+                        self.project.worldgen_scripts.remove(index);
+                        self.selected_worldgen_script_index = self
+                            .selected_worldgen_script_index
+                            .min(self.project.worldgen_scripts.len().saturating_sub(1));
+                        self.mark_project_dirty();
+                        self.sync_script_editor(window, cx);
+                        cx.notify();
+                    }
+                } else if index < self.project.scripts.len() {
+                    self.project.scripts.remove(index);
+                    self.selected_script_index = self
+                        .selected_script_index
+                        .min(self.project.scripts.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    self.sync_script_editor(window, cx);
+                    cx.notify();
+                }
+            }
+            ListCollectionKind::Graphs => {
+                self.selected_graph_index = index;
+                self.delete_selected_worldgen_graph(window, cx);
+            }
+        }
+    }
+}
+
 impl Render for VoxModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_viewports(window);
@@ -4766,307 +6061,147 @@ impl Render for VoxModStudioApp {
             StudioTab::Manifest => render_manifest_tab(self, window, cx).into_any_element(),
         };
 
-        div()
+        let mod_badge = format!(
+            "{} {}",
+            self.project.manifest.id, self.project.manifest.version
+        );
+        let validation_label = if error_count == 0 {
+            "✓ Validação OK".to_string()
+        } else {
+            format!("✕ {} erro(s)", error_count)
+        };
+        let validation_color = if error_count == 0 {
+            crate::ui::theme::studio_ok()
+        } else {
+            crate::ui::theme::studio_danger()
+        };
+
+        let mut root = div()
+            .id("studio-root")
+            .relative()
             .track_focus(&self.root_focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if key.eq_ignore_ascii_case("escape") && this.gameplay_mode {
-                    this.disable_gameplay_mode(cx);
-                    return;
-                }
-                if this.active_tab == StudioTab::WorldgenGraphs {
-                    if key.eq_ignore_ascii_case("escape") {
-                        this.graph_quick_add_menu = None;
-                        this.graph_pending_pin = None;
-                        this.graph_selection_box = None;
-                        if this.drag_mode == DragMode::BoxSelectGraphNodes {
-                            this.drag_mode = DragMode::None;
-                        }
-                        cx.notify();
-                        return;
-                    }
-                    if key.eq_ignore_ascii_case("enter")
-                        && let Some(menu) = this.graph_quick_add_menu
-                    {
-                        let filter = this
-                            .graph_quick_add_filter_input
-                            .read(cx)
-                            .value()
-                            .to_string();
-                        if let Some((_, kind, _)) =
-                            filtered_quick_add_node_kinds(menu.pending_pin, &filter).first()
-                        {
-                            this.spawn_graph_node_from_quick_menu(*kind, window, cx);
-                        }
-                        return;
-                    }
-                    let quick_menu_focused = this
-                        .graph_quick_add_filter_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window);
-                    let any_slider_focused = this.is_any_graph_slider_input_focused(window, cx);
-                    if !quick_menu_focused && !any_slider_focused {
-                        let ctrl = event.keystroke.modifiers.control
-                            || event.keystroke.modifiers.platform;
-                        if ctrl && key.eq_ignore_ascii_case("c") {
-                            this.copy_selected_graph_nodes();
-                            cx.notify();
-                        } else if ctrl && key.eq_ignore_ascii_case("v") {
-                            this.paste_graph_nodes(window, cx);
-                        } else if ctrl && key.eq_ignore_ascii_case("d") {
-                            this.duplicate_selected_graph_nodes(window, cx);
-                        } else if key.eq_ignore_ascii_case("delete")
-                            || key.eq_ignore_ascii_case("backspace")
-                        {
-                            this.delete_selected_graph_nodes(window, cx);
-                        }
-                    }
-                }
+                this.handle_global_key_down(event, window, cx);
             }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.handle_global_mouse_move(event, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.handle_global_mouse_up(cx);
+                }),
+            )
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(crate::ui::theme::studio_bg())
+            .text_color(crate::ui::theme::studio_text())
             .child(
                 div()
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .justify_between()
-                    .px_3()
-                    .py_2()
+                    .h(px(crate::ui::theme::TOP_BAR_HEIGHT))
+                    .flex_none()
+                    .px(px(crate::ui::theme::SPACE_2))
+                    .gap(px(crate::ui::theme::SPACE_2))
+                    .bg(crate::ui::theme::studio_surface())
                     .border_b_1()
-                    .border_color(theme.border)
-                    .bg(theme.secondary)
+                    .border_color(crate::ui::theme::studio_border())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Label::new(title_badge).text_sm())
-                            .child(Button::new("btn-new-mod").label("Novo Mod").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.reset_project(
-                                        ModProject::new_starter(),
-                                        "Novo mod criado".to_string(),
-                                        window,
-                                        cx,
-                                    );
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(Button::new("btn-open-dir").label("Abrir Pasta").on_click(
-                                cx.listener(|_, _, window, cx| {
-                                    cx.spawn_in(window, async move |this, cx| {
-                                        if let Some(handle) =
-                                            rfd::AsyncFileDialog::new().pick_folder().await
-                                        {
-                                            let dir = handle.path().to_path_buf();
-                                            let loaded = load_mod_directory(&dir);
-                                            let _ = this.update_in(cx, |this, window, cx| {
-                                                match loaded {
-                                                    Ok(proj) => {
-                                                        let msg = format!(
-                                                            "Mod '{}' carregado de {}",
-                                                            proj.manifest.id,
-                                                            dir.display()
-                                                        );
-                                                        this.reset_project(proj, msg, window, cx);
-                                                    }
-                                                    Err(err) => {
-                                                        this.status_message =
-                                                            format!("Erro ao abrir pasta: {err}");
-                                                    }
-                                                }
-                                                cx.notify();
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                }),
-                            ))
-                            .child(Button::new("btn-open-vmod").label("Abrir .vmod").on_click(
-                                cx.listener(|_, _, window, cx| {
-                                    cx.spawn_in(window, async move |this, cx| {
-                                        if let Some(handle) = rfd::AsyncFileDialog::new()
-                                            .add_filter("Vox Mod", &["vmod"])
-                                            .pick_file()
-                                            .await
-                                        {
-                                            let path = handle.path().to_path_buf();
-                                            let loaded = load_vmod_file(&path);
-                                            let _ = this.update_in(cx, |this, window, cx| {
-                                                match loaded {
-                                                    Ok(proj) => {
-                                                        let msg = format!(
-                                                            "Pacote '{}' carregado de {}",
-                                                            proj.manifest.id,
-                                                            path.display()
-                                                        );
-                                                        this.reset_project(proj, msg, window, cx);
-                                                    }
-                                                    Err(err) => {
-                                                        this.status_message =
-                                                            format!("Erro ao abrir .vmod: {err}");
-                                                    }
-                                                }
-                                                cx.notify();
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                }),
-                            ))
-                            .child(Button::new("btn-save-dir").label("Salvar Pasta").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    if let Some(dir) =
-                                        this.project.source_path.clone().filter(|p| p.is_dir())
-                                    {
-                                        match save_mod_directory(&this.project, &dir) {
-                                            Ok(()) => {
-                                                this.project.dirty = false;
-                                                this.saved_blocks = this.project.blocks.clone();
-                                                this.saved_biomes = this.project.biomes.clone();
-                                                this.saved_static_structures =
-                                                    this.project.static_structures.clone();
-                                                this.status_message =
-                                                    format!("Mod salvo em {}", dir.display());
-                                            }
-                                            Err(err) => {
-                                                this.status_message =
-                                                    format!("Erro ao salvar: {err}");
-                                            }
-                                        }
-                                        cx.notify();
-                                    } else {
-                                        cx.spawn_in(window, async move |this, cx| {
-                                            if let Some(handle) =
-                                                rfd::AsyncFileDialog::new().pick_folder().await
-                                            {
-                                                let dir = handle.path().to_path_buf();
-                                                let _ = this.update_in(cx, |this, _, cx| {
-                                                    match save_mod_directory(&this.project, &dir) {
-                                                        Ok(()) => {
-                                                            this.project.dirty = false;
-                                                            this.project.source_path =
-                                                                Some(dir.clone());
-                                                            this.saved_blocks =
-                                                                this.project.blocks.clone();
-                                                            this.saved_biomes =
-                                                                this.project.biomes.clone();
-                                                            this.saved_static_structures = this
-                                                                .project
-                                                                .static_structures
-                                                                .clone();
-                                                            this.saved_procedural_structures = this
-                                                                .project
-                                                                .procedural_structures
-                                                                .clone();
-                                                            this.saved_scripts =
-                                                                this.project.scripts.clone();
-                                                            this.status_message = format!(
-                                                                "Mod salvo em {}",
-                                                                dir.display()
-                                                            );
-                                                        }
-                                                        Err(err) => {
-                                                            this.status_message =
-                                                                format!("Erro ao salvar: {err}");
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    }
-                                }),
-                            ))
-                            .child(
-                                Button::new("btn-export-vmod")
-                                    .primary()
-                                    .label("Exportar .vmod")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let default_name =
-                                            format!("{}.vmod", this.project.manifest.id);
-                                        cx.spawn_in(window, async move |this, cx| {
-                                            if let Some(handle) = rfd::AsyncFileDialog::new()
-                                                .set_file_name(&default_name)
-                                                .add_filter("Vox Mod", &["vmod"])
-                                                .save_file()
-                                                .await
-                                            {
-                                                let path = handle.path().to_path_buf();
-                                                let _ = this.update_in(cx, |this, _, cx| {
-                                                    match export_vmod_file(&this.project, &path) {
-                                                        Ok(()) => {
-                                                            this.status_message = format!(
-                                                                "Exportado .vmod em {}",
-                                                                path.display()
-                                                            );
-                                                        }
-                                                        Err(err) => {
-                                                            this.status_message = format!(
-                                                                "Erro ao exportar .vmod: {err}"
-                                                            );
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    })),
-                            ),
+                        Button::new("btn-file-menu")
+                            .label("Arquivo ▾")
+                            .h(px(crate::ui::theme::CONTROL_HEIGHT))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.list_context_menu = None;
+                                this.active_popover = match this.active_popover {
+                                    Some(ActivePopover::FileMenu) => None,
+                                    _ => Some(ActivePopover::FileMenu),
+                                };
+                                cx.notify();
+                            })),
                     )
                     .child(
-                        Label::new(if error_count == 0 {
-                            "Validacao: OK".to_string()
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(crate::ui::theme::studio_text())
+                            .px(px(crate::ui::theme::SPACE_1))
+                            .child(mod_badge),
+                    )
+                    .children([
+                        (StudioTab::Blocks, "Blocos"),
+                        (StudioTab::Biomes, "Biomas"),
+                        (StudioTab::Structures, "Estruturas"),
+                        (StudioTab::Scripts, "Scripts"),
+                        (StudioTab::WorldgenGraphs, "Grafos"),
+                        (StudioTab::Manifest, "Manifesto"),
+                    ]
+                    .into_iter()
+                    .map(|(tab, title)| {
+                        let is_active = self.active_tab == tab;
+                        let is_dirty = self.is_tab_dirty(tab);
+                        let label = if is_dirty {
+                            format!("{} •", title)
                         } else {
-                            format!("Validacao: {} erro(s)", error_count)
-                        })
-                        .text_sm(),
-                    ),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        TabBar::new("studio-main-tabs")
-                            .selected_index(self.active_tab as usize)
-                            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                                this.active_tab = StudioTab::from_index(*index);
+                            title.to_string()
+                        };
+                        let tab_id = SharedString::from(format!("top-tab-{:?}", tab));
+                        let mut item = div()
+                            .id(tab_id)
+                            .flex()
+                            .items_center()
+                            .h(px(crate::ui::theme::TOP_BAR_HEIGHT))
+                            .px(px(crate::ui::theme::SPACE_3))
+                            .text_sm()
+                            .cursor_pointer()
+                            .whitespace_nowrap()
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.active_tab = tab;
+                                this.active_popover = None;
+                                this.list_context_menu = None;
                                 this.block_preview_dirty = true;
                                 this.structure_preview_dirty = true;
                                 this.mark_biome_visuals_dirty();
                                 cx.notify();
-                            }))
-                            .child(
-                                Tab::new().label(format!("Blocos ({})", self.project.blocks.len())),
-                            )
-                            .child(
-                                Tab::new().label(format!("Biomas ({})", self.project.biomes.len())),
-                            )
-                            .child(Tab::new().label(format!(
-                                "Estruturas ({})",
-                                self.project.static_structures.len()
-                                    + self.project.procedural_structures.len()
-                            )))
-                            .child(
-                                Tab::new().label(format!(
-                                    "Scripts Wasm ({})",
-                                    self.project.scripts.len()
-                                )),
-                            )
-                            .child(Tab::new().label(format!(
-                                "Grafos ({})",
-                                self.project.worldgen_graphs.len()
-                            )))
-                            .child(Tab::new().label("Manifesto & Validacao")),
+                            }));
+                        if is_active {
+                            item = item
+                                .text_color(crate::ui::theme::studio_text())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .border_b_2()
+                                .border_color(crate::ui::theme::studio_accent());
+                        } else {
+                            item = item
+                                .text_color(crate::ui::theme::studio_muted())
+                                .hover(|s| s.text_color(crate::ui::theme::studio_text()));
+                        }
+                        item
+                    }))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("top-validation-status")
+                            .text_xs()
+                            .text_color(validation_color)
+                            .px(px(crate::ui::theme::SPACE_2))
+                            .cursor_pointer()
+                            .child(validation_label)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_tab = StudioTab::Manifest;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("btn-export-vmod")
+                            .primary()
+                            .label("Exportar .vmod")
+                            .h(px(crate::ui::theme::CONTROL_HEIGHT))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.export_vmod_action(window, cx);
+                            })),
                     ),
             )
             .child(
@@ -5081,28 +6216,39 @@ impl Render for VoxModStudioApp {
             .child(
                 div()
                     .flex()
+                    .flex_row()
                     .items_center()
                     .justify_between()
-                    .px_3()
-                    .py_1()
+                    .h(px(crate::ui::theme::STATUS_BAR_HEIGHT))
+                    .flex_none()
+                    .px(px(crate::ui::theme::SPACE_2))
                     .border_t_1()
-                    .border_color(theme.border)
-                    .bg(theme.secondary)
-                    .child(Label::new(self.status_message.clone()).text_xs())
+                    .border_color(crate::ui::theme::studio_border())
+                    .bg(crate::ui::theme::studio_bg())
+                    .text_xs()
+                    .text_color(crate::ui::theme::studio_muted())
+                    .child(div().truncate().child(self.status_message.clone()))
                     .child(
-                        Label::new(format!(
-                            "Texturas: {} | Malhas .vmesh: {} | OpenGL: {}",
-                            self.project.textures.len(),
-                            self.project.vmeshes.len(),
-                            if self.gl_renderer.is_some() {
-                                "Ativo"
-                            } else {
-                                "Indisponivel"
-                            }
-                        ))
-                        .text_xs(),
+                        div()
+                            .flex_shrink_0()
+                            .child(format!(
+                                "Texturas {} · Malhas {} · OpenGL {}",
+                                self.project.textures.len(),
+                                self.project.vmeshes.len(),
+                                if self.gl_renderer.is_some() {
+                                    "ativo"
+                                } else {
+                                    "indisponível"
+                                }
+                            )),
                     ),
-            )
+            );
+
+        if let Some(overlay) = self.render_active_overlays(window, cx) {
+            root = root.child(overlay);
+        }
+
+        root
     }
 }
 
@@ -5116,44 +6262,10 @@ fn subscribe_graph_slider(
         slider,
         window,
         move |this, _, event: &SliderEvent, window, cx| {
-            if this.suppress_graph_inspector_sync {
-                return;
-            }
             let raw_val = match event {
                 SliderEvent::Change(val) | SliderEvent::Release(val) => val.start(),
             };
-            this.suppress_graph_inspector_sync = true;
-            match slot {
-                0 => {
-                    let clamped = raw_val.round().clamp(1.0, 8.0);
-                    this.graph_node_octaves_slider.sync_value(clamped, window, cx);
-                    this.update_selected_graph_node(|n| n.octaves = clamped as u32);
-                }
-                1 => {
-                    let clamped = raw_val.round().max(0.0);
-                    this.graph_node_seed_offset_slider
-                        .sync_value(clamped, window, cx);
-                    this.update_selected_graph_node(|n| n.seed_offset = clamped as u32);
-                }
-                2 => {
-                    this.graph_node_param0_slider.sync_value(raw_val, window, cx);
-                    this.update_selected_graph_node(|n| n.param0 = raw_val);
-                }
-                3 => {
-                    this.graph_node_param1_slider.sync_value(raw_val, window, cx);
-                    this.update_selected_graph_node(|n| n.param1 = raw_val);
-                }
-                4 => {
-                    this.graph_node_param2_slider.sync_value(raw_val, window, cx);
-                    this.update_selected_graph_node(|n| n.param2 = raw_val);
-                }
-                _ => {
-                    this.graph_node_param3_slider.sync_value(raw_val, window, cx);
-                    this.update_selected_graph_node(|n| n.param3 = raw_val);
-                }
-            }
-            this.suppress_graph_inspector_sync = false;
-            cx.notify();
+            this.apply_graph_slider_value(slot, raw_val, window, cx);
         },
     )
 }
@@ -5208,4 +6320,33 @@ fn load_initial_project(initial_path: Option<PathBuf>) -> (ModProject, String) {
         ModProject::new_starter(),
         "Novo mod inicial criado".to_string(),
     )
+}
+
+fn layout_prefs_path() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata)
+            .join("vox-mod-studio")
+            .join("layout.json");
+    }
+    PathBuf::from(".vox-mod-studio-layout.json")
+}
+
+fn load_layout_prefs() -> StudioLayoutPrefs {
+    let path = layout_prefs_path();
+    if let Ok(raw) = std::fs::read_to_string(&path)
+        && let Ok(prefs) = serde_json::from_str::<StudioLayoutPrefs>(&raw)
+    {
+        return prefs;
+    }
+    StudioLayoutPrefs::default()
+}
+
+fn save_layout_prefs(prefs: &StudioLayoutPrefs) {
+    let path = layout_prefs_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        let _ = std::fs::write(path, json);
+    }
 }

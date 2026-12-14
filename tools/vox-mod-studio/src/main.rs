@@ -46,18 +46,22 @@ fn main() {
     }
 
     let initial_path = args.first().map(PathBuf::from);
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..WindowOptions::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| VoxModStudioApp::new(initial_path, window, cx))
-        })
-        .expect("falha ao abrir janela do Vox Mod Studio");
-    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            crate::ui::theme::apply_studio_theme(cx);
+            let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(1280.0), px(720.0))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| VoxModStudioApp::new(initial_path, window, cx))
+            })
+            .expect("falha ao abrir janela do Vox Mod Studio");
+        });
 }
 
 fn run_smoke_test() -> Result<(), String> {

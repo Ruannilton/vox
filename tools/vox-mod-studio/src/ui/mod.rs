@@ -6,4 +6,5 @@ pub mod graphs_tab;
 pub mod manifest_tab;
 pub mod scripts_tab;
 pub mod structures_tab;
+pub mod theme;
 pub mod viewport_image;

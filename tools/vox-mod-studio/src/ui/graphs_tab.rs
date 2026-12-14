@@ -14,11 +14,11 @@ use vox_vpack::{
 use crate::gl_renderer::OrbitCamera;
 use crate::model::WorldgenGraphAsset;
 use crate::ui::app_shell::{
-    DragMode, GraphCenterView, GraphClipboard, GraphQuickAddMenu, PendingGraphPin,
-    VoxModStudioApp,
+    DragMode, GraphCenterView, GraphClipboard, GraphQuickAddMenu, NumberFieldTarget,
+    PendingGraphPin, VoxModStudioApp,
 };
 use crate::ui::controls::{
-    SearchableOption, render_numeric_slider, render_searchable_select,
+    SearchableOption, render_number_field, render_searchable_select,
 };
 
 const NODE_WIDTH: f32 = 204.0;
@@ -65,7 +65,7 @@ pub fn noise_type_options() -> Vec<SearchableOption> {
 pub fn preview_mode_options() -> Vec<SearchableOption> {
     vec![
         SearchableOption::new("isolated", "Grafo Isolado"),
-        SearchableOption::new("world", "Mundo Topografico"),
+        SearchableOption::new("world", "Mundo Topográfico"),
     ]
 }
 
@@ -109,7 +109,7 @@ pub fn sub_op_options_for_kind(kind: NoiseNodeKind) -> Vec<SearchableOption> {
             SearchableOption::new("6", "Temperature"),
             SearchableOption::new("7", "Humidity"),
         ],
-        _ => vec![SearchableOption::new("0", "Padrao")],
+        _ => vec![SearchableOption::new("0", "Padrão")],
     }
 }
 
@@ -155,7 +155,7 @@ pub fn render_graphs_tab(
                 false,
             )
         }
-        (Some(Err(err)), _) => (format!("Erro de compilacao: {}", err), true),
+        (Some(Err(err)), _) => (format!("Erro de compilação: {}", err), true),
         _ => (
             format!(
                 "Ops: 0 | Regs: 0 / {} | Noise Samples: 0 | Nenhum grafo selecionado | Zoom: {}%",
@@ -822,9 +822,9 @@ fn render_left_sidebar(
             graph.document.id.clone()
         };
         let row_bg = if is_selected {
-            rgb(0x2563eb)
+            crate::ui::theme::studio_selection_bg()
         } else {
-            rgb(0x1f242f)
+            crate::ui::theme::studio_raised()
         };
         graph_list = graph_list.child(
             div()
@@ -835,12 +835,12 @@ fn render_left_sidebar(
                 .bg(row_bg)
                 .border_1()
                 .border_color(if is_selected {
-                    rgb(0x60a5fa)
+                    crate::ui::theme::studio_accent()
                 } else {
-                    rgb(0x2e3545)
+                    crate::ui::theme::studio_border()
                 })
                 .text_xs()
-                .text_color(rgb(0xf8fafc))
+                .text_color(crate::ui::theme::studio_text())
                 .cursor_pointer()
                 .child(label_text)
                 .on_mouse_down(
@@ -867,13 +867,13 @@ fn render_left_sidebar(
                 .px_2()
                 .py_1()
                 .rounded_sm()
-                .bg(rgb(0x1f242f))
+                .bg(crate::ui::theme::studio_raised())
                 .border_1()
-                .border_color(rgb(0x2e3545))
+                .border_color(crate::ui::theme::studio_border())
                 .text_xs()
-                .text_color(rgb(0xe2e8f0))
+                .text_color(crate::ui::theme::studio_text())
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(0x2a3242)))
+                .hover(|style| style.bg(crate::ui::theme::studio_raised_hover()))
                 .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(accent)))
                 .child(format!("+ {}", label_text))
                 .on_mouse_down(
@@ -913,7 +913,7 @@ fn render_left_sidebar(
                 )
                 .child(
                     Button::new("new-graph-erosion")
-                        .label("+ Erosao")
+                        .label("+ Erosão")
                         .ghost()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.add_new_worldgen_graph("erosion", window, cx);
@@ -947,7 +947,7 @@ fn render_left_sidebar(
         )
         .child(graph_list)
         .child(div().h(px(1.0)).bg(theme.border))
-        .child(Label::new("Paleta de Nos").text_sm())
+        .child(Label::new("Paleta de Nós").text_sm())
         .child(
             div()
                 .id("graph-node-palette-scroll")
@@ -977,14 +977,14 @@ fn render_center_canvas(
     let has_clipboard = app.graph_clipboard.is_some();
 
     let hud_bg = if hud_is_error {
-        rgb(0x451a1a)
+        crate::ui::theme::studio_surface()
     } else {
-        rgb(0x161c26)
+        crate::ui::theme::studio_surface()
     };
     let hud_fg = if hud_is_error {
-        rgb(0xfca5a5)
+        crate::ui::theme::studio_danger()
     } else {
-        rgb(0xe2e8f0)
+        crate::ui::theme::studio_text()
     };
 
     let nodes_for_wires = current_graph
@@ -1040,7 +1040,13 @@ fn render_center_canvas(
                                 bounds.origin.x + px(cursor_pos[0]),
                                 bounds.origin.y + px(cursor_pos[1]),
                             );
-                            paint_bezier_wire(start, end, rgb(0x38bdf8), 2.5, window);
+                            paint_bezier_wire(
+                            start,
+                            end,
+                            crate::ui::theme::studio_info().into(),
+                            2.5,
+                            window,
+                        );
                         }
                     }
                     PendingGraphPin::Input { node_id, slot } => {
@@ -1055,7 +1061,13 @@ fn render_center_canvas(
                                 bounds.origin.x + px(end_local[0]),
                                 bounds.origin.y + px(end_local[1]),
                             );
-                            paint_bezier_wire(start, end, rgb(0x38bdf8), 2.5, window);
+                            paint_bezier_wire(
+                            start,
+                            end,
+                            crate::ui::theme::studio_info().into(),
+                            2.5,
+                            window,
+                        );
                         }
                     }
                 }
@@ -1077,7 +1089,7 @@ fn render_center_canvas(
         .size_full()
         .min_h_0()
         .rounded_md()
-        .bg(rgb(0x11151d))
+        .bg(crate::ui::theme::studio_field())
         .border_1()
         .border_color(theme.border)
         .overflow_hidden()
@@ -1270,9 +1282,9 @@ fn render_center_canvas(
                     .px_1p5()
                     .py_0p5()
                     .rounded_sm()
-                    .bg(rgb(0x1e3a5f))
+                    .bg(crate::ui::theme::studio_selection_bg())
                     .text_xs()
-                    .text_color(rgb(0x93c5fd))
+                    .text_color(crate::ui::theme::studio_info())
                     .child(format!("{} sel.", selected_node_ids.len())),
             )
             .child(
@@ -1371,7 +1383,7 @@ fn render_center_canvas(
                 .bg(hud_bg)
                 .border_1()
                 .border_color(if hud_is_error {
-                    Hsla::from(rgb(0xef4444))
+                    Hsla::from(crate::ui::theme::studio_danger())
                 } else {
                     theme.border
                 })
@@ -1401,11 +1413,11 @@ fn render_quick_add_menu(
     let top = menu.canvas_pos[1].clamp(8.0, (canvas_h - QUICK_ADD_MENU_MAX_HEIGHT - 8.0).max(8.0));
 
     let header_title = match menu.pending_pin {
-        Some(PendingGraphPin::Output { node_id }) => format!("Conectar saida #{} ->", node_id),
+        Some(PendingGraphPin::Output { node_id }) => format!("Conectar saída #{} ->", node_id),
         Some(PendingGraphPin::Input { node_id, slot }) => {
             format!("Conectar -> entrada #{}[{}]", node_id, slot)
         }
-        None => "Adicionar No".to_string(),
+        None => "Adicionar Nó".to_string(),
     };
 
     let mut list = div()
@@ -1422,8 +1434,8 @@ fn render_quick_add_menu(
                 .px_2()
                 .py_1()
                 .text_xs()
-                .text_color(rgb(0x9ca3af))
-                .child("Nenhum no compativel"),
+                .text_color(crate::ui::theme::studio_muted())
+                .child("Nenhum nó compatível"),
         );
     } else {
         for (idx, (label, kind, accent)) in options.into_iter().enumerate() {
@@ -1439,8 +1451,8 @@ fn render_quick_add_menu(
                     .rounded_sm()
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(0xf8fafc))
-                    .hover(|s| s.bg(rgb(0x2a3548)))
+                    .text_color(crate::ui::theme::studio_text())
+                    .hover(|s| s.bg(crate::ui::theme::studio_raised_hover()))
                     .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(rgb(accent)))
                     .child(label.to_string())
                     .on_mouse_down(
@@ -1465,7 +1477,7 @@ fn render_quick_add_menu(
         .gap_1()
         .p_2()
         .rounded_md()
-        .bg(rgb(0x161c26))
+        .bg(crate::ui::theme::studio_surface())
         .border_1()
         .border_color(theme.border)
         .shadow_lg()
@@ -1487,7 +1499,7 @@ fn render_quick_add_menu(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(rgb(0x93c5fd)).child(header_title))
+                .child(div().text_xs().text_color(crate::ui::theme::studio_info()).child(header_title))
                 .child(
                     Button::new("graph-quick-add-close")
                         .label("×")
@@ -1522,7 +1534,7 @@ fn render_center_voxel_3d(
                 .px_3()
                 .py_1()
                 .rounded_md()
-                .bg(rgb(0x161c26))
+                .bg(crate::ui::theme::studio_surface())
                 .border_1()
                 .border_color(theme.border)
                 .child(Label::new("Preview 3D Voxel (128x128)").text_sm())
@@ -1534,7 +1546,7 @@ fn render_center_voxel_3d(
                         .gap_1()
                         .child(
                             Button::new("graph-center-3d-reset-cam")
-                                .label("Reset Cam")
+                                .label("Reset câmera")
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.graph_chunk_camera = OrbitCamera::for_biome_chunk_128();
@@ -1544,8 +1556,7 @@ fn render_center_voxel_3d(
                         )
                         .child(
                             Button::new("graph-center-3d-back")
-                                .label("⇄ Voltar para Nos")
-                                .primary()
+                                .label("⇄ Voltar para Nós")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_graph_center_view(GraphCenterView::NodeEditor, cx);
                                 })),
@@ -1562,7 +1573,7 @@ fn render_center_map_2d(
 ) -> impl IntoElement {
     let stats_text = match app.last_graph_preview_stats {
         Some((min_v, max_v, mean_v)) => {
-            format!("Min: {:.3} | Max: {:.3} | Media: {:.3}", min_v, max_v, mean_v)
+            format!("Mín: {:.3} | Máx: {:.3} | Média: {:.3}", min_v, max_v, mean_v)
         }
         None => "Sem preview compilado".to_string(),
     };
@@ -1583,7 +1594,7 @@ fn render_center_map_2d(
                 .px_3()
                 .py_1()
                 .rounded_md()
-                .bg(rgb(0x161c26))
+                .bg(crate::ui::theme::studio_surface())
                 .border_1()
                 .border_color(theme.border)
                 .child(
@@ -1593,12 +1604,11 @@ fn render_center_map_2d(
                         .items_center()
                         .gap_3()
                         .child(Label::new("Mapa 2D & Corte Transversal 1D").text_sm())
-                        .child(div().text_xs().text_color(rgb(0x9ca3af)).child(stats_text)),
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child(stats_text)),
                 )
                 .child(
                     Button::new("graph-center-2d-back")
-                        .label("⇄ Voltar para Nos")
-                        .primary()
+                        .label("⇄ Voltar para Nós")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.set_graph_center_view(GraphCenterView::NodeEditor, cx);
                         })),
@@ -1610,7 +1620,7 @@ fn render_center_map_2d(
                 .w_full()
                 .min_h_0()
                 .rounded_md()
-                .bg(rgb(0x0d1117))
+                .bg(crate::ui::theme::studio_field())
                 .border_1()
                 .border_color(theme.border)
                 .overflow_hidden()
@@ -1624,7 +1634,7 @@ fn render_center_map_2d(
                 .h(px(140.0))
                 .flex_shrink_0()
                 .rounded_md()
-                .bg(rgb(0x0d1117))
+                .bg(crate::ui::theme::studio_field())
                 .border_1()
                 .border_color(theme.border)
                 .overflow_hidden()
@@ -1644,7 +1654,7 @@ fn render_graph_voxel_3d_viewport(
         .id("graph-voxel-3d-viewport")
         .w_full()
         .rounded_sm()
-        .bg(rgb(0x0d1117))
+        .bg(crate::ui::theme::studio_field())
         .border_1()
         .border_color(theme.border)
         .overflow_hidden()
@@ -1814,26 +1824,26 @@ fn render_node_card(
                             .h(px(pin_dot_size))
                             .rounded_full()
                             .bg(if is_pending_in {
-                                rgb(0x38bdf8)
+                                crate::ui::theme::studio_info()
                             } else if connected {
-                                pin_color
+                                Hsla::from(pin_color)
                             } else {
-                                rgb(0x1f2937)
+                                crate::ui::theme::studio_field()
                             })
                             .border_2()
                             .border_color(if is_pending_in {
-                                rgb(0xf8fafc)
+                                crate::ui::theme::studio_text()
                             } else {
-                                pin_color
+                                Hsla::from(pin_color)
                             }),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(if is_pending_in {
-                                rgb(0x38bdf8)
+                                crate::ui::theme::studio_info()
                             } else {
-                                rgb(0xe5e7eb)
+                                crate::ui::theme::studio_text()
                             })
                             .child(pin_label),
                     )
@@ -1890,9 +1900,9 @@ fn render_node_card(
                         div()
                             .text_xs()
                             .text_color(if is_pending {
-                                rgb(0x38bdf8)
+                                crate::ui::theme::studio_info()
                             } else {
-                                rgb(0xe5e7eb)
+                                crate::ui::theme::studio_text()
                             })
                             .child("Out"),
                     )
@@ -1901,9 +1911,9 @@ fn render_node_card(
                             .w(px(pin_dot_size))
                             .h(px(pin_dot_size))
                             .rounded_full()
-                            .bg(if is_pending { rgb(0x38bdf8) } else { out_color })
+                            .bg(if is_pending { crate::ui::theme::studio_info() } else { Hsla::from(out_color) })
                             .border_2()
-                            .border_color(rgb(0xf8fafc)),
+                            .border_color(crate::ui::theme::studio_text()),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1948,13 +1958,13 @@ fn render_node_card(
         .px_1p5()
         .py_1()
         .rounded_sm()
-        .bg(rgb(0x181c24))
+        .bg(crate::ui::theme::studio_field())
         .border_1()
-        .border_color(rgb(0x272e3d))
+        .border_color(crate::ui::theme::studio_border())
         .min_h(px(NODE_DATA_BOX_MIN_HEIGHT * zoom.min(1.2)));
 
     for line in summary_lines {
-        data_box = data_box.child(div().text_xs().text_color(rgb(0xd1d5db)).child(line));
+        data_box = data_box.child(div().text_xs().text_color(crate::ui::theme::studio_text()).child(line));
     }
 
     div()
@@ -1964,12 +1974,12 @@ fn render_node_card(
         .top(px(screen_y))
         .w(px(card_w))
         .rounded_md()
-        .bg(rgb(0x212734))
+        .bg(crate::ui::theme::studio_surface())
         .border_2()
         .border_color(if is_selected {
-            rgb(0x60a5fa)
+            crate::ui::theme::studio_accent()
         } else {
-            rgb(0x333c4e)
+            crate::ui::theme::studio_border()
         })
         .shadow_md()
         .overflow_hidden()
@@ -1996,7 +2006,7 @@ fn render_node_card(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(0xffffff))
+                        .text_color(crate::ui::theme::studio_text())
                         .child(format!("{} #{}", node_kind_title(node.kind), node.id)),
                 )
                 .child(
@@ -2005,9 +2015,9 @@ fn render_node_card(
                         .px_1()
                         .rounded_sm()
                         .text_xs()
-                        .text_color(rgb(0xffffff))
+                        .text_color(crate::ui::theme::studio_text())
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x000000)))
+                        .hover(|s| s.bg(crate::ui::theme::studio_danger()))
                         .child("×")
                         .on_mouse_down(
                             MouseButton::Left,
@@ -2039,71 +2049,77 @@ fn render_right_panel(
         inspector = inspector.child(
             div()
                 .text_xs()
-                .text_color(rgb(0x93c5fd))
-                .child(format!("No #{} — {}", node.id, node_kind_title(node.kind))),
+                .text_color(crate::ui::theme::studio_info())
+                .child(format!("Nó #{} — {}", node.id, node_kind_title(node.kind))),
         );
 
         match node.kind {
             NoiseNodeKind::Noise2D => {
                 inspector = inspector
-                    .child(div().text_xs().text_color(rgb(0x9ca3af)).child("Tipo de Ruido"))
+                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Tipo de Ruído"))
                     .child(render_searchable_select(
                         &app.graph_node_noise_type_select,
-                        "Tipo de ruido...",
+                        "Tipo de ruído…",
                     ))
-                    .child(div().text_xs().text_color(rgb(0x9ca3af)).child("Variante"))
+                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Variante"))
                     .child(render_searchable_select(
                         &app.graph_node_sub_op_select,
                         "Variante...",
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-octaves",
                         "Oitavas",
                         &app.graph_node_octaves_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(0, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphOctaves, start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphOctaves, pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-seed-offset",
                         "Seed Offset",
                         &app.graph_node_seed_offset_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(1, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphSeedOffset, start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphSeedOffset, pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
-                        "Frequencia",
+                        "Frequência",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "Lacunaridade",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param2",
                         "Ganho",
                         &app.graph_node_param2_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(4, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(2), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(2), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::Constant => {
-                inspector = inspector.child(render_numeric_slider(
-                    "graph-param0",
-                    "Valor Constante",
-                    &app.graph_node_param0_slider,
-                    |this, _, cx| this.toggle_graph_slider_config(2, cx),
-                    cx,
-                ));
+                inspector = inspector.child(render_number_field(
+                        "graph-param0",
+                        "Valor Constante",
+                        &app.graph_node_param0_slider,
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
+                        cx,
+                    ));
             }
             NoiseNodeKind::ContextInput => {
                 inspector = inspector
-                    .child(div().text_xs().text_color(rgb(0x9ca3af)).child("Fonte de Contexto"))
+                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Fonte de Contexto"))
                     .child(render_searchable_select(
                         &app.graph_node_sub_op_select,
                         "Fonte...",
@@ -2111,161 +2127,179 @@ fn render_right_panel(
             }
             NoiseNodeKind::MathUnary | NoiseNodeKind::MathBinary => {
                 inspector = inspector
-                    .child(div().text_xs().text_color(rgb(0x9ca3af)).child("Operacao"))
+                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Operação"))
                     .child(render_searchable_select(
                         &app.graph_node_sub_op_select,
-                        "Operacao...",
+                        "Operação…",
                     ));
             }
             NoiseNodeKind::Remap => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
                         "In Min",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "In Max",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param2",
                         "Out Min",
                         &app.graph_node_param2_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(4, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(2), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(2), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param3",
                         "Out Max",
                         &app.graph_node_param3_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(5, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(3), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(3), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::Interpolate => {
-                inspector = inspector.child(render_numeric_slider(
-                    "graph-param0",
-                    "Alpha Padrao",
-                    &app.graph_node_param0_slider,
-                    |this, _, cx| this.toggle_graph_slider_config(2, cx),
-                    cx,
-                ));
+                inspector = inspector.child(render_number_field(
+                        "graph-param0",
+                        "Alpha Padrão",
+                        &app.graph_node_param0_slider,
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
+                        cx,
+                    ));
             }
             NoiseNodeKind::ThresholdGate => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
                         "Threshold",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
-                        "Suavizacao",
+                        "Suavização",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::SmoothSelect => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
                         "Threshold",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "Falloff",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::Clamp => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
                         "Min",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "Max",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::Terrace => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
                         "Steps",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "Smoothness",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param2",
                         "Min",
                         &app.graph_node_param2_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(4, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(2), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(2), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param3",
                         "Max",
                         &app.graph_node_param3_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(5, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(3), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(3), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::DomainWarp => {
                 inspector = inspector
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-seed-offset",
                         "Seed Offset",
                         &app.graph_node_seed_offset_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(1, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphSeedOffset, start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphSeedOffset, pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param0",
-                        "Frequencia Warp",
+                        "Frequência Warp",
                         &app.graph_node_param0_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(2, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(0), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(0), pos, window, cx),
                         cx,
                     ))
-                    .child(render_numeric_slider(
+                    .child(render_number_field(
                         "graph-param1",
                         "Amplitude Warp",
                         &app.graph_node_param1_slider,
-                        |this, _, cx| this.toggle_graph_slider_config(3, cx),
+                        |this, start_x, _, _| this.start_number_field_scrub(NumberFieldTarget::GraphParam(1), start_x),
+                        |this, pos, window, cx| this.open_number_field_config(NumberFieldTarget::GraphParam(1), pos, window, cx),
                         cx,
                     ));
             }
             NoiseNodeKind::SubGraph => {
                 inspector = inspector
-                    .child(div().text_xs().text_color(rgb(0x9ca3af)).child("Subgrafo Alvo"))
+                    .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Subgrafo Alvo"))
                     .child(render_searchable_select(
                         &app.graph_node_subgraph_select,
                         "Selecionar subgrafo...",
@@ -2275,8 +2309,8 @@ fn render_right_panel(
                 inspector = inspector.child(
                     div()
                         .text_xs()
-                        .text_color(rgb(0x9ca3af))
-                        .child("Saida final do grafo (conecte o valor de entrada)."),
+                        .text_color(crate::ui::theme::studio_muted())
+                        .child("Saída final do grafo (conecte o valor de entrada)."),
                 );
             }
         }
@@ -2284,14 +2318,14 @@ fn render_right_panel(
         inspector = inspector.child(
             div()
                 .text_xs()
-                .text_color(rgb(0x9ca3af))
-                .child("Clique em um no no canvas para editar seus parametros."),
+                .text_color(crate::ui::theme::studio_muted())
+                .child("Clique em um nó no canvas para editar seus parâmetros."),
         );
     }
 
     let stats_text = match app.last_graph_preview_stats {
         Some((min_v, max_v, mean_v)) => {
-            format!("Min: {:.3} | Max: {:.3} | Media: {:.3}", min_v, max_v, mean_v)
+            format!("Mín: {:.3} | Máx: {:.3} | Média: {:.3}", min_v, max_v, mean_v)
         }
         None => "Sem preview compilado".to_string(),
     };
@@ -2301,7 +2335,7 @@ fn render_right_panel(
         .flex_col()
         .gap_3()
         .w_full()
-        .child(div().flex_shrink_0().child(Label::new("Inspetor de No").text_sm()))
+        .child(div().flex_shrink_0().child(Label::new("Inspetor de Nó").text_sm()))
         .child(div().flex_shrink_0().w_full().child(inspector))
         .child(div().flex_shrink_0().w_full().h(px(1.0)).bg(theme.border))
         .child(
@@ -2312,7 +2346,7 @@ fn render_right_panel(
                 .items_center()
                 .justify_between()
                 .w_full()
-                .child(Label::new("Visualizacao do Resultado").text_sm()),
+                .child(Label::new("Visualização do Resultado").text_sm()),
         )
         .child(
             div()
@@ -2327,7 +2361,7 @@ fn render_right_panel(
             div()
                 .flex_shrink_0()
                 .text_xs()
-                .text_color(rgb(0x9ca3af))
+                .text_color(crate::ui::theme::studio_muted())
                 .child(stats_text),
         );
 
@@ -2345,7 +2379,7 @@ fn render_right_panel(
                 .gap_1()
                 .p_2()
                 .rounded_sm()
-                .bg(rgb(0x161c26))
+                .bg(crate::ui::theme::studio_surface())
                 .border_1()
                 .border_color(theme.border)
                 .child(
@@ -2357,8 +2391,8 @@ fn render_right_panel(
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x93c5fd))
-                                .child("Editor de Nos"),
+                                .text_color(crate::ui::theme::studio_info())
+                                .child("Editor de Nós"),
                         )
                         .child(
                             Button::new("graph-swap-nodes-center")
@@ -2372,8 +2406,8 @@ fn render_right_panel(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(0x9ca3af))
-                        .child(format!("{} nos · {} conexoes", node_count, conn_count)),
+                        .text_color(crate::ui::theme::studio_muted())
+                        .child(format!("{} nós · {} conexões", node_count, conn_count)),
                 ),
         );
     }
@@ -2391,7 +2425,7 @@ fn render_right_panel(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x93c5fd))
+                            .text_color(crate::ui::theme::studio_info())
                             .child("Preview 3D Voxel (128x128)"),
                     )
                     .child(
@@ -2402,7 +2436,7 @@ fn render_right_panel(
                             .gap_1()
                             .child(
                                 Button::new("graph-reset-cam")
-                                    .label("Reset Cam")
+                                    .label("Reset câmera")
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.graph_chunk_camera =
@@ -2437,7 +2471,7 @@ fn render_right_panel(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x93c5fd))
+                            .text_color(crate::ui::theme::studio_info())
                             .child("Mapa 2D & Corte"),
                     )
                     .child(
@@ -2455,7 +2489,7 @@ fn render_right_panel(
                     .w_full()
                     .h(px(185.0))
                     .rounded_sm()
-                    .bg(rgb(0x0d1117))
+                    .bg(crate::ui::theme::studio_field())
                     .border_1()
                     .border_color(theme.border)
                     .overflow_hidden()
@@ -2467,7 +2501,7 @@ fn render_right_panel(
                 div()
                     .flex_shrink_0()
                     .text_xs()
-                    .text_color(rgb(0x9ca3af))
+                    .text_color(crate::ui::theme::studio_muted())
                     .child("Corte Transversal 1D"),
             )
             .child(
@@ -2476,7 +2510,7 @@ fn render_right_panel(
                     .w_full()
                     .h(px(84.0))
                     .rounded_sm()
-                    .bg(rgb(0x0d1117))
+                    .bg(crate::ui::theme::studio_field())
                     .border_1()
                     .border_color(theme.border)
                     .overflow_hidden()
@@ -2531,8 +2565,8 @@ fn paint_canvas_grid(bounds: Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &
         }
     };
 
-    draw_lines(minor_step, rgb(0x19202c), 1.0, window);
-    draw_lines(major_step, rgb(0x232d3f), 1.3, window);
+    draw_lines(minor_step, crate::ui::theme::studio_grid_minor().into(), 1.0, window);
+    draw_lines(major_step, crate::ui::theme::studio_grid_major().into(), 1.3, window);
 }
 
 fn paint_bezier_wire(
@@ -2663,10 +2697,10 @@ fn node_summary_lines(node: &NoiseGraphNode) -> Vec<String> {
             format!("In: [{:.2}, {:.2}]", node.param0, node.param1),
             format!("Out: [{:.2}, {:.2}]", node.param2, node.param3),
         ],
-        NoiseNodeKind::Interpolate => vec![format!("Alpha padrao: {:.2}", node.param0)],
+        NoiseNodeKind::Interpolate => vec![format!("Alpha padrão: {:.2}", node.param0)],
         NoiseNodeKind::ThresholdGate => vec![
             format!("Threshold: {:.2}", node.param0),
-            format!("Suavizacao: {:.2}", node.param1),
+            format!("Suavização: {:.2}", node.param1),
         ],
         NoiseNodeKind::SmoothSelect => vec![
             format!("Threshold: {:.2}", node.param0),
@@ -2685,7 +2719,7 @@ fn node_summary_lines(node: &NoiseGraphNode) -> Vec<String> {
             "Target: {}",
             node.subgraph_id.as_deref().unwrap_or("(nenhum)")
         )],
-        NoiseNodeKind::Output => vec!["Saida final do grafo".to_string()],
+        NoiseNodeKind::Output => vec!["Saída final do grafo".to_string()],
     }
 }
 
@@ -2709,22 +2743,7 @@ fn node_kind_title(kind: NoiseNodeKind) -> &'static str {
 }
 
 fn node_header_color(kind: NoiseNodeKind) -> Rgba {
-    match kind {
-        NoiseNodeKind::Noise2D => rgb(0x2563eb),
-        NoiseNodeKind::Constant => rgb(0x4b5563),
-        NoiseNodeKind::ContextInput => rgb(0x0f766e),
-        NoiseNodeKind::MathUnary
-        | NoiseNodeKind::MathBinary
-        | NoiseNodeKind::Remap
-        | NoiseNodeKind::Interpolate
-        | NoiseNodeKind::ThresholdGate
-        | NoiseNodeKind::SmoothSelect
-        | NoiseNodeKind::Clamp => rgb(0x7c3aed),
-        NoiseNodeKind::Terrace => rgb(0xa855f7),
-        NoiseNodeKind::DomainWarp => rgb(0xd97706),
-        NoiseNodeKind::SubGraph => rgb(0x0891b2),
-        NoiseNodeKind::Output => rgb(0x059669),
-    }
+    crate::ui::theme::graph_node_accent(kind).into()
 }
 
 fn paint_selection_box(
@@ -2743,7 +2762,7 @@ fn paint_selection_box(
         point(bounds.origin.x + px(min_x), bounds.origin.y + px(min_y)),
         size(px(width), px(height)),
     );
-    window.paint_quad(gpui::fill(rect, rgba(0x3b82f633)));
+    window.paint_quad(gpui::fill(rect, crate::ui::theme::studio_selection_box_fill()));
 
     let mut border = PathBuilder::stroke(px(1.5));
     border.move_to(point(bounds.origin.x + px(min_x), bounds.origin.y + px(min_y)));
@@ -2752,7 +2771,7 @@ fn paint_selection_box(
     border.line_to(point(bounds.origin.x + px(min_x), bounds.origin.y + px(max_y)));
     border.line_to(point(bounds.origin.x + px(min_x), bounds.origin.y + px(min_y)));
     if let Ok(path) = border.build() {
-        window.paint_path(path, rgb(0x60a5fa));
+        window.paint_path(path, crate::ui::theme::studio_accent());
     }
 }
 
@@ -2775,9 +2794,9 @@ fn output_pin_type(kind: NoiseNodeKind) -> PinDataType {
 
 fn pin_type_color(pin_type: PinDataType) -> Rgba {
     match pin_type {
-        PinDataType::Float => rgb(0x38bdf8),
-        PinDataType::Vec2 => rgb(0xf59e0b),
-        PinDataType::Mask => rgb(0x34d399),
+        PinDataType::Float => crate::ui::theme::studio_info().into(),
+        PinDataType::Vec2 => crate::ui::theme::studio_accent().into(),
+        PinDataType::Mask => crate::ui::theme::studio_ok().into(),
     }
 }
 

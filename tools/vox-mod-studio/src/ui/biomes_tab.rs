@@ -1,20 +1,31 @@
+use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::Input;
-use gpui_kit::component::label::Label;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::gl_renderer::OrbitCamera;
 use crate::model::{BiomeAsset, BiomeNoiseLayerSpec, BiomeStructureSpawn, NoiseOp, NoiseType};
-use crate::noise_preview::{NoiseColorMap, NoisePreviewMode};
-use crate::ui::app_shell::{DragMode, VoxModStudioApp};
+use crate::noise_preview::NoisePreviewMode;
+use crate::ui::app_shell::{
+    ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
+};
+use crate::ui::controls::{
+    ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
+    render_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
+    render_workspace_toolbar,
+};
+use crate::ui::theme::{
+    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, studio_border, studio_danger, studio_field,
+    studio_muted, studio_raised, studio_surface, studio_text,
+};
 
 pub fn render_biomes_tab(
     app: &mut VoxModStudioApp,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<VoxModStudioApp>,
 ) -> impl IntoElement {
-    let theme = cx.theme().clone();
     let selected_idx = app
         .selected_biome_index
         .min(app.project.biomes.len().saturating_sub(1));
@@ -24,16 +35,22 @@ pub fn render_biomes_tab(
         .value()
         .to_string()
         .to_lowercase();
-    let filtered_biomes: Vec<(usize, String)> = app
+    let biome_rows: Vec<ListPanelRow> = app
         .project
         .biomes
         .iter()
         .enumerate()
         .filter(|(_, b)| biome_filter.is_empty() || b.name.to_lowercase().contains(&biome_filter))
-        .map(|(i, b)| (i, b.name.clone()))
+        .map(|(i, b)| ListPanelRow {
+            index: i,
+            label: b.name.clone(),
+            badge: None,
+            thumbnail: None,
+            swatch: None,
+            selected: i == selected_idx,
+        })
         .collect();
 
-    let block_names: Vec<String> = app.project.blocks.iter().map(|b| b.name.clone()).collect();
     let structure_names = app.project.all_structure_names();
     let current_biome = app.project.biomes.get(selected_idx).cloned();
     let img_2d = app.noise_2d_cache.image();
@@ -43,505 +60,493 @@ pub fn render_biomes_tab(
         .last_noise_stats
         .map(|(min_h, mean_h, max_h)| {
             format!(
-                "Altura: min={:.1} | med={:.1} | max={:.1}",
+                "Altura: mín={:.1} · méd={:.1} · máx={:.1}",
                 min_h, mean_h, max_h
             )
         })
-        .unwrap_or_else(|| "Calculando ruido...".to_string());
+        .unwrap_or_else(|| "Calculando ruído…".to_string());
 
-    div()
+    let nav_width = app.layout_prefs.nav_width;
+    let inspector_width = app.layout_prefs.inspector_width;
+    let inspector_collapsed = app.effective_inspector_collapsed(window);
+    let dock_height = app.effective_dock_height(window);
+    let dock_collapsed = app.layout_prefs.dock_collapsed;
+
+    let scope_index = match app.noise_params.mode {
+        NoisePreviewMode::IsolatedBiome | NoisePreviewMode::SelectedGraph => 0,
+        NoisePreviewMode::MultiBiomeWorld => 1,
+    };
+
+    let toolbar = render_workspace_toolbar(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .gap(px(SPACE_2))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(studio_muted())
+                    .child("Escopo"),
+            )
+            .child(render_segmented(
+                "bio-scope",
+                &[("iso", "Bioma Isolado"), ("multi", "Multi-Bioma")],
+                scope_index,
+                |this, idx, _, cx| {
+                    this.noise_params.mode = if idx == 0 {
+                        NoisePreviewMode::IsolatedBiome
+                    } else {
+                        NoisePreviewMode::MultiBiomeWorld
+                    };
+                    this.noise_dirty = true;
+                    cx.notify();
+                },
+                cx,
+            ))
+            .child(
+                div()
+                    .w(px(170.0))
+                    .child(render_searchable_select(&app.biome_color_map_select, "Cores")),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("bio-reset-cam")
+                    .label("Reset câmera")
+                    .h(px(28.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();
+                        this.biome_chunk_render_dirty = true;
+                        cx.notify();
+                    })),
+            )
+            .child(render_icon_button(
+                "bio-noise-cam-overflow",
+                IconName::Ellipsis,
+                "Parâmetros da câmera de ruído",
+                matches!(app.active_popover, Some(ActivePopover::BiomeNoiseCamera { .. })),
+                false,
+                |this, _, cx| {
+                    this.active_popover = Some(ActivePopover::BiomeNoiseCamera {
+                        pos: gpui_kit::point(px(620.0), px(80.0)),
+                    });
+                    cx.notify();
+                },
+                cx,
+            )),
+    );
+
+    let dock_header_controls = div()
         .flex()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .gap(px(SPACE_2))
+        .child(
+            div()
+                .text_xs()
+                .text_color(studio_muted())
+                .child(stats_text),
+        )
+        .child(div().flex_1())
+        .child(
+            Button::new("layer-add")
+                .label("+ Camada")
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let idx = this
+                        .selected_biome_index
+                        .min(this.project.biomes.len().saturating_sub(1));
+                    if let Some(biome) = this.project.biomes.get_mut(idx) {
+                        biome.layers.push(BiomeNoiseLayerSpec {
+                            name: format!("camada_{}", biome.layers.len() + 1),
+                            noise_type: NoiseType::Simplex,
+                            op: NoiseOp::Add,
+                            amplitude: 8.0,
+                            frequency: 0.015,
+                            octaves: 3,
+                        });
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        this.sync_biome_dynamic_inputs(window, cx);
+                        cx.notify();
+                    }
+                })),
+        );
+
+    let dock_body = current_biome
+        .as_ref()
+        .map(|biome| render_noise_layers_dock(app, biome, cx).into_any_element())
+        .unwrap_or_else(|| div().into_any_element());
+
+    let mut root = div()
+        .flex()
+        .flex_row()
         .size_full()
-        .gap_3()
-        .p_3()
         .overflow_hidden()
         .child(
             div()
-                .flex()
-                .flex_col()
-                .w(px(220.0))
-                .gap_2()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .child(Label::new("Biomas do Mod").text_sm())
-                .child(Input::new(&app.biome_filter_input))
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(Button::new("bio-add").primary().label("+ Novo").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                let default_blk = this
-                                    .project
-                                    .blocks
-                                    .first()
-                                    .map(|b| b.name.clone())
-                                    .unwrap_or_else(|| "grama".to_string());
-                                let name = format!("bioma_{}", this.project.biomes.len() + 1);
-                                this.project
-                                    .biomes
-                                    .push(BiomeAsset::default_new(name, default_blk));
-                                this.selected_biome_index = this.project.biomes.len() - 1;
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                this.sync_inputs(window, cx);
-                                this.sync_biome_dynamic_inputs(window, cx);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(Button::new("bio-del").label("X").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                if this.project.biomes.len() > 1
-                                    && this.selected_biome_index < this.project.biomes.len()
-                                {
-                                    this.project.biomes.remove(this.selected_biome_index);
-                                    this.selected_biome_index = this
-                                        .selected_biome_index
-                                        .min(this.project.biomes.len().saturating_sub(1));
-                                    this.mark_project_dirty();
-                                    this.mark_biome_visuals_dirty();
-                                    this.sync_inputs(window, cx);
-                                    this.sync_biome_dynamic_inputs(window, cx);
-                                    cx.notify();
-                                }
-                            },
-                        ))),
-                )
-                .child(
-                    div()
-                        .id("biomes-list-scroll")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .gap_1()
-                        .overflow_y_scroll()
-                        .children(filtered_biomes.into_iter().map(|(idx, name)| {
-                            let btn = Button::new(("bio-item", idx)).label(name);
-                            let btn = if idx == selected_idx {
-                                btn.primary()
-                            } else {
-                                btn
-                            };
-                            btn.on_click(cx.listener(move |this, _, window, cx| {
-                                this.selected_biome_index = idx;
-                                this.mark_biome_visuals_dirty();
-                                this.sync_inputs(window, cx);
-                                this.sync_biome_dynamic_inputs(window, cx);
-                                cx.notify();
-                            }))
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .id("biome-center-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .gap_3()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_3()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.secondary)
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .child(
-                                    Label::new("Visualizacao do Ruido & Chunk 3D 128x128")
-                                        .text_sm(),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_1()
-                                        .child(
-                                            Button::new("bio-save-edits")
-                                                .primary()
-                                                .label("Salvar Edicoes")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.save_biomes_edits();
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("bio-discard-edits")
-                                                .label("Descartar Edicoes")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.discard_biomes_edits(window, cx);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(labeled_input("Seed", &app.noise_seed_input, 90.0))
-                                .child(labeled_input("Cam X", &app.noise_cam_x_input, 80.0))
-                                .child(labeled_input("Cam Z", &app.noise_cam_z_input, 80.0))
-                                .child(labeled_input("Escala", &app.noise_scale_input, 70.0))
-                                .child(
-                                    Button::new("noise-mode-iso")
-                                        .label("Bioma Isolado")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.noise_params.mode =
-                                                NoisePreviewMode::IsolatedBiome;
-                                            this.mark_biome_visuals_dirty();
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("noise-mode-multi")
-                                        .label("Multi-Bioma")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.noise_params.mode =
-                                                NoisePreviewMode::MultiBiomeWorld;
-                                            this.mark_biome_visuals_dirty();
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("noise-cmap-topo")
-                                        .label("Topografico")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.noise_params.color_map =
-                                                NoiseColorMap::Topographic;
-                                            this.noise_dirty = true;
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(Button::new("noise-cmap-gray").label("Cinza").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.noise_params.color_map = NoiseColorMap::Grayscale;
-                                        this.noise_dirty = true;
-                                        cx.notify();
-                                    }),
-                                )),
-                        )
-                        .child(Label::new(stats_text).text_xs())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_3()
-                                .items_start()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(Label::new("Mapa 2D + Corte 1D").text_xs())
-                                        .child(
-                                            div()
-                                                .w(px(256.0))
-                                                .h(px(200.0))
-                                                .border_1()
-                                                .border_color(theme.border)
-                                                .children(img_2d.map(|im| img(im).size_full())),
-                                        )
-                                        .child(
-                                            div()
-                                                .w(px(256.0))
-                                                .h(px(76.0))
-                                                .border_1()
-                                                .border_color(theme.border)
-                                                .children(img_cross.map(|im| img(im).size_full())),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .justify_between()
-                                                .items_center()
-                                                .child(
-                                                    Label::new("Preview 3D Chunk 128x128")
-                                                        .text_xs(),
-                                                )
-                                                .child(
-                                                    Button::new("bio-chunk-reset")
-                                                        .label("Reset Cam")
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.biome_chunk_camera =
-                                                                OrbitCamera::for_biome_chunk_128();
-                                                            this.biome_chunk_render_dirty = true;
-                                                            cx.notify();
-                                                        })),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("biome-chunk-gl-viewport")
-                                                .w(px(360.0))
-                                                .h(px(280.0))
-                                                .rounded_sm()
-                                                .overflow_hidden()
-                                                .border_1()
-                                                .border_color(theme.border)
-                                                .bg(rgb(0x161b26))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(
-                                                        |this, event: &MouseDownEvent, _, _| {
-                                                            this.drag_mode =
-                                                                if event.modifiers.shift {
-                                                                    DragMode::PanBiomeChunk
-                                                                } else {
-                                                                    DragMode::OrbitBiomeChunk
-                                                                };
-                                                            this.last_pointer_pos =
-                                                                Some(event.position);
-                                                        },
-                                                    ),
-                                                )
-                                                .on_mouse_down(
-                                                    MouseButton::Right,
-                                                    cx.listener(
-                                                        |this, event: &MouseDownEvent, _, _| {
-                                                            this.drag_mode =
-                                                                DragMode::PanBiomeChunk;
-                                                            this.last_pointer_pos =
-                                                                Some(event.position);
-                                                        },
-                                                    ),
-                                                )
-                                                .on_mouse_up(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _, _| {
-                                                        this.drag_mode = DragMode::None;
-                                                        this.last_pointer_pos = None;
-                                                    }),
-                                                )
-                                                .on_mouse_up(
-                                                    MouseButton::Right,
-                                                    cx.listener(|this, _, _, _| {
-                                                        this.drag_mode = DragMode::None;
-                                                        this.last_pointer_pos = None;
-                                                    }),
-                                                )
-                                                .on_mouse_move(cx.listener(
-                                                    |this, event: &MouseMoveEvent, _, cx| {
-                                                        match this.drag_mode {
-                                                            DragMode::OrbitBiomeChunk => {
-                                                                if let Some(prev) =
-                                                                    this.last_pointer_pos
-                                                                {
-                                                                    let dx: f32 =
-                                                                        (event.position.x - prev.x)
-                                                                            .into();
-                                                                    let dy: f32 =
-                                                                        (event.position.y - prev.y)
-                                                                            .into();
-                                                                    this.biome_chunk_camera
-                                                                        .orbit(dx, dy);
-                                                                    this.biome_chunk_render_dirty =
-                                                                        true;
-                                                                    cx.notify();
-                                                                }
-                                                                this.last_pointer_pos =
-                                                                    Some(event.position);
-                                                            }
-                                                            DragMode::PanBiomeChunk => {
-                                                                if let Some(prev) =
-                                                                    this.last_pointer_pos
-                                                                {
-                                                                    let dx: f32 =
-                                                                        (event.position.x - prev.x)
-                                                                            .into();
-                                                                    let dy: f32 =
-                                                                        (event.position.y - prev.y)
-                                                                            .into();
-                                                                    this.biome_chunk_camera
-                                                                        .pan(dx, dy);
-                                                                    this.biome_chunk_render_dirty =
-                                                                        true;
-                                                                    cx.notify();
-                                                                }
-                                                                this.last_pointer_pos =
-                                                                    Some(event.position);
-                                                            }
-                                                            _ => {}
-                                                        }
-                                                    },
-                                                ))
-                                                .on_scroll(cx.listener(
-                                                    |this, event: &ScrollEvent, _, cx| {
-                                                        let delta_y: f32 = match event.delta {
-                                                            ScrollDelta::Lines(p) => p.y,
-                                                            ScrollDelta::Pixels(p) => {
-                                                                f32::from(p.y) / 40.0
-                                                            }
-                                                        };
-                                                        this.biome_chunk_camera.zoom(delta_y);
-                                                        this.biome_chunk_render_dirty = true;
-                                                        cx.notify();
-                                                    },
-                                                ))
-                                                .children(
-                                                    img_chunk_3d.map(|im| img(im).size_full()),
-                                                ),
-                                        ),
-                                ),
-                        ),
-                )
-                .child(render_noise_layers_panel(app, current_biome.as_ref(), cx)),
-        )
-        .child(
-            div()
-                .id("biome-props-scroll")
-                .flex()
-                .flex_col()
-                .w(px(370.0))
-                .gap_3()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .overflow_y_scroll()
-                .child(render_biome_properties(
-                    app,
-                    current_biome.as_ref(),
-                    &block_names,
-                    &structure_names,
+                .w(px(nav_width))
+                .h_full()
+                .flex_none()
+                .child(render_list_panel(
+                    "biomes",
+                    "Biomas",
+                    app.project.biomes.len(),
+                    "Novo bioma",
+                    &app.biome_filter_input,
+                    "Nenhum bioma corresponde.",
+                    biome_rows,
+                    !biome_filter.is_empty(),
+                    |this, window, cx| {
+                        let default_blk = this
+                            .project
+                            .blocks
+                            .first()
+                            .map(|b| b.name.clone())
+                            .unwrap_or_else(|| "grama".to_string());
+                        let name = format!("bioma_{}", this.project.biomes.len() + 1);
+                        this.project
+                            .biomes
+                            .push(BiomeAsset::default_new(name, default_blk));
+                        this.selected_biome_index = this.project.biomes.len() - 1;
+                        this.mark_project_dirty();
+                        this.mark_biome_visuals_dirty();
+                        this.sync_inputs(window, cx);
+                        this.sync_biome_dynamic_inputs(window, cx);
+                        cx.notify();
+                    },
+                    |this, idx, window, cx| {
+                        this.selected_biome_index = idx;
+                        this.mark_biome_visuals_dirty();
+                        this.sync_inputs(window, cx);
+                        this.sync_biome_dynamic_inputs(window, cx);
+                        cx.notify();
+                    },
+                    |this, idx, pos, _, cx| {
+                        this.selected_biome_index = idx;
+                        this.active_popover = None;
+                        this.list_context_menu = Some(ListContextMenu {
+                            kind: ListCollectionKind::Biomes,
+                            index: idx,
+                            pos,
+                        });
+                        cx.notify();
+                    },
                     cx,
                 )),
         )
-}
-
-fn render_noise_layers_panel(
-    app: &VoxModStudioApp,
-    biome: Option<&BiomeAsset>,
-    cx: &mut Context<VoxModStudioApp>,
-) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let Some(biome) = biome else {
-        return div().child(Label::new("Nenhum bioma selecionado"));
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
+        .child(render_vertical_resize_handle(
+            "biomes-nav-resize",
+            |this, start_x, _, _| this.start_nav_resize(start_x),
+            cx,
+        ))
         .child(
             div()
                 .flex()
-                .justify_between()
-                .items_center()
-                .child(Label::new(format!(
-                    "Micro-Relevo do Bioma ({} camadas de detalhe sobre o relevo global)",
-                    biome.layers.len()
-                )))
-                .child(
-                    Button::new("layer-add")
-                        .primary()
-                        .label("+ Camada")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
-                            {
-                                let next_idx = b.layers.len() + 1;
-                                b.layers.push(BiomeNoiseLayerSpec {
-                                    name: format!("Camada {}", next_idx),
-                                    ..BiomeNoiseLayerSpec::default()
-                                });
-                                this.mark_project_dirty();
-                                this.mark_biome_visuals_dirty();
-                                this.sync_biome_dynamic_inputs(window, cx);
-                                cx.notify();
-                            }
-                        })),
-                ),
-        )
-        .children(biome.layers.iter().enumerate().map(|(lidx, layer)| {
-            let inputs_opt = app.biome_layer_inputs.get(lidx);
-            div()
-                .flex()
                 .flex_col()
-                .gap_2()
-                .p_2()
-                .rounded_sm()
-                .bg(theme.background)
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_hidden()
+                .child(toolbar)
                 .child(
                     div()
                         .flex()
+                        .flex_row()
+                        .flex_1()
+                        .min_h_0()
+                        .p(px(SPACE_2))
+                        .gap(px(SPACE_2))
+                        .bg(studio_field())
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .gap(px(SPACE_2))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(RADIUS_CONTROL))
+                                        .border_1()
+                                        .border_color(studio_border())
+                                        .overflow_hidden()
+                                        .when_some(img_2d, |el, img_arc| {
+                                            el.child(img(img_arc).max_w_full().max_h_full())
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(84.0))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(RADIUS_CONTROL))
+                                        .border_1()
+                                        .border_color(studio_border())
+                                        .overflow_hidden()
+                                        .when_some(img_cross, |el, img_arc| {
+                                            el.child(img(img_arc).max_w_full().max_h_full())
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("biome-chunk-gl-viewport")
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(RADIUS_CONTROL))
+                                .border_1()
+                                .border_color(studio_border())
+                                .overflow_hidden()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                        this.drag_mode = DragMode::OrbitBiomeChunk;
+                                        this.last_pointer_pos = Some(event.position);
+                                    }),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                        this.drag_mode = DragMode::PanBiomeChunk;
+                                        this.last_pointer_pos = Some(event.position);
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                    if let Some(prev) = this.last_pointer_pos {
+                                        let dx = f32::from(event.position.x - prev.x);
+                                        let dy = f32::from(event.position.y - prev.y);
+                                        if this.drag_mode == DragMode::OrbitBiomeChunk {
+                                            this.biome_chunk_camera.yaw += dx * 0.01;
+                                            this.biome_chunk_camera.pitch =
+                                                (this.biome_chunk_camera.pitch + dy * 0.01)
+                                                    .clamp(-1.45, 1.45);
+                                            this.last_pointer_pos = Some(event.position);
+                                            this.biome_chunk_render_dirty = true;
+                                            cx.notify();
+                                        } else if this.drag_mode == DragMode::PanBiomeChunk {
+                                            let right = this.biome_chunk_camera.yaw.cos();
+                                            let forward = this.biome_chunk_camera.yaw.sin();
+                                            let scale = this.biome_chunk_camera.distance * 0.0025;
+                                            this.biome_chunk_camera.target.x -=
+                                                (dx * right - dy * forward) * scale;
+                                            this.biome_chunk_camera.target.y += dy * scale;
+                                            this.last_pointer_pos = Some(event.position);
+                                            this.biome_chunk_render_dirty = true;
+                                            cx.notify();
+                                        }
+                                    }
+                                }))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, _| {
+                                        if this.drag_mode == DragMode::OrbitBiomeChunk {
+                                            this.drag_mode = DragMode::None;
+                                            this.last_pointer_pos = None;
+                                        }
+                                    }),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Right,
+                                    cx.listener(|this, _, _, _| {
+                                        if this.drag_mode == DragMode::PanBiomeChunk {
+                                            this.drag_mode = DragMode::None;
+                                            this.last_pointer_pos = None;
+                                        }
+                                    }),
+                                )
+                                .on_scroll_wheel(cx.listener(
+                                    |this, event: &ScrollWheelEvent, _, cx| {
+                                        let delta_y = match event.delta {
+                                            ScrollDelta::Lines(p) => p.y,
+                                            ScrollDelta::Pixels(p) => f32::from(p.y) / 24.0,
+                                        };
+                                        this.biome_chunk_camera.distance =
+                                            (this.biome_chunk_camera.distance - delta_y * 6.0)
+                                                .clamp(24.0, 260.0);
+                                        this.biome_chunk_render_dirty = true;
+                                        cx.notify();
+                                    },
+                                ))
+                                .when_some(img_chunk_3d, |el, img_arc| {
+                                    el.child(img(img_arc).max_w_full().max_h_full())
+                                }),
+                        ),
+                )
+                .child(render_bottom_dock(
+                    "biomes-layers",
+                    "Camadas de Ruído",
+                    dock_height,
+                    dock_collapsed,
+                    dock_header_controls,
+                    dock_body,
+                    |this, start_y, _, _| this.start_dock_resize(start_y),
+                    |this, _, cx| this.toggle_dock_collapsed(cx),
+                    cx,
+                )),
+        );
+
+    if !inspector_collapsed {
+        root = root
+            .child(render_vertical_resize_handle(
+                "biomes-inspector-resize",
+                |this, start_x, _, _| this.start_inspector_resize(start_x),
+                cx,
+            ))
+            .child(
+                div()
+                    .id("biome-props-scroll")
+                    .flex()
+                    .flex_col()
+                    .w(px(inspector_width))
+                    .h_full()
+                    .flex_none()
+                    .bg(studio_surface())
+                    .overflow_y_scroll()
+                    .when_some(current_biome, |el, biome| {
+                        el.child(render_biome_inspector(
+                            app,
+                            &biome,
+                            &structure_names,
+                            cx,
+                        ))
+                    }),
+            );
+    }
+
+    root
+}
+
+fn render_noise_layers_dock(
+    app: &mut VoxModStudioApp,
+    biome: &BiomeAsset,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    let mono = cx.theme().mono_font_family.clone();
+    div()
+        .id("biome-layers-scroll")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap(px(SPACE_2))
+        .overflow_y_scroll()
+        .children(biome.layers.iter().enumerate().map(|(layer_idx, layer)| {
+            let layer_inputs = app.biome_layer_inputs.get(layer_idx);
+            let type_idx = match layer.noise_type {
+                NoiseType::Simplex => 0,
+                NoiseType::Perlin => 1,
+                NoiseType::Cellular => 2,
+            };
+            let op_idx = match layer.op {
+                NoiseOp::Add => 0,
+                NoiseOp::Subtract => 1,
+            };
+
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .p(px(SPACE_2))
+                .gap(px(SPACE_2))
+                .rounded(px(RADIUS_CONTROL))
+                .border_1()
+                .border_color(studio_border())
+                .bg(studio_raised())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .children(inputs_opt.map(|inp| div().flex_1().child(Input::new(&inp.name))))
+                        .gap(px(SPACE_2))
                         .child(
-                            Button::new(("layer-type", lidx))
-                                .label(layer.noise_type.as_str().to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(l) = this
-                                        .project
-                                        .biomes
-                                        .get_mut(this.selected_biome_index)
-                                        .and_then(|b| b.layers.get_mut(lidx))
-                                    {
-                                        l.noise_type = match l.noise_type {
-                                            NoiseType::Simplex => NoiseType::Perlin,
-                                            NoiseType::Perlin => NoiseType::Cellular,
-                                            NoiseType::Cellular => NoiseType::Simplex,
-                                        };
-                                        this.mark_project_dirty();
-                                        this.mark_biome_visuals_dirty();
-                                        cx.notify();
-                                    }
-                                })),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(if let Some(inputs) = layer_inputs {
+                                    Input::new(&inputs.name).into_any_element()
+                                } else {
+                                    div()
+                                        .text_xs()
+                                        .text_color(studio_text())
+                                        .child(layer.name.clone())
+                                        .into_any_element()
+                                }),
                         )
+                        .child(render_segmented(
+                            &format!("layer-type-{}", layer_idx),
+                            &[("smp", "Simplex"), ("prl", "Perlin"), ("cel", "Cellular")],
+                            type_idx,
+                            move |this, idx, _, cx| {
+                                let biome_idx = this
+                                    .selected_biome_index
+                                    .min(this.project.biomes.len().saturating_sub(1));
+                                if let Some(biome_ref) = this.project.biomes.get_mut(biome_idx)
+                                    && let Some(l) = biome_ref.layers.get_mut(layer_idx)
+                                {
+                                    l.noise_type = match idx {
+                                        0 => NoiseType::Simplex,
+                                        1 => NoiseType::Perlin,
+                                        _ => NoiseType::Cellular,
+                                    };
+                                    this.mark_project_dirty();
+                                    this.mark_biome_visuals_dirty();
+                                    cx.notify();
+                                }
+                            },
+                            cx,
+                        ))
+                        .child(render_segmented(
+                            &format!("layer-op-{}", layer_idx),
+                            &[("add", "Add"), ("sub", "Subtract")],
+                            op_idx,
+                            move |this, idx, _, cx| {
+                                let biome_idx = this
+                                    .selected_biome_index
+                                    .min(this.project.biomes.len().saturating_sub(1));
+                                if let Some(biome_ref) = this.project.biomes.get_mut(biome_idx)
+                                    && let Some(l) = biome_ref.layers.get_mut(layer_idx)
+                                {
+                                    l.op = if idx == 0 {
+                                        NoiseOp::Add
+                                    } else {
+                                        NoiseOp::Subtract
+                                    };
+                                    this.mark_project_dirty();
+                                    this.mark_biome_visuals_dirty();
+                                    cx.notify();
+                                }
+                            },
+                            cx,
+                        ))
                         .child(
-                            Button::new(("layer-op", lidx))
-                                .label(layer.op.as_str().to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(l) = this
-                                        .project
-                                        .biomes
-                                        .get_mut(this.selected_biome_index)
-                                        .and_then(|b| b.layers.get_mut(lidx))
-                                    {
-                                        l.op = match l.op {
-                                            NoiseOp::Add => NoiseOp::Subtract,
-                                            NoiseOp::Subtract => NoiseOp::Add,
-                                        };
-                                        this.mark_project_dirty();
-                                        this.mark_biome_visuals_dirty();
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new(("layer-del", lidx))
-                                .label("X")
+                            Button::new(SharedString::from(format!("layer-del-{}", layer_idx)))
+                                .ghost()
+                                .label("Excluir")
+                                .text_color(studio_danger())
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(b) =
-                                        this.project.biomes.get_mut(this.selected_biome_index)
-                                        && lidx < b.layers.len()
+                                    let biome_idx = this
+                                        .selected_biome_index
+                                        .min(this.project.biomes.len().saturating_sub(1));
+                                    if let Some(biome_ref) = this.project.biomes.get_mut(biome_idx)
+                                        && biome_ref.layers.len() > 1
+                                        && layer_idx < biome_ref.layers.len()
                                     {
-                                        b.layers.remove(lidx);
+                                        biome_ref.layers.remove(layer_idx);
                                         this.mark_project_dirty();
                                         this.mark_biome_visuals_dirty();
                                         this.sync_biome_dynamic_inputs(window, cx);
@@ -549,425 +554,378 @@ fn render_noise_layers_panel(
                                     }
                                 })),
                         ),
-                )
-                .children(inputs_opt.map(|inp| {
+                );
+
+            if let Some(inputs) = layer_inputs {
+                card = card.child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(labeled_input("Amp", &inp.amplitude, 80.0))
-                        .child(labeled_input("Freq", &inp.frequency, 90.0))
-                        .child(labeled_input("Oct (1..8)", &inp.octaves, 65.0))
-                }))
+                        .flex_row()
+                        .gap(px(SPACE_2))
+                        .child(labeled_input("Amp", &inputs.amplitude, mono.clone()))
+                        .child(labeled_input("Freq", &inputs.frequency, mono.clone()))
+                        .child(labeled_input("Oct (1..8)", &inputs.octaves, mono.clone())),
+                );
+            }
+            card
         }))
 }
 
-fn render_biome_properties(
-    app: &VoxModStudioApp,
-    biome: Option<&BiomeAsset>,
-    block_names: &[String],
+fn render_biome_inspector(
+    app: &mut VoxModStudioApp,
+    biome: &BiomeAsset,
     structure_names: &[String],
     cx: &mut Context<VoxModStudioApp>,
 ) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let Some(biome) = biome else {
-        return div().child(Label::new("Selecione um bioma"));
-    };
-
-    let cycle_block = |current: &str| -> String {
-        if block_names.is_empty() {
-            return current.to_string();
-        }
-        let pos = block_names
-            .iter()
-            .position(|b| b == current)
-            .map(|i| (i + 1) % block_names.len())
-            .unwrap_or(0);
-        block_names[pos].clone()
-    };
-
-    let next_surface = cycle_block(&biome.surface_block);
-    let next_sub = cycle_block(&biome.subsurface_block);
-    let next_deep = cycle_block(&biome.deep_block);
-    let next_plant = match &biome.plant_block {
-        None => block_names.first().cloned(),
-        Some(curr) => {
-            let idx = block_names.iter().position(|b| b == curr);
-            match idx {
-                Some(i) if i + 1 < block_names.len() => Some(block_names[i + 1].clone()),
-                _ => None,
-            }
-        }
-    };
-    let default_struct = structure_names
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "stone_monolith".to_string());
+    let mono = cx.theme().mono_font_family.clone();
+    let climate_collapsed = app.is_section_collapsed("biome-climate");
+    let blocks_collapsed = app.is_section_collapsed("biome-blocks");
+    let slang_collapsed = app.is_section_collapsed("biome-slang");
+    let spawns_collapsed = app.is_section_collapsed("biome-spawns");
 
     div()
         .flex()
         .flex_col()
-        .gap_3()
-        .child(Label::new("Nome do Bioma").text_xs())
-        .child(Input::new(&app.biome_name_input))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(labeled_input("Temp (-1..1)", &app.biome_temp_input, 90.0))
-                .child(labeled_input("Umid (-1..1)", &app.biome_hum_input, 90.0))
-                .child(labeled_input(
-                    "Altura Base",
-                    &app.biome_base_height_input,
-                    90.0,
-                ))
-                .child(labeled_input("Sub Prof.", &app.biome_sub_depth_input, 80.0))
-                .child(labeled_input(
-                    "Alt. Ideal",
-                    &app.biome_ideal_height_input,
-                    85.0,
-                ))
-                .child(labeled_input(
-                    "Peso Alt.",
-                    &app.biome_height_weight_input,
-                    85.0,
-                )),
-        )
-        .child(Label::new("Blocos Utilizados (com preview)").text_sm())
-        .child(block_preview_row(
-            "bio-surface",
-            "Superficie",
-            &biome.surface_block,
-            app.block_icons.get(&biome.surface_block).cloned(),
-            &theme,
-            cx.listener(move |this, _, _, cx| {
-                if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                    b.surface_block = next_surface.clone();
-                    this.mark_project_dirty();
-                    this.mark_biome_visuals_dirty();
-                    cx.notify();
-                }
-            }),
-        ))
-        .child(block_preview_row(
-            "bio-subsurface",
-            "Subsuperficie",
-            &biome.subsurface_block,
-            app.block_icons.get(&biome.subsurface_block).cloned(),
-            &theme,
-            cx.listener(move |this, _, _, cx| {
-                if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                    b.subsurface_block = next_sub.clone();
-                    this.mark_project_dirty();
-                    this.mark_biome_visuals_dirty();
-                    cx.notify();
-                }
-            }),
-        ))
-        .child(block_preview_row(
-            "bio-deep",
-            "Profundo",
-            &biome.deep_block,
-            app.block_icons.get(&biome.deep_block).cloned(),
-            &theme,
-            cx.listener(move |this, _, _, cx| {
-                if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                    b.deep_block = next_deep.clone();
-                    this.mark_project_dirty();
-                    this.mark_biome_visuals_dirty();
-                    cx.notify();
-                }
-            }),
-        ))
-        .child(block_preview_row(
-            "bio-plant",
-            "Planta",
-            biome.plant_block.as_deref().unwrap_or("(nenhuma)"),
-            biome
-                .plant_block
-                .as_deref()
-                .and_then(|p| app.block_icons.get(p).cloned()),
-            &theme,
-            cx.listener(move |this, _, _, cx| {
-                if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index) {
-                    b.plant_block = next_plant.clone();
-                    this.mark_project_dirty();
-                    cx.notify();
-                }
-            }),
-        ))
+        .w_full()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
-                .rounded_sm()
-                .bg(theme.background)
-                .child(Label::new("Gerador Slang & Parametros Customizados").text_sm())
+                .p(px(SPACE_3))
+                .gap(px(SPACE_2))
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(div().flex_1().child(Input::new(&app.biome_generator_input)))
-                        .children(biome.generator.clone().map(|gen_name| {
-                            Button::new("bio-open-gen-script")
-                                .label("Abrir")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_worldgen_script_for_generator(&gen_name, window, cx);
-                                }))
-                        })),
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(div().text_xs().text_color(studio_muted()).child("Nome"))
+                        .child(Input::new(&app.biome_name_input)),
+                ),
+        )
+        .child(render_inspector_section(
+            "biome-climate",
+            "Clima e Altura",
+            climate_collapsed,
+            |this, _, cx| this.toggle_section("biome-climate", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(SPACE_2))
+                        .child(labeled_input("Temperatura (-1..1)", &app.biome_temp_input, mono.clone()))
+                        .child(labeled_input("Umidade (-1..1)", &app.biome_hum_input, mono.clone())),
                 )
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .child(Button::new("bio-gen-default").label("(Padrao)").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                if let Some(b) =
-                                    this.project.biomes.get_mut(this.selected_biome_index)
-                                {
-                                    b.generator = None;
-                                    this.mark_project_dirty();
-                                    this.sync_inputs(window, cx);
-                                    cx.notify();
-                                }
-                            }),
-                        ))
-                        .children(
-                            app.project
-                                .detected_biome_generators()
-                                .into_iter()
-                                .enumerate()
-                                .map(|(gidx, gen_name)| {
-                                    let gen_click = gen_name.clone();
-                                    Button::new(("bio-gen-pick", gidx))
-                                        .label(gen_name)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            if let Some(b) = this
-                                                .project
-                                                .biomes
-                                                .get_mut(this.selected_biome_index)
-                                            {
-                                                b.generator = Some(gen_click.clone());
-                                                this.mark_project_dirty();
-                                                this.sync_inputs(window, cx);
-                                                cx.notify();
-                                            }
-                                        }))
-                                }),
-                        ),
+                        .flex_row()
+                        .gap(px(SPACE_2))
+                        .child(labeled_input("Altura Base", &app.biome_base_height_input, mono.clone()))
+                        .child(labeled_input("Sub. Profundidade", &app.biome_sub_depth_input, mono.clone())),
                 )
                 .child(
                     div()
                         .flex()
-                        .justify_between()
-                        .items_center()
-                        .pt_1()
-                        .child(Label::new("custom_params (f32[] BDA)").text_xs())
-                        .child(Button::new("bio-cparam-add").label("+ Param").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                if let Some(b) =
-                                    this.project.biomes.get_mut(this.selected_biome_index)
-                                {
-                                    b.custom_params.push(0.0);
-                                    this.mark_project_dirty();
-                                    this.sync_biome_dynamic_inputs(window, cx);
-                                    cx.notify();
-                                }
-                            }),
+                        .flex_row()
+                        .gap(px(SPACE_2))
+                        .child(labeled_input("Altura Ideal", &app.biome_ideal_height_input, mono.clone()))
+                        .child(labeled_input("Peso Altura", &app.biome_height_weight_input, mono.clone())),
+                ),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "biome-blocks",
+            "Blocos",
+            blocks_collapsed,
+            |this, _, cx| this.toggle_section("biome-blocks", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(div().text_xs().text_color(studio_muted()).child("Superfície"))
+                        .child(render_searchable_select(
+                            &app.biome_surface_select,
+                            "Selecionar bloco…",
                         )),
-                )
-                .children(
-                    app.biome_custom_param_inputs
-                        .iter()
-                        .enumerate()
-                        .map(|(pidx, inp)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(Label::new(format!("[{}]", pidx)).text_xs())
-                                .child(div().flex_1().child(Input::new(inp)))
-                                .child(Button::new(("bio-cparam-del", pidx)).label("X").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        if let Some(b) =
-                                            this.project.biomes.get_mut(this.selected_biome_index)
-                                            && pidx < b.custom_params.len()
-                                        {
-                                            b.custom_params.remove(pidx);
-                                            this.mark_project_dirty();
-                                            this.sync_biome_dynamic_inputs(window, cx);
-                                            cx.notify();
-                                        }
-                                    }),
-                                ))
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .child(Label::new("Estruturas e Frequencia").text_sm())
-                .child(
-                    Button::new("bio-struct-add")
-                        .primary()
-                        .label("+ Estrutura")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(b) = this.project.biomes.get_mut(this.selected_biome_index)
-                            {
-                                b.structures.push(BiomeStructureSpawn {
-                                    structure: default_struct.clone(),
-                                    ..BiomeStructureSpawn::default()
-                                });
-                                this.mark_project_dirty();
-                                this.biome_chunk_mesh_dirty = true;
-                                this.biome_chunk_render_dirty = true;
-                                this.sync_biome_dynamic_inputs(window, cx);
-                                cx.notify();
-                            }
-                        })),
-                ),
-        )
-        .children(biome.structures.iter().enumerate().map(|(sidx, entry)| {
-            let next_struct = if structure_names.is_empty() {
-                entry.structure.clone()
-            } else {
-                let p = structure_names
-                    .iter()
-                    .position(|s| s == &entry.structure)
-                    .map(|i| (i + 1) % structure_names.len())
-                    .unwrap_or(0);
-                structure_names[p].clone()
-            };
-            let struct_thumb = app.structure_thumbnails.get(&entry.structure).cloned();
-            let spawn_inputs = app.biome_spawn_inputs.get(sidx);
-
-            div()
-                .flex()
-                .gap_2()
-                .p_2()
-                .rounded_sm()
-                .bg(theme.background)
-                .child(
-                    div()
-                        .w(px(56.0))
-                        .h(px(56.0))
-                        .rounded_sm()
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(rgb(0x161922))
-                        .children(struct_thumb.map(|im| img(im).size_full())),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .flex_1()
-                        .gap_1()
+                        .gap(px(SPACE_1))
+                        .child(div().text_xs().text_color(studio_muted()).child("Subsuperfície"))
+                        .child(render_searchable_select(
+                            &app.biome_subsurface_select,
+                            "Selecionar bloco…",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(div().text_xs().text_color(studio_muted()).child("Profundo"))
+                        .child(render_searchable_select(
+                            &app.biome_deep_select,
+                            "Selecionar bloco…",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(div().text_xs().text_color(studio_muted()).child("Planta"))
+                        .child(render_searchable_select(
+                            &app.biome_plant_select,
+                            "(nenhuma)",
+                        )),
+                ),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "biome-slang",
+            "Gerador Slang & Parâmetros Customizados",
+            slang_collapsed,
+            |this, _, cx| this.toggle_section("biome-slang", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .child(render_searchable_select(
+                    &app.biome_generator_select,
+                    "(Padrão)",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .child("Parâmetros"),
+                        )
+                        .child(
+                            Button::new("bio-cparam-add")
+                                .label("+ Parâmetro")
+                                .h(px(24.0))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let idx = this
+                                        .selected_biome_index
+                                        .min(this.project.biomes.len().saturating_sub(1));
+                                    if let Some(b) = this.project.biomes.get_mut(idx) {
+                                        b.custom_params.push(1.0);
+                                        this.mark_project_dirty();
+                                        this.sync_biome_dynamic_inputs(window, cx);
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                .children(app.biome_custom_param_inputs.iter().enumerate().map(
+                    |(p_idx, input)| {
+                        let key_name = format!("param_{}", p_idx);
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(SPACE_1))
+                            .child(
+                                div()
+                                    .w(px(96.0))
+                                    .text_xs()
+                                    .text_color(studio_text())
+                                    .truncate()
+                                    .child(key_name),
+                            )
+                            .child(div().flex_1().font_family(mono.clone()).child(Input::new(input)))
+                            .child(
+                                Button::new(SharedString::from(format!("bio-cparam-del-{}", p_idx)))
+                                    .ghost()
+                                    .label("×")
+                                    .text_color(studio_danger())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let idx = this
+                                            .selected_biome_index
+                                            .min(this.project.biomes.len().saturating_sub(1));
+                                        if let Some(b) = this.project.biomes.get_mut(idx)
+                                            && p_idx < b.custom_params.len()
+                                        {
+                                            b.custom_params.remove(p_idx);
+                                            this.mark_project_dirty();
+                                            this.sync_biome_dynamic_inputs(window, cx);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                    },
+                )),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "biome-spawns",
+            "Spawns de Estruturas",
+            spawns_collapsed,
+            |this, _, cx| this.toggle_section("biome-spawns", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .child(
+                    Button::new("bio-struct-add")
+                        .label("+ Estrutura")
+                        .h(px(28.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let default_struct = this
+                                .project
+                                .all_structure_names()
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "arvore".to_string());
+                            let idx = this
+                                .selected_biome_index
+                                .min(this.project.biomes.len().saturating_sub(1));
+                            if let Some(biome_ref) = this.project.biomes.get_mut(idx) {
+                                biome_ref.structures.push(BiomeStructureSpawn {
+                                    structure: default_struct,
+                                    chance_per_mille: 12,
+                                    min_terrain_y: 4,
+                                    max_terrain_y: 48,
+                                });
+                                this.mark_project_dirty();
+                                this.sync_biome_dynamic_inputs(window, cx);
+                                cx.notify();
+                            }
+                        })),
+                )
+                .children(biome.structures.iter().enumerate().map(|(s_idx, spawn)| {
+                    let struct_thumb = app.structure_thumbnails.get(&spawn.structure).cloned();
+                    let spawn_inputs = app.biome_spawn_inputs.get(s_idx);
+                    let names_for_cycle = structure_names.to_vec();
+                    let mut card = div()
+                        .flex()
+                        .flex_col()
+                        .p(px(SPACE_2))
+                        .gap(px(SPACE_1))
+                        .rounded(px(RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(studio_border())
+                        .bg(studio_raised())
                         .child(
                             div()
                                 .flex()
-                                .justify_between()
+                                .flex_row()
                                 .items_center()
+                                .gap(px(SPACE_2))
                                 .child(
-                                    Button::new(("bstruct-cycle", sidx))
-                                        .label(format!(
-                                            "{} ({:.1}%)",
-                                            entry.structure,
-                                            entry.chance_per_mille as f32 / 10.0
-                                        ))
+                                    div()
+                                        .w(px(36.0))
+                                        .h(px(36.0))
+                                        .rounded(px(2.0))
+                                        .bg(studio_field())
+                                        .border_1()
+                                        .border_color(studio_border())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when_some(struct_thumb, |el, img_arc| {
+                                            el.child(img(img_arc).w(px(36.0)).h(px(36.0)))
+                                        }),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("bstruct-cycle-{}", s_idx)))
+                                        .label(spawn.structure.clone())
+                                        .flex_1()
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(s) = this
-                                                .project
-                                                .biomes
-                                                .get_mut(this.selected_biome_index)
-                                                .and_then(|b| b.structures.get_mut(sidx))
+                                            if names_for_cycle.is_empty() {
+                                                return;
+                                            }
+                                            let biome_idx = this
+                                                .selected_biome_index
+                                                .min(this.project.biomes.len().saturating_sub(1));
+                                            if let Some(biome_ref) =
+                                                this.project.biomes.get_mut(biome_idx)
+                                                && let Some(sp) = biome_ref.structures.get_mut(s_idx)
                                             {
-                                                s.structure = next_struct.clone();
+                                                let cur = names_for_cycle
+                                                    .iter()
+                                                    .position(|n| n == &sp.structure)
+                                                    .unwrap_or(0);
+                                                sp.structure = names_for_cycle
+                                                    [(cur + 1) % names_for_cycle.len()]
+                                                .clone();
                                                 this.mark_project_dirty();
-                                                this.biome_chunk_mesh_dirty = true;
-                                                this.biome_chunk_render_dirty = true;
                                                 cx.notify();
                                             }
                                         })),
                                 )
-                                .child(Button::new(("bstruct-del", sidx)).label("X").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        if let Some(b) =
-                                            this.project.biomes.get_mut(this.selected_biome_index)
-                                            && sidx < b.structures.len()
-                                        {
-                                            b.structures.remove(sidx);
-                                            this.mark_project_dirty();
-                                            this.biome_chunk_mesh_dirty = true;
-                                            this.biome_chunk_render_dirty = true;
-                                            this.sync_biome_dynamic_inputs(window, cx);
-                                            cx.notify();
-                                        }
-                                    }),
-                                )),
-                        )
-                        .children(spawn_inputs.map(|inp| {
+                                .child(
+                                    Button::new(SharedString::from(format!("bstruct-del-{}", s_idx)))
+                                        .ghost()
+                                        .label("×")
+                                        .text_color(studio_danger())
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let biome_idx = this
+                                                .selected_biome_index
+                                                .min(this.project.biomes.len().saturating_sub(1));
+                                            if let Some(biome_ref) =
+                                                this.project.biomes.get_mut(biome_idx)
+                                                && s_idx < biome_ref.structures.len()
+                                            {
+                                                biome_ref.structures.remove(s_idx);
+                                                this.mark_project_dirty();
+                                                this.sync_biome_dynamic_inputs(window, cx);
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
+                        );
+
+                    if let Some(inputs) = spawn_inputs {
+                        card = card.child(
                             div()
                                 .flex()
-                                .gap_1()
-                                .child(labeled_input("Chance ‰", &inp.chance, 72.0))
-                                .child(labeled_input("Min Y", &inp.min_y, 64.0))
-                                .child(labeled_input("Max Y", &inp.max_y, 64.0))
-                        })),
-                )
-        }))
+                                .flex_row()
+                                .gap(px(SPACE_1))
+                                .child(labeled_input("Chance ‰", &inputs.chance, mono.clone()))
+                                .child(labeled_input("Mín Y", &inputs.min_y, mono.clone()))
+                                .child(labeled_input("Máx Y", &inputs.max_y, mono.clone())),
+                        );
+                    }
+                    card
+                })),
+            cx,
+        ))
 }
 
 fn labeled_input(
     label: &str,
-    state: &Entity<gpui_kit::component::input::InputState>,
-    width_px: f32,
+    input: &Entity<InputState>,
+    mono: SharedString,
 ) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .w(px(width_px))
-        .child(Label::new(label.to_string()).text_xs())
-        .child(Input::new(state))
-}
-
-fn block_preview_row(
-    id: &'static str,
-    role: &str,
-    block_name: &str,
-    icon: Option<std::sync::Arc<RenderImage>>,
-    theme: &gpui_kit::component::Theme,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .gap(px(2.0))
         .child(
             div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_sm()
-                .overflow_hidden()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.background)
-                .children(icon.map(|im| img(im).size_full())),
+                .text_xs()
+                .text_color(studio_muted())
+                .child(label.to_string()),
         )
-        .child(
-            div().flex_1().child(
-                Button::new(id)
-                    .label(format!("{}: {}", role, block_name))
-                    .on_click(on_click),
-            ),
-        )
+        .child(div().font_family(mono).child(Input::new(input)))
 }

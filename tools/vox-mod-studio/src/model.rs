@@ -15,7 +15,7 @@ use vox_vpack::{
 
 pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldgenConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<String>,
@@ -68,7 +68,7 @@ impl Default for WorldgenConfig {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModManifest {
     pub id: String,
     pub name: String,
@@ -332,7 +332,7 @@ impl Default for BlockFuelSpec {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlockAsset {
     pub name: String,
     pub mesh: BlockMeshSpec,
@@ -850,7 +850,7 @@ impl Default for BiomeStructureSpawn {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BiomeAsset {
     pub name: String,
     pub temperature: f32,
@@ -1131,7 +1131,7 @@ pub enum StructureSerializationMode {
     Voxels,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StaticStructureAsset {
     pub name: String,
     pub handler: Option<String>,

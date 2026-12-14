@@ -18,6 +18,7 @@
 13. `crates/vox-ui` (módulo `ui`) é desacoplado (VS-25): nunca depender de `vox-engine`; toda integração passa pelos structs/traits de `Setup`/`Input`/`RenderInfo` (usando `egui` + backend Vulkan 1.4 GPU-driven).
 14. Toda alocação/liberação de VRAM (via `GpuBuffer` ou `vk-mem` direto) e RAM (`#[global_allocator]`) deve manter paridade com os hooks do `tracy-client` (VS-28) — `untracked_frees` deve ser 0 em todos os pools (`RAM`, `VRAM`, `VRAM_Blocks`).
 15. Eventos `winit` (`ApplicationHandler::window_event` / `device_event`) são produtores puros no bus de eventos (`events.rs`, VS-07): nunca executar física, câmera ou edição dentro de handlers de janela.
+16. Toda criação ou alteração de interface no Vox Mod Studio (`tools/vox-mod-studio/`) deve ler e seguir integralmente `tools/vox-mod-studio/AGENTS.md` (tokens de tema, componentes padronizados e composição de layout).
 
 ## Workflow
 - **Planejamento de feature (`plan.md` + `tasks.md`)**: subagente com **Gemini 4 Neon (thinking high)**; cada feature é um diretório em `docs/obsidian/especificacoes/<slug>/` contendo apenas `plan.md` (modelo `docs/obsidian/modelos/modelo-plan.md`) e `tasks.md` (modelo `docs/obsidian/modelos/modelo-tasks.md`), com somente o conteúdo necessário para implementar e validar cada task.
