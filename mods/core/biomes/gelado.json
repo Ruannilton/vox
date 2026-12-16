@@ -1,11 +1,11 @@
 {
   "name": "gelado",
   "climate": {
-    "temperature": -0.55,
-    "humidity": 0.15
+    "temperature": -0.550000011920929,
+    "humidity": 0.15000000596046448
   },
   "base_height": 198.0,
-  "ideal_height": 0.55,
+  "ideal_height": 0.550000011920929,
   "height_weight": 1.0,
   "surface_block": "snow",
   "subsurface_block": "ice",

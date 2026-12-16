@@ -678,7 +678,7 @@ impl CoarseLodManager {
         }
 
         if slots_exhausted && !self.slots_starved {
-            warn!("VS-27: pool de slots coarse esgotado; novas requisicoes aguardam reciclagem");
+            warn!("pool de slots coarse esgotado; novas requisicoes aguardam reciclagem");
         }
         self.slots_starved = slots_exhausted;
     }
@@ -1120,7 +1120,7 @@ impl CoarseLodManager {
             self.last_log_instant = Instant::now();
             self.logged_first_activity = true;
             info!(
-                "VS-27: coarse cached={} gerando={} pendentes={} slots_livres={} lotes={} stale={} visíveis_publicados={}",
+                "coarse cached={} gerando={} pendentes={} slots_livres={} lotes={} stale={} visíveis_publicados={}",
                 cached,
                 self.records.len().saturating_sub(cached),
                 total_pending,

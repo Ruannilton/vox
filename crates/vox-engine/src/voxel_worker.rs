@@ -410,12 +410,11 @@ fn service_completions(
                         to_empty = true;
                     } else {
                         record.state = ChunkState::Cached;
-                        shared
-                            .lifecycle_events
-                            .lock()
-                            .push_back(WorldLifecycleEvent::ChunkLoaded {
+                        shared.lifecycle_events.lock().push_back(
+                            WorldLifecycleEvent::ChunkLoaded {
                                 coordinate: task.coordinate,
-                            });
+                            },
+                        );
                         let in_vision =
                             calculate_squared_distance(state.last_camera_chunk, task.coordinate)
                                 <= vision_radius_squared;
@@ -932,11 +931,7 @@ fn worker_try_submit_full_batch(
             );
             if let Some(mut span) = columns_span {
                 span.end_zone();
-                gpu_spans.push((
-                    COMPUTE_QUERY_COLUMNS_START,
-                    COMPUTE_QUERY_COLUMNS_END,
-                    span,
-                ));
+                gpu_spans.push((COMPUTE_QUERY_COLUMNS_START, COMPUTE_QUERY_COLUMNS_END, span));
             }
         }
 
@@ -1487,7 +1482,7 @@ fn log_empty_stats(state: &mut WorkerState) {
     state.empty_chunks_active = actives;
     state.last_empty_log_instant = Instant::now();
     info!(
-        "VS-10: chunks EMPTY ativos={} (slots economizados acumulados={}, slots livres={})",
+        "Chunks EMPTY ativos={} (slots economizados acumulados={}, slots livres={})",
         actives,
         state.slots_saved_total,
         state.free_storage_slots.len()

@@ -36,4 +36,6 @@ pub mod voxel_rt;
 pub mod voxel_types;
 pub mod voxel_worker;
 pub mod vulkan;
+pub mod wasm_aot_cache;
+pub mod wasm_ecs_runtime;
 pub mod wasm_runtime;

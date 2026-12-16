@@ -278,6 +278,7 @@ pub struct BlockLightSpec {
     pub flicker_hz: f32,
     pub pulse: f32,
     pub pulse_hz: f32,
+    pub dynamic: bool,
 }
 
 impl Default for BlockLightSpec {
@@ -303,6 +304,7 @@ impl Default for BlockLightSpec {
             flicker_hz: 8.0,
             pulse: 0.0,
             pulse_hz: 2.0,
+            dynamic: false,
         }
     }
 }
@@ -345,6 +347,7 @@ pub struct BlockAsset {
     pub light: Option<BlockLightSpec>,
     pub light_reference: Option<String>,
     pub fuel: Option<BlockFuelSpec>,
+    pub custom_components: BTreeMap<String, Value>,
 }
 
 impl BlockAsset {
@@ -361,6 +364,7 @@ impl BlockAsset {
             light: None,
             light_reference: None,
             fuel: None,
+            custom_components: BTreeMap::new(),
         }
     }
 
@@ -459,6 +463,9 @@ impl BlockAsset {
                 light_obj.insert("pulse".to_string(), json!(light.pulse));
                 light_obj.insert("pulse_hz".to_string(), json!(light.pulse_hz));
             }
+            if light.dynamic {
+                light_obj.insert("dynamic".to_string(), json!(true));
+            }
             object.insert("light".to_string(), Value::Object(light_obj));
         }
 
@@ -500,6 +507,14 @@ impl BlockAsset {
             fuel_obj.insert("min_light_scale".to_string(), json!(fuel.min_light_scale));
             fuel_obj.insert("tick_period".to_string(), json!(fuel.tick_period));
             object.insert("fuel".to_string(), Value::Object(fuel_obj));
+        }
+
+        if !self.custom_components.is_empty() {
+            let mut comp_obj = Map::new();
+            for (k, v) in &self.custom_components {
+                comp_obj.insert(k.clone(), v.clone());
+            }
+            object.insert("components".to_string(), Value::Object(comp_obj));
         }
 
         Value::Object(object)
@@ -684,6 +699,9 @@ impl BlockAsset {
                 if let Some(v) = light_obj.get("pulse_hz").and_then(Value::as_f64) {
                     spec.pulse_hz = v as f32;
                 }
+                if let Some(b) = light_obj.get("dynamic").and_then(Value::as_bool) {
+                    spec.dynamic = b;
+                }
                 light = Some(spec);
             }
         }
@@ -728,6 +746,12 @@ impl BlockAsset {
             }
         });
 
+        let custom_components = obj
+            .get("components")
+            .and_then(Value::as_object)
+            .map(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+
         Ok(Self {
             name,
             mesh,
@@ -740,6 +764,7 @@ impl BlockAsset {
             light,
             light_reference,
             fuel,
+            custom_components,
         })
     }
 }
@@ -1643,6 +1668,7 @@ pub struct ModProject {
     pub static_structures: Vec<StaticStructureAsset>,
     pub procedural_structures: Vec<ProceduralStructureAsset>,
     pub scripts: Vec<ScriptAsset>,
+    pub ecs_scripts: Vec<ScriptAsset>,
     pub worldgen_scripts: Vec<WorldgenScriptAsset>,
     pub worldgen_graphs: Vec<WorldgenGraphAsset>,
     pub raw_other_structures: Vec<RawJsonFile>,
@@ -1656,6 +1682,16 @@ pub struct ModProject {
 }
 
 impl ModProject {
+    pub fn reflected_components(&self) -> Vec<vox_vpack::wasm_reflect::ReflectedComponentSchema> {
+        let mut out = Vec::new();
+        for script in &self.ecs_scripts {
+            if let Some(ref wasm_bytes) = script.wasm_bytes {
+                out.extend(vox_vpack::wasm_reflect::parse_wasm_reflection(wasm_bytes));
+            }
+        }
+        out
+    }
+
     pub fn new_starter() -> Self {
         let mut textures = BTreeMap::new();
         textures.insert(
@@ -1701,6 +1737,7 @@ impl ModProject {
             static_structures: vec![structure],
             procedural_structures: Vec::new(),
             scripts: Vec::new(),
+            ecs_scripts: Vec::new(),
             worldgen_scripts: Vec::new(),
             worldgen_graphs: Vec::new(),
             raw_other_structures: Vec::new(),

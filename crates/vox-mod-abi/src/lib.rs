@@ -1,0 +1,245 @@
+#![no_std]
+
+use core::mem::{align_of, size_of};
+
+use bytemuck::{Pod, Zeroable};
+
+pub const ABI_VERSION: u32 = 1;
+pub const MAX_QUERY_COLUMNS: usize = 16;
+pub const SCRATCH_ALIGNMENT: usize = 16;
+pub const CMD_ALIGNMENT: usize = 8;
+
+pub const VOX_REFLECT_SECTION_NAME: &str = "vox_reflect";
+pub const VOX_REFLECT_MAGIC: [u8; 4] = *b"VXRF";
+pub const VOX_REFLECT_VERSION: u32 = 1;
+
+pub const INVALID_BLOCK_ID: u32 = u32::MAX;
+pub const INVALID_ENTITY_BITS: u64 = 0;
+pub const INVALID_SURFACE_Y: i32 = i32::MIN;
+
+pub const COMPONENT_TRANSFORM: &str = "vox:transform";
+pub const COMPONENT_VELOCITY: &str = "vox:velocity";
+pub const COMPONENT_VOXEL_POSITION: &str = "vox:voxel_position";
+pub const COMPONENT_VOXEL_BLOCK_ID: &str = "vox:voxel_block_id";
+pub const COMPONENT_LAST_SIMULATED_TICK: &str = "vox:last_simulated_tick";
+pub const COMPONENT_DYNAMIC_VOXEL_LIGHT: &str = "vox:dynamic_voxel_light";
+pub const COMPONENT_PLAYER_TAG: &str = "vox:player_tag";
+
+pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
+pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";
+pub const MESSAGE_CHUNK_LOADED: &str = "vox:chunk_loaded";
+pub const MESSAGE_CHUNK_UNLOADED: &str = "vox:chunk_unloaded";
+
+pub const COLUMN_ACCESS_READ: u32 = 0;
+pub const COLUMN_ACCESS_WRITE: u32 = 1;
+pub const COLUMN_ACCESS_WITH: u32 = 2;
+pub const COLUMN_ACCESS_WITHOUT: u32 = 3;
+
+pub const STAGE_FIXED_EVERY_TICK: u32 = 0;
+pub const STAGE_FIXED_FAST: u32 = 1;
+pub const STAGE_FIXED_MEDIUM: u32 = 2;
+pub const STAGE_FIXED_SLOW: u32 = 3;
+pub const STAGE_FIXED_VERY_SLOW: u32 = 4;
+pub const STAGE_FIXED_CUSTOM_INTERVAL: u32 = 5;
+pub const STAGE_POST_FIXED: u32 = 6;
+
+pub const CMD_OP_SPAWN: u8 = 1;
+pub const CMD_OP_DESPAWN: u8 = 2;
+pub const CMD_OP_INSERT: u8 = 3;
+pub const CMD_OP_REMOVE: u8 = 4;
+pub const CMD_OP_EMIT_MESSAGE: u8 = 5;
+pub const CMD_OP_QUEUE_VOXEL_EDIT: u8 = 6;
+
+pub const ENTITY_TARGET_REAL: u8 = 0;
+pub const ENTITY_TARGET_TEMP: u8 = 1;
+
+pub const REFLECT_KIND_U8: u8 = 1;
+pub const REFLECT_KIND_I8: u8 = 2;
+pub const REFLECT_KIND_U16: u8 = 3;
+pub const REFLECT_KIND_I16: u8 = 4;
+pub const REFLECT_KIND_U32: u8 = 5;
+pub const REFLECT_KIND_I32: u8 = 6;
+pub const REFLECT_KIND_U64: u8 = 7;
+pub const REFLECT_KIND_I64: u8 = 8;
+pub const REFLECT_KIND_F32: u8 = 9;
+pub const REFLECT_KIND_F64: u8 = 10;
+pub const REFLECT_KIND_BOOL: u8 = 11;
+pub const REFLECT_KIND_VEC2_F32: u8 = 12;
+pub const REFLECT_KIND_VEC3_F32: u8 = 13;
+pub const REFLECT_KIND_VEC4_F32: u8 = 14;
+pub const REFLECT_KIND_VEC3_I32: u8 = 15;
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct EntityId(pub u64);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ColumnAccess {
+    pub component_handle: u32,
+    pub mode: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct FrameHeader {
+    pub dt: f32,
+    pub fixed_delta_seconds: f32,
+    pub elapsed_seconds: f64,
+    pub tick: u64,
+    pub world_seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct BatchColumnDesc {
+    pub offset: u32,
+    pub stride: u32,
+    pub access_mode: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct BatchHeader {
+    pub entity_count: u32,
+    pub column_count: u32,
+    pub entities_offset: u32,
+    pub event_bytes_len: u32,
+    pub columns: [BatchColumnDesc; MAX_QUERY_COLUMNS],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct CommandHeader {
+    pub opcode: u8,
+    pub target_kind: u8,
+    pub reserved: u16,
+    pub component_or_message_handle: u32,
+    pub target_entity: u64,
+    pub payload_len: u32,
+    pub padding: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct EventRecordHeader {
+    pub message_handle: u32,
+    pub payload_len: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct VoxelCoordBatchEntry {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub padding: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct BlockChangedMessage {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub old_block_id: u32,
+    pub new_block_id: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ChunkLifecycleMessage {
+    pub chunk_x: i32,
+    pub chunk_y: i32,
+    pub chunk_z: i32,
+    pub reserved: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiTransform {
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiVelocity {
+    pub linear: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct AbiVoxelPosition {
+    pub coord: [i32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct AbiVoxelBlockId {
+    pub block_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct AbiLastSimulatedTick {
+    pub tick: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiDynamicVoxelLight {
+    pub intensity_scale: f32,
+    pub range_scale: f32,
+    pub flicker_boost: f32,
+    pub active: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AbiPlayerTag;
+
+const _: () = assert!(size_of::<EntityId>() == 8);
+const _: () = assert!(size_of::<ColumnAccess>() == 8);
+const _: () = assert!(size_of::<FrameHeader>() == 32);
+const _: () = assert!(size_of::<BatchColumnDesc>() == 16);
+const _: () = assert!(size_of::<BatchHeader>() == 272);
+const _: () = assert!(size_of::<CommandHeader>() == 24);
+const _: () = assert!(align_of::<CommandHeader>() == 8);
+const _: () = assert!(size_of::<EventRecordHeader>() == 8);
+const _: () = assert!(size_of::<VoxelCoordBatchEntry>() == 16);
+const _: () = assert!(size_of::<BlockChangedMessage>() == 24);
+const _: () = assert!(size_of::<ChunkLifecycleMessage>() == 16);
+const _: () = assert!(size_of::<AbiTransform>() == 24);
+const _: () = assert!(size_of::<AbiVelocity>() == 12);
+const _: () = assert!(size_of::<AbiVoxelPosition>() == 12);
+const _: () = assert!(size_of::<AbiVoxelBlockId>() == 4);
+const _: () = assert!(size_of::<AbiLastSimulatedTick>() == 8);
+const _: () = assert!(size_of::<AbiDynamicVoxelLight>() == 16);
+const _: () = assert!(align_of::<AbiDynamicVoxelLight>() == 4);
+const _: () = assert!(size_of::<AbiPlayerTag>() == 0);
+
+#[cfg(test)]
+mod tests {
+    use core::mem::{align_of, offset_of, size_of};
+
+    use super::*;
+
+    #[test]
+    fn abi_layouts_and_offsets_match_contract() {
+        assert_eq!(size_of::<FrameHeader>(), 32);
+        assert_eq!(align_of::<FrameHeader>(), 8);
+        assert_eq!(offset_of!(FrameHeader, elapsed_seconds), 8);
+        assert_eq!(offset_of!(FrameHeader, tick), 16);
+        assert_eq!(offset_of!(FrameHeader, world_seed), 24);
+
+        assert_eq!(size_of::<CommandHeader>(), 24);
+        assert_eq!(offset_of!(CommandHeader, target_entity), 8);
+        assert_eq!(offset_of!(CommandHeader, payload_len), 16);
+
+        assert_eq!(size_of::<BatchHeader>(), 272);
+        assert_eq!(offset_of!(BatchHeader, columns), 16);
+    }
+}

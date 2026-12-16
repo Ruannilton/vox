@@ -42,6 +42,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
+        ecs_scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
         raw_other_structures: Vec::new(),
@@ -168,6 +169,54 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.scripts = script_map.into_values().collect();
 
+    let mut ecs_script_map: BTreeMap<String, ScriptAsset> = BTreeMap::new();
+    for (rel, bytes) in collect_files(root, "ecs", ".rs")? {
+        let stem = script_stem_from_path(&rel, ".rs");
+        let entry = ecs_script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::Rust,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
+        entry.language = ScriptLanguage::Rust;
+        entry.source = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    for (rel, bytes) in collect_files(root, "ecs", ".c")? {
+        let stem = script_stem_from_path(&rel, ".c");
+        let entry = ecs_script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::C,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
+        entry.language = ScriptLanguage::C;
+        entry.source = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    for (rel, bytes) in collect_files(root, "ecs", ".wasm")? {
+        let stem = script_stem_from_path(&rel, ".wasm");
+        let entry = ecs_script_map
+            .entry(stem.clone())
+            .or_insert_with(|| ScriptAsset {
+                name: stem,
+                language: ScriptLanguage::Rust,
+                source: String::new(),
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
+        entry.wasm_bytes = Some(bytes);
+        entry.last_compile_ok = Some(true);
+    }
+    project.ecs_scripts = ecs_script_map.into_values().collect();
+
     for (rel, bytes) in collect_files(root, "worldgen", ".slang")? {
         let stem = rel
             .trim_start_matches("worldgen/")
@@ -265,6 +314,22 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "scripts", &script_files)?;
     }
 
+    let mut ecs_script_files: Vec<(String, Vec<u8>)> = Vec::new();
+    for script in &project.ecs_scripts {
+        if !script.source.is_empty() {
+            ecs_script_files.push((
+                format!("ecs/{}.{}", script.name, script.language.extension()),
+                script.source.as_bytes().to_vec(),
+            ));
+        }
+        if let Some(wasm_bytes) = &script.wasm_bytes {
+            ecs_script_files.push((format!("ecs/{}.wasm", script.name), wasm_bytes.clone()));
+        }
+    }
+    if !ecs_script_files.is_empty() {
+        write_category_dir(root, "ecs", &ecs_script_files)?;
+    }
+
     let worldgen_files: Vec<(String, Vec<u8>)> = project
         .worldgen_scripts
         .iter()
@@ -356,6 +421,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
+        ecs_scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
         raw_other_structures: Vec::new(),
@@ -496,6 +562,45 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     });
                 }
             }
+            VmodEntryKind::EcsWasmModule => {
+                let stem = script_stem_from_path(&entry.path, ".wasm");
+                if let Some(existing) = project.ecs_scripts.iter_mut().find(|s| s.name == stem) {
+                    existing.wasm_bytes = Some(entry.data);
+                } else {
+                    project.ecs_scripts.push(ScriptAsset {
+                        name: stem,
+                        language: ScriptLanguage::Rust,
+                        source: String::new(),
+                        wasm_bytes: Some(entry.data),
+                        last_compile_log: String::new(),
+                        last_compile_ok: Some(true),
+                    });
+                }
+            }
+            VmodEntryKind::EcsScriptSource => {
+                let (language, suffix) = if entry.path.ends_with(".c") {
+                    (ScriptLanguage::C, ".c")
+                } else if entry.path.ends_with(".rs") {
+                    (ScriptLanguage::Rust, ".rs")
+                } else {
+                    continue;
+                };
+                let stem = script_stem_from_path(&entry.path, suffix);
+                let source = String::from_utf8_lossy(&entry.data).into_owned();
+                if let Some(existing) = project.ecs_scripts.iter_mut().find(|s| s.name == stem) {
+                    existing.language = language;
+                    existing.source = source;
+                } else {
+                    project.ecs_scripts.push(ScriptAsset {
+                        name: stem,
+                        language,
+                        source,
+                        wasm_bytes: None,
+                        last_compile_log: String::new(),
+                        last_compile_ok: None,
+                    });
+                }
+            }
         }
     }
 
@@ -580,6 +685,22 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             owned_entries.push((
                 VmodEntryKind::WasmModule,
                 format!("scripts/{}.wasm", script.name),
+                wasm_bytes.clone(),
+            ));
+        }
+    }
+    for script in &project.ecs_scripts {
+        if !script.source.is_empty() {
+            owned_entries.push((
+                VmodEntryKind::EcsScriptSource,
+                format!("ecs/{}.{}", script.name, script.language.extension()),
+                script.source.as_bytes().to_vec(),
+            ));
+        }
+        if let Some(wasm_bytes) = &script.wasm_bytes {
+            owned_entries.push((
+                VmodEntryKind::EcsWasmModule,
+                format!("ecs/{}.wasm", script.name),
                 wasm_bytes.clone(),
             ));
         }
@@ -852,10 +973,12 @@ fn sanitize_asset_stem(raw: &str) -> String {
 }
 
 fn script_stem_from_path(relative_path: &str, suffix: &str) -> String {
-    let trimmed = relative_path
+    let normalized = relative_path.replace('\\', "/");
+    let trimmed = normalized
         .strip_prefix("scripts/")
-        .or_else(|| relative_path.strip_prefix("wasm/"))
-        .unwrap_or(relative_path);
+        .or_else(|| normalized.strip_prefix("wasm/"))
+        .or_else(|| normalized.strip_prefix("ecs/"))
+        .unwrap_or(&normalized);
     trimmed.strip_suffix(suffix).unwrap_or(trimmed).to_string()
 }
 
@@ -901,6 +1024,20 @@ mod tests {
         );
         assert_eq!(project.worldgen_graphs.len(), 7);
         assert_eq!(reloaded.worldgen_graphs, project.worldgen_graphs);
+        assert!(project.ecs_scripts.iter().any(|s| s.name == "torch"));
+        assert_eq!(reloaded.ecs_scripts.len(), project.ecs_scripts.len());
+        assert_eq!(
+            reloaded
+                .ecs_scripts
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            project
+                .ecs_scripts
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             reloaded
                 .manifest
@@ -909,6 +1046,38 @@ mod tests {
                 .and_then(|w| w.pipeline.as_deref()),
             Some("core:CoreTopographicPipeline")
         );
+    }
+
+    #[test]
+    fn ecs_script_reload_and_save_do_not_duplicate_paths() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "vox_mod_studio_ecs_reload_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("ecs")).expect("criar ecs/");
+        std::fs::write(
+            temp_dir.join("mod.json"),
+            serde_json::to_vec_pretty(&ModManifest::default()).unwrap(),
+        )
+        .expect("gravar mod.json");
+        std::fs::write(temp_dir.join("ecs/torch.rs"), "pub fn marker() {}").expect("gravar torch.rs");
+
+        let mut project = load_mod_directory(&temp_dir).expect("carregar mod");
+        assert_eq!(project.ecs_scripts.len(), 1);
+        assert_eq!(project.ecs_scripts[0].name, "torch");
+
+        let updated = crate::ide_project::reload_scripts_from_disk(&mut project, &temp_dir)
+            .expect("recarregar scripts");
+        assert_eq!(updated, 0);
+        assert_eq!(project.ecs_scripts.len(), 1);
+        assert_eq!(project.ecs_scripts[0].name, "torch");
+
+        save_mod_directory(&project, &temp_dir).expect("salvar mod");
+        assert!(temp_dir.join("ecs/torch.rs").is_file());
+        assert!(!temp_dir.join("ecs/ecs").exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

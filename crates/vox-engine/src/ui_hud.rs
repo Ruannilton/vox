@@ -42,7 +42,7 @@ impl UiHudState {
     pub fn toggle_mode(&mut self) -> bool {
         self.mode_active = !self.mode_active;
         info!(
-            "VS-25: modo UI {}",
+            "Modo UI {}",
             if self.mode_active { "ATIVO" } else { "inativo" }
         );
         self.mode_active

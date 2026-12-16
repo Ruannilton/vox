@@ -107,7 +107,7 @@ pub fn texture_mip_chain_log(source_label: &str, chain: &TextureMipChain, effect
         texture_mip_chain_total_bytes(chain.width, chain.height, chain.layers, effective_levels);
     let vram_ratio = effective_bytes as f64 / chain.mip0_bytes.max(1) as f64;
     info!(
-        "VS-29/VS-33 mipmaps ({}): {}x{}x{} | {} niveis (de {} no .vpack) | {} bytes (mip0={} bytes, razao={:.6})",
+        "Mipmaps ({}): {}x{}x{} | {} niveis (de {} no .vpack) | {} bytes (mip0={} bytes, razao={:.6})",
         source_label,
         chain.width,
         chain.height,
@@ -163,7 +163,7 @@ pub fn texture_mip_chain_log(source_label: &str, chain: &TextureMipChain, effect
             coverage_summary.push_str(&format!("mip{}={:.4}", level_index, coverage));
         }
         info!(
-            "VS-29 cobertura alfa [{} camada {}]: {}",
+            "Cobertura alfa [{} camada {}]: {}",
             source_label, layer_index, coverage_summary
         );
     }

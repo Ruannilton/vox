@@ -16,7 +16,7 @@ use crate::voxel_types::{
     BiomeStructureEntry, BlockBehaviorDefinition, BlockDefinition, HeavyTemplate,
     LightEmitterDefinition, MeshTemplate, PhysicsDefinition, SparseTemplateDescriptor,
     StructureDefinition, StructurePaletteEntry, StructureParam, TemplateMeshlet, TextureMipChain,
-    VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
+    VpackEcsWasmModule, VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
 };
 
 pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
@@ -77,6 +77,7 @@ pub struct VoxelAssets {
     pub structure_params: Vec<StructureParam>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub wasm_modules: Vec<VpackWasmModule>,
+    pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
     pub worldgen_config: VpackWorldgenConfig,
     pub biome_generators: Vec<String>,
@@ -195,6 +196,7 @@ impl VoxelAssets {
             structure_params: decoded.structure_params,
             biome_structures: decoded.biome_structures,
             wasm_modules: decoded.wasm_modules,
+            ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,
             worldgen_config: decoded.worldgen_config,
             biome_generators: decoded.biome_generators,
@@ -207,7 +209,7 @@ impl VoxelAssets {
         };
 
         info!(
-            "VS-34: .vpack carregado de '{}' ({} bytes em {:.2} ms) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips pre-gerados), {} emissores, {} biomas ({} camadas), {} estruturas ({} entradas de bioma), {} modulos wasm",
+            ".vpack carregado de '{}' ({} bytes em {:.2} ms) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips pre-gerados), {} emissores, {} biomas ({} camadas), {} estruturas ({} entradas de bioma), {} modulos wasm, {} modulos ecs wasm",
             target_path,
             assets.stats_file_bytes,
             assets.stats_load_ms,
@@ -224,7 +226,8 @@ impl VoxelAssets {
             assets.biomes.layers.len(),
             assets.structure_definitions.len(),
             assets.biome_structures.len(),
-            assets.wasm_modules.len()
+            assets.wasm_modules.len(),
+            assets.ecs_wasm_modules.len()
         );
 
         Ok(assets)
@@ -303,8 +306,7 @@ fn supports_cpu_worldgen_parity(
         );
     let biomes_ok = biome_generators.iter().all(|generator| {
         let trimmed = generator.trim();
-        trimmed.is_empty()
-            || matches!(trimmed, "CoreLayeredBiomeGen" | "core:CoreLayeredBiomeGen")
+        trimmed.is_empty() || matches!(trimmed, "CoreLayeredBiomeGen" | "core:CoreLayeredBiomeGen")
     });
     pipeline_ok && default_ok && biomes_ok
 }

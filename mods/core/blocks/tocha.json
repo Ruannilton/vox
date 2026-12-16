@@ -30,18 +30,10 @@
     "cast_shadows": true,
     "source_radius": 0.07999999821186066,
     "flicker": 0.15000000596046448,
-    "flicker_hz": 3.0
+    "flicker_hz": 3.0,
+    "dynamic": true
   },
   "physics": {
     "blocking": true
-  },
-  "fuel": {
-    "capacity": 3600.0,
-    "burn_rate_per_tick": 1.0,
-    "depleted_block": "core:tocha_apagada",
-    "modulate_light": true,
-    "low_fuel_threshold": 0.25,
-    "min_light_scale": 0.2,
-    "tick_period": 30
   }
 }

@@ -153,7 +153,7 @@ fn upload_sparse_template_pools(
         )?;
     }
     info!(
-        "VS-26/VS-33: pools sparse publicados — {} descritores | {} words bitmask | {} cores | {} indices",
+        "Pools sparse publicados — {} descritores | {} words bitmask | {} cores | {} indices",
         assets.sparse_descriptors.len(),
         assets.sparse_bitmasks.len(),
         assets.sparse_palettes.len(),
@@ -478,7 +478,7 @@ fn create_block_texture_sampler(
                     (config.texture_anisotropy as f32).min(gpu.device_max_sampler_anisotropy);
             } else {
                 warn!(
-                    "VS-29: anisotropia solicitada ({}) mas samplerAnisotropy indisponivel",
+                    "Anisotropia solicitada ({}) mas samplerAnisotropy indisponivel",
                     config.texture_anisotropy
                 );
             }

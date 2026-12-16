@@ -2,67 +2,78 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::{
-    Add, Commands, Component, Entity, On, Query, Remove, Res, ResMut, Resource, With, World,
+    Add, Component, Entity, On, Query, Remove, ResMut, Resource, World,
 };
 
-use crate::ecs::PendingWorldCommands;
-use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
-use crate::voxel_types::{
-    BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
-    BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, ChunkCoordinate, LightInstance,
-};
+use crate::voxel_types::{ChunkCoordinate, LightInstance};
 
 const DYNAMIC_VOXEL_STABLE_ID_BASE: u32 = 2;
 const DYNAMIC_VOXEL_STABLE_ID_SPAN: u32 = 2046;
 const LIGHT_FLAG_FLICKER: u32 = 1 << 6;
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoxelPosition(pub [i32; 3]);
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoxelChunk(pub ChunkCoordinate);
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoxelBlockId(pub u32);
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LastSimulatedTick(pub u64);
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub struct FuelConsumer {
-    pub remaining: f32,
-    pub capacity: f32,
-    pub burn_rate_per_tick: f32,
+pub struct DynamicVoxelLight {
+    pub intensity_scale: f32,
+    pub range_scale: f32,
+    pub flicker_boost: f32,
+    pub active: u32,
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DepleteToBlock(pub u32);
+const _: () = assert!(
+    std::mem::size_of::<VoxelPosition>() == std::mem::size_of::<vox_mod_abi::AbiVoxelPosition>()
+);
+const _: () = assert!(
+    std::mem::size_of::<VoxelBlockId>() == std::mem::size_of::<vox_mod_abi::AbiVoxelBlockId>()
+);
+const _: () = assert!(
+    std::mem::size_of::<LastSimulatedTick>()
+        == std::mem::size_of::<vox_mod_abi::AbiLastSimulatedTick>()
+);
+const _: () = assert!(
+    std::mem::align_of::<LastSimulatedTick>()
+        == std::mem::align_of::<vox_mod_abi::AbiLastSimulatedTick>()
+);
+const _: () = assert!(
+    std::mem::size_of::<DynamicVoxelLight>()
+        == std::mem::size_of::<vox_mod_abi::AbiDynamicVoxelLight>()
+);
+const _: () = assert!(
+    std::mem::align_of::<DynamicVoxelLight>()
+        == std::mem::align_of::<vox_mod_abi::AbiDynamicVoxelLight>()
+);
 
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub struct DynamicLightModulator {
-    pub emitter_def_index: u32,
-    pub low_fuel_threshold: f32,
-    pub min_light_scale: f32,
+#[derive(Clone, Debug, PartialEq)]
+pub struct DormantDynamicComponent {
+    pub component_name: String,
+    pub bytes: Vec<u8>,
 }
 
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct Burning;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DormantVoxelRecord {
     pub world_voxel: [i32; 3],
     pub block_id: u32,
     pub last_simulated_tick: u64,
-    pub fuel_remaining: f32,
-    pub fuel_capacity: f32,
-    pub fuel_burn_rate_per_tick: f32,
-    pub depleted_block_id: u32,
-    pub emitter_def_index: u32,
-    pub low_fuel_threshold: f32,
-    pub min_light_scale: f32,
-    pub burning: bool,
+    pub dynamic_light: Option<DynamicVoxelLight>,
+    pub dynamic_components: Vec<DormantDynamicComponent>,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -163,61 +174,13 @@ pub(crate) fn on_remove_voxel_position(
     }
 }
 
-pub fn spawn_or_replace_stateful_voxel(
-    world: &mut World,
-    world_voxel: [i32; 3],
-    block_id: u32,
-    assets: &VoxelAssets,
-) {
+pub fn clear_voxel_entity_at(world: &mut World, world_voxel: [i32; 3]) {
     if let Some(existing_entity) = world.resource::<VoxelEntityIndex>().get(world_voxel) {
         let _ = world.despawn(existing_entity);
     }
     world
         .resource_mut::<DormantVoxelStore>()
         .remove_voxel(world_voxel);
-
-    let Some(behavior) = assets.block_behavior(block_id) else {
-        return;
-    };
-    if (behavior.flags & BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER) == 0
-        || behavior.fuel_capacity <= 0.0
-        || behavior.fuel_burn_rate_per_tick <= 0.0
-    {
-        return;
-    }
-
-    let current_tick = world.resource::<SimulationClock>().tick;
-    let chunk = chunk_coordinate_from_world([
-        world_voxel[0] as f32,
-        world_voxel[1] as f32,
-        world_voxel[2] as f32,
-    ]);
-    let emitter_def_index = assets
-        .registry
-        .get(block_id as usize)
-        .map_or(0, |definition| definition.emitter_def_index);
-
-    let mut entity_mut = world.spawn((
-        VoxelPosition(world_voxel),
-        VoxelChunk(chunk),
-        VoxelBlockId(block_id),
-        LastSimulatedTick(current_tick),
-        FuelConsumer {
-            remaining: behavior.fuel_capacity,
-            capacity: behavior.fuel_capacity,
-            burn_rate_per_tick: behavior.fuel_burn_rate_per_tick,
-        },
-        DepleteToBlock(behavior.depleted_block_id),
-        Burning,
-    ));
-
-    if (behavior.flags & BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT) != 0 && emitter_def_index != 0 {
-        entity_mut.insert(DynamicLightModulator {
-            emitter_def_index,
-            low_fuel_threshold: behavior.low_fuel_threshold,
-            min_light_scale: behavior.min_light_scale,
-        });
-    }
 }
 
 pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
@@ -237,34 +200,46 @@ pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
         let Some(&VoxelPosition(world_voxel)) = entity_ref.get::<VoxelPosition>() else {
             continue;
         };
-        let Some(&VoxelBlockId(block_id)) = entity_ref.get::<VoxelBlockId>() else {
+        let block_id = entity_ref
+            .get::<VoxelBlockId>()
+            .map_or(0, |value| value.0);
+        let last_simulated_tick = entity_ref
+            .get::<LastSimulatedTick>()
+            .map_or(0, |value| value.0);
+        let dynamic_light = entity_ref.get::<DynamicVoxelLight>().copied();
+
+        let mut dynamic_components = Vec::new();
+        if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
+            let archetype = entity_ref.archetype();
+            for &component_id in archetype.components() {
+                if let Some(reg) = registry.get_by_id(component_id)
+                    && !reg.is_native
+                    && let Ok(ptr) = entity_ref.get_by_id(component_id)
+                {
+                    let bytes = if reg.is_zst || reg.layout.size() == 0 {
+                        Vec::new()
+                    } else {
+                        unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
+                            .to_vec()
+                    };
+                    dynamic_components.push(DormantDynamicComponent {
+                        component_name: reg.name.clone(),
+                        bytes,
+                    });
+                }
+            }
+        }
+
+        if dynamic_light.is_none() && dynamic_components.is_empty() {
             continue;
-        };
-        let Some(&LastSimulatedTick(last_simulated_tick)) = entity_ref.get::<LastSimulatedTick>()
-        else {
-            continue;
-        };
-        let Some(&fuel) = entity_ref.get::<FuelConsumer>() else {
-            continue;
-        };
-        let depleted_block_id = entity_ref
-            .get::<DepleteToBlock>()
-            .map_or(BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, |deplete| deplete.0);
-        let modulator = entity_ref.get::<DynamicLightModulator>().copied();
-        let burning = entity_ref.contains::<Burning>();
+        }
 
         records.push(DormantVoxelRecord {
             world_voxel,
             block_id,
             last_simulated_tick,
-            fuel_remaining: fuel.remaining,
-            fuel_capacity: fuel.capacity,
-            fuel_burn_rate_per_tick: fuel.burn_rate_per_tick,
-            depleted_block_id,
-            emitter_def_index: modulator.map_or(0, |value| value.emitter_def_index),
-            low_fuel_threshold: modulator.map_or(0.25, |value| value.low_fuel_threshold),
-            min_light_scale: modulator.map_or(0.2, |value| value.min_light_scale),
-            burning,
+            dynamic_light,
+            dynamic_components,
         });
     }
 
@@ -289,97 +264,49 @@ pub fn hydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
         return;
     };
 
-    let current_tick = world.resource::<SimulationClock>().tick;
-    let mut depleted_edits = Vec::new();
-
     for record in records {
         if let Some(existing_entity) = world.resource::<VoxelEntityIndex>().get(record.world_voxel)
         {
             let _ = world.despawn(existing_entity);
         }
 
-        let elapsed_ticks = current_tick.saturating_sub(record.last_simulated_tick);
-        let remaining = if record.burning {
-            (record.fuel_remaining - record.fuel_burn_rate_per_tick * (elapsed_ticks as f32))
-                .max(0.0)
-        } else {
-            record.fuel_remaining.max(0.0)
-        };
-
-        if record.burning && remaining <= 0.0 {
-            if record.depleted_block_id != BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME {
-                depleted_edits.push((record.world_voxel, record.depleted_block_id));
-            }
-            continue;
-        }
-
         let mut entity_mut = world.spawn((
             VoxelPosition(record.world_voxel),
             VoxelChunk(chunk),
             VoxelBlockId(record.block_id),
-            LastSimulatedTick(current_tick),
-            FuelConsumer {
-                remaining,
-                capacity: record.fuel_capacity,
-                burn_rate_per_tick: record.fuel_burn_rate_per_tick,
-            },
-            DepleteToBlock(record.depleted_block_id),
+            LastSimulatedTick(record.last_simulated_tick),
         ));
-        if record.burning {
-            entity_mut.insert(Burning);
+        if let Some(light) = record.dynamic_light {
+            entity_mut.insert(light);
         }
-        if record.emitter_def_index != 0 {
-            entity_mut.insert(DynamicLightModulator {
-                emitter_def_index: record.emitter_def_index,
-                low_fuel_threshold: record.low_fuel_threshold,
-                min_light_scale: record.min_light_scale,
-            });
-        }
-    }
-
-    if !depleted_edits.is_empty() {
-        world
-            .resource_mut::<PendingWorldCommands>()
-            .block_edit_requests
-            .extend(depleted_edits);
-    }
-}
-
-pub(crate) fn fuel_consumption_system(
-    clock: Res<SimulationClock>,
-    mut pending_commands: ResMut<PendingWorldCommands>,
-    mut commands: Commands,
-    mut query: Query<
-        (
-            Entity,
-            &VoxelPosition,
-            &mut FuelConsumer,
-            &mut LastSimulatedTick,
-            Option<&DepleteToBlock>,
-        ),
-        With<Burning>,
-    >,
-) {
-    let _zone = vox_tracy::zone_span("ecs_fuel_tick");
-    let current_tick = clock.tick;
-    for (entity, position, mut fuel, mut last_tick, deplete_to_block) in &mut query {
-        let elapsed_ticks = current_tick.saturating_sub(last_tick.0);
-        if elapsed_ticks == 0 {
-            continue;
-        }
-        fuel.remaining =
-            (fuel.remaining - fuel.burn_rate_per_tick * (elapsed_ticks as f32)).max(0.0);
-        last_tick.0 = current_tick;
-
-        if fuel.remaining <= 0.0 {
-            if let Some(deplete) = deplete_to_block
-                && deplete.0 != BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME
-            {
-                pending_commands
-                    .block_edit_requests
-                    .push((position.0, deplete.0));
+        let spawned_entity = entity_mut.id();
+        if !record.dynamic_components.is_empty() {
+            let resolved: Vec<_> = world
+                .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
+                .map(|registry| {
+                    record
+                        .dynamic_components
+                        .iter()
+                        .filter_map(|dyn_comp| {
+                            registry.get_by_name(&dyn_comp.component_name).and_then(|reg| {
+                                if dyn_comp.bytes.len() == reg.layout.size() {
+                                    Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Ok(mut spawned_mut) = world.get_entity_mut(spawned_entity) {
+                for (comp_id, layout, bytes) in resolved {
+                    let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
+                    unsafe {
+                        spawned_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
+                    }
+                }
             }
-            commands.entity(entity).remove::<Burning>();
         }
     }
 }
@@ -398,15 +325,17 @@ pub fn collect_active_voxel_lights(
         return;
     }
 
-    let mut candidates: Vec<(f32, [i32; 3], FuelConsumer, DynamicLightModulator)> = Vec::new();
-    let mut query =
-        world.query_filtered::<(&VoxelPosition, &FuelConsumer, &DynamicLightModulator), With<Burning>>();
-    for (&VoxelPosition(world_voxel), &fuel, &modulator) in query.iter(world) {
+    let mut candidates: Vec<(f32, [i32; 3], u32, DynamicVoxelLight)> = Vec::new();
+    let mut query = world.query::<(&VoxelPosition, &VoxelBlockId, &DynamicVoxelLight)>();
+    for (&VoxelPosition(world_voxel), &VoxelBlockId(block_id), &light) in query.iter(world) {
+        if light.active == 0 || light.intensity_scale <= 0.0 {
+            continue;
+        }
         let dx = (world_voxel[0] as f32 + 0.5) - camera_position[0];
         let dy = (world_voxel[1] as f32 + 0.5) - camera_position[1];
         let dz = (world_voxel[2] as f32 + 0.5) - camera_position[2];
         let distance_squared = dx * dx + dy * dy + dz * dz;
-        candidates.push((distance_squared, world_voxel, fuel, modulator));
+        candidates.push((distance_squared, world_voxel, block_id, light));
     }
 
     if candidates.len() > max_lights {
@@ -414,31 +343,32 @@ pub fn collect_active_voxel_lights(
         candidates.truncate(max_lights);
     }
 
-    for (_, world_voxel, fuel, modulator) in candidates {
+    for (_, world_voxel, block_id, light) in candidates {
+        let emitter_def_index = assets
+            .registry
+            .get(block_id as usize)
+            .map_or(0, |definition| definition.emitter_def_index);
+        if emitter_def_index == 0 {
+            continue;
+        }
         let Some(&emitter_def) = assets
             .emitter_definitions
-            .get(modulator.emitter_def_index as usize)
+            .get(emitter_def_index as usize)
         else {
             continue;
         };
 
-        let fuel_ratio = (fuel.remaining / fuel.capacity.max(1e-5)).clamp(0.0, 1.0);
-        let fuel_scale = compute_fuel_light_scale(
-            fuel_ratio,
-            modulator.low_fuel_threshold,
-            modulator.min_light_scale,
-        );
         let voxel_hash = hash_world_voxel(world_voxel);
-        let flicker_scale = compute_fuel_flicker(
+        let flicker_scale = compute_dynamic_light_flicker(
             emitter_def.type_and_flags,
             emitter_def.anim_params,
-            fuel_ratio,
-            modulator.low_fuel_threshold,
+            light.flicker_boost,
             current_time_seconds,
             voxel_hash,
         );
-        let final_intensity = emitter_def.intensity * fuel_scale * flicker_scale;
-        let final_range = emitter_def.range * (0.65 + 0.35 * fuel_scale);
+        let final_intensity =
+            emitter_def.intensity * light.intensity_scale.max(0.0) * flicker_scale;
+        let final_range = emitter_def.range * light.range_scale.max(0.0);
         let stable_id = DYNAMIC_VOXEL_STABLE_ID_BASE + (voxel_hash % DYNAMIC_VOXEL_STABLE_ID_SPAN);
         // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
         let packed_meta = (emitter_def.type_and_flags & 0x0FFF) | (stable_id << 12);
@@ -464,26 +394,10 @@ pub fn collect_active_voxel_lights(
     }
 }
 
-pub fn compute_fuel_light_scale(
-    fuel_ratio: f32,
-    low_fuel_threshold: f32,
-    min_light_scale: f32,
-) -> f32 {
-    let ratio = fuel_ratio.clamp(0.0, 1.0);
-    let min_scale = min_light_scale.clamp(0.0, 1.0);
-    if low_fuel_threshold <= 1e-5 || ratio >= low_fuel_threshold {
-        return 1.0;
-    }
-    let normalized = (ratio / low_fuel_threshold).clamp(0.0, 1.0);
-    let smooth = normalized * normalized * (3.0 - 2.0 * normalized);
-    min_scale + (1.0 - min_scale) * smooth
-}
-
-fn compute_fuel_flicker(
+fn compute_dynamic_light_flicker(
     type_and_flags: u32,
     anim_params: [f32; 4],
-    fuel_ratio: f32,
-    low_fuel_threshold: f32,
+    flicker_boost: f32,
     current_time_seconds: f32,
     voxel_hash: u32,
 ) -> f32 {
@@ -493,13 +407,7 @@ fn compute_fuel_flicker(
         0.0
     };
     let base_hz = anim_params[1].max(1.0);
-    let low_boost = if low_fuel_threshold > 1e-5 && fuel_ratio < low_fuel_threshold {
-        let deficit = 1.0 - (fuel_ratio / low_fuel_threshold).clamp(0.0, 1.0);
-        0.15 * deficit
-    } else {
-        0.0
-    };
-    let amplitude = (base_amplitude + low_boost).clamp(0.0, 0.55);
+    let amplitude = (base_amplitude + flicker_boost.max(0.0)).clamp(0.0, 0.55);
     if amplitude <= 1e-5 {
         return 1.0;
     }
@@ -522,11 +430,8 @@ fn hash_world_voxel(world_voxel: [i32; 3]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use bevy_ecs::prelude::{IntoScheduleConfigs, Schedule};
-
     use super::*;
-    use crate::tick_schedule::{FixedTickSet, configure_fixed_tick_sets};
-    use crate::voxel_types::{BlockBehaviorDefinition, BlockDefinition, LightEmitterDefinition};
+    use crate::voxel_types::{BlockDefinition, LightEmitterDefinition};
 
     fn make_test_assets() -> VoxelAssets {
         let mut assets = VoxelAssets::default();
@@ -551,81 +456,82 @@ mod tests {
                 anim_params: [0.15, 3.0, 0.0, 0.0],
             },
         ];
-        assets.block_behaviors = vec![
-            BlockBehaviorDefinition::default(),
-            BlockBehaviorDefinition {
-                flags: BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER | BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT,
-                fuel_capacity: 90.0,
-                fuel_burn_rate_per_tick: 1.0,
-                depleted_block_id: 2,
-                tick_period: 30,
-                min_light_scale: 0.2,
-                low_fuel_threshold: 0.25,
-                reserved: 0,
-            },
-            BlockBehaviorDefinition::default(),
-        ];
         assets
     }
 
-    fn make_test_world() -> (World, Schedule) {
+    fn make_test_world() -> World {
         let mut world = World::new();
-        world.insert_resource(SimulationClock::default());
-        world.insert_resource(PendingWorldCommands::default());
         world.insert_resource(VoxelEntityIndex::default());
         world.insert_resource(DormantVoxelStore::default());
         world.add_observer(on_add_voxel_position);
         world.add_observer(on_remove_voxel_position);
-
-        let mut schedule = Schedule::default();
-        configure_fixed_tick_sets(&mut schedule);
-        schedule.add_systems(fuel_consumption_system.in_set(FixedTickSet::Slow));
-        (world, schedule)
+        world
     }
 
     #[test]
-    fn torch_consumes_fuel_every_30_ticks_and_swaps_block_on_depletion() {
-        let assets = make_test_assets();
-        let (mut world, mut schedule) = make_test_world();
+    fn clear_voxel_entity_removes_from_index_and_dormant_store() {
+        let mut world = make_test_world();
         let pos = [4, 10, -2];
-
-        spawn_or_replace_stateful_voxel(&mut world, pos, 1, &assets);
+        let chunk = chunk_coordinate_from_world([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+        world.spawn((
+            VoxelPosition(pos),
+            VoxelChunk(chunk),
+            VoxelBlockId(1),
+            LastSimulatedTick(5),
+            DynamicVoxelLight {
+                intensity_scale: 1.0,
+                range_scale: 1.0,
+                flicker_boost: 0.0,
+                active: 1,
+            },
+        ));
         assert_eq!(world.resource::<VoxelEntityIndex>().len(), 1);
 
-        for _ in 0..29 {
-            world.resource_mut::<SimulationClock>().advance_tick();
-            schedule.run(&mut world);
-        }
-        let entity = world.resource::<VoxelEntityIndex>().get(pos).unwrap();
-        assert_eq!(world.get::<FuelConsumer>(entity).unwrap().remaining, 90.0);
-
-        world.resource_mut::<SimulationClock>().advance_tick();
-        schedule.run(&mut world);
-        assert_eq!(world.get::<FuelConsumer>(entity).unwrap().remaining, 60.0);
-
-        for _ in 0..60 {
-            world.resource_mut::<SimulationClock>().advance_tick();
-            schedule.run(&mut world);
-        }
-        assert_eq!(world.get::<FuelConsumer>(entity).unwrap().remaining, 0.0);
-        assert!(world.get::<Burning>(entity).is_none());
-        let edits = &world
-            .resource::<PendingWorldCommands>()
-            .block_edit_requests;
-        assert_eq!(edits.as_slice(), &[(pos, 2)]);
-
-        spawn_or_replace_stateful_voxel(&mut world, pos, 0, &assets);
+        clear_voxel_entity_at(&mut world, pos);
         assert!(world.resource::<VoxelEntityIndex>().is_empty());
+        assert_eq!(
+            world.resource::<DormantVoxelStore>().chunk_record_count(chunk),
+            0
+        );
     }
 
     #[test]
-    fn chunk_dehydrate_and_hydrate_applies_analytical_catch_up() {
-        let assets = make_test_assets();
-        let (mut world, _schedule) = make_test_world();
-        let pos = [33, 5, 1];
-        let chunk = chunk_coordinate_from_world([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+    fn chunk_dehydrate_and_hydrate_preserves_last_tick_dynamic_light_and_mod_components() {
+        let mut world = make_test_world();
+        let mut registry =
+            crate::wasm_ecs_runtime::ComponentRegistry::with_native_components(&mut world);
+        let dyn_comp = registry
+            .register_or_resolve(&mut world, "test_mod:moisture", 4, 4)
+            .unwrap();
+        world.insert_resource(registry);
 
-        spawn_or_replace_stateful_voxel(&mut world, pos, 1, &assets);
+        let pos = [5, 12, 7];
+        let chunk = chunk_coordinate_from_world([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+        let light = DynamicVoxelLight {
+            intensity_scale: 0.65,
+            range_scale: 0.88,
+            flicker_boost: 0.1,
+            active: 1,
+        };
+        let entity = world
+            .spawn((
+                VoxelPosition(pos),
+                VoxelChunk(chunk),
+                VoxelBlockId(1),
+                LastSimulatedTick(42),
+                light,
+            ))
+            .id();
+        let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(
+            dyn_comp.layout,
+            &77u32.to_le_bytes(),
+        );
+        unsafe {
+            world
+                .entity_mut(entity)
+                .insert_by_id(dyn_comp.component_id, aligned.into_owning_ptr());
+        }
+
         dehydrate_chunk(&mut world, chunk);
         assert!(world.resource::<VoxelEntityIndex>().is_empty());
         assert_eq!(
@@ -633,33 +539,39 @@ mod tests {
             1
         );
 
-        world.resource_mut::<SimulationClock>().tick = 45;
         hydrate_chunk(&mut world, chunk);
-        let entity = world.resource::<VoxelEntityIndex>().get(pos).unwrap();
-        assert_eq!(world.get::<FuelConsumer>(entity).unwrap().remaining, 45.0);
-
-        dehydrate_chunk(&mut world, chunk);
-        world.resource_mut::<SimulationClock>().tick = 120;
-        hydrate_chunk(&mut world, chunk);
-        assert!(world.resource::<VoxelEntityIndex>().is_empty());
-        assert_eq!(
-            world
-                .resource::<PendingWorldCommands>()
-                .block_edit_requests
-                .as_slice(),
-            &[(pos, 2)]
-        );
+        let restored = world.resource::<VoxelEntityIndex>().get(pos).unwrap();
+        assert_eq!(world.get::<LastSimulatedTick>(restored).unwrap().0, 42);
+        assert_eq!(world.get::<DynamicVoxelLight>(restored).copied(), Some(light));
+        let ptr = world.get_by_id(restored, dyn_comp.component_id).unwrap();
+        let val = unsafe { *(ptr.as_ptr() as *const u32) };
+        assert_eq!(val, 77);
     }
 
     #[test]
     fn dynamic_lights_modulate_intensity_and_respect_max_lights_limit() {
         let assets = make_test_assets();
-        let (mut world, _schedule) = make_test_world();
-        spawn_or_replace_stateful_voxel(&mut world, [1, 0, 0], 1, &assets);
-        spawn_or_replace_stateful_voxel(&mut world, [20, 0, 0], 1, &assets);
-
-        let near_entity = world.resource::<VoxelEntityIndex>().get([1, 0, 0]).unwrap();
-        world.get_mut::<FuelConsumer>(near_entity).unwrap().remaining = 9.0;
+        let mut world = make_test_world();
+        world.spawn((
+            VoxelPosition([1, 0, 0]),
+            VoxelBlockId(1),
+            DynamicVoxelLight {
+                intensity_scale: 0.5,
+                range_scale: 0.8,
+                flicker_boost: 0.05,
+                active: 1,
+            },
+        ));
+        world.spawn((
+            VoxelPosition([20, 0, 0]),
+            VoxelBlockId(1),
+            DynamicVoxelLight {
+                intensity_scale: 1.0,
+                range_scale: 1.0,
+                flicker_boost: 0.0,
+                active: 1,
+            },
+        ));
 
         let mut lights = Vec::new();
         collect_active_voxel_lights(&mut world, [0.0, 0.0, 0.0], &assets, 0.0, 1, &mut lights);
@@ -668,7 +580,6 @@ mod tests {
         let stable_id = lights[0].packed_meta >> 12;
         assert!((DYNAMIC_VOXEL_STABLE_ID_BASE..2048).contains(&stable_id));
         assert!(lights[0].color_intensity[0] < 3.0);
-        assert!((compute_fuel_light_scale(0.5, 0.25, 0.2) - 1.0).abs() < 1e-5);
-        assert!((compute_fuel_light_scale(0.0, 0.25, 0.2) - 0.2).abs() < 1e-5);
+        assert!((lights[0].range - 5.6).abs() < 1e-4);
     }
 }

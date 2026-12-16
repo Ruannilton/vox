@@ -158,7 +158,7 @@ impl Telemetry {
     pub fn toggle(&mut self) {
         self.enabled = !self.enabled;
         info!(
-            "VS-05: telemetria {}",
+            "Telemetria {}",
             if self.enabled {
                 "ATIVADA"
             } else {
@@ -390,9 +390,9 @@ impl Telemetry {
             .telemetry_dir
             .join(format!("telemetry_{}_snapshot.json", timestamp));
         match File::create(&path).and_then(|mut file| file.write_all(json.as_bytes())) {
-            Ok(()) => info!("VS-05: snapshot de telemetria em {}", path.display()),
+            Ok(()) => info!("Snapshot de telemetria em {}", path.display()),
             Err(err) => warn!(
-                "VS-05: nao foi possivel salvar snapshot em {}: {}",
+                "Nao foi possivel salvar snapshot em {}: {}",
                 path.display(),
                 err
             ),
@@ -464,11 +464,11 @@ impl Telemetry {
                 let header = format_csv_header(self.heap_count);
                 let _ = file.write_all(header.as_bytes());
                 self.csv_file = Some(file);
-                info!("VS-05: serie temporal de telemetria em {}", path.display());
+                info!("Serie temporal de telemetria em {}", path.display());
             }
             Err(err) => {
                 warn!(
-                    "VS-05: nao foi possivel abrir CSV de telemetria em {}: {}",
+                    "Nao foi possivel abrir CSV de telemetria em {}: {}",
                     path.display(),
                     err
                 );

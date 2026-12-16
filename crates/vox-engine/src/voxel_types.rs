@@ -5,7 +5,7 @@ pub use vox_vpack::{
     CoarseStampJob, HeavyTemplate, LightEmitterDefinition, MeshTemplate, PhysicsDefinition,
     SparseTemplateDescriptor, StampChunkJob, StructureDefinition, StructurePaletteEntry,
     StructureParam, TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VmeshHeader, VpackData,
-    VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule, WorldgenProbeGlobals,
+    VpackEcsWasmModule, VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule, WorldgenProbeGlobals,
 };
 
 pub const CHUNK_SIZE: i32 = 32;

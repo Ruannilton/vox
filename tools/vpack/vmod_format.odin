@@ -18,8 +18,10 @@ VmodEntryKind :: enum u32 {
 	STRUCTURE_JSON = 8,
 	WASM_MODULE    = 9,
 	SCRIPT_SOURCE  = 10,
-	WORLDGEN_SLANG = 11,
-	WORLDGEN_GRAPH = 12,
+	WORLDGEN_SLANG    = 11,
+	WORLDGEN_GRAPH    = 12,
+	ECS_WASM_MODULE   = 13,
+	ECS_SCRIPT_SOURCE = 14,
 }
 
 VmodHeader :: struct #packed {

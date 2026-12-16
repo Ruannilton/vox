@@ -1,5 +1,7 @@
+mod docs_launcher;
 mod gl_context;
 mod gl_renderer;
+mod ide_project;
 mod io;
 mod model;
 mod noise_preview;

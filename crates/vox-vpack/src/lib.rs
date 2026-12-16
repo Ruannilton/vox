@@ -3,11 +3,12 @@ pub mod noise_graph;
 pub mod types;
 pub mod vmesh;
 pub mod vmod;
+pub mod wasm_reflect;
 pub mod worldgen;
 
 pub use format::{
-    VpackData, VpackError, VpackHeader, VpackModInfo, VpackSection, VpackSectionId,
-    VpackWasmModule, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
+    VpackData, VpackEcsWasmModule, VpackError, VpackHeader, VpackModInfo, VpackSection,
+    VpackSectionId, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
     decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
     structure_param_lookup,
 };

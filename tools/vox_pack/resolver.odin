@@ -86,6 +86,13 @@ ResolvedWasmEntry :: struct {
 	content_hash:   u64,
 }
 
+ResolvedEcsWasmEntry :: struct {
+	mod_id:       string,
+	module_name:  string,
+	wasm_bytes:   []u8,
+	content_hash: u64,
+}
+
 ResolvedWorldgenModuleEntry :: struct {
 	module_name:  string,
 	owner_mod:    string,
@@ -120,6 +127,7 @@ ResolvedPack :: struct {
 	structure_index:                 map[string]int,
 	wasm_modules:                    [dynamic]ResolvedWasmEntry,
 	wasm_index:                      map[string]int,
+	ecs_wasm_modules:                [dynamic]ResolvedEcsWasmEntry,
 	worldgen_modules:                [dynamic]ResolvedWorldgenModuleEntry,
 	worldgen_module_index:           map[string]int,
 	worldgen_graphs:                 [dynamic]ResolvedWorldgenGraphEntry,
@@ -193,6 +201,7 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.structure_index = make(map[string]int, 16)
 	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
 	resolved.wasm_index = make(map[string]int, 8)
+	resolved.ecs_wasm_modules = make([dynamic]ResolvedEcsWasmEntry, 0, 8)
 	resolved.worldgen_modules = make([dynamic]ResolvedWorldgenModuleEntry, 0, 8)
 	resolved.worldgen_module_index = make(map[string]int, 8)
 	resolved.worldgen_graphs = make([dynamic]ResolvedWorldgenGraphEntry, 0, 8)
@@ -235,6 +244,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_emitters(&resolved, mod_id, entry)
 			case .WASM_MODULE:
 				register_wasm_module(&resolved, mod_id, entry)
+			case .ECS_WASM_MODULE:
+				register_ecs_wasm_module(&resolved, mod_id, entry)
 			case .WORLDGEN_SLANG:
 				register_worldgen_module(&resolved, mod_id, entry)
 			case .WORLDGEN_GRAPH:
@@ -283,6 +294,7 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.structure_index)
 	delete(resolved.wasm_modules)
 	delete(resolved.wasm_index)
+	delete(resolved.ecs_wasm_modules)
 	delete(resolved.worldgen_modules)
 	delete(resolved.worldgen_module_index)
 	delete(resolved.worldgen_graphs)
@@ -439,6 +451,18 @@ register_wasm_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpa
 		append(&resolved.wasm_modules, record)
 		resolved.wasm_index[canonical_name] = new_index
 	}
+}
+
+@(private="file")
+register_ecs_wasm_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	relative := strings.trim_prefix(entry.path, "ecs/")
+	stem := strings.trim_suffix(relative, ".wasm")
+	append(&resolved.ecs_wasm_modules, ResolvedEcsWasmEntry {
+		mod_id       = strings.clone(mod_id),
+		module_name  = strings.clone(stem),
+		wasm_bytes   = entry.data,
+		content_hash = entry.content_hash,
+	})
 }
 
 @(private="file")

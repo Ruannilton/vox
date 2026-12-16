@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/vox-mod-abi",
+    "crates/vox-mod-macros",
+    "crates/vox-mod-sdk",
     "crates/vox-vpack",
     "crates/vox-tracy",
     "crates/vox-framegraph",
@@ -11,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.78"
+version = "0.1.79"
 edition = "2024"
 rust-version = "1.100.1"
 
@@ -44,7 +47,12 @@ wasmtime = { version = "51.0", default-features = false, features = ["cranelift"
 tracy-client = { version = "0.18", default-features = false, features = ["enable", "manual-lifetime", "delayed-init", "ondemand"] }
 windows-sys = { version = "0.59", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
+vox-mod-abi = { path = "crates/vox-mod-abi" }
+vox-mod-macros = { path = "crates/vox-mod-macros" }
 vox-vpack = { path = "crates/vox-vpack" }
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
 vox-tracy = { path = "crates/vox-tracy" }
 vox-framegraph = { path = "crates/vox-framegraph" }
 vox-ui = { path = "crates/vox-ui" }

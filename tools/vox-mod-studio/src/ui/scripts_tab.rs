@@ -25,6 +25,7 @@ pub fn render_scripts_tab(
 ) -> impl IntoElement {
     let mono = cx.theme().mono_font_family.clone();
     let is_slang = app.script_editor_mode == ScriptEditorMode::WorldgenSlang;
+    let is_ecs = app.script_editor_mode == ScriptEditorMode::EcsWasm;
     let filter_text = app.script_filter_input.read(cx).value().to_lowercase();
 
     let nav_width = app.layout_prefs.nav_width;
@@ -49,8 +50,12 @@ pub fn render_scripts_tab(
             })
             .collect()
     } else {
-        app.project
-            .scripts
+        let scripts = if is_ecs {
+            &app.project.ecs_scripts
+        } else {
+            &app.project.scripts
+        };
+        scripts
             .iter()
             .enumerate()
             .filter(|(_, s)| filter_text.is_empty() || s.name.to_lowercase().contains(&filter_text))
@@ -73,11 +78,15 @@ pub fn render_scripts_tab(
 
     let list_title = if is_slang {
         "Shaders Worldgen"
+    } else if is_ecs {
+        "Scripts ECS Wasm"
     } else {
         "Scripts Wasm"
     };
     let list_count = if is_slang {
         app.project.worldgen_scripts.len()
+    } else if is_ecs {
+        app.project.ecs_scripts.len()
     } else {
         app.project.scripts.len()
     };
@@ -95,13 +104,17 @@ pub fn render_scripts_tab(
                 .pb(px(0.0))
                 .child(render_segmented(
                     "scripts-mode",
-                    &[("wasm", "Wasm"), ("slang", "Slang WG")],
-                    if is_slang { 1 } else { 0 },
+                    &[("wasm", "Wasm"), ("ecs", "ECS Wasm"), ("slang", "Slang WG")],
+                    match app.script_editor_mode {
+                        ScriptEditorMode::Wasm => 0,
+                        ScriptEditorMode::EcsWasm => 1,
+                        ScriptEditorMode::WorldgenSlang => 2,
+                    },
                     |this, idx, window, cx| {
-                        this.script_editor_mode = if idx == 0 {
-                            ScriptEditorMode::Wasm
-                        } else {
-                            ScriptEditorMode::WorldgenSlang
+                        this.script_editor_mode = match idx {
+                            0 => ScriptEditorMode::Wasm,
+                            1 => ScriptEditorMode::EcsWasm,
+                            _ => ScriptEditorMode::WorldgenSlang,
                         };
                         this.sync_script_editor(window, cx);
                         cx.notify();
@@ -182,6 +195,22 @@ pub fn render_scripts_tab(
                 )
                 .child(div().flex_1())
                 .child(
+                    Button::new("wg-open-vscode")
+                        .label("VS Code")
+                        .h(px(28.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_current_script_in_vscode(cx);
+                        })),
+                )
+                .child(
+                    Button::new("wg-reload-disk")
+                        .label("Recarregar")
+                        .h(px(28.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.reload_scripts_from_disk_action(window, cx);
+                        })),
+                )
+                .child(
                     Button::new("wg-validate-slang")
                         .label(if app.worldgen_validating {
                             "Validando…"
@@ -196,9 +225,12 @@ pub fn render_scripts_tab(
         )
         .into_any_element()
     } else {
-        let lang_idx = app
-            .project
-            .scripts
+        let scripts = if is_ecs {
+            &app.project.ecs_scripts
+        } else {
+            &app.project.scripts
+        };
+        let lang_idx = scripts
             .get(app.selected_script_index)
             .map(|s| match s.language {
                 ScriptLanguage::C => 0,
@@ -219,8 +251,12 @@ pub fn render_scripts_tab(
                     &[("c", "C"), ("rs", "Rust")],
                     lang_idx,
                     |this, idx, window, cx| {
-                        if let Some(script) = this.project.scripts.get_mut(this.selected_script_index)
-                        {
+                        let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
+                            &mut this.project.ecs_scripts
+                        } else {
+                            &mut this.project.scripts
+                        };
+                        if let Some(script) = scripts.get_mut(this.selected_script_index) {
                             script.language = if idx == 0 {
                                 ScriptLanguage::C
                             } else {
@@ -242,6 +278,22 @@ pub fn render_scripts_tab(
                         })),
                 )
                 .child(div().flex_1())
+                .child(
+                    Button::new("script-open-vscode")
+                        .label("VS Code")
+                        .h(px(28.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_current_script_in_vscode(cx);
+                        })),
+                )
+                .child(
+                    Button::new("script-reload-disk")
+                        .label("Recarregar")
+                        .h(px(28.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.reload_scripts_from_disk_action(window, cx);
+                        })),
+                )
                 .child(
                     Button::new("script-compile-wasm")
                         .label(if app.script_compiling {
@@ -268,7 +320,12 @@ pub fn render_scripts_tab(
             .unwrap_or_else(|| "Nenhuma validação executada ainda.".to_string());
         ("Console Slang (slangc)".to_string(), None, log)
     } else {
-        let selected = app.project.scripts.get(app.selected_script_index);
+        let scripts = if is_ecs {
+            &app.project.ecs_scripts
+        } else {
+            &app.project.scripts
+        };
+        let selected = scripts.get(app.selected_script_index);
         let size_label = selected
             .and_then(|s| s.wasm_bytes.as_ref().map(|b| format!("{} bytes", b.len())))
             .unwrap_or_else(|| "não compilado".to_string());
@@ -412,6 +469,7 @@ fn render_wasm_inspector(
         .flex()
         .flex_col()
         .w_full()
+        .child(render_ide_project_section(app, cx))
         .child(render_inspector_section(
             "script-proc-struct",
             "Estrutura Procedural",
@@ -501,6 +559,7 @@ fn render_slang_inspector(
         .flex()
         .flex_col()
         .w_full()
+        .child(render_ide_project_section(app, cx))
         .child(render_inspector_section(
             "slang-structs",
             "Structs Detectados",
@@ -591,4 +650,79 @@ fn render_slang_inspector(
                 .child("IWorldPipeline: sample_column(ctx) -> ColumnSample"),
             cx,
         ))
+}
+
+fn render_ide_project_section(
+    app: &mut VoxModStudioApp,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    let (ide_lang, _) = app.current_ide_language_and_target();
+    let collapsed = app.is_section_collapsed("script-ide-project");
+    let project_path = app
+        .last_ide_project_path
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| format!(".vox-projects/{}", ide_lang.dir_name()));
+
+    render_inspector_section(
+        "script-ide-project",
+        "Projeto Externo (VS Code)",
+        collapsed,
+        |this, _, cx| this.toggle_section("script-ide-project", cx),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_2))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(studio_text())
+                    .child(ide_lang.display_name()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(studio_muted())
+                    .truncate()
+                    .child(project_path),
+            )
+            .child(
+                Button::new("ide-open-vscode")
+                    .label("Abrir no VS Code")
+                    .h(px(28.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_current_script_in_vscode(cx);
+                    })),
+            )
+            .child(
+                Button::new("ide-regen-project")
+                    .label("Atualizar Projeto")
+                    .h(px(28.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.regenerate_current_ide_project(cx);
+                    })),
+            )
+            .child(
+                Button::new("ide-reload-disk")
+                    .label("Recarregar do Disco")
+                    .h(px(28.0))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.reload_scripts_from_disk_action(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("scr-open-sdk-docs")
+                    .label("Documentação SDK")
+                    .h(px(28.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let section = match this.script_editor_mode {
+                            ScriptEditorMode::EcsWasm => crate::docs_launcher::SdkDocSection::Ecs,
+                            ScriptEditorMode::Wasm => crate::docs_launcher::SdkDocSection::Structures,
+                            ScriptEditorMode::WorldgenSlang => crate::docs_launcher::SdkDocSection::Worldgen,
+                        };
+                        this.open_sdk_docs(section, cx);
+                    })),
+            ),
+        cx,
+    )
 }

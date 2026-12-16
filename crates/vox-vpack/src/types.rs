@@ -87,19 +87,22 @@ pub const VPCK_VERSION_V2: u32 = 2;
 pub const VPCK_VERSION_V3: u32 = 3;
 pub const VPCK_VERSION_V4: u32 = 4;
 pub const VPCK_VERSION_V5: u32 = 5;
-pub const VPCK_VERSION: u32 = 6;
+pub const VPCK_VERSION_V6: u32 = 6;
+pub const VPCK_VERSION: u32 = 7;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
 pub const VPACK_SECTION_COUNT_V3: usize = 28;
 pub const VPACK_SECTION_COUNT_V4: usize = 32;
 pub const VPACK_SECTION_COUNT_V5: usize = 33;
-pub const VPACK_SECTION_COUNT: usize = 34;
+pub const VPACK_SECTION_COUNT_V6: usize = 34;
+pub const VPACK_SECTION_COUNT: usize = 35;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
 pub const VPACK_HEADER_BYTES_V5: usize = 880;
-pub const VPACK_HEADER_BYTES: usize = 896;
+pub const VPACK_HEADER_BYTES_V6: usize = 896;
+pub const VPACK_HEADER_BYTES: usize = 916;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;

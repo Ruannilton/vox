@@ -12,10 +12,10 @@ use crate::types::{
     PhysicsDefinition, STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition,
     StructurePaletteEntry, StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet,
     TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2,
-    VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5, VPACK_SECTION_COUNT,
-    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
-    VPACK_SECTION_COUNT_V5, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
-    VPCK_VERSION_V4, VPCK_VERSION_V5,
+    VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5, VPACK_HEADER_BYTES_V6,
+    VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
+    VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
+    VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -59,6 +59,7 @@ pub enum VpackSectionId {
     BiomeCustomParams = 31,
     WorldgenGraphs = 32,
     BlockBehaviors = 33,
+    EcsWasmModules = 34,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +97,7 @@ pub struct VpackHeader {
     pub wasm_module_count: u32,
     pub worldgen_module_count: u32,
     pub worldgen_graph_count: u32,
+    pub ecs_wasm_module_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -114,6 +116,13 @@ pub struct VpackModInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VpackWasmModule {
     pub handler_name: String,
+    pub wasm_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackEcsWasmModule {
+    pub mod_id: String,
+    pub module_name: String,
     pub wasm_bytes: Vec<u8>,
 }
 
@@ -171,6 +180,7 @@ pub struct VpackData {
     pub biome_generators: Vec<String>,
     pub biome_custom_params: Vec<u8>,
     pub worldgen_graphs: Vec<VpackWorldgenGraph>,
+    pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
 }
 
 impl VpackData {
@@ -270,10 +280,12 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         has_wasm_field,
         has_worldgen_field,
         has_worldgen_graph_field,
+        has_ecs_wasm_field,
     ) = match declared_version {
         VPCK_VERSION_V2 => (
             VPACK_HEADER_BYTES_V2,
             VPACK_SECTION_COUNT_V2,
+            false,
             false,
             false,
             false,
@@ -284,12 +296,14 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             false,
             false,
+            false,
         ),
         VPCK_VERSION_V4 => (
             VPACK_HEADER_BYTES_V4,
             VPACK_SECTION_COUNT_V4,
             true,
             true,
+            false,
             false,
         ),
         VPCK_VERSION_V5 => (
@@ -298,10 +312,20 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             true,
+            false,
+        ),
+        VPCK_VERSION_V6 => (
+            VPACK_HEADER_BYTES_V6,
+            VPACK_SECTION_COUNT_V6,
+            true,
+            true,
+            true,
+            false,
         ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
+            true,
             true,
             true,
             true,
@@ -350,6 +374,11 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         0
     };
     let worldgen_graph_count = if has_worldgen_graph_field {
+        cursor.read_u32()?
+    } else {
+        0
+    };
+    let ecs_wasm_module_count = if has_ecs_wasm_field {
         cursor.read_u32()?
     } else {
         0
@@ -408,6 +437,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         wasm_module_count,
         worldgen_module_count,
         worldgen_graph_count,
+        ecs_wasm_module_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -427,6 +457,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
     if header.version != VPCK_VERSION
+        && header.version != VPCK_VERSION_V6
         && header.version != VPCK_VERSION_V5
         && header.version != VPCK_VERSION_V4
         && header.version != VPCK_VERSION_V3
@@ -442,6 +473,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V3 => VPACK_HEADER_BYTES_V3,
         VPCK_VERSION_V4 => VPACK_HEADER_BYTES_V4,
         VPCK_VERSION_V5 => VPACK_HEADER_BYTES_V5,
+        VPCK_VERSION_V6 => VPACK_HEADER_BYTES_V6,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -580,7 +612,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         &header,
         VpackSectionId::BiomeStructures,
         header.biome_structure_count as u64 * size_of::<BiomeStructureEntry>() as u64,
-    ) || (header.version >= VPCK_VERSION
+    ) || (header.version >= VPCK_VERSION_V6
         && !validate_section_size(
             &header,
             VpackSectionId::BlockBehaviors,
@@ -665,13 +697,21 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         }
         graphs
     };
-    let block_behaviors = if header.version < VPCK_VERSION {
+    let block_behaviors = if header.version < VPCK_VERSION_V6 {
         vec![BlockBehaviorDefinition::default(); header.block_count as usize]
     } else {
         clone_typed_section(
             section_bytes(raw_bytes, &header, VpackSectionId::BlockBehaviors),
             header.block_count as usize,
         )
+    };
+    let ecs_wasm_modules = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        decode_ecs_wasm_modules_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::EcsWasmModules),
+            header.ecs_wasm_module_count as usize,
+        )?
     };
     let biome_definitions = if header.version < VPCK_VERSION_V4 {
         decode_legacy_biome_definitions_48(
@@ -810,6 +850,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         biome_generators,
         biome_custom_params,
         worldgen_graphs,
+        ecs_wasm_modules,
     })
 }
 
@@ -998,6 +1039,64 @@ fn decode_wasm_modules_section(
         }
         output.push(VpackWasmModule {
             handler_name,
+            wasm_bytes: wasm_slice.to_vec(),
+        });
+        offset += wasm_length;
+    }
+    Ok(output)
+}
+
+fn decode_ecs_wasm_modules_section(
+    raw_bytes: &[u8],
+    expected_count: usize,
+) -> Result<Vec<VpackEcsWasmModule>, VpackError> {
+    let mut output = Vec::with_capacity(expected_count);
+    let mut offset = 0usize;
+    for _ in 0..expected_count {
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let mod_id_length =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + mod_id_length > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let mod_id = std::str::from_utf8(&raw_bytes[offset..offset + mod_id_length])
+            .map_err(|_| VpackError::InvalidUtf8)?
+            .to_owned();
+        offset += mod_id_length;
+
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let module_name_length =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + module_name_length > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let module_name = std::str::from_utf8(&raw_bytes[offset..offset + module_name_length])
+            .map_err(|_| VpackError::InvalidUtf8)?
+            .to_owned();
+        offset += module_name_length;
+
+        if offset + size_of::<u32>() > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let wasm_length =
+            u32::from_le_bytes(raw_bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += size_of::<u32>();
+        if offset + wasm_length > raw_bytes.len() {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        let wasm_slice = &raw_bytes[offset..offset + wasm_length];
+        if !has_wasm_magic(wasm_slice) {
+            return Err(VpackError::MalformedWasmTable);
+        }
+        output.push(VpackEcsWasmModule {
+            mod_id,
+            module_name,
             wasm_bytes: wasm_slice.to_vec(),
         });
         offset += wasm_length;

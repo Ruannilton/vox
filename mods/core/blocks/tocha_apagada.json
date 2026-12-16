@@ -7,11 +7,6 @@
     "bottom": "dark_oak_log_top"
   },
   "solid": false,
-  "emission": [
-    0.0,
-    0.0,
-    0.0
-  ],
   "physics": {
     "blocking": true
   }

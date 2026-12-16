@@ -14,7 +14,11 @@ use gpui_kit::component::{ActiveTheme, Icon, IndexPath};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
+use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
+use crate::ide_project::{
+    IdeLanguageProject, open_in_vscode, prepare_language_project, reload_scripts_from_disk,
+};
 use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory};
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
@@ -60,6 +64,7 @@ pub enum SelectedStructureKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptEditorMode {
     Wasm,
+    EcsWasm,
     WorldgenSlang,
 }
 
@@ -226,6 +231,8 @@ pub struct VoxModStudioApp {
     pub selected_structure_index: usize,
     pub selected_structure: SelectedStructureKind,
     pub selected_script_index: usize,
+    pub last_ide_work_root: Option<PathBuf>,
+    pub last_ide_project_path: Option<PathBuf>,
     pub script_compiling: bool,
     pub suppress_script_editor_sync: bool,
     pub wasm_simulator: Option<StudioWasmSimulator>,
@@ -962,9 +969,13 @@ impl VoxModStudioApp {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
                     match this.script_editor_mode {
-                        ScriptEditorMode::Wasm => {
-                            if let Some(script) =
-                                this.project.scripts.get_mut(this.selected_script_index)
+                        ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
+                            let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
+                                &mut this.project.ecs_scripts
+                            } else {
+                                &mut this.project.scripts
+                            };
+                            if let Some(script) = scripts.get_mut(this.selected_script_index)
                                 && script.name != val
                             {
                                 script.name = val;
@@ -996,9 +1007,13 @@ impl VoxModStudioApp {
                     if matches!(event, InputEvent::Change) {
                         let val = state.read(cx).value().to_string();
                         match this.script_editor_mode {
-                            ScriptEditorMode::Wasm => {
-                                if let Some(script) =
-                                    this.project.scripts.get_mut(this.selected_script_index)
+                            ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
+                                let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
+                                    &mut this.project.ecs_scripts
+                                } else {
+                                    &mut this.project.scripts
+                                };
+                                if let Some(script) = scripts.get_mut(this.selected_script_index)
                                     && script.source != val
                                 {
                                     script.source = val;
@@ -1783,6 +1798,8 @@ impl VoxModStudioApp {
             selected_structure_index: 0,
             selected_structure: SelectedStructureKind::Static(0),
             selected_script_index: 0,
+            last_ide_work_root: None,
+            last_ide_project_path: None,
             script_compiling: false,
             suppress_script_editor_sync: false,
             wasm_simulator: StudioWasmSimulator::new().ok(),
@@ -1949,13 +1966,13 @@ impl VoxModStudioApp {
     pub fn sync_script_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.suppress_script_editor_sync = true;
         match self.script_editor_mode {
-            ScriptEditorMode::Wasm => {
-                if let Some(script) = self
-                    .project
-                    .scripts
-                    .get(self.selected_script_index)
-                    .cloned()
-                {
+            ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
+                let scripts = if self.script_editor_mode == ScriptEditorMode::EcsWasm {
+                    &self.project.ecs_scripts
+                } else {
+                    &self.project.scripts
+                };
+                if let Some(script) = scripts.get(self.selected_script_index).cloned() {
                     self.script_name_input.update(cx, |input, cx| {
                         input.set_value(script.name.clone(), window, cx);
                     });
@@ -2243,16 +2260,26 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut suffix = self.project.scripts.len() + 1;
+        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
+        let scripts = if is_ecs {
+            &mut self.project.ecs_scripts
+        } else {
+            &mut self.project.scripts
+        };
+        let mut suffix = scripts.len() + 1;
         let name = loop {
             let candidate = format!("script_{}", suffix);
-            if !self.project.scripts.iter().any(|s| s.name == candidate) {
+            if !scripts.iter().any(|s| s.name == candidate) {
                 break candidate;
             }
             suffix += 1;
         };
-        let source = starter_template(language, &name);
-        self.project.scripts.push(ScriptAsset {
+        let source = if is_ecs {
+            crate::wasm_compiler::starter_ecs_template(language, &name)
+        } else {
+            starter_template(language, &name)
+        };
+        scripts.push(ScriptAsset {
             name: name.clone(),
             language,
             source,
@@ -2260,7 +2287,7 @@ impl VoxModStudioApp {
             last_compile_log: String::new(),
             last_compile_ok: None,
         });
-        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
+        self.selected_script_index = scripts.len().saturating_sub(1);
         self.sync_script_editor(window, cx);
         self.mark_project_dirty();
         self.status_message = format!("Script '{}' ({}) criado", name, language.badge());
@@ -2338,11 +2365,21 @@ impl VoxModStudioApp {
     }
 
     pub fn reset_selected_script_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
         let badge = {
-            let Some(script) = self.project.scripts.get_mut(self.selected_script_index) else {
+            let scripts = if is_ecs {
+                &mut self.project.ecs_scripts
+            } else {
+                &mut self.project.scripts
+            };
+            let Some(script) = scripts.get_mut(self.selected_script_index) else {
                 return;
             };
-            script.source = starter_template(script.language, &script.name);
+            script.source = if is_ecs {
+                crate::wasm_compiler::starter_ecs_template(script.language, &script.name)
+            } else {
+                starter_template(script.language, &script.name)
+            };
             script.language.badge()
         };
         self.sync_script_editor(window, cx);
@@ -2355,12 +2392,25 @@ impl VoxModStudioApp {
         if self.script_compiling {
             return;
         }
-        let Some(script) = self
-            .project
-            .scripts
-            .get(self.selected_script_index)
-            .cloned()
-        else {
+        let work_root = self.last_ide_work_root.clone().or_else(|| {
+            self.project
+                .source_path
+                .as_ref()
+                .filter(|path| path.is_dir())
+                .cloned()
+        });
+        if let Some(work_root) = work_root
+            && reload_scripts_from_disk(&mut self.project, &work_root).is_ok_and(|n| n > 0)
+        {
+            self.sync_script_editor(window, cx);
+        }
+        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
+        let scripts = if is_ecs {
+            &self.project.ecs_scripts
+        } else {
+            &self.project.scripts
+        };
+        let Some(script) = scripts.get(self.selected_script_index).cloned() else {
             return;
         };
         let target_index = self.selected_script_index;
@@ -2376,22 +2426,36 @@ impl VoxModStudioApp {
         cx.spawn_in(window, async move |this, cx| {
             let compile_result = background
                 .spawn(async move {
-                    compile_script_to_wasm(script.language, &script.name, &script.source)
+                    if is_ecs {
+                        crate::wasm_compiler::compile_ecs_script_to_wasm(
+                            script.language,
+                            &script.name,
+                            &script.source,
+                        )
+                    } else {
+                        compile_script_to_wasm(script.language, &script.name, &script.source)
+                    }
                 })
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
                 this.script_compiling = false;
-                if let Some(target) = this.project.scripts.get_mut(target_index) {
+                let target_list = if is_ecs {
+                    &mut this.project.ecs_scripts
+                } else {
+                    &mut this.project.scripts
+                };
+                if let Some(target) = target_list.get_mut(target_index) {
                     target.last_compile_log = compile_result.log.clone();
                     target.last_compile_ok = Some(compile_result.success);
                     if let Some(bytes) = compile_result.wasm_bytes {
                         let byte_count = bytes.len();
+                        let target_name = target.name.clone();
                         target.wasm_bytes = Some(bytes);
-                        this.status_message = format!(
-                            "Script '{}' compilado ({} bytes .wasm)",
-                            target.name, byte_count
-                        );
                         this.mark_project_dirty();
+                        this.persist_if_backed(&format!(
+                            "Script '{}' compilado ({} bytes .wasm)",
+                            target_name, byte_count
+                        ));
                     } else {
                         this.status_message = format!("Falha ao compilar '{}'", target.name);
                         this.revalidate();
@@ -2401,6 +2465,123 @@ impl VoxModStudioApp {
             });
         })
         .detach();
+    }
+
+    pub fn current_ide_language_and_target(&self) -> (IdeLanguageProject, Option<String>) {
+        match self.script_editor_mode {
+            ScriptEditorMode::WorldgenSlang => {
+                let target = self
+                    .project
+                    .worldgen_scripts
+                    .get(self.selected_worldgen_script_index)
+                    .map(|s| format!("worldgen/{}.slang", s.name));
+                (IdeLanguageProject::Slang, target)
+            }
+            ScriptEditorMode::EcsWasm => {
+                let selected = self.project.ecs_scripts.get(self.selected_script_index);
+                let lang = match selected.map(|s| s.language) {
+                    Some(ScriptLanguage::C) => IdeLanguageProject::C,
+                    _ => IdeLanguageProject::Rust,
+                };
+                let target =
+                    selected.map(|s| format!("ecs/{}.{}", s.name, s.language.extension()));
+                (lang, target)
+            }
+            ScriptEditorMode::Wasm => {
+                let selected = self.project.scripts.get(self.selected_script_index);
+                let lang = match selected.map(|s| s.language) {
+                    Some(ScriptLanguage::C) => IdeLanguageProject::C,
+                    _ => IdeLanguageProject::Rust,
+                };
+                let target =
+                    selected.map(|s| format!("scripts/{}.{}", s.name, s.language.extension()));
+                (lang, target)
+            }
+        }
+    }
+
+    pub fn open_sdk_docs(&mut self, section: SdkDocSection, cx: &mut Context<Self>) {
+        let work_root = self
+            .last_ide_work_root
+            .as_deref()
+            .or(self.project.source_path.as_deref());
+        match open_sdk_docs_in_browser(work_root, section) {
+            Ok(msg) => {
+                self.status_message = msg;
+            }
+            Err(err) => {
+                self.status_message = err;
+            }
+        }
+        cx.notify();
+    }
+
+    fn contextual_doc_section(&self) -> SdkDocSection {
+        match self.active_tab {
+            StudioTab::Scripts => match self.script_editor_mode {
+                ScriptEditorMode::EcsWasm => SdkDocSection::Ecs,
+                ScriptEditorMode::Wasm => SdkDocSection::Structures,
+                ScriptEditorMode::WorldgenSlang => SdkDocSection::Worldgen,
+            },
+            StudioTab::Structures => SdkDocSection::Structures,
+            StudioTab::Biomes | StudioTab::WorldgenGraphs => SdkDocSection::Worldgen,
+            _ => SdkDocSection::Overview,
+        }
+    }
+
+    pub fn open_current_script_in_vscode(&mut self, cx: &mut Context<Self>) {
+        let (lang, target) = self.current_ide_language_and_target();
+        match prepare_language_project(&self.project, lang, target.as_deref()) {
+            Ok(prepared) => {
+                self.last_ide_work_root = Some(prepared.work_root.clone());
+                self.last_ide_project_path = Some(prepared.project_dir.clone());
+                match open_in_vscode(&prepared) {
+                    Ok(msg) => self.status_message = msg,
+                    Err(err) => self.status_message = err,
+                }
+            }
+            Err(err) => self.status_message = err,
+        }
+        cx.notify();
+    }
+
+    pub fn regenerate_current_ide_project(&mut self, cx: &mut Context<Self>) {
+        let (lang, target) = self.current_ide_language_and_target();
+        match prepare_language_project(&self.project, lang, target.as_deref()) {
+            Ok(prepared) => {
+                self.last_ide_work_root = Some(prepared.work_root.clone());
+                self.last_ide_project_path = Some(prepared.project_dir.clone());
+                self.status_message = format!(
+                    "Projeto {} atualizado em {}",
+                    lang.display_name(),
+                    prepared.project_dir.display()
+                );
+            }
+            Err(err) => self.status_message = err,
+        }
+        cx.notify();
+    }
+
+    pub fn reload_scripts_from_disk_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let work_root = self
+            .last_ide_work_root
+            .clone()
+            .unwrap_or_else(|| crate::ide_project::resolve_work_root(&self.project));
+        match reload_scripts_from_disk(&mut self.project, &work_root) {
+            Ok(count) => {
+                if count > 0 {
+                    self.mark_project_dirty();
+                }
+                self.sync_script_editor(window, cx);
+                self.status_message = format!("Recarregados {} script(s) do disco", count);
+            }
+            Err(err) => self.status_message = err,
+        }
+        cx.notify();
     }
 
     pub fn save_script_edits(&mut self, cx: &mut Context<Self>) {
@@ -6192,6 +6373,15 @@ impl Render for VoxModStudioApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.active_tab = StudioTab::Manifest;
                                 cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("btn-sdk-docs")
+                            .label("Docs SDK")
+                            .h(px(crate::ui::theme::CONTROL_HEIGHT))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let section = this.contextual_doc_section();
+                                this.open_sdk_docs(section, cx);
                             })),
                     )
                     .child(

@@ -1,12 +1,12 @@
 {
   "name": "montanhoso",
   "climate": {
-    "temperature": -0.15,
-    "humidity": -0.2
+    "temperature": -0.15000000596046448,
+    "humidity": -0.20000000298023224
   },
   "base_height": 207.0,
-  "ideal_height": 0.62,
-  "height_weight": 1.6,
+  "ideal_height": 0.6200000047683716,
+  "height_weight": 1.600000023841858,
   "surface_block": "pedra",
   "subsurface_block": "pedra",
   "deep_block": "pedra",

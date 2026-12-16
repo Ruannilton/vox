@@ -487,6 +487,210 @@ fn read_leb128_u32(bytes: &[u8], offset: &mut usize) -> Result<u32, String> {
     }
 }
 
+pub fn starter_ecs_template(language: ScriptLanguage, script_name: &str) -> String {
+    match language {
+        ScriptLanguage::C => format!(
+            r#"#include "vox_ecs_sdk.h"
+
+static uint8_t SCRATCH[4096] __attribute__((aligned(16)));
+static uint8_t CMD[4096] __attribute__((aligned(8)));
+static uint8_t EVENT[4096] __attribute__((aligned(8)));
+static VoxFrameHeader FRAME;
+
+VOX_ECS_EXPORT(mod_abi_version) uint32_t mod_abi_version(void) {{ return VOX_ECS_ABI_VERSION; }}
+VOX_ECS_EXPORT(mod_scratch_ptr) uint32_t mod_scratch_ptr(void) {{ return (uint32_t)(uintptr_t)SCRATCH; }}
+VOX_ECS_EXPORT(mod_scratch_cap) uint32_t mod_scratch_cap(void) {{ return sizeof(SCRATCH); }}
+VOX_ECS_EXPORT(mod_cmd_ptr) uint32_t mod_cmd_ptr(void) {{ return (uint32_t)(uintptr_t)CMD; }}
+VOX_ECS_EXPORT(mod_cmd_cap) uint32_t mod_cmd_cap(void) {{ return sizeof(CMD); }}
+VOX_ECS_EXPORT(mod_event_ptr) uint32_t mod_event_ptr(void) {{ return (uint32_t)(uintptr_t)EVENT; }}
+VOX_ECS_EXPORT(mod_event_cap) uint32_t mod_event_cap(void) {{ return sizeof(EVENT); }}
+VOX_ECS_EXPORT(mod_frame_ptr) uint32_t mod_frame_ptr(void) {{ return (uint32_t)(uintptr_t)&FRAME; }}
+
+VOX_ECS_EXPORT(mod_init) void mod_init(void) {{
+    vox_register_system(0, VOX_STAGE_FIXED_SLOW, 30, 0, 0, 0, 0, 0, 0);
+    vox_log_message(0, "{script_name}: ECS C carregado", {len});
+}}
+
+VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint32_t batch_ptr) {{
+    (void)system_id;
+    (void)batch_ptr;
+    return 0;
+}}
+"#,
+            script_name = script_name,
+            len = script_name.len() + 17
+        ),
+        ScriptLanguage::Rust => format!(
+            r#"use vox_mod_sdk::{{App, Commands, Component, Pod, Query, Res, Stage, Time, WorldInfo, Zeroable, export_mod, log}};
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:{script_name}")]
+pub struct CustomState {{
+    pub counter: i32,
+    pub active: u32,
+}}
+
+fn tick_system(
+    mut query: Query<'_, &'static mut CustomState>,
+    _commands: Commands,
+    _time: Res<Time>,
+    _world: Res<WorldInfo>,
+) {{
+    for state in query.iter_mut() {{
+        if state.active != 0 {{
+            state.counter += 1;
+        }}
+    }}
+}}
+
+fn init(app: &mut App) {{
+    app.register_component::<CustomState>();
+    app.add_system(Stage::FixedSlow, tick_system);
+    log::info("{script_name}: modulo ECS Rust inicializado");
+}}
+
+export_mod!(init);
+"#,
+            script_name = script_name
+        ),
+    }
+}
+
+pub fn compile_ecs_script_to_wasm(
+    language: ScriptLanguage,
+    script_name: &str,
+    source: &str,
+) -> CompileScriptResult {
+    let build_id = TEMP_BUILD_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_dir = std::env::temp_dir().join(format!("vox_ecs_wasm_{}_{}", std::process::id(), build_id));
+    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
+        return CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao criar diretorio temporario: {err}"),
+            success: false,
+        };
+    }
+
+    let result = match language {
+        ScriptLanguage::C => {
+            let header_path = temp_dir.join("vox_ecs_sdk.h");
+            let source_path = temp_dir.join(format!("{}.c", script_name));
+            let wasm_path = temp_dir.join(format!("{}.wasm", script_name));
+            let _ = std::fs::write(&header_path, include_str!("../../../sdk/c/vox_ecs_sdk.h"));
+            if let Err(err) = std::fs::write(&source_path, source) {
+                CompileScriptResult {
+                    wasm_bytes: None,
+                    export_summary: None,
+                    log: format!("Falha ao gravar fonte C: {err}"),
+                    success: false,
+                }
+            } else {
+                let out = Command::new("clang")
+                    .arg("--target=wasm32-unknown-unknown")
+                    .arg("-nostdlib")
+                    .arg("-O2")
+                    .arg("-I")
+                    .arg(&temp_dir)
+                    .arg("-Wl,--no-entry")
+                    .arg("-o")
+                    .arg(&wasm_path)
+                    .arg(&source_path)
+                    .output();
+                match out {
+                    Ok(output) if output.status.success() => {
+                        let bytes = std::fs::read(&wasm_path).ok();
+                        let summary = bytes.as_deref().and_then(|b| inspect_wasm_exports(b).ok());
+                        let valid = bytes.as_deref().is_some_and(has_wasm_magic);
+                        CompileScriptResult {
+                            wasm_bytes: if valid { bytes } else { None },
+                            export_summary: summary,
+                            log: if valid {
+                                "Compilacao ECS C -> wasm32 concluida com sucesso.".to_string()
+                            } else {
+                                "Saida .wasm invalida.".to_string()
+                            },
+                            success: valid,
+                        }
+                    }
+                    Ok(output) => CompileScriptResult {
+                        wasm_bytes: None,
+                        export_summary: None,
+                        log: String::from_utf8_lossy(&output.stderr).into_owned(),
+                        success: false,
+                    },
+                    Err(err) => CompileScriptResult {
+                        wasm_bytes: None,
+                        export_summary: None,
+                        log: format!("Falha ao executar clang: {err}"),
+                        success: false,
+                    },
+                }
+            }
+        }
+        ScriptLanguage::Rust => {
+            let sdk_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/vox-mod-sdk")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let src_dir = temp_dir.join("src");
+            let _ = std::fs::create_dir_all(&src_dir);
+            let _ = std::fs::write(src_dir.join("lib.rs"), source);
+            let cargo_toml = format!(
+                "[package]\nname = \"vox_ecs_tmp\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nvox-mod-sdk = {{ path = \"{}\" }}\nbytemuck = {{ version = \"1.19\", features = [\"derive\"] }}\n",
+                sdk_path
+            );
+            let _ = std::fs::write(temp_dir.join("Cargo.toml"), cargo_toml);
+            let out = Command::new("cargo")
+                .arg("build")
+                .arg("--manifest-path")
+                .arg(temp_dir.join("Cargo.toml"))
+                .arg("--target")
+                .arg("wasm32-unknown-unknown")
+                .arg("--release")
+                .output();
+            match out {
+                Ok(output) if output.status.success() => {
+                    let wasm_path = temp_dir
+                        .join("target")
+                        .join("wasm32-unknown-unknown")
+                        .join("release")
+                        .join("vox_ecs_tmp.wasm");
+                    let bytes = std::fs::read(&wasm_path).ok();
+                    let summary = bytes.as_deref().and_then(|b| inspect_wasm_exports(b).ok());
+                    let valid = bytes.as_deref().is_some_and(has_wasm_magic);
+                    CompileScriptResult {
+                        wasm_bytes: if valid { bytes } else { None },
+                        export_summary: summary,
+                        log: if valid {
+                            "Compilacao ECS Rust -> wasm32 concluida com sucesso.".to_string()
+                        } else {
+                            "Saida .wasm invalida.".to_string()
+                        },
+                        success: valid,
+                    }
+                }
+                Ok(output) => CompileScriptResult {
+                    wasm_bytes: None,
+                    export_summary: None,
+                    log: String::from_utf8_lossy(&output.stderr).into_owned(),
+                    success: false,
+                },
+                Err(err) => CompileScriptResult {
+                    wasm_bytes: None,
+                    export_summary: None,
+                    log: format!("Falha ao executar cargo: {err}"),
+                    success: false,
+                },
+            }
+        }
+    };
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

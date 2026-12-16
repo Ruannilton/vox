@@ -1,11 +1,11 @@
 {
   "name": "planicies 2",
   "climate": {
-    "temperature": 0.05,
-    "humidity": 0.35
+    "temperature": 0.05000000074505806,
+    "humidity": 0.3499999940395355
   },
   "base_height": 169.0,
-  "ideal_height": 0.32,
+  "ideal_height": 0.3199999928474426,
   "height_weight": 1.0,
   "surface_block": "grama",
   "subsurface_block": "terra",

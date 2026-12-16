@@ -10,6 +10,7 @@ tracy = ["vox-tracy/tracy", "vox-framegraph/tracy"]
 glsl-runtime = ["dep:shaderc"]
 
 [dependencies]
+vox-mod-abi.workspace = true
 vox-vpack.workspace = true
 vox-tracy.workspace = true
 vox-framegraph.workspace = true

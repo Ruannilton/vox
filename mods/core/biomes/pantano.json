@@ -1,12 +1,12 @@
 {
   "name": "pantano",
   "climate": {
-    "temperature": 0.35,
-    "humidity": 0.72
+    "temperature": 0.3499999940395355,
+    "humidity": 0.7200000286102295
   },
   "base_height": 136.0,
-  "ideal_height": 0.06,
-  "height_weight": 1.3,
+  "ideal_height": 0.05999999865889549,
+  "height_weight": 1.2999999523162842,
   "surface_block": "podzol",
   "subsurface_block": "terra",
   "deep_block": "terra",

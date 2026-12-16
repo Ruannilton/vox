@@ -159,6 +159,10 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "scripts", ".h", .SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "worldgen", ".slang", .WORLDGEN_SLANG, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "worldgen/graphs", ".vgraph.json", .WORLDGEN_GRAPH, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs", ".wasm", .ECS_WASM_MODULE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs", ".rs", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs", ".c", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs", ".h", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 
 	encoded_bytes, encode_error := vpack.vmod_encode(manifest.id, manifest.version, entries[:])
 	if encode_error != "" {
@@ -274,7 +278,7 @@ validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []
 		if width <= 0 || height <= 0 || width > vpack.MAX_ASSET_TEXTURE_DIM || height > vpack.MAX_ASSET_TEXTURE_DIM {
 			fatal("{}: dimensões inválidas {}x{} (máximo {}x{})", logical_path, width, height, vpack.MAX_ASSET_TEXTURE_DIM, vpack.MAX_ASSET_TEXTURE_DIM)
 		}
-	case .WASM_MODULE:
+	case .WASM_MODULE, .ECS_WASM_MODULE:
 		if len(data) < 8 || data[0] != 0x00 || data[1] != 0x61 || data[2] != 0x73 || data[3] != 0x6D {
 			fatal("{}: binário .wasm inválido (magic \\0asm ausente ou truncado)", logical_path)
 		}

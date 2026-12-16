@@ -126,7 +126,7 @@ impl GameplayManager {
                 return;
             }
             info!(
-                "VS-20 CONSTRUÇÃO place: voxel={:?} normal={:?} dest={:?} id={}",
+                "Place: voxel={:?} normal={:?} dest={:?} id={}",
                 hit.voxel, hit.normal, destination, self.selected_block
             );
             voxel_engine.request_voxel_edit(destination, self.selected_block);
@@ -138,7 +138,7 @@ impl GameplayManager {
                 self.stats_noop += 1;
                 return;
             }
-            info!("VS-20 CONSTRUÇÃO remove: voxel={:?}", hit.voxel);
+            info!("Remove: voxel={:?}", hit.voxel);
             voxel_engine.request_voxel_edit(hit.voxel, 0);
             self.stats_edits += 1;
         }

@@ -8,3 +8,4 @@ debug/
 
 !tools/tracy/*.exe
 target/
+.vox-projects/

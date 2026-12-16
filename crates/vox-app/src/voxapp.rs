@@ -159,6 +159,7 @@ impl VoxApp {
         );
 
         self.ecs.destroy_player(voxel_engine);
+        self.ecs.shutdown_wasm_mods();
 
         voxel_engine.stop_workers();
         let _ = voxel_engine;

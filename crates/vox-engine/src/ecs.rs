@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bevy_ecs::prelude::{
     Component, Entity, Event, IntoScheduleConfigs, Message, MessageReader, Messages, Mut, On,
@@ -24,15 +25,18 @@ use crate::player::{
     PLAYER_SPRINT_FACTOR, PLAYER_WALK_SPEED,
 };
 use crate::stateful_voxel::{
-    DormantVoxelStore, VoxelEntityIndex, collect_active_voxel_lights, dehydrate_chunk,
-    fuel_consumption_system, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position,
-    spawn_or_replace_stateful_voxel,
+    DormantVoxelStore, VoxelEntityIndex, clear_voxel_entity_at, collect_active_voxel_lights,
+    dehydrate_chunk, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position,
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::{VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::LightInstance;
+use crate::wasm_ecs_runtime::{
+    BlockNameLookup, ComponentRegistry, DynamicMessageBus, MirrorHandle, WasmEcsManager,
+    WasmFrameContext,
+};
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
 pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
@@ -57,28 +61,44 @@ const GLFW_KEY_F11: i32 = 300;
 const GLFW_KEY_F12: i32 = 301;
 const GLFW_KEY_LEFT_SHIFT: i32 = 340;
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct PlayerTag;
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct MainCamera;
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Transform {
     pub position: Vec3,
     pub rotation: Vec3,
 }
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct PreviousTransform {
     pub position: Vec3,
     pub rotation: Vec3,
 }
 
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Velocity {
     pub linear: Vec3,
 }
+
+const _: () =
+    assert!(std::mem::size_of::<Transform>() == std::mem::size_of::<vox_mod_abi::AbiTransform>());
+const _: () =
+    assert!(std::mem::align_of::<Transform>() == std::mem::align_of::<vox_mod_abi::AbiTransform>());
+const _: () =
+    assert!(std::mem::size_of::<Velocity>() == std::mem::size_of::<vox_mod_abi::AbiVelocity>());
+const _: () =
+    assert!(std::mem::align_of::<Velocity>() == std::mem::align_of::<vox_mod_abi::AbiVelocity>());
+const _: () =
+    assert!(std::mem::size_of::<PlayerTag>() == std::mem::size_of::<vox_mod_abi::AbiPlayerTag>());
 
 #[derive(Component, Clone, Debug)]
 pub struct CameraRig {
@@ -265,6 +285,11 @@ impl EcsWorld {
         world.insert_resource(VoxelColliderCache::default());
         world.insert_resource(VoxelEntityIndex::default());
         world.insert_resource(DormantVoxelStore::default());
+        world.insert_resource(WasmFrameContext::default());
+        world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(WasmEcsManager::default());
+        let component_registry = ComponentRegistry::with_native_components(&mut world);
+        world.insert_resource(component_registry);
 
         world.add_observer(on_jump_action);
         world.add_observer(on_mouse_button_action);
@@ -288,11 +313,9 @@ impl EcsWorld {
                 .chain()
                 .in_set(FixedTickSet::EveryTick),
         );
-        fixed_schedule.add_systems(fuel_consumption_system.in_set(FixedTickSet::Slow));
 
         let mut pre_fixed_schedule = Schedule::default();
-        pre_fixed_schedule
-            .add_systems((camera_look_system, player_movement_system).chain());
+        pre_fixed_schedule.add_systems((camera_look_system, player_movement_system).chain());
 
         let mut post_fixed_schedule = Schedule::default();
         post_fixed_schedule.add_systems(
@@ -495,6 +518,48 @@ impl EcsWorld {
         });
     }
 
+    pub fn load_wasm_mods(&mut self, voxel_engine: &VoxelEngine, assets: &VoxelAssets) {
+        self.world
+            .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        let mut block_map = HashMap::with_capacity(assets.block_names.len());
+        for (index, name) in assets.block_names.iter().enumerate() {
+            block_map.insert(name.clone(), index as u32);
+        }
+        self.world
+            .insert_resource(BlockNameLookup(Arc::new(block_map)));
+        self.world.resource_mut::<WasmFrameContext>().world_seed =
+            assets.biomes.globals.semente as u64;
+
+        let mut manager = self
+            .world
+            .remove_resource::<WasmEcsManager>()
+            .unwrap_or_default();
+        for module in &assets.ecs_wasm_modules {
+            if let Err(error) = manager.load_and_schedule_module(
+                &mut self.world,
+                &mut self.fixed_schedule,
+                &mut self.post_fixed_schedule,
+                &module.mod_id,
+                &module.module_name,
+                &module.wasm_bytes,
+            ) {
+                tracing::error!(
+                    "WASM ECS: falha ao carregar '{}:{}': {}",
+                    module.mod_id,
+                    module.module_name,
+                    error
+                );
+            }
+        }
+        self.world.insert_resource(manager);
+    }
+
+    pub fn shutdown_wasm_mods(&mut self) {
+        let _ = self.world.remove_resource::<WasmEcsManager>();
+        let _ = self.world.remove_resource::<MirrorHandle>();
+        let _ = self.world.remove_resource::<BlockNameLookup>();
+    }
+
     pub fn step_and_update(
         &mut self,
         frame_delta_seconds: f32,
@@ -524,21 +589,56 @@ impl EcsWorld {
                 match event {
                     WorldLifecycleEvent::VoxelEdited {
                         world_voxel,
+                        old_block_id,
                         new_block_id,
-                        ..
                     } => {
-                        spawn_or_replace_stateful_voxel(
-                            &mut self.world,
-                            world_voxel,
+                        clear_voxel_entity_at(&mut self.world, world_voxel);
+                        let msg_name = if new_block_id == 0 {
+                            vox_mod_abi::MESSAGE_BLOCK_BROKEN
+                        } else {
+                            vox_mod_abi::MESSAGE_BLOCK_PLACED
+                        };
+                        let payload = vox_mod_abi::BlockChangedMessage {
+                            x: world_voxel[0],
+                            y: world_voxel[1],
+                            z: world_voxel[2],
+                            old_block_id,
                             new_block_id,
-                            assets,
-                        );
+                            reserved: 0,
+                        };
+                        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                        if let Some(handle) = bus.handle_by_name(msg_name) {
+                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                        }
                     }
                     WorldLifecycleEvent::ChunkUnloaded { coordinate } => {
                         dehydrate_chunk(&mut self.world, coordinate);
+                        let payload = vox_mod_abi::ChunkLifecycleMessage {
+                            chunk_x: coordinate[0],
+                            chunk_y: coordinate[1],
+                            chunk_z: coordinate[2],
+                            reserved: 0,
+                        };
+                        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                        if let Some(handle) =
+                            bus.handle_by_name(vox_mod_abi::MESSAGE_CHUNK_UNLOADED)
+                        {
+                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                        }
                     }
                     WorldLifecycleEvent::ChunkLoaded { coordinate } => {
                         hydrate_chunk(&mut self.world, coordinate);
+                        let payload = vox_mod_abi::ChunkLifecycleMessage {
+                            chunk_x: coordinate[0],
+                            chunk_y: coordinate[1],
+                            chunk_z: coordinate[2],
+                            reserved: 0,
+                        };
+                        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                        if let Some(handle) = bus.handle_by_name(vox_mod_abi::MESSAGE_CHUNK_LOADED)
+                        {
+                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                        }
                     }
                 }
             }
@@ -564,12 +664,31 @@ impl EcsWorld {
             }
             for _ in 0..fixed_steps {
                 let _tick_zone = vox_tracy::zone_span("ecs_fixed_tick");
-                self.world.resource_mut::<SimulationClock>().advance_tick();
+                let current_tick = {
+                    let mut clock = self.world.resource_mut::<SimulationClock>();
+                    clock.advance_tick();
+                    clock.tick
+                };
+                {
+                    let mut frame_ctx = self.world.resource_mut::<WasmFrameContext>();
+                    frame_ctx.dt = frame_delta_seconds;
+                    frame_ctx.fixed_delta_seconds = fixed_dt;
+                    frame_ctx.tick = current_tick;
+                    frame_ctx.elapsed_seconds += fixed_dt as f64;
+                }
                 self.step_player_character_controller(fixed_dt, voxel_engine);
                 self.fixed_schedule.run(&mut self.world);
             }
         } else if rebuilt_chunks > 0 {
             let _ = self.world.resource_mut::<PhysicsWorld>().step(0.0);
+        }
+
+        {
+            let current_tick = self.world.resource::<SimulationClock>().tick;
+            let mut frame_ctx = self.world.resource_mut::<WasmFrameContext>();
+            frame_ctx.dt = frame_delta_seconds;
+            frame_ctx.fixed_delta_seconds = fixed_dt;
+            frame_ctx.tick = current_tick;
         }
 
         {
@@ -618,6 +737,9 @@ impl EcsWorld {
         self.world
             .resource_mut::<Messages<GameCollisionEvent>>()
             .update();
+        self.world
+            .resource_mut::<DynamicMessageBus>()
+            .rotate_frame();
     }
 
     pub fn update_gameplay_target(
@@ -722,7 +844,6 @@ impl EcsWorld {
                     .resource_mut::<GameplayState>()
                     .manager
                     .stats_jumps_rejected += 1;
-                info!("VS-20 PULO rejeitado (no ar/congelado)");
             }
             controller.frozen = true;
             controller.velocity = Vec3::ZERO;
@@ -758,7 +879,6 @@ impl EcsWorld {
                     .resource_mut::<GameplayState>()
                     .manager
                     .stats_jumps_rejected += 1;
-                info!("VS-20 PULO rejeitado (no ar/congelado)");
             }
         }
 
@@ -791,12 +911,6 @@ impl EcsWorld {
         if controller.jump_tracking {
             controller.jump_apex_y = controller.jump_apex_y.max(controller.body_min.y);
             if controller.grounded {
-                info!(
-                    "VS-20 PULO apice: base={:.3} apex={:.3} delta={:.3} voxels",
-                    controller.jump_base_y,
-                    controller.jump_apex_y,
-                    controller.jump_apex_y - controller.jump_base_y
-                );
                 controller.jump_tracking = false;
             }
         }

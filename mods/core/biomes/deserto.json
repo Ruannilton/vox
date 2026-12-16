@@ -1,12 +1,12 @@
 {
   "name": "deserto",
   "climate": {
-    "temperature": 0.72,
-    "humidity": -0.62
+    "temperature": 0.7200000286102295,
+    "humidity": -0.6200000047683716
   },
   "base_height": 143.0,
-  "ideal_height": 0.12,
-  "height_weight": 0.8,
+  "ideal_height": 0.11999999731779099,
+  "height_weight": 0.800000011920929,
   "surface_block": "sand",
   "subsurface_block": "sand",
   "deep_block": "sand",

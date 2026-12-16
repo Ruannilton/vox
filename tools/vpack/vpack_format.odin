@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 34
+VPACK_SECTION_COUNT :: 35
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -43,6 +43,7 @@ VpackSectionId :: enum u32 {
 	BIOME_CUSTOM_PARAMS       = 31,
 	WORLDGEN_GRAPHS           = 32,
 	BLOCK_BEHAVIORS           = 33,
+	ECS_WASM_MODULES          = 34,
 }
 
 VpackSection :: struct #packed {
@@ -78,6 +79,7 @@ VpackHeader :: struct #packed {
 	wasm_module_count:          u32,
 	worldgen_module_count:      u32,
 	worldgen_graph_count:       u32,
+	ecs_wasm_module_count:      u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -127,10 +129,11 @@ VpackData :: struct {
 	biome_generators:          []string,
 	biome_custom_params:       []u8,
 	worldgen_graphs:           []VpackWorldgenGraph,
+	ecs_wasm_modules:          []VpackEcsWasmModule,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 896)
+#assert(size_of(VpackHeader) == 916)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -162,6 +165,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	wasm_modules_bytes, wasm_err := encode_wasm_modules(data.wasm_modules, context.temp_allocator)
 	if wasm_err != "" {
 		return nil, wasm_err
+	}
+	ecs_wasm_modules_bytes, ecs_wasm_err := encode_ecs_wasm_modules(data.ecs_wasm_modules, context.temp_allocator)
+	if ecs_wasm_err != "" {
+		return nil, ecs_wasm_err
 	}
 	worldgen_modules_bytes := encode_worldgen_modules(data.worldgen_modules, context.temp_allocator)
 	worldgen_graphs_bytes := encode_worldgen_graphs(data.worldgen_graphs, context.temp_allocator)
@@ -216,6 +223,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		block_behaviors_slice = make([]BlockBehaviorDefinition, len(data.block_registry), context.temp_allocator)
 	}
 	section_payloads[VpackSectionId.BLOCK_BEHAVIORS] = slice.to_bytes(block_behaviors_slice)
+	section_payloads[VpackSectionId.ECS_WASM_MODULES] = ecs_wasm_modules_bytes
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -244,6 +252,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		wasm_module_count         = u32(len(data.wasm_modules)),
 		worldgen_module_count     = u32(len(data.worldgen_modules)),
 		worldgen_graph_count      = u32(len(data.worldgen_graphs)),
+		ecs_wasm_module_count     = u32(len(data.ecs_wasm_modules)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -707,6 +716,47 @@ encode_wasm_modules :: proc(modules: []VpackWasmModule, allocator := context.all
 		if len(module.handler_name) > 0 {
 			mem.copy(raw_data(output[offset:]), raw_data(module.handler_name), len(module.handler_name))
 			offset += len(module.handler_name)
+		}
+		wasm_len := u32(len(module.wasm_bytes))
+		mem.copy(raw_data(output[offset:]), &wasm_len, size_of(u32))
+		offset += size_of(u32)
+		if len(module.wasm_bytes) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(module.wasm_bytes), len(module.wasm_bytes))
+			offset += len(module.wasm_bytes)
+		}
+	}
+	return output, ""
+}
+
+@(private="file")
+encode_ecs_wasm_modules :: proc(modules: []VpackEcsWasmModule, allocator := context.allocator) -> ([]u8, string) {
+	total_bytes := 0
+	for module in modules {
+		if len(module.wasm_bytes) < 8 ||
+		   module.wasm_bytes[0] != WASM_MAGIC[0] ||
+		   module.wasm_bytes[1] != WASM_MAGIC[1] ||
+		   module.wasm_bytes[2] != WASM_MAGIC[2] ||
+		   module.wasm_bytes[3] != WASM_MAGIC[3] {
+			return nil, fmt.tprintf("vpack_encode: módulo ECS wasm '{}:{}' possui magic inválido", module.mod_id, module.module_name)
+		}
+		total_bytes += size_of(u32) + len(module.mod_id) + size_of(u32) + len(module.module_name) + size_of(u32) + len(module.wasm_bytes)
+	}
+	output := make([]u8, total_bytes, allocator)
+	offset := 0
+	for module in modules {
+		mod_id_len := u32(len(module.mod_id))
+		mem.copy(raw_data(output[offset:]), &mod_id_len, size_of(u32))
+		offset += size_of(u32)
+		if len(module.mod_id) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(module.mod_id), len(module.mod_id))
+			offset += len(module.mod_id)
+		}
+		name_len := u32(len(module.module_name))
+		mem.copy(raw_data(output[offset:]), &name_len, size_of(u32))
+		offset += size_of(u32)
+		if len(module.module_name) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(module.module_name), len(module.module_name))
+			offset += len(module.module_name)
 		}
 		wasm_len := u32(len(module.wasm_bytes))
 		mem.copy(raw_data(output[offset:]), &wasm_len, size_of(u32))

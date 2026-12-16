@@ -1,0 +1,10 @@
+[package]
+name = "vox-mod-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+vox-mod-abi.workspace = true
+vox-mod-macros.workspace = true

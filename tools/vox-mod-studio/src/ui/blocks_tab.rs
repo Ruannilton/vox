@@ -722,7 +722,26 @@ fn render_block_inspector(
                         }
                     },
                     cx,
-                )),
+                ))
+                .when_some(block.light.as_ref(), |el, light| {
+                    el.child(
+                        Checkbox::new("blk-light-dynamic")
+                            .label("Luz dinâmica (ECS)")
+                            .checked(light.dynamic)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                let idx = this
+                                    .selected_block_index
+                                    .min(this.project.blocks.len().saturating_sub(1));
+                                if let Some(blk) = this.project.blocks.get_mut(idx)
+                                    && let Some(light) = blk.light.as_mut()
+                                {
+                                    light.dynamic = *checked;
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                }),
             cx,
         ))
         .child(render_inspector_section(

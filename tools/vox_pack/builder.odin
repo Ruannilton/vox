@@ -163,18 +163,32 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 
 		emitter_def_index: u32 = 0
+		dynamic_light_requested := false
+		if dyn_val, has_dyn := fields["dynamic_light"]; has_dyn && dyn_val != nil {
+			bool_val, ok := dyn_val.(bool)
+			if !ok do fatal("{}: 'dynamic_light' deve ser booleano", context_label)
+			dynamic_light_requested = bool_val
+		}
 		if light_val, has_light := fields["light"]; has_light && light_val != nil {
 			if light_name, is_string := light_val.(string); is_string {
 				resolved_idx, found := state.emitter_cache[light_name]
 				if !found do fatal("{}: emissor '{}' não encontrado", context_label, light_name)
 				emitter_def_index = resolved_idx
 			} else if light_object, is_object := light_val.(json.Object); is_object {
+				if dyn_val, has_dyn := light_object["dynamic"]; has_dyn && dyn_val != nil {
+					bool_val, ok := dyn_val.(bool)
+					if !ok do fatal("{}: 'light.dynamic' deve ser booleano", context_label)
+					if bool_val do dynamic_light_requested = true
+				}
 				definition := parse_light_object(fmt.tprintf("{}.light", context_label), light_object)
 				emitter_def_index = u32(len(state.emitters))
 				append(&state.emitters, definition)
 			} else {
 				fatal("{}: campo 'light' deve ser string ou objeto", context_label)
 			}
+		}
+		if dynamic_light_requested && emitter_def_index != 0 {
+			flags |= vpack.BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER
 		}
 
 		behavior_def := vpack.BlockBehaviorDefinition {
@@ -369,6 +383,18 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	biome_globals.temperature_graph_id = resolve_graph_id(graph_id_by_name, "temperature_graph", resolved.worldgen_temperature_graph)
 	biome_globals.humidity_graph_id = resolve_graph_id(graph_id_by_name, "humidity_graph", resolved.worldgen_humidity_graph)
 
+	ecs_wasm_modules_slice: []vpack.VpackEcsWasmModule = nil
+	if len(resolved.ecs_wasm_modules) > 0 {
+		ecs_wasm_modules_slice = make([]vpack.VpackEcsWasmModule, len(resolved.ecs_wasm_modules))
+		for module_entry, index in resolved.ecs_wasm_modules {
+			ecs_wasm_modules_slice[index] = vpack.VpackEcsWasmModule {
+				mod_id      = strings.clone(module_entry.mod_id),
+				module_name = strings.clone(module_entry.module_name),
+				wasm_bytes  = slice.clone(module_entry.wasm_bytes),
+			}
+		}
+	}
+
 	return vpack.VpackData {
 		mods                      = mods_copy,
 		block_names               = block_names,
@@ -399,6 +425,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_params          = built_structures.params,
 		biome_structures          = biome_structures,
 		wasm_modules              = wasm_modules_slice,
+		ecs_wasm_modules          = ecs_wasm_modules_slice,
 		worldgen_modules          = worldgen_modules_slice,
 		worldgen_config           = vpack.VpackWorldgenConfig {
 			pipeline_name           = strings.clone(resolved.worldgen_pipeline),
@@ -1813,6 +1840,9 @@ parse_light_object :: proc(context_label: string, object: json.Object) -> vpack.
 			v, ok := json_number(field)
 			if !ok || v < 0 || v > 60.0 do fatal("{}: 'pulse_hz' fora de [0, 60]", context_label)
 			pulse_hz = f32(v)
+		case "dynamic":
+			_, ok := field.(bool)
+			if !ok do fatal("{}: 'dynamic' deve ser booleano", context_label)
 		case:
 			fatal("{}: campo de luz desconhecido '{}'", context_label, key)
 		}
