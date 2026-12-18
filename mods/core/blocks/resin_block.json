@@ -1,0 +1,8 @@
+{
+  "name": "resin_block",
+  "mesh": "builtin:cube",
+  "texture": "resin_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

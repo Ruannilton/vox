@@ -1,0 +1,35 @@
+{
+  "name": "tall_taiga_pine",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    15,
+    36,
+    15
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:spruce_leaves",
+    "log": "core:spruce_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.18000000715255737,
+    "leaf_cluster_radius": 3.0,
+    "lean_scale": 0.30000001192092896,
+    "max_height": 29.0,
+    "max_offset_xz": 7.0,
+    "max_offset_y": 32.0,
+    "max_trunk_radius": 2.0,
+    "min_height": 20.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.5,
+    "tier_spacing": 2.0999999046325684,
+    "tree_style": 1.0
+  }
+}

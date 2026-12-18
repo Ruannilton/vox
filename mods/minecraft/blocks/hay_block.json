@@ -1,0 +1,12 @@
+{
+  "name": "hay_block",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:hay_block_top",
+    "bottom": "minecraft:hay_block_top",
+    "sides": "minecraft:hay_block_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

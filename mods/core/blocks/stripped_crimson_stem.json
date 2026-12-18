@@ -1,0 +1,12 @@
+{
+  "name": "stripped_crimson_stem",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_crimson_stem_top",
+    "bottom": "stripped_crimson_stem_top",
+    "sides": "stripped_crimson_stem"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

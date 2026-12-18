@@ -1,0 +1,13 @@
+{
+  "name": "carved_pumpkin",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "pumpkin_top",
+    "bottom": "pumpkin_top",
+    "front": "carved_pumpkin",
+    "sides": "pumpkin_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

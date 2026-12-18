@@ -1,0 +1,12 @@
+{
+  "name": "dark_oak_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:dark_oak_log_top",
+    "bottom": "minecraft:dark_oak_log_top",
+    "sides": "minecraft:dark_oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

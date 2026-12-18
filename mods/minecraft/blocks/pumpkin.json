@@ -1,0 +1,12 @@
+{
+  "name": "pumpkin",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:pumpkin_top",
+    "bottom": "minecraft:pumpkin_top",
+    "sides": "minecraft:pumpkin_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

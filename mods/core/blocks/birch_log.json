@@ -1,0 +1,12 @@
+{
+  "name": "birch_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "birch_log_top",
+    "bottom": "birch_log_top",
+    "sides": "birch_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

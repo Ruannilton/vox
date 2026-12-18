@@ -1,0 +1,8 @@
+{
+  "name": "tube_coral_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:tube_coral_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "jukebox",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "jukebox_top",
+    "bottom": "jukebox_bottom",
+    "sides": "jukebox_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

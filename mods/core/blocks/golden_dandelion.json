@@ -1,0 +1,12 @@
+{
+  "name": "golden_dandelion",
+  "mesh": "builtin:cross",
+  "texture": "golden_dandelion",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

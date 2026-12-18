@@ -1,0 +1,8 @@
+{
+  "name": "warped_planks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:warped_planks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

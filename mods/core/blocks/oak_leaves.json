@@ -1,0 +1,8 @@
+{
+  "name": "oak_leaves",
+  "mesh": "builtin:cube",
+  "texture": "oak_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

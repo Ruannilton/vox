@@ -1,0 +1,12 @@
+{
+  "name": "stripped_birch_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_birch_log",
+    "bottom": "stripped_birch_log",
+    "sides": "stripped_birch_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

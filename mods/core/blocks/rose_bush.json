@@ -1,0 +1,12 @@
+{
+  "name": "rose_bush",
+  "mesh": "builtin:cross",
+  "texture": "rose_bush_bottom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

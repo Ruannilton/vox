@@ -1,0 +1,12 @@
+{
+  "name": "jungle_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:jungle_log_top",
+    "bottom": "minecraft:jungle_log_top",
+    "sides": "minecraft:jungle_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

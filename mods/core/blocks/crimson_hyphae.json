@@ -1,0 +1,12 @@
+{
+  "name": "crimson_hyphae",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "crimson_stem",
+    "bottom": "crimson_stem",
+    "sides": "crimson_stem"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

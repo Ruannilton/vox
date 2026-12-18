@@ -1,0 +1,8 @@
+{
+  "name": "pale_moss_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:pale_moss_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "acacia_sapling",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:acacia_sapling",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

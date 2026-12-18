@@ -1,0 +1,8 @@
+{
+  "name": "cyan_concrete",
+  "mesh": "builtin:cube",
+  "texture": "cyan_concrete",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

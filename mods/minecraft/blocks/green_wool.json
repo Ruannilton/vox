@@ -1,0 +1,8 @@
+{
+  "name": "green_wool",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:green_wool",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

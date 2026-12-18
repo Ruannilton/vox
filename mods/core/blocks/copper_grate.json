@@ -1,0 +1,8 @@
+{
+  "name": "copper_grate",
+  "mesh": "builtin:cube",
+  "texture": "copper_grate",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

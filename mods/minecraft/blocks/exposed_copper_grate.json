@@ -1,0 +1,8 @@
+{
+  "name": "exposed_copper_grate",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:exposed_copper_grate",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

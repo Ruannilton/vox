@@ -1,0 +1,8 @@
+{
+  "name": "test_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:test_block_accept",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

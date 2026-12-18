@@ -1,0 +1,8 @@
+{
+  "name": "dirt",
+  "mesh": "builtin:cube",
+  "texture": "dirt",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

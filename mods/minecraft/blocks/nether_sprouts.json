@@ -1,0 +1,12 @@
+{
+  "name": "nether_sprouts",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:nether_sprouts",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

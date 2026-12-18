@@ -1,0 +1,35 @@
+{
+  "name": "slender_birch",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    15,
+    28,
+    15
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:birch_leaves",
+    "log": "core:birch_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.3799999952316284,
+    "leaf_cluster_radius": 3.0,
+    "lean_scale": 0.800000011920929,
+    "max_branches": 6.0,
+    "max_height": 21.0,
+    "max_offset_xz": 7.0,
+    "max_offset_y": 24.0,
+    "max_trunk_radius": 1.0,
+    "min_branches": 3.0,
+    "min_height": 12.0,
+    "min_trunk_radius": 1.0,
+    "tree_style": 4.0
+  }
+}

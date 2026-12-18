@@ -1,0 +1,12 @@
+{
+  "name": "ochre_froglight",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "ochre_froglight_top",
+    "bottom": "ochre_froglight_top",
+    "sides": "ochre_froglight_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "pearlescent_froglight",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "pearlescent_froglight_top",
+    "bottom": "pearlescent_froglight_top",
+    "sides": "pearlescent_froglight_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

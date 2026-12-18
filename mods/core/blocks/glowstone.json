@@ -1,0 +1,8 @@
+{
+  "name": "glowstone",
+  "mesh": "builtin:cube",
+  "texture": "glowstone",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

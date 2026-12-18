@@ -1,0 +1,12 @@
+{
+  "name": "basalt",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:basalt_top",
+    "bottom": "minecraft:basalt_top",
+    "sides": "minecraft:basalt_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

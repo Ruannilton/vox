@@ -1,0 +1,12 @@
+{
+  "name": "stripped_cherry_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:stripped_cherry_log",
+    "bottom": "minecraft:stripped_cherry_log",
+    "sides": "minecraft:stripped_cherry_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

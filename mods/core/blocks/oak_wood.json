@@ -1,0 +1,12 @@
+{
+  "name": "oak_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "oak_log",
+    "bottom": "oak_log",
+    "sides": "oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,8 @@
+{
+  "name": "waxed_weathered_chiseled_copper",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:weathered_chiseled_copper",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

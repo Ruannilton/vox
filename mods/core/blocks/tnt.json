@@ -1,0 +1,12 @@
+{
+  "name": "tnt",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "tnt_top",
+    "bottom": "tnt_bottom",
+    "sides": "tnt_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

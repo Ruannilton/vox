@@ -1,0 +1,8 @@
+{
+  "name": "polished_cinnabar",
+  "mesh": "builtin:cube",
+  "texture": "polished_cinnabar",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

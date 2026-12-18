@@ -1,0 +1,8 @@
+{
+  "name": "chiseled_stone_bricks",
+  "mesh": "builtin:cube",
+  "texture": "chiseled_stone_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

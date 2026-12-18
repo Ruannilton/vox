@@ -1,0 +1,12 @@
+{
+  "name": "trial_spawner",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "trial_spawner_top_active",
+    "bottom": "trial_spawner_bottom",
+    "sides": "trial_spawner_side_active"
+  },
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

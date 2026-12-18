@@ -1,0 +1,8 @@
+{
+  "name": "waxed_oxidized_copper_bulb",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:oxidized_copper_bulb",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

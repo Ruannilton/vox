@@ -1,0 +1,12 @@
+{
+  "name": "bush",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:bush",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

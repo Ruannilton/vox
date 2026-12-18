@@ -1,0 +1,12 @@
+{
+  "name": "warped_stem",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:warped_stem_top",
+    "bottom": "minecraft:warped_stem_top",
+    "sides": "minecraft:warped_stem"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

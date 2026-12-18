@@ -1,0 +1,8 @@
+{
+  "name": "spruce_leaves",
+  "mesh": "builtin:cube",
+  "texture": "spruce_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

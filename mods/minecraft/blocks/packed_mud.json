@@ -1,0 +1,8 @@
+{
+  "name": "packed_mud",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:packed_mud",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "tall_grass",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:tall_grass_bottom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

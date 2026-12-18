@@ -1,0 +1,12 @@
+{
+  "name": "chiseled_tuff",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:chiseled_tuff_top",
+    "bottom": "minecraft:chiseled_tuff_top",
+    "sides": "minecraft:chiseled_tuff"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

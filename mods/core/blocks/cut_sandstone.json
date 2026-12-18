@@ -1,0 +1,12 @@
+{
+  "name": "cut_sandstone",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "sandstone_top",
+    "bottom": "sandstone_top",
+    "sides": "cut_sandstone"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

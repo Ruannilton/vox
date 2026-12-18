@@ -1,0 +1,12 @@
+{
+  "name": "acacia_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:acacia_log_top",
+    "bottom": "minecraft:acacia_log_top",
+    "sides": "minecraft:acacia_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

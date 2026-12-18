@@ -1,0 +1,8 @@
+{
+  "name": "lime_wool",
+  "mesh": "builtin:cube",
+  "texture": "lime_wool",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

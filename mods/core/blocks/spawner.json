@@ -1,0 +1,8 @@
+{
+  "name": "spawner",
+  "mesh": "builtin:cube",
+  "texture": "spawner",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

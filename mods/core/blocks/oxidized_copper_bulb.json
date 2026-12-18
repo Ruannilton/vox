@@ -1,0 +1,8 @@
+{
+  "name": "oxidized_copper_bulb",
+  "mesh": "builtin:cube",
+  "texture": "oxidized_copper_bulb",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

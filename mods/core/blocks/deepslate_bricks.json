@@ -1,0 +1,8 @@
+{
+  "name": "deepslate_bricks",
+  "mesh": "builtin:cube",
+  "texture": "deepslate_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

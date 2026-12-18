@@ -1,0 +1,12 @@
+{
+  "name": "orange_tulip",
+  "mesh": "builtin:cross",
+  "texture": "orange_tulip",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

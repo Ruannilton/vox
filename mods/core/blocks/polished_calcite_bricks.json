@@ -1,0 +1,8 @@
+{
+  "name": "polished_calcite_bricks",
+  "mesh": "builtin:cube",
+  "texture": "polished_calcite_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

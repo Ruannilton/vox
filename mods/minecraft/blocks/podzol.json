@@ -1,0 +1,12 @@
+{
+  "name": "podzol",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:podzol_top",
+    "bottom": "minecraft:dirt",
+    "sides": "minecraft:podzol_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

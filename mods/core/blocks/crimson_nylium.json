@@ -1,0 +1,12 @@
+{
+  "name": "crimson_nylium",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "crimson_nylium",
+    "bottom": "netherrack",
+    "sides": "crimson_nylium_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

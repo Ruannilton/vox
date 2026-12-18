@@ -1,0 +1,8 @@
+{
+  "name": "stone",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:stone",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,6 +1,6 @@
 {
   "name": "dandelion",
-  "mesh": "meshes/grass.vmesh",
+  "mesh": "builtin:cross",
   "texture": "plants/dandelion",
   "transparent": true,
   "solid": false

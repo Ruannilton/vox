@@ -1,0 +1,12 @@
+{
+  "name": "poplar_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "poplar_log",
+    "bottom": "poplar_log",
+    "sides": "poplar_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

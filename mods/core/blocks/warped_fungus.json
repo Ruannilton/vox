@@ -1,0 +1,12 @@
+{
+  "name": "warped_fungus",
+  "mesh": "builtin:cross",
+  "texture": "warped_fungus",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

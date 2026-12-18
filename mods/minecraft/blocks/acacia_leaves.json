@@ -1,0 +1,8 @@
+{
+  "name": "acacia_leaves",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:acacia_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

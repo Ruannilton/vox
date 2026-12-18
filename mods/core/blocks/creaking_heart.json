@@ -1,0 +1,12 @@
+{
+  "name": "creaking_heart",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "creaking_heart_top_awake",
+    "bottom": "creaking_heart_top_awake",
+    "sides": "creaking_heart_awake"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

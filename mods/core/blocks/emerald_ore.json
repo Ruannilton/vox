@@ -1,0 +1,8 @@
+{
+  "name": "emerald_ore",
+  "mesh": "builtin:cube",
+  "texture": "emerald_ore",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

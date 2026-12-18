@@ -1,0 +1,8 @@
+{
+  "name": "bamboo_mosaic",
+  "mesh": "builtin:cube",
+  "texture": "bamboo_mosaic",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

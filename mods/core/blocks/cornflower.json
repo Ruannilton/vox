@@ -1,0 +1,12 @@
+{
+  "name": "cornflower",
+  "mesh": "builtin:cross",
+  "texture": "cornflower",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

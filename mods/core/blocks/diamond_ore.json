@@ -1,0 +1,8 @@
+{
+  "name": "diamond_ore",
+  "mesh": "builtin:cube",
+  "texture": "diamond_ore",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

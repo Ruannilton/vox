@@ -1,0 +1,12 @@
+{
+  "name": "quartz_block",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "quartz_block_top",
+    "bottom": "quartz_block_top",
+    "sides": "quartz_block_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

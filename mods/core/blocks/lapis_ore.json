@@ -1,0 +1,8 @@
+{
+  "name": "lapis_ore",
+  "mesh": "builtin:cube",
+  "texture": "lapis_ore",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,8 @@
+{
+  "name": "orange_concrete",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:orange_concrete",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

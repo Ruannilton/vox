@@ -1,0 +1,13 @@
+{
+  "name": "furnace",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "furnace_top",
+    "bottom": "furnace_top",
+    "front": "furnace_front",
+    "sides": "furnace_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

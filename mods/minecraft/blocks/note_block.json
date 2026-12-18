@@ -1,0 +1,8 @@
+{
+  "name": "note_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:note_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

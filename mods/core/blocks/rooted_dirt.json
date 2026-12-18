@@ -1,0 +1,8 @@
+{
+  "name": "rooted_dirt",
+  "mesh": "builtin:cube",
+  "texture": "rooted_dirt",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

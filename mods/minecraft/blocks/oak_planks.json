@@ -1,0 +1,8 @@
+{
+  "name": "oak_planks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:oak_planks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

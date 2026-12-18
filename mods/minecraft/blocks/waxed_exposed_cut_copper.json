@@ -1,0 +1,8 @@
+{
+  "name": "waxed_exposed_cut_copper",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:exposed_cut_copper",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,8 @@
+{
+  "name": "andesite",
+  "mesh": "builtin:cube",
+  "texture": "andesite",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

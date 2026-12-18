@@ -1,0 +1,12 @@
+{
+  "name": "melon",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "melon_top",
+    "bottom": "melon_top",
+    "sides": "melon_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

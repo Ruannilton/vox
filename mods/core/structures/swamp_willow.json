@@ -1,0 +1,38 @@
+{
+  "name": "swamp_willow",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    27,
+    26,
+    27
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:mangrove_leaves",
+    "log": "core:dark_oak_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.5199999809265137,
+    "leaf_cluster_radius": 3.0,
+    "lean_scale": 1.149999976158142,
+    "max_branches": 8.0,
+    "max_height": 16.0,
+    "max_offset_xz": 13.0,
+    "max_offset_y": 22.0,
+    "max_trunk_radius": 3.0,
+    "min_branches": 5.0,
+    "min_height": 10.0,
+    "min_trunk_radius": 2.0,
+    "root_chance": 0.75,
+    "tree_style": 2.0,
+    "vine_chance": 0.41999998688697815,
+    "vine_length": 6.0
+  }
+}

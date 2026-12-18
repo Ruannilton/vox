@@ -1,0 +1,8 @@
+{
+  "name": "gray_concrete",
+  "mesh": "builtin:cube",
+  "texture": "gray_concrete",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

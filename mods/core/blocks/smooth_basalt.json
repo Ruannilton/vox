@@ -1,0 +1,8 @@
+{
+  "name": "smooth_basalt",
+  "mesh": "builtin:cube",
+  "texture": "smooth_basalt",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

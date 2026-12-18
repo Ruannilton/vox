@@ -1,0 +1,13 @@
+{
+  "name": "beehive",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "beehive_end",
+    "bottom": "beehive_end",
+    "front": "beehive_front",
+    "sides": "beehive_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

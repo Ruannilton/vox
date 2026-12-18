@@ -1,0 +1,12 @@
+{
+  "name": "sculk_catalyst",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:sculk_catalyst_top",
+    "bottom": "minecraft:sculk_catalyst_bottom",
+    "sides": "minecraft:sculk_catalyst_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

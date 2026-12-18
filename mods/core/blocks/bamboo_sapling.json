@@ -1,0 +1,12 @@
+{
+  "name": "bamboo_sapling",
+  "mesh": "builtin:cross",
+  "texture": "bamboo_stage0",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

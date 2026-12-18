@@ -1,0 +1,8 @@
+{
+  "name": "red_poplar_leaves",
+  "mesh": "builtin:cube",
+  "texture": "red_poplar_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

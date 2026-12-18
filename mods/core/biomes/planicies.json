@@ -38,10 +38,22 @@
       "max_terrain_y": 230
     },
     {
-      "structure": "procedural_tree",
-      "chance_per_mille": 80,
+      "structure": "savanna_acacia",
+      "chance_per_mille": 50,
       "min_terrain_y": 132,
       "max_terrain_y": 230
+    },
+    {
+      "structure": "procedural_tree",
+      "chance_per_mille": 25,
+      "min_terrain_y": 132,
+      "max_terrain_y": 230
+    },
+    {
+      "structure": "bushy_oak",
+      "chance_per_mille": 18,
+      "min_terrain_y": 132,
+      "max_terrain_y": 200
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "name": "dead_tube_coral",
+  "mesh": "builtin:cross",
+  "texture": "dead_tube_coral",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

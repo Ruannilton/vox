@@ -1,0 +1,12 @@
+{
+  "name": "blackstone",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:blackstone_top",
+    "bottom": "minecraft:blackstone_top",
+    "sides": "minecraft:blackstone"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

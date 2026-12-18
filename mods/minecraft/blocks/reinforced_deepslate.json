@@ -1,0 +1,12 @@
+{
+  "name": "reinforced_deepslate",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:reinforced_deepslate_top",
+    "bottom": "minecraft:reinforced_deepslate_bottom",
+    "sides": "minecraft:reinforced_deepslate_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "target",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:target_top",
+    "bottom": "minecraft:target_top",
+    "sides": "minecraft:target_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

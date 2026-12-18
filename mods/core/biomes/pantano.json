@@ -31,8 +31,20 @@
   ],
   "structures": [
     {
-      "structure": "procedural_tree",
-      "chance_per_mille": 100,
+      "structure": "swamp_willow",
+      "chance_per_mille": 65,
+      "min_terrain_y": 129,
+      "max_terrain_y": 230
+    },
+    {
+      "structure": "swamp_mangrove",
+      "chance_per_mille": 35,
+      "min_terrain_y": 129,
+      "max_terrain_y": 144
+    },
+    {
+      "structure": "dead_gnarled_tree",
+      "chance_per_mille": 8,
       "min_terrain_y": 129,
       "max_terrain_y": 230
     }

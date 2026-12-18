@@ -1,0 +1,8 @@
+{
+  "name": "terracotta",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:terracotta",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

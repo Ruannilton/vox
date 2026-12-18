@@ -1,0 +1,12 @@
+{
+  "name": "muddy_mangrove_roots",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:muddy_mangrove_roots_top",
+    "bottom": "minecraft:muddy_mangrove_roots_top",
+    "sides": "minecraft:muddy_mangrove_roots_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

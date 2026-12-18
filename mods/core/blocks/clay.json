@@ -1,0 +1,8 @@
+{
+  "name": "clay",
+  "mesh": "builtin:cube",
+  "texture": "clay",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

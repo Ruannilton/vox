@@ -1,0 +1,8 @@
+{
+  "name": "nether_quartz_ore",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:nether_quartz_ore",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

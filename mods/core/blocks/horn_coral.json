@@ -1,0 +1,12 @@
+{
+  "name": "horn_coral",
+  "mesh": "builtin:cross",
+  "texture": "horn_coral",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

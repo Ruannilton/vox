@@ -1,0 +1,12 @@
+{
+  "name": "large_fern",
+  "mesh": "builtin:cross",
+  "texture": "large_fern_bottom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

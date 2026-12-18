@@ -1,0 +1,37 @@
+{
+  "name": "ancient_oak",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    29,
+    36,
+    29
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:oak_leaves",
+    "log": "core:oak_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.41999998688697815,
+    "leaf_cluster_radius": 4.0,
+    "lean_scale": 0.8500000238418579,
+    "max_branches": 10.0,
+    "max_height": 26.0,
+    "max_offset_xz": 14.0,
+    "max_offset_y": 31.0,
+    "max_trunk_radius": 3.0,
+    "min_branches": 6.0,
+    "min_height": 18.0,
+    "min_trunk_radius": 3.0,
+    "root_chance": 1.0,
+    "sub_branch_chance": 0.8500000238418579,
+    "tree_style": 0.0
+  }
+}

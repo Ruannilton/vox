@@ -1,0 +1,8 @@
+{
+  "name": "green_concrete",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:green_concrete",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,8 @@
+{
+  "name": "flowering_azalea_leaves",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:flowering_azalea_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

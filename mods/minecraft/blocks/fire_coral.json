@@ -1,0 +1,12 @@
+{
+  "name": "fire_coral",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:fire_coral",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

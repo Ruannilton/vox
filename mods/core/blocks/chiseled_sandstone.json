@@ -1,0 +1,12 @@
+{
+  "name": "chiseled_sandstone",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "sandstone_top",
+    "bottom": "sandstone_top",
+    "sides": "chiseled_sandstone"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

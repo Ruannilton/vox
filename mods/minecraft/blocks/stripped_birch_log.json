@@ -1,0 +1,12 @@
+{
+  "name": "stripped_birch_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:stripped_birch_log_top",
+    "bottom": "minecraft:stripped_birch_log_top",
+    "sides": "minecraft:stripped_birch_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

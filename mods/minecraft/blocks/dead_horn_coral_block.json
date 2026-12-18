@@ -1,0 +1,8 @@
+{
+  "name": "dead_horn_coral_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:dead_horn_coral_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

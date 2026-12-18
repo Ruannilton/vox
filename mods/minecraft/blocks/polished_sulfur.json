@@ -1,0 +1,8 @@
+{
+  "name": "polished_sulfur",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:polished_sulfur",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

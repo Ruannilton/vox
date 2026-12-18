@@ -1,0 +1,12 @@
+{
+  "name": "pale_hanging_moss",
+  "mesh": "builtin:cross",
+  "texture": "pale_hanging_moss",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

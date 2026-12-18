@@ -1,0 +1,12 @@
+{
+  "name": "stripped_warped_hyphae",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_warped_stem",
+    "bottom": "stripped_warped_stem",
+    "sides": "stripped_warped_stem"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

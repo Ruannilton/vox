@@ -1,0 +1,8 @@
+{
+  "name": "birch_leaves",
+  "mesh": "builtin:cube",
+  "texture": "birch_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

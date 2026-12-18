@@ -1,0 +1,8 @@
+{
+  "name": "deepslate_tiles",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:deepslate_tiles",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

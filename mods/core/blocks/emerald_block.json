@@ -1,0 +1,8 @@
+{
+  "name": "emerald_block",
+  "mesh": "builtin:cube",
+  "texture": "emerald_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

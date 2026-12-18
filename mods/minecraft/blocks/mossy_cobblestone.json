@@ -1,0 +1,8 @@
+{
+  "name": "mossy_cobblestone",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:mossy_cobblestone",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

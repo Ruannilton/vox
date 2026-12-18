@@ -1,0 +1,12 @@
+{
+  "name": "verdant_froglight",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:verdant_froglight_top",
+    "bottom": "minecraft:verdant_froglight_top",
+    "sides": "minecraft:verdant_froglight_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

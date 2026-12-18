@@ -1,0 +1,12 @@
+{
+  "name": "closed_eyeblossom",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:closed_eyeblossom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "soul_sand",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:soul_sand",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

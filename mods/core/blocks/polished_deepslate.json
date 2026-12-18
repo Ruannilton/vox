@@ -1,0 +1,8 @@
+{
+  "name": "polished_deepslate",
+  "mesh": "builtin:cube",
+  "texture": "polished_deepslate",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

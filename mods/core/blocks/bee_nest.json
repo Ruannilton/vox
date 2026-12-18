@@ -1,0 +1,13 @@
+{
+  "name": "bee_nest",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "bee_nest_top",
+    "bottom": "bee_nest_bottom",
+    "front": "bee_nest_front",
+    "sides": "bee_nest_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

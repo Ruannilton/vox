@@ -1,0 +1,8 @@
+{
+  "name": "lapis_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:lapis_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

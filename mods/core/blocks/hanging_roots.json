@@ -1,0 +1,12 @@
+{
+  "name": "hanging_roots",
+  "mesh": "builtin:cross",
+  "texture": "hanging_roots",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

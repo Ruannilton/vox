@@ -1,0 +1,8 @@
+{
+  "name": "frosted_ice",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:frosted_ice_0",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

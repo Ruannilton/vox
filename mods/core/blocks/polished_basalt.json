@@ -1,0 +1,12 @@
+{
+  "name": "polished_basalt",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "polished_basalt_top",
+    "bottom": "polished_basalt_top",
+    "sides": "polished_basalt_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

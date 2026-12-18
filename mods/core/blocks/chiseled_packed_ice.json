@@ -1,0 +1,8 @@
+{
+  "name": "chiseled_packed_ice",
+  "mesh": "builtin:cube",
+  "texture": "chiseled_packed_ice",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

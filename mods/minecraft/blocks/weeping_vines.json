@@ -1,0 +1,12 @@
+{
+  "name": "weeping_vines",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:weeping_vines",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

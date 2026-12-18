@@ -1,0 +1,34 @@
+{
+  "name": "oasis_palm",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    23,
+    24,
+    23
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:jungle_leaves",
+    "log": "core:jungle_log"
+  },
+  "params": {
+    "leaf_cluster_radius": 4.0,
+    "lean_scale": 1.100000023841858,
+    "max_branches": 8.0,
+    "max_height": 16.0,
+    "max_offset_xz": 11.0,
+    "max_offset_y": 20.0,
+    "max_trunk_radius": 1.0,
+    "min_branches": 6.0,
+    "min_height": 10.0,
+    "min_trunk_radius": 1.0,
+    "tree_style": 6.0
+  }
+}

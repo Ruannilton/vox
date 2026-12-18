@@ -1,0 +1,12 @@
+{
+  "name": "weeping_vines_plant",
+  "mesh": "builtin:cross",
+  "texture": "weeping_vines_plant",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

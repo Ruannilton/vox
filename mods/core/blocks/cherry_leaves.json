@@ -1,0 +1,8 @@
+{
+  "name": "cherry_leaves",
+  "mesh": "builtin:cube",
+  "texture": "cherry_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

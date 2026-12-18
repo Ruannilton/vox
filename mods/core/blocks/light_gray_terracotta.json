@@ -1,0 +1,8 @@
+{
+  "name": "light_gray_terracotta",
+  "mesh": "builtin:cube",
+  "texture": "light_gray_terracotta",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

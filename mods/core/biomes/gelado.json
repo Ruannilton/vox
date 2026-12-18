@@ -28,5 +28,25 @@
       "type": "simplex",
       "op": "subtract"
     }
+  ],
+  "structures": [
+    {
+      "structure": "spruce_pine",
+      "chance_per_mille": 55,
+      "min_terrain_y": 150,
+      "max_terrain_y": 215
+    },
+    {
+      "structure": "tall_taiga_pine",
+      "chance_per_mille": 30,
+      "min_terrain_y": 150,
+      "max_terrain_y": 210
+    },
+    {
+      "structure": "alpine_windswept",
+      "chance_per_mille": 14,
+      "min_terrain_y": 200,
+      "max_terrain_y": 235
+    }
   ]
 }

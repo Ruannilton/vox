@@ -1,0 +1,12 @@
+{
+  "name": "ice_crystal",
+  "mesh": "builtin:cross",
+  "texture": "ice_crystal",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

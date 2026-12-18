@@ -1,0 +1,12 @@
+{
+  "name": "acacia_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "acacia_log",
+    "bottom": "acacia_log",
+    "sides": "acacia_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

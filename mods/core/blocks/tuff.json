@@ -1,0 +1,8 @@
+{
+  "name": "tuff",
+  "mesh": "builtin:cube",
+  "texture": "tuff",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

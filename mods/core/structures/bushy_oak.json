@@ -1,0 +1,37 @@
+{
+  "name": "bushy_oak",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    17,
+    16,
+    17
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:oak_leaves",
+    "log": "core:oak_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.3199999928474426,
+    "leaf_cluster_radius": 2.0,
+    "lean_scale": 0.699999988079071,
+    "max_branches": 4.0,
+    "max_height": 9.0,
+    "max_offset_xz": 8.0,
+    "max_offset_y": 14.0,
+    "max_trunk_radius": 1.0,
+    "min_branches": 2.0,
+    "min_height": 5.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.20000000298023224,
+    "sub_branch_chance": 0.15000000596046448,
+    "tree_style": 0.0
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "azalea_leaves",
+  "mesh": "builtin:cube",
+  "texture": "azalea_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

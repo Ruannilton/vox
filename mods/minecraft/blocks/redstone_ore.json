@@ -1,0 +1,8 @@
+{
+  "name": "redstone_ore",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:redstone_ore",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

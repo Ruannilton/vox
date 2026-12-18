@@ -1,0 +1,8 @@
+{
+  "name": "packed_ice",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:packed_ice",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

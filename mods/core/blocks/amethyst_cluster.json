@@ -1,0 +1,12 @@
+{
+  "name": "amethyst_cluster",
+  "mesh": "builtin:cross",
+  "texture": "amethyst_cluster",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

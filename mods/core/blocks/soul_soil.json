@@ -1,0 +1,8 @@
+{
+  "name": "soul_soil",
+  "mesh": "builtin:cube",
+  "texture": "soul_soil",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

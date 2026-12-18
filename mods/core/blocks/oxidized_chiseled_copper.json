@@ -1,0 +1,8 @@
+{
+  "name": "oxidized_chiseled_copper",
+  "mesh": "builtin:cube",
+  "texture": "oxidized_chiseled_copper",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

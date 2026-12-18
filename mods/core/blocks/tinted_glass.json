@@ -1,0 +1,8 @@
+{
+  "name": "tinted_glass",
+  "mesh": "builtin:cube",
+  "texture": "tinted_glass",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

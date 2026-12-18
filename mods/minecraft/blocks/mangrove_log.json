@@ -1,0 +1,12 @@
+{
+  "name": "mangrove_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:mangrove_log_top",
+    "bottom": "minecraft:mangrove_log_top",
+    "sides": "minecraft:mangrove_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

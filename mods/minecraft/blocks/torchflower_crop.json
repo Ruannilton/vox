@@ -1,0 +1,12 @@
+{
+  "name": "torchflower_crop",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:torchflower_crop_stage0",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

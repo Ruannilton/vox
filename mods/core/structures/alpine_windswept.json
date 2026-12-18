@@ -1,0 +1,37 @@
+{
+  "name": "alpine_windswept",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    25,
+    22,
+    25
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:spruce_leaves",
+    "log": "core:spruce_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.3499999940395355,
+    "leaf_cluster_radius": 2.0,
+    "leaf_density": 0.8999999761581421,
+    "lean_scale": 1.2000000476837158,
+    "max_branches": 7.0,
+    "max_height": 15.0,
+    "max_offset_xz": 12.0,
+    "max_offset_y": 18.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 4.0,
+    "min_height": 8.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.8500000238418579,
+    "tree_style": 5.0
+  }
+}

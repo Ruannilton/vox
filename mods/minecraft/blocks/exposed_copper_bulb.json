@@ -1,0 +1,8 @@
+{
+  "name": "exposed_copper_bulb",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:exposed_copper_bulb",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

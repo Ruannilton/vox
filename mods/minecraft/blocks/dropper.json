@@ -1,0 +1,13 @@
+{
+  "name": "dropper",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:furnace_top",
+    "bottom": "minecraft:furnace_top",
+    "front": "minecraft:dropper_front",
+    "sides": "minecraft:furnace_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

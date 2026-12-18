@@ -1,0 +1,12 @@
+{
+  "name": "sweet_berry_bush",
+  "mesh": "builtin:cross",
+  "texture": "sweet_berry_bush_stage0",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

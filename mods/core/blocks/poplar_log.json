@@ -1,0 +1,12 @@
+{
+  "name": "poplar_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "poplar_log_top",
+    "bottom": "poplar_log_top",
+    "sides": "poplar_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "ancient_debris",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:ancient_debris_top",
+    "bottom": "minecraft:ancient_debris_top",
+    "sides": "minecraft:ancient_debris_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,13 @@
+{
+  "name": "jack_o_lantern",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "pumpkin_top",
+    "bottom": "pumpkin_top",
+    "front": "jack_o_lantern",
+    "sides": "pumpkin_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

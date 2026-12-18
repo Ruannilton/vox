@@ -1,0 +1,12 @@
+{
+  "name": "quartz_pillar",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:quartz_pillar_top",
+    "bottom": "minecraft:quartz_pillar_top",
+    "sides": "minecraft:quartz_pillar_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

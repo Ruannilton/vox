@@ -320,6 +320,9 @@ details[open] summary { margin-bottom: 10px; }
     <div class="nav-group">Começando do Zero</div>
     <a href="#inicio">1. Conceitos Fundamentais</a>
     <a href="#trilha-primeiro-mod">2. Seu Primeiro Mod (4 Etapas)</a>
+    <a href="#estrutura-mod">3. Estrutura de Pastas &amp; Arquivos</a>
+    <a class="sub" href="#arquivos-json">Esquemas JSON (mod, blocos, biomas...)</a>
+    <a class="sub" href="#ativos-binarios">Texturas, Malhas &amp; Scripts</a>
     <div class="nav-group">Trilhas Guiadas + API</div>
     <a href="#ecs">3. ECS (WASM) — Lógica &amp; Estado</a>
     <a class="sub" href="#ecs-etapas">Passo a Passo (Etapas 1–5)</a>
@@ -332,10 +335,11 @@ details[open] summary { margin-bottom: 10px; }
     <a class="sub" href="#wg-etapas">Bioma &amp; Pipeline em Slang</a>
     <a class="sub" href="#wg-referencia">Referência Completa Slang</a>
     <div class="nav-group">Prática &amp; Consulta</div>
-    <a href="#empacotamento">6. Empacotamento (.vmod / .vpack)</a>
-    <a href="#boas-praticas">7. Boas Práticas &amp; Erros Comuns</a>
-    <a href="#glossario">8. Glossário Rápido</a>
-    <a href="#exemplos">9. Exemplos Comentados</a>
+    <a href="#empacotamento">6. Empacotamento &amp; Fluxo sem Studio (CLI)</a>
+    <a href="#formato-vmod">7. Formato Binário .vmod</a>
+    <a href="#boas-praticas">8. Boas Práticas &amp; Erros Comuns</a>
+    <a href="#glossario">9. Glossário Rápido</a>
+    <a href="#exemplos">10. Exemplos Comentados</a>
   </nav>
 </aside>
 
@@ -359,6 +363,10 @@ details[open] summary { margin-bottom: 10px; }
       <a class="hero-card" href="#worldgen">
         <strong>Quero mudar montanhas e biomas</strong>
         <span>Entenda grafos de ruído visuais e shaders Slang na GPU.</span>
+      </a>
+      <a class="hero-card" href="#estrutura-mod">
+        <strong>Criar um mod sem o Studio</strong>
+        <span>Conheça a estrutura de pastas, cada arquivo JSON, o binário <code>.vmod</code> e os comandos de terminal.</span>
       </a>
     </div>
   </div>
@@ -387,7 +395,7 @@ details[open] summary { margin-bottom: 10px; }
         <line x1="160" y1="54" x2="205" y2="54" stroke="#F2B544" stroke-width="2" marker-end="url(#arr1)"/>
 
         <rect x="210" y="20" width="160" height="68" rx="6" fill="#23262C" stroke="#454B56"/>
-        <text x="290" y="48" fill="#E8EAED" font-size="13" font-weight="600" text-anchor="middle">2. Vox Mod Studio</text>
+        <text x="290" y="48" fill="#E8EAED" font-size="13" font-weight="600" text-anchor="middle">2. Studio ou Editor + CLI</text>
         <text x="290" y="68" fill="#A4ACB9" font-size="11" text-anchor="middle">Edita + Compila .wasm</text>
         <line x1="370" y1="54" x2="415" y2="54" stroke="#F2B544" stroke-width="2" marker-end="url(#arr1)"/>
 
@@ -485,6 +493,173 @@ cd .\bin; .\vox.exe</pre>
       <p>Dentro do jogo, aperte <code>Tab</code> (ou use o scroll do mouse) para selecionar <code>meu_mod:cristal_azul</code> e clique com o botão direito para colocá-lo no mundo!</p>
     </div>
   </section>
+  <section id="estrutura-mod" class="doc-section">
+    <h2>3. Estrutura de Pastas &amp; Arquivos do Mod</h2>
+    <p>Você <strong>não precisa do Vox Mod Studio</strong> para criar mods. Um mod nada mais é do que uma pasta comum no seu computador contendo um arquivo obrigatório (<code>mod.json</code>) e subpastas organizadas por tipo de recurso. Quando você roda o empacotador <code>vox-mod.exe</code>, ele varre essas pastas, valida os arquivos e gera um único binário <code>.vmod</code>.</p>
+
+    <div class="code-wrap">
+      <div class="code-header"><span>Árvore completa de um mod</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+      <pre>meu_mod/
+├── mod.json                     # Manifesto obrigatório (id, version, dependencies, block_order, worldgen)
+├── blocks/                      # Definições de blocos (*.json)
+├── overrides/                   # Modificações explícitas em recursos de outros mods (*.json)
+├── biomes/                      # Definições de biomas (*.json)
+├── emitters/                    # Perfis reutilizáveis de luz (*.json)
+├── structures/                  # Estruturas estáticas ou procedurais (*.json)
+├── meshes/                      # Malhas customizadas (*.json) e MagicaVoxel (*.vmesh)
+├── textures/                    # Texturas dos blocos (*.png, 1..=256 px)
+├── ecs/                         # Scripts e binários do runtime ECS (*.rs, *.c, *.h, *.wasm)
+├── scripts/                     # Scripts e binários de estruturas (*.rs, *.c, *.h, *.wasm)
+├── wasm/                        # Pasta alternativa para *.wasm de estruturas (mesmo tipo de scripts/*.wasm)
+└── worldgen/                    # Shaders Slang (*.slang) e grafos de ruído
+    └── graphs/                  # Grafos de ruído compiláveis (*.vgraph.json)</pre>
+    </div>
+
+    <div class="callout ok">
+      <strong>Regras importantes de organização</strong>
+      <ul>
+        <li><strong>Apenas <code>mod.json</code> é obrigatório</strong>: todas as outras pastas são opcionais.</li>
+        <li><strong>Subpastas são recursivas</strong>: dentro de cada categoria (ex.: <code>textures/pedras/granito.png</code>), o <code>vox-mod</code> coleta arquivos recursivamente usando <code>/</code> e ordena em ordem alfabética.</li>
+        <li><strong>Arquivos extras são ignorados</strong>: você pode manter <code>README.md</code>, <code>Cargo.toml</code>, <code>target/</code> ou notas na pasta do mod — eles não entram no <code>.vmod</code>.</li>
+        <li><strong>Namespace e IDs</strong>: todo recurso novo recebe o prefixo <code>&lt;mod_id&gt;:nome</code>. Nunca coloque <code>:</code> no campo <code>name</code> de um bloco/estrutura novo (para alterar outro mod, use <code>overrides/</code>), nunca defina <code>"id"</code> numérico manual em blocos, e nunca tente substituir o slot <code>0</code> (<code>core:air</code>).</li>
+      </ul>
+    </div>
+
+    <table>
+      <thead><tr><th>Pasta / Arquivo</th><th>Extensão</th><th><code>VmodEntryKind</code></th><th>Nome canônico derivado</th></tr></thead>
+      <tbody>
+        <tr><td><code>mod.json</code></td><td><code>.json</code></td><td><code>0</code> (Manifest)</td><td>Define <code>mod_id</code> e <code>mod_version</code></td></tr>
+        <tr><td><code>blocks/</code></td><td><code>.json</code></td><td><code>1</code> (BlockJson)</td><td><code>&lt;mod_id&gt;:&lt;block.name&gt;</code></td></tr>
+        <tr><td><code>overrides/</code></td><td><code>.json</code></td><td><code>2</code> (OverrideJson)</td><td>Alvo declarado em <code>"override": "ns:nome"</code></td></tr>
+        <tr><td><code>biomes/</code></td><td><code>.json</code></td><td><code>3</code> (BiomeJson)</td><td><code>&lt;mod_id&gt;:&lt;biome.name&gt;</code></td></tr>
+        <tr><td><code>emitters/</code></td><td><code>.json</code></td><td><code>4</code> (EmitterJson)</td><td><code>&lt;mod_id&gt;:&lt;emitter.name&gt;</code></td></tr>
+        <tr><td><code>meshes/</code></td><td><code>.json</code></td><td><code>5</code> (MeshJson)</td><td><code>&lt;mod_id&gt;:&lt;mesh.name&gt;</code> (ou caminho relativo)</td></tr>
+        <tr><td><code>meshes/</code></td><td><code>.vmesh</code></td><td><code>6</code> (MeshVmesh)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code> e <code>&lt;mod_id&gt;:meshes/...</code></td></tr>
+        <tr><td><code>textures/</code></td><td><code>.png</code></td><td><code>7</code> (TexturePng)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code> e <code>&lt;mod_id&gt;:textures/...</code></td></tr>
+        <tr><td><code>structures/</code></td><td><code>.json</code></td><td><code>8</code> (StructureJson)</td><td><code>&lt;mod_id&gt;:&lt;structure.name&gt;</code></td></tr>
+        <tr><td><code>scripts/</code> ou <code>wasm/</code></td><td><code>.wasm</code></td><td><code>9</code> (WasmModule)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code> (handler de estrutura)</td></tr>
+        <tr><td><code>scripts/</code></td><td><code>.rs</code>, <code>.c</code>, <code>.h</code></td><td><code>10</code> (ScriptSource)</td><td>Código-fonte preservado para inspeção/Studio</td></tr>
+        <tr><td><code>worldgen/</code></td><td><code>.slang</code></td><td><code>11</code> (WorldgenSlang)</td><td>Módulo <code>mod_&lt;mod_id&gt;_&lt;stem&gt;</code></td></tr>
+        <tr><td><code>worldgen/graphs/</code></td><td><code>.vgraph.json</code></td><td><code>12</code> (WorldgenGraph)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code></td></tr>
+        <tr><td><code>ecs/</code></td><td><code>.wasm</code></td><td><code>13</code> (EcsWasmModule)</td><td>Módulo ECS <code>&lt;stem&gt;</code> do mod <code>mod_id</code></td></tr>
+        <tr><td><code>ecs/</code></td><td><code>.rs</code>, <code>.c</code>, <code>.h</code></td><td><code>14</code> (EcsScriptSource)</td><td>Código-fonte ECS preservado para inspeção/Studio</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="arquivos-json">Esquemas JSON (<code>mod.json</code>, blocos, biomas, estruturas...)</h3>
+    <p>Abaixo estão os campos aceitos pelo compilador <code>vox-pack</code> para cada tipo de arquivo JSON. Clique para expandir o que precisar:</p>
+
+    <details open>
+      <summary><code>mod.json</code> — Manifesto obrigatório do mod</summary>
+      <p>Define a identidade do mod, dependências, ordem determinística de IDs de blocos e parâmetros globais de geração de mundo.</p>
+      <ul>
+        <li><code>id</code> <em>(obrigatório)</em>: <code>1..=64</code> caracteres em <code>[a-z0-9_]</code>, diferente de <code>"builtin"</code>.</li>
+        <li><code>version</code> <em>(obrigatório)</em>: string não vazia (ex.: <code>"1.0.0"</code>).</li>
+        <li><code>name</code> <em>(opcional)</em>: nome legível exibido em ferramentas.</li>
+        <li><code>dependencies</code> <em>(opcional)</em>: lista de <code>mod_id</code>s que precisam estar presentes ao gerar o <code>.vpack</code>.</li>
+        <li><code>block_order</code> <em>(opcional)</em>: lista de nomes curtos de blocos para fixar a ordem em que recebem IDs numéricos.</li>
+        <li><code>worldgen</code> <em>(opcional)</em>: configura <code>pipeline</code>, <code>default_biome_generator</code>, <code>terrain_graph</code>, <code>erosion_graph</code>, <code>temperature_graph</code>, <code>humidity_graph</code>, <code>sea_level</code>, <code>lapse_rate</code>, <code>height_scale</code> (&gt; 0), <code>cliff_slope_threshold</code> (&gt; 0), <code>seed</code> (<code>0..u32::MAX</code>), <code>distortion_strength</code> (&gt;= 0), <code>transition_threshold</code> (&gt; 0), <code>temperature_frequency</code> (&gt; 0), <code>humidity_frequency</code> (&gt; 0) e <code>world_offset</code> (<code>[x, z]</code>).</li>
+      </ul>
+      <div class="code-wrap">
+        <div class="code-header"><span>mods/meu_mod/mod.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>{
+  "id": "meu_mod",
+  "name": "Meu Mod de Exemplo",
+  "version": "1.0.0",
+  "dependencies": ["core"],
+  "block_order": ["rubi", "lanterna_magica"]
+}</pre>
+      </div>
+    </details>
+
+    <details>
+      <summary><code>blocks/*.json</code> — Definição de blocos</summary>
+      <p>Cada arquivo pode conter <strong>um objeto único</strong>, um <strong>array de objetos</strong> <code>[...]</code> ou <code>{"blocks": [...]}</code>.</p>
+      <ul>
+        <li><code>name</code> <em>(obrigatório)</em>: identificador curto sem <code>:</code>.</li>
+        <li><code>mesh</code> <em>(obrigatório)</em>: <code>"builtin:cube"</code>, <code>"builtin:cross"</code>, <code>{"builtin": "inset_cube", "inset": 0.0625}</code> (<code>inset</code> em <code>[0, 0.5)</code>) ou nome/caminho de malha <code>.json</code> / <code>.vmesh</code>.</li>
+        <li><code>texture</code> <em>(obrigatório)</em>: string única (todas as faces) ou objeto com <code>all</code>, <code>sides</code>, <code>top</code>, <code>bottom</code>, <code>front</code>, <code>back</code>, <code>left</code>, <code>right</code>.</li>
+        <li><code>transparent</code>, <code>cast_shadows</code>, <code>solid</code>, <code>dynamic_light</code>: booleanos opcionais.</li>
+        <li><code>emission</code>: <code>[r, g, b]</code> (&gt;= 0) para brilho próprio do material.</li>
+        <li><code>light</code>: nome de um emissor em <code>emitters/</code> OU objeto inline (<code>type</code>: <code>"point"|"spot"|"directional"|"aura"</code>, <code>color</code>, <code>intensity</code>, <code>range</code>, <code>offset</code>, <code>direction</code>, <code>cast_shadows</code>, <code>flicker</code>, <code>flicker_hz</code>, <code>pulse</code>, <code>pulse_hz</code>, <code>dynamic</code>).</li>
+        <li><code>physics</code>: <code>{"blocking": true, "hittable": true, "friction": 0.6, "restitution": 0.0}</code>.</li>
+      </ul>
+      <div class="code-wrap">
+        <div class="code-header"><span>mods/meu_mod/blocks/lanterna_magica.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>{
+  "name": "lanterna_magica",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "lanterna_lado",
+    "top": "lanterna_topo",
+    "bottom": "lanterna_topo"
+  },
+  "emission": [0.9, 0.6, 0.2],
+  "light": {
+    "type": "point",
+    "color": [1.0, 0.78, 0.42],
+    "intensity": 2.4,
+    "range": 14.0,
+    "offset": [0.5, 0.5, 0.5],
+    "flicker": 0.08,
+    "flicker_hz": 7.0,
+    "dynamic": true
+  },
+  "physics": { "blocking": true, "hittable": true }
+}</pre>
+      </div>
+    </details>
+
+    <details>
+      <summary><code>overrides/*.json</code> — Modificando blocos, biomas ou estruturas de outro mod</summary>
+      <p>Use <code>overrides/</code> quando quiser alterar um recurso já definido em um mod anterior (como <code>core:pedra</code>).</p>
+      <ul>
+        <li><code>override</code> <em>(obrigatório)</em>: alvo completo <code>"namespace:nome"</code>.</li>
+        <li><code>mode</code> <em>(opcional)</em>: <code>"patch"</code> (padrão — mescla campos recursivamente) ou <code>"replace"</code> (substitui toda a definição).</li>
+      </ul>
+      <div class="code-wrap">
+        <div class="code-header"><span>mods/meu_mod/overrides/pedra_brilhante.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>{
+  "override": "core:pedra",
+  "mode": "patch",
+  "emission": [0.1, 0.2, 0.3]
+}</pre>
+      </div>
+    </details>
+
+    <details>
+      <summary><code>biomes/*.json</code> — Definição de biomas</summary>
+      <ul>
+        <li><code>name</code>, <code>climate</code> (<code>{"temperature": -1..1, "humidity": -1..1}</code>), <code>base_height</code>, <code>ideal_height</code>, <code>height_weight</code> (&gt;= 0).</li>
+        <li><code>surface_block</code>, <code>subsurface_block</code>, <code>deep_block</code> (opcional), <code>subsurface_depth</code>, <code>plant_block</code> (opcional).</li>
+        <li><code>layers</code>: array de <code>{"type": "simplex"|"perlin"|"cellular", "op": "add"|"subtract", "amplitude": 12.0, "frequency": 0.01, "octaves": 1..8}</code>.</li>
+        <li><code>structures</code>: array de <code>{"structure": "ns:nome", "chance_per_mille": 0..1000, "min_terrain_y": 1, "max_terrain_y": 32767}</code>.</li>
+        <li><code>generator</code> (nome de <code>IBiomeGenerator</code>) e <code>custom_params</code> (array de floats para a GPU).</li>
+      </ul>
+    </details>
+
+    <details>
+      <summary><code>emitters/*.json</code> — Perfis reutilizáveis de luz</summary>
+      <p>Aceita objeto único, array ou <code>{"emitters": [...]}</code>. Cada item exige <code>"name"</code> e <code>"type"</code> (<code>point|spot|directional|aura</code>), permitindo que vários blocos compartilhem o mesmo emissor via <code>"light": "meu_mod:fogo_suave"</code>.</p>
+    </details>
+
+    <details>
+      <summary><code>structures/*.json</code> — Estruturas estáticas e procedurais</summary>
+      <ul>
+        <li><strong>Estática (<code>"kind": "static"</code>)</strong>: exige <code>size: [x, y, z]</code> (até <code>[32, 64, 32]</code>) e exatamente um entre <code>layers_y</code> (camadas Y → linhas Z → string de símbolos ou array de tokens) ou <code>voxels</code> (array de <code>{"pos": [x,y,z], "block": "..."}</code>). Pode ter <code>palette</code>, <code>anchor_offset</code>, <code>random_yaw</code>, <code>handler</code> opcional e <code>events</code> (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> com <code>tick_interval_ms &gt; 0</code>).</li>
+        <li><strong>Procedural (<code>"kind": "procedural"</code>)</strong>: exige <code>max_extents: [x, y, z]</code> (até <code>[32, 64, 32]</code>) e <code>handler</code> (módulo <code>.wasm</code> em <code>scripts/</code> ou <code>wasm/</code>). Aceita <code>palette</code>, <code>params</code> (mapa chave → número <code>f32</code>), <code>anchor_offset</code>, <code>random_yaw</code>, <code>events</code> e <code>tick_interval_ms</code>.</li>
+      </ul>
+    </details>
+
+    <h3 id="ativos-binarios">Texturas, Malhas &amp; Scripts</h3>
+    <ul>
+      <li><strong><code>textures/*.png</code></strong>: precisa ser PNG válido com dimensões entre <code>1×1</code> e <code>256×256</code>. <strong>Regra crítica:</strong> todas as texturas efetivamente usadas por blocos no mesmo <code>.vpack</code> precisam ter a <em>mesma largura e altura</em> (ex.: todas <code>16×16</code>) para formar o array de texturas da GPU.</li>
+      <li><strong><code>meshes/*.json</code></strong>: malha inline com <code>name</code>, <code>vertices</code> em <code>[0,1]³</code>, <code>triangles</code> (índices 0-based), <code>cull_tags</code> (<code>0..=5</code> para faces do cubo ou <code>255</code> para nunca descartar) e <code>uvs</code> em <code>[0,1]²</code>.</li>
+      <li><strong><code>meshes/*.vmesh</code></strong>: malha voxelizada exportada do MagicaVoxel (<code>.vox</code>) usando <code>.\tools\vox2vmesh\vox2vmesh.exe</code>.</li>
+      <li><strong><code>ecs/</code>, <code>scripts/</code>, <code>wasm/</code>, <code>worldgen/</code></strong>: módulos <code>.wasm</code> devem começar com o magic <code>\0asm</code>; fontes <code>.rs</code>/<code>.c</code>/<code>.h</code> são empacotados como referência; grafos <code>worldgen/graphs/*.vgraph.json</code> e shaders <code>worldgen/*.slang</code> são resolvidos automaticamente pelo <code>vox-pack</code>.</li>
+    </ul>
+  </section>
+
   <section id="ecs" class="doc-section">
     <h2>3. SDK de ECS (WASM) — Dando Vida e Estado aos Blocos</h2>
     <p>Por padrão, os blocos do mundo são <strong>sem estado</strong> (<em>stateless</em>): o jogo só guarda qual ID de bloco está em cada coordenada <code>(x, y, z)</code>. Quando você quer que um bloco tenha memória (como combustível de uma tocha, carga de uma máquina ou um timer), usamos o <strong>ECS (Entity Component System)</strong>.</p>
@@ -999,14 +1174,159 @@ public struct CanyonBiomeGen : IBiomeGenerator {
     <p>Funções principais: <code>worldgen_noise_2d(...)</code>, <code>worldgen_noise_2d_fractal(...)</code>, <code>eval_graph_value(graph_id, seed, ctx)</code>, <code>wang_hash(value)</code>, <code>plant_spawns(world_x, world_z)</code>, <code>smoothstep_transition(threshold, delta)</code>, <code>resolve_biome_generator(generator_type_id)</code>.</p>
   </section>
   <section id="empacotamento" class="doc-section">
-    <h2>6. Empacotamento (<code>.vmod</code> / <code>.vpack</code>)</h2>
-    <p>Sempre que alterar blocos, scripts ou shaders, gere novamente o <code>.vmod</code> e o <code>game.vpack</code> antes de abrir o jogo:</p>
-    <div class="code-wrap">
-      <div class="code-header"><span>PowerShell — Empacotamento</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-      <pre>.\bin\vox-mod.exe .\mods\meu_mod -o .\bin\mods\meu_mod.vmod
-.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json</pre>
+    <h2>6. Empacotamento &amp; Fluxo sem Studio (100% CLI)</h2>
+    <p>Se você prefere trabalhar no seu editor favorito (VS Code, Neovim, Zed) sem abrir o Vox Mod Studio, siga este fluxo completo de linha de comando:</p>
+
+    <div class="step-card">
+      <span class="step-badge">Passo 1</span>
+      <h4>Compilar scripts <code>.wasm</code> manualmente (quando houver)</h4>
+      <p>Se o seu mod tem scripts em <code>ecs/</code> ou <code>scripts/</code>, compile-os para <code>wasm32-unknown-unknown</code>:</p>
+      <div class="code-wrap">
+        <div class="tabs">
+          <button class="tab-btn active" onclick="switchTab(this, 'cli-ecs-rs')">ECS (Rust)</button>
+          <button class="tab-btn" onclick="switchTab(this, 'cli-ecs-c')">ECS (C)</button>
+          <button class="tab-btn" onclick="switchTab(this, 'cli-est-rs')">Estrutura (Rust)</button>
+          <button class="tab-btn" onclick="switchTab(this, 'cli-est-c')">Estrutura (C)</button>
+        </div>
+        <div id="cli-ecs-rs" class="tab-panel active">
+          <div class="code-header"><span>PowerShell — Compilar ECS Rust</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>rustup target add wasm32-unknown-unknown
+cargo build --manifest-path .\meu_projeto_ecs\Cargo.toml --target wasm32-unknown-unknown --release
+Copy-Item .\meu_projeto_ecs\target\wasm32-unknown-unknown\release\meu_ecs.wasm .\mods\meu_mod\ecs\meu_ecs.wasm</pre>
+        </div>
+        <div id="cli-ecs-c" class="tab-panel">
+          <div class="code-header"><span>PowerShell — Compilar ECS C</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>clang --target=wasm32-unknown-unknown -nostdlib -O2 -I .\sdk\c -Wl,--no-entry `
+  -o .\mods\meu_mod\ecs\meu_ecs.wasm .\mods\meu_mod\ecs\meu_ecs.c</pre>
+        </div>
+        <div id="cli-est-rs" class="tab-panel">
+          <div class="code-header"><span>PowerShell — Compilar Estrutura Rust</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2 `
+  .\mods\meu_mod\scripts\cacto.rs -o .\mods\meu_mod\scripts\cacto.wasm</pre>
+        </div>
+        <div id="cli-est-c" class="tab-panel">
+          <div class="code-header"><span>PowerShell — Compilar Estrutura C</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>clang --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--allow-undefined -O2 `
+  -I .\sdk\c .\mods\meu_mod\scripts\cacto.c -o .\mods\meu_mod\scripts\cacto.wasm</pre>
+        </div>
+      </div>
+      <p>Se você modelou um bloco no MagicaVoxel (<code>.vox</code>), converta para <code>.vmesh</code> com <code>.\tools\vox2vmesh\vox2vmesh.exe</code> e salve em <code>mods/meu_mod/meshes/</code>.</p>
     </div>
-    <p>Se o seu bloco tem luz controlada por ECS (como a tocha), marque <strong>Luz dinâmica (ECS)</strong> no Studio (ou adicione <code>"dynamic": true</code> dentro de <code>"light"</code> no JSON do bloco).</p>
+
+    <div class="step-card">
+      <span class="step-badge">Passo 2</span>
+      <h4>Gerar e inspecionar o <code>.vmod</code></h4>
+      <div class="code-wrap">
+        <div class="code-header"><span>PowerShell — vox-mod.exe</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>.\bin\vox-mod.exe .\mods\meu_mod -o .\bin\mods\meu_mod.vmod
+.\bin\vox-mod.exe --inspect .\bin\mods\meu_mod.vmod</pre>
+      </div>
+      <p>O comando <code>--inspect</code> valida o CRC32 do arquivo e lista todas as entradas empacotadas com tipo, caminho lógico, tamanho em bytes e hash FNV-1a.</p>
+    </div>
+
+    <div class="step-card">
+      <span class="step-badge">Passo 3</span>
+      <h4>Combinar mods no <code>game.vpack</code> e rodar o jogo</h4>
+      <div class="code-wrap">
+        <div class="code-header"><span>PowerShell — vox-pack.exe</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod `
+  -o .\bin\game.vpack `
+  --previous-idmap .\bin\game.idmap.json `
+  --idmap-out .\bin\game.idmap.json</pre>
+      </div>
+      <p>Você também pode passar uma lista em JSON com <code>--mods mods.json</code> (<code>{"mods": ["bin/mods/core.vmod", "bin/mods/meu_mod.vmod"]}</code>). Usar <code>--previous-idmap</code> garante que blocos antigos mantenham o mesmo ID numérico entre atualizações. Depois, execute <code>.\vox.exe</code> dentro da pasta <code>bin\</code>.</p>
+    </div>
+  </section>
+
+  <section id="formato-vmod" class="doc-section">
+    <h2>7. Formato Binário <code>.vmod</code></h2>
+    <p>Se você quiser criar ferramentas próprias (geradores de assets, empacotadores em Python/Rust, inspetores ou pipelines de CI), esta é a especificação exata do container binário <code>.vmod</code> (definida em <code>crates/vox-vpack/src/vmod.rs</code>).</p>
+    <p>O formato é <strong>sem compressão</strong>, <strong>little-endian</strong> (<code>u32</code> e <code>u64</code>) e <strong>alinhado a 16 bytes</strong> na seção de dados.</p>
+
+    <div class="diagram-box">
+      <svg viewBox="0 0 860 150" width="860" height="150" xmlns="http://www.w3.org/2000/svg">
+        <rect x="10" y="24" width="150" height="68" rx="6" fill="#23262C" stroke="#F2B544"/>
+        <text x="85" y="52" fill="#F2B544" font-size="13" font-weight="700" text-anchor="middle">Header (80 B)</text>
+        <text x="85" y="72" fill="#A4ACB9" font-size="11" text-anchor="middle">0x00 .. 0x50</text>
+
+        <rect x="170" y="24" width="210" height="68" rx="6" fill="#23262C" stroke="#6AA9FF"/>
+        <text x="275" y="52" fill="#6AA9FF" font-size="13" font-weight="700" text-anchor="middle">TOC (N × 48 B)</text>
+        <text x="275" y="72" fill="#A4ACB9" font-size="11" text-anchor="middle">0x50 .. 0x50 + N*48</text>
+
+        <rect x="390" y="24" width="110" height="68" rx="6" fill="#1B1D21" stroke="#454B56" stroke-dasharray="4 3"/>
+        <text x="445" y="52" fill="#A4ACB9" font-size="12" font-weight="600" text-anchor="middle">Padding 16B</text>
+        <text x="445" y="72" fill="#A4ACB9" font-size="11" text-anchor="middle">zeros</text>
+
+        <rect x="510" y="24" width="340" height="68" rx="6" fill="#23262C" stroke="#6CCB8B"/>
+        <text x="680" y="50" fill="#6CCB8B" font-size="13" font-weight="700" text-anchor="middle">Bloco de Dados (alinhado a 16 B)</text>
+        <text x="680" y="70" fill="#A4ACB9" font-size="11" text-anchor="middle">mod_id | mod_version | (path + data) × N</text>
+
+        <line x1="170" y1="112" x2="850" y2="112" stroke="#F2B544" stroke-width="2"/>
+        <line x1="170" y1="104" x2="170" y2="120" stroke="#F2B544" stroke-width="2"/>
+        <line x1="850" y1="104" x2="850" y2="120" stroke="#F2B544" stroke-width="2"/>
+        <text x="510" y="134" fill="#F2B544" font-size="12" font-weight="600" text-anchor="middle">payload_crc32 cobre exatamente bytes[80 .. total_size]</text>
+      </svg>
+    </div>
+
+    <h3>Cabeçalho Fixo (80 bytes — offsets <code>0x00..0x50</code>)</h3>
+    <table>
+      <thead><tr><th>Offset</th><th>Tamanho</th><th>Tipo</th><th>Campo</th><th>Descrição</th></tr></thead>
+      <tbody>
+        <tr><td><code>0x00</code></td><td>4 B</td><td><code>[u8; 4]</code></td><td><code>magic</code></td><td>Sempre <code>"VMOD"</code> (<code>56 4D 4F 44</code>)</td></tr>
+        <tr><td><code>0x04</code></td><td>4 B</td><td><code>u32</code></td><td><code>version</code></td><td>Versão do formato: <code>1</code></td></tr>
+        <tr><td><code>0x08</code></td><td>4 B</td><td><code>u32</code></td><td><code>flags</code></td><td>Reservado: <code>0</code></td></tr>
+        <tr><td><code>0x0C</code></td><td>4 B</td><td><code>u32</code></td><td><code>payload_crc32</code></td><td>CRC32 (IEEE) de todos os bytes a partir do offset <code>80</code> até o fim do arquivo</td></tr>
+        <tr><td><code>0x10</code></td><td>8 B</td><td><code>u64</code></td><td><code>mod_id_offset</code></td><td>Offset absoluto da string UTF-8 <code>mod_id</code></td></tr>
+        <tr><td><code>0x18</code></td><td>8 B</td><td><code>u64</code></td><td><code>mod_id_length</code></td><td>Tamanho em bytes de <code>mod_id</code> (<code>1..=64</code>, <code>[a-z0-9_]</code>, != <code>"builtin"</code>)</td></tr>
+        <tr><td><code>0x20</code></td><td>8 B</td><td><code>u64</code></td><td><code>mod_version_offset</code></td><td>Offset absoluto da string UTF-8 <code>mod_version</code></td></tr>
+        <tr><td><code>0x28</code></td><td>8 B</td><td><code>u64</code></td><td><code>mod_version_length</code></td><td>Tamanho em bytes de <code>mod_version</code> (&gt; 0)</td></tr>
+        <tr><td><code>0x30</code></td><td>8 B</td><td><code>u64</code></td><td><code>entry_count</code></td><td>Quantidade de registros na TOC</td></tr>
+        <tr><td><code>0x38</code></td><td>8 B</td><td><code>u64</code></td><td><code>toc_offset</code></td><td>Offset inicial da TOC (sempre <code>80</code>)</td></tr>
+        <tr><td><code>0x40</code></td><td>8 B</td><td><code>u64</code></td><td><code>data_offset</code></td><td><code>align_up_16(80 + entry_count * 48)</code></td></tr>
+        <tr><td><code>0x48</code></td><td>8 B</td><td><code>u64</code></td><td><code>total_size</code></td><td>Tamanho total do arquivo em bytes (validado contra o tamanho real)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Registro da Tabela de Conteúdo — TOC (48 bytes por entrada)</h3>
+    <table>
+      <thead><tr><th>Offset relativo</th><th>Tamanho</th><th>Tipo</th><th>Campo</th><th>Descrição</th></tr></thead>
+      <tbody>
+        <tr><td><code>+0x00</code></td><td>4 B</td><td><code>u32</code></td><td><code>kind</code></td><td><code>VmodEntryKind</code> (<code>0..=14</code>, conforme tabela da seção 3)</td></tr>
+        <tr><td><code>+0x04</code></td><td>4 B</td><td><code>u32</code></td><td><code>reserved</code></td><td>Sempre <code>0</code></td></tr>
+        <tr><td><code>+0x08</code></td><td>8 B</td><td><code>u64</code></td><td><code>path_offset</code></td><td>Offset absoluto do caminho lógico UTF-8 (com <code>/</code>)</td></tr>
+        <tr><td><code>+0x10</code></td><td>8 B</td><td><code>u64</code></td><td><code>path_length</code></td><td>Tamanho em bytes do caminho lógico</td></tr>
+        <tr><td><code>+0x18</code></td><td>8 B</td><td><code>u64</code></td><td><code>data_offset</code></td><td>Offset absoluto dos bytes do arquivo</td></tr>
+        <tr><td><code>+0x20</code></td><td>8 B</td><td><code>u64</code></td><td><code>data_size</code></td><td>Tamanho em bytes do arquivo</td></tr>
+        <tr><td><code>+0x28</code></td><td>8 B</td><td><code>u64</code></td><td><code>content_hash</code></td><td>Hash FNV-1a 64-bit de <code>data</code> (basis <code>0xCBF29CE484222325</code>, prime <code>0x100000001B3</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Exemplo: Leitor &amp; Validador mínimo em Python</h3>
+    <div class="code-wrap">
+      <div class="code-header"><span>inspect_vmod.py (Python padrão, zero dependências)</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+      <pre>import struct, sys, zlib
+
+def fnv1a_64(data: bytes) -&gt; int:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) &amp; 0xFFFFFFFFFFFFFFFF
+    return h
+
+raw = open(sys.argv[1], "rb").read()
+magic, ver, flags, crc, id_off, id_len, ver_off, ver_len, count, toc_off, data_off, total = struct.unpack_from("&lt;4sIIIQQQQQQQQ", raw, 0)
+assert magic == b"VMOD" and ver == 1 and total == len(raw)
+assert (zlib.crc32(raw[80:]) &amp; 0xFFFFFFFF) == crc, "CRC32 inválido!"
+
+mod_id = raw[id_off:id_off+id_len].decode("utf-8")
+mod_ver = raw[ver_off:ver_off+ver_len].decode("utf-8")
+print(f"VMOD {mod_id} v{mod_ver} ({count} entradas)")
+
+for i in range(count):
+    kind, _, p_off, p_len, d_off, d_len, chash = struct.unpack_from("&lt;IIQQQQQ", raw, toc_off + i * 48)
+    path = raw[p_off:p_off+p_len].decode("utf-8")
+    assert fnv1a_64(raw[d_off:d_off+d_len]) == chash
+    print(f"  [{kind:2d}] {path} ({d_len} B)")</pre>
+    </div>
   </section>
 
   <section id="boas-praticas" class="doc-section">

@@ -1,0 +1,12 @@
+{
+  "name": "purpur_pillar",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:purpur_pillar_top",
+    "bottom": "minecraft:purpur_pillar_top",
+    "sides": "minecraft:purpur_pillar_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

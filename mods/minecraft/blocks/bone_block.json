@@ -1,0 +1,12 @@
+{
+  "name": "bone_block",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:bone_block_top",
+    "bottom": "minecraft:bone_block_top",
+    "sides": "minecraft:bone_block_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

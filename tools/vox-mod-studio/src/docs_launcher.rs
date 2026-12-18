@@ -114,10 +114,12 @@ mod tests {
     fn embedded_html_contains_all_sdk_sections() {
         for expected in [
             "id=\"inicio\"",
+            "id=\"estrutura-mod\"",
             "id=\"ecs\"",
             "id=\"estruturas\"",
             "id=\"worldgen\"",
             "id=\"grafos\"",
+            "id=\"formato-vmod\"",
             "id=\"boas-praticas\"",
             "id=\"exemplos\"",
         ] {

@@ -1,0 +1,8 @@
+{
+  "name": "raw_gold_block",
+  "mesh": "builtin:cube",
+  "texture": "raw_gold_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

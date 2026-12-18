@@ -1,0 +1,8 @@
+{
+  "name": "poplar_planks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:poplar_planks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "sunflower",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:sunflower_bottom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

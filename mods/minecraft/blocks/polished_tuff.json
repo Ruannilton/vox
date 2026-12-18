@@ -1,0 +1,8 @@
+{
+  "name": "polished_tuff",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:polished_tuff",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

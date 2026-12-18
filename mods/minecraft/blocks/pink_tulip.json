@@ -1,0 +1,12 @@
+{
+  "name": "pink_tulip",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:pink_tulip",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

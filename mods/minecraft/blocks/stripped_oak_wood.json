@@ -1,0 +1,12 @@
+{
+  "name": "stripped_oak_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:stripped_oak_log",
+    "bottom": "minecraft:stripped_oak_log",
+    "sides": "minecraft:stripped_oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

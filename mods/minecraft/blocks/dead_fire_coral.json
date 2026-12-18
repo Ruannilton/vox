@@ -1,0 +1,12 @@
+{
+  "name": "dead_fire_coral",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:dead_fire_coral",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "smooth_red_sandstone",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:red_sandstone_top",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

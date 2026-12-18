@@ -1,0 +1,12 @@
+{
+  "name": "tall_dry_grass",
+  "mesh": "builtin:cross",
+  "texture": "tall_dry_grass",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

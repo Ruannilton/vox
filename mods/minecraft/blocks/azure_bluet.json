@@ -1,0 +1,12 @@
+{
+  "name": "azure_bluet",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:azure_bluet",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

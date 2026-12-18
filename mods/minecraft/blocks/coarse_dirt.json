@@ -1,0 +1,8 @@
+{
+  "name": "coarse_dirt",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:coarse_dirt",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

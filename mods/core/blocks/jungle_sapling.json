@@ -1,0 +1,12 @@
+{
+  "name": "jungle_sapling",
+  "mesh": "builtin:cross",
+  "texture": "jungle_sapling",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "mangrove_planks",
+  "mesh": "builtin:cube",
+  "texture": "mangrove_planks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

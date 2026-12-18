@@ -33,8 +33,26 @@
   "structures": [
     {
       "structure": "procedural_tree",
-      "chance_per_mille": 150,
+      "chance_per_mille": 65,
       "min_terrain_y": 129,
+      "max_terrain_y": 230
+    },
+    {
+      "structure": "slender_birch",
+      "chance_per_mille": 55,
+      "min_terrain_y": 129,
+      "max_terrain_y": 210
+    },
+    {
+      "structure": "ancient_oak",
+      "chance_per_mille": 12,
+      "min_terrain_y": 135,
+      "max_terrain_y": 200
+    },
+    {
+      "structure": "spruce_pine",
+      "chance_per_mille": 22,
+      "min_terrain_y": 170,
       "max_terrain_y": 230
     }
   ]

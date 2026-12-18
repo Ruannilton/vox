@@ -1,0 +1,8 @@
+{
+  "name": "polished_blackstone",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:polished_blackstone",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

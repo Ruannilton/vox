@@ -1,0 +1,8 @@
+{
+  "name": "pale_oak_leaves",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:pale_oak_leaves",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

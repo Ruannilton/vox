@@ -1,0 +1,8 @@
+{
+  "name": "red_nether_bricks",
+  "mesh": "builtin:cube",
+  "texture": "red_nether_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

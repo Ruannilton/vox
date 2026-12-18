@@ -1,0 +1,12 @@
+{
+  "name": "allium",
+  "mesh": "builtin:cross",
+  "texture": "allium",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

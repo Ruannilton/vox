@@ -1,0 +1,8 @@
+{
+  "name": "cracked_deepslate_tiles",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:cracked_deepslate_tiles",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

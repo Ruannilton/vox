@@ -1,0 +1,13 @@
+{
+  "name": "blast_furnace",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:blast_furnace_top",
+    "bottom": "minecraft:blast_furnace_top",
+    "front": "minecraft:blast_furnace_front",
+    "sides": "minecraft:blast_furnace_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

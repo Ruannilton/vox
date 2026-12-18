@@ -1,0 +1,12 @@
+{
+  "name": "respawn_anchor",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:respawn_anchor_top_off",
+    "bottom": "minecraft:respawn_anchor_bottom",
+    "sides": "minecraft:respawn_anchor_side0"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

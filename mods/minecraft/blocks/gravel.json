@@ -1,0 +1,8 @@
+{
+  "name": "gravel",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:gravel",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

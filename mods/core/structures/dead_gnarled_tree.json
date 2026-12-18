@@ -1,0 +1,38 @@
+{
+  "name": "dead_gnarled_tree",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    19,
+    20,
+    19
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:dark_oak_leaves",
+    "log": "core:dark_oak_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.4000000059604645,
+    "leaf_cluster_radius": 1.0,
+    "leaf_density": 0.0,
+    "lean_scale": 1.25,
+    "max_branches": 6.0,
+    "max_height": 14.0,
+    "max_offset_xz": 9.0,
+    "max_offset_y": 17.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 3.0,
+    "min_height": 7.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.699999988079071,
+    "sub_branch_chance": 0.6499999761581421,
+    "tree_style": 7.0
+  }
+}

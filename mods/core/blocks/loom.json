@@ -1,0 +1,13 @@
+{
+  "name": "loom",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "loom_top",
+    "bottom": "loom_bottom",
+    "front": "loom_front",
+    "sides": "loom_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

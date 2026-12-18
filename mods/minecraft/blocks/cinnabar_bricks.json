@@ -1,0 +1,8 @@
+{
+  "name": "cinnabar_bricks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:cinnabar_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

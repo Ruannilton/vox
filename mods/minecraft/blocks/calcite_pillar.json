@@ -1,0 +1,12 @@
+{
+  "name": "calcite_pillar",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:calcite_pillar_top",
+    "bottom": "minecraft:calcite_pillar_top",
+    "sides": "minecraft:calcite_pillar_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

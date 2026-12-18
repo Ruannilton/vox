@@ -1,0 +1,12 @@
+{
+  "name": "deepslate",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:deepslate_top",
+    "bottom": "minecraft:deepslate_top",
+    "sides": "minecraft:deepslate"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

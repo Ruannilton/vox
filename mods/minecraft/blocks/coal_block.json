@@ -1,0 +1,8 @@
+{
+  "name": "coal_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:coal_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

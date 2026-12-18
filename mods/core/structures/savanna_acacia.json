@@ -1,0 +1,35 @@
+{
+  "name": "savanna_acacia",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    27,
+    22,
+    27
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:acacia_leaves",
+    "log": "core:acacia_log"
+  },
+  "params": {
+    "leaf_cluster_radius": 4.0,
+    "lean_scale": 1.25,
+    "max_branches": 4.0,
+    "max_height": 15.0,
+    "max_offset_xz": 13.0,
+    "max_offset_y": 18.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 2.0,
+    "min_height": 9.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.3499999940395355,
+    "tree_style": 3.0
+  }
+}

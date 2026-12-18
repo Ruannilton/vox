@@ -1,0 +1,8 @@
+{
+  "name": "pink_concrete",
+  "mesh": "builtin:cube",
+  "texture": "pink_concrete",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

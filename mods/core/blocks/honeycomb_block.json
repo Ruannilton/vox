@@ -1,0 +1,8 @@
+{
+  "name": "honeycomb_block",
+  "mesh": "builtin:cube",
+  "texture": "honeycomb_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

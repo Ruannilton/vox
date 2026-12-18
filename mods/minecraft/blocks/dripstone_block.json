@@ -1,0 +1,8 @@
+{
+  "name": "dripstone_block",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:dripstone_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

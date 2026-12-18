@@ -1,0 +1,8 @@
+{
+  "name": "polished_diorite",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:polished_diorite",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

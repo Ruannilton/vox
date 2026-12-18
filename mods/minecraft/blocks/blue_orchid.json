@@ -1,0 +1,12 @@
+{
+  "name": "blue_orchid",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:blue_orchid",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

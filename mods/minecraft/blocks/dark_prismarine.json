@@ -1,0 +1,8 @@
+{
+  "name": "dark_prismarine",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:dark_prismarine",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

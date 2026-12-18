@@ -1,0 +1,12 @@
+{
+  "name": "stripped_poplar_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_poplar_log",
+    "bottom": "stripped_poplar_log",
+    "sides": "stripped_poplar_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

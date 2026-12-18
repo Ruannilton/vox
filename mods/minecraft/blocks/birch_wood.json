@@ -1,0 +1,12 @@
+{
+  "name": "birch_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:birch_log",
+    "bottom": "minecraft:birch_log",
+    "sides": "minecraft:birch_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

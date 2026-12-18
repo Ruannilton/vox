@@ -1,0 +1,8 @@
+{
+  "name": "end_stone",
+  "mesh": "builtin:cube",
+  "texture": "end_stone",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

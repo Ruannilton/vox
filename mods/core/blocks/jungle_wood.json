@@ -1,0 +1,12 @@
+{
+  "name": "jungle_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "jungle_log",
+    "bottom": "jungle_log",
+    "sides": "jungle_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

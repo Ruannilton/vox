@@ -1,0 +1,8 @@
+{
+  "name": "purpur_block",
+  "mesh": "builtin:cube",
+  "texture": "purpur_block",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

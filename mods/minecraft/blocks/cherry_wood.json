@@ -1,0 +1,12 @@
+{
+  "name": "cherry_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:cherry_log",
+    "bottom": "minecraft:cherry_log",
+    "sides": "minecraft:cherry_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,6 +1,6 @@
 {
   "name": "poppy",
-  "mesh": "meshes/grass.vmesh",
+  "mesh": "builtin:cross",
   "texture": "plants/poppy",
   "transparent": true,
   "solid": false

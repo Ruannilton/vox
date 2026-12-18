@@ -1,0 +1,8 @@
+{
+  "name": "pink_terracotta",
+  "mesh": "builtin:cube",
+  "texture": "pink_terracotta",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

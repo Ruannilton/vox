@@ -1,0 +1,12 @@
+{
+  "name": "spruce_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "spruce_log",
+    "bottom": "spruce_log",
+    "sides": "spruce_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

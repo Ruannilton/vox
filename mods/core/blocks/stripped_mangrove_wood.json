@@ -1,0 +1,12 @@
+{
+  "name": "stripped_mangrove_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_mangrove_log",
+    "bottom": "stripped_mangrove_log",
+    "sides": "stripped_mangrove_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "barrel",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:barrel_top",
+    "bottom": "minecraft:barrel_bottom",
+    "sides": "minecraft:barrel_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "bookshelf",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "oak_planks",
+    "bottom": "oak_planks",
+    "sides": "bookshelf"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

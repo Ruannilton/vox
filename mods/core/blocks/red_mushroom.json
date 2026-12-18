@@ -1,0 +1,12 @@
+{
+  "name": "red_mushroom",
+  "mesh": "builtin:cross",
+  "texture": "red_mushroom",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

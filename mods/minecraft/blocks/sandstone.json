@@ -1,0 +1,12 @@
+{
+  "name": "sandstone",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:sandstone_top",
+    "bottom": "minecraft:sandstone_bottom",
+    "sides": "minecraft:sandstone"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

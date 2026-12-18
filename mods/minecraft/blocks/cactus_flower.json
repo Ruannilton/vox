@@ -1,0 +1,12 @@
+{
+  "name": "cactus_flower",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:cactus_flower",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

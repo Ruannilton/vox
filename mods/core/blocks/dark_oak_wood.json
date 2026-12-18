@@ -1,0 +1,12 @@
+{
+  "name": "dark_oak_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "dark_oak_log",
+    "bottom": "dark_oak_log",
+    "sides": "dark_oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

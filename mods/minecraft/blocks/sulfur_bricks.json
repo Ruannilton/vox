@@ -1,0 +1,8 @@
+{
+  "name": "sulfur_bricks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:sulfur_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

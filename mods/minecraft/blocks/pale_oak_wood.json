@@ -1,0 +1,12 @@
+{
+  "name": "pale_oak_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:pale_oak_log",
+    "bottom": "minecraft:pale_oak_log",
+    "sides": "minecraft:pale_oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

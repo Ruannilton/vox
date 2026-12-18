@@ -1,0 +1,8 @@
+{
+  "name": "budding_amethyst",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:budding_amethyst",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "lodestone",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "lodestone_top",
+    "bottom": "lodestone_top",
+    "sides": "lodestone_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

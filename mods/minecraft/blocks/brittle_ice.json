@@ -1,0 +1,8 @@
+{
+  "name": "brittle_ice",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:brittle_ice_0",
+  "transparent": true,
+  "solid": true,
+  "cast_shadows": false
+}

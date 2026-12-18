@@ -1,0 +1,12 @@
+{
+  "name": "stripped_acacia_wood",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_acacia_log",
+    "bottom": "stripped_acacia_log",
+    "sides": "stripped_acacia_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

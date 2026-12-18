@@ -1,0 +1,12 @@
+{
+  "name": "cherry_sapling",
+  "mesh": "builtin:cross",
+  "texture": "cherry_sapling",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

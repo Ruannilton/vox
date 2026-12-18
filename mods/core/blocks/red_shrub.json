@@ -1,0 +1,12 @@
+{
+  "name": "red_shrub",
+  "mesh": "builtin:cross",
+  "texture": "red_shrub",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

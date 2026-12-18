@@ -1,0 +1,8 @@
+{
+  "name": "spruce_planks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:spruce_planks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

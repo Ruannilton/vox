@@ -1,0 +1,12 @@
+{
+  "name": "oak_sapling",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:oak_sapling",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}

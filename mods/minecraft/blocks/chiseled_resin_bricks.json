@@ -1,0 +1,8 @@
+{
+  "name": "chiseled_resin_bricks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:chiseled_resin_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

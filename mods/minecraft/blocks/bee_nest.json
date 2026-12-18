@@ -1,0 +1,13 @@
+{
+  "name": "bee_nest",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "minecraft:bee_nest_top",
+    "bottom": "minecraft:bee_nest_bottom",
+    "front": "minecraft:bee_nest_front",
+    "sides": "minecraft:bee_nest_side"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

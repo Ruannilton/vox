@@ -1,0 +1,12 @@
+{
+  "name": "stripped_pale_oak_log",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "stripped_pale_oak_log_top",
+    "bottom": "stripped_pale_oak_log_top",
+    "sides": "stripped_pale_oak_log"
+  },
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

@@ -1,0 +1,8 @@
+{
+  "name": "prismarine_bricks",
+  "mesh": "builtin:cube",
+  "texture": "minecraft:prismarine_bricks",
+  "transparent": false,
+  "solid": true,
+  "cast_shadows": true
+}

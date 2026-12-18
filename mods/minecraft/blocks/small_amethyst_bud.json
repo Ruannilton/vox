@@ -1,0 +1,12 @@
+{
+  "name": "small_amethyst_bud",
+  "mesh": "builtin:cross",
+  "texture": "minecraft:small_amethyst_bud",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": {
+    "blocking": false,
+    "hittable": true
+  }
+}
