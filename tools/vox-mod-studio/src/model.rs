@@ -341,6 +341,9 @@ pub struct BlockAsset {
     pub texture: BlockTextureSpec,
     pub solid: bool,
     pub transparent: bool,
+    pub cull_neighbors: bool,
+    pub render_inner_faces: bool,
+    pub cull_same_block: bool,
     pub cast_shadows: bool,
     pub emission: [f32; 3],
     pub physics: BlockPhysicsSpec,
@@ -358,6 +361,9 @@ impl BlockAsset {
             texture: BlockTextureSpec::All(default_texture),
             solid: true,
             transparent: false,
+            cull_neighbors: true,
+            render_inner_faces: false,
+            cull_same_block: false,
             cast_shadows: true,
             emission: [0.0, 0.0, 0.0],
             physics: BlockPhysicsSpec::default(),
@@ -411,6 +417,15 @@ impl BlockAsset {
         }
         if !self.solid {
             object.insert("solid".to_string(), json!(false));
+        }
+        if self.cull_neighbors != (self.solid && !self.transparent) {
+            object.insert("cull_neighbors".to_string(), json!(self.cull_neighbors));
+        }
+        if self.render_inner_faces {
+            object.insert("render_inner_faces".to_string(), json!(true));
+        }
+        if self.cull_same_block {
+            object.insert("cull_same_block".to_string(), json!(true));
         }
         if !self.cast_shadows {
             object.insert("cast_shadows".to_string(), json!(false));
@@ -600,6 +615,18 @@ impl BlockAsset {
             .get("transparent")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let cull_neighbors = obj
+            .get("cull_neighbors")
+            .and_then(Value::as_bool)
+            .unwrap_or(solid && !transparent);
+        let render_inner_faces = obj
+            .get("render_inner_faces")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let cull_same_block = obj
+            .get("cull_same_block")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let cast_shadows = obj
             .get("cast_shadows")
             .and_then(Value::as_bool)
@@ -758,6 +785,9 @@ impl BlockAsset {
             texture,
             solid,
             transparent,
+            cull_neighbors,
+            render_inner_faces,
+            cull_same_block,
             cast_shadows,
             emission,
             physics,

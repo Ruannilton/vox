@@ -92,7 +92,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 InterlockedOr(shared_block_presence[block_id >> 5u], 1u << (block_id & 31u));
 
                 BlockDefinition def = global_block_registry[block_id];
-                if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u) solidity |= 1u << bit_idx;
+                if (block_occludes_neighbor_faces(def)) solidity |= 1u << bit_idx;
                 if ((def.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u && block_occludes_light(def)) opacity |= 1u << bit_idx;
                 if (def.emitter_def_index != 0u) brick_has_emitter = true;
                 MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
@@ -105,7 +105,7 @@ void pack_chunk(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) 
                 if (tmpl.triangle_count > 0u) {
                     uint part = bit_idx >> 3u;
                     part_verts[part] += tmpl.vertex_count;
-                    part_tris[part]  += tmpl.worst_case_tris;
+                    part_tris[part]  += ((def.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u) ? tmpl.triangle_count : tmpl.worst_case_tris;
                 }
             }
         }

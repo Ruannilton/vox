@@ -81,6 +81,9 @@ static const uint BLOCK_DEFINITION_FLAG_TRANSPARENT           = 1;
 static const uint BLOCK_DEFINITION_FLAG_NON_SOLID             = 2;
 static const uint BLOCK_DEFINITION_FLAG_CAST_SHADOWS          = 4;
 static const uint BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER = 8;
+static const uint BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL      = 16;
+static const uint BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES   = 32;
+static const uint BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK      = 64;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
 
 static const uint LIGHT_EMITTER_CAPACITY                    = 256;

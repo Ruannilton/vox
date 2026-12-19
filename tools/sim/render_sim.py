@@ -345,7 +345,7 @@ def block_is_solid(block_id, registry):
         return False
     if registry is None:
         return True  # cenários legados: ocupação == solidez
-    return (registry[block_id].flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0
+    return (registry[block_id].flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | 16)) == 0
 
 
 def fragment_survives_alpha_test(block_flags, albedo_alpha):
@@ -2320,6 +2320,89 @@ def scenario_opt05_cached_solidity_and_fast_cube():
     )
 
 
+BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL = 1 << 4
+BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES = 1 << 5
+BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK = 1 << 6
+
+
+def occludes_neighbor_faces(flags):
+    return (flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL)) == 0
+
+
+def selective_face_mask(world, flags_by_block, coord, camera):
+    block_id = world[coord]
+    flags = flags_by_block[block_id]
+    mask = 0
+    for face_index, normal in enumerate(FACE_NORMALS):
+        neighbor_coord = tuple(coord[i] + normal[i] for i in range(3))
+        neighbor_id = world.get(neighbor_coord, 0)
+        if neighbor_id != 0 and occludes_neighbor_faces(flags_by_block[neighbor_id]):
+            continue
+        axis = face_index >> 1
+        positive = (face_index & 1) == 0
+        plane = coord[axis] + (1 if positive else 0)
+        camera_sees = camera[axis] > plane if positive else camera[axis] < plane
+        inner = (flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0 and not camera_sees
+        if not camera_sees and not inner:
+            continue
+        if (flags & BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK) != 0 and neighbor_id == block_id:
+            continue
+        if inner and neighbor_id != 0:
+            continue
+        mask |= 1 << face_index
+    return mask
+
+
+def scenario_inner_faces_and_neighbor_cull():
+    print("[cenario] faces internas, NO_NEIGHBOR_CULL e CULL_SAME_BLOCK")
+    grass, grate, leaves, log = 1, 2, 3, 4
+    transparent_solid = BLOCK_DEFINITION_FLAG_TRANSPARENT | BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL
+    flags_by_block = {
+        grass: 0,
+        log: 0,
+        leaves: transparent_solid,
+        grate: transparent_solid | BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES | BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK,
+    }
+    check("folha/grade nao ocluem vizinhos", not occludes_neighbor_faces(transparent_solid))
+    check("bloco opaco oclui vizinhos", occludes_neighbor_faces(0))
+    check("planta nao oclui vizinhos", not occludes_neighbor_faces(BLOCK_DEFINITION_FLAG_NON_SOLID))
+
+    world = {(5, 5, 5): grass, (5, 6, 5): grate}
+    above_camera = (5.5, 50.0, 5.5)
+    grass_mask = selective_face_mask(world, flags_by_block, (5, 5, 5), above_camera)
+    check("grama sob a grade emite face +Y (sem buraco para o ceu)", (grass_mask >> 2) & 1 == 1)
+    grate_mask = selective_face_mask(world, flags_by_block, (5, 6, 5), above_camera)
+    check("grade sobre a grama nao emite face -Y (sem z-fighting)", (grate_mask >> 3) & 1 == 0)
+    check("grade vista de cima emite face interna oposta aos lados", grate_mask == 0b110111)
+
+    world = {(0, 0, 0): log, (1, 0, 0): leaves}
+    log_mask = selective_face_mask(world, flags_by_block, (0, 0, 0), (10.0, 0.5, 0.5))
+    check("tronco adjacente a folha emite face +X", (log_mask & 1) == 1)
+    leaf_mask = selective_face_mask(world, flags_by_block, (1, 0, 0), (10.0, 0.5, 0.5))
+    check("folha sem render_inner_faces nao emite face traseira -X", (leaf_mask & 2) == 0)
+    check("folha emite a face voltada para a camera +X", (leaf_mask & 1) == 1)
+
+    world = {(0, 0, 0): grate, (1, 0, 0): grate}
+    left = selective_face_mask(world, flags_by_block, (0, 0, 0), (-10.0, 0.5, 0.5))
+    right = selective_face_mask(world, flags_by_block, (1, 0, 0), (-10.0, 0.5, 0.5))
+    check("grades coladas: face compartilhada suprimida nos dois lados", (left & 1) == 0 and (right & 2) == 0)
+
+    world = {(0, 0, 0): grate}
+    single = selective_face_mask(world, flags_by_block, (0, 0, 0), (-10.0, 0.5, 0.5))
+    check("grade isolada emite 6 faces (3 frontais + 3 internas)", single == 0b111111)
+
+    world = {(0, 0, 0): grate, (1, 0, 0): leaves}
+    mixed = selective_face_mask(world, flags_by_block, (0, 0, 0), (-10.0, 0.5, 0.5))
+    check("face interna suprimida quando vizinho ja emite face no mesmo plano", (mixed & 1) == 0)
+
+    cube_tris, cube_verts_per_voxel = 12, 24
+    voxels_per_part = 8
+    check("orcamento: grade (cubo) com subdivisao 2 cabe em 256v/192t",
+          cube_verts_per_voxel * voxels_per_part <= MESH_VERTEX_MAXIMUM
+          and cube_tris * voxels_per_part // 1 <= MESH_TRIANGLE_MAXIMUM)
+    check("orcamento: malha json maxima (32v/24t) cabe", 32 * voxels_per_part <= MESH_VERTEX_MAXIMUM
+          and 24 * voxels_per_part <= MESH_TRIANGLE_MAXIMUM)
+
 def main():
     scenario_budget()
     scenario_selection()
@@ -2336,6 +2419,7 @@ def main():
     scenario_uvs()
     scenario_plant_cutout()
     scenario_plant_nonsolid()
+    scenario_inner_faces_and_neighbor_cull()
     scenario_target_highlight()
     scenario_gameplay_rules()
     scenario_vs21_flip()

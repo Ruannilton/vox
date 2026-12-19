@@ -127,7 +127,9 @@ void process_heavy_chunk_bricks(
                     coordinate,
                     chunk.chunk_world_origin,
                     push_constants.camera_position,
-                    chunk.neighbor_slots
+                    chunk.neighbor_slots,
+                    block_id,
+                    definition.flags
                 );
             }
 

@@ -149,6 +149,27 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			if !bool_val do flags |= vpack.BLOCK_DEFINITION_FLAG_NON_SOLID
 		}
 
+		cull_neighbors := !transparent && solid_value
+		if cull_val, has_cull := fields["cull_neighbors"]; has_cull {
+			bool_val, ok := cull_val.(bool)
+			if !ok do fatal("{}: 'cull_neighbors' deve ser booleano", context_label)
+			cull_neighbors = bool_val
+		}
+		if transparent && !solid_value {
+			cull_neighbors = false
+		}
+		if !cull_neighbors && solid_value do flags |= vpack.BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL
+		if inner_val, has_inner := fields["render_inner_faces"]; has_inner {
+			bool_val, ok := inner_val.(bool)
+			if !ok do fatal("{}: 'render_inner_faces' deve ser booleano", context_label)
+			if bool_val do flags |= vpack.BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES
+		}
+		if same_val, has_same := fields["cull_same_block"]; has_same {
+			bool_val, ok := same_val.(bool)
+			if !ok do fatal("{}: 'cull_same_block' deve ser booleano", context_label)
+			if bool_val do flags |= vpack.BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK
+		}
+
 		template_info := state.templates[template_index]
 		is_vmesh := (template_info.flags & vpack.TEMPLATE_FLAG_VMESH) != 0
 		is_full_cube := (template_info.flags & vpack.TEMPLATE_FLAG_FULL_CUBE) != 0

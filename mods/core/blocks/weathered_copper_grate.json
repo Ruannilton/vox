@@ -4,5 +4,7 @@
   "texture": "weathered_copper_grate",
   "transparent": true,
   "solid": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "render_inner_faces": true,
+  "cull_same_block": true
 }

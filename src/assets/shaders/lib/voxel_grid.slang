@@ -103,9 +103,12 @@ bool is_brick_occluded(uint slot, uint occupancy_word, int3 brick_coordinate, ui
     return true;
 }
 
+bool block_occludes_neighbor_faces(BlockDefinition block_definition) {
+    return (block_definition.flags & (BLOCK_DEFINITION_FLAG_NON_SOLID | BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL)) == 0u;
+}
+
 bool block_is_solid(uint block_id) {
-    return block_id != 0u &&
-        (global_block_registry[block_id].flags & BLOCK_DEFINITION_FLAG_NON_SOLID) == 0u;
+    return block_id != 0u && block_occludes_neighbor_faces(global_block_registry[block_id]);
 }
 
 bool is_voxel_solid(uint slot, int3 coordinate, uint neighbor_slots[6]) {
@@ -126,9 +129,38 @@ bool is_voxel_solid(uint slot, int3 coordinate, uint neighbor_slots[6]) {
     return is_voxel_solid_local(resolved_slot, local_coordinate);
 }
 
-uint compute_visible_face_mask(uint slot, int3 coordinate, int3 chunk_world_origin, float3 camera_position, uint neighbor_slots[6]) {
+bool resolve_voxel_slot(uint slot, int3 coordinate, uint neighbor_slots[6], out uint out_slot, out int3 out_local) {
+    out_slot = slot;
+    out_local = coordinate;
+    if (all(coordinate >= 0) && all(coordinate < CHUNK_SIZE)) return true;
+    uint neighbor_slot = NEIGHBOR_SLOT_INVALID;
+    int3 local_coordinate = coordinate;
+    if (coordinate.x < 0)                  { neighbor_slot = neighbor_slots[1]; local_coordinate.x += CHUNK_SIZE; }
+    else if (coordinate.x >= CHUNK_SIZE)   { neighbor_slot = neighbor_slots[0]; local_coordinate.x -= CHUNK_SIZE; }
+    else if (coordinate.y < 0)             { neighbor_slot = neighbor_slots[3]; local_coordinate.y += CHUNK_SIZE; }
+    else if (coordinate.y >= CHUNK_SIZE)   { neighbor_slot = neighbor_slots[2]; local_coordinate.y -= CHUNK_SIZE; }
+    else if (coordinate.z < 0)             { neighbor_slot = neighbor_slots[5]; local_coordinate.z += CHUNK_SIZE; }
+    else                                   { neighbor_slot = neighbor_slots[4]; local_coordinate.z -= CHUNK_SIZE; }
+    if (neighbor_slot == NEIGHBOR_SLOT_INVALID) return false;
+    if (any(local_coordinate < 0) || any(local_coordinate >= CHUNK_SIZE)) return false;
+    out_slot = neighbor_slot;
+    out_local = local_coordinate;
+    return true;
+}
+
+uint read_neighbor_block_id(uint slot, int3 coordinate, uint neighbor_slots[6]) {
+    uint resolved_slot;
+    int3 local_coordinate;
+    if (!resolve_voxel_slot(slot, coordinate, neighbor_slots, resolved_slot, local_coordinate)) return 0u;
+    uint occupancy_word = read_brick_occupancy(resolved_slot, local_coordinate / BRICK_SIZE);
+    if (((occupancy_word >> bit_index_from_local_coordinate(local_coordinate % BRICK_SIZE)) & 1u) == 0u) return 0u;
+    return read_block_identifier_fast(resolved_slot, local_coordinate);
+}
+
+uint compute_visible_face_mask(uint slot, int3 coordinate, int3 chunk_world_origin, float3 camera_position, uint neighbor_slots[6], uint block_id, uint block_flags) {
     float3 voxel_min_world = float3(chunk_world_origin + coordinate);
     uint face_mask = 0;
+    bool selective = (block_flags & (BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES | BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK)) != 0u;
 
     [unroll]
     for (uint face_index = 0; face_index < 6; face_index++) {
@@ -141,10 +173,19 @@ uint compute_visible_face_mask(uint slot, int3 coordinate, int3 chunk_world_orig
         bool camera_sees_face = is_positive_face
             ? (camera_position[axis_index] > plane_position)
             : (camera_position[axis_index] < plane_position);
+        bool emit_inner_face = (block_flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u && !camera_sees_face;
 
-        if (camera_sees_face) {
-            face_mask |= 1u << face_index;
+        if (!camera_sees_face && !emit_inner_face) continue;
+
+        if (selective) {
+            uint neighbor_block = read_neighbor_block_id(slot, neighbor_coordinate, neighbor_slots);
+            if ((block_flags & BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK) != 0u && neighbor_block == block_id) continue;
+            if (emit_inner_face && neighbor_block != 0u) {
+                BlockDefinition neighbor_definition = global_block_registry[neighbor_block];
+                if ((mesh_templates[neighbor_definition.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u) continue;
+            }
         }
+        face_mask |= 1u << face_index;
     }
     return face_mask;
 }

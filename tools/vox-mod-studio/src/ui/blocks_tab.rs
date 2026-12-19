@@ -608,6 +608,54 @@ fn render_block_inspector(
                         })),
                 )
                 .child(
+                    Checkbox::new("blk-cull-neighbors")
+                        .label("Oculta faces vizinhas")
+                        .checked(block.cull_neighbors)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.cull_neighbors = *checked;
+                                this.mark_project_dirty();
+                                this.block_preview_dirty = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Checkbox::new("blk-inner-faces")
+                        .label("Renderiza faces internas")
+                        .checked(block.render_inner_faces)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.render_inner_faces = *checked;
+                                this.mark_project_dirty();
+                                this.block_preview_dirty = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Checkbox::new("blk-cull-same")
+                        .label("Une blocos iguais")
+                        .checked(block.cull_same_block)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.cull_same_block = *checked;
+                                this.mark_project_dirty();
+                                this.block_preview_dirty = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
                     Checkbox::new("blk-shadows")
                         .label("Projeta sombras")
                         .checked(block.cast_shadows)

@@ -71,6 +71,7 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `mesh` *(obrigatório)*: `"builtin:cube"`, `"builtin:cross"`, `{"builtin": "inset_cube", "inset": 0.0625}` (`inset` em `[0, 0.5)`) ou nome/caminho de malha `.json` / `.vmesh`.
 - `texture` *(obrigatório)*: string única ou objeto com `all`, `sides`, `top`, `bottom`, `front`, `back`, `left`, `right`.
 - `transparent`, `cast_shadows`, `solid`, `dynamic_light` *(booleanos opcionais)*.
+- `cull_neighbors` *(padrão `!transparent && solid`; `false` trata o bloco como ar no culling de faces vizinhas, sem afetar colisão)*, `render_inner_faces` *(padrão `false`; emite faces traseiras, ex.: grades e vidros)*, `cull_same_block` *(padrão `false`; suprime a face entre dois blocos iguais)*.
 - `emission`: `[r, g, b]` (`>= 0`).
 - `light`: nome de emissor em `emitters/` ou objeto inline (`type`: `point|spot|directional|aura`, `color`, `intensity`, `range`, `offset`, `direction`, `cast_shadows`, `flicker`, `flicker_hz`, `pulse`, `pulse_hz`, `dynamic`).
 - `physics`: `blocking`, `hittable`, `friction` (`>= 0`), `restitution` (`[0, 1]`).

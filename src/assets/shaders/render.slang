@@ -95,6 +95,8 @@ float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, 
     return dot(normal, view_dir) < 0.0 ? -normal : normal;
 }
 
+static const uint TRANSITION_FACE_SHIFT = 16u;
+
 float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
     float3 abs_normal = abs(normal);
     uint face_index;
@@ -105,6 +107,8 @@ float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 n
     } else {
         face_index = normal.z > 0.0 ? 4u : 5u;
     }
+    uint encoded_face = (input.transition >> TRANSITION_FACE_SHIFT) & 7u;
+    if (encoded_face != 0u) face_index = encoded_face - 1u;
     uint albedo_layer = block_definition.albedo_faces[face_index];
     return input.uv.x >= 0.0
         ? block_albedo_textures.SampleGrad(float3(input.uv, float(albedo_layer)), gradients.uv_ddx, gradients.uv_ddy)
@@ -490,11 +494,22 @@ void build_brick_mesh(
 
         if (mesh_template.triangle_count > 0u) {
             if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
-                face_mask = compute_visible_face_mask_cached(
-                    voxel_slot,
-                    local_in_brick,
-                    voxel_min_world,
-                    push_constants.camera_position);
+                if ((block_definition.flags & (BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES | BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK)) != 0u) {
+                    face_mask = compute_visible_face_mask(
+                        slot,
+                        voxel_coord,
+                        chunk.chunk_world_origin,
+                        push_constants.camera_position,
+                        chunk.neighbor_slots,
+                        block_id,
+                        block_definition.flags);
+                } else {
+                    face_mask = compute_visible_face_mask_cached(
+                        voxel_slot,
+                        local_in_brick,
+                        voxel_min_world,
+                        push_constants.camera_position);
+                }
             }
 
             is_fast_cube = (mesh_template.flags & TEMPLATE_FLAG_FULL_CUBE) != 0u
@@ -561,6 +576,8 @@ void build_brick_mesh(
     bool has_uvs = mesh_template.uv_offset != NO_TEMPLATE_UV_OFFSET;
     uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
 
+    bool inner_faces_enabled = (block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u;
+
     if (is_fast_cube) {
         uint vertex_cursor = first_vertex;
         uint triangle_cursor = first_triangle;
@@ -569,6 +586,7 @@ void build_brick_mesh(
             uint face_index = firstbitlow(remaining_faces);
             remaining_faces &= ~(1u << face_index);
             uint corner_base = face_index * 4u;
+            uint face_transition_bits = inner_faces_enabled ? ((face_index + 1u) << TRANSITION_FACE_SHIFT) : 0u;
             [unroll]
             for (uint c = 0u; c < 4u; c++) {
                 MeshVertex vertex;
@@ -577,7 +595,7 @@ void build_brick_mesh(
                 vertex.block_id = block_id;
                 vertex.uv = has_uvs ? FAST_CUBE_FACE_UVS[corner_base + c] : float2(-1.0, -1.0);
                 vertex.color = 0u;
-                vertex.transition = chunk_transition;
+                vertex.transition = chunk_transition | face_transition_bits;
                 verts[vertex_cursor + c] = vertex;
             }
             uint tri_base = face_index * 2u;
