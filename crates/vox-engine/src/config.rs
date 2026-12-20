@@ -31,6 +31,214 @@ pub enum TextureFilterMode {
     Nearest,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightingMode {
+    Unlit,
+    Lit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowMode {
+    Off,
+    SunOnly,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AoMode {
+    Off,
+    VoxelCorner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectLightMode {
+    Off,
+    GridDirect,
+    RestirDi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GiMode {
+    Off,
+    WavefrontPtRestirGi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderQualityPreset {
+    Unlit,
+    Low,
+    Medium,
+    High,
+    Ultra,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderFeatureSettings {
+    pub lighting_mode: LightingMode,
+    pub shadow_mode: ShadowMode,
+    pub ao_mode: AoMode,
+    pub direct_light_mode: DirectLightMode,
+    pub gi_mode: GiMode,
+    pub gi_bounce_shadows: bool,
+}
+
+impl Default for RenderFeatureSettings {
+    fn default() -> Self {
+        Self {
+            lighting_mode: LightingMode::Lit,
+            shadow_mode: ShadowMode::Full,
+            ao_mode: AoMode::VoxelCorner,
+            direct_light_mode: DirectLightMode::RestirDi,
+            gi_mode: GiMode::WavefrontPtRestirGi,
+            gi_bounce_shadows: true,
+        }
+    }
+}
+
+impl RenderFeatureSettings {
+    pub fn from_preset(preset: RenderQualityPreset) -> Self {
+        match preset {
+            RenderQualityPreset::Unlit => Self {
+                lighting_mode: LightingMode::Unlit,
+                shadow_mode: ShadowMode::Off,
+                ao_mode: AoMode::Off,
+                direct_light_mode: DirectLightMode::Off,
+                gi_mode: GiMode::Off,
+                gi_bounce_shadows: false,
+            },
+            RenderQualityPreset::Low => Self {
+                lighting_mode: LightingMode::Lit,
+                shadow_mode: ShadowMode::Off,
+                ao_mode: AoMode::VoxelCorner,
+                direct_light_mode: DirectLightMode::GridDirect,
+                gi_mode: GiMode::Off,
+                gi_bounce_shadows: false,
+            },
+            RenderQualityPreset::Medium => Self {
+                lighting_mode: LightingMode::Lit,
+                shadow_mode: ShadowMode::SunOnly,
+                ao_mode: AoMode::VoxelCorner,
+                direct_light_mode: DirectLightMode::GridDirect,
+                gi_mode: GiMode::Off,
+                gi_bounce_shadows: false,
+            },
+            RenderQualityPreset::High => Self {
+                lighting_mode: LightingMode::Lit,
+                shadow_mode: ShadowMode::Full,
+                ao_mode: AoMode::VoxelCorner,
+                direct_light_mode: DirectLightMode::RestirDi,
+                gi_mode: GiMode::Off,
+                gi_bounce_shadows: false,
+            },
+            RenderQualityPreset::Ultra => Self {
+                lighting_mode: LightingMode::Lit,
+                shadow_mode: ShadowMode::Full,
+                ao_mode: AoMode::VoxelCorner,
+                direct_light_mode: DirectLightMode::RestirDi,
+                gi_mode: GiMode::WavefrontPtRestirGi,
+                gi_bounce_shadows: true,
+            },
+        }
+    }
+
+    pub fn detect_preset(&self) -> Option<RenderQualityPreset> {
+        let presets = [
+            RenderQualityPreset::Unlit,
+            RenderQualityPreset::Low,
+            RenderQualityPreset::Medium,
+            RenderQualityPreset::High,
+            RenderQualityPreset::Ultra,
+        ];
+        for preset in presets {
+            if *self == Self::from_preset(preset) {
+                return Some(preset);
+            }
+        }
+        None
+    }
+
+    pub fn is_lit(&self) -> bool {
+        self.lighting_mode == LightingMode::Lit
+    }
+
+    pub fn sun_shadows_active(&self) -> bool {
+        self.is_lit() && matches!(self.shadow_mode, ShadowMode::SunOnly | ShadowMode::Full)
+    }
+
+    pub fn entity_shadows_active(&self) -> bool {
+        self.is_lit() && self.shadow_mode == ShadowMode::Full
+    }
+
+    pub fn voxel_ao_active(&self) -> bool {
+        self.is_lit() && self.ao_mode == AoMode::VoxelCorner
+    }
+
+    pub fn direct_grid_active(&self) -> bool {
+        self.is_lit() && self.direct_light_mode == DirectLightMode::GridDirect
+    }
+
+    pub fn direct_restir_active(&self) -> bool {
+        self.is_lit() && self.direct_light_mode == DirectLightMode::RestirDi
+    }
+
+    pub fn gi_active(&self) -> bool {
+        self.is_lit() && self.gi_mode == GiMode::WavefrontPtRestirGi
+    }
+
+    pub fn gi_bounce_shadows_active(&self) -> bool {
+        self.gi_active() && self.gi_bounce_shadows
+    }
+
+    pub fn needs_light_grid(&self) -> bool {
+        self.direct_grid_active() || self.direct_restir_active() || self.gi_active()
+    }
+
+    pub fn composite_variant(&self) -> usize {
+        if !self.is_lit() {
+            0
+        } else if self.sun_shadows_active()
+            || (self.direct_grid_active() && self.entity_shadows_active())
+        {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn topology_signature(&self) -> u32 {
+        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi | 4 = gi_bounce_shadows
+        let mut signature = 0u32;
+        if self.needs_light_grid() {
+            signature |= 1 << 0;
+        }
+        if self.direct_grid_active() {
+            signature |= 1 << 1;
+        }
+        if self.direct_restir_active() {
+            signature |= 1 << 2;
+        }
+        if self.gi_active() {
+            signature |= 1 << 3;
+        }
+        if self.gi_bounce_shadows_active() {
+            signature |= 1 << 4;
+        }
+        signature
+    }
+
+    pub fn effective_path_tracing_radius(&self, config: &Config) -> u32 {
+        if !self.gi_active() {
+            return 0;
+        }
+        let max_radius = config.full_radius_vision.max(1);
+        if config.path_tracing_radius > 0 {
+            config.path_tracing_radius.min(max_radius)
+        } else {
+            4u32.min(max_radius).max(1)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub radius_vision: u32,
@@ -56,6 +264,7 @@ pub struct Config {
     pub occlusion_hiz: bool,
     pub lighting_direct_restir: bool,
     pub legacy_block_light: bool,
+    pub render_features: RenderFeatureSettings,
     pub max_light_instances: u32,
     pub full_radius_vision: u32,
     pub full_radius_generation: u32,
@@ -110,6 +319,7 @@ impl Default for Config {
             occlusion_hiz: true,
             lighting_direct_restir: true,
             legacy_block_light: false,
+            render_features: RenderFeatureSettings::default(),
             max_light_instances: 16384,
             full_radius_vision: 0,
             full_radius_generation: 0,
@@ -229,6 +439,85 @@ impl Config {
             self.legacy_block_light,
             self.max_light_instances,
         );
+        info!(
+            "Render features efetivas: mode={} shadows={} ao={} direct={} gi={} gi_bounce_shadows={} needs_light_grid={} composite_variant={}",
+            lighting_mode_name(self.render_features.lighting_mode),
+            shadow_mode_name(self.render_features.shadow_mode),
+            ao_mode_name(self.render_features.ao_mode),
+            direct_light_mode_name(self.render_features.direct_light_mode),
+            gi_mode_name(self.render_features.gi_mode),
+            self.render_features.gi_bounce_shadows,
+            self.render_features.needs_light_grid(),
+            self.render_features.composite_variant(),
+        );
+    }
+
+    pub fn save_render_features(&self, path: &Path) -> Result<(), ConfigError> {
+        let existing = fs::read_to_string(path).unwrap_or_default();
+        let line_ending = if existing.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let desired_pairs = [
+            ("mode", lighting_mode_name(self.render_features.lighting_mode)),
+            ("shadows", shadow_mode_name(self.render_features.shadow_mode)),
+            ("ao", ao_mode_name(self.render_features.ao_mode)),
+            (
+                "direct_mode",
+                direct_light_mode_name(self.render_features.direct_light_mode),
+            ),
+            ("gi_mode", gi_mode_name(self.render_features.gi_mode)),
+            (
+                "gi_bounce_shadows",
+                if self.render_features.gi_bounce_shadows {
+                    "true"
+                } else {
+                    "false"
+                },
+            ),
+            (
+                "direct_restir",
+                if self.render_features.direct_restir_active() {
+                    "true"
+                } else {
+                    "false"
+                },
+            ),
+        ];
+
+        let updated = update_ini_section_keys(&existing, "lighting", &desired_pairs, line_ending);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| {
+                ConfigError::Invalid(format!(
+                    "Falha ao criar diretorio '{}': {}",
+                    parent.display(),
+                    err
+                ))
+            })?;
+        }
+        let temp_path = path.with_extension("ini.tmp");
+        fs::write(&temp_path, updated.as_bytes()).map_err(|err| {
+            ConfigError::Invalid(format!(
+                "Falha ao gravar arquivo temporario '{}': {}",
+                temp_path.display(),
+                err
+            ))
+        })?;
+        if fs::rename(&temp_path, path).is_err() {
+            let _ = fs::remove_file(path);
+            fs::rename(&temp_path, path).map_err(|err| {
+                let _ = fs::remove_file(&temp_path);
+                ConfigError::Invalid(format!(
+                    "Falha ao atualizar '{}': {}",
+                    path.display(),
+                    err
+                ))
+            })?;
+        }
+        Ok(())
     }
 
     pub fn validate_machine_budget(
@@ -293,6 +582,9 @@ pub fn texture_mip_chain_total_bytes(width: u32, height: u32, layers: u32, mip_l
 
 fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), ConfigError> {
     let mut section = String::new();
+    let mut explicit_direct_mode = false;
+    let mut explicit_gi_mode = false;
+    let mut legacy_direct_restir: Option<bool> = None;
     for (line_index, line_raw) in text.lines().enumerate() {
         let mut line = line_raw.trim();
         if let Some(comment_index) = line.find(';') {
@@ -439,15 +731,60 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
         }
 
         if section == "lighting" {
-            if key == "direct_restir" {
-                configuration.lighting_direct_restir =
-                    parse_bool_value(value_raw, path, line_index, "[lighting] direct_restir")?;
-                continue;
-            }
-            if key == "legacy_block_light" {
-                configuration.legacy_block_light =
-                    parse_bool_value(value_raw, path, line_index, "[lighting] legacy_block_light")?;
-                continue;
+            match key {
+                "direct_restir" => {
+                    let parsed =
+                        parse_bool_value(value_raw, path, line_index, "[lighting] direct_restir")?;
+                    configuration.lighting_direct_restir = parsed;
+                    legacy_direct_restir = Some(parsed);
+                    continue;
+                }
+                "legacy_block_light" => {
+                    configuration.legacy_block_light = parse_bool_value(
+                        value_raw,
+                        path,
+                        line_index,
+                        "[lighting] legacy_block_light",
+                    )?;
+                    continue;
+                }
+                "mode" => {
+                    configuration.render_features.lighting_mode =
+                        parse_lighting_mode(value_raw, path, line_index)?;
+                    continue;
+                }
+                "shadows" => {
+                    configuration.render_features.shadow_mode =
+                        parse_shadow_mode(value_raw, path, line_index)?;
+                    continue;
+                }
+                "ao" => {
+                    configuration.render_features.ao_mode =
+                        parse_ao_mode(value_raw, path, line_index)?;
+                    continue;
+                }
+                "direct_mode" => {
+                    configuration.render_features.direct_light_mode =
+                        parse_direct_light_mode(value_raw, path, line_index)?;
+                    explicit_direct_mode = true;
+                    continue;
+                }
+                "gi_mode" => {
+                    configuration.render_features.gi_mode =
+                        parse_gi_mode(value_raw, path, line_index)?;
+                    explicit_gi_mode = true;
+                    continue;
+                }
+                "gi_bounce_shadows" => {
+                    configuration.render_features.gi_bounce_shadows = parse_bool_value(
+                        value_raw,
+                        path,
+                        line_index,
+                        "[lighting] gi_bounce_shadows",
+                    )?;
+                    continue;
+                }
+                _ => {}
             }
         }
 
@@ -487,6 +824,20 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
         };
         *target_field = parse_u32_value(value_raw, path, line_index, &full_key)?;
     }
+
+    if !explicit_direct_mode
+        && let Some(enabled) = legacy_direct_restir
+    {
+        configuration.render_features.direct_light_mode = if enabled {
+            DirectLightMode::RestirDi
+        } else {
+            DirectLightMode::Off
+        };
+    }
+    if !explicit_gi_mode && configuration.path_tracing_radius == 0 {
+        configuration.render_features.gi_mode = GiMode::Off;
+    }
+    configuration.lighting_direct_restir = configuration.render_features.direct_restir_active();
     Ok(())
 }
 
@@ -733,11 +1084,15 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     } else {
         0
     };
-    let entity_light_bytes = frames
-        * ((configuration.max_light_instances as u64) * 64
-            + 65536 * 8
-            + 131072 * 8
-            + 1048576 * 4);
+    let entity_light_bytes = if configuration.render_features.needs_light_grid() {
+        frames
+            * ((configuration.max_light_instances as u64) * 64
+                + 65536 * 8
+                + 131072 * 8
+                + 1048576 * 4)
+    } else {
+        0
+    };
     configuration.provisioned_device_bytes = scratch_bytes
         + full_pool_bytes
         + work_queue_bytes
@@ -799,6 +1154,192 @@ fn texture_filter_name(filter: TextureFilterMode) -> &'static str {
         TextureFilterMode::NearestMipLinear => "nearest_mip_linear",
         TextureFilterMode::Nearest => "nearest",
     }
+}
+
+fn lighting_mode_name(mode: LightingMode) -> &'static str {
+    match mode {
+        LightingMode::Unlit => "unlit",
+        LightingMode::Lit => "lit",
+    }
+}
+
+fn shadow_mode_name(mode: ShadowMode) -> &'static str {
+    match mode {
+        ShadowMode::Off => "off",
+        ShadowMode::SunOnly => "sun_only",
+        ShadowMode::Full => "full",
+    }
+}
+
+fn ao_mode_name(mode: AoMode) -> &'static str {
+    match mode {
+        AoMode::Off => "off",
+        AoMode::VoxelCorner => "voxel_corner",
+    }
+}
+
+fn direct_light_mode_name(mode: DirectLightMode) -> &'static str {
+    match mode {
+        DirectLightMode::Off => "off",
+        DirectLightMode::GridDirect => "grid_direct",
+        DirectLightMode::RestirDi => "restir_di",
+    }
+}
+
+fn gi_mode_name(mode: GiMode) -> &'static str {
+    match mode {
+        GiMode::Off => "off",
+        GiMode::WavefrontPtRestirGi => "wavefront_pt",
+    }
+}
+
+fn parse_lighting_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<LightingMode, ConfigError> {
+    match value_raw {
+        "lit" => Ok(LightingMode::Lit),
+        "unlit" => Ok(LightingMode::Unlit),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] mode'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn parse_shadow_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<ShadowMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(ShadowMode::Off),
+        "sun_only" => Ok(ShadowMode::SunOnly),
+        "full" => Ok(ShadowMode::Full),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] shadows'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn parse_ao_mode(value_raw: &str, path: &str, line_index: usize) -> Result<AoMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(AoMode::Off),
+        "voxel_corner" => Ok(AoMode::VoxelCorner),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] ao'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn parse_direct_light_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<DirectLightMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(DirectLightMode::Off),
+        "grid_direct" => Ok(DirectLightMode::GridDirect),
+        "restir_di" => Ok(DirectLightMode::RestirDi),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] direct_mode'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn parse_gi_mode(value_raw: &str, path: &str, line_index: usize) -> Result<GiMode, ConfigError> {
+    match value_raw {
+        "off" => Ok(GiMode::Off),
+        "wavefront_pt" => Ok(GiMode::WavefrontPtRestirGi),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] gi_mode'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn update_ini_section_keys(
+    existing: &str,
+    target_section: &str,
+    desired_pairs: &[(&str, &str)],
+    line_ending: &str,
+) -> String {
+    let mut output_lines: Vec<String> = Vec::new();
+    let mut written_keys = vec![false; desired_pairs.len()];
+    let mut current_section = String::new();
+    let mut saw_target_section = false;
+    let mut flushed_missing_for_target = false;
+
+    for raw_line in existing.lines() {
+        let trimmed = raw_line.trim();
+        let without_comment = match trimmed.find(';') {
+            Some(index) => trimmed[..index].trim(),
+            None => trimmed,
+        };
+        if without_comment.starts_with('[') && without_comment.ends_with(']') && without_comment.len() >= 2 {
+            if current_section == target_section && !flushed_missing_for_target {
+                for (index, (key, value)) in desired_pairs.iter().enumerate() {
+                    if !written_keys[index] {
+                        output_lines.push(format!("{key}={value}"));
+                        written_keys[index] = true;
+                    }
+                }
+                flushed_missing_for_target = true;
+            }
+            current_section = without_comment[1..without_comment.len() - 1].to_owned();
+            if current_section == target_section {
+                saw_target_section = true;
+            }
+            output_lines.push(raw_line.to_owned());
+            continue;
+        }
+        if current_section == target_section
+            && !without_comment.is_empty()
+            && let Some(equals_index) = without_comment.find('=')
+        {
+            let key = without_comment[..equals_index].trim();
+            if let Some(pair_index) = desired_pairs.iter().position(|(k, _)| *k == key) {
+                output_lines.push(format!("{}={}", desired_pairs[pair_index].0, desired_pairs[pair_index].1));
+                written_keys[pair_index] = true;
+                continue;
+            }
+        }
+        output_lines.push(raw_line.to_owned());
+    }
+
+    if saw_target_section && !flushed_missing_for_target {
+        for (index, (key, value)) in desired_pairs.iter().enumerate() {
+            if !written_keys[index] {
+                output_lines.push(format!("{key}={value}"));
+            }
+        }
+    } else if !saw_target_section {
+        if !output_lines.is_empty() && !output_lines.last().is_some_and(String::is_empty) {
+            output_lines.push(String::new());
+        }
+        output_lines.push(format!("[{target_section}]"));
+        for (key, value) in desired_pairs {
+            output_lines.push(format!("{key}={value}"));
+        }
+    }
+
+    let mut result = output_lines.join(line_ending);
+    result.push_str(line_ending);
+    result
 }
 
 fn sphere_count(radius: u32) -> u64 {
@@ -863,5 +1404,74 @@ mod tests {
 
         let bad_scratch = "[compute]\nchunks_per_batch=64\nbatches_in_flight=5\n";
         assert!(Config::parse_from_str(bad_scratch, "bad_scratch").is_err());
+    }
+
+    #[test]
+    fn parse_render_features_and_legacy_aliases() {
+        let cfg = Config::parse_from_str(
+            "[lighting]\nmode=lit\nshadows=sun_only\nao=voxel_corner\ndirect_mode=grid_direct\ngi_mode=wavefront_pt\ngi_bounce_shadows=false\n",
+            "features",
+        )
+        .expect("features validas");
+        assert_eq!(cfg.render_features.lighting_mode, LightingMode::Lit);
+        assert_eq!(cfg.render_features.shadow_mode, ShadowMode::SunOnly);
+        assert_eq!(cfg.render_features.ao_mode, AoMode::VoxelCorner);
+        assert_eq!(cfg.render_features.direct_light_mode, DirectLightMode::GridDirect);
+        assert_eq!(cfg.render_features.gi_mode, GiMode::WavefrontPtRestirGi);
+        assert!(!cfg.render_features.gi_bounce_shadows);
+        assert!(cfg.render_features.needs_light_grid());
+        assert!(!cfg.lighting_direct_restir);
+
+        let legacy_off = Config::parse_from_str(
+            "[lighting]\ndirect_restir=false\npath_tracing_radius=0\n",
+            "legacy_off",
+        )
+        .expect("legacy off valido");
+        assert_eq!(legacy_off.render_features.direct_light_mode, DirectLightMode::Off);
+        assert_eq!(legacy_off.render_features.gi_mode, GiMode::Off);
+        assert!(!legacy_off.render_features.needs_light_grid());
+
+        let ultra_cfg = Config::parse_from_str("[lighting]\ngi_mode=wavefront_pt\n", "ultra")
+            .expect("ultra valido");
+        assert!(ultra_cfg.provisioned_device_bytes > legacy_off.provisioned_device_bytes);
+        assert_eq!(
+            RenderFeatureSettings::from_preset(RenderQualityPreset::Unlit).composite_variant(),
+            0
+        );
+        assert_eq!(
+            RenderFeatureSettings::from_preset(RenderQualityPreset::Low).composite_variant(),
+            1
+        );
+        assert_eq!(
+            RenderFeatureSettings::from_preset(RenderQualityPreset::Ultra).composite_variant(),
+            2
+        );
+    }
+
+    #[test]
+    fn save_render_features_roundtrip_preserves_comments() {
+        let temp_path = std::env::temp_dir().join(format!(
+            "vox_lft_roundtrip_{}.ini",
+            std::process::id()
+        ));
+        let initial = "; header comment\n[streaming]\nvision=8\ngeneration=9\nunload=10\n\n[lighting]\n; keep this comment\ndirect_restir=true\nmax_jobs_per_frame=64\n";
+        fs::write(&temp_path, initial).expect("escrever ini temporario");
+
+        let mut cfg = Config::load(Some(&temp_path)).expect("carregar ini temporario");
+        cfg.render_features = RenderFeatureSettings::from_preset(RenderQualityPreset::Medium);
+        cfg.render_features.gi_bounce_shadows = false;
+        cfg.save_render_features(&temp_path)
+            .expect("salvar render features");
+
+        let saved_text = fs::read_to_string(&temp_path).expect("ler ini salvo");
+        assert!(saved_text.contains("; header comment"));
+        assert!(saved_text.contains("; keep this comment"));
+        assert!(saved_text.contains("max_jobs_per_frame=64"));
+
+        let reloaded = Config::load(Some(&temp_path)).expect("recarregar ini salvo");
+        assert_eq!(reloaded.render_features, cfg.render_features);
+        assert_eq!(reloaded.light_max_jobs_per_frame, 64);
+
+        let _ = fs::remove_file(&temp_path);
     }
 }

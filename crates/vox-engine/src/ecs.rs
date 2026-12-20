@@ -443,8 +443,8 @@ impl EcsWorld {
                     actions.take_telemetry_snapshot = true;
                 }
                 (EventType::KeyPress, EventPayload::Key(key)) => match key.key {
-                    GLFW_KEY_ESCAPE => actions.release_cursor = true,
-                    GLFW_KEY_F1 => actions.toggle_ui_mode = true,
+                    GLFW_KEY_ESCAPE => actions.toggle_ui_mode = true,
+                    GLFW_KEY_F1 => actions.toggle_metrics = true,
                     GLFW_KEY_F3 => actions.toggle_restir_di = true,
                     GLFW_KEY_F4 => actions.toggle_hiz = true,
                     GLFW_KEY_F5 => actions.cycle_debug_light_mode = true,
@@ -1355,8 +1355,17 @@ mod tests {
             }),
         );
 
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_F1,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
         let actions = ecs.ingest_event_bus(&mut events, false, false);
-        assert!(actions.release_cursor);
+        assert!(actions.toggle_ui_mode);
+        assert!(actions.toggle_metrics);
         assert!(!actions.should_exit);
         assert!(actions.toggle_fullscreen);
         assert!(actions.cycle_gi_debug_view);

@@ -33,9 +33,8 @@ pub struct VoxelRt {
     pub gi_restir_temporal_pipeline: vk::Pipeline,
     pub gi_restir_spatial_pipeline: vk::Pipeline,
     pub denoise_pipelines: [vk::Pipeline; 3],
-    pub gi_reservoirs_a: GpuBuffer,
-    pub gi_reservoirs_b: GpuBuffer,
-    pub gi_enabled: bool,
+    pub gi_reservoirs_a: Option<GpuBuffer>,
+    pub gi_reservoirs_b: Option<GpuBuffer>,
     pub gi_debug_view: u32,
     pub history_valid: bool,
     pub history_index: u32,
@@ -67,6 +66,7 @@ impl VoxelRt {
         shader_dir: &Path,
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
+        allocate_gi_buffers: bool,
     ) -> ash::prelude::VkResult<Self> {
         let rt_shader_module = load_shader_module(&gpu.device, &shader_dir.join("rt.spv"))?;
         let wf_shader_module =
@@ -96,8 +96,12 @@ impl VoxelRt {
             create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_2")?,
         ];
 
-        let (gi_reservoirs_a, gi_reservoirs_b) =
-            create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
+        let (gi_reservoirs_a, gi_reservoirs_b) = if allocate_gi_buffers {
+            let (a, b) = create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
+            (Some(a), Some(b))
+        } else {
+            (None, None)
+        };
 
         Ok(Self {
             rt_shader_module,
@@ -114,7 +118,6 @@ impl VoxelRt {
             denoise_pipelines,
             gi_reservoirs_a,
             gi_reservoirs_b,
-            gi_enabled: true,
             gi_debug_view: 0,
             history_valid: false,
             history_index: 0,
@@ -124,17 +127,50 @@ impl VoxelRt {
         })
     }
 
+    pub fn ensure_gi_buffers(
+        &mut self,
+        gpu: &GpuContext,
+        one_time_cmd: vk::CommandBuffer,
+        extent: vk::Extent2D,
+        enabled: bool,
+    ) -> ash::prelude::VkResult<()> {
+        let currently_allocated = self.gi_reservoirs_a.is_some() && self.gi_reservoirs_b.is_some();
+        if enabled && !currently_allocated {
+            let (a, b) = create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
+            self.gi_reservoirs_a = Some(a);
+            self.gi_reservoirs_b = Some(b);
+            self.history_valid = false;
+        } else if !enabled && currently_allocated {
+            if let Some(mut b) = self.gi_reservoirs_b.take() {
+                b.destroy(gpu);
+            }
+            if let Some(mut a) = self.gi_reservoirs_a.take() {
+                a.destroy(gpu);
+            }
+            self.history_valid = false;
+        }
+        Ok(())
+    }
+
     pub fn recreate_history(
         &mut self,
         gpu: &GpuContext,
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
     ) -> ash::prelude::VkResult<()> {
-        self.gi_reservoirs_b.destroy(gpu);
-        self.gi_reservoirs_a.destroy(gpu);
+        if self.gi_reservoirs_a.is_none() || self.gi_reservoirs_b.is_none() {
+            self.history_valid = false;
+            return Ok(());
+        }
+        if let Some(mut b) = self.gi_reservoirs_b.take() {
+            b.destroy(gpu);
+        }
+        if let Some(mut a) = self.gi_reservoirs_a.take() {
+            a.destroy(gpu);
+        }
         let (a, b) = create_gi_reservoir_buffers(gpu, one_time_cmd, extent)?;
-        self.gi_reservoirs_a = a;
-        self.gi_reservoirs_b = b;
+        self.gi_reservoirs_a = Some(a);
+        self.gi_reservoirs_b = Some(b);
         self.history_valid = false;
         Ok(())
     }
@@ -170,7 +206,7 @@ impl VoxelRt {
         gi_reservoirs_temp_address: u64,
     ) {
         let mut flags = 0u32;
-        if self.gi_enabled {
+        if config.render_features.gi_active() {
             flags |= RT_FLAG_GI_ENABLED;
         }
         flags |= (self.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT;
@@ -181,7 +217,9 @@ impl VoxelRt {
             flags |= RT_FLAG_HISTORY_INDEX;
         }
         let history_invalid = if self.history_valid { 0.0 } else { 1.0 };
-        let path_tracing_max_distance = (config.path_tracing_radius * (CHUNK_SIZE as u32)) as f32;
+        let path_tracing_max_distance =
+            (config.render_features.effective_path_tracing_radius(config) * (CHUNK_SIZE as u32))
+                as f32;
         let albedo_mip_level = voxel_gpu.albedo_mip_levels.saturating_sub(1);
 
         let globals = RtGlobals {
@@ -222,8 +260,14 @@ impl VoxelRt {
             wf_hit_queue_address: wf_addresses[1],
             wf_shadow_queue_address: wf_addresses[2],
             wf_counters_address: wf_addresses[3],
-            gi_reservoirs_a_address: self.gi_reservoirs_a.device_address(gpu),
-            gi_reservoirs_b_address: self.gi_reservoirs_b.device_address(gpu),
+            gi_reservoirs_a_address: self
+                .gi_reservoirs_a
+                .as_ref()
+                .map_or(0, |buffer| buffer.device_address(gpu)),
+            gi_reservoirs_b_address: self
+                .gi_reservoirs_b
+                .as_ref()
+                .map_or(0, |buffer| buffer.device_address(gpu)),
             gi_reservoirs_temp_address,
             wf_padding_address: 0,
         };
@@ -238,8 +282,12 @@ impl VoxelRt {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
-        self.gi_reservoirs_b.destroy(gpu);
-        self.gi_reservoirs_a.destroy(gpu);
+        if let Some(mut b) = self.gi_reservoirs_b.take() {
+            b.destroy(gpu);
+        }
+        if let Some(mut a) = self.gi_reservoirs_a.take() {
+            a.destroy(gpu);
+        }
         unsafe {
             for pipeline in &mut self.denoise_pipelines {
                 if *pipeline != vk::Pipeline::null() {

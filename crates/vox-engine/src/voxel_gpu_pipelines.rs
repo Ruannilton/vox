@@ -176,8 +176,14 @@ pub(crate) fn init_pipelines_and_descriptors(
         vk::CullModeFlags::BACK,
     )?;
 
-    voxel_gpu.composite_pipeline =
-        create_composite_pipeline(gpu, voxel_gpu.render_shader_module, swapchain_format)?;
+    for variant in 0..3 {
+        voxel_gpu.composite_pipelines[variant] = create_composite_pipeline(
+            gpu,
+            voxel_gpu.render_shader_module,
+            swapchain_format,
+            variant as u32,
+        )?;
+    }
 
     create_and_update_descriptor_set(gpu, config, voxel_gpu)?;
     info!("Pipelines e descriptor set do voxel engine criados");
@@ -188,7 +194,16 @@ pub(crate) fn create_composite_pipeline(
     gpu: &GpuContext,
     render_shader_module: vk::ShaderModule,
     swapchain_format: vk::Format,
+    variant: u32,
 ) -> ash::prelude::VkResult<vk::Pipeline> {
+    let variant_bytes = variant.to_ne_bytes();
+    let variant_map = [vk::SpecializationMapEntry::default()
+        .constant_id(1)
+        .offset(0)
+        .size(std::mem::size_of::<u32>())];
+    let variant_spec = vk::SpecializationInfo::default()
+        .map_entries(&variant_map)
+        .data(&variant_bytes);
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
@@ -197,7 +212,8 @@ pub(crate) fn create_composite_pipeline(
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::FRAGMENT)
             .module(render_shader_module)
-            .name(c"composite_image"),
+            .name(c"composite_image")
+            .specialization_info(&variant_spec),
     ];
     let color_formats = [swapchain_format];
     let mut rendering_info =

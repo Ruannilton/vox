@@ -329,7 +329,7 @@ impl VoxApp {
 
         self.render_frame(delta_seconds as f32);
 
-        if self.events.should_exit_after_replay() {
+        if self.exit_requested || self.events.should_exit_after_replay() {
             self.shutdown();
             event_loop.exit();
         }
@@ -410,8 +410,19 @@ impl VoxApp {
                 }
             }
 
+            if actions.toggle_metrics {
+                self.ui_hud.toggle_metrics();
+            }
+
             if actions.toggle_restir_di {
-                self.config.lighting_direct_restir = !self.config.lighting_direct_restir;
+                let next_mode = if self.config.render_features.direct_restir_active() {
+                    vox_engine::config::DirectLightMode::Off
+                } else {
+                    vox_engine::config::DirectLightMode::RestirDi
+                };
+                self.config.render_features.direct_light_mode = next_mode;
+                self.config.lighting_direct_restir =
+                    self.config.render_features.direct_restir_active();
 
                 light.invalidate();
 
@@ -458,8 +469,21 @@ impl VoxApp {
                 );
             }
             if actions.toggle_gi {
-                rt.gi_enabled = !rt.gi_enabled;
-                info!("CONFIG: GI {}", if rt.gi_enabled { "ON" } else { "OFF" });
+                let next_gi = if self.config.render_features.gi_active() {
+                    vox_engine::config::GiMode::Off
+                } else {
+                    vox_engine::config::GiMode::WavefrontPtRestirGi
+                };
+                self.config.render_features.gi_mode = next_gi;
+                rt.invalidate_history();
+                info!(
+                    "CONFIG: GI {}",
+                    if self.config.render_features.gi_active() {
+                        "ON"
+                    } else {
+                        "OFF"
+                    }
+                );
             }
             if actions.cycle_gi_debug_view {
                 rt.gi_debug_view = (rt.gi_debug_view + 1) % 3;
@@ -467,6 +491,10 @@ impl VoxApp {
             }
         }
     }
+}
+
+pub(crate) fn apply_cursor_capture_pub(window: &Window, capture: bool) -> bool {
+    apply_cursor_capture(window, capture)
 }
 
 fn apply_cursor_capture(window: &Window, capture: bool) -> bool {

@@ -349,7 +349,13 @@ where
         }
     }
     let hiz_active = input.config.occlusion_hiz && input.voxel_hiz.hiz_valid;
-    let gi_active = input.voxel_rt.gi_enabled && input.config.path_tracing_radius > 0;
+    let features = input.config.render_features;
+    let needs_light_grid = features.needs_light_grid();
+    let direct_grid_active = features.direct_grid_active();
+    let direct_restir_active = features.direct_restir_active();
+    let gi_active = features.gi_active();
+    let gi_bounce_shadows_active = features.gi_bounce_shadows_active();
+    let composite_variant = features.composite_variant();
 
     if has_world {
         input.voxel_rt.check_camera_cut(input.camera_position);
@@ -435,7 +441,7 @@ where
     let rt_history_index = input.voxel_rt.history_index;
 
     let rejected_frame = &input.voxel_hiz.rejected_frames[frame_slot as usize];
-    let entity_frame = &input.entity_light.frame_buffers[frame_slot as usize];
+    let entity_frame = input.entity_light.frame_buffers.get(frame_slot as usize);
 
     let mut graph = FrameGraph::begin_frame(false);
     let mut occupancy_pool = graph.import_buffer(
@@ -554,42 +560,65 @@ where
         input.entity_light.light_state_readback.size,
         vk::PipelineStageFlags2::TOP_OF_PIPE,
     );
-    let mut entity_light_instances = graph.import_buffer(
-        "entity_light_instances",
-        entity_frame.instances.handle,
-        entity_frame.instances.size,
-        vk::PipelineStageFlags2::TOP_OF_PIPE,
-    );
-    let mut entity_light_id_table = graph.import_buffer(
-        "entity_light_id_table",
-        entity_frame.id_table.handle,
-        entity_frame.id_table.size,
-        vk::PipelineStageFlags2::TOP_OF_PIPE,
-    );
-    let mut entity_light_grid_headers = graph.import_buffer(
-        "entity_light_grid_headers",
-        entity_frame.grid_headers.handle,
-        entity_frame.grid_headers.size,
-        vk::PipelineStageFlags2::TOP_OF_PIPE,
-    );
-    let mut entity_light_grid_indices = graph.import_buffer(
-        "entity_light_grid_indices",
-        entity_frame.grid_indices.handle,
-        entity_frame.grid_indices.size,
-        vk::PipelineStageFlags2::TOP_OF_PIPE,
-    );
-    let mut di_reservoirs_a = graph.import_buffer(
-        "di_reservoirs_a",
-        input.entity_light.di_reservoirs_a.handle,
-        input.entity_light.di_reservoirs_a.size,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
-    let mut di_reservoirs_b = graph.import_buffer(
-        "di_reservoirs_b",
-        input.entity_light.di_reservoirs_b.handle,
-        input.entity_light.di_reservoirs_b.size,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
+    let (
+        mut entity_light_instances,
+        mut entity_light_id_table,
+        mut entity_light_grid_headers,
+        mut entity_light_grid_indices,
+    ) = if let Some(frame) = entity_frame {
+        (
+            Some(graph.import_buffer(
+                "entity_light_instances",
+                frame.instances.handle,
+                frame.instances.size,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+            )),
+            Some(graph.import_buffer(
+                "entity_light_id_table",
+                frame.id_table.handle,
+                frame.id_table.size,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+            )),
+            Some(graph.import_buffer(
+                "entity_light_grid_headers",
+                frame.grid_headers.handle,
+                frame.grid_headers.size,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+            )),
+            Some(graph.import_buffer(
+                "entity_light_grid_indices",
+                frame.grid_indices.handle,
+                frame.grid_indices.size,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+            )),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    let (di_reservoirs_a, di_reservoirs_b) =
+        if direct_restir_active
+            && let (Some(res_a), Some(res_b)) = (
+                input.entity_light.di_reservoirs_a.as_ref(),
+                input.entity_light.di_reservoirs_b.as_ref(),
+            )
+        {
+            (
+                Some(graph.import_buffer(
+                    "di_reservoirs_a",
+                    res_a.handle,
+                    res_a.size,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                )),
+                Some(graph.import_buffer(
+                    "di_reservoirs_b",
+                    res_b.handle,
+                    res_b.size,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                )),
+            )
+        } else {
+            (None, None)
+        };
 
     let mut hiz_pyramid = graph.import_image(
         "hiz_pyramid",
@@ -705,23 +734,33 @@ where
         0,
         0,
     );
-    let gi_res_a = graph.import_buffer(
-        "gi_reservoirs_a",
-        input.voxel_rt.gi_reservoirs_a.handle,
-        input.voxel_rt.gi_reservoirs_a.size,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
-    let gi_res_b = graph.import_buffer(
-        "gi_reservoirs_b",
-        input.voxel_rt.gi_reservoirs_b.handle,
-        input.voxel_rt.gi_reservoirs_b.size,
-        vk::PipelineStageFlags2::COMPUTE_SHADER,
-    );
-    let (prev_gi_reservoirs, mut curr_gi_reservoirs) = if rt_history_index == 0 {
-        (gi_res_a, gi_res_b)
-    } else {
-        (gi_res_b, gi_res_a)
-    };
+    let (prev_gi_reservoirs, curr_gi_reservoirs) =
+        if gi_active
+            && let (Some(res_a), Some(res_b)) = (
+                input.voxel_rt.gi_reservoirs_a.as_ref(),
+                input.voxel_rt.gi_reservoirs_b.as_ref(),
+            )
+        {
+            let gi_res_a = graph.import_buffer(
+                "gi_reservoirs_a",
+                res_a.handle,
+                res_a.size,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+            );
+            let gi_res_b = graph.import_buffer(
+                "gi_reservoirs_b",
+                res_b.handle,
+                res_b.size,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+            );
+            if rt_history_index == 0 {
+                (Some(gi_res_a), Some(gi_res_b))
+            } else {
+                (Some(gi_res_b), Some(gi_res_a))
+            }
+        } else {
+            (None, None)
+        };
     let mut wf_ray_queue = graph.create_buffer(
         "wf_ray_queue",
         BufferDesc {
@@ -831,7 +870,7 @@ where
     let edit_job_count = input.edit_job_count;
     let max_light_instances = input.config.max_light_instances;
     let dynamic_entity_count = input.entity_light.submitted_entity_count(frame_slot);
-    let lighting_direct_restir = input.config.lighting_direct_restir;
+    let lighting_direct_restir = direct_restir_active;
     let occlusion_hiz = input.config.occlusion_hiz;
 
     if edit_job_count > 0 {
@@ -1905,281 +1944,307 @@ where
             );
         }
 
-        let light_clear = graph.add_pass(
-            "entity_light_clear",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                let frame = &entity_light.frame_buffers[frame_slot as usize];
-                unsafe {
-                    device.cmd_fill_buffer(
-                        cmd,
-                        entity_light.light_state.handle,
-                        entity_light_state_offset,
-                        entity_light_state_bytes,
-                        0,
-                    );
-                    device.cmd_fill_buffer(
-                        cmd,
-                        frame.id_table.handle,
-                        0,
-                        (LIGHT_ID_TABLE_CAPACITY as u64) * 2 * (size_of::<u32>() as u64),
-                        0,
-                    );
-                    device.cmd_fill_buffer(
-                        cmd,
-                        frame.grid_headers.handle,
-                        0,
-                        (ENTITY_LIGHT_GRID_CELL_COUNT as u64) * 2 * (size_of::<u32>() as u64),
-                        0,
-                    );
-                }
-            })),
-            false,
-            TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
-        );
-        entity_light_state =
-            graph.write(light_clear, entity_light_state, ResourceUsage::TransferDst);
-        entity_light_id_table = graph.write(
-            light_clear,
-            entity_light_id_table,
-            ResourceUsage::TransferDst,
-        );
-        entity_light_grid_headers = graph.write(
-            light_clear,
-            entity_light_grid_headers,
-            ResourceUsage::TransferDst,
-        );
+        if needs_light_grid
+            && let (
+                Some(instances_handle),
+                Some(id_table_handle),
+                Some(grid_headers_handle),
+                Some(grid_indices_handle),
+            ) = (
+                entity_light_instances,
+                entity_light_id_table,
+                entity_light_grid_headers,
+                entity_light_grid_indices,
+            )
+        {
+            let light_clear = graph.add_pass(
+                "entity_light_clear",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    let frame = &entity_light.frame_buffers[frame_slot as usize];
+                    unsafe {
+                        device.cmd_fill_buffer(
+                            cmd,
+                            entity_light.light_state.handle,
+                            entity_light_state_offset,
+                            entity_light_state_bytes,
+                            0,
+                        );
+                        device.cmd_fill_buffer(
+                            cmd,
+                            frame.id_table.handle,
+                            0,
+                            (LIGHT_ID_TABLE_CAPACITY as u64) * 2 * (size_of::<u32>() as u64),
+                            0,
+                        );
+                        device.cmd_fill_buffer(
+                            cmd,
+                            frame.grid_headers.handle,
+                            0,
+                            (ENTITY_LIGHT_GRID_CELL_COUNT as u64) * 2 * (size_of::<u32>() as u64),
+                            0,
+                        );
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
+            );
+            entity_light_state =
+                graph.write(light_clear, entity_light_state, ResourceUsage::TransferDst);
+            let id_table_handle =
+                graph.write(light_clear, id_table_handle, ResourceUsage::TransferDst);
+            let grid_headers_handle =
+                graph.write(light_clear, grid_headers_handle, ResourceUsage::TransferDst);
 
-        let light_collect = graph.add_pass(
-            "light_collect_emitters",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                bind_compute_and_push_rt_globals(
-                    device,
-                    cmd,
-                    gpu,
-                    voxel_gpu,
-                    dynamic_offsets,
-                    rt_globals_offset,
-                    &push_constants,
-                );
-                unsafe {
-                    if dynamic_entity_count > 0 {
+            let light_collect = graph.add_pass(
+                "light_collect_emitters",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    bind_compute_and_push_rt_globals(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                    );
+                    unsafe {
+                        if dynamic_entity_count > 0 {
+                            device.cmd_bind_pipeline(
+                                cmd,
+                                vk::PipelineBindPoint::COMPUTE,
+                                entity_light.collect_dynamic_pipeline,
+                            );
+                            device.cmd_dispatch(cmd, dynamic_entity_count.div_ceil(64), 1, 1);
+                        }
                         device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::COMPUTE,
-                            entity_light.collect_dynamic_pipeline,
+                            entity_light.collect_chunks_pipeline,
                         );
-                        device.cmd_dispatch(cmd, dynamic_entity_count.div_ceil(64), 1, 1);
+                        device.cmd_dispatch(
+                            cmd,
+                            ENTITY_LIGHT_COLLECT_GRID_X,
+                            ENTITY_LIGHT_COLLECT_GRID_Y,
+                            ENTITY_LIGHT_COLLECT_GRID_Z,
+                        );
                     }
-                    device.cmd_bind_pipeline(
-                        cmd,
-                        vk::PipelineBindPoint::COMPUTE,
-                        entity_light.collect_chunks_pipeline,
-                    );
-                    device.cmd_dispatch(
-                        cmd,
-                        ENTITY_LIGHT_COLLECT_GRID_X,
-                        ENTITY_LIGHT_COLLECT_GRID_Y,
-                        ENTITY_LIGHT_COLLECT_GRID_Z,
-                    );
-                }
-            })),
-            false,
-            TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
-        );
-        let _ = graph.read(light_collect, occupancy_pool, ResourceUsage::ComputeRead);
-        let _ = graph.read(light_collect, chunk_headers, ResourceUsage::ComputeRead);
-        let _ = graph.read(
-            light_collect,
-            chunk_emitter_masks,
-            ResourceUsage::ComputeRead,
-        );
-        entity_light_state = graph.read_write(
-            light_collect,
-            entity_light_state,
-            ResourceUsage::ComputeReadWrite,
-        );
-        entity_light_instances = graph.write(
-            light_collect,
-            entity_light_instances,
-            ResourceUsage::ComputeWrite,
-        );
-        entity_light_id_table = graph.read_write(
-            light_collect,
-            entity_light_id_table,
-            ResourceUsage::ComputeReadWrite,
-        );
+                })),
+                false,
+                TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
+            );
+            let _ = graph.read(light_collect, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(light_collect, chunk_headers, ResourceUsage::ComputeRead);
+            let _ = graph.read(
+                light_collect,
+                chunk_emitter_masks,
+                ResourceUsage::ComputeRead,
+            );
+            entity_light_state = graph.read_write(
+                light_collect,
+                entity_light_state,
+                ResourceUsage::ComputeReadWrite,
+            );
+            let instances_handle =
+                graph.write(light_collect, instances_handle, ResourceUsage::ComputeWrite);
+            let id_table_handle = graph.read_write(
+                light_collect,
+                id_table_handle,
+                ResourceUsage::ComputeReadWrite,
+            );
 
-        let light_grid_count = graph.add_pass(
-            "light_grid_count",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                bind_compute_and_push_rt_globals(
-                    device,
-                    cmd,
-                    gpu,
-                    voxel_gpu,
-                    dynamic_offsets,
-                    rt_globals_offset,
-                    &push_constants,
-                );
-                unsafe {
-                    device.cmd_bind_pipeline(
+            let light_grid_count = graph.add_pass(
+                "light_grid_count",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    bind_compute_and_push_rt_globals(
+                        device,
                         cmd,
-                        vk::PipelineBindPoint::COMPUTE,
-                        entity_light.grid_count_pipeline,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
                     );
-                    device.cmd_dispatch(cmd, max_light_instances.div_ceil(64), 1, 1);
-                }
-            })),
-            false,
-            TELEMETRY_TAG_LIGHT_GRID_COUNT,
-        );
-        let _ = graph.read(
-            light_grid_count,
-            entity_light_state,
-            ResourceUsage::ComputeRead,
-        );
-        let _ = graph.read(
-            light_grid_count,
-            entity_light_instances,
-            ResourceUsage::ComputeRead,
-        );
-        entity_light_grid_headers = graph.read_write(
-            light_grid_count,
-            entity_light_grid_headers,
-            ResourceUsage::ComputeReadWrite,
-        );
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            entity_light.grid_count_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, max_light_instances.div_ceil(64), 1, 1);
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_LIGHT_GRID_COUNT,
+            );
+            let _ = graph.read(
+                light_grid_count,
+                entity_light_state,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                light_grid_count,
+                instances_handle,
+                ResourceUsage::ComputeRead,
+            );
+            let grid_headers_handle = graph.read_write(
+                light_grid_count,
+                grid_headers_handle,
+                ResourceUsage::ComputeReadWrite,
+            );
 
-        let light_grid_allocate = graph.add_pass(
-            "light_grid_allocate",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                bind_compute_and_push_rt_globals(
-                    device,
-                    cmd,
-                    gpu,
-                    voxel_gpu,
-                    dynamic_offsets,
-                    rt_globals_offset,
-                    &push_constants,
-                );
-                unsafe {
-                    device.cmd_bind_pipeline(
+            let light_grid_allocate = graph.add_pass(
+                "light_grid_allocate",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    bind_compute_and_push_rt_globals(
+                        device,
                         cmd,
-                        vk::PipelineBindPoint::COMPUTE,
-                        entity_light.grid_allocate_pipeline,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
                     );
-                    device.cmd_dispatch(cmd, ENTITY_LIGHT_ALLOCATE_GROUPS, 1, 1);
-                }
-            })),
-            false,
-            TELEMETRY_TAG_LIGHT_GRID_ALLOCATE,
-        );
-        entity_light_state = graph.read_write(
-            light_grid_allocate,
-            entity_light_state,
-            ResourceUsage::ComputeReadWrite,
-        );
-        entity_light_grid_headers = graph.read_write(
-            light_grid_allocate,
-            entity_light_grid_headers,
-            ResourceUsage::ComputeReadWrite,
-        );
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            entity_light.grid_allocate_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, ENTITY_LIGHT_ALLOCATE_GROUPS, 1, 1);
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_LIGHT_GRID_ALLOCATE,
+            );
+            entity_light_state = graph.read_write(
+                light_grid_allocate,
+                entity_light_state,
+                ResourceUsage::ComputeReadWrite,
+            );
+            let grid_headers_handle = graph.read_write(
+                light_grid_allocate,
+                grid_headers_handle,
+                ResourceUsage::ComputeReadWrite,
+            );
 
-        let light_grid_scatter = graph.add_pass(
-            "light_grid_scatter",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                bind_compute_and_push_rt_globals(
-                    device,
-                    cmd,
-                    gpu,
-                    voxel_gpu,
-                    dynamic_offsets,
-                    rt_globals_offset,
-                    &push_constants,
-                );
-                unsafe {
-                    device.cmd_bind_pipeline(
+            let light_grid_scatter = graph.add_pass(
+                "light_grid_scatter",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    bind_compute_and_push_rt_globals(
+                        device,
                         cmd,
-                        vk::PipelineBindPoint::COMPUTE,
-                        entity_light.grid_scatter_pipeline,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
                     );
-                    device.cmd_dispatch(cmd, max_light_instances.div_ceil(64), 1, 1);
-                }
-            })),
-            false,
-            TELEMETRY_TAG_LIGHT_GRID_SCATTER,
-        );
-        let _ = graph.read(
-            light_grid_scatter,
-            entity_light_state,
-            ResourceUsage::ComputeRead,
-        );
-        let _ = graph.read(
-            light_grid_scatter,
-            entity_light_instances,
-            ResourceUsage::ComputeRead,
-        );
-        entity_light_grid_headers = graph.read_write(
-            light_grid_scatter,
-            entity_light_grid_headers,
-            ResourceUsage::ComputeReadWrite,
-        );
-        entity_light_grid_indices = graph.write(
-            light_grid_scatter,
-            entity_light_grid_indices,
-            ResourceUsage::ComputeWrite,
-        );
+                    unsafe {
+                        device.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            entity_light.grid_scatter_pipeline,
+                        );
+                        device.cmd_dispatch(cmd, max_light_instances.div_ceil(64), 1, 1);
+                    }
+                })),
+                false,
+                TELEMETRY_TAG_LIGHT_GRID_SCATTER,
+            );
+            let _ = graph.read(
+                light_grid_scatter,
+                entity_light_state,
+                ResourceUsage::ComputeRead,
+            );
+            let _ = graph.read(
+                light_grid_scatter,
+                instances_handle,
+                ResourceUsage::ComputeRead,
+            );
+            let grid_headers_handle = graph.read_write(
+                light_grid_scatter,
+                grid_headers_handle,
+                ResourceUsage::ComputeReadWrite,
+            );
+            let grid_indices_handle = graph.write(
+                light_grid_scatter,
+                grid_indices_handle,
+                ResourceUsage::ComputeWrite,
+            );
 
-        let light_readback = graph.add_pass(
-            "entity_light_readback",
-            QueueType::Graphics,
-            Some(Box::new(move |device, cmd, _fg| {
-                let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
-                let region = [vk::BufferCopy::default()
-                    .src_offset(entity_light_state_offset)
-                    .dst_offset(entity_light_state_offset)
-                    .size(entity_light_state_bytes)];
-                unsafe {
-                    device.cmd_copy_buffer(
-                        cmd,
-                        entity_light.light_state.handle,
-                        entity_light.light_state_readback.handle,
-                        &region,
-                    );
-                }
-            })),
-            true,
-            TELEMETRY_TAG_NONE,
-        );
-        let _ = graph.read(
-            light_readback,
-            entity_light_state,
-            ResourceUsage::TransferSrc,
-        );
-        let _ = graph.write(
-            light_readback,
-            entity_light_readback,
-            ResourceUsage::TransferDst,
-        );
+            let light_readback = graph.add_pass(
+                "entity_light_readback",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let entity_light = unsafe { &*(entity_light_ptr as *const VoxelEntityLight) };
+                    let region = [vk::BufferCopy::default()
+                        .src_offset(entity_light_state_offset)
+                        .dst_offset(entity_light_state_offset)
+                        .size(entity_light_state_bytes)];
+                    unsafe {
+                        device.cmd_copy_buffer(
+                            cmd,
+                            entity_light.light_state.handle,
+                            entity_light.light_state_readback.handle,
+                            &region,
+                        );
+                    }
+                })),
+                true,
+                TELEMETRY_TAG_NONE,
+            );
+            let _ = graph.read(
+                light_readback,
+                entity_light_state,
+                ResourceUsage::TransferSrc,
+            );
+            let _ = graph.write(
+                light_readback,
+                entity_light_readback,
+                ResourceUsage::TransferDst,
+            );
 
-        if lighting_direct_restir {
+            entity_light_instances = Some(instances_handle);
+            entity_light_id_table = Some(id_table_handle);
+            entity_light_grid_headers = Some(grid_headers_handle);
+            entity_light_grid_indices = Some(grid_indices_handle);
+        }
+
+        if lighting_direct_restir
+            && let (
+                Some(instances_handle),
+                Some(id_table_handle),
+                Some(grid_headers_handle),
+                Some(grid_indices_handle),
+                Some(di_a_handle),
+                Some(di_b_handle),
+            ) = (
+                entity_light_instances,
+                entity_light_id_table,
+                entity_light_grid_headers,
+                entity_light_grid_indices,
+                di_reservoirs_a,
+                di_reservoirs_b,
+            )
+        {
             let dr_handle = direct_radiance;
             let df_handle = direct_filtered;
             let direct_initial = graph.add_pass(
@@ -2230,34 +2295,34 @@ where
             let _ = graph.read(direct_initial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_initial,
-                entity_light_instances,
+                instances_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(
                 direct_initial,
-                entity_light_id_table,
+                id_table_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(
                 direct_initial,
-                entity_light_grid_headers,
+                grid_headers_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(
                 direct_initial,
-                entity_light_grid_indices,
+                grid_indices_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(direct_initial, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_initial, chunk_headers, ResourceUsage::ComputeRead);
-            di_reservoirs_a = graph.read_write(
+            let di_a_handle = graph.read_write(
                 direct_initial,
-                di_reservoirs_a,
+                di_a_handle,
                 ResourceUsage::ComputeReadWrite,
             );
-            di_reservoirs_b = graph.read_write(
+            let di_b_handle = graph.read_write(
                 direct_initial,
-                di_reservoirs_b,
+                di_b_handle,
                 ResourceUsage::ComputeReadWrite,
             );
             direct_radiance = graph.write(
@@ -2315,18 +2380,18 @@ where
             let _ = graph.read(direct_spatial, entity_light_state, ResourceUsage::ComputeRead);
             let _ = graph.read(
                 direct_spatial,
-                entity_light_instances,
+                instances_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(
                 direct_spatial,
-                entity_light_id_table,
+                id_table_handle,
                 ResourceUsage::ComputeRead,
             );
             let _ = graph.read(direct_spatial, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(direct_spatial, chunk_headers, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_spatial, di_reservoirs_a, ResourceUsage::ComputeRead);
-            let _ = graph.read(direct_spatial, di_reservoirs_b, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_spatial, di_a_handle, ResourceUsage::ComputeRead);
+            let _ = graph.read(direct_spatial, di_b_handle, ResourceUsage::ComputeRead);
             direct_radiance =
                 graph.write(direct_spatial, direct_radiance, ResourceUsage::ComputeWrite);
 
@@ -2439,7 +2504,10 @@ where
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
         }
 
-        if gi_active {
+        if gi_active
+            && let (Some(prev_gi_reservoirs), Some(mut curr_gi_reservoirs)) =
+                (prev_gi_reservoirs, curr_gi_reservoirs)
+        {
             let wf_cnt_clear = wf_counters;
             let wf_clear = graph.add_pass(
                 "wf_clear_counters",
@@ -2628,116 +2696,120 @@ where
             );
             let _ = graph.read(wf_hit_shade, wf_counters, ResourceUsage::IndirectRead);
             let _ = graph.read(wf_hit_shade, wf_hit_queue, ResourceUsage::ComputeRead);
-            let _ = graph.read(
-                wf_hit_shade,
-                entity_light_instances,
-                ResourceUsage::ComputeRead,
-            );
-            let _ = graph.read(
-                wf_hit_shade,
-                entity_light_grid_headers,
-                ResourceUsage::ComputeRead,
-            );
-            let _ = graph.read(
-                wf_hit_shade,
-                entity_light_grid_indices,
-                ResourceUsage::ComputeRead,
-            );
+            if needs_light_grid
+                && let (
+                    Some(instances_handle),
+                    Some(grid_headers_handle),
+                    Some(grid_indices_handle),
+                ) = (
+                    entity_light_instances,
+                    entity_light_grid_headers,
+                    entity_light_grid_indices,
+                )
+            {
+                let _ = graph.read(wf_hit_shade, instances_handle, ResourceUsage::ComputeRead);
+                let _ = graph.read(wf_hit_shade, grid_headers_handle, ResourceUsage::ComputeRead);
+                let _ = graph.read(wf_hit_shade, grid_indices_handle, ResourceUsage::ComputeRead);
+            }
             rt_radiance =
                 graph.read_write(wf_hit_shade, rt_radiance, ResourceUsage::ComputeReadWrite);
-            wf_shadow_queue =
-                graph.write(wf_hit_shade, wf_shadow_queue, ResourceUsage::ComputeWrite);
+            if gi_bounce_shadows_active {
+                wf_shadow_queue =
+                    graph.write(wf_hit_shade, wf_shadow_queue, ResourceUsage::ComputeWrite);
+            }
             wf_counters =
                 graph.read_write(wf_hit_shade, wf_counters, ResourceUsage::ComputeReadWrite);
 
-            let wf_finalize_shadow = graph.add_pass(
-                "wf_finalize_shadow",
-                QueueType::Graphics,
-                Some(Box::new(move |device, cmd, _fg| {
-                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
-                    dispatch_rt_single(
-                        device,
-                        cmd,
-                        gpu,
-                        voxel_gpu,
-                        dynamic_offsets,
-                        rt_globals_offset,
-                        &push_constants,
-                        rt.wf_finalize_shadow_pipeline,
-                    );
-                })),
-                false,
-                TELEMETRY_TAG_NONE,
-            );
-            wf_counters = graph.read_write(
-                wf_finalize_shadow,
-                wf_counters,
-                ResourceUsage::ComputeReadWrite,
-            );
+            if gi_bounce_shadows_active {
+                let wf_finalize_shadow = graph.add_pass(
+                    "wf_finalize_shadow",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                        dispatch_rt_single(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            rt.wf_finalize_shadow_pipeline,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_NONE,
+                );
+                wf_counters = graph.read_write(
+                    wf_finalize_shadow,
+                    wf_counters,
+                    ResourceUsage::ComputeReadWrite,
+                );
 
-            let rt_rad_sh = rt_radiance;
-            let rt_scr_sh = rt_denoise_scratch;
-            let rt_flt_sh = rt_filtered_output;
-            let wf_cnt_sh = wf_counters;
-            let wf_shadow_traverse = graph.add_pass(
-                "wf_shadow_traverse",
-                QueueType::Graphics,
-                Some(Box::new(move |device, cmd, fg| {
-                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
-                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
-                    let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
-                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
-                    dispatch_rt_indirect(
-                        device,
-                        cmd,
-                        gpu,
-                        voxel_gpu,
-                        targets,
-                        fg.get_vk_image_view(rt_rad_sh),
-                        fg.get_vk_image_view(rt_scr_sh),
-                        fg.get_vk_image_view(rt_flt_sh),
-                        gbuffer_current,
-                        gbuffer_previous,
-                        dynamic_offsets,
-                        rt_globals_offset,
-                        &push_constants,
-                        rt.wf_shadow_traverse_pipeline,
-                        fg.get_vk_buffer(wf_cnt_sh),
-                        WF_SHADOW_DISPATCH_OFFSET,
-                    );
-                })),
-                false,
-                TELEMETRY_TAG_WF_SHADOW_TRAVERSE,
-            );
-            let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::IndirectRead);
-            let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::ComputeRead);
-            let _ = graph.read(
-                wf_shadow_traverse,
-                wf_shadow_queue,
-                ResourceUsage::ComputeRead,
-            );
-            let _ = graph.read(
-                wf_shadow_traverse,
-                curr_gi_reservoirs,
-                ResourceUsage::ComputeRead,
-            );
-            let _ = graph.read(
-                wf_shadow_traverse,
-                occupancy_pool,
-                ResourceUsage::ComputeRead,
-            );
-            let _ = graph.read(
-                wf_shadow_traverse,
-                chunk_headers,
-                ResourceUsage::ComputeRead,
-            );
-            rt_radiance = graph.read_write(
-                wf_shadow_traverse,
-                rt_radiance,
-                ResourceUsage::ComputeReadWrite,
-            );
+                let rt_rad_sh = rt_radiance;
+                let rt_scr_sh = rt_denoise_scratch;
+                let rt_flt_sh = rt_filtered_output;
+                let wf_cnt_sh = wf_counters;
+                let wf_shadow_traverse = graph.add_pass(
+                    "wf_shadow_traverse",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let rt = unsafe { &*(rt_ptr as *const VoxelRt) };
+                        let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                        dispatch_rt_indirect(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            targets,
+                            fg.get_vk_image_view(rt_rad_sh),
+                            fg.get_vk_image_view(rt_scr_sh),
+                            fg.get_vk_image_view(rt_flt_sh),
+                            gbuffer_current,
+                            gbuffer_previous,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            rt.wf_shadow_traverse_pipeline,
+                            fg.get_vk_buffer(wf_cnt_sh),
+                            WF_SHADOW_DISPATCH_OFFSET,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_WF_SHADOW_TRAVERSE,
+                );
+                let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::IndirectRead);
+                let _ = graph.read(wf_shadow_traverse, wf_counters, ResourceUsage::ComputeRead);
+                let _ = graph.read(
+                    wf_shadow_traverse,
+                    wf_shadow_queue,
+                    ResourceUsage::ComputeRead,
+                );
+                let _ = graph.read(
+                    wf_shadow_traverse,
+                    curr_gi_reservoirs,
+                    ResourceUsage::ComputeRead,
+                );
+                let _ = graph.read(
+                    wf_shadow_traverse,
+                    occupancy_pool,
+                    ResourceUsage::ComputeRead,
+                );
+                let _ = graph.read(
+                    wf_shadow_traverse,
+                    chunk_headers,
+                    ResourceUsage::ComputeRead,
+                );
+                rt_radiance = graph.read_write(
+                    wf_shadow_traverse,
+                    rt_radiance,
+                    ResourceUsage::ComputeReadWrite,
+                );
+            }
 
             let rt_rad_gt = rt_radiance;
             let rt_scr_gt = rt_denoise_scratch;
@@ -2977,6 +3049,7 @@ where
                     dynamic_offsets,
                     rt_globals_offset,
                     &push_constants,
+                    composite_variant,
                 );
             })),
             false,
@@ -2999,6 +3072,22 @@ where
         let _ = graph.read(composite, albedo_roughness, ResourceUsage::FragmentRead);
         if lighting_direct_restir {
             let _ = graph.read(composite, direct_filtered, ResourceUsage::FragmentRead);
+        }
+        if direct_grid_active
+            && let (
+                Some(instances_handle),
+                Some(grid_headers_handle),
+                Some(grid_indices_handle),
+            ) = (
+                entity_light_instances,
+                entity_light_grid_headers,
+                entity_light_grid_indices,
+            )
+        {
+            let _ = graph.read(composite, entity_light_state, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, instances_handle, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, grid_headers_handle, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, grid_indices_handle, ResourceUsage::FragmentRead);
         }
         if gi_active {
             let _ = graph.read(composite, rt_filtered_output, ResourceUsage::FragmentRead);
@@ -3063,7 +3152,11 @@ where
     let (wf_addresses, gi_reservoirs_temp_address) = if has_world && gi_active {
         let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
         let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
-        let shadow_addr = get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda);
+        let shadow_addr = if gi_bounce_shadows_active {
+            get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
+        } else {
+            0u64
+        };
         let counters_addr = get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
         let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
         ([ray_addr, hit_addr, shadow_addr, counters_addr], temp_addr)
@@ -3145,11 +3238,11 @@ where
         input.voxel_rt.previous_view_projection = input.view_projection;
         input.voxel_rt.previous_inv_view_projection = inv_view_projection;
         input.voxel_rt.previous_camera_position = input.camera_position;
-        input.voxel_rt.history_valid = true;
+        input.voxel_rt.history_valid = gi_active;
         input.voxel_rt.history_index = (input.voxel_rt.history_index + 1) % 2;
 
         input.entity_light.previous_camera_position = input.camera_position;
-        input.entity_light.history_valid = input.config.lighting_direct_restir;
+        input.entity_light.history_valid = direct_restir_active;
         input.entity_light.history_index = (input.entity_light.history_index + 1) % 2;
         input.entity_light.frames_recorded += 1;
     } else {
@@ -3795,6 +3888,7 @@ fn record_composite_pass(
     dynamic_offsets: [u32; 2],
     rt_globals_offset: vk::DeviceSize,
     push_constants: &VoxelPushConstants,
+    composite_variant: usize,
 ) {
     let viewport = [vk::Viewport::default()
         .width(extent.width as f32)
@@ -3880,7 +3974,7 @@ fn record_composite_pass(
         device.cmd_bind_pipeline(
             command_buffer,
             vk::PipelineBindPoint::GRAPHICS,
-            voxel_gpu.composite_pipeline,
+            voxel_gpu.composite_pipelines[composite_variant.min(2)],
         );
         device.cmd_draw(command_buffer, 3, 1, 0, 0);
     }

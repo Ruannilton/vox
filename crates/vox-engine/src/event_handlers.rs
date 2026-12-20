@@ -4,6 +4,7 @@ pub struct FrameEventActions {
     pub release_cursor: bool,
     pub toggle_fullscreen: bool,
     pub toggle_ui_mode: bool,
+    pub toggle_metrics: bool,
     pub toggle_restir_di: bool,
     pub toggle_hiz: bool,
     pub cycle_debug_light_mode: bool,

@@ -22,6 +22,8 @@ ELEMENT_SIZE = 64
 ELEMENTS_PER_GROUP = 32
 UNCLIPPED = (0.0, 0.0, 16777216.0, 16777216.0)
 FLAG_TEXTURED = 1
+FLAG_TRIANGLE = 2
+FLAG_ICON_ARRAY = 4
 
 FIELD_OFFSETS = {
     "pos_size": 0,
@@ -41,14 +43,14 @@ def check(case, condition, detail=""):
     print(f"[{'SUCESSO' if condition else 'FALHA'}] {case}" + (f" — {detail}" if detail and not condition else ""))
 
 
-def pack_element(pos_size, uv_rect, clip_rect, color, corner_radius=0.0, flags=0):
+def pack_element(pos_size, uv_rect, clip_rect, color, corner_radius=0.0, flags=0, reserved=0):
     return struct.pack(
         "<12fIfII",
         *pos_size, *uv_rect, *clip_rect,
         color,
         corner_radius,
         flags,
-        0,
+        reserved,
     )
 
 
@@ -61,10 +63,29 @@ def unpack_element(data):
         "color": values[12],
         "corner_radius": values[13],
         "flags": values[14],
+        "reserved": values[15],
     }
 
 
 def expand_element(element, screen_size):
+    if (element["flags"] & FLAG_TRIANGLE) != 0:
+        x0, y0, x1, y1 = element["pos_size"]
+        x2, y2, _, _ = element["uv_rect"]
+        reserved = element.get("reserved", 0)
+        pts = [(x0, y0), (x1, y1), (x2, y2)]
+        alphas = [
+            ((reserved >> 0) & 0xFF) / 255.0,
+            ((reserved >> 8) & 0xFF) / 255.0,
+            ((reserved >> 16) & 0xFF) / 255.0,
+        ]
+        verts = []
+        for idx in range(3):
+            px, py = pts[idx]
+            ndc = (px / screen_size[0] * 2.0 - 1.0, py / screen_size[1] * 2.0 - 1.0)
+            verts.append({"ndc": ndc, "uv": (0.0, 0.0), "local": (alphas[idx], 0.0)})
+        verts.append({"ndc": verts[0]["ndc"], "uv": (0.0, 0.0), "local": (alphas[0], 0.0)})
+        tris = [(0, 1, 2), (0, 0, 0)]
+        return verts, tris
     x, y, width, height = element["pos_size"]
     u0, v0, u1, v1 = element["uv_rect"]
     origin = (x, y)
@@ -233,6 +254,39 @@ def case_atlas():
           88 <= texel_x < 104 and 68 <= texel_y < 84)
 
 
+def case_triangle():
+    reserved = 255 | (128 << 8) | (0 << 16)
+    data = pack_element((10.0, 20.0, 30.0, 20.0), (20.0, 40.0, 0.0, 0.0), UNCLIPPED, 0xFFFFFFFF, 0.0, FLAG_TRIANGLE, reserved)
+    check("triangle: UI_Element mantem 64 B", len(data) == ELEMENT_SIZE)
+    elem = unpack_element(data)
+    check("triangle: roundtrip flags e reserved", elem["flags"] == FLAG_TRIANGLE and elem["reserved"] == reserved)
+    verts, tris = expand_element(elem, (100.0, 100.0))
+    check("triangle: gera 1 triangulo valido e 1 degenerado", tris == [(0, 1, 2), (0, 0, 0)])
+    check("triangle: alpha por vertice preservado",
+          abs(verts[0]["local"][0] - 1.0) < 1e-6 and abs(verts[1]["local"][0] - 128.0 / 255.0) < 1e-6 and verts[2]["local"][0] == 0.0)
+
+
+def case_icon_array():
+    layer = 7
+    data = pack_element(
+        (24.0, 640.0, 56.0, 56.0),
+        (0.0, 1.0, 1.0, 0.0),
+        UNCLIPPED,
+        0xFFFFFFFF,
+        0.0,
+        FLAG_ICON_ARRAY,
+        layer,
+    )
+    check("icon_array: UI_Element mantem 64 B", len(data) == ELEMENT_SIZE)
+    elem = unpack_element(data)
+    check(
+        "icon_array: roundtrip uv_rect, flags e layer",
+        elem["flags"] == FLAG_ICON_ARRAY
+        and elem["reserved"] == layer
+        and elem["uv_rect"] == (0.0, 1.0, 1.0, 0.0),
+    )
+
+
 def main():
     case_layout()
     case_expansion()
@@ -242,6 +296,8 @@ def main():
     case_overflow()
     case_sdf()
     case_atlas()
+    case_triangle()
+    case_icon_array()
     failed = [name for name, ok, _ in results if not ok]
     print()
     if failed:

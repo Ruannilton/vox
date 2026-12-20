@@ -10,7 +10,7 @@ use vox_tracy::{TracyGpuContext, TracyGpuSpan, upload_monotonic_gpu_spans};
 use crate::gpu_perf_counters::GpuPerfCounters;
 use crate::vulkan::GpuContext;
 
-pub const TELEMETRY_GFX_QUERY_COUNT: u32 = 64;
+pub const TELEMETRY_GFX_QUERY_COUNT: u32 = 128;
 const TELEMETRY_CSV_INTERVAL_MS: f64 = 500.0;
 const TELEMETRY_OPERATION_COUNT: usize = 7;
 

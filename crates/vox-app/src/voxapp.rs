@@ -33,12 +33,12 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
 use vox_engine::telemetry::Telemetry;
-use vox_engine::ui_hud::{UiHudMetrics, UiHudState};
+use vox_engine::ui_hud::{UiHudMetrics, UiHudState, UiMenuActions};
 use vox_engine::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
 use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
 use vox_framegraph::ExecutorHooks;
-use vox_ui::{UiRenderInfo, UiSystem};
+use vox_ui::{UiRenderInfo, UiSystem, make_icon_rect, make_solid_rect};
 
 use crate::voxapp::engine_state::EngineState;
 use crate::voxapp::vox_app_config::VoxAppConfig;
@@ -46,6 +46,7 @@ use crate::voxapp::vox_app_config::VoxAppConfig;
 pub struct VoxApp {
     cli: CliOptions,
     config: Config,
+    config_path: PathBuf,
     shader_dir: PathBuf,
     telemetry_dir: PathBuf,
     ui_spirv: Vec<u8>,
@@ -61,11 +62,13 @@ pub struct VoxApp {
     last_applied_edits: u64,
     debug_light_mode: u32,
     torch_enabled: bool,
+    active_feature_signature: u32,
     start_instant: Instant,
     last_frame_instant: Instant,
     frame_index: usize,
     total_frames: u64,
     shutting_down: bool,
+    exit_requested: bool,
     window_focused: bool,
     cursor_captured: bool,
     cursor_capture_desired: bool,
@@ -76,9 +79,11 @@ pub struct VoxApp {
 impl VoxApp {
     pub fn new(config: VoxAppConfig) -> Self {
         let cursor_capture_desired = config.cli.replay_path.is_none();
+        let active_feature_signature = config.config.render_features.topology_signature();
         Self {
             cli: config.cli,
             config: config.config,
+            config_path: config.config_path,
             shader_dir: config.shader_dir,
             telemetry_dir: config.telemetry_dir,
             ui_spirv: config.ui_spirv,
@@ -94,11 +99,13 @@ impl VoxApp {
             last_applied_edits: 0,
             debug_light_mode: 0,
             torch_enabled: true,
+            active_feature_signature,
             start_instant: Instant::now(),
             last_frame_instant: Instant::now(),
             frame_index: 0,
             total_frames: 0,
             shutting_down: false,
+            exit_requested: false,
             window_focused: true,
             cursor_captured: false,
             cursor_capture_desired,
@@ -340,17 +347,157 @@ impl VoxApp {
             selected_block,
             selected_block_name,
             gpu_milliseconds: telemetry.last_frame_total_ms(),
-            ui_overflowed: false,
+            ui_overflowed: ui_system.overflowed(),
             heavy_queue_overflowed: false,
         };
+        let mut menu_actions = UiMenuActions::default();
         let allocator_guard = gpu.allocator.lock();
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &self.ui_hud;
+            let render_features = &mut self.config.render_features;
             let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
                 ui_hud.build_window(ctx, &hud_metrics);
+                ui_hud.build_selected_block_label(ctx, selected_block, selected_block_name);
+                menu_actions = ui_hud.build_menu_window(ctx, render_features);
             });
         }
         drop(allocator_guard);
+
+        let full_clip = [
+            0.0f32,
+            0.0f32,
+            swapchain.extent.width as f32,
+            swapchain.extent.height as f32,
+        ];
+        let mut extra_elements = Vec::with_capacity(8);
+        if selected_block != 0
+            && let Some(block_definition) = voxel_assets.registry.get(selected_block as usize)
+        {
+            let front_face_layer = block_definition.albedo_faces[4];
+            let frame_x = 16.0f32;
+            let frame_y = (swapchain.extent.height as f32 - 88.0).max(0.0);
+            extra_elements.push(make_solid_rect(
+                frame_x,
+                frame_y,
+                72.0,
+                72.0,
+                0xC820_2020,
+                6.0,
+                full_clip,
+            ));
+            extra_elements.push(make_solid_rect(
+                frame_x + 3.0,
+                frame_y + 3.0,
+                66.0,
+                66.0,
+                0xE036_3636,
+                4.0,
+                full_clip,
+            ));
+            extra_elements.push(make_icon_rect(
+                frame_x + 8.0,
+                frame_y + 8.0,
+                56.0,
+                56.0,
+                front_face_layer,
+                full_clip,
+            ));
+        }
+        if !self.ui_hud.mode_active() {
+            let center_x = (swapchain.extent.width as f32) * 0.5;
+            let center_y = (swapchain.extent.height as f32) * 0.5;
+            extra_elements.push(make_solid_rect(
+                center_x - 8.0,
+                center_y - 2.0,
+                16.0,
+                4.0,
+                0xB400_0000,
+                0.0,
+                full_clip,
+            ));
+            extra_elements.push(make_solid_rect(
+                center_x - 2.0,
+                center_y - 8.0,
+                4.0,
+                16.0,
+                0xB400_0000,
+                0.0,
+                full_clip,
+            ));
+            extra_elements.push(make_solid_rect(
+                center_x - 7.0,
+                center_y - 1.0,
+                14.0,
+                2.0,
+                0xEBFF_FFFF,
+                0.0,
+                full_clip,
+            ));
+            extra_elements.push(make_solid_rect(
+                center_x - 1.0,
+                center_y - 7.0,
+                2.0,
+                14.0,
+                0xEBFF_FFFF,
+                0.0,
+                full_clip,
+            ));
+        }
+        ui_system.append_elements(&extra_elements);
+
+        if menu_actions.save_requested {
+            match self.config.save_render_features(&self.config_path) {
+                Ok(()) => {
+                    self.ui_hud.set_save_status("Salvo em vox.ini".to_owned());
+                    info!("Configuracoes graficas salvas em {}", self.config_path.display());
+                }
+                Err(err) => {
+                    self.ui_hud.set_save_status(format!("Erro: {err}"));
+                    error!("Falha ao salvar {}: {}", self.config_path.display(), err);
+                }
+            }
+        }
+        if menu_actions.resume_requested {
+            self.ui_hud.set_mode_active(false);
+            if self.cli.replay_path.is_none() {
+                self.cursor_capture_desired = true;
+                self.pending_mouse_delta = (0.0, 0.0);
+                self.cursor_captured =
+                    events::apply_cursor_capture_pub(window, self.window_focused);
+            }
+        }
+        if menu_actions.exit_requested {
+            self.exit_requested = true;
+        }
+
+        let new_signature = self.config.render_features.topology_signature();
+        if new_signature != self.active_feature_signature {
+            unsafe {
+                let _ = gpu.device.device_wait_idle();
+            }
+            {
+                let allocator_guard = gpu.allocator.lock();
+                if let Some(allocator) = allocator_guard.as_ref() {
+                    transient_pool.destroy_vulkan(&gpu.device, allocator);
+                }
+            }
+            let _ = entity_light.ensure_buffers(
+                gpu,
+                &self.config,
+                gpu.frames[0].command_buffer,
+                swapchain.extent,
+            );
+            let _ = voxel_rt.ensure_gi_buffers(
+                gpu,
+                gpu.frames[0].command_buffer,
+                swapchain.extent,
+                self.config.render_features.gi_active(),
+            );
+            voxel_rt.invalidate_history();
+            entity_light.invalidate();
+            self.config.lighting_direct_restir = self.config.render_features.direct_restir_active();
+            self.active_feature_signature = new_signature;
+        }
 
         unsafe {
             let _ = gpu.device.reset_fences(&[frame.in_flight_fence]);

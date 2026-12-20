@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use tracing::error;
 use vox_engine::cli::CliOptions;
-use vox_engine::config::Config;
+use vox_engine::config::{CONFIG_DEFAULT_PATH, Config};
 use vox_engine::debug_paths::DebugPaths;
 use vox_engine::events::EventBus;
 use vox_engine::logging::{LogGuard, init_logging};
@@ -14,6 +14,7 @@ use crate::voxapp::utils::resolve_shader_path;
 pub struct VoxAppConfig {
     pub cli: CliOptions,
     pub config: Config,
+    pub config_path: PathBuf,
     pub shader_dir: PathBuf,
     pub telemetry_dir: PathBuf,
     pub ui_spirv: Vec<u8>,
@@ -47,6 +48,10 @@ impl VoxAppConfig {
             }
         };
 
+        let config_path = cli
+            .config_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(CONFIG_DEFAULT_PATH));
         let config = match Config::load(cli.config_path.as_deref()) {
             Ok(config) => config,
             Err(err) => {
@@ -92,6 +97,7 @@ impl VoxAppConfig {
         Self {
             cli,
             config,
+            config_path,
             shader_dir,
             telemetry_dir: paths.telemetry_directory.clone(),
             ui_spirv,

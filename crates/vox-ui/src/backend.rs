@@ -22,9 +22,14 @@ pub struct UiBackend {
     descriptor_pool: vk::DescriptorPool,
     descriptor_set: vk::DescriptorSet,
     sampler: vk::Sampler,
+    icon_sampler: vk::Sampler,
     atlas_image: vk::Image,
     atlas_allocation: Option<vk_mem::Allocation>,
     atlas_view: vk::ImageView,
+    icon_fallback_image: vk::Image,
+    icon_fallback_allocation: Option<vk_mem::Allocation>,
+    icon_array_view: vk::ImageView,
+    owns_icon_array: bool,
     elements_buffer: vk::Buffer,
     elements_allocation: Option<vk_mem::Allocation>,
     mapped_ptr: *mut u8,
@@ -93,6 +98,30 @@ impl UiBackend {
             .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE);
         let sampler = unsafe { setup.device.create_sampler(&sampler_info, None)? };
 
+        let icon_sampler_info = vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::NEAREST)
+            .min_filter(vk::Filter::NEAREST)
+            .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
+            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE);
+        let icon_sampler = unsafe { setup.device.create_sampler(&icon_sampler_info, None)? };
+
+        let (icon_fallback_image, icon_fallback_allocation, icon_array_view, owns_icon_array) =
+            if setup.icon_array_view == vk::ImageView::null() {
+                let (image, allocation, view) = create_fallback_icon_array(
+                    &setup.device,
+                    setup.queue,
+                    upload_pool,
+                    allocator,
+                    setup.on_vram_alloc,
+                    setup.on_vram_free,
+                )?;
+                (image, Some(allocation), view, true)
+            } else {
+                (vk::Image::null(), None, setup.icon_array_view, false)
+            };
+
         let (atlas_image, atlas_allocation, atlas_view) = create_and_upload_atlas_r8(
             &setup.device,
             setup.queue,
@@ -116,6 +145,11 @@ impl UiBackend {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let set_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let set_layout = unsafe {
@@ -131,7 +165,7 @@ impl UiBackend {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 1,
+                descriptor_count: 2,
             },
         ];
         let descriptor_pool_info = vk::DescriptorPoolCreateInfo::default()
@@ -155,6 +189,8 @@ impl UiBackend {
             slot_range,
             sampler,
             atlas_view,
+            icon_sampler,
+            icon_array_view,
         );
 
         let push_constant_ranges = [vk::PushConstantRange {
@@ -255,9 +291,14 @@ impl UiBackend {
             descriptor_pool,
             descriptor_set,
             sampler,
+            icon_sampler,
             atlas_image,
             atlas_allocation: Some(atlas_allocation),
             atlas_view,
+            icon_fallback_image,
+            icon_fallback_allocation,
+            icon_array_view,
+            owns_icon_array,
             elements_buffer,
             elements_allocation: Some(elements_allocation),
             mapped_ptr,
@@ -303,6 +344,8 @@ impl UiBackend {
             self.slot_range,
             self.sampler,
             self.atlas_view,
+            self.icon_sampler,
+            self.icon_array_view,
         );
         Ok(())
     }
@@ -369,8 +412,26 @@ impl UiBackend {
                 .destroy_descriptor_pool(self.descriptor_pool, None);
             self.device
                 .destroy_descriptor_set_layout(self.set_layout, None);
+            self.device.destroy_sampler(self.icon_sampler, None);
             self.device.destroy_sampler(self.sampler, None);
             self.device.destroy_command_pool(self.upload_pool, None);
+        }
+        if self.owns_icon_array {
+            unsafe {
+                if self.icon_array_view != vk::ImageView::null() {
+                    self.device.destroy_image_view(self.icon_array_view, None);
+                    self.icon_array_view = vk::ImageView::null();
+                }
+            }
+            if let Some(mut allocation) = self.icon_fallback_allocation.take() {
+                if let Some(callback) = self.on_vram_free {
+                    callback(allocation_tracking_key(&allocation));
+                }
+                unsafe {
+                    allocator.destroy_image(self.icon_fallback_image, &mut allocation);
+                }
+            }
+            self.icon_fallback_image = vk::Image::null();
         }
         self.destroy_atlas(allocator);
         if let Some(mut allocation) = self.elements_allocation.take() {
@@ -566,6 +627,150 @@ fn create_and_upload_atlas_r8(
     Ok((image, image_allocation, view))
 }
 
+fn create_fallback_icon_array(
+    device: &ash::Device,
+    queue: vk::Queue,
+    upload_pool: vk::CommandPool,
+    allocator: &vk_mem::Allocator,
+    on_vram_alloc: Option<VramAllocCallback>,
+    on_vram_free: Option<VramFreeCallback>,
+) -> Result<(vk::Image, vk_mem::Allocation, vk::ImageView), UiError> {
+    let image_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .extent(vk::Extent3D {
+            width: 1,
+            height: 1,
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    let image_alloc_info = vk_mem::AllocationCreateInfo {
+        usage: vk_mem::MemoryUsage::Auto,
+        ..Default::default()
+    };
+    let (image, image_allocation) =
+        unsafe { allocator.create_image(&image_info, &image_alloc_info)? };
+    let alloc_info = allocator.get_allocation_info(&image_allocation);
+    if let Some(callback) = on_vram_alloc {
+        callback(
+            allocation_tracking_key(&image_allocation),
+            alloc_info.size as usize,
+        );
+    }
+
+    let white_pixel = [255u8, 255, 255, 255];
+    let staging_info = vk::BufferCreateInfo::default()
+        .size(4)
+        .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let staging_alloc_info = vk_mem::AllocationCreateInfo {
+        usage: vk_mem::MemoryUsage::Auto,
+        flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
+            | vk_mem::AllocationCreateFlags::MAPPED,
+        required_flags: vk::MemoryPropertyFlags::HOST_COHERENT,
+        ..Default::default()
+    };
+    let (staging_buffer, mut staging_allocation) =
+        unsafe { allocator.create_buffer(&staging_info, &staging_alloc_info)? };
+    let staging_info_out = allocator.get_allocation_info(&staging_allocation);
+    if let Some(callback) = on_vram_alloc {
+        callback(
+            allocation_tracking_key(&staging_allocation),
+            staging_info_out.size as usize,
+        );
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            white_pixel.as_ptr(),
+            staging_info_out.mapped_data as *mut u8,
+            4,
+        );
+    }
+
+    let cmd_alloc_info = vk::CommandBufferAllocateInfo::default()
+        .command_pool(upload_pool)
+        .level(vk::CommandBufferLevel::PRIMARY)
+        .command_buffer_count(1);
+    let command_buffer = unsafe { device.allocate_command_buffers(&cmd_alloc_info)? }[0];
+    let begin_info = vk::CommandBufferBeginInfo::default()
+        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+    let subresource_range = vk::ImageSubresourceRange::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .base_mip_level(0)
+        .level_count(1)
+        .base_array_layer(0)
+        .layer_count(1);
+    let to_transfer = [vk::ImageMemoryBarrier2::default()
+        .image(image)
+        .subresource_range(subresource_range)
+        .old_layout(vk::ImageLayout::UNDEFINED)
+        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+    let dep_transfer = vk::DependencyInfo::default().image_memory_barriers(&to_transfer);
+    let copy_region = [vk::BufferImageCopy::default()
+        .image_subresource(vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            mip_level: 0,
+            base_array_layer: 0,
+            layer_count: 1,
+        })
+        .image_extent(vk::Extent3D {
+            width: 1,
+            height: 1,
+            depth: 1,
+        })];
+    let to_shader = [vk::ImageMemoryBarrier2::default()
+        .image(image)
+        .subresource_range(subresource_range)
+        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+        .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+        .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+        .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)];
+    let dep_shader = vk::DependencyInfo::default().image_memory_barriers(&to_shader);
+    unsafe {
+        device.begin_command_buffer(command_buffer, &begin_info)?;
+        device.cmd_pipeline_barrier2(command_buffer, &dep_transfer);
+        device.cmd_copy_buffer_to_image(
+            command_buffer,
+            staging_buffer,
+            image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &copy_region,
+        );
+        device.cmd_pipeline_barrier2(command_buffer, &dep_shader);
+        device.end_command_buffer(command_buffer)?;
+        let command_buffers = [command_buffer];
+        let submits = [vk::SubmitInfo::default().command_buffers(&command_buffers)];
+        device.queue_submit(queue, &submits, vk::Fence::null())?;
+        device.queue_wait_idle(queue)?;
+        device.free_command_buffers(upload_pool, &command_buffers);
+    }
+    if let Some(callback) = on_vram_free {
+        callback(allocation_tracking_key(&staging_allocation));
+    }
+    unsafe {
+        allocator.destroy_buffer(staging_buffer, &mut staging_allocation);
+    }
+
+    let view_info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .subresource_range(subresource_range);
+    let view = unsafe { device.create_image_view(&view_info, None)? };
+    Ok((image, image_allocation, view))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn write_descriptor_set(
     device: &ash::Device,
     descriptor_set: vk::DescriptorSet,
@@ -573,6 +778,8 @@ fn write_descriptor_set(
     slot_range: vk::DeviceSize,
     sampler: vk::Sampler,
     atlas_view: vk::ImageView,
+    icon_sampler: vk::Sampler,
+    icon_array_view: vk::ImageView,
 ) {
     let buffer_info = [vk::DescriptorBufferInfo {
         buffer: elements_buffer,
@@ -582,6 +789,11 @@ fn write_descriptor_set(
     let image_info = [vk::DescriptorImageInfo {
         sampler,
         image_view: atlas_view,
+        image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+    }];
+    let icon_image_info = [vk::DescriptorImageInfo {
+        sampler: icon_sampler,
+        image_view: icon_array_view,
         image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
     }];
     let writes = [
@@ -595,6 +807,11 @@ fn write_descriptor_set(
             .dst_binding(1)
             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
             .image_info(&image_info),
+        vk::WriteDescriptorSet::default()
+            .dst_set(descriptor_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&icon_image_info),
     ];
     unsafe {
         device.update_descriptor_sets(&writes, &[]);

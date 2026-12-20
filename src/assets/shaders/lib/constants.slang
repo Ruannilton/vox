@@ -106,11 +106,19 @@ static const uint MAX_LIGHTS_PER_GRID_CELL                  = 256;
 static const uint LIGHT_ID_TABLE_CAPACITY                   = 65536;
 static const uint MAX_DYNAMIC_ENTITY_LIGHTS                 = 1024;
 static const uint LIGHT_STATE_WORDS_PER_FRAME               = 16;
+// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..10 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows)
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_ENABLED            = 1u << 0u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR      = 1u << 1u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT = 1u << 2u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID   = 1u << 3u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG       = 1u << 4u;
+static const uint RENDER_FLAG_LIT                             = 1u << 5u;
+static const uint RENDER_FLAG_SUN_SHADOWS                     = 1u << 6u;
+static const uint RENDER_FLAG_ENTITY_SHADOWS                  = 1u << 7u;
+static const uint RENDER_FLAG_VOXEL_AO                        = 1u << 8u;
+static const uint RENDER_FLAG_DIRECT_GRID                     = 1u << 9u;
+static const uint RENDER_FLAG_GI_BOUNCE_SHADOWS               = 1u << 10u;
+static const uint GRID_DIRECT_MAX_LIGHTS_PER_CELL             = 16u;
 
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;

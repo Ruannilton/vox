@@ -3,6 +3,7 @@ import lighting;
 import rt;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
+[[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
 
 groupshared uint shared_item_offsets[BRICKS_PER_CHUNK];
 groupshared uint shared_surviving_bricks[32];
@@ -683,30 +684,43 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float3 world_position = reconstruct_world_position(pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
     float3 albedo = albedo_roughness_image[pixel].rgb;
 
-    uint flags = uint(rt_globals.viewport_and_flags.w);
-    bool gi_enabled = (flags & 1u) != 0u;
-    uint debug_view = (flags >> 1u) & 3u;
+    float3 final_color;
+    if (COMPOSITE_SPEC_VARIANT == 0u) {
+        float3 emission = global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
+        final_color = light_globals.counts.y == 0u ? (albedo + emission) : float3(0.0);
+    } else {
+        uint flags = uint(rt_globals.viewport_and_flags.w);
+        bool gi_enabled = (flags & 1u) != 0u;
+        uint debug_view = (flags >> 1u) & 3u;
 
-    float maximum_distance = rt_globals.gi_parameters.w;
-    float rt_weight = 0.0;
-    if (gi_enabled && maximum_distance > 0.0) {
-        float camera_distance = length(world_position - push_constants.camera_position);
-        float fade_width = min(16.0, maximum_distance * 0.25);
-        rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
-    }
+        float maximum_distance = rt_globals.gi_parameters.w;
+        float rt_weight = 0.0;
+        if (gi_enabled && maximum_distance > 0.0) {
+            float camera_distance = length(world_position - push_constants.camera_position);
+            float fade_width = min(16.0, maximum_distance * 0.25);
+            rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
+        }
 
-    float ambient_weight = (gi_enabled && debug_view == 0u) ? (1.0 - rt_weight) : 1.0;
-    float3 final_color = shade_surface(world_position, normal, albedo, block_id, pixel, ambient_weight);
+        float ambient_weight = (gi_enabled && debug_view == 0u) ? (1.0 - rt_weight) : 1.0;
+        final_color = shade_surface(
+            world_position,
+            normal,
+            albedo,
+            block_id,
+            pixel,
+            ambient_weight,
+            COMPOSITE_SPEC_VARIANT == 2u);
 
-    float3 indirect_radiance = float3(0.0);
-    if (rt_weight > 0.0 || debug_view == 2u) {
-        indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
-    }
-    if (gi_enabled && debug_view != 1u) {
-        final_color += indirect_radiance * albedo;
-    }
-    if (debug_view == 2u) {
-        final_color = indirect_radiance * albedo;
+        float3 indirect_radiance = float3(0.0);
+        if (gi_enabled && (rt_weight > 0.0 || debug_view == 2u)) {
+            indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
+        }
+        if (gi_enabled && debug_view != 1u) {
+            final_color += indirect_radiance * albedo;
+        }
+        if (debug_view == 2u) {
+            final_color = gi_enabled ? (indirect_radiance * albedo) : float3(0.0);
+        }
     }
 
     int3 highlight_voxel;

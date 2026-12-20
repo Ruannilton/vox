@@ -3,8 +3,10 @@ use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 
 pub const DEFAULT_MAX_ELEMENTS: u32 = 16384;
-// bit 0 = elemento amostra o atlas (R8) como cobertura
+// bit 0 = amostra atlas R8 | bit 1 = triangulo arbitrario (pos_size=xy0/xy1, uv_rect.xy=xy2, reserved=a0|a1<<8|a2<<16) | bit 2 = icone RGBA8 Texture2DArray (reserved=layer)
 pub const FLAG_TEXTURED: u32 = 1 << 0;
+pub const FLAG_TRIANGLE: u32 = 1 << 1;
+pub const FLAG_ICON_ARRAY: u32 = 1 << 2;
 
 pub type VramAllocCallback = fn(usize, usize);
 pub type VramFreeCallback = fn(usize);
@@ -40,6 +42,7 @@ pub struct UiSetup {
     pub frames_in_flight: u32,
     pub max_elements: u32,
     pub spirv: Vec<u8>,
+    pub icon_array_view: vk::ImageView,
     pub on_vram_alloc: Option<VramAllocCallback>,
     pub on_vram_free: Option<VramFreeCallback>,
 }

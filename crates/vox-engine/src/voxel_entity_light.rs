@@ -34,8 +34,8 @@ pub struct VoxelEntityLight {
     pub light_state: GpuBuffer,
     pub light_state_readback: GpuBuffer,
     pub dynamic_entity_lights: GpuBuffer,
-    pub di_reservoirs_a: GpuBuffer,
-    pub di_reservoirs_b: GpuBuffer,
+    pub di_reservoirs_a: Option<GpuBuffer>,
+    pub di_reservoirs_b: Option<GpuBuffer>,
     pub frame_buffers: Vec<EntityLightFrameBuffers>,
     submitted_counts: Vec<u32>,
     pub previous_camera_position: [f32; 3],
@@ -130,12 +130,19 @@ impl VoxelEntityLight {
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
 
-        let (di_reservoirs_a, di_reservoirs_b) =
-            create_reservoir_buffers(gpu, one_time_cmd, extent)?;
+        let (di_reservoirs_a, di_reservoirs_b) = if config.render_features.direct_restir_active() {
+            let (a, b) = create_reservoir_buffers(gpu, one_time_cmd, extent)?;
+            (Some(a), Some(b))
+        } else {
+            (None, None)
+        };
 
-        let mut frame_buffers = Vec::with_capacity(config.frames_in_flight as usize);
-        for _ in 0..config.frames_in_flight {
-            frame_buffers.push(EntityLightFrameBuffers::create(gpu, config)?);
+        let mut frame_buffers = Vec::new();
+        if config.render_features.needs_light_grid() {
+            frame_buffers.reserve(config.frames_in_flight as usize);
+            for _ in 0..config.frames_in_flight {
+                frame_buffers.push(EntityLightFrameBuffers::create(gpu, config)?);
+            }
         }
 
         Ok(Self {
@@ -162,17 +169,68 @@ impl VoxelEntityLight {
         })
     }
 
+    pub fn ensure_buffers(
+        &mut self,
+        gpu: &GpuContext,
+        config: &Config,
+        one_time_cmd: vk::CommandBuffer,
+        extent: vk::Extent2D,
+    ) -> ash::prelude::VkResult<()> {
+        let want_grid = config.render_features.needs_light_grid();
+        let has_grid = !self.frame_buffers.is_empty();
+        if want_grid && !has_grid {
+            self.frame_buffers.reserve(config.frames_in_flight as usize);
+            for _ in 0..config.frames_in_flight {
+                self.frame_buffers
+                    .push(EntityLightFrameBuffers::create(gpu, config)?);
+            }
+            self.history_valid = false;
+        } else if !want_grid && has_grid {
+            for frame in &mut self.frame_buffers {
+                frame.destroy(gpu);
+            }
+            self.frame_buffers.clear();
+            self.history_valid = false;
+        }
+
+        let want_di = config.render_features.direct_restir_active();
+        let has_di = self.di_reservoirs_a.is_some() && self.di_reservoirs_b.is_some();
+        if want_di && !has_di {
+            let (a, b) = create_reservoir_buffers(gpu, one_time_cmd, extent)?;
+            self.di_reservoirs_a = Some(a);
+            self.di_reservoirs_b = Some(b);
+            self.history_valid = false;
+        } else if !want_di && has_di {
+            if let Some(mut b) = self.di_reservoirs_b.take() {
+                b.destroy(gpu);
+            }
+            if let Some(mut a) = self.di_reservoirs_a.take() {
+                a.destroy(gpu);
+            }
+            self.history_valid = false;
+        }
+        Ok(())
+    }
+
     pub fn recreate_screen_buffers(
         &mut self,
         gpu: &GpuContext,
         one_time_cmd: vk::CommandBuffer,
         extent: vk::Extent2D,
     ) -> ash::prelude::VkResult<()> {
-        self.di_reservoirs_b.destroy(gpu);
-        self.di_reservoirs_a.destroy(gpu);
+        if self.di_reservoirs_a.is_none() || self.di_reservoirs_b.is_none() {
+            self.history_valid = false;
+            return Ok(());
+        }
+        if let Some(mut b) = self.di_reservoirs_b.take() {
+            b.destroy(gpu);
+        }
+        if let Some(mut a) = self.di_reservoirs_a.take() {
+            a.destroy(gpu);
+        }
         let (a, b) = create_reservoir_buffers(gpu, one_time_cmd, extent)?;
-        self.di_reservoirs_a = a;
-        self.di_reservoirs_b = b;
+        self.di_reservoirs_a = Some(a);
+        self.di_reservoirs_b = Some(b);
         self.history_valid = false;
         Ok(())
     }
@@ -213,16 +271,30 @@ impl VoxelEntityLight {
     }
 
     pub fn light_addresses(&self, gpu: &GpuContext, frame_slot: u32) -> [u64; 8] {
-        let frame = &self.frame_buffers[frame_slot as usize];
+        let (instances_addr, id_table_addr, grid_headers_addr, grid_indices_addr) =
+            if let Some(frame) = self.frame_buffers.get(frame_slot as usize) {
+                (
+                    frame.instances.device_address(gpu),
+                    frame.id_table.device_address(gpu),
+                    frame.grid_headers.device_address(gpu),
+                    frame.grid_indices.device_address(gpu),
+                )
+            } else {
+                (0, 0, 0, 0)
+            };
         [
             self.light_state.device_address(gpu),
-            frame.instances.device_address(gpu),
+            instances_addr,
             self.dynamic_entity_lights.device_address(gpu),
-            frame.id_table.device_address(gpu),
-            frame.grid_headers.device_address(gpu),
-            frame.grid_indices.device_address(gpu),
-            self.di_reservoirs_a.device_address(gpu),
-            self.di_reservoirs_b.device_address(gpu),
+            id_table_addr,
+            grid_headers_addr,
+            grid_indices_addr,
+            self.di_reservoirs_a
+                .as_ref()
+                .map_or(0, |buffer| buffer.device_address(gpu)),
+            self.di_reservoirs_b
+                .as_ref()
+                .map_or(0, |buffer| buffer.device_address(gpu)),
         ]
     }
 
@@ -231,8 +303,12 @@ impl VoxelEntityLight {
             frame.destroy(gpu);
         }
         self.frame_buffers.clear();
-        self.di_reservoirs_b.destroy(gpu);
-        self.di_reservoirs_a.destroy(gpu);
+        if let Some(mut b) = self.di_reservoirs_b.take() {
+            b.destroy(gpu);
+        }
+        if let Some(mut a) = self.di_reservoirs_a.take() {
+            a.destroy(gpu);
+        }
         self.dynamic_entity_lights.destroy(gpu);
         self.light_state_readback.destroy(gpu);
         self.light_state.destroy(gpu);

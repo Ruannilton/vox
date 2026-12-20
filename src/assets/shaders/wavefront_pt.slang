@@ -383,74 +383,83 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float nee_distance = 0.0;
         bool nee_needs_shadow = false;
 
-        int cell_index = entity_light_grid_cell_from_world(hit_point);
-        if (cell_index >= 0) {
-            uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
-            uint cell_count = header.y;
-            if (cell_count > 0u) {
-                uint base_offset = header.x & 0xFFFFFu;
-                uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
-                uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
-                uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
-                LightInstance instance = entity_light_instances_ptr()[instance_index];
-                uint packed_sample = 0u;
-                float3 sample_point = resolve_light_sample_point(
-                    instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
-                float3 local_radiance;
-                float3 local_direction;
-                float local_distance;
-                evaluate_light_sample(
-                    instance, hit_point, hit_normal, sample_point,
-                    local_radiance, local_direction, local_distance);
-                if (entity_light_luminance(local_radiance) > 1e-5) {
-                    float3 scaled_nee = min(local_radiance * float(cell_count) * hit_albedo, float3(GI_RADIANCE_CLAMP));
-                    bool cast_shadow = (instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u
-                        && shadow_distance_fade(hit_point) > 0.0
-                        && min(max(local_distance - 0.02, 0.0), light_globals.params.x) > 0.02;
-                    if (cast_shadow) {
-                        nee_contrib = scaled_nee;
-                        nee_direction = local_direction;
-                        nee_distance = local_distance;
-                        nee_needs_shadow = true;
-                    } else {
-                        immediate_radiance += scaled_nee;
+        bool bounce_shadows_enabled = (light_globals.counts.z & RENDER_FLAG_GI_BOUNCE_SHADOWS) != 0u;
+        if ((light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_ENABLED) != 0u) {
+            int cell_index = entity_light_grid_cell_from_world(hit_point);
+            if (cell_index >= 0) {
+                uint2 header = entity_light_grid_headers_ptr()[uint(cell_index)];
+                uint cell_count = header.y;
+                if (cell_count > 0u) {
+                    uint base_offset = header.x & 0xFFFFFu;
+                    uint pick_seed = seed ^ 0x9E3779B9u ^ uint(cell_index);
+                    uint pick = entity_light_pcg_hash(pick_seed) % cell_count;
+                    uint instance_index = entity_light_grid_indices_ptr()[base_offset + pick];
+                    LightInstance instance = entity_light_instances_ptr()[instance_index];
+                    uint packed_sample = 0u;
+                    float3 sample_point = resolve_light_sample_point(
+                        instance, hit_point, 0u, true, pick_seed ^ 0x517CC1B7u, packed_sample);
+                    float3 local_radiance;
+                    float3 local_direction;
+                    float local_distance;
+                    evaluate_light_sample(
+                        instance, hit_point, hit_normal, sample_point,
+                        local_radiance, local_direction, local_distance);
+                    if (entity_light_luminance(local_radiance) > 1e-5) {
+                        float3 scaled_nee = min(local_radiance * float(cell_count) * hit_albedo, float3(GI_RADIANCE_CLAMP));
+                        bool cast_shadow = bounce_shadows_enabled
+                            && (instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u
+                            && shadow_distance_fade(hit_point) > 0.0
+                            && min(max(local_distance - 0.02, 0.0), light_globals.params.x) > 0.02;
+                        if (cast_shadow) {
+                            nee_contrib = scaled_nee;
+                            nee_direction = local_direction;
+                            nee_distance = local_distance;
+                            nee_needs_shadow = true;
+                        } else {
+                            immediate_radiance += scaled_nee;
+                        }
                     }
                 }
             }
         }
 
-        radiance_image[half_pixel] = float4(immediate_radiance, 1.0);
+        if (!bounce_shadows_enabled) {
+            immediate_radiance = min(immediate_radiance + sun_contrib, float3(GI_RADIANCE_CLAMP));
+            radiance_image[half_pixel] = float4(immediate_radiance, 1.0);
+        } else {
+            radiance_image[half_pixel] = float4(immediate_radiance, 1.0);
 
-        float nee_lum = nee_needs_shadow ? gi_luminance(nee_contrib) : 0.0;
-        float total_lum = sun_lum + nee_lum;
-        if (total_lum > 1e-6) {
-            bool pick_sun = true;
-            float3 chosen_contrib = sun_contrib;
-            if (sun_lum > 0.0 && nee_lum > 0.0) {
-                float p_sun = sun_lum / total_lum;
-                float rand_val = float(pcg_hash(seed ^ 0xC2B2AE35u)) * (1.0 / 4294967296.0);
-                if (rand_val < p_sun) {
-                    pick_sun = true;
-                    chosen_contrib = min(sun_contrib / max(p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
-                } else {
+            float nee_lum = nee_needs_shadow ? gi_luminance(nee_contrib) : 0.0;
+            float total_lum = sun_lum + nee_lum;
+            if (total_lum > 1e-6) {
+                bool pick_sun = true;
+                float3 chosen_contrib = sun_contrib;
+                if (sun_lum > 0.0 && nee_lum > 0.0) {
+                    float p_sun = sun_lum / total_lum;
+                    float rand_val = float(pcg_hash(seed ^ 0xC2B2AE35u)) * (1.0 / 4294967296.0);
+                    if (rand_val < p_sun) {
+                        pick_sun = true;
+                        chosen_contrib = min(sun_contrib / max(p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
+                    } else {
+                        pick_sun = false;
+                        chosen_contrib = min(nee_contrib / max(1.0 - p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
+                    }
+                } else if (nee_lum > 0.0) {
                     pick_sun = false;
-                    chosen_contrib = min(nee_contrib / max(1.0 - p_sun, 1e-4), float3(GI_RADIANCE_CLAMP));
+                    chosen_contrib = nee_contrib;
                 }
-            } else if (nee_lum > 0.0) {
-                pick_sun = false;
-                chosen_contrib = nee_contrib;
-            }
 
-            shadow_item.origin_x = shadow_origin.x;
-            shadow_item.origin_y = shadow_origin.y;
-            shadow_item.origin_z = shadow_origin.z;
-            shadow_item.oct_dir = pack_oct_dir16(pick_sun ? sun_direction : nee_direction);
-            shadow_item.t_max = pick_sun ? light_globals.params.x : nee_distance;
-            shadow_item.radiance_rgb9e5 = pack_rgb9e5(chosen_contrib);
-            uint shadow_flags = (x_parity != 0u ? WF_FLAG_X_PARITY : 0u)
-                | (pick_sun ? 0u : WF_FLAG_EMITTER_RAY);
-            shadow_item.pixel_and_flags = pack_wf_pixel(uint(half_pixel.x), uint(half_pixel.y), shadow_flags);
-            emitted_shadow = true;
+                shadow_item.origin_x = shadow_origin.x;
+                shadow_item.origin_y = shadow_origin.y;
+                shadow_item.origin_z = shadow_origin.z;
+                shadow_item.oct_dir = pack_oct_dir16(pick_sun ? sun_direction : nee_direction);
+                shadow_item.t_max = pick_sun ? light_globals.params.x : nee_distance;
+                shadow_item.radiance_rgb9e5 = pack_rgb9e5(chosen_contrib);
+                uint shadow_flags = (x_parity != 0u ? WF_FLAG_X_PARITY : 0u)
+                    | (pick_sun ? 0u : WF_FLAG_EMITTER_RAY);
+                shadow_item.pixel_and_flags = pack_wf_pixel(uint(half_pixel.x), uint(half_pixel.y), shadow_flags);
+                emitted_shadow = true;
+            }
         }
     }
 

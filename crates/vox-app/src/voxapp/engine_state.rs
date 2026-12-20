@@ -84,8 +84,13 @@ impl EngineState {
             event_loop,
         )?;
 
-        let voxel_rt =
-            Self::init_voxel_rt(&gpu, &vox_app.shader_dir, swapchain.extent, event_loop)?;
+        let voxel_rt = Self::init_voxel_rt(
+            &gpu,
+            &vox_app.shader_dir,
+            swapchain.extent,
+            vox_app.config.render_features.gi_active(),
+            event_loop,
+        )?;
 
         let telemetry = Self::init_telemetry(
             &gpu,
@@ -112,6 +117,7 @@ impl EngineState {
             event_loop,
             &vox_app.config,
             &vox_app.ui_spirv,
+            voxel_gpu.albedo_palette.view,
         )?;
 
         let voxel_engine =
@@ -270,10 +276,16 @@ impl EngineState {
         gpu: &GpuContext,
         shader_dir: &PathBuf,
         extent: vk::Extent2D,
+        allocate_gi_buffers: bool,
         event_loop: &ActiveEventLoop,
     ) -> Result<VoxelRt, Box<dyn std::error::Error>> {
-        let voxel_rt = match VoxelRt::create(gpu, shader_dir, gpu.frames[0].command_buffer, extent)
-        {
+        let voxel_rt = match VoxelRt::create(
+            gpu,
+            shader_dir,
+            gpu.frames[0].command_buffer,
+            extent,
+            allocate_gi_buffers,
+        ) {
             Ok(rt) => rt,
             Err(err) => {
                 error!("Falha ao inicializar VoxelRt: {}", err);
@@ -333,6 +345,7 @@ impl EngineState {
         event_loop: &ActiveEventLoop,
         config: &Config,
         ui_spirv: &Vec<u8>,
+        icon_array_view: vk::ImageView,
     ) -> Result<UiSystem, Box<dyn std::error::Error>> {
         let ui_system = {
             let allocator_guard = gpu.allocator.lock();
@@ -348,6 +361,7 @@ impl EngineState {
                 frames_in_flight: config.frames_in_flight,
                 max_elements: DEFAULT_MAX_ELEMENTS,
                 spirv: ui_spirv.clone(),
+                icon_array_view,
                 on_vram_alloc: Some(vox_tracy::vram_alloc),
                 on_vram_free: Some(vox_tracy::vram_free),
             };

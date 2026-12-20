@@ -137,7 +137,7 @@ pub struct VoxelGpu {
     pub heavy_mesh_p2_pipeline: vk::Pipeline,
     pub coarse_mesh_pipeline: vk::Pipeline,
     pub coarse_mesh_p2_pipeline: vk::Pipeline,
-    pub composite_pipeline: vk::Pipeline,
+    pub composite_pipelines: [vk::Pipeline; 3],
     pub compute_command_pool: vk::CommandPool,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_pool: vk::CommandPool,
@@ -804,7 +804,7 @@ impl VoxelGpu {
             heavy_mesh_p2_pipeline: vk::Pipeline::null(),
             coarse_mesh_pipeline: vk::Pipeline::null(),
             coarse_mesh_p2_pipeline: vk::Pipeline::null(),
-            composite_pipeline: vk::Pipeline::null(),
+            composite_pipelines: [vk::Pipeline::null(); 3],
             compute_command_pool,
             compute_command_buffers,
             coarse_command_pool,
@@ -863,12 +863,18 @@ impl VoxelGpu {
         gpu: &GpuContext,
         swapchain_format: vk::Format,
     ) -> ash::prelude::VkResult<()> {
-        if self.composite_pipeline != vk::Pipeline::null() {
-            unsafe { gpu.device.destroy_pipeline(self.composite_pipeline, None) };
-            self.composite_pipeline = vk::Pipeline::null();
+        for variant in 0..3 {
+            if self.composite_pipelines[variant] != vk::Pipeline::null() {
+                unsafe { gpu.device.destroy_pipeline(self.composite_pipelines[variant], None) };
+                self.composite_pipelines[variant] = vk::Pipeline::null();
+            }
+            self.composite_pipelines[variant] = create_composite_pipeline(
+                gpu,
+                self.render_shader_module,
+                swapchain_format,
+                variant as u32,
+            )?;
         }
-        self.composite_pipeline =
-            create_composite_pipeline(gpu, self.render_shader_module, swapchain_format)?;
         Ok(())
     }
 
@@ -880,8 +886,13 @@ impl VoxelGpu {
                     .destroy_descriptor_pool(self.descriptor_pool, None);
                 self.descriptor_pool = vk::DescriptorPool::null();
             }
+            for pipeline in &mut self.composite_pipelines {
+                if *pipeline != vk::Pipeline::null() {
+                    gpu.device.destroy_pipeline(*pipeline, None);
+                    *pipeline = vk::Pipeline::null();
+                }
+            }
             for pipeline in [
-                &mut self.composite_pipeline,
                 &mut self.coarse_mesh_p2_pipeline,
                 &mut self.coarse_mesh_pipeline,
                 &mut self.heavy_mesh_p2_pipeline,

@@ -16,11 +16,18 @@ const LIGHT_TORCH_RADIUS: f32 = 14.0;
 const LIGHT_TORCH_COLOR: [f32; 3] = [1.0, 0.75, 0.45];
 const LIGHT_TYPE_POINT: u32 = 0;
 const LIGHT_FLAG_CAST_SHADOWS: u32 = 1 << 4;
+// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..10 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows)
 const ENTITY_LIGHT_GLOBAL_FLAG_ENABLED: u32 = 1 << 0;
 const ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR: u32 = 1 << 1;
 const ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT: u32 = 1 << 2;
 const ENTITY_LIGHT_GLOBAL_FLAG_DI_HISTORY_VALID: u32 = 1 << 3;
 const ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG: u32 = 1 << 4;
+const RENDER_FLAG_LIT: u32 = 1 << 5;
+const RENDER_FLAG_SUN_SHADOWS: u32 = 1 << 6;
+const RENDER_FLAG_ENTITY_SHADOWS: u32 = 1 << 7;
+const RENDER_FLAG_VOXEL_AO: u32 = 1 << 8;
+const RENDER_FLAG_DIRECT_GRID: u32 = 1 << 9;
+const RENDER_FLAG_GI_BOUNCE_SHADOWS: u32 = 1 << 10;
 
 pub fn update_light_globals(
     voxel_gpu: &VoxelGpu,
@@ -45,40 +52,46 @@ pub fn update_light_globals(
     };
 
     entity_light.begin_frame(frame_slot, camera_position);
-    if torch_enabled {
-        // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
-        let torch_meta = LIGHT_TYPE_POINT | LIGHT_FLAG_CAST_SHADOWS | (1u32 << 12);
-        entity_light.submit_entity(
-            frame_slot,
-            LightInstance {
-                position: [
-                    camera_position[0],
-                    camera_position[1] - 0.25,
-                    camera_position[2],
-                ],
-                range: LIGHT_TORCH_RADIUS,
-                color_intensity: [
-                    LIGHT_TORCH_COLOR[0] * 4.5,
-                    LIGHT_TORCH_COLOR[1] * 4.5,
-                    LIGHT_TORCH_COLOR[2] * 4.5,
-                ],
-                packed_meta: torch_meta,
-                param_vec: [0.0, 1.0, 0.0],
-                param_scalar: 0.35,
-                emitter_voxel: [i32::MIN, i32::MIN, i32::MIN],
-                packed_extra: 0,
-            },
-        );
-    }
-    for &instance in dynamic_voxel_lights {
-        entity_light.submit_entity(frame_slot, instance);
+    if config.render_features.needs_light_grid() {
+        if torch_enabled {
+            // bits 0..3 = light_type | bits 4..11 = flags | bits 12..31 = stable_id
+            let torch_meta = LIGHT_TYPE_POINT | LIGHT_FLAG_CAST_SHADOWS | (1u32 << 12);
+            entity_light.submit_entity(
+                frame_slot,
+                LightInstance {
+                    position: [
+                        camera_position[0],
+                        camera_position[1] - 0.25,
+                        camera_position[2],
+                    ],
+                    range: LIGHT_TORCH_RADIUS,
+                    color_intensity: [
+                        LIGHT_TORCH_COLOR[0] * 4.5,
+                        LIGHT_TORCH_COLOR[1] * 4.5,
+                        LIGHT_TORCH_COLOR[2] * 4.5,
+                    ],
+                    packed_meta: torch_meta,
+                    param_vec: [0.0, 1.0, 0.0],
+                    param_scalar: 0.35,
+                    emitter_voxel: [i32::MIN, i32::MIN, i32::MIN],
+                    packed_extra: 0,
+                },
+            );
+        }
+        for &instance in dynamic_voxel_lights {
+            entity_light.submit_entity(frame_slot, instance);
+        }
     }
 
-    let mut entity_light_flags = ENTITY_LIGHT_GLOBAL_FLAG_ENABLED;
-    if config.lighting_direct_restir {
+    let features = config.render_features;
+    let mut entity_light_flags = 0u32;
+    if features.needs_light_grid() {
+        entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_ENABLED;
+    }
+    if features.direct_restir_active() {
         entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR;
     }
-    if config.legacy_block_light {
+    if features.is_lit() && config.legacy_block_light {
         entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT;
     }
     if entity_light.history_valid {
@@ -86,6 +99,24 @@ pub fn update_light_globals(
     }
     if entity_light.history_index != 0 {
         entity_light_flags |= ENTITY_LIGHT_GLOBAL_FLAG_DI_PING_PONG;
+    }
+    if features.is_lit() {
+        entity_light_flags |= RENDER_FLAG_LIT;
+    }
+    if features.sun_shadows_active() {
+        entity_light_flags |= RENDER_FLAG_SUN_SHADOWS;
+    }
+    if features.entity_shadows_active() {
+        entity_light_flags |= RENDER_FLAG_ENTITY_SHADOWS;
+    }
+    if features.voxel_ao_active() {
+        entity_light_flags |= RENDER_FLAG_VOXEL_AO;
+    }
+    if features.direct_grid_active() {
+        entity_light_flags |= RENDER_FLAG_DIRECT_GRID;
+    }
+    if features.gi_bounce_shadows_active() {
+        entity_light_flags |= RENDER_FLAG_GI_BOUNCE_SHADOWS;
     }
 
     let origin_cell = [

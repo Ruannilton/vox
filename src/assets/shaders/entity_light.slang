@@ -98,6 +98,7 @@ void sample_initial_cell_candidate(
     if (out_stable_id != 0u &&
         out_initial_weight_y > 0.0 &&
         shadow_fade > 0.0 &&
+        (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
         (chosen_flags & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
         float ray_limit = min(max(chosen_distance - 0.02, 0.0), light_globals.params.x);
         if (ray_limit > 0.02 &&
@@ -206,6 +207,7 @@ bool try_temporal_reservoir_reuse(
     if (p_hat_temporal > 0.0 &&
         validate_ray &&
         shadow_fade > 0.0 &&
+        (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
         (moved_instance.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
         float ray_limit = min(max(temporal_distance - 0.02, 0.0), light_globals.params.x);
         if (ray_limit > 0.02 &&
@@ -885,7 +887,9 @@ void light_direct_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         if (winner_p_hat > 1e-8) {
             float final_weight = clamp(weight_sum / (float(total_m) * winner_p_hat), 0.0, ENTITY_LIGHT_WEIGHT_CLAMP);
             float visibility = 1.0;
-            if (shadow_fade > 0.0 && (winner.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
+            if (shadow_fade > 0.0 &&
+                (light_globals.counts.z & RENDER_FLAG_ENTITY_SHADOWS) != 0u &&
+                (winner.packed_meta & LIGHT_FLAG_CAST_SHADOWS) != 0u) {
                 float ray_limit = min(max(winner_distance - 0.02, 0.0), light_globals.params.x);
                 if (ray_limit > 0.02 &&
                     trace_occluded_emitter(spatial_ray_origin, winner_direction, ray_limit, own_voxel, winner.emitter_voxel)) {

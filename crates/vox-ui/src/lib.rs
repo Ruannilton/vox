@@ -7,10 +7,10 @@ use winit::event::WindowEvent;
 use winit::window::Window;
 
 pub use backend::UiBackend;
-pub use translator::{make_solid_rect, translate_egui_meshes};
+pub use translator::{make_icon_rect, make_solid_rect, translate_egui_meshes};
 pub use types::{
-    DEFAULT_MAX_ELEMENTS, FLAG_TEXTURED, UiElement, UiError, UiPushConstants, UiRenderInfo,
-    UiSetup, VramAllocCallback, VramFreeCallback,
+    DEFAULT_MAX_ELEMENTS, FLAG_ICON_ARRAY, FLAG_TEXTURED, FLAG_TRIANGLE, UiElement, UiError,
+    UiPushConstants, UiRenderInfo, UiSetup, VramAllocCallback, VramFreeCallback,
 };
 
 pub struct UiSystem {
@@ -21,6 +21,7 @@ pub struct UiSystem {
     max_elements: usize,
     atlas_pixels: Vec<u8>,
     atlas_size: [usize; 2],
+    last_overflowed: bool,
 }
 
 impl UiSystem {
@@ -53,6 +54,7 @@ impl UiSystem {
             max_elements,
             atlas_pixels: vec![255u8],
             atlas_size: [1, 1],
+            last_overflowed: false,
         })
     }
 
@@ -86,7 +88,7 @@ impl UiSystem {
         let primitives = self
             .egui_context
             .tessellate(full_output.shapes, pixels_per_point);
-        let _ = translate_egui_meshes(
+        self.last_overflowed = translate_egui_meshes(
             &primitives,
             pixels_per_point,
             self.max_elements,
@@ -95,9 +97,25 @@ impl UiSystem {
         Ok(())
     }
 
+    pub fn overflowed(&self) -> bool {
+        self.last_overflowed
+    }
+
     pub fn record_draw(&self, command_buffer: vk::CommandBuffer, render_info: UiRenderInfo) {
         self.backend
             .record_draw(command_buffer, render_info, &self.elements);
+    }
+
+    pub fn append_elements(&mut self, extra_elements: &[UiElement]) {
+        let remaining = self.max_elements.saturating_sub(self.elements.len());
+        if extra_elements.len() > remaining {
+            self.last_overflowed = true;
+        }
+        let copy_count = extra_elements.len().min(remaining);
+        if copy_count > 0 {
+            self.elements
+                .extend_from_slice(&extra_elements[..copy_count]);
+        }
     }
 
     pub fn element_count(&self) -> usize {
