@@ -1,7 +1,6 @@
 {
   "name": "cacto",
   "kind": "static",
-  "handler": "core:cacto",
   "random_yaw": true,
   "size": [
     1,

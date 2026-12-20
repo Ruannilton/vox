@@ -333,10 +333,17 @@ pub fn render_scripts_tab(
             .and_then(|s| s.wasm_bytes.as_deref())
             .and_then(|b| inspect_wasm_exports(b).ok());
         let badges = exports.map(|ex| {
-            format!(
-                "memory={} · generate={} · event={} · unload={}",
-                ex.has_memory, ex.has_on_generate, ex.has_on_event, ex.has_on_unload
-            )
+            if is_ecs {
+                format!(
+                    "memory={} · mod_init={} · mod_run_system={}",
+                    ex.has_memory, ex.has_mod_init, ex.has_run_system
+                )
+            } else {
+                format!(
+                    "memory={} · mod_on_generate={}",
+                    ex.has_memory, ex.has_on_generate
+                )
+            }
         });
         let log = selected
             .map(|s| s.last_compile_log.clone())

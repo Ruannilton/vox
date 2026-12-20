@@ -48,11 +48,12 @@ use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
 use crate::ui::viewport_image::{ViewportImageCache, bgra_to_render_image, rgba_to_render_image};
 use crate::voxel_picker::{StructureHistory, VoxelPickHit, VoxelTool};
-use crate::wasm_compiler::{compile_script_to_wasm, starter_template};
+use crate::wasm_compiler::{
+    compile_ecs_script_to_wasm, compile_script_to_wasm, starter_ecs_template, starter_template,
+};
 use crate::wasm_simulator::{
-    SIM_EVENT_SPAWNED, SIM_EVENT_TICK, SIM_EVENT_VOXEL_BROKEN, SIM_EVENT_VOXEL_REPLACED,
-    SimRunContext, StudioWasmSimulator, apply_emitted_to_canvas, apply_mutations_to_canvas,
-    build_block_table,
+    SimEcsContext, SimRunContext, StudioWasmSimulator, apply_emitted_to_canvas,
+    apply_mutations_to_canvas, build_block_table, build_structure_table,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2813,21 +2814,6 @@ impl VoxModStudioApp {
 
     pub fn resolve_selected_structure_wasm(&mut self) -> Result<(Vec<u8>, SimRunContext), String> {
         let table = build_block_table(&self.project);
-        let mut local_voxels = HashMap::new();
-        if let Some(canvas) = self.active_structure_canvas() {
-            for y in 0..canvas.size[1] as i32 {
-                for z in 0..canvas.size[2] as i32 {
-                    for x in 0..canvas.size[0] as i32 {
-                        if let Some(block_name) = canvas.get(x, y, z) {
-                            let block_id = table.id_for_name(block_name);
-                            if block_id != 0 {
-                                local_voxels.insert([x, y, z], block_id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
         let block_ids = table.entries().clone();
         let (handler_opt, context) = match self.selected_structure {
             SelectedStructureKind::Static(idx) => {
@@ -2854,7 +2840,6 @@ impl VoxModStudioApp {
                     seed: self.sim_seed,
                     palette,
                     params: HashMap::new(),
-                    local_voxels,
                     block_ids,
                 };
                 (structure.handler.clone(), ctx)
@@ -2891,7 +2876,6 @@ impl VoxModStudioApp {
                     seed: self.sim_seed,
                     palette,
                     params,
-                    local_voxels,
                     block_ids,
                 };
                 let handler = if structure.handler.trim().is_empty() {
@@ -2981,49 +2965,170 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
+    pub fn resolve_selected_structure_ecs_context(
+        &mut self,
+    ) -> Result<(Vec<Vec<u8>>, SimEcsContext), String> {
+        let block_table = build_block_table(&self.project);
+        let structure_table = build_structure_table(&self.project);
+        let mut local_voxels = HashMap::new();
+        if let Some(canvas) = self.active_structure_canvas() {
+            for y in 0..canvas.size[1] as i32 {
+                for z in 0..canvas.size[2] as i32 {
+                    for x in 0..canvas.size[0] as i32 {
+                        if let Some(block_name) = canvas.get(x, y, z) {
+                            let block_id = block_table.id_for_name(block_name);
+                            if block_id != 0 {
+                                local_voxels.insert([x, y, z], block_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let (structure_name, anchor) = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => {
+                let structure = self
+                    .project
+                    .static_structures
+                    .get(idx)
+                    .ok_or_else(|| "Nenhuma estrutura estática selecionada".to_string())?;
+                (
+                    structure.name.clone(),
+                    [
+                        -structure.anchor_offset[0],
+                        -structure.anchor_offset[1],
+                        -structure.anchor_offset[2],
+                    ],
+                )
+            }
+            SelectedStructureKind::Procedural(idx) => {
+                let structure = self
+                    .project
+                    .procedural_structures
+                    .get(idx)
+                    .ok_or_else(|| "Nenhuma estrutura dinâmica selecionada".to_string())?;
+                (
+                    structure.name.clone(),
+                    [
+                        (structure.max_extents[0] as i32) / 2,
+                        0,
+                        (structure.max_extents[2] as i32) / 2,
+                    ],
+                )
+            }
+        };
+        let structure_id = structure_table.id_for_name(&structure_name);
+        let block_ids = block_table
+            .entries()
+            .iter()
+            .map(|(k, &v)| (k.clone(), u32::from(v)))
+            .collect();
+        let structure_ids = structure_table.entries().clone();
+
+        let target_indices: Vec<usize> = if let Some(idx) = self
+            .project
+            .ecs_scripts
+            .iter()
+            .position(|script| script.name == structure_name)
+        {
+            vec![idx]
+        } else {
+            (0..self.project.ecs_scripts.len()).collect()
+        };
+
+        let mut modules = Vec::new();
+        for idx in target_indices {
+            if self.project.ecs_scripts[idx].wasm_bytes.is_none() {
+                let script = self.project.ecs_scripts[idx].clone();
+                if !script.source.trim().is_empty() {
+                    let compiled =
+                        compile_ecs_script_to_wasm(script.language, &script.name, &script.source);
+                    self.project.ecs_scripts[idx].last_compile_log = compiled.log.clone();
+                    self.project.ecs_scripts[idx].last_compile_ok = Some(compiled.success);
+                    if let Some(bytes) = compiled.wasm_bytes {
+                        self.project.ecs_scripts[idx].wasm_bytes = Some(bytes);
+                    }
+                }
+            }
+            if let Some(bytes) = self.project.ecs_scripts[idx].wasm_bytes.clone() {
+                modules.push(bytes);
+            }
+        }
+        if modules.is_empty() {
+            return Err("Nenhum módulo ECS compilado disponível para simulação".to_string());
+        }
+        Ok((
+            modules,
+            SimEcsContext {
+                structure_id,
+                anchor,
+                rotation_yaw: 0,
+                tick: self.sim_tick_count as u64,
+                seed: self.sim_seed as u64,
+                local_voxels,
+                block_ids,
+                structure_ids,
+            },
+        ))
+    }
+
     pub fn trigger_sim_on_load(&mut self, cx: &mut Context<Self>) {
-        let (wasm_bytes, context) = match self.resolve_selected_structure_wasm() {
+        let (modules, context) = match self.resolve_selected_structure_ecs_context() {
             Ok(pair) => pair,
             Err(err) => {
-                self.push_sim_log(format!("on_load: {}", err));
+                self.push_sim_log(format!("on_spawn: {}", err));
                 self.status_message = err;
                 cx.notify();
                 return;
             }
         };
-        let anchor = context.anchor;
+        let payload = vox_mod_abi::StructureLifecycleMessage {
+            structure_id: context.structure_id,
+            instance_index: 0,
+            instance_generation: 1,
+            rotation_yaw: context.rotation_yaw,
+            anchor_x: context.anchor[0],
+            anchor_y: context.anchor[1],
+            anchor_z: context.anchor[2],
+            reserved: 0,
+        };
         let _ = self.ensure_sim_canvas();
         let Some(simulator) = self.wasm_simulator.as_ref() else {
             return;
         };
-        match simulator.run_event(&wasm_bytes, context, SIM_EVENT_SPAWNED, anchor, 0, 0) {
-            Ok(output) => {
-                let table = build_block_table(&self.project);
-                let applied = if let Some(canvas) = self.sim_canvas.as_mut() {
-                    apply_mutations_to_canvas(canvas, &output.world_mutations, &table)
-                } else {
-                    0
-                };
-                for log in output.logs {
-                    self.push_sim_log(log);
+        let table = build_block_table(&self.project);
+        let mut total_applied = 0usize;
+        let mut all_logs = Vec::new();
+        for wasm_bytes in &modules {
+            match simulator.run_ecs_messages(
+                wasm_bytes,
+                context.clone(),
+                &[(
+                    vox_mod_abi::MESSAGE_STRUCTURE_SPAWNED,
+                    bytemuck::bytes_of(&payload).to_vec(),
+                )],
+            ) {
+                Ok(output) => {
+                    if let Some(canvas) = self.sim_canvas.as_mut() {
+                        total_applied +=
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                    }
+                    all_logs.extend(output.logs);
                 }
-                if let Some(delay_ms) = output.scheduled_tick_delay_ms {
-                    self.push_sim_log(format!("on_load: agendou tick em {} ms", delay_ms));
-                }
-                self.push_sim_log(format!("on_load: {} mutacao(oes) aplicadas", applied));
-                self.status_message = format!("on_load executado ({} mutacoes)", applied);
-                self.structure_preview_dirty = true;
-            }
-            Err(err) => {
-                self.push_sim_log(format!("on_load ERRO: {}", err));
-                self.status_message = format!("Erro on_load: {}", err);
+                Err(err) => all_logs.push(format!("on_spawn ERRO: {}", err)),
             }
         }
+        for log in all_logs {
+            self.push_sim_log(log);
+        }
+        self.push_sim_log(format!("on_spawn: {} mutação(ões) aplicadas", total_applied));
+        self.status_message = format!("on_spawn executado ({} mutações)", total_applied);
+        self.structure_preview_dirty = true;
         cx.notify();
     }
 
     pub fn trigger_sim_tick_once(&mut self, cx: &mut Context<Self>) {
-        let (wasm_bytes, context) = match self.resolve_selected_structure_wasm() {
+        let (modules, context) = match self.resolve_selected_structure_ecs_context() {
             Ok(pair) => pair,
             Err(err) => {
                 self.sim_tick_playing = false;
@@ -3034,37 +3139,40 @@ impl VoxModStudioApp {
                 return;
             }
         };
-        let anchor = context.anchor;
         let _ = self.ensure_sim_canvas();
         let Some(simulator) = self.wasm_simulator.as_ref() else {
             return;
         };
-        match simulator.run_event(&wasm_bytes, context, SIM_EVENT_TICK, anchor, 0, 0) {
-            Ok(output) => {
-                let table = build_block_table(&self.project);
-                let applied = if let Some(canvas) = self.sim_canvas.as_mut() {
-                    apply_mutations_to_canvas(canvas, &output.world_mutations, &table)
-                } else {
-                    0
-                };
-                self.sim_tick_count += 1;
-                for log in output.logs {
-                    self.push_sim_log(log);
+        let table = build_block_table(&self.project);
+        let mut total_applied = 0usize;
+        let mut all_logs = Vec::new();
+        for wasm_bytes in &modules {
+            match simulator.run_ecs_tick(wasm_bytes, context.clone()) {
+                Ok(output) => {
+                    if let Some(canvas) = self.sim_canvas.as_mut() {
+                        total_applied +=
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                    }
+                    all_logs.extend(output.logs);
                 }
-                if applied > 0 {
-                    self.push_sim_log(format!(
-                        "tick #{}: {} mutacao(oes)",
-                        self.sim_tick_count, applied
-                    ));
-                    self.structure_preview_dirty = true;
+                Err(err) => {
+                    self.sim_tick_playing = false;
+                    self.sim_tick_generation += 1;
+                    all_logs.push(format!("on_tick ERRO: {}", err));
+                    self.status_message = format!("Erro on_tick: {}", err);
                 }
             }
-            Err(err) => {
-                self.sim_tick_playing = false;
-                self.sim_tick_generation += 1;
-                self.push_sim_log(format!("on_tick ERRO: {}", err));
-                self.status_message = format!("Erro on_tick: {}", err);
-            }
+        }
+        self.sim_tick_count += 1;
+        for log in all_logs {
+            self.push_sim_log(log);
+        }
+        if total_applied > 0 {
+            self.push_sim_log(format!(
+                "tick #{}: {} mutação(ões)",
+                self.sim_tick_count, total_applied
+            ));
+            self.structure_preview_dirty = true;
         }
         cx.notify();
     }
@@ -3235,26 +3343,58 @@ impl VoxModStudioApp {
             "on_broken [{}, {}, {}] (id={})",
             coord[0], coord[1], coord[2], old_block_id
         ));
-        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm()
+        if let Ok((modules, context)) = self.resolve_selected_structure_ecs_context()
             && let Some(simulator) = self.wasm_simulator.as_ref()
         {
-            match simulator.run_event(
-                &wasm_bytes,
-                context,
-                SIM_EVENT_VOXEL_BROKEN,
-                coord,
-                old_block_id,
-                0,
-            ) {
-                Ok(output) => {
-                    if let Some(canvas) = self.sim_canvas.as_mut() {
-                        apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+            let structure_msg = vox_mod_abi::StructureVoxelEventMessage {
+                structure_id: context.structure_id,
+                instance_index: 0,
+                instance_generation: 1,
+                rotation_yaw: context.rotation_yaw,
+                anchor_x: context.anchor[0],
+                anchor_y: context.anchor[1],
+                anchor_z: context.anchor[2],
+                voxel_x: coord[0],
+                voxel_y: coord[1],
+                voxel_z: coord[2],
+                old_block_id: u32::from(old_block_id),
+                new_block_id: 0,
+            };
+            let block_msg = vox_mod_abi::BlockChangedMessage {
+                x: coord[0],
+                y: coord[1],
+                z: coord[2],
+                old_block_id: u32::from(old_block_id),
+                new_block_id: 0,
+                reserved: 0,
+            };
+            let mut all_logs = Vec::new();
+            for wasm_bytes in &modules {
+                match simulator.run_ecs_messages(
+                    wasm_bytes,
+                    context.clone(),
+                    &[
+                        (
+                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_BROKEN,
+                            bytemuck::bytes_of(&structure_msg).to_vec(),
+                        ),
+                        (
+                            vox_mod_abi::MESSAGE_BLOCK_BROKEN,
+                            bytemuck::bytes_of(&block_msg).to_vec(),
+                        ),
+                    ],
+                ) {
+                    Ok(output) => {
+                        if let Some(canvas) = self.sim_canvas.as_mut() {
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                        }
+                        all_logs.extend(output.logs);
                     }
-                    for log in output.logs {
-                        self.push_sim_log(log);
-                    }
+                    Err(err) => all_logs.push(format!("on_broken ERRO: {}", err)),
                 }
-                Err(err) => self.push_sim_log(format!("on_broken ERRO: {}", err)),
+            }
+            for log in all_logs {
+                self.push_sim_log(log);
             }
         }
         self.structure_preview_dirty = true;
@@ -3346,26 +3486,58 @@ impl VoxModStudioApp {
             "on_replaced [{}, {}, {}] ({} -> {})",
             coord[0], coord[1], coord[2], old_block_id, brush_name
         ));
-        if let Ok((wasm_bytes, context)) = self.resolve_selected_structure_wasm()
+        if let Ok((modules, context)) = self.resolve_selected_structure_ecs_context()
             && let Some(simulator) = self.wasm_simulator.as_ref()
         {
-            match simulator.run_event(
-                &wasm_bytes,
-                context,
-                SIM_EVENT_VOXEL_REPLACED,
-                coord,
-                old_block_id,
-                new_block_id,
-            ) {
-                Ok(output) => {
-                    if let Some(canvas) = self.sim_canvas.as_mut() {
-                        apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+            let structure_msg = vox_mod_abi::StructureVoxelEventMessage {
+                structure_id: context.structure_id,
+                instance_index: 0,
+                instance_generation: 1,
+                rotation_yaw: context.rotation_yaw,
+                anchor_x: context.anchor[0],
+                anchor_y: context.anchor[1],
+                anchor_z: context.anchor[2],
+                voxel_x: coord[0],
+                voxel_y: coord[1],
+                voxel_z: coord[2],
+                old_block_id: u32::from(old_block_id),
+                new_block_id: u32::from(new_block_id),
+            };
+            let block_msg = vox_mod_abi::BlockChangedMessage {
+                x: coord[0],
+                y: coord[1],
+                z: coord[2],
+                old_block_id: u32::from(old_block_id),
+                new_block_id: u32::from(new_block_id),
+                reserved: 0,
+            };
+            let mut all_logs = Vec::new();
+            for wasm_bytes in &modules {
+                match simulator.run_ecs_messages(
+                    wasm_bytes,
+                    context.clone(),
+                    &[
+                        (
+                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_REPLACED,
+                            bytemuck::bytes_of(&structure_msg).to_vec(),
+                        ),
+                        (
+                            vox_mod_abi::MESSAGE_BLOCK_PLACED,
+                            bytemuck::bytes_of(&block_msg).to_vec(),
+                        ),
+                    ],
+                ) {
+                    Ok(output) => {
+                        if let Some(canvas) = self.sim_canvas.as_mut() {
+                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
+                        }
+                        all_logs.extend(output.logs);
                     }
-                    for log in output.logs {
-                        self.push_sim_log(log);
-                    }
+                    Err(err) => all_logs.push(format!("on_replaced ERRO: {}", err)),
                 }
-                Err(err) => self.push_sim_log(format!("on_replaced ERRO: {}", err)),
+            }
+            for log in all_logs {
+                self.push_sim_log(log);
             }
         }
         self.structure_preview_dirty = true;
@@ -3446,6 +3618,72 @@ impl VoxModStudioApp {
         }
         self.mark_project_dirty();
         self.status_message = format!("Script '{}' associado a estrutura", canonical);
+        cx.notify();
+    }
+
+    pub fn open_or_create_ecs_script_for_selected_structure(
+        &mut self,
+        language: ScriptLanguage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_name = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self
+                .project
+                .static_structures
+                .get(idx)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "estrutura_ecs".to_string()),
+            SelectedStructureKind::Procedural(idx) => self
+                .project
+                .procedural_structures
+                .get(idx)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "estrutura_ecs".to_string()),
+        };
+        let sanitized: String = raw_name
+            .to_lowercase()
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let script_name = if sanitized.is_empty() {
+            "estrutura_ecs".to_string()
+        } else {
+            sanitized
+        };
+
+        let script_index = if let Some(existing) = self
+            .project
+            .ecs_scripts
+            .iter()
+            .position(|script| script.name == script_name || script.name == raw_name)
+        {
+            existing
+        } else {
+            let source = starter_ecs_template(language, &script_name);
+            self.project.ecs_scripts.push(ScriptAsset {
+                name: script_name.clone(),
+                language,
+                source,
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            });
+            self.mark_project_dirty();
+            self.project.ecs_scripts.len() - 1
+        };
+
+        self.script_editor_mode = ScriptEditorMode::EcsWasm;
+        self.selected_script_index = script_index;
+        self.sync_script_editor(window, cx);
+        self.active_tab = StudioTab::Scripts;
+        self.status_message = format!("Módulo ECS '{}' aberto", script_name);
         cx.notify();
     }
 

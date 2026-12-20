@@ -9,27 +9,30 @@ use bevy_ecs::prelude::{
     Commands, Entity, IntoScheduleConfigs, Local, Res, ResMut, Resource, Schedule, World,
 };
 use bevy_ecs::ptr::OwningPtr;
-use bevy_ecs::system::{IntoSystem, ParamBuilder, QueryParamBuilder, SystemParamBuilder, SystemState};
+use bevy_ecs::system::{
+    IntoSystem, ParamBuilder, QueryParamBuilder, SystemParamBuilder, SystemState,
+};
 use bevy_ecs::world::FilteredEntityMut;
 use parking_lot::Mutex;
 use thiserror::Error;
 use tracing::{error, info, warn};
 use vox_mod_abi::{
-    ABI_VERSION, BatchColumnDesc, BatchHeader, CMD_ALIGNMENT, CMD_OP_DESPAWN,
-    CMD_OP_EMIT_MESSAGE, CMD_OP_INSERT, CMD_OP_QUEUE_VOXEL_EDIT, CMD_OP_REMOVE, CMD_OP_SPAWN,
-    COLUMN_ACCESS_READ, COLUMN_ACCESS_WITH, COLUMN_ACCESS_WITHOUT, COLUMN_ACCESS_WRITE,
-    COMPONENT_DYNAMIC_VOXEL_LIGHT, COMPONENT_LAST_SIMULATED_TICK, COMPONENT_PLAYER_TAG,
-    COMPONENT_TRANSFORM, COMPONENT_VELOCITY, COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION,
-    CommandHeader, ENTITY_TARGET_TEMP, EntityId, EventRecordHeader, FrameHeader,
-    INVALID_BLOCK_ID, INVALID_ENTITY_BITS, INVALID_SURFACE_Y, MAX_QUERY_COLUMNS,
-    MESSAGE_BLOCK_BROKEN, MESSAGE_BLOCK_PLACED, MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED,
+    ABI_VERSION, BatchColumnDesc, BatchHeader, CMD_ALIGNMENT, CMD_OP_DESPAWN, CMD_OP_EMIT_MESSAGE,
+    CMD_OP_INSERT, CMD_OP_QUEUE_VOXEL_EDIT, CMD_OP_REMOVE, CMD_OP_SPAWN, COLUMN_ACCESS_READ,
+    COLUMN_ACCESS_WITH, COLUMN_ACCESS_WITHOUT, COLUMN_ACCESS_WRITE, COMPONENT_DYNAMIC_VOXEL_LIGHT,
+    COMPONENT_LAST_SIMULATED_TICK, COMPONENT_PLAYER_TAG, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
+    COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, CommandHeader, ENTITY_TARGET_TEMP,
+    EntityId, EventRecordHeader, FrameHeader, INVALID_BLOCK_ID, INVALID_ENTITY_BITS,
+    INVALID_STRUCTURE_ID, INVALID_SURFACE_Y, MAX_QUERY_COLUMNS, MESSAGE_BLOCK_BROKEN,
+    MESSAGE_BLOCK_PLACED, MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED, MESSAGE_STRUCTURE_SPAWNED,
+    MESSAGE_STRUCTURE_UNLOADED, MESSAGE_STRUCTURE_VOXEL_BROKEN, MESSAGE_STRUCTURE_VOXEL_REPLACED,
     SCRATCH_ALIGNMENT, STAGE_FIXED_CUSTOM_INTERVAL, STAGE_FIXED_EVERY_TICK, STAGE_FIXED_FAST,
     STAGE_FIXED_MEDIUM, STAGE_FIXED_SLOW, STAGE_FIXED_VERY_SLOW, STAGE_POST_FIXED,
     VoxelCoordBatchEntry,
 };
 use wasmtime::{
-    Caller, Config, Engine, ExternType, Linker, Memory, Store, StoreLimits,
-    StoreLimitsBuilder, TypedFunc,
+    Caller, Config, Engine, ExternType, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder,
+    TypedFunc,
 };
 
 use crate::ecs::{PendingWorldCommands, PlayerTag, Transform, Velocity};
@@ -233,6 +236,10 @@ impl Default for DynamicMessageBus {
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_LOADED, 16, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_UNLOADED, 16, 4);
+        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
+        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
+        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
+        let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
         bus
     }
 }
@@ -279,7 +286,10 @@ impl DynamicMessageBus {
 
     pub fn rotate_frame(&mut self) {
         self.current_frame_records.clear();
-        std::mem::swap(&mut self.current_frame_records, &mut self.next_frame_records);
+        std::mem::swap(
+            &mut self.current_frame_records,
+            &mut self.next_frame_records,
+        );
     }
 
     pub fn pack_for_handles(&self, wanted_handles: &[(u32, u32)], out: &mut [u8]) -> usize {
@@ -330,6 +340,9 @@ pub struct MirrorHandle(pub Arc<Mutex<MirrorManager>>);
 
 #[derive(Resource, Clone, Default)]
 pub struct BlockNameLookup(pub Arc<HashMap<String, u32>>);
+
+#[derive(Resource, Clone, Default)]
+pub struct StructureNameLookup(pub Arc<HashMap<String, u32>>);
 
 #[derive(Clone, Debug)]
 struct PendingComponentDecl {
@@ -383,6 +396,7 @@ struct WasmEcsHostState {
     queued_voxel_edits: Vec<([i32; 3], u32)>,
     mirror: Option<Arc<Mutex<MirrorManager>>>,
     block_names: Arc<HashMap<String, u32>>,
+    structure_names: Arc<HashMap<String, u32>>,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
     init_error: Option<String>,
 }
@@ -469,6 +483,10 @@ impl WasmEcsManager {
             .get_resource::<BlockNameLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
             .unwrap_or_default();
+        let structure_names = world
+            .get_resource::<StructureNameLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
 
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.config.max_memory_bytes)
@@ -487,6 +505,7 @@ impl WasmEcsManager {
             queued_voxel_edits: Vec::new(),
             mirror,
             block_names,
+            structure_names,
             voxel_entity_snapshot: None,
             init_error: None,
         };
@@ -508,11 +527,11 @@ impl WasmEcsManager {
                     message: error.to_string(),
                 })?;
 
-        let memory = instance
-            .get_memory(&mut store, "memory")
-            .ok_or_else(|| WasmEcsError::MissingMemory {
+        let memory = instance.get_memory(&mut store, "memory").ok_or_else(|| {
+            WasmEcsError::MissingMemory {
                 module: label.clone(),
-            })?;
+            }
+        })?;
 
         let abi_fn = instance
             .get_typed_func::<(), u32>(&mut store, "mod_abi_version")
@@ -544,9 +563,23 @@ impl WasmEcsManager {
         let frame_ptr = call_u32_export(&instance, &mut store, &label, "mod_frame_ptr")?;
 
         let mem_len = memory.data_size(&store);
-        validate_buffer_range(&label, "SCRATCH_BUF", scratch_ptr, scratch_cap, SCRATCH_ALIGNMENT, mem_len)?;
+        validate_buffer_range(
+            &label,
+            "SCRATCH_BUF",
+            scratch_ptr,
+            scratch_cap,
+            SCRATCH_ALIGNMENT,
+            mem_len,
+        )?;
         validate_buffer_range(&label, "CMD_BUF", cmd_ptr, cmd_cap, CMD_ALIGNMENT, mem_len)?;
-        validate_buffer_range(&label, "EVENT_BUF", event_ptr, event_cap, CMD_ALIGNMENT, mem_len)?;
+        validate_buffer_range(
+            &label,
+            "EVENT_BUF",
+            event_ptr,
+            event_cap,
+            CMD_ALIGNMENT,
+            mem_len,
+        )?;
         validate_buffer_range(
             &label,
             "FRAME_HEADER",
@@ -600,19 +633,21 @@ impl WasmEcsManager {
         }
 
         let mut local_to_global_component = HashMap::new();
-        world.resource_scope(|world, mut registry: bevy_ecs::prelude::Mut<ComponentRegistry>| {
-            for (index, decl) in pending_components.iter().enumerate() {
-                let local_handle = index as u32 + 1;
-                let registered = registry
-                    .register_or_resolve(world, &decl.name, decl.size, decl.align)
-                    .map_err(|message| WasmEcsError::InitFailed {
-                        module: label.clone(),
-                        message,
-                    })?;
-                local_to_global_component.insert(local_handle, registered);
-            }
-            Ok::<(), WasmEcsError>(())
-        })?;
+        world.resource_scope(
+            |world, mut registry: bevy_ecs::prelude::Mut<ComponentRegistry>| {
+                for (index, decl) in pending_components.iter().enumerate() {
+                    let local_handle = index as u32 + 1;
+                    let registered = registry
+                        .register_or_resolve(world, &decl.name, decl.size, decl.align)
+                        .map_err(|message| WasmEcsError::InitFailed {
+                            module: label.clone(),
+                            message,
+                        })?;
+                    local_to_global_component.insert(local_handle, registered);
+                }
+                Ok::<(), WasmEcsError>(())
+            },
+        )?;
 
         let mut local_to_global_message = HashMap::new();
         {
@@ -780,140 +815,51 @@ fn schedule_dynamic_system(
         )
             .build_state(world);
         let built = state.build_system(
-                move |mut query: bevy_ecs::prelude::Query<FilteredEntityMut>,
-                      mut commands: Commands,
-                      frame_ctx: Res<WasmFrameContext>,
-                      mut message_bus: ResMut<DynamicMessageBus>,
-                      mut pending_world: ResMut<PendingWorldCommands>,
-                      registry: Res<ComponentRegistry>,
-                      voxel_index: Option<Res<VoxelEntityIndex>>,
-                      mut scratch: Local<HostBatchScratch>| {
-                    let mut instance = mod_arc.lock();
-                    if instance.quarantined {
-                        return;
-                    }
-                    write_frame_header(&mut instance, *frame_ctx);
-                    let event_bytes_len = pack_events_into_guest(
-                        &mut instance,
-                        &message_bus,
-                        &resolved_msg_reads,
-                    );
-
-                    scratch.entities.clear();
-                    for entity_mut in query.iter() {
-                        scratch.entities.push(entity_mut.id());
-                    }
-
-                    let total_entities = scratch.entities.len();
-                    let mut start = 0usize;
-                    while start < total_entities || (total_entities == 0 && start == 0) {
-                        let end = if total_entities == 0 {
-                            0
-                        } else {
-                            (start + batch_capacity).min(total_entities)
-                        };
-                        let batch_entities = &scratch.entities[start..end];
-
-                        let packed = {
-                            let _pack_zone = vox_tracy::zone_span("wasm_ecs_pack_soa");
-                            pack_soa_batch(
-                                &mut instance,
-                                &mut query,
-                                batch_entities,
-                                wants_entity,
-                                &resolved_cols,
-                                event_bytes_len,
-                            )
-                        };
-
-                        if !packed {
-                            break;
-                        }
-
-                        if let Some(ref idx) = voxel_index {
-                            let ptr: *const VoxelEntityIndex = &**idx;
-                            instance.store.data_mut().voxel_entity_snapshot = Some(ptr);
-                        }
-
-                        let _ = instance.store.set_fuel(fuel_per_tick);
-                        let run_result = {
-                            let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
-                            let scratch_ptr = instance.scratch_ptr;
-                            let run_fn = instance.run_system.clone();
-                            run_fn.call(&mut instance.store, (system_id, scratch_ptr))
-                        };
-
-                        instance.store.data_mut().voxel_entity_snapshot = None;
-
-                        match run_result {
-                            Ok(cmd_len) => {
-                                {
-                                    let _wb_zone = vox_tracy::zone_span("wasm_ecs_writeback");
-                                    writeback_soa_batch(
-                                        &mut instance,
-                                        &mut query,
-                                        batch_entities,
-                                        &resolved_cols,
-                                    );
-                                }
-                                drain_guest_commands(
-                                    &mut instance,
-                                    cmd_len,
-                                    &mut commands,
-                                    &mut message_bus,
-                                    &mut pending_world,
-                                    &registry,
-                                );
-                            }
-                            Err(error) => {
-                                quarantine_mod(&mut instance, system_id, &error.to_string());
-                                break;
-                            }
-                        }
-
-                        if total_entities == 0 {
-                            break;
-                        }
-                        start = end;
-                    }
-                },
-            );
-        Box::new(built)
-    } else {
-        let built = IntoSystem::into_system(
-            move |mut commands: Commands,
+            move |mut query: bevy_ecs::prelude::Query<FilteredEntityMut>,
+                  mut commands: Commands,
                   frame_ctx: Res<WasmFrameContext>,
                   mut message_bus: ResMut<DynamicMessageBus>,
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
-                  voxel_index: Option<Res<VoxelEntityIndex>>| {
-                    let mut instance = mod_arc.lock();
-                    if instance.quarantined {
-                        return;
-                    }
-                    write_frame_header(&mut instance, *frame_ctx);
-                    let event_bytes_len = pack_events_into_guest(
-                        &mut instance,
-                        &message_bus,
-                        &resolved_msg_reads,
-                    );
-                    let header = BatchHeader {
-                        entity_count: 0,
-                        column_count: 0,
-                        entities_offset: 0,
-                        event_bytes_len: event_bytes_len as u32,
-                        columns: [BatchColumnDesc::default(); MAX_QUERY_COLUMNS],
+                  voxel_index: Option<Res<VoxelEntityIndex>>,
+                  mut scratch: Local<HostBatchScratch>| {
+                let mut instance = mod_arc.lock();
+                if instance.quarantined {
+                    return;
+                }
+                write_frame_header(&mut instance, *frame_ctx);
+                let event_bytes_len =
+                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads);
+
+                scratch.entities.clear();
+                for entity_mut in query.iter() {
+                    scratch.entities.push(entity_mut.id());
+                }
+
+                let total_entities = scratch.entities.len();
+                let mut start = 0usize;
+                while start < total_entities || (total_entities == 0 && start == 0) {
+                    let end = if total_entities == 0 {
+                        0
+                    } else {
+                        (start + batch_capacity).min(total_entities)
                     };
-                    let scratch_ptr = instance.scratch_ptr as usize;
-                    let WasmModInstance {
-                        store,
-                        memory,
-                        ..
-                    } = &mut *instance;
-                    let mem = memory.data_mut(&mut *store);
-                    if scratch_ptr + size_of::<BatchHeader>() <= mem.len() {
-                        mem[scratch_ptr..scratch_ptr + size_of::<BatchHeader>()]
-                            .copy_from_slice(bytemuck::bytes_of(&header));
+                    let batch_entities = &scratch.entities[start..end];
+
+                    let packed = {
+                        let _pack_zone = vox_tracy::zone_span("wasm_ecs_pack_soa");
+                        pack_soa_batch(
+                            &mut instance,
+                            &mut query,
+                            batch_entities,
+                            wants_entity,
+                            &resolved_cols,
+                            event_bytes_len,
+                        )
+                    };
+
+                    if !packed {
+                        break;
                     }
 
                     if let Some(ref idx) = voxel_index {
@@ -924,14 +870,24 @@ fn schedule_dynamic_system(
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
                         let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
-                        let scratch_ptr_u32 = instance.scratch_ptr;
+                        let scratch_ptr = instance.scratch_ptr;
                         let run_fn = instance.run_system.clone();
-                        run_fn.call(&mut instance.store, (system_id, scratch_ptr_u32))
+                        run_fn.call(&mut instance.store, (system_id, scratch_ptr))
                     };
+
                     instance.store.data_mut().voxel_entity_snapshot = None;
 
                     match run_result {
                         Ok(cmd_len) => {
+                            {
+                                let _wb_zone = vox_tracy::zone_span("wasm_ecs_writeback");
+                                writeback_soa_batch(
+                                    &mut instance,
+                                    &mut query,
+                                    batch_entities,
+                                    &resolved_cols,
+                                );
+                            }
                             drain_guest_commands(
                                 &mut instance,
                                 cmd_len,
@@ -943,10 +899,79 @@ fn schedule_dynamic_system(
                         }
                         Err(error) => {
                             quarantine_mod(&mut instance, system_id, &error.to_string());
+                            break;
                         }
                     }
-                },
-            );
+
+                    if total_entities == 0 {
+                        break;
+                    }
+                    start = end;
+                }
+            },
+        );
+        Box::new(built)
+    } else {
+        let built = IntoSystem::into_system(
+            move |mut commands: Commands,
+                  frame_ctx: Res<WasmFrameContext>,
+                  mut message_bus: ResMut<DynamicMessageBus>,
+                  mut pending_world: ResMut<PendingWorldCommands>,
+                  registry: Res<ComponentRegistry>,
+                  voxel_index: Option<Res<VoxelEntityIndex>>| {
+                let mut instance = mod_arc.lock();
+                if instance.quarantined {
+                    return;
+                }
+                write_frame_header(&mut instance, *frame_ctx);
+                let event_bytes_len =
+                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads);
+                let header = BatchHeader {
+                    entity_count: 0,
+                    column_count: 0,
+                    entities_offset: 0,
+                    event_bytes_len: event_bytes_len as u32,
+                    columns: [BatchColumnDesc::default(); MAX_QUERY_COLUMNS],
+                };
+                let scratch_ptr = instance.scratch_ptr as usize;
+                let WasmModInstance { store, memory, .. } = &mut *instance;
+                let mem = memory.data_mut(&mut *store);
+                if scratch_ptr + size_of::<BatchHeader>() <= mem.len() {
+                    mem[scratch_ptr..scratch_ptr + size_of::<BatchHeader>()]
+                        .copy_from_slice(bytemuck::bytes_of(&header));
+                }
+
+                if let Some(ref idx) = voxel_index {
+                    let ptr: *const VoxelEntityIndex = &**idx;
+                    instance.store.data_mut().voxel_entity_snapshot = Some(ptr);
+                }
+
+                let _ = instance.store.set_fuel(fuel_per_tick);
+                let run_result = {
+                    let _run_zone = vox_tracy::zone_span("wasm_ecs_run_system");
+                    let scratch_ptr_u32 = instance.scratch_ptr;
+                    let run_fn = instance.run_system.clone();
+                    run_fn.call(&mut instance.store, (system_id, scratch_ptr_u32))
+                };
+                instance.store.data_mut().voxel_entity_snapshot = None;
+
+                match run_result {
+                    Ok(cmd_len) => {
+                        drain_guest_commands(
+                            &mut instance,
+                            cmd_len,
+                            &mut commands,
+                            &mut message_bus,
+                            &mut pending_world,
+                            &registry,
+                        );
+                    }
+                    Err(error) => {
+                        quarantine_mod(&mut instance, system_id, &error.to_string());
+                    }
+                }
+            },
+        );
         Box::new(built)
     };
 
@@ -1266,7 +1291,9 @@ fn drain_guest_commands(
                     target_kind,
                     target_id,
                 } => {
-                    if let Some(entity) = resolve_target_entity(world, &temp_entities, target_kind, target_id) {
+                    if let Some(entity) =
+                        resolve_target_entity(world, &temp_entities, target_kind, target_id)
+                    {
                         let _ = world.despawn(entity);
                     }
                 }
@@ -1277,7 +1304,8 @@ fn drain_guest_commands(
                     layout,
                     bytes,
                 } => {
-                    if let Some(entity) = resolve_target_entity(world, &temp_entities, target_kind, target_id)
+                    if let Some(entity) =
+                        resolve_target_entity(world, &temp_entities, target_kind, target_id)
                         && let Ok(mut entity_mut) = world.get_entity_mut(entity)
                     {
                         let aligned = AlignedRawBytes::new(layout, &bytes);
@@ -1292,7 +1320,8 @@ fn drain_guest_commands(
                     target_id,
                     component_id,
                 } => {
-                    if let Some(entity) = resolve_target_entity(world, &temp_entities, target_kind, target_id)
+                    if let Some(entity) =
+                        resolve_target_entity(world, &temp_entities, target_kind, target_id)
                         && let Ok(mut entity_mut) = world.get_entity_mut(entity)
                     {
                         entity_mut.remove_by_id(component_id);
@@ -1429,7 +1458,10 @@ fn validate_buffer_range(
         return Err(WasmEcsError::InvalidExport {
             module: label.to_owned(),
             export: name,
-            details: format!("intervalo {}..{} excede memoria linear ({})", ptr, end, mem_len),
+            details: format!(
+                "intervalo {}..{} excede memoria linear ({})",
+                ptr, end, mem_len
+            ),
         });
     }
     Ok(())
@@ -1613,6 +1645,23 @@ fn register_ecs_host_functions(
 
     linker.func_wrap(
         "engine",
+        "resolve_structure_id",
+        |mut caller: Caller<'_, WasmEcsHostState>, name_ptr: u32, name_len: u32| -> u32 {
+            let Some(name) = read_guest_utf8(&mut caller, name_ptr, name_len, MAX_WASM_KEY_BYTES)
+            else {
+                return INVALID_STRUCTURE_ID;
+            };
+            caller
+                .data()
+                .structure_names
+                .get(&name)
+                .copied()
+                .unwrap_or(INVALID_STRUCTURE_ID)
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
         "flush_commands",
         |mut caller: Caller<'_, WasmEcsHostState>, cmd_len: u32| -> u32 {
             let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
@@ -1680,7 +1729,9 @@ fn register_ecs_host_functions(
             let coords_start = coords_ptr as usize;
             let coords_bytes = n * size_of::<VoxelCoordBatchEntry>();
             let coords_vec: Vec<VoxelCoordBatchEntry> = {
-                let Some(slice) = memory.data(&caller).get(coords_start..coords_start + coords_bytes)
+                let Some(slice) = memory
+                    .data(&caller)
+                    .get(coords_start..coords_start + coords_bytes)
                 else {
                     return 0;
                 };
@@ -1747,12 +1798,7 @@ fn register_ecs_host_functions(
     linker.func_wrap(
         "engine",
         "voxel_queue_set_block",
-        |mut caller: Caller<'_, WasmEcsHostState>,
-         x: i32,
-         y: i32,
-         z: i32,
-         block_id: u32|
-         -> u32 {
+        |mut caller: Caller<'_, WasmEcsHostState>, x: i32, y: i32, z: i32, block_id: u32| -> u32 {
             let edits = &mut caller.data_mut().queued_voxel_edits;
             if edits.len() >= MAX_VOXEL_MUTATIONS_PER_TICK {
                 return 0;
@@ -1849,12 +1895,7 @@ mod tests {
         let (mut world, mut fixed, mut post) = make_test_world();
         let mut manager = WasmEcsManager::default();
         let result = manager.load_and_schedule_module(
-            &mut world,
-            &mut fixed,
-            &mut post,
-            "bad_mod",
-            "abi_test",
-            &bytes,
+            &mut world, &mut fixed, &mut post, "bad_mod", "abi_test", &bytes,
         );
         assert!(matches!(result, Err(WasmEcsError::AbiMismatch { .. })));
     }
@@ -2069,7 +2110,14 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let (mut world, mut fixed, mut post) = make_test_world();
         let mut manager = WasmEcsManager::default();
         manager
-            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "c_mod", "test", &wasm_bytes)
+            .load_and_schedule_module(
+                &mut world,
+                &mut fixed,
+                &mut post,
+                "c_mod",
+                "test",
+                &wasm_bytes,
+            )
             .unwrap();
         fixed.run(&mut world);
         assert_eq!(
@@ -2103,7 +2151,14 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
 
         let mut manager = WasmEcsManager::default();
         let mod_idx = manager
-            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "core", "torch", &wasm_bytes)
+            .load_and_schedule_module(
+                &mut world,
+                &mut fixed,
+                &mut post,
+                "core",
+                "torch",
+                &wasm_bytes,
+            )
             .expect("carregamento de core:torch");
         assert!(!manager.is_quarantined(mod_idx));
 
@@ -2190,9 +2245,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             .get_by_name("core:torch_fuel")
             .unwrap()
             .component_id;
-        let remaining_after_30 = unsafe {
-            *(world.get_by_id(entity, torch_comp_id).unwrap().as_ptr() as *const f32)
-        };
+        let remaining_after_30 =
+            unsafe { *(world.get_by_id(entity, torch_comp_id).unwrap().as_ptr() as *const f32) };
         assert!((remaining_after_30 - 3570.0).abs() < 1e-3);
 
         let chunk = crate::voxel_engine::chunk_coordinate_from_world([
@@ -2278,5 +2332,126 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             &mut lights,
         );
         assert!(lights.is_empty());
+    }
+
+    #[test]
+    fn dynamic_message_bus_registers_structure_messages() {
+        let bus = DynamicMessageBus::default();
+        assert!(bus.handle_by_name(MESSAGE_STRUCTURE_SPAWNED).is_some());
+        assert!(bus.handle_by_name(MESSAGE_STRUCTURE_UNLOADED).is_some());
+        assert!(bus.handle_by_name(MESSAGE_STRUCTURE_VOXEL_BROKEN).is_some());
+        assert!(
+            bus.handle_by_name(MESSAGE_STRUCTURE_VOXEL_REPLACED)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn core_cacto_ecs_breaks_only_cactus_blocks_above() {
+        let wasm_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/cacto.wasm");
+        let wasm_bytes = std::fs::read(&wasm_path).expect("mods/core/ecs/cacto.wasm presente");
+
+        let (mut world, mut fixed, mut post) = make_test_world();
+        let mut block_map = HashMap::new();
+        block_map.insert("core:cactus_bottom".to_owned(), 1);
+        block_map.insert("core:cactus_top".to_owned(), 2);
+        world.insert_resource(BlockNameLookup(Arc::new(block_map)));
+        let mut structure_map = HashMap::new();
+        structure_map.insert("core:cacto".to_owned(), 3);
+        structure_map.insert("core:outra".to_owned(), 4);
+        world.insert_resource(StructureNameLookup(Arc::new(structure_map)));
+
+        let solid_table = vec![true; 8];
+        let mut mirror = MirrorManager::new(2, 1);
+        let page_index = mirror.acquire_page([0, 0, 0]).expect("pagina do mirror");
+        mirror.fill_empty(page_index, &solid_table);
+        for (y, block_id) in [(5, 1), (7, 1), (8, 2), (9, 5)] {
+            mirror.journal_apply([0, 0, 0], [10, y, 10], block_id, &solid_table);
+        }
+        world.insert_resource(MirrorHandle(Arc::new(Mutex::new(mirror))));
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(
+                &mut world,
+                &mut fixed,
+                &mut post,
+                "core",
+                "cacto",
+                &wasm_bytes,
+            )
+            .expect("cacto.wasm carrega");
+
+        let broken_handle = world
+            .resource::<DynamicMessageBus>()
+            .handle_by_name(MESSAGE_STRUCTURE_VOXEL_BROKEN)
+            .unwrap();
+        let build_message = |structure_id: u32| vox_mod_abi::StructureVoxelEventMessage {
+            structure_id,
+            voxel_x: 10,
+            voxel_y: 6,
+            voxel_z: 10,
+            old_block_id: 1,
+            new_block_id: 0,
+            ..Default::default()
+        };
+
+        world.resource_mut::<DynamicMessageBus>().push_current(
+            broken_handle,
+            bytemuck::bytes_of(&build_message(4)).to_vec(),
+        );
+        post.run(&mut world);
+        world.resource_mut::<DynamicMessageBus>().rotate_frame();
+        assert!(
+            world
+                .resource::<PendingWorldCommands>()
+                .block_edit_requests
+                .is_empty()
+        );
+
+        world.resource_mut::<DynamicMessageBus>().push_current(
+            broken_handle,
+            bytemuck::bytes_of(&build_message(3)).to_vec(),
+        );
+        post.run(&mut world);
+        world.resource_mut::<DynamicMessageBus>().rotate_frame();
+        let edits = world
+            .resource::<PendingWorldCommands>()
+            .block_edit_requests
+            .clone();
+        assert_eq!(edits.len(), 2);
+        assert!(edits.contains(&([10, 7, 10], 0)));
+        assert!(edits.contains(&([10, 8, 10], 0)));
+
+        world
+            .resource_mut::<PendingWorldCommands>()
+            .block_edit_requests
+            .clear();
+        let block_broken_handle = world
+            .resource::<DynamicMessageBus>()
+            .handle_by_name(MESSAGE_BLOCK_BROKEN)
+            .unwrap();
+        let block_broken_msg = vox_mod_abi::BlockChangedMessage {
+            x: 10,
+            y: 6,
+            z: 10,
+            old_block_id: 1,
+            new_block_id: 0,
+            reserved: 0,
+        };
+        world.resource_mut::<DynamicMessageBus>().push_current(
+            block_broken_handle,
+            bytemuck::bytes_of(&block_broken_msg).to_vec(),
+        );
+        post.run(&mut world);
+        world.resource_mut::<DynamicMessageBus>().rotate_frame();
+        let manual_edits = world
+            .resource::<PendingWorldCommands>()
+            .block_edit_requests
+            .clone();
+        assert_eq!(manual_edits.len(), 2);
+        assert!(manual_edits.contains(&([10, 7, 10], 0)));
+        assert!(manual_edits.contains(&([10, 8, 10], 0)));
     }
 }

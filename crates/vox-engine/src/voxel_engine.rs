@@ -95,7 +95,34 @@ pub struct PublishSnapshotSlot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureInstanceRef {
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor: [i32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorldLifecycleEvent {
+    StructureSpawned {
+        instance: StructureInstanceRef,
+    },
+    StructureUnloaded {
+        instance: StructureInstanceRef,
+    },
+    StructureVoxelBroken {
+        instance: StructureInstanceRef,
+        world_voxel: [i32; 3],
+        old_block_id: u32,
+        new_block_id: u32,
+    },
+    StructureVoxelReplaced {
+        instance: StructureInstanceRef,
+        world_voxel: [i32; 3],
+        old_block_id: u32,
+        new_block_id: u32,
+    },
     VoxelEdited {
         world_voxel: [i32; 3],
         old_block_id: u32,
@@ -375,7 +402,8 @@ impl VoxelEngine {
                     gpu.instance
                         .get_physical_device_memory_properties(gpu.physical_device)
                 };
-                let memory_flags = memory_props.memory_types[info.memory_type as usize].property_flags;
+                let memory_flags =
+                    memory_props.memory_types[info.memory_type as usize].property_flags;
                 let coherent = memory_flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
                 let atom = unsafe {
                     gpu.instance
@@ -511,85 +539,18 @@ impl VoxelEngine {
     }
 
     pub fn drain_lifecycle_events(&self, destination: &mut Vec<WorldLifecycleEvent>) {
+        let mut structure_events = Vec::new();
+        self.shared
+            .multiblock
+            .lock()
+            .drain_lifecycle_outbox(&mut structure_events);
         let mut queue = self.shared.lifecycle_events.lock();
         destination.extend(queue.drain(..));
+        destination.append(&mut structure_events);
     }
 
     pub fn multiblock_gameplay_update(&self) {
-        let events = self.shared.multiblock.lock().drain_gameplay_events();
-        let mut wake_needed = false;
-        for dispatched in events {
-            match dispatched.target {
-                crate::voxel_multiblock::DispatchedEventTarget::Native(callback) => {
-                    callback(&dispatched.callback_context, dispatched.event);
-                }
-                crate::voxel_multiblock::DispatchedEventTarget::Wasm { handler, context } => {
-                    let event_kind = match dispatched.event.kind {
-                        crate::voxel_multiblock::MultiblockEventKind::Spawned => {
-                            crate::wasm_runtime::WASM_EVENT_KIND_SPAWNED
-                        }
-                        crate::voxel_multiblock::MultiblockEventKind::VoxelBroken => {
-                            crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_BROKEN
-                        }
-                        crate::voxel_multiblock::MultiblockEventKind::VoxelReplaced => {
-                            crate::wasm_runtime::WASM_EVENT_KIND_VOXEL_REPLACED
-                        }
-                        crate::voxel_multiblock::MultiblockEventKind::Tick => {
-                            crate::wasm_runtime::WASM_EVENT_KIND_TICK
-                        }
-                    };
-                    match handler.invoke_event(
-                        context,
-                        event_kind,
-                        dispatched.event.world_voxel,
-                        dispatched.event.old_block_id,
-                        dispatched.event.new_block_id,
-                        crate::wasm_runtime::DEFAULT_WASM_EVENT_FUEL,
-                    ) {
-                        Ok(outcome) => {
-                            if !outcome.world_mutations.is_empty()
-                                || outcome.scheduled_tick_delay_ms.is_some()
-                            {
-                                let mut immediate_edits = Vec::new();
-                                {
-                                    let mut registry = self.shared.multiblock.lock();
-                                    for (world_voxel, block_id) in outcome.world_mutations {
-                                        let (_, immediate) = registry.set_voxel(
-                                            dispatched.event.handle,
-                                            world_voxel,
-                                            block_id,
-                                        );
-                                        if let Some(mutation) = immediate {
-                                            immediate_edits.push(mutation);
-                                        }
-                                    }
-                                    if let Some(delay_ms) = outcome.scheduled_tick_delay_ms {
-                                        registry.schedule_tick(dispatched.event.handle, delay_ms);
-                                    }
-                                }
-                                if !immediate_edits.is_empty() {
-                                    let mut edit_guard = self.shared.edit.lock();
-                                    for mutation in immediate_edits {
-                                        edit_guard.enqueue(
-                                            mutation.world_voxel,
-                                            mutation.block_id as u32,
-                                        );
-                                    }
-                                    edit_guard.force_next_flush = true;
-                                    wake_needed = true;
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!("Wasm mod_on_event falhou: {}", error);
-                        }
-                    }
-                }
-            }
-        }
-        if wake_needed {
-            worker_wake(&self.shared);
-        }
+        self.shared.multiblock.lock().publish_telemetry();
     }
 
     pub fn edit_ring_write(

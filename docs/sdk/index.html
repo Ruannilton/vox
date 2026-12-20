@@ -420,7 +420,8 @@ details[open] summary { margin-bottom: 10px; }
       <thead><tr><th>O que você quer fazer</th><th>SDK ideal</th><th>Onde fica no mod</th></tr></thead>
       <tbody>
         <tr><td>Dar comportamento a um bloco (ex.: tocha que gasta combustível, bloco que congela água, contador por tick)</td><td><strong>ECS WASM</strong> (<code>vox-mod-sdk</code>)</td><td><code>ecs/*.rs</code> → <code>ecs/*.wasm</code></td></tr>
-        <tr><td>Gerar uma árvore, torre ou cacto procedural e reagir quando quebram parte dele</td><td><strong>Estruturas WASM</strong> (<code>vox_mod_sdk.rs</code> / <code>.h</code>)</td><td><code>scripts/*.rs</code> → <code>scripts/*.wasm</code></td></tr>
+        <tr><td>Gerar geometria procedural determinística (árvores, torres, pilares, ruínas)</td><td><strong>Estruturas WASM</strong> (<code>vox_mod_sdk.rs</code> / <code>.h</code>)</td><td><code>scripts/*.rs</code> → <code>scripts/*.wasm</code></td></tr>
+        <tr><td>Dar comportamento a blocos e eventos de estruturas (tocha, cacto, ticks, quebra/substituição)</td><td><strong>ECS WASM</strong> (<code>vox-mod-sdk</code>)</td><td><code>ecs/*.rs</code> → <code>ecs/*.wasm</code></td></tr>
         <tr><td>Mudar a altura do terreno, criar montanhas, oceanos ou regras de blocos por bioma</td><td><strong>Worldgen Slang + Grafos</strong></td><td><code>worldgen/*.slang</code> e <code>worldgen/graphs/*.vgraph.json</code></td></tr>
       </tbody>
     </table>
@@ -923,9 +924,11 @@ let read_count = voxel::get_blocks_batch(&amp;coords, &amp;mut ids);</pre>
     <ul>
       <li><code>BlockPlacedMessage</code> (<code>vox:block_placed</code>) e <code>BlockBrokenMessage</code> (<code>vox:block_broken</code>): campo <code>.0</code> é <code>BlockChangedMessage { x, y, z, old_block_id, new_block_id, reserved }</code>.</li>
       <li><code>ChunkLoadedMessage</code> (<code>vox:chunk_loaded</code>) e <code>ChunkUnloadedMessage</code> (<code>vox:chunk_unloaded</code>): campo <code>.0</code> é <code>ChunkLifecycleMessage { chunk_x, chunk_y, chunk_z, reserved }</code>.</li>
+      <li><code>StructureSpawnedMessage</code> (<code>vox:structure_spawned</code>) e <code>StructureUnloadedMessage</code> (<code>vox:structure_unloaded</code>): campo <code>.0</code> é <code>StructureLifecycleMessage</code> (32 B, <code>align = 4</code>: <code>structure_id, instance_index, instance_generation, rotation_yaw, anchor_x, anchor_y, anchor_z, reserved</code>).</li>
+      <li><code>StructureVoxelBrokenMessage</code> (<code>vox:structure_voxel_broken</code>) e <code>StructureVoxelReplacedMessage</code> (<code>vox:structure_voxel_replaced</code>): campo <code>.0</code> é <code>StructureVoxelEventMessage</code> (48 B, <code>align = 4</code>: <code>structure_id, instance_index, instance_generation, rotation_yaw, anchor_x, anchor_y, anchor_z, voxel_x, voxel_y, voxel_z, old_block_id, new_block_id</code>).</li>
       <li><code>Query&lt;'_, Q, F&gt;</code>: até 16 colunas (<code>EntityId</code>, <code>&amp;'static C</code>, <code>&amp;'static mut C</code>) e filtros <code>With&lt;C&gt;</code>, <code>Without&lt;C&gt;</code>. Sem aliasing (não misture <code>&amp;C</code> e <code>&amp;mut C</code> do mesmo tipo).</li>
       <li><code>Commands</code>: <code>spawn()</code>, <code>entity(id)</code>, <code>despawn(id)</code>, <code>emit_message(msg)</code>, <code>queue_set_block([x, y, z], block_id)</code>.</li>
-      <li><code>voxel::*</code>: <code>resolve_block(name)</code>, <code>get_block(x, y, z)</code>, <code>get_blocks_batch(coords, out)</code>, <code>get_surface_y(x, z, y_from)</code>, <code>get_entity(x, y, z)</code>, <code>queue_set_block(x, y, z, id)</code>.</li>
+      <li><code>voxel::*</code>: <code>resolve_block(name)</code>, <code>resolve_structure(name)</code>, <code>get_block(x, y, z)</code>, <code>get_blocks_batch(coords, out)</code>, <code>get_surface_y(x, z, y_from)</code>, <code>get_entity(x, y, z)</code>, <code>queue_set_block(x, y, z, id)</code>.</li>
       <li><code>Res&lt;Time&gt;</code>: <code>dt()</code>, <code>fixed_delta_seconds()</code>, <code>elapsed_seconds()</code>, <code>tick()</code>. <code>Res&lt;WorldInfo&gt;</code>: <code>seed()</code>.</li>
     </ul>
 
@@ -936,12 +939,12 @@ let read_count = voxel::get_blocks_batch(&amp;coords, &amp;mut ids);</pre>
         <div class="code-header"><span>Clang C → WASM</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
         <pre>clang --target=wasm32-unknown-unknown -nostdlib -O2 -I sdk/c -Wl,--no-entry -o meu_ecs.wasm meu_ecs.c</pre>
       </div>
-      <p>Structs principais: <code>VoxFrameHeader</code>, <code>VoxBatchHeader</code>, <code>VoxCommandHeader</code>, <code>VoxDynamicVoxelLight</code> (<code>VOX_COMPONENT_DYNAMIC_VOXEL_LIGHT</code>).</p>
+      <p>Structs principais: <code>VoxFrameHeader</code>, <code>VoxBatchHeader</code>, <code>VoxCommandHeader</code>, <code>VoxDynamicVoxelLight</code> (<code>VOX_COMPONENT_DYNAMIC_VOXEL_LIGHT</code>), <code>VoxStructureLifecycleMessage</code>, <code>VoxStructureVoxelEventMessage</code>. Import de resolução: <code>vox_resolve_structure_id</code> (<code>VOX_INVALID_STRUCTURE_ID</code>).</p>
     </details>
   </section>
   <section id="estruturas" class="doc-section">
     <h2>4. SDK de Estruturas (WASM) — Construções e Reações Locais</h2>
-    <p>O SDK de Estruturas serve para gerar construções no mundo (árvores, pilares, ruínas, cactos) e reagir quando o jogador interage com os blocos daquela estrutura. Diferente do ECS, ele roda na <code>voxel_worker</code> usando o módulo de importação <code>"env"</code>.</p>
+    <p>O SDK de Estruturas (módulo de importação <code>"env"</code> na <code>voxel_worker</code>) é focado exclusivamente em <strong>geração procedural determinística de geometria</strong> (<code>mod_on_generate</code>). Todos os eventos de runtime de estruturas (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> e <code>on_unload</code>) são tratados no runtime <strong>ECS WASM</strong> (seção <a href="#ecs">#ecs</a>) via <code>Structure*Message</code>.</p>
     <ul>
       <li><strong>Estrutura Estática (<code>"static"</code>)</strong>: você desenha os blocos fixos no editor 3D do Studio (ou via <code>layers_y</code>/<code>voxels</code> no JSON).</li>
       <li><strong>Estrutura Procedural (<code>"procedural"</code>)</strong>: um script WASM decide onde colocar cada bloco usando matemática e a <code>seed</code> do mundo.</li>
@@ -1024,32 +1027,31 @@ pub extern "C" fn mod_on_generate(
 
     <div class="step-card">
       <span class="step-badge">Etapa 3 de 4</span>
-      <h4>Reagir à quebra de blocos com <code>mod_on_event</code></h4>
-      <p>Quando o jogador quebra um bloco da estrutura (<code>event_kind == 1</code>), a engine passa as <strong>coordenadas globais</strong> <code>(x, y, z)</code>. Podemos ler os blocos acima com <code>host_get_voxel</code> e quebrá-los com <code>host_set_world_voxel(..., 0)</code>:</p>
+      <h4>Reagir à quebra de blocos no módulo ECS (<code>ecs/*.rs</code>)</h4>
+      <p>Quando o jogador quebra um bloco da estrutura (marcada com <code>"events": ["on_broken"]</code> no JSON), a engine publica <code>StructureVoxelBrokenMessage</code> no <code>DynamicMessageBus</code> do ECS. Use <code>voxel::resolve_structure</code>, <code>voxel::get_block</code> e <code>commands.queue_set_block</code>:</p>
       <div class="code-wrap">
-        <div class="code-header"><span>Etapa 3 — Quebrando blocos acima ao quebrar a base</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-        <pre>#[no_mangle]
-pub extern "C" fn mod_on_event(
-    event_kind: u32, x: i32, y: i32, z: i32, _old_id: u32, _new_id: u32,
-) {
-    if event_kind != 1 { return; }
-    for dy in 1..16 {
-        let id = unsafe { host_get_voxel(x, y + dy, z) };
-        if id == 0 { break; }
-        unsafe { host_set_world_voxel(x, y + dy, z, 0) };
-    }
-}</pre>
+        <div class="code-header"><span>Etapa 3 — Reagindo em ECS com StructureVoxelBrokenMessage</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>app.add_message_system::&lt;(), (), StructureVoxelBrokenMessage, _&gt;(
+    Stage::PostFixed,
+    move |_query, mut commands, broken_messages, _writer, _time| {
+        for message in broken_messages.iter() {
+            let event = message.0;
+            if event.structure_id != target_structure_id { continue; }
+            commands.queue_set_block([event.voxel_x, event.voxel_y + 1, event.voxel_z], 0);
+        }
+    },
+);</pre>
       </div>
     </div>
 
     <div class="step-card">
       <span class="step-badge">Etapa 4 de 4</span>
       <h4>Testar no Simulador do Vox Mod Studio</h4>
-      <p>Vá na aba <strong>Estruturas</strong>, selecione sua estrutura e clique em <strong>Gerar</strong> para visualizar em 3D. Ative o modo <strong>Gameplay</strong> sobre a janela 3D para quebrar blocos com o mouse e testar seu <code>mod_on_event</code> instantaneamente sem abrir o jogo!</p>
+      <p>Vá na aba <strong>Estruturas</strong>, selecione sua estrutura e clique em <strong>on_generate</strong> para visualizar em 3D. Use <strong>on_spawn</strong>, os controles de tick e o modo <strong>Gameplay</strong> sobre a janela 3D para testar os módulos <code>ecs/*.wasm</code> instantaneamente sem abrir o jogo!</p>
     </div>
 
     <h3 id="est-referencia">Referência Completa da API de Estruturas</h3>
-    <p>Limites da sandbox: <code>5_000_000</code> fuel para geração, <code>1_000_000</code> por evento, <code>500_000</code> para unload, máximo <code>32_768</code> voxels emitidos e <code>4_096</code> mutações por evento.</p>
+    <p>Limites da sandbox de geração: <code>5_000_000</code> fuel para <code>mod_on_generate</code> e máximo <code>32_768</code> voxels emitidos.</p>
     <table>
       <thead><tr><th>Rust (<code>vox_mod_sdk.rs</code>)</th><th>C (<code>vox_mod_sdk.h</code>)</th><th>Descrição</th></tr></thead>
       <tbody>
@@ -1058,9 +1060,6 @@ pub extern "C" fn mod_on_event(
         <tr><td><code>param(key, default)</code></td><td><code>vox_param(key, default)</code></td><td>Lê parâmetro de <code>"params"</code></td></tr>
         <tr><td><code>emit_voxel([rx, ry, rz], id)</code></td><td><code>vox_emit_voxel(rx, ry, rz, id)</code></td><td>Emite 1 voxel relativo na geração</td></tr>
         <tr><td><code>emit_voxels_batch(&amp;[EmittedVoxel])</code></td><td><code>vox_emit_voxels_batch(ptr, count)</code></td><td>Emite vários voxels de uma vez</td></tr>
-        <tr><td><code>get_voxel([wx, wy, wz])</code></td><td><code>vox_get_voxel(wx, wy, wz)</code></td><td>Lê bloco global atual do mundo</td></tr>
-        <tr><td><code>set_world_voxel([wx, wy, wz], id)</code></td><td><code>vox_set_world_voxel(wx, wy, wz, id)</code></td><td>Altera bloco global em <code>mod_on_event</code></td></tr>
-        <tr><td><code>schedule_tick(delay_ms)</code></td><td><code>vox_schedule_tick(delay_ms)</code></td><td>Agenda próximo <code>VOX_EVENT_TICK</code> (<code>3</code>)</td></tr>
         <tr><td><code>log(level, msg)</code></td><td><code>vox_log(level, msg)</code></td><td>Loga mensagem (<code>0=INFO, 1=WARN, 2=ERROR</code>)</td></tr>
       </tbody>
     </table>
@@ -1440,29 +1439,35 @@ fn tick_torch(
 export_mod!(init);</pre>
       </div>
       <div id="ex-est" class="tab-panel">
-        <div class="code-header"><span>mods/core/scripts/cacto.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-        <pre>#[link(wasm_import_module = "env")]
-extern "C" {
-    fn host_block_id(name_ptr: *const u8, name_len: i32) -> u32;
-    fn host_get_voxel(world_x: i32, world_y: i32, world_z: i32) -> u32;
-    fn host_set_world_voxel(world_x: i32, world_y: i32, world_z: i32, block_id: u32);
+        <div class="code-header"><span>mods/core/ecs/cacto.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>use vox_mod_sdk::{
+    export_mod, voxel, App, BlockBrokenMessage, Commands, MessageReader, Stage,
+    StructureVoxelBrokenMessage, INVALID_BLOCK_ID, INVALID_STRUCTURE_ID,
+};
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;StructureVoxelBrokenMessage&gt;();
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    let cacto_id = voxel::resolve_structure("core:cacto").unwrap_or(INVALID_STRUCTURE_ID);
+    let bottom = voxel::resolve_block("core:cactus_bottom").unwrap_or(INVALID_BLOCK_ID);
+    let top = voxel::resolve_block("core:cactus_top").unwrap_or(INVALID_BLOCK_ID);
+    app.add_message_system::&lt;(), (), StructureVoxelBrokenMessage, _&gt;(
+        Stage::PostFixed,
+        move |_q, mut commands, messages, _w, _t| {
+            for message in messages.iter() {
+                if message.0.structure_id != cacto_id { continue; }
+                for offset in 1..=64 {
+                    let y = message.0.voxel_y + offset;
+                    let Some(id) = voxel::get_block(message.0.voxel_x, y, message.0.voxel_z) else { break; };
+                    if id == 0 || (id != bottom &amp;&amp; id != top) { break; }
+                    commands.queue_set_block([message.0.voxel_x, y, message.0.voxel_z], 0);
+                }
+            }
+        },
+    );
 }
 
-#[no_mangle]
-pub extern "C" fn mod_on_event(
-    event_kind: u32, x: i32, y: i32, z: i32, _old_id: u32, _new_id: u32,
-) {
-    if event_kind != 1 { return; }
-    let bottom = unsafe { host_block_id("cactus_bottom".as_ptr(), 13) };
-    let top = unsafe { host_block_id("cactus_top".as_ptr(), 10) };
-    let mut cy = y + 1;
-    loop {
-        let id = unsafe { host_get_voxel(x, cy, z) };
-        if id == 0 || (id != bottom &amp;&amp; id != top) { break; }
-        unsafe { host_set_world_voxel(x, cy, z, 0) };
-        cy += 1;
-    }
-}</pre>
+export_mod!(init);</pre>
       </div>
       <div id="ex-wg" class="tab-panel">
         <div class="code-header"><span>worldgen/custom_biome.slang</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>

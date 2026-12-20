@@ -12,7 +12,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Contrato ABI, SDK e Mensagens de Estrutura
 
-- [ ] **MBE-01 — Estender `vox-mod-abi`, `vox-mod-sdk` e `vox_ecs_sdk.h` com mensagens de estrutura e `resolve_structure_id`**
+- [x] **MBE-01 — Estender `vox-mod-abi`, `vox-mod-sdk` e `vox_ecs_sdk.h` com mensagens de estrutura e `resolve_structure_id`**
   - **Depende de**: —
   - **Escopo**:
     - `crates/vox-mod-abi/src/lib.rs`: adicionar `INVALID_STRUCTURE_ID`, `MESSAGE_STRUCTURE_SPAWNED`, `MESSAGE_STRUCTURE_UNLOADED`, `MESSAGE_STRUCTURE_VOXEL_BROKEN`, `MESSAGE_STRUCTURE_VOXEL_REPLACED`, `StructureLifecycleMessage` (32 B) e `StructureVoxelEventMessage` (48 B) com asserts de tamanho e alinhamento `#[repr(C)]`.
@@ -20,7 +20,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - `sdk/c/vox_ecs_sdk.h`: adicionar structs `VoxStructureLifecycleMessage`, `VoxStructureVoxelEventMessage`, constante `VOX_INVALID_STRUCTURE_ID` e import `vox_resolve_structure_id`.
   - **Validação**: `cargo test -p vox-mod-abi -p vox-mod-sdk` e `cargo check -p vox-mod-sdk --target wasm32-unknown-unknown`.
 
-- [ ] **MBE-02 — Registrar mensagens de estrutura em `DynamicMessageBus` e `StructureNameLookup` no host ECS**
+- [x] **MBE-02 — Registrar mensagens de estrutura em `DynamicMessageBus` e `StructureNameLookup` no host ECS**
   - **Depende de**: `MBE-01`
   - **Escopo**:
     - `crates/vox-engine/src/wasm_ecs_runtime.rs`: registrar as 4 mensagens `vox:structure_*` em `DynamicMessageBus::default()`, adicionar `StructureNameLookup(pub Arc<HashMap<String, u32>>)` em `WasmEcsHostState` e expor `resolve_structure_id` no `Linker`.
@@ -31,20 +31,20 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Ponte `MultiblockRegistry` → `EcsWorld` e Limpeza do Runtime Legado
 
-- [ ] **MBE-03 — Emitir `WorldLifecycleEvent::Structure*` a partir do `MultiblockRegistry`**
+- [x] **MBE-03 — Emitir `WorldLifecycleEvent::Structure*` a partir do `MultiblockRegistry`**
   - **Depende de**: `MBE-02`
   - **Escopo**:
     - `crates/vox-engine/src/voxel_engine.rs`: estender `WorldLifecycleEvent` com `StructureSpawned`, `StructureUnloaded`, `StructureVoxelBroken` e `StructureVoxelReplaced`.
     - `crates/vox-engine/src/voxel_multiblock.rs` e `voxel_worker.rs`: quando uma instância com `event_mask != 0` é spawnada, descarregada ou sofre edição externa em `voxel_to_mb`, emitir os respectivos `WorldLifecycleEvent::Structure*` para `shared.lifecycle_events`.
   - **Validação**: `cargo test -p vox-engine -- voxel_multiblock::tests`.
 
-- [ ] **MBE-04 — Drenar `WorldLifecycleEvent::Structure*` para `DynamicMessageBus` em `EcsWorld::step_and_update`**
+- [x] **MBE-04 — Drenar `WorldLifecycleEvent::Structure*` para `DynamicMessageBus` em `EcsWorld::step_and_update`**
   - **Depende de**: `MBE-03`
   - **Escopo**:
     - `crates/vox-engine/src/ecs.rs`: no loop de drenagem de `lifecycle_events`, empacotar `StructureLifecycleMessage` e `StructureVoxelEventMessage` e publicar no `DynamicMessageBus`.
   - **Validação**: `cargo test -p vox-engine -- ecs::tests wasm_ecs_runtime::tests`.
 
-- [ ] **MBE-05 — Remover execução de `mod_on_event`, `mod_on_unload` e `schedule_tick` do runtime legado `"env"`**
+- [x] **MBE-05 — Remover execução de `mod_on_event`, `mod_on_unload` e `schedule_tick` do runtime legado `"env"`**
   - **Depende de**: `MBE-04`
   - **Escopo**:
     - `crates/vox-engine/src/wasm_runtime.rs`, `sdk/rust/vox_mod_sdk.rs`, `sdk/c/vox_mod_sdk.h`: manter apenas `mod_on_generate` e imports de geração (`host_palette_block`, `host_block_id`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch`, `host_log`).
@@ -55,21 +55,21 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Migração do `core:cacto` para ECS e Simulador do Vox Mod Studio
 
-- [ ] **MBE-06 — Migrar comportamento do cacto para `mods/core/ecs/cacto.rs` e recompilar `core.vmod` / `game.vpack`**
+- [x] **MBE-06 — Migrar comportamento do cacto para `mods/core/ecs/cacto.rs` e recompilar `core.vmod` / `game.vpack`**
   - **Depende de**: `MBE-04`
   - **Escopo**:
     - Criar `mods/core/ecs/cacto.rs` escutando `StructureVoxelBrokenMessage` (ou `BlockBrokenMessage`) para quebrar blocos de cacto acima com `voxel::get_block` e `commands.queue_set_block`.
     - Compilar para `mods/core/ecs/cacto.wasm`, atualizar `mods/core/structures/cacto.json`, remover `mods/core/scripts/cacto.rs` e `cacto.wasm`, e regerar `bin/mods/core.vmod` + `bin/game.vpack`.
   - **Validação**: `cargo test -p vox-engine -- core_cacto_ecs` + `.\bin\vox-mod.exe --inspect .\bin\mods\core.vmod`.
 
-- [ ] **MBE-07 — Adaptar `wasm_simulator.rs` e `wasm_compiler.rs` no Vox Mod Studio para eventos via ECS**
+- [x] **MBE-07 — Adaptar `wasm_simulator.rs` e `wasm_compiler.rs` no Vox Mod Studio para eventos via ECS**
   - **Depende de**: `MBE-05`, `MBE-06`
   - **Escopo**:
     - `tools/vox-mod-studio/src/wasm_simulator.rs`: manter `run_generate` (`"env"`) para geração procedural e executar simulação de eventos/ticks de estrutura via mini-runtime ECS (`"engine"`).
     - `tools/vox-mod-studio/src/wasm_compiler.rs`: atualizar `starter_template` de estrutura para focar apenas em `mod_on_generate` e orientar eventos para `ecs/*.rs`.
   - **Validação**: `cargo test -p vox-mod-studio -- wasm_simulator::tests wasm_compiler::tests`.
 
-- [ ] **MBE-08 — Atualizar UI da aba Estruturas no Vox Mod Studio (`structures_tab.rs`, `app_shell.rs`)**
+- [x] **MBE-08 — Atualizar UI da aba Estruturas no Vox Mod Studio (`structures_tab.rs`, `app_shell.rs`)**
   - **Depende de**: `MBE-07`
   - **Escopo**:
     - `tools/vox-mod-studio/src/ui/app_shell.rs` e `structures_tab.rs` (seguindo `tools/vox-mod-studio/AGENTS.md`): conectar botões de simulação (`on_spawn`, `on_broken`, `on_tick`, Gameplay) ao novo simulador ECS e permitir associar/abrir o módulo ECS correspondente.
@@ -79,7 +79,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Documentação do SDK, Replay `--full-teardown` e Consolidação
 
-- [ ] **MBE-09 — Atualizar `docs/sdk/index.html` refletindo o modelo unificado (Geração vs Gameplay ECS)**
+- [x] **MBE-09 — Atualizar `docs/sdk/index.html` refletindo o modelo unificado (Geração vs Gameplay ECS)**
   - **Depende de**: `MBE-08`
   - **Escopo**:
     - `docs/sdk/index.html`: atualizar a seção `#estruturas` para cobrir apenas `mod_on_generate`, documentar `Structure*Message` e `voxel::resolve_structure` na seção `#ecs`, e atualizar o exemplo do cacto para `ecs/cacto.rs`.

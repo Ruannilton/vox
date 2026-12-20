@@ -15,6 +15,8 @@ pub struct WasmExportSummary {
     pub has_on_generate: bool,
     pub has_on_event: bool,
     pub has_on_unload: bool,
+    pub has_mod_init: bool,
+    pub has_run_system: bool,
     pub exports: Vec<String>,
 }
 
@@ -69,22 +71,6 @@ void mod_on_generate(
     vox_emit_voxels_batch(buffer, height);
     vox_log(VOX_LOG_INFO, "{script_name}: estrutura gerada");
 }
-
-VOX_EXPORT(mod_on_event)
-void mod_on_event(
-    uint32_t event_kind,
-    int32_t x,
-    int32_t y,
-    int32_t z,
-    uint32_t old_block_id,
-    uint32_t new_block_id
-) {
-    (void)old_block_id;
-    (void)new_block_id;
-    if (event_kind == VOX_EVENT_VOXEL_BROKEN) {
-        vox_set_world_voxel(x, y + 1, z, 0);
-    }
-}
 "#
         .replace("{script_name}", script_name),
         ScriptLanguage::Rust => r#"#[repr(C)]
@@ -102,7 +88,6 @@ extern "C" {
     fn host_palette_block(key_ptr: *const u8, key_len: i32) -> u32;
     fn host_param(key_ptr: *const u8, key_len: i32, default_value: f32) -> f32;
     fn host_emit_voxels_batch(ptr: *const EmittedVoxel, count: i32);
-    fn host_set_world_voxel(world_x: i32, world_y: i32, world_z: i32, block_id: u32);
     fn host_log(level: u32, msg_ptr: *const u8, msg_len: i32);
 }
 
@@ -150,20 +135,6 @@ pub extern "C" fn mod_on_generate(
         host_emit_voxels_batch(buffer.as_ptr(), height);
         let message = "{script_name}: estrutura gerada";
         host_log(0, message.as_ptr(), message.len() as i32);
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn mod_on_event(
-    event_kind: u32,
-    x: i32,
-    y: i32,
-    z: i32,
-    _old_block_id: u32,
-    _new_block_id: u32,
-) {
-    if event_kind == 1 {
-        unsafe { host_set_world_voxel(x, y + 1, z, 0) };
     }
 }
 "#
@@ -224,12 +195,16 @@ pub fn inspect_wasm_exports(bytes: &[u8]) -> Result<WasmExportSummary, String> {
     let has_on_generate = exports.iter().any(|name| name == "mod_on_generate");
     let has_on_event = exports.iter().any(|name| name == "mod_on_event");
     let has_on_unload = exports.iter().any(|name| name == "mod_on_unload");
+    let has_mod_init = exports.iter().any(|name| name == "mod_init");
+    let has_run_system = exports.iter().any(|name| name == "mod_run_system");
 
     Ok(WasmExportSummary {
         has_memory,
         has_on_generate,
         has_on_event,
         has_on_unload,
+        has_mod_init,
+        has_run_system,
         exports,
     })
 }
@@ -704,7 +679,7 @@ mod tests {
         let summary = result.export_summary.expect("resumo de exports");
         assert!(summary.has_memory);
         assert!(summary.has_on_generate);
-        assert!(summary.has_on_event);
+        assert!(!summary.has_on_event);
         assert!(result.wasm_bytes.unwrap().len() > 8);
     }
 
@@ -717,7 +692,7 @@ mod tests {
         let summary = result.export_summary.expect("resumo de exports");
         assert!(summary.has_memory);
         assert!(summary.has_on_generate);
-        assert!(summary.has_on_event);
+        assert!(!summary.has_on_event);
         assert!(result.wasm_bytes.unwrap().len() > 8);
     }
 }

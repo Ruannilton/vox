@@ -6,7 +6,6 @@ use bevy_ecs::prelude::{
     Query, Res, ResMut, Resource, Schedule, With, World,
 };
 use glam::{Mat4, Vec3};
-use tracing::info;
 
 use crate::camera::Camera;
 use crate::config::Config;
@@ -30,12 +29,14 @@ use crate::stateful_voxel::{
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_engine::{VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world};
+use crate::voxel_engine::{
+    StructureInstanceRef, VoxelEngine, WorldLifecycleEvent, chunk_coordinate_from_world,
+};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::LightInstance;
 use crate::wasm_ecs_runtime::{
-    BlockNameLookup, ComponentRegistry, DynamicMessageBus, MirrorHandle, WasmEcsManager,
-    WasmFrameContext,
+    BlockNameLookup, ComponentRegistry, DynamicMessageBus, MirrorHandle, StructureNameLookup,
+    WasmEcsManager, WasmFrameContext,
 };
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
@@ -527,6 +528,12 @@ impl EcsWorld {
         }
         self.world
             .insert_resource(BlockNameLookup(Arc::new(block_map)));
+        let mut structure_map = HashMap::with_capacity(assets.structure_names.len());
+        for (index, name) in assets.structure_names.iter().enumerate() {
+            structure_map.insert(name.clone(), index as u32);
+        }
+        self.world
+            .insert_resource(StructureNameLookup(Arc::new(structure_map)));
         self.world.resource_mut::<WasmFrameContext>().world_seed =
             assets.biomes.globals.semente as u64;
 
@@ -558,6 +565,7 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<WasmEcsManager>();
         let _ = self.world.remove_resource::<MirrorHandle>();
         let _ = self.world.remove_resource::<BlockNameLookup>();
+        let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
     pub fn step_and_update(
@@ -610,6 +618,50 @@ impl EcsWorld {
                         if let Some(handle) = bus.handle_by_name(msg_name) {
                             bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
                         }
+                    }
+                    WorldLifecycleEvent::StructureSpawned { instance } => {
+                        publish_structure_lifecycle_message(
+                            &mut self.world,
+                            vox_mod_abi::MESSAGE_STRUCTURE_SPAWNED,
+                            instance,
+                        );
+                    }
+                    WorldLifecycleEvent::StructureUnloaded { instance } => {
+                        publish_structure_lifecycle_message(
+                            &mut self.world,
+                            vox_mod_abi::MESSAGE_STRUCTURE_UNLOADED,
+                            instance,
+                        );
+                    }
+                    WorldLifecycleEvent::StructureVoxelBroken {
+                        instance,
+                        world_voxel,
+                        old_block_id,
+                        new_block_id,
+                    } => {
+                        publish_structure_voxel_message(
+                            &mut self.world,
+                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_BROKEN,
+                            instance,
+                            world_voxel,
+                            old_block_id,
+                            new_block_id,
+                        );
+                    }
+                    WorldLifecycleEvent::StructureVoxelReplaced {
+                        instance,
+                        world_voxel,
+                        old_block_id,
+                        new_block_id,
+                    } => {
+                        publish_structure_voxel_message(
+                            &mut self.world,
+                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_REPLACED,
+                            instance,
+                            world_voxel,
+                            old_block_id,
+                            new_block_id,
+                        );
                     }
                     WorldLifecycleEvent::ChunkUnloaded { coordinate } => {
                         dehydrate_chunk(&mut self.world, coordinate);
@@ -1123,6 +1175,55 @@ fn extract_render_pose_system(
     render_pose.direction = camera_rig.camera.direction;
     render_pose.view_projection = camera_rig.camera.get_view_projection();
     render_pose.selected_block = gameplay.manager.selected_block;
+}
+
+fn publish_structure_lifecycle_message(
+    world: &mut World,
+    message_name: &str,
+    instance: StructureInstanceRef,
+) {
+    let payload = vox_mod_abi::StructureLifecycleMessage {
+        structure_id: instance.structure_id,
+        instance_index: instance.instance_index,
+        instance_generation: instance.instance_generation,
+        rotation_yaw: instance.rotation_yaw,
+        anchor_x: instance.anchor[0],
+        anchor_y: instance.anchor[1],
+        anchor_z: instance.anchor[2],
+        reserved: 0,
+    };
+    let mut bus = world.resource_mut::<DynamicMessageBus>();
+    if let Some(handle) = bus.handle_by_name(message_name) {
+        bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+    }
+}
+
+fn publish_structure_voxel_message(
+    world: &mut World,
+    message_name: &str,
+    instance: StructureInstanceRef,
+    world_voxel: [i32; 3],
+    old_block_id: u32,
+    new_block_id: u32,
+) {
+    let payload = vox_mod_abi::StructureVoxelEventMessage {
+        structure_id: instance.structure_id,
+        instance_index: instance.instance_index,
+        instance_generation: instance.instance_generation,
+        rotation_yaw: instance.rotation_yaw,
+        anchor_x: instance.anchor[0],
+        anchor_y: instance.anchor[1],
+        anchor_z: instance.anchor[2],
+        voxel_x: world_voxel[0],
+        voxel_y: world_voxel[1],
+        voxel_z: world_voxel[2],
+        old_block_id,
+        new_block_id,
+    };
+    let mut bus = world.resource_mut::<DynamicMessageBus>();
+    if let Some(handle) = bus.handle_by_name(message_name) {
+        bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+    }
 }
 
 #[cfg(test)]

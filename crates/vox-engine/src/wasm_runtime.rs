@@ -11,18 +11,10 @@ use wasmtime::{
 };
 
 pub const DEFAULT_WASM_GENERATE_FUEL: u64 = 5_000_000;
-pub const DEFAULT_WASM_EVENT_FUEL: u64 = 1_000_000;
-pub const DEFAULT_WASM_UNLOAD_FUEL: u64 = 500_000;
 pub const MAX_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_WASM_EMITTED_VOXELS: usize = 32_768;
-pub const MAX_WASM_EVENT_MUTATIONS: usize = 4_096;
 pub const MAX_WASM_KEY_BYTES: usize = 256;
 pub const MAX_WASM_LOG_BYTES: usize = 512;
-
-pub const WASM_EVENT_KIND_SPAWNED: u32 = 0;
-pub const WASM_EVENT_KIND_VOXEL_BROKEN: u32 = 1;
-pub const WASM_EVENT_KIND_VOXEL_REPLACED: u32 = 2;
-pub const WASM_EVENT_KIND_TICK: u32 = 3;
 
 const _: () = assert!(size_of::<EmittedVoxel>() == 16);
 
@@ -68,14 +60,7 @@ pub struct WasmInvocationContext {
     pub instance_seed: u32,
     pub palette: HashMap<String, u16>,
     pub params: HashMap<String, f32>,
-    pub local_voxels: HashMap<[i32; 3], u16>,
     pub block_ids: HashMap<String, u16>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct WasmEventOutcome {
-    pub world_mutations: Vec<([i32; 3], u16)>,
-    pub scheduled_tick_delay_ms: Option<u32>,
 }
 
 pub struct WasmModRuntime {
@@ -90,16 +75,12 @@ pub struct WasmStructureHandler {
     linker: Arc<Linker<WasmHostState>>,
     module: Arc<Module>,
     has_on_generate: bool,
-    has_on_event: bool,
-    has_on_unload: bool,
 }
 
 struct WasmHostState {
     handler_name: Arc<str>,
     context: WasmInvocationContext,
     emitted_voxels: Vec<([i32; 3], u16)>,
-    world_mutations: Vec<([i32; 3], u16)>,
-    scheduled_tick_delay_ms: Option<u32>,
     limits: StoreLimits,
 }
 
@@ -152,36 +133,12 @@ impl WasmModRuntime {
             ],
             "(u32, u32, i32, i32, i32) -> ()",
         )?;
-        let has_on_event = validate_optional_export(
-            &module,
-            handler_name,
-            "mod_on_event",
-            &[
-                ValType::I32,
-                ValType::I32,
-                ValType::I32,
-                ValType::I32,
-                ValType::I32,
-                ValType::I32,
-            ],
-            "(u32, i32, i32, i32, u32, u32) -> ()",
-        )?;
-        let has_on_unload = validate_optional_export(
-            &module,
-            handler_name,
-            "mod_on_unload",
-            &[ValType::I32, ValType::I32, ValType::I32],
-            "(i32, i32, i32) -> ()",
-        )?;
-
         Ok(WasmStructureHandler {
             handler_name: Arc::from(handler_name),
             engine: Arc::clone(&self.engine),
             linker: Arc::clone(&self.linker),
             module: Arc::new(module),
             has_on_generate,
-            has_on_event,
-            has_on_unload,
         })
     }
 }
@@ -193,14 +150,6 @@ impl WasmStructureHandler {
 
     pub fn has_on_generate(&self) -> bool {
         self.has_on_generate
-    }
-
-    pub fn has_on_event(&self) -> bool {
-        self.has_on_event
-    }
-
-    pub fn has_on_unload(&self) -> bool {
-        self.has_on_unload
     }
 
     pub fn invoke_generate(
@@ -243,93 +192,6 @@ impl WasmStructureHandler {
         Ok(store.into_data().emitted_voxels)
     }
 
-    pub fn invoke_event(
-        &self,
-        context: WasmInvocationContext,
-        event_kind: u32,
-        world_voxel: [i32; 3],
-        old_block_id: u16,
-        new_block_id: u16,
-        fuel: u64,
-    ) -> Result<WasmEventOutcome, WasmRuntimeError> {
-        let _zone = vox_tracy::zone_span("wasm_on_event");
-        if !self.has_on_event {
-            return Ok(WasmEventOutcome::default());
-        }
-        let mut store = self.create_store(context, fuel)?;
-        let instance = self
-            .linker
-            .instantiate(&mut store, &self.module)
-            .map_err(|error| WasmRuntimeError::Instantiate {
-                handler: self.handler_name.to_string(),
-                message: error.to_string(),
-            })?;
-        let function = instance
-            .get_typed_func::<(u32, i32, i32, i32, u32, u32), ()>(&mut store, "mod_on_event")
-            .map_err(|error| WasmRuntimeError::Execution {
-                handler: self.handler_name.to_string(),
-                export: "mod_on_event",
-                message: error.to_string(),
-            })?;
-        function
-            .call(
-                &mut store,
-                (
-                    event_kind,
-                    world_voxel[0],
-                    world_voxel[1],
-                    world_voxel[2],
-                    old_block_id as u32,
-                    new_block_id as u32,
-                ),
-            )
-            .map_err(|error| WasmRuntimeError::Execution {
-                handler: self.handler_name.to_string(),
-                export: "mod_on_event",
-                message: error.to_string(),
-            })?;
-        let data = store.into_data();
-        Ok(WasmEventOutcome {
-            world_mutations: data.world_mutations,
-            scheduled_tick_delay_ms: data.scheduled_tick_delay_ms,
-        })
-    }
-
-    pub fn invoke_unload(
-        &self,
-        context: WasmInvocationContext,
-        fuel: u64,
-    ) -> Result<(), WasmRuntimeError> {
-        let _zone = vox_tracy::zone_span("wasm_on_unload");
-        if !self.has_on_unload {
-            return Ok(());
-        }
-        let anchor = context.anchor;
-        let mut store = self.create_store(context, fuel)?;
-        let instance = self
-            .linker
-            .instantiate(&mut store, &self.module)
-            .map_err(|error| WasmRuntimeError::Instantiate {
-                handler: self.handler_name.to_string(),
-                message: error.to_string(),
-            })?;
-        let function = instance
-            .get_typed_func::<(i32, i32, i32), ()>(&mut store, "mod_on_unload")
-            .map_err(|error| WasmRuntimeError::Execution {
-                handler: self.handler_name.to_string(),
-                export: "mod_on_unload",
-                message: error.to_string(),
-            })?;
-        function
-            .call(&mut store, (anchor[0], anchor[1], anchor[2]))
-            .map_err(|error| WasmRuntimeError::Execution {
-                handler: self.handler_name.to_string(),
-                export: "mod_on_unload",
-                message: error.to_string(),
-            })?;
-        Ok(())
-    }
-
     fn create_store(
         &self,
         context: WasmInvocationContext,
@@ -343,8 +205,6 @@ impl WasmStructureHandler {
             handler_name: Arc::clone(&self.handler_name),
             context,
             emitted_voxels: Vec::new(),
-            world_mutations: Vec::new(),
-            scheduled_tick_delay_ms: None,
             limits,
         };
         let mut store = Store::new(&self.engine, state);
@@ -425,30 +285,6 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
                 .context
                 .block_ids
                 .get(&name)
-                .copied()
-                .map(u32::from)
-                .unwrap_or(0)
-        },
-    )?;
-
-    linker.func_wrap(
-        "env",
-        "host_get_voxel",
-        |caller: Caller<'_, WasmHostState>, world_x: i32, world_y: i32, world_z: i32| -> u32 {
-            let coord = [world_x, world_y, world_z];
-            let state = caller.data();
-            if let Some((_, block_id)) = state
-                .world_mutations
-                .iter()
-                .rev()
-                .find(|(mutated_coord, _)| *mutated_coord == coord)
-            {
-                return u32::from(*block_id);
-            }
-            state
-                .context
-                .local_voxels
-                .get(&coord)
                 .copied()
                 .map(u32::from)
                 .unwrap_or(0)
@@ -548,34 +384,6 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
 
     linker.func_wrap(
         "env",
-        "host_set_world_voxel",
-        |mut caller: Caller<'_, WasmHostState>,
-         world_x: i32,
-         world_y: i32,
-         world_z: i32,
-         block_id: u32| {
-            if block_id > (u16::MAX as u32) {
-                return;
-            }
-            let host = caller.data_mut();
-            if host.world_mutations.len() >= MAX_WASM_EVENT_MUTATIONS {
-                return;
-            }
-            host.world_mutations
-                .push(([world_x, world_y, world_z], block_id as u16));
-        },
-    )?;
-
-    linker.func_wrap(
-        "env",
-        "host_schedule_tick",
-        |mut caller: Caller<'_, WasmHostState>, delay_ms: u32| {
-            caller.data_mut().scheduled_tick_delay_ms = Some(delay_ms);
-        },
-    )?;
-
-    linker.func_wrap(
-        "env",
         "host_log",
         |mut caller: Caller<'_, WasmHostState>, level: u32, msg_ptr: i32, msg_len: i32| {
             let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, MAX_WASM_LOG_BYTES)
@@ -662,7 +470,6 @@ mod tests {
             .compile_handler("test_mod:pillar", &wasm_bytes)
             .expect("compilacao wasm");
         assert!(handler.has_on_generate());
-        assert!(!handler.has_on_event());
 
         let mut context = WasmInvocationContext {
             anchor: [10, 20, 30],
@@ -682,40 +489,6 @@ mod tests {
         assert_eq!(emitted.len(), 2);
         assert_eq!(emitted[0], ([10, 21, 31], 7));
         assert_eq!(emitted[1], ([8, 26, 30], 7));
-    }
-
-    #[test]
-    fn wasm_event_queues_world_mutation_and_tick() {
-        let wat_source = r#"
-            (module
-              (import "env" "host_set_world_voxel" (func $set_voxel (param i32 i32 i32 i32)))
-              (import "env" "host_schedule_tick" (func $schedule_tick (param i32)))
-              (memory (export "memory") 1)
-              (func (export "mod_on_event") (param $kind i32) (param $x i32) (param $y i32) (param $z i32) (param $old i32) (param $new i32)
-                (call $set_voxel (local.get $x) (i32.add (local.get $y) (i32.const 1)) (local.get $z) (i32.const 0))
-                (call $schedule_tick (i32.const 250))
-              )
-            )
-        "#;
-        let wasm_bytes = wat::parse_str(wat_source).expect("wat valido");
-        let runtime = WasmModRuntime::new().expect("runtime wasmtime");
-        let handler = runtime
-            .compile_handler("test_mod:reactive", &wasm_bytes)
-            .expect("compilacao wasm");
-        assert!(handler.has_on_event());
-
-        let outcome = handler
-            .invoke_event(
-                WasmInvocationContext::default(),
-                WASM_EVENT_KIND_VOXEL_BROKEN,
-                [4, 8, 12],
-                5,
-                0,
-                DEFAULT_WASM_EVENT_FUEL,
-            )
-            .expect("execucao mod_on_event");
-        assert_eq!(outcome.world_mutations, vec![([4, 9, 12], 0)]);
-        assert_eq!(outcome.scheduled_tick_delay_ms, Some(250));
     }
 
     #[test]

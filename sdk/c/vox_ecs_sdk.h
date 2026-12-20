@@ -31,6 +31,7 @@
 #define VOX_TARGET_TEMP 1u
 
 #define VOX_INVALID_BLOCK_ID 0xFFFFFFFFu
+#define VOX_INVALID_STRUCTURE_ID 0xFFFFFFFFu
 #define VOX_INVALID_ENTITY_BITS 0ull
 
 #define VOX_ECS_EXPORT(name) __attribute__((export_name(#name)))
@@ -81,6 +82,32 @@ typedef struct {
     uint32_t padding;
 } VoxCommandHeader;
 
+typedef struct {
+    uint32_t structure_id;
+    uint32_t instance_index;
+    uint32_t instance_generation;
+    uint32_t rotation_yaw;
+    int32_t anchor_x;
+    int32_t anchor_y;
+    int32_t anchor_z;
+    uint32_t reserved;
+} VoxStructureLifecycleMessage;
+
+typedef struct {
+    uint32_t structure_id;
+    uint32_t instance_index;
+    uint32_t instance_generation;
+    uint32_t rotation_yaw;
+    int32_t anchor_x;
+    int32_t anchor_y;
+    int32_t anchor_z;
+    int32_t voxel_x;
+    int32_t voxel_y;
+    int32_t voxel_z;
+    uint32_t old_block_id;
+    uint32_t new_block_id;
+} VoxStructureVoxelEventMessage;
+
 __attribute__((import_module("engine"), import_name("register_component")))
 extern uint32_t vox_register_component(const char *name_ptr, uint32_t name_len, uint32_t size, uint32_t align);
 
@@ -102,6 +129,9 @@ extern uint32_t vox_register_message(const char *name_ptr, uint32_t name_len, ui
 
 __attribute__((import_module("engine"), import_name("resolve_block_id")))
 extern uint32_t vox_resolve_block_id(const char *name_ptr, uint32_t name_len);
+
+__attribute__((import_module("engine"), import_name("resolve_structure_id")))
+extern uint32_t vox_resolve_structure_id(const char *name_ptr, uint32_t name_len);
 
 __attribute__((import_module("engine"), import_name("flush_commands")))
 extern uint32_t vox_flush_commands(uint32_t cmd_len);

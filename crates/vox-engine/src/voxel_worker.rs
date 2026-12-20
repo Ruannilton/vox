@@ -656,29 +656,12 @@ fn streaming_unload_chunk(
     let Some(record) = state.active_chunks.remove(&coordinate) else {
         return;
     };
-    let unload_callbacks =
-        if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
-            shared
-                .lifecycle_events
-                .lock()
-                .push_back(WorldLifecycleEvent::ChunkUnloaded { coordinate });
-            shared.multiblock.lock().on_chunk_unloaded(coordinate)
-        } else {
-            Vec::new()
-        };
-    for dispatched in unload_callbacks {
-        match dispatched.target {
-            crate::voxel_multiblock::DispatchedUnloadTarget::Native(callback) => {
-                callback(&dispatched.callback_context);
-            }
-            crate::voxel_multiblock::DispatchedUnloadTarget::Wasm { handler, context } => {
-                if let Err(error) =
-                    handler.invoke_unload(context, crate::wasm_runtime::DEFAULT_WASM_UNLOAD_FUEL)
-                {
-                    tracing::warn!("Wasm mod_on_unload falhou: {}", error);
-                }
-            }
-        }
+    if record.state == ChunkState::Cached || record.state == ChunkState::Renderable {
+        shared
+            .lifecycle_events
+            .lock()
+            .push_back(WorldLifecycleEvent::ChunkUnloaded { coordinate });
+        shared.multiblock.lock().on_chunk_unloaded(coordinate);
     }
     light_grid_publish(
         state.light_grid_min,

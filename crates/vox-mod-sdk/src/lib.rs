@@ -84,6 +84,7 @@ unsafe extern "C" {
     );
     fn register_message(name_ptr: u32, name_len: u32, size: u32, align: u32) -> u32;
     fn resolve_block_id(name_ptr: u32, name_len: u32) -> u32;
+    fn resolve_structure_id(name_ptr: u32, name_len: u32) -> u32;
     fn flush_commands(cmd_len: u32) -> u32;
     fn voxel_get_block(x: i32, y: i32, z: i32) -> u32;
     fn voxel_get_blocks_batch(coords_ptr: u32, out_ids_ptr: u32, count: u32) -> u32;
@@ -117,6 +118,10 @@ unsafe fn register_message(_name_ptr: u32, _name_len: u32, _size: u32, _align: u
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn resolve_block_id(_name_ptr: u32, _name_len: u32) -> u32 {
     INVALID_BLOCK_ID
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn resolve_structure_id(_name_ptr: u32, _name_len: u32) -> u32 {
+    INVALID_STRUCTURE_ID
 }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn flush_commands(_cmd_len: u32) -> u32 {
@@ -242,6 +247,35 @@ pub struct ChunkLoadedMessage(pub ChunkLifecycleMessage);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct ChunkUnloadedMessage(pub ChunkLifecycleMessage);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureSpawnedMessage(pub StructureLifecycleMessage);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureUnloadedMessage(pub StructureLifecycleMessage);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureVoxelBrokenMessage(pub StructureVoxelEventMessage);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureVoxelReplacedMessage(pub StructureVoxelEventMessage);
+
+impl ModMessage for StructureSpawnedMessage {
+    const NAME: &'static str = MESSAGE_STRUCTURE_SPAWNED;
+}
+impl ModMessage for StructureUnloadedMessage {
+    const NAME: &'static str = MESSAGE_STRUCTURE_UNLOADED;
+}
+impl ModMessage for StructureVoxelBrokenMessage {
+    const NAME: &'static str = MESSAGE_STRUCTURE_VOXEL_BROKEN;
+}
+impl ModMessage for StructureVoxelReplacedMessage {
+    const NAME: &'static str = MESSAGE_STRUCTURE_VOXEL_REPLACED;
+}
 
 impl ModMessage for BlockPlacedMessage {
     const NAME: &'static str = MESSAGE_BLOCK_PLACED;
@@ -501,8 +535,12 @@ impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10);
 impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11);
 impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12);
 impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13);
-impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14);
-impl_query_tuple!(Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15);
+impl_query_tuple!(
+    Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14
+);
+impl_query_tuple!(
+    Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15
+);
 
 pub struct Query<'a, Q: QueryTuple, F: QueryFilter = ()> {
     batch: &'a BatchHeader,
@@ -796,6 +834,15 @@ pub mod voxel {
         }
     }
 
+    pub fn resolve_structure(name: &str) -> Option<u32> {
+        let id = unsafe { resolve_structure_id(name.as_ptr() as u32, name.len() as u32) };
+        if id == INVALID_STRUCTURE_ID {
+            None
+        } else {
+            Some(id)
+        }
+    }
+
     pub fn get_block(x: i32, y: i32, z: i32) -> Option<u32> {
         let id = unsafe { voxel_get_block(x, y, z) };
         if id == INVALID_BLOCK_ID {
@@ -897,22 +944,13 @@ impl App {
         })
     }
 
-    pub fn add_message_system<Q, F, M, Func>(
-        &mut self,
-        stage: Stage,
-        mut system: Func,
-    ) -> &mut Self
+    pub fn add_message_system<Q, F, M, Func>(&mut self, stage: Stage, mut system: Func) -> &mut Self
     where
         Q: QueryTuple + 'static,
         F: QueryFilter + 'static,
         M: ModMessage,
-        Func: for<'a> FnMut(
-                Query<'a, Q, F>,
-                Commands,
-                MessageReader<M>,
-                MessageWriter<M>,
-                Res<Time>,
-            ) + 'static,
+        Func: for<'a> FnMut(Query<'a, Q, F>, Commands, MessageReader<M>, MessageWriter<M>, Res<Time>)
+            + 'static,
     {
         let msg_handle = message_handle::<M>();
         self.register_system_internal::<Q, F, _>(stage, &[msg_handle], move |batch, base| {
@@ -1085,7 +1123,10 @@ fn validate_no_aliasing(cols: &[ColumnAccess]) {
             if left.component_handle == right.component_handle
                 && (right.mode == COLUMN_ACCESS_READ || right.mode == COLUMN_ACCESS_WRITE)
             {
-                panic!("aliasing detectado em Query para component_handle {}", left.component_handle);
+                panic!(
+                    "aliasing detectado em Query para component_handle {}",
+                    left.component_handle
+                );
             }
         }
     }

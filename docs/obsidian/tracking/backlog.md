@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-13
+ultima_atualizacao: 2026-12-20
 ---
 
 # Backlog consolidado
@@ -41,7 +41,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vpack`/texturas/templates sem reiniciar |
 | BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover constante `10%` do shader para configuração por bioma/`.vpack` |
 
-*`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
+*`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`. A unificação dos eventos de runtime de estruturas/multiblocos no runtime ECS WASM (`multiblock-events-ecs`) foi implementada em `docs/obsidian/especificacoes/multiblock-events-ecs/` (validação final `MBE-10` pendente).*
 
 ## Gameplay, ECS e Física
 

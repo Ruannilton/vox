@@ -611,7 +611,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **`.vmod` / `.vpack` v2 (`tools/vpack/` em Odin + `crates/vox-vpack/` em Rust):** `VPCK_VERSION = 2`, `VPACK_SECTION_COUNT = 27`, `VmodEntryKind::STRUCTURE_JSON = 8`. Structs: `StructureDefinition` (64 B), `BiomeStructureEntry` (16 B), `StampChunkJob` (16 B), `CoarseStampJob` (16 B), `BiomeDefinition.packed_structures` (offset 44, 48 B preservados).
 - **Bindings GPU (Set 0, `DESCRIPTOR_SET_BINDING_COUNT = 50`):** `46 = stamp_jobs`, `47 = stamp_edits`, `48 = coarse_stamp_jobs`, `49 = coarse_stamp_cells`. `VoxelPushConstants` = **96 B** (`stamp_job_count: u32`).
 - **Pipelines:** `stamp_pipeline` (`voxel.spv:stamp_chunk_voxels`, entre `generate_voxels` e `pack_chunk`, inclusive em `export_only`) e `coarse_stamp_pipeline` (`lod.spv:lod_stamp_cells`, após `lod_generate` para chunks coarse-only).
-- **Framework CPU (`crates/vox-engine/src/voxel_multiblock.rs` + `structure_tree.rs`):** `MultiblockRegistry`, `MultiblockHeader`, `StructureHandler` (`on_generate`/`on_event`/`on_unload`), `spawn`, `set_voxel`, `remove_voxel`, `find_disconnected_bfs6`, `pending_chunk_mutations`, e plots Tracy `mb_active_instances`, `mb_tracked_voxels`, `mb_pending_chunk_mutations`.
+- **Framework CPU (`crates/vox-engine/src/voxel_multiblock.rs`):** `MultiblockRegistry`, `MultiblockHeader`, `StructureHandler` (exclusivamente geração via `on_generate`), `spawn`, `set_voxel`, `remove_voxel`, `find_disconnected_bfs6`, `pending_chunk_mutations`, emissão de `WorldLifecycleEvent::Structure*` para o `EcsWorld` (`DynamicMessageBus`) e plots Tracy `mb_active_instances`, `mb_tracked_voxels`, `mb_pending_chunk_mutations`.
 
 
 ## 21. Integração ECS (`bevy_ecs`) e Física Voxel (`rapier3d`)
@@ -630,7 +630,8 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 ## Scripts WebAssembly (`.wasm`) e SDKs
 - **SDK C**: `sdk/c/vox_mod_sdk.h` (`clang --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--allow-undefined -O2`).
 - **SDK Rust**: `sdk/rust/vox_mod_sdk.rs` (`rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2`).
-- **ABI `"env"`**: exports `"memory"` (obrigatório) e opcionais `mod_on_generate`, `mod_on_event`, `mod_on_unload`; imports `host_palette_block`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch` (`EmittedVoxel` 16 B), `host_set_world_voxel`, `host_schedule_tick`, `host_log`.
+- **ABI `"env"` (geração procedural)**: exports `"memory"` (obrigatório) e `mod_on_generate` (opcional); imports `host_palette_block`, `host_block_id`, `host_param`, `host_emit_voxel`, `host_emit_voxels_batch` (`EmittedVoxel` 16 B), `host_log`.
+- **ABI `"engine"` (runtime ECS de estruturas e blocos)**: `vox-mod-abi`, `vox-mod-sdk` e `sdk/c/vox_ecs_sdk.h` expõem `vox:structure_spawned`, `vox:structure_unloaded` (`StructureLifecycleMessage` 32 B), `vox:structure_voxel_broken`, `vox:structure_voxel_replaced` (`StructureVoxelEventMessage` 48 B) e `resolve_structure_id` (`voxel::resolve_structure`). Referência: `mods/core/ecs/cacto.rs`.
 - **Vox Mod Studio**: aba `Scripts Wasm` permite criar, editar (C/Rust com syntax highlighting), compilar para `.wasm`, inspecionar exports e vincular a estruturas procedurais exportáveis em `.vmod`.
 
 ## Worldgen Customizável em Slang (`.vpack` v4)

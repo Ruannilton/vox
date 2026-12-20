@@ -282,7 +282,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 
 - **Desacoplamento físico × lógico:** os voxels de estruturas continuam sendo voxels comuns na grade GPU (`32³` Full e `8³` Coarse LOD), enquanto o estado lógico reside em `MultiblockRegistry` (`src/engine/voxel_multiblock.odin`) com `MultiblockHandle` geracional, `AabbI32`, `occupancy_bits: [dynamic]u64`, `local_blocks` e lookup reverso $O(1)$ `voxel_to_mb`.
 - **Worldgen determinístico + Stamp Buffer GPU:** `src/vpack/worldgen_cpu.odin` espelha `worldgen.slang` na CPU; na worker thread, `multiblock_build_full_batch_stamps` e `multiblock_build_coarse_batch_stamps` preenchem os bindings SSBO `46..49` do Set 0 (`DESCRIPTOR_SET_BINDING_COUNT = 50`, `VoxelPushConstants = 96 B`). `voxel.slang::stamp_chunk_voxels` carimba estruturas entre `generate_voxels` e `pack_chunk` (inclusive em lotes `export_only` atualizando `mirror_export_ring`), e `lod.slang::lod_stamp_cells` carimba células opacas `4³→1` no anel Coarse LOD até `r = 24`.
-- **Pub/Sub seletivo e segurança em divisas:** `ve_request_voxel_edit` notifica `multiblock_on_external_voxel_edit` (custo zero quando `event_mask == 0`), eventos e ticks são drenados em `gameplay_update`, estruturas permanecem ativas enquanto `active_chunk_count >= 1`, mutações em chunks inativos ficam em `pending_chunk_mutations` até a ativação, e o unload completo (`active_chunk_count == 0`) limpa os registros (`TODO(BLK-22)`).
+- **Pub/Sub seletivo e segurança em divisas:** `request_voxel_edit` notifica `MultiblockRegistry::on_external_voxel_edit` (custo zero quando `event_mask == 0`). Eventos de ciclo de vida e voxel (`StructureSpawned`, `StructureUnloaded`, `StructureVoxelBroken`, `StructureVoxelReplaced`) são publicados via `WorldLifecycleEvent` no `DynamicMessageBus` do `EcsWorld` (sem loop legado de eventos/ticks na worker). Estruturas permanecem ativas enquanto `active_chunk_count >= 1`, mutações em chunks inativos ficam em `pending_chunk_mutations` até a ativação, e o unload completo (`active_chunk_count == 0`) limpa os registros (`TODO(BLK-22)`).
 
 
 ## Arquitetura ECS e Física Voxel (`bevy_ecs 0.20` + `rapier3d 0.36`)
@@ -304,7 +304,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
-- `crates/vox-engine/src/wasm_runtime.rs` executa handlers `.wasm` via `wasmtime` (`51.0`) em sandbox C-ABI `"env"` com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry`.
+- `crates/vox-engine/src/wasm_runtime.rs` (`"env"`) executa exclusivamente `mod_on_generate` via `wasmtime` (`51.0`) em sandbox com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry` para geração procedural determinística. Todo comportamento de runtime de estruturas e blocos roda em `crates/vox-engine/src/wasm_ecs_runtime.rs` (`"engine"`) via `Structure*Message` e `resolve_structure_id`.
 - `tools/vox-mod-studio` inclui a aba `Scripts Wasm` com editor de código C/Rust (`gpui-kit` + Tree-sitter), compilação assíncrona para `.wasm` e vínculo direto a estruturas procedurais.
 
 ## Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)

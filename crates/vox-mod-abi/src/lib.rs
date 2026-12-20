@@ -14,6 +14,7 @@ pub const VOX_REFLECT_MAGIC: [u8; 4] = *b"VXRF";
 pub const VOX_REFLECT_VERSION: u32 = 1;
 
 pub const INVALID_BLOCK_ID: u32 = u32::MAX;
+pub const INVALID_STRUCTURE_ID: u32 = u32::MAX;
 pub const INVALID_ENTITY_BITS: u64 = 0;
 pub const INVALID_SURFACE_Y: i32 = i32::MIN;
 
@@ -29,6 +30,10 @@ pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
 pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";
 pub const MESSAGE_CHUNK_LOADED: &str = "vox:chunk_loaded";
 pub const MESSAGE_CHUNK_UNLOADED: &str = "vox:chunk_unloaded";
+pub const MESSAGE_STRUCTURE_SPAWNED: &str = "vox:structure_spawned";
+pub const MESSAGE_STRUCTURE_UNLOADED: &str = "vox:structure_unloaded";
+pub const MESSAGE_STRUCTURE_VOXEL_BROKEN: &str = "vox:structure_voxel_broken";
+pub const MESSAGE_STRUCTURE_VOXEL_REPLACED: &str = "vox:structure_voxel_replaced";
 
 pub const COLUMN_ACCESS_READ: u32 = 0;
 pub const COLUMN_ACCESS_WRITE: u32 = 1;
@@ -158,6 +163,36 @@ pub struct ChunkLifecycleMessage {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureLifecycleMessage {
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor_x: i32,
+    pub anchor_y: i32,
+    pub anchor_z: i32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct StructureVoxelEventMessage {
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor_x: i32,
+    pub anchor_y: i32,
+    pub anchor_z: i32,
+    pub voxel_x: i32,
+    pub voxel_y: i32,
+    pub voxel_z: i32,
+    pub old_block_id: u32,
+    pub new_block_id: u32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct AbiTransform {
     pub position: [f32; 3],
@@ -212,6 +247,10 @@ const _: () = assert!(size_of::<EventRecordHeader>() == 8);
 const _: () = assert!(size_of::<VoxelCoordBatchEntry>() == 16);
 const _: () = assert!(size_of::<BlockChangedMessage>() == 24);
 const _: () = assert!(size_of::<ChunkLifecycleMessage>() == 16);
+const _: () = assert!(size_of::<StructureLifecycleMessage>() == 32);
+const _: () = assert!(align_of::<StructureLifecycleMessage>() == 4);
+const _: () = assert!(size_of::<StructureVoxelEventMessage>() == 48);
+const _: () = assert!(align_of::<StructureVoxelEventMessage>() == 4);
 const _: () = assert!(size_of::<AbiTransform>() == 24);
 const _: () = assert!(size_of::<AbiVelocity>() == 12);
 const _: () = assert!(size_of::<AbiVoxelPosition>() == 12);
@@ -238,6 +277,11 @@ mod tests {
         assert_eq!(size_of::<CommandHeader>(), 24);
         assert_eq!(offset_of!(CommandHeader, target_entity), 8);
         assert_eq!(offset_of!(CommandHeader, payload_len), 16);
+
+        assert_eq!(size_of::<StructureLifecycleMessage>(), 32);
+        assert_eq!(size_of::<StructureVoxelEventMessage>(), 48);
+        assert_eq!(offset_of!(StructureVoxelEventMessage, voxel_x), 28);
+        assert_eq!(offset_of!(StructureVoxelEventMessage, old_block_id), 40);
 
         assert_eq!(size_of::<BatchHeader>(), 272);
         assert_eq!(offset_of!(BatchHeader, columns), 16);

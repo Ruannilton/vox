@@ -378,7 +378,7 @@ pub fn render_structures_tab(
         )
         .child(
             Button::new("sim-on-load")
-                .label("on_load")
+                .label("on_spawn")
                 .h(px(28.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.trigger_sim_on_load(cx);
@@ -986,31 +986,42 @@ fn render_static_inspector(
         ))
         .child(render_inspector_section(
             "struct-script",
-            "Script Associado",
+            "Comportamento (ECS)",
             script_collapsed,
             |this, _, cx| this.toggle_section("struct-script", cx),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_2))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(studio_muted())
-                        .child(st.handler.clone().unwrap_or_else(|| "(nenhum)".to_string())),
-                )
-                .child(
-                    Button::new("struct-create-script-rs")
-                        .label("Criar / Abrir Script (Rust)")
-                        .h(px(28.0))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.create_and_associate_script_for_selected_structure(
-                                ScriptLanguage::Rust,
-                                window,
-                                cx,
-                            );
-                        })),
-                ),
+            {
+                let matching_ecs = app
+                    .project
+                    .ecs_scripts
+                    .iter()
+                    .find(|script| script.name == st.name);
+                let ecs_label = match matching_ecs {
+                    Some(script) => format!("ecs/{}.{}", script.name, script.language.extension()),
+                    None => "(nenhum módulo ECS)".to_string(),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_2))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(studio_muted())
+                            .child(ecs_label),
+                    )
+                    .child(
+                        Button::new("struct-create-ecs-rs")
+                            .label("Criar / Abrir Módulo ECS (Rust)")
+                            .h(px(28.0))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_or_create_ecs_script_for_selected_structure(
+                                    ScriptLanguage::Rust,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+            },
             cx,
         ))
 }
@@ -1023,6 +1034,7 @@ fn render_procedural_inspector(
 ) -> impl IntoElement {
     let dims_collapsed = app.is_section_collapsed("proc-dims");
     let params_collapsed = app.is_section_collapsed("proc-params");
+    let ecs_collapsed = app.is_section_collapsed("proc-ecs");
 
     div()
         .flex()
@@ -1097,6 +1109,46 @@ fn render_procedural_inspector(
                                 .child(format!("{:.3}", v)),
                         )
                 })),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "proc-ecs",
+            "Comportamento (ECS)",
+            ecs_collapsed,
+            |this, _, cx| this.toggle_section("proc-ecs", cx),
+            {
+                let matching_ecs = app
+                    .project
+                    .ecs_scripts
+                    .iter()
+                    .find(|script| script.name == proc_st.name);
+                let ecs_label = match matching_ecs {
+                    Some(script) => format!("ecs/{}.{}", script.name, script.language.extension()),
+                    None => "(nenhum módulo ECS)".to_string(),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_2))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(studio_muted())
+                            .child(ecs_label),
+                    )
+                    .child(
+                        Button::new("proc-create-ecs-rs")
+                            .label("Criar / Abrir Módulo ECS (Rust)")
+                            .h(px(28.0))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_or_create_ecs_script_for_selected_structure(
+                                    ScriptLanguage::Rust,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+            },
             cx,
         ))
 }
