@@ -93,6 +93,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - Iluminação unificada por entidades/Aura: `World-Space Light Grid 3D` + ReSTIR DI (early-out quando `active_light_count == 0` e filtro à-trous em cruz de 5 taps) + NEE estocástico no Wavefront PT (`legacy_block_light = false` por padrão).
   - Wavefront Path Tracing (`wavefront_pt.slang`: `wf_raygen`, `wf_finalize_*`, `wf_intersect`, `wf_hit_shade`, `wf_shadow_traverse`) em checkerboard 1/2 resolução com filas compactadas por `WavePrefixCountBits` + `vkCmdDispatchIndirect` e buffers BDA aliased em `vox-framegraph`, seguido por **ReSTIR GI** em 1/2 resolução (`gi_restir_temporal`, `gi_restir_spatial` com reservatórios `GiReservoir` de 24 B, Jacobian geométrico e validação de visibilidade) e `rt_denoise_0/1/2` (`rt.slang`, 5 taps em cruz guiado por `depth` + `guide_normal_block`).
   - Shaders Slang compilados com `-O3` por padrão (`VOX_SHADER_DEBUG=1` / `-ShaderDebug` para `-g2 -O0`) e telemetria GPU granular (`WfRayGen`, `WfIntersect`, `WfHitShade`, `WfShadowTraverse`, `GiRestirTemporal`, `GiRestirSpatial`, `RtDenoise`).
+  - **Entidades Dinâmicas no Thin G-Buffer (`mob-ai-core`)**: sentinela `GUIDE_BLOCK_ID_DYNAMIC_ENTITY = 4095u` (`0xFFFu`) em `lib/gbuffer_guides.slang` com guardas contra OOB/AO/highlight (`ray_intersection.slang`, `lighting.slang`, `render.slang`) e rejeição de histórico temporal (`entity_light.slang`, `wavefront_pt.slang`). Passe `draw_mob_proxies` (`mob_proxy.slang`, `48v/24t` por mob via BDA, Reversed-Z `CompareOp::GREATER`, viewport positivo) executado no `vox-framegraph` após `draw_mesh_p2`/`hiz_build_p2` e antes de `entity_light`/`wf_raygen`.
 
 ---
 
@@ -119,6 +120,11 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Jogador e Gameplay**:
   - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
   - Mira, seleção, colocação e remoção de blocos usam raycast 3D DDA tri-state (`physics_raycast_with_mirror`, `hittable` vs `blocking`, retorno `Hit`/`Miss`/`Unknown`).
+- **Mobs — Etapa 1 Comportamental (`mob-ai-core`, `mob.rs`, `mob_nav.rs`, `mob_ai.rs`)**:
+  - `MirrorManager` compartilhado via `Arc<parking_lot::RwLock<MirrorManager>>` permitindo leituras concorrentes.
+  - Componentes ECS fatiados sem tags transitórias (`MobSpeciesId`, `MobLocomotion` com `frozen` escalar, `MobVitals`, `MobBrainState`, `MobNavigation`, `MobAnimationIntent`) + `CharacterControllerConfig` parametrizável em `PhysicsWorld::move_character_cuboid_with_config`.
+  - `LocalNavWindow` tri-state (páginas ausentes/`PendingReadback` = intransponíveis), solver A\* 3D *time-sliced* (`MobPathfinderQueue`, `MAX_ASTAR_EXPANSIONS_PER_TICK = 512`), steering e guarda de borda em `FixedTickSet::Fast` (20 Hz).
+  - Utility AI nativa com histerese e *staggering* por `ai_phase` (`Idle`, `Wander`, `Graze` com reserva TTL em `VoxelReservationTable` e edição `core:grama` → `core:terra` via `PendingWorldCommands`, `Flee`), hibernação por chunk (`DormantEntityStore`), spawner piloto e spawn manual na tecla `E` (`SpawnMobAction`).
 
 ---
 

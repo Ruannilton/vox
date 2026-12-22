@@ -1,8 +1,5 @@
 {
   "name": "oxidized_cut_copper",
   "mesh": "builtin:cube",
-  "texture": "oxidized_cut_copper",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "oxidized_cut_copper"
 }

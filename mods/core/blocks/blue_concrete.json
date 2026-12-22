@@ -1,8 +1,5 @@
 {
   "name": "blue_concrete",
   "mesh": "builtin:cube",
-  "texture": "blue_concrete",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "blue_concrete"
 }

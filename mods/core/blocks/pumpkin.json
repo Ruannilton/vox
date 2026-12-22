@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "pumpkin_top",
-    "bottom": "pumpkin_top",
-    "sides": "pumpkin_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "pumpkin_side",
+    "bottom": "pumpkin_top"
+  }
 }

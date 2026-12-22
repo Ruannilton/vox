@@ -1,8 +1,5 @@
 {
   "name": "cut_copper",
   "mesh": "builtin:cube",
-  "texture": "cut_copper",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cut_copper"
 }

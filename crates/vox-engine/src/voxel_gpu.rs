@@ -19,8 +19,10 @@ use crate::voxel_types::{
     LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON,
     LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
     LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
-    MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_PROXY_INSTANCES,
-    MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, MobProxyInstance,
+    MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES,
+    MAX_MOB_VISIBLE_MESHLETS, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, MobArchetypeGpu,
+    MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
+    MobShadowDisc, MobVertex, MobVisibleMeshletItem, BoneTransform,
     NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
     SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
     TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
@@ -96,6 +98,19 @@ pub struct VoxelGpu {
     pub hiz_rejected_dummy: GpuBuffer,
     pub mob_proxy_instances: GpuBuffer,
     pub mob_proxy_instance_capacity: usize,
+    pub mob_atlas_table: GpuBuffer,
+    pub mob_vertices: GpuBuffer,
+    pub mob_triangles: GpuBuffer,
+    pub mob_meshlets: GpuBuffer,
+    pub mob_part_frames: GpuBuffer,
+    pub mob_archetypes: GpuBuffer,
+    pub mob_poses: GpuBuffer,
+    pub mob_render_instances: GpuBuffer,
+    pub mob_shadow_discs: GpuBuffer,
+    pub mob_visible_meshlets: GpuBuffer,
+    pub mob_indirect_draw: GpuBuffer,
+    pub mob_pose_capacity: usize,
+    pub mob_render_instance_capacity: usize,
     pub albedo_palette: GpuImage,
     pub albedo_mip_levels: u32,
     pub pbr_dummy: GpuImage,
@@ -111,6 +126,8 @@ pub struct VoxelGpu {
     pub light_shader_module: vk::ShaderModule,
     pub mob_proxy_shader_module: vk::ShaderModule,
     pub mob_proxy_pipeline_layout: vk::PipelineLayout,
+    pub mob_render_shader_module: vk::ShaderModule,
+    pub mob_pipeline_layout: vk::PipelineLayout,
     pub worldgen_columns_pipeline: vk::Pipeline,
     pub generation_pipeline: vk::Pipeline,
     pub worldgen_probe_pipeline: vk::Pipeline,
@@ -144,6 +161,8 @@ pub struct VoxelGpu {
     pub coarse_mesh_p2_pipeline: vk::Pipeline,
     pub composite_pipelines: [vk::Pipeline; 3],
     pub mob_proxy_pipeline: vk::Pipeline,
+    pub mob_cull_pipeline: vk::Pipeline,
+    pub mob_mesh_pipeline: vk::Pipeline,
     pub compute_command_pool: vk::CommandPool,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_pool: vk::CommandPool,
@@ -709,6 +728,100 @@ impl VoxelGpu {
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
 
+        let baked_mobs = crate::mob_baker::BakedMobAtlas::build_from_assets(assets);
+        let bda_storage =
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        let mob_atlas_table = GpuBuffer::create_host_sequential(
+            gpu,
+            size_of::<MobGpuTable>() as vk::DeviceSize,
+            bda_storage,
+        )?;
+        let mob_vertices = GpuBuffer::create(
+            gpu,
+            (baked_mobs.vertices.len().max(1) * size_of::<MobVertex>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_triangles = GpuBuffer::create(
+            gpu,
+            (baked_mobs.triangles.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_meshlets = GpuBuffer::create(
+            gpu,
+            (baked_mobs.meshlets.len().max(1) * size_of::<MobMeshletHeader>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_part_frames = GpuBuffer::create(
+            gpu,
+            (baked_mobs.part_frames.len().max(1) * size_of::<MobPartFrameDesc>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_archetypes = GpuBuffer::create(
+            gpu,
+            (baked_mobs.archetypes.len().max(1) * size_of::<MobArchetypeGpu>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_poses = GpuBuffer::create_host_sequential(
+            gpu,
+            ((config.frames_in_flight as usize) * MAX_MOB_POSE_BONES * size_of::<BoneTransform>())
+                as vk::DeviceSize,
+            bda_storage,
+        )?;
+        let mob_render_instances = GpuBuffer::create_host_sequential(
+            gpu,
+            ((config.frames_in_flight as usize)
+                * MAX_MOB_PROXY_INSTANCES
+                * size_of::<MobRenderInstance>()) as vk::DeviceSize,
+            bda_storage,
+        )?;
+        let mob_shadow_discs = GpuBuffer::create_host_sequential(
+            gpu,
+            ((config.frames_in_flight as usize)
+                * MAX_MOB_PROXY_INSTANCES
+                * size_of::<MobShadowDisc>()) as vk::DeviceSize,
+            bda_storage,
+        )?;
+        let mob_visible_meshlets = GpuBuffer::create(
+            gpu,
+            ((config.frames_in_flight as usize)
+                * MAX_MOB_VISIBLE_MESHLETS
+                * size_of::<MobVisibleMeshletItem>()) as vk::DeviceSize,
+            bda_storage,
+        )?;
+        let mob_indirect_draw = GpuBuffer::create(
+            gpu,
+            (config.frames_in_flight as u64) * 16,
+            bda_storage
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+
+        unsafe {
+            let table = MobGpuTable {
+                vertices_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_vertices.handle),
+                ),
+                triangles_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_triangles.handle),
+                ),
+                meshlets_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_meshlets.handle),
+                ),
+                part_frames_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_part_frames.handle),
+                ),
+                archetypes_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_archetypes.handle),
+                ),
+                reserved: [0; 3],
+            };
+            std::ptr::copy_nonoverlapping(
+                &table as *const MobGpuTable as *const u8,
+                mob_atlas_table.mapped_ptr,
+                size_of::<MobGpuTable>(),
+            );
+        }
+
         let mut voxel_gpu = Self {
             scratch,
             generation_jobs,
@@ -778,6 +891,19 @@ impl VoxelGpu {
             hiz_rejected_dummy,
             mob_proxy_instances,
             mob_proxy_instance_capacity: MAX_MOB_PROXY_INSTANCES,
+            mob_atlas_table,
+            mob_vertices,
+            mob_triangles,
+            mob_meshlets,
+            mob_part_frames,
+            mob_archetypes,
+            mob_poses,
+            mob_render_instances,
+            mob_shadow_discs,
+            mob_visible_meshlets,
+            mob_indirect_draw,
+            mob_pose_capacity: MAX_MOB_POSE_BONES,
+            mob_render_instance_capacity: MAX_MOB_PROXY_INSTANCES,
             albedo_palette: GpuImage::default(),
             albedo_mip_levels: 1,
             pbr_dummy: GpuImage::default(),
@@ -793,6 +919,8 @@ impl VoxelGpu {
             light_shader_module: vk::ShaderModule::null(),
             mob_proxy_shader_module: vk::ShaderModule::null(),
             mob_proxy_pipeline_layout: vk::PipelineLayout::null(),
+            mob_render_shader_module: vk::ShaderModule::null(),
+            mob_pipeline_layout: vk::PipelineLayout::null(),
             worldgen_columns_pipeline: vk::Pipeline::null(),
             generation_pipeline: vk::Pipeline::null(),
             worldgen_probe_pipeline: vk::Pipeline::null(),
@@ -826,6 +954,8 @@ impl VoxelGpu {
             coarse_mesh_p2_pipeline: vk::Pipeline::null(),
             composite_pipelines: [vk::Pipeline::null(); 3],
             mob_proxy_pipeline: vk::Pipeline::null(),
+            mob_cull_pipeline: vk::Pipeline::null(),
+            mob_mesh_pipeline: vk::Pipeline::null(),
             compute_command_pool,
             compute_command_buffers,
             coarse_command_pool,
@@ -846,6 +976,12 @@ impl VoxelGpu {
             assets,
             &linked_worldgen.biome_generator_ids,
             &mut voxel_gpu,
+        )?;
+        crate::voxel_gpu_uploads::upload_baked_mob_atlas(
+            gpu,
+            voxel_gpu.compute_command_buffers[0],
+            &baked_mobs,
+            &voxel_gpu,
         )?;
         init_pipelines_and_descriptors(
             gpu,
@@ -914,6 +1050,8 @@ impl VoxelGpu {
                 }
             }
             for pipeline in [
+                &mut self.mob_mesh_pipeline,
+                &mut self.mob_cull_pipeline,
                 &mut self.mob_proxy_pipeline,
                 &mut self.coarse_mesh_p2_pipeline,
                 &mut self.coarse_mesh_pipeline,
@@ -953,6 +1091,7 @@ impl VoxelGpu {
                 }
             }
             for module in [
+                &mut self.mob_render_shader_module,
                 &mut self.mob_proxy_shader_module,
                 &mut self.light_shader_module,
                 &mut self.lod_shader_module,
@@ -966,6 +1105,11 @@ impl VoxelGpu {
                     gpu.device.destroy_shader_module(*module, None);
                     *module = vk::ShaderModule::null();
                 }
+            }
+            if self.mob_pipeline_layout != vk::PipelineLayout::null() {
+                gpu.device
+                    .destroy_pipeline_layout(self.mob_pipeline_layout, None);
+                self.mob_pipeline_layout = vk::PipelineLayout::null();
             }
             if self.mob_proxy_pipeline_layout != vk::PipelineLayout::null() {
                 gpu.device
@@ -1003,6 +1147,17 @@ impl VoxelGpu {
         self.pbr_dummy.destroy(gpu);
         self.albedo_palette.destroy(gpu);
 
+        self.mob_indirect_draw.destroy(gpu);
+        self.mob_visible_meshlets.destroy(gpu);
+        self.mob_shadow_discs.destroy(gpu);
+        self.mob_render_instances.destroy(gpu);
+        self.mob_poses.destroy(gpu);
+        self.mob_archetypes.destroy(gpu);
+        self.mob_part_frames.destroy(gpu);
+        self.mob_meshlets.destroy(gpu);
+        self.mob_triangles.destroy(gpu);
+        self.mob_vertices.destroy(gpu);
+        self.mob_atlas_table.destroy(gpu);
         self.mob_proxy_instances.destroy(gpu);
         self.hiz_rejected_dummy.destroy(gpu);
         self.hiz_globals_ubo.destroy(gpu);

@@ -1,8 +1,5 @@
 {
   "name": "infested_cracked_stone_bricks",
   "mesh": "builtin:cube",
-  "texture": "cracked_stone_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cracked_stone_bricks"
 }

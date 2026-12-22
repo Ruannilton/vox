@@ -1,8 +1,5 @@
 {
   "name": "nether_gold_ore",
   "mesh": "builtin:cube",
-  "texture": "nether_gold_ore",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "nether_gold_ore"
 }

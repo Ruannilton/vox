@@ -1,8 +1,5 @@
 {
   "name": "polished_calcite",
   "mesh": "builtin:cube",
-  "texture": "polished_calcite",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "polished_calcite"
 }

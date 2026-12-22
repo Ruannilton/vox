@@ -1,8 +1,5 @@
 {
   "name": "chiseled_cinnabar",
   "mesh": "builtin:cube",
-  "texture": "chiseled_cinnabar",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "chiseled_cinnabar"
 }

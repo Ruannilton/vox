@@ -297,6 +297,19 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 		block_names[block_id] = strings.clone(block_entry.canonical_name)
 
+		if tags_val, has_tags := fields["tags"]; has_tags && tags_val != nil {
+			if tags_arr, ok := tags_val.(json.Array); ok {
+				for tag_item in tags_arr {
+					if tag_str, is_str := tag_item.(string); is_str && tag_str != "" {
+						append(&resolved.block_tags, vpack.VpackStringPair {
+							key   = strings.clone(tag_str),
+							value = strings.clone(block_entry.canonical_name),
+						})
+					}
+				}
+			}
+		}
+
 		default_physics_flags: u32 = vpack.PHYSICS_FLAG_HITTABLE
 		if solid_value {
 			default_physics_flags |= vpack.PHYSICS_FLAG_BLOCKING
@@ -455,7 +468,26 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		biome_generators          = biome_generators,
 		biome_custom_params       = biome_custom_params,
 		worldgen_graphs           = worldgen_graphs_slice,
+		block_tags                = clone_string_pairs(resolved.block_tags[:]),
+		mob_species               = clone_string_pairs(resolved.mob_species[:]),
+		mob_rigs                  = clone_string_pairs(resolved.mob_rigs[:]),
+		blockbench_models         = clone_string_pairs(resolved.blockbench_models[:]),
 	}
+}
+
+@(private="file")
+clone_string_pairs :: proc(pairs: []vpack.VpackStringPair) -> []vpack.VpackStringPair {
+	if len(pairs) == 0 {
+		return nil
+	}
+	cloned := make([]vpack.VpackStringPair, len(pairs))
+	for pair, index in pairs {
+		cloned[index] = vpack.VpackStringPair {
+			key   = strings.clone(pair.key),
+			value = strings.clone(pair.value),
+		}
+	}
+	return cloned
 }
 
 @(private="file")

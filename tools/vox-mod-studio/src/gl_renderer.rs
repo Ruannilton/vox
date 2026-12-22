@@ -152,6 +152,16 @@ impl OrbitCamera {
         }
     }
 
+    pub fn for_mob() -> Self {
+        Self {
+            target: Vec3::new(0.0, 0.65, 0.0),
+            yaw: 0.72,
+            pitch: 0.40,
+            distance: 3.2,
+            fov_y_radians: 42.0_f32.to_radians(),
+        }
+    }
+
     pub fn eye_position(&self) -> Vec3 {
         let cos_p = self.pitch.cos();
         let offset = Vec3::new(
@@ -342,6 +352,95 @@ impl GlSceneRenderer {
                 self.draw_mesh(&verts, mvp, tex, block.emission);
             }
         }
+
+        Ok(self.context.read_bgra_top_down())
+    }
+
+    pub fn render_mob_rig_preview(
+        &mut self,
+        doc: Option<&vox_vpack::bbmodel::ParsedRigDocument>,
+        half_extents: [f32; 3],
+        view_mode: usize,
+        camera: &OrbitCamera,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.context.ensure_size(width, height)?;
+        self.context.bind_framebuffer();
+
+        let aspect = (width.max(1) as f32) / (height.max(1) as f32);
+        let mvp = camera.view_projection(aspect);
+
+        unsafe {
+            let gl = &self.context.gl;
+            gl.enable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.09, 0.10, 0.11, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+
+        let mut lines = Vec::new();
+        push_floor_grid(&mut lines, -2, 3, -2, 3, 0.0);
+        push_axes(&mut lines, Vec3::ZERO, 1.0);
+
+        if let Some(rig) = doc {
+            let preview = vox_vpack::bbmodel::rig_preview_vertices(rig);
+            let verts = to_gl_vertices(&preview);
+            self.draw_mesh(&verts, mvp, None, [0.0, 0.0, 0.0]);
+            if view_mode == 1 {
+                for (a, b) in vox_vpack::bbmodel::rig_skeleton_lines(rig) {
+                    lines.push(GlLineVertex {
+                        position: a,
+                        color: [0.95, 0.71, 0.27, 1.0],
+                    });
+                    lines.push(GlLineVertex {
+                        position: b,
+                        color: [0.95, 0.71, 0.27, 1.0],
+                    });
+                }
+            }
+        }
+        if view_mode == 2 {
+            let hx = half_extents[0].max(0.05);
+            let hy = (half_extents[1] * 2.0).max(0.1);
+            let hz = half_extents[2].max(0.05);
+            let c = [0.42, 0.66, 1.0, 1.0];
+            let corners = [
+                [-hx, 0.0, -hz],
+                [hx, 0.0, -hz],
+                [hx, 0.0, hz],
+                [-hx, 0.0, hz],
+                [-hx, hy, -hz],
+                [hx, hy, -hz],
+                [hx, hy, hz],
+                [-hx, hy, hz],
+            ];
+            let edges = [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 0),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 4),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ];
+            for (a, b) in edges {
+                lines.push(GlLineVertex {
+                    position: corners[a],
+                    color: c,
+                });
+                lines.push(GlLineVertex {
+                    position: corners[b],
+                    color: c,
+                });
+            }
+        }
+        self.draw_lines(&lines, mvp);
 
         Ok(self.context.read_bgra_top_down())
     }

@@ -1,8 +1,5 @@
 {
   "name": "warped_wart_block",
   "mesh": "builtin:cube",
-  "texture": "warped_wart_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "warped_wart_block"
 }

@@ -13,9 +13,10 @@ use crate::types::{
     StructurePaletteEntry, StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet,
     TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2,
     VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5, VPACK_HEADER_BYTES_V6,
-    VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4,
-    VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2,
-    VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6,
+    VPACK_HEADER_BYTES_V7, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
+    VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
+    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5,
+    VPCK_VERSION_V6, VPCK_VERSION_V7,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -60,6 +61,10 @@ pub enum VpackSectionId {
     WorldgenGraphs = 32,
     BlockBehaviors = 33,
     EcsWasmModules = 34,
+    BlockTags = 35,
+    MobSpecies = 36,
+    MobRigs = 37,
+    BlockbenchModels = 38,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +103,10 @@ pub struct VpackHeader {
     pub worldgen_module_count: u32,
     pub worldgen_graph_count: u32,
     pub ecs_wasm_module_count: u32,
+    pub block_tag_count: u32,
+    pub mob_species_count: u32,
+    pub mob_rig_count: u32,
+    pub blockbench_model_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -138,6 +147,30 @@ pub struct VpackWorldgenGraph {
     pub json_source: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackBlockTag {
+    pub tag_name: String,
+    pub block_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackMobSpecies {
+    pub species_name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackMobRig {
+    pub rig_name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackBlockbenchModel {
+    pub model_name: String,
+    pub json_source: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VpackWorldgenConfig {
     pub pipeline_name: String,
@@ -151,6 +184,10 @@ pub struct VpackData {
     pub block_registry: Vec<BlockDefinition>,
     pub block_physics: Vec<PhysicsDefinition>,
     pub block_behaviors: Vec<BlockBehaviorDefinition>,
+    pub block_tags: Vec<VpackBlockTag>,
+    pub mob_species: Vec<VpackMobSpecies>,
+    pub mob_rigs: Vec<VpackMobRig>,
+    pub blockbench_models: Vec<VpackBlockbenchModel>,
     pub mesh_templates: Vec<MeshTemplate>,
     pub heavy_templates: Vec<HeavyTemplate>,
     pub template_meshlets: Vec<TemplateMeshlet>,
@@ -281,10 +318,12 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         has_worldgen_field,
         has_worldgen_graph_field,
         has_ecs_wasm_field,
+        has_mob_fields,
     ) = match declared_version {
         VPCK_VERSION_V2 => (
             VPACK_HEADER_BYTES_V2,
             VPACK_SECTION_COUNT_V2,
+            false,
             false,
             false,
             false,
@@ -297,12 +336,14 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             false,
             false,
             false,
+            false,
         ),
         VPCK_VERSION_V4 => (
             VPACK_HEADER_BYTES_V4,
             VPACK_SECTION_COUNT_V4,
             true,
             true,
+            false,
             false,
             false,
         ),
@@ -313,6 +354,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             false,
+            false,
         ),
         VPCK_VERSION_V6 => (
             VPACK_HEADER_BYTES_V6,
@@ -321,10 +363,21 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             false,
+            false,
+        ),
+        VPCK_VERSION_V7 => (
+            VPACK_HEADER_BYTES_V7,
+            VPACK_SECTION_COUNT_V7,
+            true,
+            true,
+            true,
+            true,
+            false,
         ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
+            true,
             true,
             true,
             true,
@@ -383,6 +436,17 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
     } else {
         0
     };
+    let (block_tag_count, mob_species_count, mob_rig_count, blockbench_model_count) =
+        if has_mob_fields {
+            (
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+                cursor.read_u32()?,
+            )
+        } else {
+            (0, 0, 0, 0)
+        };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
     let texture_layers = cursor.read_u32()?;
@@ -438,6 +502,10 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         worldgen_module_count,
         worldgen_graph_count,
         ecs_wasm_module_count,
+        block_tag_count,
+        mob_species_count,
+        mob_rig_count,
+        blockbench_model_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -457,6 +525,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         });
     }
     if header.version != VPCK_VERSION
+        && header.version != VPCK_VERSION_V7
         && header.version != VPCK_VERSION_V6
         && header.version != VPCK_VERSION_V5
         && header.version != VPCK_VERSION_V4
@@ -474,6 +543,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V4 => VPACK_HEADER_BYTES_V4,
         VPCK_VERSION_V5 => VPACK_HEADER_BYTES_V5,
         VPCK_VERSION_V6 => VPACK_HEADER_BYTES_V6,
+        VPCK_VERSION_V7 => VPACK_HEADER_BYTES_V7,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -705,13 +775,81 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.block_count as usize,
         )
     };
-    let ecs_wasm_modules = if header.version < VPCK_VERSION {
+    let ecs_wasm_modules = if header.version < VPCK_VERSION_V7 {
         Vec::new()
     } else {
         decode_ecs_wasm_modules_section(
             section_bytes(raw_bytes, &header, VpackSectionId::EcsWasmModules),
             header.ecs_wasm_module_count as usize,
         )?
+    };
+    let block_tags = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        let pairs = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::BlockTags),
+            (header.block_tag_count as usize) * 2,
+        )?;
+        pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| VpackBlockTag {
+                tag_name: pair[0].clone(),
+                block_name: pair[1].clone(),
+            })
+            .collect()
+    };
+    let mob_species = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        let pairs = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::MobSpecies),
+            (header.mob_species_count as usize) * 2,
+        )?;
+        pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| VpackMobSpecies {
+                species_name: pair[0].clone(),
+                json_source: pair[1].clone(),
+            })
+            .collect()
+    };
+    let mob_rigs = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        let pairs = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::MobRigs),
+            (header.mob_rig_count as usize) * 2,
+        )?;
+        pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| VpackMobRig {
+                rig_name: pair[0].clone(),
+                json_source: pair[1].clone(),
+            })
+            .collect()
+    };
+    let blockbench_models = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        let pairs = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::BlockbenchModels),
+            (header.blockbench_model_count as usize) * 2,
+        )?;
+        pairs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| VpackBlockbenchModel {
+                model_name: pair[0].clone(),
+                json_source: pair[1].clone(),
+            })
+            .collect()
     };
     let biome_definitions = if header.version < VPCK_VERSION_V4 {
         decode_legacy_biome_definitions_48(
@@ -761,6 +899,10 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.block_count as usize,
         ),
         block_behaviors,
+        block_tags,
+        mob_species,
+        mob_rigs,
+        blockbench_models,
         mesh_templates: clone_typed_section(
             section_bytes(raw_bytes, &header, VpackSectionId::MeshTemplates),
             header.template_count as usize,

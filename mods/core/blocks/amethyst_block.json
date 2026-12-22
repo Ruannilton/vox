@@ -1,8 +1,5 @@
 {
   "name": "amethyst_block",
   "mesh": "builtin:cube",
-  "texture": "amethyst_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "amethyst_block"
 }

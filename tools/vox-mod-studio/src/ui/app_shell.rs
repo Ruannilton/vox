@@ -44,6 +44,7 @@ use crate::ui::graphs_tab::{
     preview_mode_options, render_graphs_tab, sub_op_options_for_kind,
 };
 use crate::ui::manifest_tab::render_manifest_tab;
+use crate::ui::mobs_tab::{parse_mob_rig_for_key, render_mobs_tab, sorted_mob_keys};
 use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
 use crate::ui::viewport_image::{ViewportImageCache, bgra_to_render_image, rgba_to_render_image};
@@ -74,9 +75,10 @@ pub enum StudioTab {
     Blocks = 0,
     Biomes = 1,
     Structures = 2,
-    Scripts = 3,
-    WorldgenGraphs = 4,
-    Manifest = 5,
+    Mobs = 3,
+    Scripts = 4,
+    WorldgenGraphs = 5,
+    Manifest = 6,
 }
 
 impl StudioTab {
@@ -85,8 +87,9 @@ impl StudioTab {
             0 => Self::Blocks,
             1 => Self::Biomes,
             2 => Self::Structures,
-            3 => Self::Scripts,
-            4 => Self::WorldgenGraphs,
+            3 => Self::Mobs,
+            4 => Self::Scripts,
+            5 => Self::WorldgenGraphs,
             _ => Self::Manifest,
         }
     }
@@ -123,6 +126,7 @@ pub enum ListCollectionKind {
     Blocks,
     Biomes,
     Structures,
+    Mobs,
     Scripts,
     Graphs,
 }
@@ -186,6 +190,7 @@ impl Default for StudioLayoutPrefs {
 pub enum DragMode {
     None,
     OrbitBlock,
+    OrbitMob,
     OrbitStructure,
     PanStructure,
     OrbitBiomeChunk,
@@ -225,6 +230,9 @@ pub struct VoxModStudioApp {
     pub saved_static_structures: Vec<StaticStructureAsset>,
     pub saved_procedural_structures: Vec<ProceduralStructureAsset>,
     pub saved_scripts: Vec<ScriptAsset>,
+    pub saved_mob_definitions: BTreeMap<String, String>,
+    pub saved_mob_rigs: BTreeMap<String, String>,
+    pub saved_blockbench_models: BTreeMap<String, String>,
 
     pub active_tab: StudioTab,
     pub selected_block_index: usize,
@@ -253,10 +261,12 @@ pub struct VoxModStudioApp {
 
     pub gl_renderer: Option<GlSceneRenderer>,
     pub block_camera: OrbitCamera,
+    pub mob_camera: OrbitCamera,
     pub structure_camera: OrbitCamera,
     pub biome_chunk_camera: OrbitCamera,
 
     pub block_viewport_cache: ViewportImageCache,
+    pub mob_viewport_cache: ViewportImageCache,
     pub structure_viewport_cache: ViewportImageCache,
     pub biome_chunk_cache: ViewportImageCache,
     pub noise_2d_cache: ViewportImageCache,
@@ -268,6 +278,9 @@ pub struct VoxModStudioApp {
     pub thumbnails_dirty: bool,
 
     pub block_preview_dirty: bool,
+    pub mob_preview_dirty: bool,
+    pub mob_view_mode: usize,
+    pub selected_mob_index: usize,
     pub structure_preview_dirty: bool,
     pub noise_dirty: bool,
     pub biome_chunk_mesh_dirty: bool,
@@ -344,6 +357,14 @@ pub struct VoxModStudioApp {
     pub block_filter_input: Entity<InputState>,
     pub texture_filter_input: Entity<InputState>,
     pub block_inset_input: Entity<InputState>,
+    pub block_tags_input: Entity<InputState>,
+    pub mob_filter_input: Entity<InputState>,
+    pub mob_rig_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    pub mob_extents_input: Entity<InputState>,
+    pub mob_step_up_input: Entity<InputState>,
+    pub mob_walk_speed_input: Entity<InputState>,
+    pub mob_flee_speed_input: Entity<InputState>,
+    pub mob_edible_tags_input: Entity<InputState>,
     pub mesh_select: Entity<SelectState<SearchableVec<SharedString>>>,
     pub emission_color_picker: Entity<ColorPickerState>,
 
@@ -415,6 +436,9 @@ impl VoxModStudioApp {
         let saved_static_structures = project.static_structures.clone();
         let saved_procedural_structures = project.procedural_structures.clone();
         let saved_scripts = project.scripts.clone();
+        let saved_mob_definitions = project.mob_definitions.clone();
+        let saved_mob_rigs = project.mob_rigs.clone();
+        let saved_blockbench_models = project.blockbench_models.clone();
         let saved_worldgen_scripts = project.worldgen_scripts.clone();
         let initial_brush = project.blocks.first().map(|b| b.name.clone());
         let initial_struct_size = project
@@ -451,6 +475,26 @@ impl VoxModStudioApp {
         let texture_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar texturas..."));
         let block_inset_input = cx.new(|cx| InputState::new(window, cx));
+        let block_tags_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("edible_grass, ..."));
+        let mob_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar mobs..."));
+        let mob_rig_items = build_mob_rig_select_items(&project);
+        let mob_rig_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(mob_rig_items),
+                None,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        let mob_extents_input = cx.new(|cx| InputState::new(window, cx).placeholder("0.45, 0.55, 0.45"));
+        let mob_step_up_input = cx.new(|cx| InputState::new(window, cx).placeholder("1"));
+        let mob_walk_speed_input = cx.new(|cx| InputState::new(window, cx).placeholder("2.8"));
+        let mob_flee_speed_input = cx.new(|cx| InputState::new(window, cx).placeholder("5.2"));
+        let mob_edible_tags_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("edible_grass"));
         let mesh_items = build_mesh_select_items(&project);
         let mesh_select = cx.new(|cx| {
             SelectState::new(
@@ -690,6 +734,112 @@ impl VoxModStudioApp {
                     *inset = v.clamp(0.0, 0.49);
                     this.mark_project_dirty();
                     this.block_preview_dirty = true;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&block_tags_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let tags: Vec<String> = state
+                        .read(cx)
+                        .value()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index)
+                        && blk.tags != tags
+                    {
+                        blk.tags = tags;
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                }
+            }),
+            cx.subscribe(&mob_filter_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(
+                &mob_rig_select,
+                |this, _, event: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    let SelectEvent::Confirm(Some(choice)) = event else {
+                        return;
+                    };
+                    let rig_name = choice.to_string();
+                    this.update_selected_mob_json(|map| {
+                        map.insert("rig".to_string(), serde_json::json!(rig_name));
+                    });
+                    cx.notify();
+                },
+            ),
+            cx.subscribe(&mob_extents_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let parts: Vec<f32> = state
+                        .read(cx)
+                        .value()
+                        .split(',')
+                        .filter_map(|p| p.trim().parse::<f32>().ok())
+                        .collect();
+                    if parts.len() >= 3 {
+                        this.update_selected_mob_json(|map| {
+                            map.insert(
+                                "half_extents".to_string(),
+                                serde_json::json!([
+                                    parts[0].max(0.05),
+                                    parts[1].max(0.05),
+                                    parts[2].max(0.05)
+                                ]),
+                            );
+                        });
+                        cx.notify();
+                    }
+                }
+            }),
+            cx.subscribe(&mob_step_up_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Ok(val) = state.read(cx).value().trim().parse::<u8>()
+                {
+                    this.update_selected_mob_json(|map| {
+                        map.insert("max_step_up".to_string(), serde_json::json!(val));
+                    });
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&mob_walk_speed_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Ok(val) = state.read(cx).value().trim().parse::<f32>()
+                {
+                    this.update_selected_mob_json(|map| {
+                        map.insert("walk_speed".to_string(), serde_json::json!(val.max(0.0)));
+                    });
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&mob_flee_speed_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Ok(val) = state.read(cx).value().trim().parse::<f32>()
+                {
+                    this.update_selected_mob_json(|map| {
+                        map.insert("flee_speed".to_string(), serde_json::json!(val.max(0.0)));
+                    });
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&mob_edible_tags_input, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let tags: Vec<String> = state
+                        .read(cx)
+                        .value()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    this.update_selected_mob_json(|map| {
+                        map.insert("edible_tags".to_string(), serde_json::json!(tags));
+                    });
                     cx.notify();
                 }
             }),
@@ -1793,6 +1943,9 @@ impl VoxModStudioApp {
             saved_static_structures,
             saved_procedural_structures,
             saved_scripts,
+            saved_mob_definitions,
+            saved_mob_rigs,
+            saved_blockbench_models,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
@@ -1819,9 +1972,11 @@ impl VoxModStudioApp {
             validation_issues,
             gl_renderer,
             block_camera: OrbitCamera::for_block(),
+            mob_camera: OrbitCamera::for_mob(),
             structure_camera: OrbitCamera::for_structure(initial_struct_size),
             biome_chunk_camera: OrbitCamera::for_biome_chunk_128(),
             block_viewport_cache: ViewportImageCache::default(),
+            mob_viewport_cache: ViewportImageCache::default(),
             structure_viewport_cache: ViewportImageCache::default(),
             biome_chunk_cache: ViewportImageCache::default(),
             noise_2d_cache: ViewportImageCache::default(),
@@ -1831,6 +1986,9 @@ impl VoxModStudioApp {
             structure_thumbnails: BTreeMap::new(),
             thumbnails_dirty: true,
             block_preview_dirty: true,
+            mob_preview_dirty: true,
+            mob_view_mode: 0,
+            selected_mob_index: 0,
             structure_preview_dirty: true,
             noise_dirty: true,
             biome_chunk_mesh_dirty: true,
@@ -1901,6 +2059,14 @@ impl VoxModStudioApp {
             block_filter_input,
             texture_filter_input,
             block_inset_input,
+            block_tags_input,
+            mob_filter_input,
+            mob_rig_select,
+            mob_extents_input,
+            mob_step_up_input,
+            mob_walk_speed_input,
+            mob_flee_speed_input,
+            mob_edible_tags_input,
             mesh_select,
             emission_color_picker,
             biome_name_input,
@@ -3998,10 +4164,109 @@ impl VoxModStudioApp {
         self.sync_block_controls(window, cx);
     }
 
+    pub fn refresh_mob_rig_select_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = build_mob_rig_select_items(&self.project);
+        self.mob_rig_select.update(cx, |s, cx| {
+            s.set_items(SearchableVec::new(items), window, cx)
+        });
+        self.sync_mob_controls(window, cx);
+    }
+
+    pub fn sync_mob_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = sorted_mob_keys(&self.project);
+        let Some(key) = keys
+            .get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(raw) = self.project.mob_definitions.get(&key).cloned() else {
+            return;
+        };
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(rig) = value.get("rig").and_then(serde_json::Value::as_str) {
+                let short = rig.split(':').next_back().unwrap_or(rig);
+                let rig_val: SharedString = short.to_string().into();
+                self.mob_rig_select
+                    .update(cx, |s, cx| s.set_selected_value(&rig_val, window, cx));
+            }
+            if let Some(arr) = value
+                .get("half_extents")
+                .and_then(serde_json::Value::as_array)
+                && arr.len() >= 3
+            {
+                let text = format!(
+                    "{:.2}, {:.2}, {:.2}",
+                    arr[0].as_f64().unwrap_or(0.45),
+                    arr[1].as_f64().unwrap_or(0.55),
+                    arr[2].as_f64().unwrap_or(0.45),
+                );
+                self.mob_extents_input
+                    .update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+            if let Some(step) = value.get("max_step_up").and_then(serde_json::Value::as_u64) {
+                self.mob_step_up_input
+                    .update(cx, |s, cx| s.set_value(step.to_string(), window, cx));
+            }
+            if let Some(ws) = value.get("walk_speed").and_then(serde_json::Value::as_f64) {
+                self.mob_walk_speed_input
+                    .update(cx, |s, cx| s.set_value(format!("{ws:.2}"), window, cx));
+            }
+            if let Some(fs) = value.get("flee_speed").and_then(serde_json::Value::as_f64) {
+                self.mob_flee_speed_input
+                    .update(cx, |s, cx| s.set_value(format!("{fs:.2}"), window, cx));
+            }
+            if let Some(tags) = value
+                .get("edible_tags")
+                .and_then(serde_json::Value::as_array)
+            {
+                let joined: String = tags
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.mob_edible_tags_input
+                    .update(cx, |s, cx| s.set_value(joined, window, cx));
+            }
+        }
+    }
+
+    pub(crate) fn update_selected_mob_json(
+        &mut self,
+        mutator: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+    ) {
+        let keys = sorted_mob_keys(&self.project);
+        let Some(key) = keys
+            .get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        let raw = self
+            .project
+            .mob_definitions
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| "{}".to_string());
+        let mut obj = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        mutator(&mut obj);
+        if let Ok(serialized) = serde_json::to_string_pretty(&serde_json::Value::Object(obj)) {
+            self.project.mob_definitions.insert(key, serialized);
+            self.mark_project_dirty();
+            self.mob_preview_dirty = true;
+        }
+    }
+
     pub fn sync_block_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(blk) = self.project.blocks.get(self.selected_block_index).cloned() {
             self.block_name_input
                 .update(cx, |s, cx| s.set_value(blk.name.clone(), window, cx));
+            let tags_text = blk.tags.join(", ");
+            self.block_tags_input
+                .update(cx, |s, cx| s.set_value(tags_text, window, cx));
             let mesh_val: SharedString = match &blk.mesh {
                 BlockMeshSpec::BuiltinCube => "builtin:cube".into(),
                 BlockMeshSpec::BuiltinCross => "builtin:cross".into(),
@@ -4483,6 +4748,34 @@ impl VoxModStudioApp {
     pub fn refresh_viewports(&mut self, window: &mut Window) {
         if self.thumbnails_dirty {
             self.rebuild_asset_thumbnails(window);
+        }
+
+        if self.active_tab == StudioTab::Mobs && self.mob_preview_dirty {
+            let mob_keys = sorted_mob_keys(&self.project);
+            let sel_key = mob_keys
+                .get(self.selected_mob_index.min(mob_keys.len().saturating_sub(1)))
+                .cloned();
+            let (doc, half_extents) = sel_key
+                .as_deref()
+                .map(|key| {
+                    let (doc, half_extents, _) = parse_mob_rig_for_key(&self.project, key);
+                    (doc, half_extents)
+                })
+                .unwrap_or((None, [0.45, 0.55, 0.45]));
+            if let Some(renderer) = self.gl_renderer.as_mut()
+                && let Ok(pixels) = renderer.render_mob_rig_preview(
+                    doc.as_ref(),
+                    half_extents,
+                    self.mob_view_mode,
+                    &self.mob_camera,
+                    480,
+                    360,
+                )
+            {
+                self.mob_viewport_cache
+                    .update_bgra(window, 480, 360, pixels);
+            }
+            self.mob_preview_dirty = false;
         }
 
         if self.active_tab == StudioTab::Blocks && self.block_preview_dirty {
@@ -5389,6 +5682,11 @@ impl VoxModStudioApp {
                 self.project.static_structures != self.saved_static_structures
                     || self.project.procedural_structures != self.saved_procedural_structures
             }
+            StudioTab::Mobs => {
+                self.project.mob_definitions != self.saved_mob_definitions
+                    || self.project.mob_rigs != self.saved_mob_rigs
+                    || self.project.blockbench_models != self.saved_blockbench_models
+            }
             StudioTab::Scripts => {
                 self.project.scripts != self.saved_scripts
                     || self.project.worldgen_scripts != self.saved_worldgen_scripts
@@ -5639,6 +5937,17 @@ impl VoxModStudioApp {
             StudioTab::Blocks => self.discard_blocks_edits(window, cx),
             StudioTab::Biomes => self.discard_biomes_edits(window, cx),
             StudioTab::Structures => self.discard_structures_edits(window, cx),
+            StudioTab::Mobs => {
+                self.project.mob_definitions = self.saved_mob_definitions.clone();
+                self.project.mob_rigs = self.saved_mob_rigs.clone();
+                self.project.blockbench_models = self.saved_blockbench_models.clone();
+                self.selected_mob_index = 0;
+                self.mob_preview_dirty = true;
+                self.refresh_mob_rig_select_items(window, cx);
+                self.revalidate();
+                self.status_message = "Edições de mobs descartadas".to_string();
+                cx.notify();
+            }
             StudioTab::Scripts => {
                 if self.script_editor_mode == ScriptEditorMode::WorldgenSlang {
                     self.discard_worldgen_scripts_edits(window, cx);
@@ -5758,6 +6067,7 @@ impl VoxModStudioApp {
                 StudioTab::Blocks => self.block_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Biomes => self.biome_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Structures => self.structure_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Mobs => self.mob_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Scripts => self.script_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::WorldgenGraphs => self.graph_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Manifest => {}
@@ -6350,6 +6660,24 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::Mobs => {
+                let keys = sorted_mob_keys(&self.project);
+                if let Some(src_key) = keys.get(index)
+                    && let Some(src_json) = self.project.mob_definitions.get(src_key).cloned()
+                {
+                    let copy_key = format!("{src_key}_copia");
+                    self.project.mob_definitions.insert(copy_key.clone(), src_json);
+                    let updated_keys = sorted_mob_keys(&self.project);
+                    self.selected_mob_index = updated_keys
+                        .iter()
+                        .position(|k| k == &copy_key)
+                        .unwrap_or(0);
+                    self.mark_project_dirty();
+                    self.mob_preview_dirty = true;
+                    self.sync_mob_controls(window, cx);
+                    cx.notify();
+                }
+            }
             ListCollectionKind::Graphs => {
                 if let Some(src) = self.project.worldgen_graphs.get(index).cloned() {
                     let mut copy = src;
@@ -6448,6 +6776,19 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::Mobs => {
+                let keys = sorted_mob_keys(&self.project);
+                if let Some(key) = keys.get(index) {
+                    self.project.mob_definitions.remove(key);
+                    self.selected_mob_index = self
+                        .selected_mob_index
+                        .min(self.project.mob_definitions.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    self.mob_preview_dirty = true;
+                    self.sync_mob_controls(window, cx);
+                    cx.notify();
+                }
+            }
             ListCollectionKind::Graphs => {
                 self.selected_graph_index = index;
                 self.delete_selected_worldgen_graph(window, cx);
@@ -6475,6 +6816,7 @@ impl Render for VoxModStudioApp {
             StudioTab::Blocks => render_blocks_tab(self, window, cx).into_any_element(),
             StudioTab::Biomes => render_biomes_tab(self, window, cx).into_any_element(),
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
+            StudioTab::Mobs => render_mobs_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
             StudioTab::Manifest => render_manifest_tab(self, window, cx).into_any_element(),
@@ -6553,6 +6895,7 @@ impl Render for VoxModStudioApp {
                         (StudioTab::Blocks, "Blocos"),
                         (StudioTab::Biomes, "Biomas"),
                         (StudioTab::Structures, "Estruturas"),
+                        (StudioTab::Mobs, "Mobs"),
                         (StudioTab::Scripts, "Scripts"),
                         (StudioTab::WorldgenGraphs, "Grafos"),
                         (StudioTab::Manifest, "Manifesto"),
@@ -6582,6 +6925,7 @@ impl Render for VoxModStudioApp {
                                 this.active_popover = None;
                                 this.list_context_menu = None;
                                 this.block_preview_dirty = true;
+                                this.mob_preview_dirty = true;
                                 this.structure_preview_dirty = true;
                                 this.mark_biome_visuals_dirty();
                                 cx.notify();
@@ -6701,6 +7045,19 @@ fn subscribe_graph_slider(
 fn this_dirty_struct(project: &mut ModProject, preview_dirty: &mut bool) {
     project.dirty = true;
     *preview_dirty = true;
+}
+
+fn build_mob_rig_select_items(project: &ModProject) -> Vec<SharedString> {
+    let mut items = Vec::new();
+    for key in project.mob_rigs.keys() {
+        items.push(key.clone().into());
+    }
+    for key in project.blockbench_models.keys() {
+        if !project.mob_rigs.contains_key(key) {
+            items.push(key.clone().into());
+        }
+    }
+    items
 }
 
 fn build_mesh_select_items(project: &ModProject) -> Vec<SharedString> {

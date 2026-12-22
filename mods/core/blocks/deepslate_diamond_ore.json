@@ -1,8 +1,5 @@
 {
   "name": "deepslate_diamond_ore",
   "mesh": "builtin:cube",
-  "texture": "deepslate_diamond_ore",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "deepslate_diamond_ore"
 }

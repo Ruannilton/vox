@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "bone_block_top",
-    "bottom": "bone_block_top",
-    "sides": "bone_block_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "bone_block_side",
+    "bottom": "bone_block_top"
+  }
 }

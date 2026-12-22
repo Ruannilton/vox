@@ -3,8 +3,7 @@
   "mesh": "builtin:cube",
   "texture": "tinted_glass",
   "transparent": true,
-  "solid": true,
-  "cast_shadows": false,
   "render_inner_faces": true,
-  "cull_same_block": true
+  "cull_same_block": true,
+  "cast_shadows": false
 }

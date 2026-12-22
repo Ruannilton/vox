@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "respawn_anchor_top_off",
-    "bottom": "respawn_anchor_bottom",
-    "sides": "respawn_anchor_side0"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "respawn_anchor_side0",
+    "bottom": "respawn_anchor_bottom"
+  }
 }

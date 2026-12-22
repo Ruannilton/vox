@@ -1,8 +1,5 @@
 {
   "name": "weathered_copper",
   "mesh": "builtin:cube",
-  "texture": "weathered_copper",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "weathered_copper"
 }

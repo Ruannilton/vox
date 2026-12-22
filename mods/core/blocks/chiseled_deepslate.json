@@ -1,8 +1,5 @@
 {
   "name": "chiseled_deepslate",
   "mesh": "builtin:cube",
-  "texture": "chiseled_deepslate",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "chiseled_deepslate"
 }

@@ -5,9 +5,8 @@
     "top": "loom_top",
     "bottom": "loom_bottom",
     "front": "loom_front",
-    "sides": "loom_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "back": "loom_side",
+    "left": "loom_side",
+    "right": "loom_side"
+  }
 }

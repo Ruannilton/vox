@@ -1,8 +1,5 @@
 {
   "name": "packed_ice_bricks",
   "mesh": "builtin:cube",
-  "texture": "packed_ice_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "packed_ice_bricks"
 }

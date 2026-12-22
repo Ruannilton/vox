@@ -7,8 +7,8 @@ use tracing::info;
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
-    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackData,
-    decode_vpack,
+    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackBlockTag,
+    VpackBlockbenchModel, VpackData, VpackMobRig, VpackMobSpecies, decode_vpack,
 };
 
 use crate::voxel_types::{
@@ -59,6 +59,10 @@ pub struct VoxelAssets {
     pub block_names: Vec<String>,
     pub block_physics: Vec<PhysicsDefinition>,
     pub block_behaviors: Vec<BlockBehaviorDefinition>,
+    pub block_tags: Vec<VpackBlockTag>,
+    pub mob_species: Vec<VpackMobSpecies>,
+    pub mob_rigs: Vec<VpackMobRig>,
+    pub blockbench_models: Vec<VpackBlockbenchModel>,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -178,6 +182,10 @@ impl VoxelAssets {
             block_names: decoded.block_names,
             block_physics: decoded.block_physics,
             block_behaviors: decoded.block_behaviors,
+            block_tags: decoded.block_tags,
+            mob_species: decoded.mob_species,
+            mob_rigs: decoded.mob_rigs,
+            blockbench_models: decoded.blockbench_models,
             texture_width,
             texture_height,
             texture_layers,
@@ -231,6 +239,23 @@ impl VoxelAssets {
         );
 
         Ok(assets)
+    }
+
+    pub fn blocks_with_tag(&self, tag: &str) -> Vec<u16> {
+        let mut ids = Vec::new();
+        for entry in &self.block_tags {
+            if entry.tag_name == tag {
+                for (index, name) in self.block_names.iter().enumerate().skip(1) {
+                    if name == &entry.block_name {
+                        ids.push(index as u16);
+                        break;
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     pub fn block_is_solid(&self, block_id: u32) -> bool {

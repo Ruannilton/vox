@@ -1,8 +1,5 @@
 {
   "name": "blue_wool",
   "mesh": "builtin:cube",
-  "texture": "blue_wool",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "blue_wool"
 }

@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "barrel_top",
-    "bottom": "barrel_bottom",
-    "sides": "barrel_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "barrel_side",
+    "bottom": "barrel_bottom"
+  }
 }

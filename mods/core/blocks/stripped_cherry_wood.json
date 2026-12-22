@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "stripped_cherry_log",
-    "bottom": "stripped_cherry_log",
-    "sides": "stripped_cherry_log"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "stripped_cherry_log",
+    "bottom": "stripped_cherry_log"
+  }
 }

@@ -1,8 +1,5 @@
 {
   "name": "crying_obsidian",
   "mesh": "builtin:cube",
-  "texture": "crying_obsidian",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "crying_obsidian"
 }

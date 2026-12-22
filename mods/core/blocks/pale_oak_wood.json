@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "pale_oak_log",
-    "bottom": "pale_oak_log",
-    "sides": "pale_oak_log"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "pale_oak_log",
+    "bottom": "pale_oak_log"
+  }
 }

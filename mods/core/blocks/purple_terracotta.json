@@ -1,8 +1,5 @@
 {
   "name": "purple_terracotta",
   "mesh": "builtin:cube",
-  "texture": "purple_terracotta",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "purple_terracotta"
 }

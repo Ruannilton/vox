@@ -1,8 +1,5 @@
 {
   "name": "resin_bricks",
   "mesh": "builtin:cube",
-  "texture": "resin_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "resin_bricks"
 }

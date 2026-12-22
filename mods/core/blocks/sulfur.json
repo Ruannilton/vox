@@ -1,8 +1,5 @@
 {
   "name": "sulfur",
   "mesh": "builtin:cube",
-  "texture": "sulfur",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "sulfur"
 }

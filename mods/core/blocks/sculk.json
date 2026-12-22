@@ -1,8 +1,5 @@
 {
   "name": "sculk",
   "mesh": "builtin:cube",
-  "texture": "sculk",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "sculk"
 }

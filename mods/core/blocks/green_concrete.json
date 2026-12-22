@@ -1,8 +1,5 @@
 {
   "name": "green_concrete",
   "mesh": "builtin:cube",
-  "texture": "green_concrete",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "green_concrete"
 }

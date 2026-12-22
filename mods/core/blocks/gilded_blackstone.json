@@ -1,8 +1,5 @@
 {
   "name": "gilded_blackstone",
   "mesh": "builtin:cube",
-  "texture": "gilded_blackstone",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "gilded_blackstone"
 }

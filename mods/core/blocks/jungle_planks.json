@@ -1,8 +1,5 @@
 {
   "name": "jungle_planks",
   "mesh": "builtin:cube",
-  "texture": "jungle_planks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "jungle_planks"
 }

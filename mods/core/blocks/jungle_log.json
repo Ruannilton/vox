@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "jungle_log_top",
-    "bottom": "jungle_log_top",
-    "sides": "jungle_log"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "jungle_log",
+    "bottom": "jungle_log_top"
+  }
 }

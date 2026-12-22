@@ -132,6 +132,13 @@ ResolvedPack :: struct {
 	worldgen_module_index:           map[string]int,
 	worldgen_graphs:                 [dynamic]ResolvedWorldgenGraphEntry,
 	worldgen_graph_index:            map[string]int,
+	mob_species:                     [dynamic]vpack.VpackStringPair,
+	mob_species_index:               map[string]int,
+	mob_rigs:                        [dynamic]vpack.VpackStringPair,
+	mob_rig_index:                   map[string]int,
+	blockbench_models:               [dynamic]vpack.VpackStringPair,
+	blockbench_model_index:          map[string]int,
+	block_tags:                      [dynamic]vpack.VpackStringPair,
 	block_id_order:                  [dynamic]int,
 }
 
@@ -206,6 +213,13 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.worldgen_module_index = make(map[string]int, 8)
 	resolved.worldgen_graphs = make([dynamic]ResolvedWorldgenGraphEntry, 0, 8)
 	resolved.worldgen_graph_index = make(map[string]int, 8)
+	resolved.mob_species = make([dynamic]vpack.VpackStringPair, 0, 8)
+	resolved.mob_species_index = make(map[string]int, 8)
+	resolved.mob_rigs = make([dynamic]vpack.VpackStringPair, 0, 8)
+	resolved.mob_rig_index = make(map[string]int, 8)
+	resolved.blockbench_models = make([dynamic]vpack.VpackStringPair, 0, 8)
+	resolved.blockbench_model_index = make(map[string]int, 8)
+	resolved.block_tags = make([dynamic]vpack.VpackStringPair, 0, 16)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -250,6 +264,12 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_worldgen_module(&resolved, mod_id, entry)
 			case .WORLDGEN_GRAPH:
 				register_worldgen_graph(&resolved, mod_id, entry)
+			case .MOB_JSON:
+				register_string_pair_entry(&resolved.mob_species, &resolved.mob_species_index, mod_id, entry.path, "mobs/", ".json", entry.data)
+			case .MOB_RIG_JSON:
+				register_string_pair_entry(&resolved.mob_rigs, &resolved.mob_rig_index, mod_id, entry.path, "mobs/rigs/", ".rig.json", entry.data)
+			case .BLOCKBENCH_MODEL:
+				register_blockbench_model_entry(&resolved.blockbench_models, &resolved.blockbench_model_index, mod_id, entry.path, entry.data)
 			}
 		}
 	}
@@ -299,6 +319,29 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.worldgen_module_index)
 	delete(resolved.worldgen_graphs)
 	delete(resolved.worldgen_graph_index)
+	for pair in resolved.mob_species {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.mob_species)
+	delete(resolved.mob_species_index)
+	for pair in resolved.mob_rigs {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.mob_rigs)
+	delete(resolved.mob_rig_index)
+	for pair in resolved.blockbench_models {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.blockbench_models)
+	delete(resolved.blockbench_model_index)
+	for pair in resolved.block_tags {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.block_tags)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }
@@ -463,6 +506,59 @@ register_ecs_wasm_module :: proc(resolved: ^ResolvedPack, mod_id: string, entry:
 		wasm_bytes   = entry.data,
 		content_hash = entry.content_hash,
 	})
+}
+
+@(private="file")
+register_string_pair_entry :: proc(
+	list: ^[dynamic]vpack.VpackStringPair,
+	index_map: ^map[string]int,
+	mod_id: string,
+	entry_path: string,
+	prefix: string,
+	suffix: string,
+	data: []u8,
+) {
+	relative := strings.trim_prefix(entry_path, prefix)
+	stem := strings.trim_suffix(relative, suffix)
+	qualified := vpack.canonicalize_resource_id(mod_id, stem, context.temp_allocator)
+	pair := vpack.VpackStringPair {
+		key   = strings.clone(qualified),
+		value = strings.clone(string(data)),
+	}
+	if existing_index, exists := index_map^[qualified]; exists {
+		list^[existing_index] = pair
+	} else {
+		index_map^[strings.clone(qualified)] = len(list^)
+		append(list, pair)
+	}
+}
+
+@(private="file")
+register_blockbench_model_entry :: proc(
+	list: ^[dynamic]vpack.VpackStringPair,
+	index_map: ^map[string]int,
+	mod_id: string,
+	entry_path: string,
+	data: []u8,
+) {
+	relative := entry_path
+	if strings.has_prefix(relative, "mobs/models/") {
+		relative = strings.trim_prefix(relative, "mobs/models/")
+	} else if strings.has_prefix(relative, "models/") {
+		relative = strings.trim_prefix(relative, "models/")
+	}
+	stem := strings.trim_suffix(relative, ".bbmodel")
+	qualified := vpack.canonicalize_resource_id(mod_id, stem, context.temp_allocator)
+	pair := vpack.VpackStringPair {
+		key   = strings.clone(qualified),
+		value = strings.clone(string(data)),
+	}
+	if existing_index, exists := index_map^[qualified]; exists {
+		list^[existing_index] = pair
+	} else {
+		index_map^[strings.clone(qualified)] = len(list^)
+		append(list, pair)
+	}
 }
 
 @(private="file")

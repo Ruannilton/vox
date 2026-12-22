@@ -3,6 +3,5 @@
   "mesh": "builtin:cube",
   "texture": "brittle_ice_0",
   "transparent": true,
-  "solid": true,
   "cast_shadows": false
 }

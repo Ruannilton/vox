@@ -350,6 +350,7 @@ pub struct BlockAsset {
     pub light: Option<BlockLightSpec>,
     pub light_reference: Option<String>,
     pub fuel: Option<BlockFuelSpec>,
+    pub tags: Vec<String>,
     pub custom_components: BTreeMap<String, Value>,
 }
 
@@ -370,6 +371,7 @@ impl BlockAsset {
             light: None,
             light_reference: None,
             fuel: None,
+            tags: Vec::new(),
             custom_components: BTreeMap::new(),
         }
     }
@@ -429,6 +431,9 @@ impl BlockAsset {
         }
         if !self.cast_shadows {
             object.insert("cast_shadows".to_string(), json!(false));
+        }
+        if !self.tags.is_empty() {
+            object.insert("tags".to_string(), json!(self.tags));
         }
         if self.emission[0] > 0.0 || self.emission[1] > 0.0 || self.emission[2] > 0.0 {
             object.insert("emission".to_string(), json!(self.emission));
@@ -773,6 +778,19 @@ impl BlockAsset {
             }
         });
 
+        let tags = obj
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let custom_components = obj
             .get("components")
             .and_then(Value::as_object)
@@ -794,6 +812,7 @@ impl BlockAsset {
             light,
             light_reference,
             fuel,
+            tags,
             custom_components,
         })
     }
@@ -1701,6 +1720,9 @@ pub struct ModProject {
     pub ecs_scripts: Vec<ScriptAsset>,
     pub worldgen_scripts: Vec<WorldgenScriptAsset>,
     pub worldgen_graphs: Vec<WorldgenGraphAsset>,
+    pub mob_definitions: BTreeMap<String, String>,
+    pub mob_rigs: BTreeMap<String, String>,
+    pub blockbench_models: BTreeMap<String, String>,
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
@@ -1770,6 +1792,9 @@ impl ModProject {
             ecs_scripts: Vec::new(),
             worldgen_scripts: Vec::new(),
             worldgen_graphs: Vec::new(),
+            mob_definitions: BTreeMap::new(),
+            mob_rigs: BTreeMap::new(),
+            blockbench_models: BTreeMap::new(),
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
@@ -2154,6 +2179,70 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                 scope: "worldgen_graphs".to_string(),
                 message: err.to_string(),
             });
+        }
+    }
+
+    for (rig_name, json) in &project.mob_rigs {
+        if let Err(err) = vox_vpack::bbmodel::parse_rig_json(json) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("mob_rig:{rig_name}"),
+                message: format!("rig inválido: {err}"),
+            });
+        }
+    }
+    for (model_name, json) in &project.blockbench_models {
+        match vox_vpack::bbmodel::parse_bbmodel_json(json) {
+            Ok(doc) => {
+                for tex in &doc.textures {
+                    if tex.width > MAX_ASSET_TEXTURE_DIM || tex.height > MAX_ASSET_TEXTURE_DIM {
+                        issues.push(ValidationIssue {
+                            severity: ValidationSeverity::Error,
+                            scope: format!("bbmodel:{model_name}"),
+                            message: format!(
+                                "textura embutida '{}' excede {}x{} ({}x{})",
+                                tex.name,
+                                MAX_ASSET_TEXTURE_DIM,
+                                MAX_ASSET_TEXTURE_DIM,
+                                tex.width,
+                                tex.height
+                            ),
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("bbmodel:{model_name}"),
+                    message: format!("modelo Blockbench inválido: {err}"),
+                });
+            }
+        }
+    }
+    for (mob_name, json) in &project.mob_definitions {
+        match serde_json::from_str::<Value>(json) {
+            Ok(value) => {
+                if let Some(rig) = value.get("rig").and_then(Value::as_str)
+                    && !rig.is_empty()
+                    && !rig.contains(':')
+                    && !project.mob_rigs.contains_key(rig)
+                    && !project.blockbench_models.contains_key(rig)
+                {
+                    issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Warning,
+                        scope: format!("mob:{mob_name}"),
+                        message: format!("rig/modelo '{rig}' não encontrado no mod"),
+                    });
+                }
+            }
+            Err(err) => {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("mob:{mob_name}"),
+                    message: format!("JSON de mob inválido: {err}"),
+                });
+            }
         }
     }
 

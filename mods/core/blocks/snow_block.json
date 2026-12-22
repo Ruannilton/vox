@@ -1,8 +1,5 @@
 {
   "name": "snow_block",
   "mesh": "builtin:cube",
-  "texture": "snow",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "snow"
 }

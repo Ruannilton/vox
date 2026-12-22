@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "muddy_mangrove_roots_top",
-    "bottom": "muddy_mangrove_roots_top",
-    "sides": "muddy_mangrove_roots_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "muddy_mangrove_roots_side",
+    "bottom": "muddy_mangrove_roots_top"
+  }
 }

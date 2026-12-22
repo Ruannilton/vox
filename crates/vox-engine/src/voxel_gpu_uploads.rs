@@ -15,6 +15,57 @@ use crate::vulkan::{
     GpuBuffer, GpuContext, GpuImage, submit_one_time_compute, upload_bytes_to_device_buffer,
 };
 
+pub(crate) fn upload_baked_mob_atlas(
+    gpu: &GpuContext,
+    command_buffer: vk::CommandBuffer,
+    atlas: &crate::mob_baker::BakedMobAtlas,
+    voxel_gpu: &VoxelGpu,
+) -> ash::prelude::VkResult<()> {
+    if !atlas.vertices.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.vertices),
+            voxel_gpu.mob_vertices.handle,
+        )?;
+    }
+    if !atlas.triangles.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.triangles),
+            voxel_gpu.mob_triangles.handle,
+        )?;
+    }
+    if !atlas.meshlets.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.meshlets),
+            voxel_gpu.mob_meshlets.handle,
+        )?;
+    }
+    if !atlas.part_frames.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.part_frames),
+            voxel_gpu.mob_part_frames.handle,
+        )?;
+    }
+    if !atlas.archetypes.is_empty() {
+        let gpu_archetypes: Vec<crate::voxel_types::MobArchetypeGpu> =
+            atlas.archetypes.iter().map(|arch| arch.gpu).collect();
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&gpu_archetypes),
+            voxel_gpu.mob_archetypes.handle,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn upload_initial_assets(
     gpu: &GpuContext,
     config: &Config,

@@ -1,8 +1,5 @@
 {
   "name": "stone_bricks",
   "mesh": "builtin:cube",
-  "texture": "stone_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "stone_bricks"
 }

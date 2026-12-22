@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "verdant_froglight_top",
-    "bottom": "verdant_froglight_top",
-    "sides": "verdant_froglight_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "verdant_froglight_side",
+    "bottom": "verdant_froglight_top"
+  }
 }

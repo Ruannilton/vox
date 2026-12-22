@@ -1,8 +1,5 @@
 {
   "name": "obsidian",
   "mesh": "builtin:cube",
-  "texture": "obsidian",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "obsidian"
 }

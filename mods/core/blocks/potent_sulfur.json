@@ -1,8 +1,5 @@
 {
   "name": "potent_sulfur",
   "mesh": "builtin:cube",
-  "texture": "potent_sulfur",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "potent_sulfur"
 }

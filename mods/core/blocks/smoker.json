@@ -5,9 +5,8 @@
     "top": "smoker_top",
     "bottom": "smoker_bottom",
     "front": "smoker_front",
-    "sides": "smoker_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "back": "smoker_side",
+    "left": "smoker_side",
+    "right": "smoker_side"
+  }
 }

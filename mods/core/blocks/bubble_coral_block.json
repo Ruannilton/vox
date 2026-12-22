@@ -1,8 +1,5 @@
 {
   "name": "bubble_coral_block",
   "mesh": "builtin:cube",
-  "texture": "bubble_coral_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "bubble_coral_block"
 }

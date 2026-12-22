@@ -1,8 +1,5 @@
 {
   "name": "brain_coral_block",
   "mesh": "builtin:cube",
-  "texture": "brain_coral_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "brain_coral_block"
 }

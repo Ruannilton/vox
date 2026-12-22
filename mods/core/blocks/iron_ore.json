@@ -1,8 +1,5 @@
 {
   "name": "iron_ore",
   "mesh": "builtin:cube",
-  "texture": "iron_ore",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "iron_ore"
 }

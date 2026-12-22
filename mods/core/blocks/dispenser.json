@@ -5,9 +5,8 @@
     "top": "furnace_top",
     "bottom": "furnace_top",
     "front": "dispenser_front",
-    "sides": "furnace_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "back": "furnace_side",
+    "left": "furnace_side",
+    "right": "furnace_side"
+  }
 }

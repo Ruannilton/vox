@@ -289,7 +289,7 @@ pub struct RtGlobals {
     pub gi_parameters: [f32; 4],
     pub previous_camera_position: [f32; 4],
     pub albedo_mip_level: u32,
-    pub padding_0: u32,
+    pub mob_shadow_disc_count: u32,
     pub padding_1: u32,
     pub padding_2: u32,
     pub light_state_address: u64,
@@ -309,7 +309,7 @@ pub struct RtGlobals {
     pub gi_reservoirs_a_address: u64,
     pub gi_reservoirs_b_address: u64,
     pub gi_reservoirs_temp_address: u64,
-    pub wf_padding_address: u64,
+    pub mob_shadow_discs_address: u64,
 }
 
 pub const WF_COUNTERS_BYTES: u64 = 64;
@@ -400,7 +400,129 @@ pub struct TargetHighlightUbo {
     pub target_valid: u32,
 }
 
+pub const MOB_MESHLET_MAX_VERTICES: usize = 64;
+pub const MOB_MESHLET_MAX_TRIANGLES: usize = 126;
+pub const MOB_MULTI_BONE_ID: u32 = 255;
+pub const MAX_MOB_BONES_PER_ARCHETYPE: usize = 255;
+pub const MAX_STOPMOTION_SLOTS: usize = 8;
+pub const MAX_MOB_VISIBLE_MESHLETS: usize = 16384;
+pub const MAX_MOB_POSE_BONES: usize = 16384;
 pub const MAX_MOB_PROXY_INSTANCES: usize = 1024;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct BoneTransform {
+    pub rotation: [f32; 4],
+    pub translation: [f32; 3],
+    pub scale: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobVertex {
+    pub position: [f32; 3],
+    pub bone_id: u32,
+    pub normal: [f32; 3],
+    pub color_rgba: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobMeshletHeader {
+    pub vertex_offset: u32,
+    pub triangle_offset: u32,
+    pub vertex_count: u16,
+    pub triangle_count: u16,
+    pub single_bone_id: u32,
+    pub bounds_center: [f32; 3],
+    pub bounds_radius: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobPartFrameDesc {
+    pub first_meshlet: u32,
+    pub meshlet_count: u32,
+    pub bone_id: u32,
+    pub flags: u32,
+    pub bounds_center: [f32; 3],
+    pub bounds_radius: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobArchetypeGpu {
+    pub rigid_meshlet_offset: u32,
+    pub rigid_meshlet_count: u32,
+    pub stopmotion_slot_offset: u32,
+    pub stopmotion_slot_count: u32,
+    pub bone_count: u32,
+    pub flags: u32,
+    pub reserved: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobRenderInstance {
+    pub pose_offset: u32,
+    pub archetype_id: u32,
+    pub packed_frames: [u32; 2],
+    pub world_bounds_center: [f32; 3],
+    pub world_bounds_radius: f32,
+    pub tint_rgba: u32,
+    pub shadow_radius: f32,
+    pub ground_y: f32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobVisibleMeshletItem {
+    pub instance_index: u32,
+    pub meshlet_index: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobShadowDisc {
+    pub center_world: [f32; 3],
+    pub radius: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobGpuTable {
+    pub vertices_address: u64,
+    pub triangles_address: u64,
+    pub meshlets_address: u64,
+    pub part_frames_address: u64,
+    pub archetypes_address: u64,
+    pub reserved: [u64; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobPushConstants {
+    pub view_projection_matrix: [[f32; 4]; 4],
+    pub atlas_table_address: u64,
+    pub poses_address: u64,
+    pub instances_address: u64,
+    pub visible_items_address: u64,
+    pub indirect_cmd_address: u64,
+    pub instance_count: u32,
+    pub max_visible_items: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<BoneTransform>() == 32);
+const _: () = assert!(std::mem::size_of::<MobVertex>() == 32);
+const _: () = assert!(std::mem::size_of::<MobMeshletHeader>() == 32);
+const _: () = assert!(std::mem::size_of::<MobPartFrameDesc>() == 32);
+const _: () = assert!(std::mem::size_of::<MobArchetypeGpu>() == 32);
+const _: () = assert!(std::mem::size_of::<MobRenderInstance>() == 48);
+const _: () = assert!(std::mem::size_of::<MobVisibleMeshletItem>() == 8);
+const _: () = assert!(std::mem::size_of::<MobShadowDisc>() == 16);
+const _: () = assert!(std::mem::size_of::<MobGpuTable>() == 64);
+const _: () = assert!(std::mem::size_of::<MobPushConstants>() == 112);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]

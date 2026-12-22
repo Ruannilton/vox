@@ -3,12 +3,11 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "trial_spawner_top_active",
-    "bottom": "trial_spawner_bottom",
-    "sides": "trial_spawner_side_active"
+    "sides": "trial_spawner_side_active",
+    "bottom": "trial_spawner_bottom"
   },
   "transparent": true,
-  "solid": true,
-  "cast_shadows": false,
   "render_inner_faces": true,
-  "cull_same_block": true
+  "cull_same_block": true,
+  "cast_shadows": false
 }

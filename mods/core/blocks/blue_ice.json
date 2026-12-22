@@ -1,8 +1,5 @@
 {
   "name": "blue_ice",
   "mesh": "builtin:cube",
-  "texture": "blue_ice",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "blue_ice"
 }

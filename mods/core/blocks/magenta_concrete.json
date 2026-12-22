@@ -1,8 +1,5 @@
 {
   "name": "magenta_concrete",
   "mesh": "builtin:cube",
-  "texture": "magenta_concrete",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "magenta_concrete"
 }

@@ -5,9 +5,8 @@
     "top": "pumpkin_top",
     "bottom": "pumpkin_top",
     "front": "carved_pumpkin",
-    "sides": "pumpkin_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "back": "pumpkin_side",
+    "left": "pumpkin_side",
+    "right": "pumpkin_side"
+  }
 }

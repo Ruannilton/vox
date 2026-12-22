@@ -243,7 +243,7 @@ impl VoxelRt {
                 0.0,
             ],
             albedo_mip_level,
-            padding_0: 0,
+            mob_shadow_disc_count: 0,
             padding_1: 0,
             padding_2: 0,
             light_state_address: light_addresses[0],
@@ -269,7 +269,7 @@ impl VoxelRt {
                 .as_ref()
                 .map_or(0, |buffer| buffer.device_address(gpu)),
             gi_reservoirs_temp_address,
-            wf_padding_address: 0,
+            mob_shadow_discs_address: 0,
         };
         unsafe {
             let dst = voxel_gpu

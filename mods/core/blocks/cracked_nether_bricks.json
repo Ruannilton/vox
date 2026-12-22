@@ -1,8 +1,5 @@
 {
   "name": "cracked_nether_bricks",
   "mesh": "builtin:cube",
-  "texture": "cracked_nether_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cracked_nether_bricks"
 }

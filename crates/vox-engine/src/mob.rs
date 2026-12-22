@@ -159,6 +159,7 @@ pub struct MobAnimationIntent {
 pub struct MobSpeciesSpec {
     pub id: u16,
     pub name: String,
+    pub rig_name: String,
     pub half_extents: Vec3,
     pub walk_speed: f32,
     pub flee_speed: f32,
@@ -187,6 +188,7 @@ impl Default for MobSpeciesCatalog {
             species: vec![MobSpeciesSpec {
                 id: MOB_SPECIES_HERBIVORE_ID,
                 name: "core:herbivore_pilot".to_owned(),
+                rig_name: "core:herbivore_pilot".to_owned(),
                 half_extents: Vec3::new(0.45, 0.55, 0.45),
                 walk_speed: 2.8,
                 flee_speed: 5.2,
@@ -210,6 +212,7 @@ impl Default for MobSpeciesCatalog {
 impl MobSpeciesCatalog {
     pub fn from_assets(assets: &VoxelAssets) -> Self {
         let mut catalog = Self::default();
+        let tagged_grass = assets.blocks_with_tag("edible_grass");
         let mut grass_id = None;
         let mut dirt_id = None;
         for (index, name) in assets.block_names.iter().enumerate() {
@@ -219,8 +222,113 @@ impl MobSpeciesCatalog {
                 dirt_id = Some(index as u32);
             }
         }
+        if !assets.mob_species.is_empty() {
+            let mut parsed_species = Vec::with_capacity(assets.mob_species.len());
+            for (index, entry) in assets.mob_species.iter().enumerate() {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.json_source) {
+                    let mod_ns = entry
+                        .species_name
+                        .split(':')
+                        .next()
+                        .unwrap_or("core");
+                    let raw_rig = value
+                        .get("rig")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&entry.species_name);
+                    let rig_name = if raw_rig.contains(':') {
+                        raw_rig.to_owned()
+                    } else {
+                        format!("{mod_ns}:{raw_rig}")
+                    };
+                    let half_extents = value
+                        .get("half_extents")
+                        .and_then(serde_json::Value::as_array)
+                        .filter(|arr| arr.len() >= 3)
+                        .map(|arr| {
+                            Vec3::new(
+                                arr[0].as_f64().unwrap_or(0.45) as f32,
+                                arr[1].as_f64().unwrap_or(0.55) as f32,
+                                arr[2].as_f64().unwrap_or(0.45) as f32,
+                            )
+                        })
+                        .unwrap_or_else(|| Vec3::new(0.45, 0.55, 0.45));
+                    let mut edible_block_ids = Vec::new();
+                    if let Some(tags) = value.get("edible_tags").and_then(serde_json::Value::as_array) {
+                        for tag_val in tags {
+                            if let Some(tag) = tag_val.as_str() {
+                                edible_block_ids.extend(assets.blocks_with_tag(tag));
+                            }
+                        }
+                    }
+                    if let Some(blocks) = value.get("edible_blocks").and_then(serde_json::Value::as_array) {
+                        for blk_val in blocks {
+                            if let Some(blk_name) = blk_val.as_str() {
+                                for (blk_id, name) in assets.block_names.iter().enumerate().skip(1) {
+                                    if name == blk_name {
+                                        edible_block_ids.push(blk_id as u16);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    edible_block_ids.sort_unstable();
+                    edible_block_ids.dedup();
+                    if edible_block_ids.is_empty() {
+                        if !tagged_grass.is_empty() {
+                            edible_block_ids = tagged_grass.clone();
+                        } else if let Some(grass) = grass_id {
+                            edible_block_ids.push(grass);
+                        }
+                    }
+                    let grazed_replacement_block_id = value
+                        .get("grazed_replacement_block")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|target| {
+                            assets
+                                .block_names
+                                .iter()
+                                .position(|name| name == target)
+                                .map(|idx| idx as u32)
+                        })
+                        .or(dirt_id)
+                        .unwrap_or(0);
+                    let base_color_rgba = value
+                        .get("base_color")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(parse_species_hex_rgba)
+                        .unwrap_or(MOB_COLOR_IDLE);
+                    parsed_species.push(MobSpeciesSpec {
+                        id: index as u16,
+                        name: entry.species_name.clone(),
+                        rig_name,
+                        half_extents,
+                        walk_speed: value.get("walk_speed").and_then(serde_json::Value::as_f64).unwrap_or(2.8) as f32,
+                        flee_speed: value.get("flee_speed").and_then(serde_json::Value::as_f64).unwrap_or(5.2) as f32,
+                        max_step_up: value.get("max_step_up").and_then(serde_json::Value::as_u64).unwrap_or(1) as u8,
+                        max_safe_drop: value.get("max_safe_drop").and_then(serde_json::Value::as_u64).unwrap_or(3) as u8,
+                        perception_radius: value.get("perception_radius").and_then(serde_json::Value::as_i64).unwrap_or(12) as i32,
+                        flee_trigger_distance: value.get("flee_trigger_distance").and_then(serde_json::Value::as_f64).unwrap_or(6.5) as f32,
+                        flee_safe_distance: value.get("flee_safe_distance").and_then(serde_json::Value::as_f64).unwrap_or(11.0) as f32,
+                        edible_block_ids,
+                        grazed_replacement_block_id,
+                        base_color_rgba,
+                        hysteresis_bonus: value.get("hysteresis_bonus").and_then(serde_json::Value::as_f64).unwrap_or(0.28) as f32,
+                        hunger_decay_per_second: value.get("hunger_decay_per_second").and_then(serde_json::Value::as_f64).unwrap_or(0.03) as f32,
+                        graze_duration_seconds: value.get("graze_duration_seconds").and_then(serde_json::Value::as_f64).unwrap_or(2.0) as f32,
+                        graze_satiety_gain: value.get("graze_satiety_gain").and_then(serde_json::Value::as_f64).unwrap_or(0.55) as f32,
+                    });
+                }
+            }
+            if !parsed_species.is_empty() {
+                catalog.species = parsed_species;
+                return catalog;
+            }
+        }
         if let Some(herbivore) = catalog.species.first_mut() {
-            if let Some(grass) = grass_id {
+            if !tagged_grass.is_empty() {
+                herbivore.edible_block_ids = tagged_grass;
+            } else if let Some(grass) = grass_id {
                 herbivore.edible_block_ids = vec![grass];
             }
             if let Some(dirt) = dirt_id {
@@ -563,8 +671,11 @@ pub(crate) fn mob_locomotion_system(
 
 pub(crate) fn extract_mob_render_proxies_system(
     fixed_time: Res<FixedTimeAccumulator>,
+    catalog: Res<MobSpeciesCatalog>,
+    mob_render: Res<crate::mob_render::MobRenderFrameData>,
     mut out_buffer: ResMut<MobRenderProxyBuffer>,
     query: Query<(
+        &MobSpeciesId,
         &Transform,
         &PreviousTransform,
         &MobLocomotion,
@@ -574,9 +685,14 @@ pub(crate) fn extract_mob_render_proxies_system(
     let _zone = vox_tracy::zone_span("mob_proxy_extract");
     let alpha = fixed_time.render_alpha;
     out_buffer.instances.clear();
-    for (transform, previous, locomotion, brain) in &query {
+    for (species_id, transform, previous, locomotion, brain) in &query {
         if out_buffer.instances.len() >= MAX_MOB_PROXY_INSTANCES {
             break;
+        }
+        if let Some(species) = catalog.get(species_id.0)
+            && mob_render.atlas.archetype_id(&species.rig_name).is_some()
+        {
+            continue;
         }
         let interpolated = previous.position.lerp(transform.position, alpha);
         let body_color = if locomotion.frozen {
@@ -686,6 +802,17 @@ pub(crate) fn mob_pilot_spawner_system(
     if spawned > 0 {
         spawner.seeded_once = true;
     }
+}
+
+fn parse_species_hex_rgba(input: &str) -> Option<u32> {
+    let raw = input.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+    Some((r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | 0xFF00_0000)
 }
 
 #[cfg(test)]

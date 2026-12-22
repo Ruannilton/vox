@@ -3,6 +3,5 @@
   "mesh": "builtin:cube",
   "texture": "yellow_poplar_leaves",
   "transparent": true,
-  "solid": true,
   "cast_shadows": false
 }

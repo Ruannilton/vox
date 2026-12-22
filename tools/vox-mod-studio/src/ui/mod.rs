@@ -4,6 +4,7 @@ pub mod blocks_tab;
 pub mod controls;
 pub mod graphs_tab;
 pub mod manifest_tab;
+pub mod mobs_tab;
 pub mod scripts_tab;
 pub mod structures_tab;
 pub mod theme;

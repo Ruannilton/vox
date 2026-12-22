@@ -669,6 +669,19 @@ fn render_block_inspector(
                                 cx.notify();
                             }
                         })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_1))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .child("Tags (separadas por vírgula)"),
+                        )
+                        .child(Input::new(&app.block_tags_input)),
                 ),
             cx,
         ))

@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "mangrove_log",
-    "bottom": "mangrove_log",
-    "sides": "mangrove_log"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "mangrove_log",
+    "bottom": "mangrove_log"
+  }
 }

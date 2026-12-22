@@ -1,3 +1,4 @@
+pub mod bbmodel;
 pub mod format;
 pub mod noise_graph;
 pub mod types;
@@ -7,8 +8,9 @@ pub mod wasm_reflect;
 pub mod worldgen;
 
 pub use format::{
-    VpackData, VpackEcsWasmModule, VpackError, VpackHeader, VpackModInfo, VpackSection,
-    VpackSectionId, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
+    VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule, VpackError, VpackHeader,
+    VpackMobRig, VpackMobSpecies, VpackModInfo, VpackSection, VpackSectionId, VpackWasmModule,
+    VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
     decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
     structure_param_lookup,
 };

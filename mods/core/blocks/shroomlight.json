@@ -1,8 +1,5 @@
 {
   "name": "shroomlight",
   "mesh": "builtin:cube",
-  "texture": "shroomlight",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "shroomlight"
 }

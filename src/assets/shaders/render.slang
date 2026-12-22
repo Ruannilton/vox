@@ -732,6 +732,22 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             && all(highlight_voxel == target_highlight.target_voxel)) {
             final_color *= 1.4;
         }
+        if (rt_globals.mob_shadow_disc_count > 0u && rt_globals.mob_shadow_discs_address != 0ull && normal.y > 0.35) {
+            MobShadowDisc* discs = (MobShadowDisc*)rt_globals.mob_shadow_discs_address;
+            uint count = min(rt_globals.mob_shadow_disc_count, 64u);
+            float shadow_factor = 1.0;
+            for (uint si = 0u; si < count; si++) {
+                MobShadowDisc disc = discs[si];
+                float dy = disc.center_world.y - world_position.y;
+                if (dy >= -0.15 && dy <= 2.5) {
+                    float dist_xz = length(world_position.xz - disc.center_world.xz);
+                    float radial = 1.0 - smoothstep(0.0, max(disc.radius, 0.1), dist_xz);
+                    float height_fade = 1.0 - saturate(max(dy, 0.0) / 2.5);
+                    shadow_factor = min(shadow_factor, 1.0 - 0.45 * radial * height_fade);
+                }
+            }
+            final_color *= shadow_factor;
+        }
     }
 
     if (light_globals.counts.y == 0u) {

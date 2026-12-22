@@ -1,8 +1,5 @@
 {
   "name": "granite",
   "mesh": "builtin:cube",
-  "texture": "granite",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "granite"
 }

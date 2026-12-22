@@ -1,8 +1,5 @@
 {
   "name": "netherrack",
   "mesh": "builtin:cube",
-  "texture": "netherrack",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "netherrack"
 }

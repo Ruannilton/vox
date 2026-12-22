@@ -5,9 +5,8 @@
     "top": "blast_furnace_top",
     "bottom": "blast_furnace_top",
     "front": "blast_furnace_front",
-    "sides": "blast_furnace_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "back": "blast_furnace_side",
+    "left": "blast_furnace_side",
+    "right": "blast_furnace_side"
+  }
 }

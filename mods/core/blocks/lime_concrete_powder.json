@@ -1,8 +1,5 @@
 {
   "name": "lime_concrete_powder",
   "mesh": "builtin:cube",
-  "texture": "lime_concrete_powder",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "lime_concrete_powder"
 }

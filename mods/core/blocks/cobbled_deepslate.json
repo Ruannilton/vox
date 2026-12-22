@@ -1,8 +1,5 @@
 {
   "name": "cobbled_deepslate",
   "mesh": "builtin:cube",
-  "texture": "cobbled_deepslate",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cobbled_deepslate"
 }

@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "stripped_crimson_stem",
-    "bottom": "stripped_crimson_stem",
-    "sides": "stripped_crimson_stem"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "stripped_crimson_stem",
+    "bottom": "stripped_crimson_stem"
+  }
 }

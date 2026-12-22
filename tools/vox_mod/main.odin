@@ -163,6 +163,10 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "ecs", ".rs", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "ecs", ".c", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "ecs", ".h", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "mobs", ".json", .MOB_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "mobs/rigs", ".rig.json", .MOB_RIG_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "mobs/models", ".bbmodel", .BLOCKBENCH_MODEL, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "models", ".bbmodel", .BLOCKBENCH_MODEL, &entries, &owned_buffers, &owned_paths)
 
 	encoded_bytes, encode_error := vpack.vmod_encode(manifest.id, manifest.version, entries[:])
 	if encode_error != "" {

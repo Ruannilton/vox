@@ -1,8 +1,5 @@
 {
   "name": "redstone_lamp",
   "mesh": "builtin:cube",
-  "texture": "redstone_lamp",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "redstone_lamp"
 }

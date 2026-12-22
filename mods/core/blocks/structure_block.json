@@ -1,8 +1,5 @@
 {
   "name": "structure_block",
   "mesh": "builtin:cube",
-  "texture": "structure_block_corner",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "structure_block_corner"
 }

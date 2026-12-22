@@ -1,8 +1,5 @@
 {
   "name": "deepslate_tiles",
   "mesh": "builtin:cube",
-  "texture": "deepslate_tiles",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "deepslate_tiles"
 }

@@ -1,8 +1,5 @@
 {
   "name": "chiseled_polished_blackstone",
   "mesh": "builtin:cube",
-  "texture": "chiseled_polished_blackstone",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "chiseled_polished_blackstone"
 }

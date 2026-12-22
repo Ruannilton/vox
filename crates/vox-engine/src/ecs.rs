@@ -303,6 +303,7 @@ impl EcsWorld {
         world.insert_resource(VoxelReservationTable::default());
         world.insert_resource(DormantEntityStore::default());
         world.insert_resource(MobRenderProxyBuffer::default());
+        world.insert_resource(crate::mob_render::MobRenderFrameData::default());
         world.insert_resource(MobSpawnerState {
             enabled: true,
             max_active: crate::mob::MOB_DEFAULT_MAX_ACTIVE,
@@ -355,6 +356,7 @@ impl EcsWorld {
                 consume_collision_events_system,
                 sync_camera_rig_system,
                 extract_render_pose_system,
+                crate::mob_render::extract_mob_render_instances_system,
                 extract_mob_render_proxies_system,
             )
                 .chain(),
@@ -867,12 +869,36 @@ impl EcsWorld {
     pub fn configure_mob_species(&mut self, assets: &VoxelAssets) {
         self.world
             .insert_resource(MobSpeciesCatalog::from_assets(assets));
+        self.world
+            .resource_mut::<crate::mob_render::MobRenderFrameData>()
+            .atlas = crate::mob_baker::BakedMobAtlas::build_from_assets(assets);
     }
 
     pub fn mob_render_proxies(&self) -> &[crate::voxel_types::MobProxyInstance] {
         self.world
             .resource::<MobRenderProxyBuffer>()
             .instances
+            .as_slice()
+    }
+
+    pub fn mob_render_poses(&self) -> &[crate::voxel_types::BoneTransform] {
+        self.world
+            .resource::<crate::mob_render::MobRenderFrameData>()
+            .poses
+            .as_slice()
+    }
+
+    pub fn mob_render_instances(&self) -> &[crate::voxel_types::MobRenderInstance] {
+        self.world
+            .resource::<crate::mob_render::MobRenderFrameData>()
+            .instances
+            .as_slice()
+    }
+
+    pub fn mob_shadow_discs(&self) -> &[crate::voxel_types::MobShadowDisc] {
+        self.world
+            .resource::<crate::mob_render::MobRenderFrameData>()
+            .shadow_discs
             .as_slice()
     }
 

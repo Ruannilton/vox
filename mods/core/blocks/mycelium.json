@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "mycelium_top",
-    "bottom": "dirt",
-    "sides": "mycelium_side"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "mycelium_side",
+    "bottom": "dirt"
+  }
 }

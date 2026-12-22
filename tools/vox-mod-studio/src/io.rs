@@ -45,6 +45,9 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         ecs_scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
+        mob_definitions: BTreeMap::new(),
+        mob_rigs: BTreeMap::new(),
+        blockbench_models: BTreeMap::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -245,6 +248,47 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.worldgen_graphs.sort_by(|a, b| a.name.cmp(&b.name));
 
+    for (rel, bytes) in collect_files(root, "mobs", ".json")? {
+        if rel.starts_with("mobs/rigs/") || rel.starts_with("mobs/models/") || rel.ends_with(".rig.json") {
+            continue;
+        }
+        let stem = rel
+            .trim_start_matches("mobs/")
+            .trim_end_matches(".json")
+            .to_string();
+        project
+            .mob_definitions
+            .insert(stem, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    for (rel, bytes) in collect_files(root, "mobs/rigs", ".rig.json")? {
+        let stem = rel
+            .trim_start_matches("mobs/rigs/")
+            .trim_end_matches(".rig.json")
+            .to_string();
+        project
+            .mob_rigs
+            .insert(stem, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    for (rel, bytes) in collect_files(root, "mobs/models", ".bbmodel")? {
+        let stem = rel
+            .trim_start_matches("mobs/models/")
+            .trim_end_matches(".bbmodel")
+            .to_string();
+        project
+            .blockbench_models
+            .insert(stem, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    for (rel, bytes) in collect_files(root, "models", ".bbmodel")? {
+        let stem = rel
+            .trim_start_matches("models/")
+            .trim_end_matches(".bbmodel")
+            .to_string();
+        project
+            .blockbench_models
+            .entry(stem)
+            .or_insert_with(|| String::from_utf8_lossy(&bytes).into_owned());
+    }
+
     order_blocks_by_manifest(&mut project);
     project.sync_block_order();
     Ok(project)
@@ -400,6 +444,31 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "emitters", &files)?;
     }
 
+    if !project.mob_definitions.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .mob_definitions
+            .iter()
+            .map(|(name, json)| (format!("mobs/{name}.json"), json.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "mobs", &files)?;
+    }
+    if !project.mob_rigs.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .mob_rigs
+            .iter()
+            .map(|(name, json)| (format!("mobs/rigs/{name}.rig.json"), json.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "mobs/rigs", &files)?;
+    }
+    if !project.blockbench_models.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .blockbench_models
+            .iter()
+            .map(|(name, json)| (format!("mobs/models/{name}.bbmodel"), json.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "mobs/models", &files)?;
+    }
+
     Ok(())
 }
 
@@ -424,6 +493,9 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         ecs_scripts: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
+        mob_definitions: BTreeMap::new(),
+        mob_rigs: BTreeMap::new(),
+        blockbench_models: BTreeMap::new(),
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -601,6 +673,43 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     });
                 }
             }
+            VmodEntryKind::MobJson => {
+                if let Ok(text) = String::from_utf8(entry.data) {
+                    let name = entry
+                        .path
+                        .strip_prefix("mobs/")
+                        .unwrap_or(&entry.path)
+                        .strip_suffix(".json")
+                        .unwrap_or(&entry.path)
+                        .to_string();
+                    project.mob_definitions.insert(name, text);
+                }
+            }
+            VmodEntryKind::MobRigJson => {
+                if let Ok(text) = String::from_utf8(entry.data) {
+                    let name = entry
+                        .path
+                        .strip_prefix("mobs/rigs/")
+                        .unwrap_or(&entry.path)
+                        .strip_suffix(".rig.json")
+                        .unwrap_or(&entry.path)
+                        .to_string();
+                    project.mob_rigs.insert(name, text);
+                }
+            }
+            VmodEntryKind::BlockbenchModel => {
+                if let Ok(text) = String::from_utf8(entry.data) {
+                    let name = entry
+                        .path
+                        .strip_prefix("mobs/models/")
+                        .or_else(|| entry.path.strip_prefix("models/"))
+                        .unwrap_or(&entry.path)
+                        .strip_suffix(".bbmodel")
+                        .unwrap_or(&entry.path)
+                        .to_string();
+                    project.blockbench_models.insert(name, text);
+                }
+            }
         }
     }
 
@@ -722,6 +831,27 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             bytes,
         ));
     }
+    for (name, json) in &project.mob_definitions {
+        owned_entries.push((
+            VmodEntryKind::MobJson,
+            format!("mobs/{name}.json"),
+            json.as_bytes().to_vec(),
+        ));
+    }
+    for (name, json) in &project.mob_rigs {
+        owned_entries.push((
+            VmodEntryKind::MobRigJson,
+            format!("mobs/rigs/{name}.rig.json"),
+            json.as_bytes().to_vec(),
+        ));
+    }
+    for (name, json) in &project.blockbench_models {
+        owned_entries.push((
+            VmodEntryKind::BlockbenchModel,
+            format!("mobs/models/{name}.bbmodel"),
+            json.as_bytes().to_vec(),
+        ));
+    }
     for raw in &project.raw_json_meshes {
         owned_entries.push((
             VmodEntryKind::MeshJson,
@@ -765,6 +895,17 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
     }
     std::fs::write(output_path, encoded)?;
     Ok(())
+}
+
+pub fn import_bbmodel_file(path: &Path) -> Result<(String, String), StudioIoError> {
+    let raw_json = std::fs::read_to_string(path)?;
+    vox_vpack::bbmodel::parse_bbmodel_json(&raw_json).map_err(StudioIoError::Message)?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("modelo")
+        .to_string();
+    Ok((stem, raw_json))
 }
 
 pub fn import_texture_png(

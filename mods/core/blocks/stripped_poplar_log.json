@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "stripped_poplar_log_top",
-    "bottom": "stripped_poplar_log_top",
-    "sides": "stripped_poplar_log"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "stripped_poplar_log",
+    "bottom": "stripped_poplar_log_top"
+  }
 }

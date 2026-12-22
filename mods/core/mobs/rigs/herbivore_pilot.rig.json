@@ -1,0 +1,118 @@
+{
+  "name": "herbivore_pilot",
+  "bones": [
+    {
+      "name": "body",
+      "parent": null,
+      "rest_translation": [0.0, 0.52, 0.0],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.52, 0.0]
+    },
+    {
+      "name": "head",
+      "parent": "body",
+      "rest_translation": [0.0, 0.16, 0.46],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.0, -0.1]
+    },
+    {
+      "name": "leg_fl",
+      "parent": "body",
+      "rest_translation": [-0.22, -0.26, 0.28],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.2, 0.0]
+    },
+    {
+      "name": "leg_fr",
+      "parent": "body",
+      "rest_translation": [0.22, -0.26, 0.28],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.2, 0.0]
+    },
+    {
+      "name": "leg_bl",
+      "parent": "body",
+      "rest_translation": [-0.22, -0.26, -0.28],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.2, 0.0]
+    },
+    {
+      "name": "leg_br",
+      "parent": "body",
+      "rest_translation": [0.22, -0.26, -0.28],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.2, 0.0]
+    },
+    {
+      "name": "tail",
+      "parent": "body",
+      "rest_translation": [0.0, 0.08, -0.44],
+      "rest_rotation": [0.0, 0.0, 0.0, 1.0],
+      "pivot": [0.0, 0.0, 0.06]
+    }
+  ],
+  "parts": [
+    {
+      "bone": "body",
+      "from": [-0.34, -0.22, -0.42],
+      "to": [0.34, 0.22, 0.42],
+      "color": "#E6DEC8"
+    },
+    {
+      "bone": "head",
+      "from": [-0.21, -0.18, -0.12],
+      "to": [0.21, 0.20, 0.28],
+      "color": "#D4C6A8"
+    },
+    {
+      "bone": "leg_fl",
+      "from": [-0.09, -0.26, -0.09],
+      "to": [0.09, 0.08, 0.09],
+      "color": "#5C4A3A"
+    },
+    {
+      "bone": "leg_fr",
+      "from": [-0.09, -0.26, -0.09],
+      "to": [0.09, 0.08, 0.09],
+      "color": "#5C4A3A"
+    },
+    {
+      "bone": "leg_bl",
+      "from": [-0.09, -0.26, -0.09],
+      "to": [0.09, 0.08, 0.09],
+      "color": "#5C4A3A"
+    },
+    {
+      "bone": "leg_br",
+      "from": [-0.09, -0.26, -0.09],
+      "to": [0.09, 0.08, 0.09],
+      "color": "#5C4A3A"
+    },
+    {
+      "bone": "tail",
+      "from": [-0.06, -0.10, -0.16],
+      "to": [0.06, 0.06, 0.02],
+      "color": "#FFFFFF"
+    }
+  ],
+  "stop_motion_slots": [
+    {
+      "name": "face_expr",
+      "bone": "head",
+      "frames": [
+        {
+          "parts": [
+            { "from": [-0.14, 0.02, 0.28], "to": [-0.06, 0.10, 0.30], "color": "#222222" },
+            { "from": [0.06, 0.02, 0.28], "to": [0.14, 0.10, 0.30], "color": "#222222" }
+          ]
+        },
+        {
+          "parts": [
+            { "from": [-0.14, 0.05, 0.28], "to": [-0.06, 0.07, 0.30], "color": "#222222" },
+            { "from": [0.06, 0.05, 0.28], "to": [0.14, 0.07, 0.30], "color": "#222222" }
+          ]
+        }
+      ]
+    }
+  ]
+}

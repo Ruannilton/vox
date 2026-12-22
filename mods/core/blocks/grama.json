@@ -5,5 +5,8 @@
     "top": "grass",
     "sides": "grass_side",
     "bottom": "dirt"
-  }
+  },
+  "tags": [
+    "edible_grass"
+  ]
 }

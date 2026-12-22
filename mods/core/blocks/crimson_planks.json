@@ -1,8 +1,5 @@
 {
   "name": "crimson_planks",
   "mesh": "builtin:cube",
-  "texture": "crimson_planks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "crimson_planks"
 }

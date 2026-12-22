@@ -12,13 +12,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Infraestrutura de Mirror (`RwLock`) e Física Multi-Mob
 
-- [ ] **MOB-01 — Migrar `MirrorManager` compartilhado de `Mutex` para `RwLock`**
+- [x] **MOB-01 — Migrar `MirrorManager` compartilhado de `Mutex` para `RwLock`**
   - **Depende de**: —
   - **Escopo**:
     - `crates/vox-engine/src/voxel_engine.rs`, `crates/vox-engine/src/voxel_worker.rs`, `crates/vox-engine/src/physics.rs`, `crates/vox-engine/src/ecs.rs` e `crates/vox-engine/src/wasm_ecs_runtime.rs`: trocar `Arc<parking_lot::Mutex<MirrorManager>>` por `Arc<parking_lot::RwLock<MirrorManager>>` (incluindo `MirrorHandle`), usando `.read()` nos leitores (raycast, `VoxelColliderCache::sync_from_mirror`, `is_aabb_ready`, *host functions* WASM) e `.write()` apenas nos pontos de mutação na `voxel_worker`.
   - **Validação**: `cargo test -p vox-engine -- voxel_mirror::tests`, `cargo test -p vox-engine -- physics::tests` e `cargo test -p vox-engine -- wasm_ecs_runtime::tests`.
 
-- [ ] **MOB-02 — Parametrizar `move_character_cuboid` e implementar locomoção multi-mob a 60 Hz**
+- [x] **MOB-02 — Parametrizar `move_character_cuboid` e implementar locomoção multi-mob a 60 Hz**
   - **Depende de**: `MOB-01`
   - **Escopo**:
     - `crates/vox-engine/src/physics_world.rs`: introduzir `CharacterControllerConfig { max_step_up, min_step_width, snap_to_ground }` com `player_default()` (`1.05 / 0.25 / 0.5`) e método `move_character_cuboid_with_config(...)` mantendo compatibilidade de `move_character_cuboid`.
@@ -48,7 +48,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - `crates/vox-engine/src/voxel_gpu.rs` e `crates/vox-engine/src/voxel_gpu_pipelines.rs`: criar ring buffer host-visible de `MobProxyInstance` por `frames_in_flight` (com paridade de memória Tracy), carregar `bin/mob_proxy.spv` e criar pipeline gráfico mesh compatível com os attachments do G-Buffer (`depth`, `guide_normal_block`, `albedo_roughness`, `CompareOp::LESS`, `depth_write = true`).
   - **Validação**: compilar `mob_proxy.slang` → `bin/mob_proxy.spv` com `-O3`, validar com `spirv-val --target-env vulkan1.4 bin\mob_proxy.spv` e rodar `cargo test -p vox-engine -- voxel_types::tests`.
 
-- [ ] **MOB-05 — Integrar `draw_mob_proxies` no `vox-framegraph` e extração interpolada no `EcsWorld`**
+- [x] **MOB-05 — Integrar `draw_mob_proxies` no `vox-framegraph` e extração interpolada no `EcsWorld`**
   - **Depende de**: `MOB-02`, `MOB-04`
   - **Escopo**:
     - `crates/vox-engine/src/ecs.rs` e `crates/vox-engine/src/mob.rs`: adicionar `MobRenderProxyBuffer` e sistema `extract_mob_render_proxies_system` no `post_fixed_schedule` (zona Tracy `mob_proxy_extract`), interpolando `PreviousTransform → Transform` por `FixedTimeAccumulator::render_alpha` e expondo `EcsWorld::mob_render_proxies(&self) -> &[MobProxyInstance]`.
@@ -60,14 +60,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Janela Local Tri-State, A\* 3D *Time-Sliced* e Guarda de Borda
 
-- [ ] **MOB-06 — Implementar `LocalNavWindow` tri-state e solver A\* 3D *time-sliced***
+- [x] **MOB-06 — Implementar `LocalNavWindow` tri-state e solver A\* 3D *time-sliced***
   - **Depende de**: `MOB-02`
   - **Escopo**:
     - Criar `crates/vox-engine/src/mob_nav.rs` (e registrar em `crates/vox-engine/src/lib.rs`) com `LocalNavWindow` extraindo solidez e `block_id` de uma sub-região em torno do mob sob um único `mirror.read()`, marcando qualquer voxel fora de páginas `Materialized` como `Unknown` (intransponível).
     - Implementar `MobPathfinderQueue` (`MAX_ASTAR_EXPANSIONS_PER_TICK = 512`) com avaliação de vizinhos 3D respeitando altura livre da AABB, `max_step_up` e `max_safe_drop`, executando em `FixedTickSet::Fast` ou `EveryTick` (zona Tracy `mob_astar_step`).
   - **Validação**: `cargo test -p vox-engine -- mob_nav::tests` (subida de 1 bloco, rejeição de queda `> max_safe_drop`, tratamento de página `PendingReadback`/ausente como intransponível e retomada *time-sliced* entre múltiplos ticks).
 
-- [ ] **MOB-07 — Implementar steering com guarda de borda (20 Hz) e simulador `tools/sim/mob_ai_sim.py`**
+- [x] **MOB-07 — Implementar steering com guarda de borda (20 Hz) e simulador `tools/sim/mob_ai_sim.py`**
   - **Depende de**: `MOB-06`
   - **Escopo**:
     - `crates/vox-engine/src/mob_nav.rs` e `crates/vox-engine/src/ecs.rs`: implementar `mob_steering_system` em `FixedTickSet::Fast` (20 Hz, zona Tracy `mob_steering`) avançando waypoints, atualizando `yaw_radians` e `desired_velocity_xz`, e executando guarda de borda imediata (checagem do chão à frente sob `mirror.read()` — se houver buraco `> max_safe_drop` ou chunk desconhecido, zera intenção horizontal e invalida a rota para replanejamento).
@@ -78,20 +78,20 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Utility AI, Reservas TTL, Herbívoro Piloto e Hibernação
 
-- [ ] **MOB-08 — Implementar `VoxelReservationTable`, catálogo do herbívoro piloto e Utility AI com histerese**
+- [x] **MOB-08 — Implementar `VoxelReservationTable`, catálogo do herbívoro piloto e Utility AI com histerese**
   - **Depende de**: `MOB-07`
   - **Escopo**:
     - `crates/vox-engine/src/mob.rs`: implementar `VoxelReservationTable` (`try_reserve`, `release_owner`, `prune_expired`) com TTL em ticks e inicialização de `MobSpeciesCatalog` resolvendo `core:grama` e `core:terra` via `BlockNameLookup`.
     - Criar `crates/vox-engine/src/mob_ai.rs` (e registrar em `crates/vox-engine/src/lib.rs` e `ecs.rs`): implementar decaimento de vitais, percepção de jogador (medo/distância) e busca de bloco comestível na janela local, Utility AI com histerese escalonada por `ai_phase` (`FixedTickSet::Medium`/`Slow`, zona Tracy `mob_utility_ai`), executor `Seeking → Moving → Executing` para `Idle`, `Wander`, `Graze` (enfileirando `core:grama` → `core:terra` em `PendingWorldCommands.block_edit_requests` ao concluir) e `Flee`, e atualização de `MobAnimationIntent`.
   - **Validação**: `cargo test -p vox-engine -- mob_ai::tests` (histerese mantém `Graze` até saciedade, `Flee` interrompe `Graze` sob aproximação do jogador, dois mobs não disputam o mesmo voxel reservado e edição `core:grama` → `core:terra` entra em `PendingWorldCommands`).
 
-- [ ] **MOB-09 — Implementar hibernação por chunk (`DormantEntityStore`) acoplada a `ChunkUnloaded`/`ChunkLoaded`**
+- [x] **MOB-09 — Implementar hibernação por chunk (`DormantEntityStore`) acoplada a `ChunkUnloaded`/`ChunkLoaded`**
   - **Depende de**: `MOB-08`
   - **Escopo**:
     - `crates/vox-engine/src/mob.rs` e `crates/vox-engine/src/ecs.rs`: implementar `DormantEntityStore` (`dehydrate_mobs_in_chunk`, `hydrate_mobs_in_chunk`) acionado em `WorldLifecycleEvent::ChunkUnloaded` e `ChunkLoaded` dentro de `EcsWorld::step_and_update`, liberando reservas ativas no unload e restaurando posição, espécie, vitais e estado base no reload na mesma sessão.
   - **Validação**: `cargo test -p vox-engine -- mob::tests` (unload de chunk hiberna mob e libera reserva TTL; reload reativa mob preservando vitais e espécie).
 
-- [ ] **MOB-10 — Adicionar spawner inicial/debug de herbívoros piloto e cores de diagnóstico por ação**
+- [x] **MOB-10 — Adicionar spawner inicial/debug de herbívoros piloto e cores de diagnóstico por ação**
   - **Depende de**: `MOB-09`, `MOB-05`
   - **Escopo**:
     - `crates/vox-engine/src/mob.rs` e `crates/vox-engine/src/ecs.rs`: implementar spawner determinístico/debug populando herbívoros piloto sobre superfície sólida materializada na bolha inicial ao redor do jogador (respeitando limite máximo de instâncias ativas), e mapear cor de debug em `extract_mob_render_proxies_system` por ação ativa (`Idle`, `Wander`, `Graze`, `Flee`, `Frozen`) com cubo indicador de frente distinto.
@@ -101,7 +101,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Validação Integrada, Captura Tracy e Documentação
 
-- [ ] **MOB-11 — Executar bateria completa de testes, validação SPIR-V e replay `--full-teardown`**
+- [x] **MOB-11 — Executar bateria completa de testes, validação SPIR-V e replay `--full-teardown`**
   - **Depende de**: `MOB-10`
   - **Escopo**:
     - Rodar `cargo test --workspace` e `cargo test --workspace --features tracy` com 0 warnings.
@@ -109,7 +109,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - Executar replay headless com `--full-teardown` verificando `EXIT_CODE=0`, `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees = 0` em `RAM`, `VRAM` e `VRAM_Blocks`.
   - **Validação**: todos os comandos acima verdes sem warnings, `0 VUIDs` e `untracked_frees = 0`.
 
-- [ ] **MOB-12 — Rodar captura Tracy comparativa e atualizar documentação raiz**
+- [x] **MOB-12 — Rodar captura Tracy comparativa e atualizar documentação raiz**
   - **Depende de**: `MOB-11`
   - **Escopo**:
     - Executar captura headless via `.agents/skills/vox-performance-analysis/scripts/run_perf_capture.ps1` salvando em `bin/debug/<version>/tracy/`, extrair métricas via `extract_tracy_data.py` e comparar performance com a versão anterior (verificando zonas `mob_*` e `MobProxyDraw`).

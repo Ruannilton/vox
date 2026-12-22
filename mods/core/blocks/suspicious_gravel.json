@@ -1,8 +1,5 @@
 {
   "name": "suspicious_gravel",
   "mesh": "builtin:cube",
-  "texture": "suspicious_gravel_0",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "suspicious_gravel_0"
 }

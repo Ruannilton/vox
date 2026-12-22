@@ -1,8 +1,5 @@
 {
   "name": "cracked_polished_blackstone_bricks",
   "mesh": "builtin:cube",
-  "texture": "cracked_polished_blackstone_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cracked_polished_blackstone_bricks"
 }

@@ -1,8 +1,5 @@
 {
   "name": "cobblestone",
   "mesh": "builtin:cube",
-  "texture": "cobblestone",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "cobblestone"
 }

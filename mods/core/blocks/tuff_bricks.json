@@ -1,8 +1,5 @@
 {
   "name": "tuff_bricks",
   "mesh": "builtin:cube",
-  "texture": "tuff_bricks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "tuff_bricks"
 }

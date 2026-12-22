@@ -1,8 +1,5 @@
 {
   "name": "birch_planks",
   "mesh": "builtin:cube",
-  "texture": "birch_planks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "birch_planks"
 }

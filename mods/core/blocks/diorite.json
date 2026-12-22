@@ -1,8 +1,5 @@
 {
   "name": "diorite",
   "mesh": "builtin:cube",
-  "texture": "diorite",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "diorite"
 }

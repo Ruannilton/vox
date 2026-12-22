@@ -1,8 +1,5 @@
 {
   "name": "smooth_sandstone",
   "mesh": "builtin:cube",
-  "texture": "sandstone_top",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "sandstone_top"
 }

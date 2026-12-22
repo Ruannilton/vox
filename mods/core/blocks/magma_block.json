@@ -1,8 +1,5 @@
 {
   "name": "magma_block",
   "mesh": "builtin:cube",
-  "texture": "magma",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "magma"
 }

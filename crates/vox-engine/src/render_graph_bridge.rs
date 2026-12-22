@@ -68,6 +68,8 @@ pub const TELEMETRY_TAG_WF_SHADOW_TRAVERSE: u32 = 29;
 pub const TELEMETRY_TAG_GI_RESTIR_TEMPORAL: u32 = 30;
 pub const TELEMETRY_TAG_GI_RESTIR_SPATIAL: u32 = 31;
 pub const TELEMETRY_TAG_MOB_PROXY_DRAW: u32 = 32;
+pub const TELEMETRY_TAG_MOB_CULL: u32 = 33;
+pub const TELEMETRY_TAG_MOB_DRAW: u32 = 34;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -107,6 +109,9 @@ pub struct WorldFrameInput<'a> {
     pub current_time_seconds: f32,
     pub dynamic_voxel_lights: &'a [crate::voxel_types::LightInstance],
     pub mob_proxies: &'a [crate::voxel_types::MobProxyInstance],
+    pub mob_poses: &'a [crate::voxel_types::BoneTransform],
+    pub mob_render_instances: &'a [crate::voxel_types::MobRenderInstance],
+    pub mob_shadow_discs: &'a [crate::voxel_types::MobShadowDisc],
 }
 
 impl RenderTargets {
@@ -1946,6 +1951,236 @@ where
             );
         }
 
+        if !input.mob_render_instances.is_empty() {
+            let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
+            let voxel_gpu_ref = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+            if voxel_gpu_ref.mob_cull_pipeline != vk::Pipeline::null()
+                && voxel_gpu_ref.mob_mesh_pipeline != vk::Pipeline::null()
+            {
+                let max_instances = voxel_gpu_ref.mob_render_instance_capacity;
+                let max_poses = voxel_gpu_ref.mob_pose_capacity;
+                let instance_count = input.mob_render_instances.len().min(max_instances) as u32;
+                let pose_count = input.mob_poses.len().min(max_poses);
+                let disc_count = input.mob_shadow_discs.len().min(max_instances);
+                let inst_offset = (input.frame_index as usize
+                    * max_instances
+                    * size_of::<crate::voxel_types::MobRenderInstance>())
+                    as vk::DeviceSize;
+                let pose_offset = (input.frame_index as usize
+                    * max_poses
+                    * size_of::<crate::voxel_types::BoneTransform>())
+                    as vk::DeviceSize;
+                let disc_offset = (input.frame_index as usize
+                    * max_instances
+                    * size_of::<crate::voxel_types::MobShadowDisc>())
+                    as vk::DeviceSize;
+                let visible_offset = (input.frame_index as usize
+                    * crate::voxel_types::MAX_MOB_VISIBLE_MESHLETS
+                    * size_of::<crate::voxel_types::MobVisibleMeshletItem>())
+                    as vk::DeviceSize;
+                let indirect_offset = (input.frame_index as u64) * 16;
+                unsafe {
+                    if instance_count > 0 {
+                        std::ptr::copy_nonoverlapping(
+                            input.mob_render_instances.as_ptr() as *const u8,
+                            voxel_gpu_ref
+                                .mob_render_instances
+                                .mapped_ptr
+                                .add(inst_offset as usize),
+                            instance_count as usize
+                                * size_of::<crate::voxel_types::MobRenderInstance>(),
+                        );
+                    }
+                    if pose_count > 0 {
+                        std::ptr::copy_nonoverlapping(
+                            input.mob_poses.as_ptr() as *const u8,
+                            voxel_gpu_ref.mob_poses.mapped_ptr.add(pose_offset as usize),
+                            pose_count * size_of::<crate::voxel_types::BoneTransform>(),
+                        );
+                    }
+                    if disc_count > 0 {
+                        std::ptr::copy_nonoverlapping(
+                            input.mob_shadow_discs.as_ptr() as *const u8,
+                            voxel_gpu_ref
+                                .mob_shadow_discs
+                                .mapped_ptr
+                                .add(disc_offset as usize),
+                            disc_count * size_of::<crate::voxel_types::MobShadowDisc>(),
+                        );
+                    }
+                }
+                let mob_push = crate::voxel_types::MobPushConstants {
+                    view_projection_matrix: input.view_projection.to_cols_array_2d(),
+                    atlas_table_address: unsafe {
+                        gpu_ref.device.get_buffer_device_address(
+                            &vk::BufferDeviceAddressInfo::default()
+                                .buffer(voxel_gpu_ref.mob_atlas_table.handle),
+                        )
+                    },
+                    poses_address: unsafe {
+                        gpu_ref.device.get_buffer_device_address(
+                            &vk::BufferDeviceAddressInfo::default()
+                                .buffer(voxel_gpu_ref.mob_poses.handle),
+                        )
+                    } + pose_offset,
+                    instances_address: unsafe {
+                        gpu_ref.device.get_buffer_device_address(
+                            &vk::BufferDeviceAddressInfo::default()
+                                .buffer(voxel_gpu_ref.mob_render_instances.handle),
+                        )
+                    } + inst_offset,
+                    visible_items_address: unsafe {
+                        gpu_ref.device.get_buffer_device_address(
+                            &vk::BufferDeviceAddressInfo::default()
+                                .buffer(voxel_gpu_ref.mob_visible_meshlets.handle),
+                        )
+                    } + visible_offset,
+                    indirect_cmd_address: unsafe {
+                        gpu_ref.device.get_buffer_device_address(
+                            &vk::BufferDeviceAddressInfo::default()
+                                .buffer(voxel_gpu_ref.mob_indirect_draw.handle),
+                        )
+                    } + indirect_offset,
+                    instance_count,
+                    max_visible_items: crate::voxel_types::MAX_MOB_VISIBLE_MESHLETS as u32,
+                };
+                let mob_visible_buf = graph.import_buffer(
+                    "mob_visible_meshlets",
+                    voxel_gpu_ref.mob_visible_meshlets.handle,
+                    voxel_gpu_ref.mob_visible_meshlets.size,
+                    vk::PipelineStageFlags2::TOP_OF_PIPE,
+                );
+                let mob_indirect_buf = graph.import_buffer(
+                    "mob_indirect_draw",
+                    voxel_gpu_ref.mob_indirect_draw.handle,
+                    voxel_gpu_ref.mob_indirect_draw.size,
+                    vk::PipelineStageFlags2::TOP_OF_PIPE,
+                );
+                let mob_cull = graph.add_pass(
+                    "mob_cull",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let clear_cmd: [u32; 4] = [0, 1, 1, 0];
+                        unsafe {
+                            device.cmd_update_buffer(
+                                cmd,
+                                voxel_gpu.mob_indirect_draw.handle,
+                                indirect_offset,
+                                bytemuck::cast_slice(&clear_cmd),
+                            );
+                            let barrier = [vk::MemoryBarrier2::default()
+                                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                                .dst_access_mask(
+                                    vk::AccessFlags2::SHADER_READ
+                                        | vk::AccessFlags2::SHADER_WRITE,
+                                )];
+                            device.cmd_pipeline_barrier2(
+                                cmd,
+                                &vk::DependencyInfo::default().memory_barriers(&barrier),
+                            );
+                            device.cmd_bind_pipeline(
+                                cmd,
+                                vk::PipelineBindPoint::COMPUTE,
+                                voxel_gpu.mob_cull_pipeline,
+                            );
+                            device.cmd_push_constants(
+                                cmd,
+                                voxel_gpu.mob_pipeline_layout,
+                                vk::ShaderStageFlags::COMPUTE
+                                    | vk::ShaderStageFlags::MESH_EXT
+                                    | vk::ShaderStageFlags::FRAGMENT,
+                                0,
+                                bytemuck::bytes_of(&mob_push),
+                            );
+                            device.cmd_dispatch(cmd, instance_count.div_ceil(64), 1, 1);
+                        }
+                    })),
+                    false,
+                    TELEMETRY_TAG_MOB_CULL,
+                );
+                let mob_visible_buf =
+                    graph.write(mob_cull, mob_visible_buf, ResourceUsage::ComputeWrite);
+                let mob_indirect_buf = graph.read_write(
+                    mob_cull,
+                    mob_indirect_buf,
+                    ResourceUsage::ComputeReadWrite,
+                );
+
+                let draw_mobs = graph.add_graphics_pass(
+                    "draw_mobs",
+                    extent,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let viewports = [vk::Viewport::default()
+                            .width(extent.width as f32)
+                            .height(extent.height as f32)
+                            .min_depth(0.0)
+                            .max_depth(1.0)];
+                        let scissors = [vk::Rect2D::default()
+                            .offset(vk::Offset2D { x: 0, y: 0 })
+                            .extent(extent)];
+                        unsafe {
+                            device.cmd_set_viewport(cmd, 0, &viewports);
+                            device.cmd_set_scissor(cmd, 0, &scissors);
+                            device.cmd_bind_pipeline(
+                                cmd,
+                                vk::PipelineBindPoint::GRAPHICS,
+                                voxel_gpu.mob_mesh_pipeline,
+                            );
+                            device.cmd_push_constants(
+                                cmd,
+                                voxel_gpu.mob_pipeline_layout,
+                                vk::ShaderStageFlags::COMPUTE
+                                    | vk::ShaderStageFlags::MESH_EXT
+                                    | vk::ShaderStageFlags::FRAGMENT,
+                                0,
+                                bytemuck::bytes_of(&mob_push),
+                            );
+                            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                                cmd,
+                                voxel_gpu.mob_indirect_draw.handle,
+                                indirect_offset,
+                                1,
+                                16,
+                            );
+                        }
+                    })),
+                    false,
+                    TELEMETRY_TAG_MOB_DRAW,
+                );
+                let _ = graph.read(draw_mobs, mob_visible_buf, ResourceUsage::MeshShaderRead);
+                let _ = graph.read(draw_mobs, mob_indirect_buf, ResourceUsage::IndirectRead);
+                guide_normal_block = graph.attach_color(
+                    draw_mobs,
+                    guide_normal_block,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+                albedo_roughness = graph.attach_color(
+                    draw_mobs,
+                    albedo_roughness,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+                depth_buffer = graph.attach_depth(
+                    draw_mobs,
+                    depth_buffer,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+            }
+        }
+
         if !input.mob_proxies.is_empty() {
             let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
             let voxel_gpu_ref = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
@@ -3274,6 +3509,25 @@ where
         wf_addresses,
         gi_reservoirs_temp_address,
     );
+    if !input.mob_shadow_discs.is_empty() {
+        let max_instances = input.voxel_gpu.mob_render_instance_capacity;
+        let disc_count = input.mob_shadow_discs.len().min(max_instances);
+        let disc_offset = (frame_slot as usize
+            * max_instances
+            * size_of::<crate::voxel_types::MobShadowDisc>())
+            as vk::DeviceSize;
+        unsafe {
+            let disc_addr = input.gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default()
+                    .buffer(input.voxel_gpu.mob_shadow_discs.handle),
+            ) + disc_offset;
+            let rt_dst = input.voxel_gpu.rt_globals_ubo.mapped_ptr.add(
+                (frame_slot as usize) * (input.voxel_gpu.rt_globals_alignment as usize),
+            ) as *mut RtGlobals;
+            (*rt_dst).mob_shadow_disc_count = disc_count as u32;
+            (*rt_dst).mob_shadow_discs_address = disc_addr;
+        }
+    }
 
     let cross_frame_barrier = [vk::MemoryBarrier2::default()
         .src_stage_mask(

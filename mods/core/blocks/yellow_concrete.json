@@ -1,8 +1,5 @@
 {
   "name": "yellow_concrete",
   "mesh": "builtin:cube",
-  "texture": "yellow_concrete",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "yellow_concrete"
 }

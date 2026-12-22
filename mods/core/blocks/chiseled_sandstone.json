@@ -3,10 +3,7 @@
   "mesh": "builtin:cube",
   "texture": {
     "top": "sandstone_top",
-    "bottom": "sandstone_top",
-    "sides": "chiseled_sandstone"
-  },
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+    "sides": "chiseled_sandstone",
+    "bottom": "sandstone_top"
+  }
 }

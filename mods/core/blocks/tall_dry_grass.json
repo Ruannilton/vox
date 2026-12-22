@@ -4,9 +4,5 @@
   "texture": "tall_dry_grass",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false,
-  "physics": {
-    "blocking": false,
-    "hittable": true
-  }
+  "cast_shadows": false
 }

@@ -1,8 +1,5 @@
 {
   "name": "iron_block",
   "mesh": "builtin:cube",
-  "texture": "iron_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "iron_block"
 }

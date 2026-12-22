@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 35
+VPACK_SECTION_COUNT :: 39
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -44,6 +44,10 @@ VpackSectionId :: enum u32 {
 	WORLDGEN_GRAPHS           = 32,
 	BLOCK_BEHAVIORS           = 33,
 	ECS_WASM_MODULES          = 34,
+	BLOCK_TAGS                = 35,
+	MOB_SPECIES               = 36,
+	MOB_RIGS                  = 37,
+	BLOCKBENCH_MODELS         = 38,
 }
 
 VpackSection :: struct #packed {
@@ -80,6 +84,10 @@ VpackHeader :: struct #packed {
 	worldgen_module_count:      u32,
 	worldgen_graph_count:       u32,
 	ecs_wasm_module_count:      u32,
+	block_tag_count:            u32,
+	mob_species_count:          u32,
+	mob_rig_count:              u32,
+	blockbench_model_count:     u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -92,6 +100,11 @@ VpackHeader :: struct #packed {
 VpackModInfo :: struct {
 	mod_id:      string,
 	mod_version: string,
+}
+
+VpackStringPair :: struct {
+	key:   string,
+	value: string,
 }
 
 VpackData :: struct {
@@ -130,10 +143,14 @@ VpackData :: struct {
 	biome_custom_params:       []u8,
 	worldgen_graphs:           []VpackWorldgenGraph,
 	ecs_wasm_modules:          []VpackEcsWasmModule,
+	block_tags:                []VpackStringPair,
+	mob_species:               []VpackStringPair,
+	mob_rigs:                  []VpackStringPair,
+	blockbench_models:         []VpackStringPair,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 916)
+#assert(size_of(VpackHeader) == 996)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -224,6 +241,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	}
 	section_payloads[VpackSectionId.BLOCK_BEHAVIORS] = slice.to_bytes(block_behaviors_slice)
 	section_payloads[VpackSectionId.ECS_WASM_MODULES] = ecs_wasm_modules_bytes
+	section_payloads[VpackSectionId.BLOCK_TAGS] = encode_string_pairs(data.block_tags, context.temp_allocator)
+	section_payloads[VpackSectionId.MOB_SPECIES] = encode_string_pairs(data.mob_species, context.temp_allocator)
+	section_payloads[VpackSectionId.MOB_RIGS] = encode_string_pairs(data.mob_rigs, context.temp_allocator)
+	section_payloads[VpackSectionId.BLOCKBENCH_MODELS] = encode_string_pairs(data.blockbench_models, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -253,6 +274,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		worldgen_module_count     = u32(len(data.worldgen_modules)),
 		worldgen_graph_count      = u32(len(data.worldgen_graphs)),
 		ecs_wasm_module_count     = u32(len(data.ecs_wasm_modules)),
+		block_tag_count           = u32(len(data.block_tags)),
+		mob_species_count         = u32(len(data.mob_species)),
+		mob_rig_count             = u32(len(data.mob_rigs)),
+		blockbench_model_count    = u32(len(data.blockbench_models)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -454,6 +479,22 @@ vpack_decode :: proc(
 	if worldgen_graphs_err != "" {
 		return {}, worldgen_graphs_err
 	}
+	block_tags, block_tags_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .BLOCK_TAGS), int(header.block_tag_count), allocator)
+	if block_tags_err != "" {
+		return {}, block_tags_err
+	}
+	mob_species, mob_species_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .MOB_SPECIES), int(header.mob_species_count), allocator)
+	if mob_species_err != "" {
+		return {}, mob_species_err
+	}
+	mob_rigs, mob_rigs_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .MOB_RIGS), int(header.mob_rig_count), allocator)
+	if mob_rigs_err != "" {
+		return {}, mob_rigs_err
+	}
+	blockbench_models, blockbench_models_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .BLOCKBENCH_MODELS), int(header.blockbench_model_count), allocator)
+	if blockbench_models_err != "" {
+		return {}, blockbench_models_err
+	}
 
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
@@ -496,6 +537,10 @@ vpack_decode :: proc(
 		biome_generators          = biome_generators,
 		biome_custom_params       = biome_custom_params,
 		worldgen_graphs           = worldgen_graphs,
+		block_tags                = block_tags,
+		mob_species               = mob_species,
+		mob_rigs                  = mob_rigs,
+		blockbench_models         = blockbench_models,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -572,6 +617,10 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 		if graph.json_source != "" do delete(graph.json_source, allocator)
 	}
 	delete(data.worldgen_graphs, allocator)
+	destroy_string_pairs(data.block_tags, allocator)
+	destroy_string_pairs(data.mob_species, allocator)
+	destroy_string_pairs(data.mob_rigs, allocator)
+	destroy_string_pairs(data.blockbench_models, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }
@@ -897,4 +946,44 @@ decode_worldgen_graphs :: proc(raw_bytes: []u8, graph_count: int, allocator := c
 		}
 	}
 	return output, ""
+}
+
+encode_string_pairs :: proc(pairs: []VpackStringPair, allocator := context.allocator) -> []u8 {
+	if len(pairs) == 0 {
+		return nil
+	}
+	flat := make([]string, len(pairs) * 2, context.temp_allocator)
+	for pair, index in pairs {
+		flat[index * 2] = pair.key
+		flat[index * 2 + 1] = pair.value
+	}
+	return encode_string_table(flat, allocator)
+}
+
+decode_string_pairs :: proc(raw_bytes: []u8, pair_count: int, allocator := context.allocator) -> ([]VpackStringPair, string) {
+	if pair_count == 0 {
+		return nil, ""
+	}
+	flat, err := decode_string_table(raw_bytes, pair_count * 2, allocator)
+	if err != "" {
+		return nil, err
+	}
+	defer delete(flat, allocator)
+	output := make([]VpackStringPair, pair_count, allocator)
+	for index in 0 ..< pair_count {
+		output[index] = VpackStringPair {
+			key   = flat[index * 2],
+			value = flat[index * 2 + 1],
+		}
+	}
+	return output, ""
+}
+
+@(private="file")
+destroy_string_pairs :: proc(pairs: []VpackStringPair, allocator := context.allocator) {
+	for pair in pairs {
+		if pair.key != "" do delete(pair.key, allocator)
+		if pair.value != "" do delete(pair.value, allocator)
+	}
+	if pairs != nil do delete(pairs, allocator)
 }

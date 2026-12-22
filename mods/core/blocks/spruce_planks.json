@@ -1,8 +1,5 @@
 {
   "name": "spruce_planks",
   "mesh": "builtin:cube",
-  "texture": "spruce_planks",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "spruce_planks"
 }

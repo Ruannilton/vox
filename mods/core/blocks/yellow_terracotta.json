@@ -1,8 +1,5 @@
 {
   "name": "yellow_terracotta",
   "mesh": "builtin:cube",
-  "texture": "yellow_terracotta",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "yellow_terracotta"
 }

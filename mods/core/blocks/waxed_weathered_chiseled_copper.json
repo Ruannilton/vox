@@ -1,8 +1,5 @@
 {
   "name": "waxed_weathered_chiseled_copper",
   "mesh": "builtin:cube",
-  "texture": "weathered_chiseled_copper",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "weathered_chiseled_copper"
 }

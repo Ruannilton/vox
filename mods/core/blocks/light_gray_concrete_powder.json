@@ -1,8 +1,5 @@
 {
   "name": "light_gray_concrete_powder",
   "mesh": "builtin:cube",
-  "texture": "light_gray_concrete_powder",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "light_gray_concrete_powder"
 }

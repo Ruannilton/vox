@@ -28,6 +28,9 @@ pub enum VmodEntryKind {
     WorldgenGraph = 12,
     EcsWasmModule = 13,
     EcsScriptSource = 14,
+    MobJson = 15,
+    MobRigJson = 16,
+    BlockbenchModel = 17,
 }
 
 impl VmodEntryKind {
@@ -48,6 +51,9 @@ impl VmodEntryKind {
             12 => Some(Self::WorldgenGraph),
             13 => Some(Self::EcsWasmModule),
             14 => Some(Self::EcsScriptSource),
+            15 => Some(Self::MobJson),
+            16 => Some(Self::MobRigJson),
+            17 => Some(Self::BlockbenchModel),
             _ => None,
         }
     }

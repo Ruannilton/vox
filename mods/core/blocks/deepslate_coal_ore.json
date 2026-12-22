@@ -1,8 +1,5 @@
 {
   "name": "deepslate_coal_ore",
   "mesh": "builtin:cube",
-  "texture": "deepslate_coal_ore",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "deepslate_coal_ore"
 }

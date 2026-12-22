@@ -1,8 +1,5 @@
 {
   "name": "copper_block",
   "mesh": "builtin:cube",
-  "texture": "copper_block",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "copper_block"
 }

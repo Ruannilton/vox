@@ -310,7 +310,7 @@ struct RtGlobals {
     float4   gi_parameters;
     float4   previous_camera_position;
     uint     albedo_mip_level;
-    uint     padding_0;
+    uint     mob_shadow_disc_count;
     uint     padding_1;
     uint     padding_2;
     uint64_t light_state_address;
@@ -330,7 +330,12 @@ struct RtGlobals {
     uint64_t gi_reservoirs_a_address;
     uint64_t gi_reservoirs_b_address;
     uint64_t gi_reservoirs_temp_address;
-    uint64_t wf_padding_address;
+    uint64_t mob_shadow_discs_address;
+};
+
+struct MobShadowDisc {
+    float3 center_world;
+    float  radius;
 };
 
 struct WfRayItem {

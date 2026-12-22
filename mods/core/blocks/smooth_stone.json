@@ -1,8 +1,5 @@
 {
   "name": "smooth_stone",
   "mesh": "builtin:cube",
-  "texture": "smooth_stone",
-  "transparent": false,
-  "solid": true,
-  "cast_shadows": true
+  "texture": "smooth_stone"
 }
