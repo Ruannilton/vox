@@ -82,6 +82,7 @@ unsafe extern "C" {
         msg_reads_ptr: u32,
         msg_reads_len: u32,
     );
+    fn register_event_routes(system_id: u32, flags: u32, rules_ptr: u32, rules_len: u32);
     fn register_message(name_ptr: u32, name_len: u32, size: u32, align: u32) -> u32;
     fn resolve_block_id(name_ptr: u32, name_len: u32) -> u32;
     fn resolve_structure_id(name_ptr: u32, name_len: u32) -> u32;
@@ -112,6 +113,8 @@ unsafe fn register_system(
     _msg_reads_len: u32,
 ) {
 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn register_event_routes(_system_id: u32, _flags: u32, _rules_ptr: u32, _rules_len: u32) {}
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn register_message(_name_ptr: u32, _name_len: u32, _size: u32, _align: u32) -> u32 {
     0
@@ -206,6 +209,22 @@ pub trait Component: Sized + 'static {
 
 pub trait ModMessage: Pod + 'static {
     const NAME: &'static str;
+}
+
+pub trait HasBlockTarget: ModMessage {
+    const BLOCK_ID_OFFSET: u16;
+}
+
+pub trait HasStructureTarget: ModMessage {
+    const STRUCTURE_ID_OFFSET: u16;
+}
+
+pub trait HasMobSpeciesTarget: ModMessage {
+    const SPECIES_ID_OFFSET: u16;
+}
+
+pub trait HasEntityTarget: ModMessage {
+    const ENTITY_BITS_OFFSET: u16;
 }
 
 impl Component for AbiTransform {
@@ -327,6 +346,44 @@ impl ModMessage for ChunkLoadedMessage {
 }
 impl ModMessage for ChunkUnloadedMessage {
     const NAME: &'static str = MESSAGE_CHUNK_UNLOADED;
+}
+
+impl HasBlockTarget for BlockBrokenMessage {
+    const BLOCK_ID_OFFSET: u16 = core::mem::offset_of!(BlockChangedMessage, old_block_id) as u16;
+}
+
+impl HasBlockTarget for BlockPlacedMessage {
+    const BLOCK_ID_OFFSET: u16 = core::mem::offset_of!(BlockChangedMessage, new_block_id) as u16;
+}
+
+impl HasStructureTarget for StructureSpawnedMessage {
+    const STRUCTURE_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureLifecycleMessage, structure_id) as u16;
+}
+
+impl HasStructureTarget for StructureUnloadedMessage {
+    const STRUCTURE_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureLifecycleMessage, structure_id) as u16;
+}
+
+impl HasStructureTarget for StructureVoxelBrokenMessage {
+    const STRUCTURE_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureVoxelEventMessage, structure_id) as u16;
+}
+
+impl HasBlockTarget for StructureVoxelBrokenMessage {
+    const BLOCK_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureVoxelEventMessage, old_block_id) as u16;
+}
+
+impl HasStructureTarget for StructureVoxelReplacedMessage {
+    const STRUCTURE_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureVoxelEventMessage, structure_id) as u16;
+}
+
+impl HasBlockTarget for StructureVoxelReplacedMessage {
+    const BLOCK_ID_OFFSET: u16 =
+        core::mem::offset_of!(StructureVoxelEventMessage, new_block_id) as u16;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -955,6 +1012,196 @@ pub mod log {
 
 pub struct App;
 
+pub struct EventSystemBuilder<'a, M: ModMessage> {
+    app: &'a mut App,
+    stage: Stage,
+    flags: u32,
+    message_handle: u32,
+    rules: Vec<EventRouteRule>,
+    _marker: PhantomData<M>,
+}
+
+impl<'a, M: ModMessage> EventSystemBuilder<'a, M> {
+    pub fn in_stage(mut self, stage: Stage) -> Self {
+        self.stage = stage;
+        self
+    }
+
+    pub fn always_run(mut self) -> Self {
+        self.flags &= !EVENT_ROUTE_FLAG_REACTIVE_ONLY;
+        self
+    }
+
+    pub fn for_block(mut self, block_name: &str) -> Self
+    where
+        M: HasBlockTarget,
+    {
+        let block_id = match voxel::resolve_block(block_name) {
+            Some(id) => id,
+            None => {
+                log::warn(block_name);
+                INVALID_BLOCK_ID
+            }
+        };
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_FIELD_U32,
+            field_offset: M::BLOCK_ID_OFFSET,
+            match_value: block_id as u64,
+        });
+        self
+    }
+
+    pub fn for_blocks(mut self, block_names: &[&str]) -> Self
+    where
+        M: HasBlockTarget,
+    {
+        for block_name in block_names {
+            self = self.for_block(block_name);
+        }
+        self
+    }
+
+    pub fn for_block_tag(mut self, tag: &str) -> Self
+    where
+        M: HasBlockTarget,
+    {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_BLOCK_TAG_AT_U32,
+            field_offset: M::BLOCK_ID_OFFSET,
+            match_value: fnv1a_64_hash(tag.as_bytes()),
+        });
+        self
+    }
+
+    pub fn for_block_tags(mut self, tags: &[&str]) -> Self
+    where
+        M: HasBlockTarget,
+    {
+        for tag in tags {
+            self = self.for_block_tag(tag);
+        }
+        self
+    }
+
+    pub fn for_structure(mut self, structure_name: &str) -> Self
+    where
+        M: HasStructureTarget,
+    {
+        let structure_id = match voxel::resolve_structure(structure_name) {
+            Some(id) => id,
+            None => {
+                log::warn(structure_name);
+                INVALID_STRUCTURE_ID
+            }
+        };
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_FIELD_U32,
+            field_offset: M::STRUCTURE_ID_OFFSET,
+            match_value: structure_id as u64,
+        });
+        self
+    }
+
+    pub fn for_structures(mut self, structure_names: &[&str]) -> Self
+    where
+        M: HasStructureTarget,
+    {
+        for structure_name in structure_names {
+            self = self.for_structure(structure_name);
+        }
+        self
+    }
+
+    pub fn for_entity_with<C: Component>(mut self) -> Self
+    where
+        M: HasEntityTarget,
+    {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64,
+            field_offset: M::ENTITY_BITS_OFFSET,
+            match_value: component_handle::<C>() as u64,
+        });
+        self
+    }
+
+    pub fn where_field_u32(mut self, field_offset: u16, value: u32) -> Self {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_FIELD_U32,
+            field_offset,
+            match_value: value as u64,
+        });
+        self
+    }
+
+    pub fn where_field_u64(mut self, field_offset: u16, value: u64) -> Self {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_FIELD_U64,
+            field_offset,
+            match_value: value,
+        });
+        self
+    }
+
+    pub fn run<Q, F, Func>(mut self, mut system: Func) -> &'a mut App
+    where
+        Q: QueryTuple + 'static,
+        F: QueryFilter + 'static,
+        Func: for<'q> FnMut(Query<'q, Q, F>, Commands, MessageReader<M>, MessageWriter<M>, Res<Time>)
+            + 'static,
+    {
+        if self.rules.is_empty() {
+            self.rules.push(EventRouteRule {
+                message_handle: self.message_handle,
+                match_kind: EVENT_MATCH_ANY,
+                field_offset: 0,
+                match_value: 0,
+            });
+        }
+        let system_id = self.app.register_system_internal_returning_id::<Q, F, _>(
+            self.stage,
+            &[self.message_handle],
+            move |batch, base| {
+                let query = Query {
+                    batch,
+                    base,
+                    _marker: PhantomData,
+                };
+                let reader = MessageReader {
+                    event_bytes_len: batch.event_bytes_len as usize,
+                    _marker: PhantomData,
+                };
+                let writer = MessageWriter {
+                    _marker: PhantomData,
+                };
+                system(
+                    query,
+                    Commands,
+                    reader,
+                    writer,
+                    Res {
+                        _marker: PhantomData,
+                    },
+                );
+            },
+        );
+        unsafe {
+            register_event_routes(
+                system_id,
+                self.flags,
+                self.rules.as_ptr() as u32,
+                self.rules.len() as u32,
+            );
+        }
+        self.app
+    }
+}
+
 impl App {
     pub fn register_component<C: Component>(&mut self) -> &mut Self {
         let _ = component_handle::<C>();
@@ -965,6 +1212,18 @@ impl App {
     pub fn register_message<M: ModMessage>(&mut self) -> &mut Self {
         let _ = message_handle::<M>();
         self
+    }
+
+    pub fn on_event<M: ModMessage>(&mut self) -> EventSystemBuilder<'_, M> {
+        let message_handle = message_handle::<M>();
+        EventSystemBuilder {
+            app: self,
+            stage: Stage::PostFixed,
+            flags: EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            message_handle,
+            rules: Vec::new(),
+            _marker: PhantomData,
+        }
     }
 
     pub fn add_system<Q, F, Func>(&mut self, stage: Stage, mut system: Func) -> &mut Self
@@ -1037,6 +1296,23 @@ impl App {
         F: QueryFilter + 'static,
         Runner: FnMut(&BatchHeader, *mut u8) + 'static,
     {
+        let _ = self.register_system_internal_returning_id::<Q, F, Runner>(
+            stage, msg_reads, runner,
+        );
+        self
+    }
+
+    fn register_system_internal_returning_id<Q, F, Runner>(
+        &mut self,
+        stage: Stage,
+        msg_reads: &[u32],
+        runner: Runner,
+    ) -> u32
+    where
+        Q: QueryTuple + 'static,
+        F: QueryFilter + 'static,
+        Runner: FnMut(&BatchHeader, *mut u8) + 'static,
+    {
         let mut wants_entity = false;
         let mut cols = Vec::new();
         Q::describe(&mut wants_entity, &mut cols);
@@ -1063,7 +1339,7 @@ impl App {
                 msg_reads.len() as u32,
             );
         }
-        self
+        system_id
     }
 }
 
@@ -1343,5 +1619,28 @@ mod tests {
             },
         ];
         validate_no_aliasing(&cols);
+    }
+
+    #[test]
+    fn event_target_traits_have_expected_offsets_and_builder_rules() {
+        assert_eq!(BlockBrokenMessage::BLOCK_ID_OFFSET, 12);
+        assert_eq!(BlockPlacedMessage::BLOCK_ID_OFFSET, 16);
+        assert_eq!(StructureSpawnedMessage::STRUCTURE_ID_OFFSET, 0);
+        assert_eq!(StructureUnloadedMessage::STRUCTURE_ID_OFFSET, 0);
+        assert_eq!(StructureVoxelBrokenMessage::STRUCTURE_ID_OFFSET, 0);
+        assert_eq!(StructureVoxelBrokenMessage::BLOCK_ID_OFFSET, 40);
+        assert_eq!(StructureVoxelReplacedMessage::STRUCTURE_ID_OFFSET, 0);
+        assert_eq!(StructureVoxelReplacedMessage::BLOCK_ID_OFFSET, 44);
+
+        let mut app = App;
+        let builder = app
+            .on_event::<BlockBrokenMessage>()
+            .for_block("inexistente:bloco")
+            .for_block_tag("cactus");
+        assert_eq!(builder.rules.len(), 2);
+        assert_eq!(builder.rules[0].match_kind, EVENT_MATCH_FIELD_U32);
+        assert_eq!(builder.rules[0].match_value, INVALID_BLOCK_ID as u64);
+        assert_eq!(builder.rules[1].match_kind, EVENT_MATCH_BLOCK_TAG_AT_U32);
+        assert_eq!(builder.rules[1].match_value, fnv1a_64_hash(b"cactus"));
     }
 }

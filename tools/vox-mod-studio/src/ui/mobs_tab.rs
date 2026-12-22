@@ -13,6 +13,7 @@ use crate::io::import_bbmodel_file;
 use crate::model::ModProject;
 use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
+use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_inspector_section, render_list_panel,
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
@@ -742,7 +743,12 @@ pub fn render_mobs_tab(
                     .when_some(selected_key.clone(), |el, mob_key| {
                         el.child(render_component_attachments_section(
                             app,
-                            AttachmentTarget::Mob(mob_key),
+                            AttachmentTarget::Mob(mob_key.clone()),
+                            cx,
+                        ))
+                        .child(render_event_bindings_section(
+                            app,
+                            EventBindingTarget::Mob(mob_key),
                             cx,
                         ))
                     }),

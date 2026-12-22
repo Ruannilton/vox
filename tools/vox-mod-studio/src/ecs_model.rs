@@ -382,6 +382,129 @@ impl SystemStageSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventFilterKind {
+    #[default]
+    Block,
+    BlockTag,
+    Structure,
+    MobSpecies,
+    EntityComponent,
+}
+
+impl EventFilterKind {
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Block => "Bloco",
+            Self::BlockTag => "Tag de Bloco",
+            Self::Structure => "Estrutura",
+            Self::MobSpecies => "Espécie de Mob",
+            Self::EntityComponent => "Componente",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Block => "Bloco",
+            Self::BlockTag => "Tag",
+            Self::Structure => "Estrutura",
+            Self::MobSpecies => "Mob",
+            Self::EntityComponent => "Comp",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventFilterSpec {
+    pub kind: EventFilterKind,
+    #[serde(default)]
+    pub values: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EventSchemaAsset {
+    pub id: &'static str,
+    pub rust_type: &'static str,
+    pub display_name: &'static str,
+    pub supported_filters: &'static [EventFilterKind],
+}
+
+pub fn native_event_catalog() -> &'static [EventSchemaAsset] {
+    &[
+        EventSchemaAsset {
+            id: "vox:block_broken",
+            rust_type: "BlockBrokenMessage",
+            display_name: "Bloco quebrado",
+            supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
+        },
+        EventSchemaAsset {
+            id: "vox:block_placed",
+            rust_type: "BlockPlacedMessage",
+            display_name: "Bloco colocado",
+            supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
+        },
+        EventSchemaAsset {
+            id: "vox:structure_spawned",
+            rust_type: "StructureSpawnedMessage",
+            display_name: "Estrutura gerada",
+            supported_filters: &[EventFilterKind::Structure],
+        },
+        EventSchemaAsset {
+            id: "vox:structure_unloaded",
+            rust_type: "StructureUnloadedMessage",
+            display_name: "Estrutura descarregada",
+            supported_filters: &[EventFilterKind::Structure],
+        },
+        EventSchemaAsset {
+            id: "vox:structure_voxel_broken",
+            rust_type: "StructureVoxelBrokenMessage",
+            display_name: "Voxel de estrutura quebrado",
+            supported_filters: &[
+                EventFilterKind::Structure,
+                EventFilterKind::Block,
+                EventFilterKind::BlockTag,
+            ],
+        },
+        EventSchemaAsset {
+            id: "vox:structure_voxel_replaced",
+            rust_type: "StructureVoxelReplacedMessage",
+            display_name: "Voxel de estrutura substituído",
+            supported_filters: &[
+                EventFilterKind::Structure,
+                EventFilterKind::Block,
+                EventFilterKind::BlockTag,
+            ],
+        },
+        EventSchemaAsset {
+            id: "vox:chunk_loaded",
+            rust_type: "ChunkLoadedMessage",
+            display_name: "Chunk carregado",
+            supported_filters: &[],
+        },
+        EventSchemaAsset {
+            id: "vox:chunk_unloaded",
+            rust_type: "ChunkUnloadedMessage",
+            display_name: "Chunk descarregado",
+            supported_filters: &[],
+        },
+    ]
+}
+
+pub fn find_native_event(event_id: &str) -> Option<&'static EventSchemaAsset> {
+    native_event_catalog()
+        .iter()
+        .find(|entry| entry.id == event_id)
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SystemSchemaAsset {
     #[serde(default = "default_schema_version")]
@@ -398,6 +521,10 @@ pub struct SystemSchemaAsset {
     pub message_read: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_write: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_filters: Vec<EventFilterSpec>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub reactive_only: bool,
     #[serde(default = "default_target_language")]
     pub target_language: String,
     #[serde(skip)]
@@ -416,6 +543,8 @@ impl SystemSchemaAsset {
             query: Vec::new(),
             message_read: None,
             message_write: None,
+            event_filters: Vec::new(),
+            reactive_only: true,
             target_language: default_target_language(),
             origin: ComponentOrigin::Local,
         }
@@ -452,6 +581,8 @@ pub fn native_system_catalog() -> Vec<SystemSchemaAsset> {
             ],
             message_read: None,
             message_write: None,
+            event_filters: Vec::new(),
+            reactive_only: true,
             target_language: "rust".to_string(),
             origin: ComponentOrigin::Native,
         },
@@ -469,6 +600,8 @@ pub fn native_system_catalog() -> Vec<SystemSchemaAsset> {
             ],
             message_read: None,
             message_write: None,
+            event_filters: Vec::new(),
+            reactive_only: true,
             target_language: "rust".to_string(),
             origin: ComponentOrigin::Native,
         },
@@ -485,6 +618,8 @@ pub fn native_system_catalog() -> Vec<SystemSchemaAsset> {
             ],
             message_read: None,
             message_write: None,
+            event_filters: Vec::new(),
+            reactive_only: true,
             target_language: "rust".to_string(),
             origin: ComponentOrigin::Native,
         },

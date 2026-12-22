@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::ecs_model::{
-    ComponentFieldKind, ComponentFieldSpec, ComponentSchemaAsset, MAX_ECS_COMPONENT_SIZE_BYTES,
-    MAX_ECS_QUERY_COLUMNS, QueryAccessMode, SystemSchemaAsset, SystemStageSpec,
+    ComponentFieldKind, ComponentFieldSpec, ComponentSchemaAsset, EventFilterKind,
+    MAX_ECS_COMPONENT_SIZE_BYTES, MAX_ECS_QUERY_COLUMNS, QueryAccessMode, SystemSchemaAsset,
+    SystemStageSpec, find_native_event,
 };
 
 pub const MAX_QUERY_FILTERS: usize = 4;
@@ -187,15 +188,7 @@ impl EcsCodeGenerator for RustEcsGenerator {
             out.push_str(&format!("    app.register_message::<{msg_name}>();\n"));
         }
         for system in systems {
-            let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
-            let stage_expr = format_stage_expr(system.stage);
-            if resolve_system_message_type(system).is_some() {
-                out.push_str(&format!(
-                    "    app.add_message_system({stage_expr}, {fn_name});\n"
-                ));
-            } else {
-                out.push_str(&format!("    app.add_system({stage_expr}, {fn_name});\n"));
-            }
+            out.push_str(&format_system_registration_stmt(system, &catalog_by_id));
         }
         out.push_str(&format!(
             "    log::info(\"{mod_id}: modulo ECS inicializado\");\n"
@@ -285,7 +278,8 @@ pub fn regenerate_single_system_in_source(
         updated.push_str(&full_source[..start]);
         updated.push_str(&generated_fn);
         updated.push_str(&full_source[end..]);
-        return Ok((updated, generated_fn));
+        let synced = sync_system_registration_in_init(&updated, system, &catalog);
+        return Ok((synced, generated_fn));
     }
 
     let mut updated = if let Some(export_pos) = full_source.rfind("export_mod!(") {
@@ -306,12 +300,11 @@ pub fn regenerate_single_system_in_source(
     };
 
     let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
-    let stage_expr = format_stage_expr(system.stage);
-    let register_stmt = if resolve_system_message_type(system).is_some() {
-        format!("    app.add_message_system({stage_expr}, {fn_name});\n")
-    } else {
-        format!("    app.add_system({stage_expr}, {fn_name});\n")
-    };
+    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
+    for schema in &catalog {
+        catalog_by_id.insert(schema.id.as_str(), schema);
+    }
+    let register_stmt = format_system_registration_stmt(system, &catalog_by_id);
     if let Some((init_start, init_end)) = find_rust_fn_span(&updated, "init")
         && !updated[init_start..init_end].contains(&fn_name)
     {
@@ -608,7 +601,183 @@ pub fn validate_system_query(
         );
     }
 
+    if !system.event_filters.is_empty() {
+        let Some(msg_read) = system.message_read.as_deref().filter(|s| !s.is_empty()) else {
+            issues.push(
+                "Filtros de roteamento exigem uma 'Mensagem lida' configurada.".to_string(),
+            );
+            return issues;
+        };
+        if let Some(event_schema) = find_native_event(msg_read) {
+            for filter in &system.event_filters {
+                if !event_schema.supported_filters.contains(&filter.kind) {
+                    issues.push(format!(
+                        "Filtro '{}' não é suportado pelo evento '{}'.",
+                        filter.kind.display_label(),
+                        event_schema.id
+                    ));
+                }
+            }
+        }
+    }
+
     issues
+}
+
+pub fn sync_system_registration_in_init(
+    source: &str,
+    system: &SystemSchemaAsset,
+    catalog: &[ComponentSchemaAsset],
+) -> String {
+    let Some((init_start, init_end)) = find_rust_fn_span(source, "init") else {
+        return source.to_string();
+    };
+    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
+    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
+    for schema in catalog {
+        catalog_by_id.insert(schema.id.as_str(), schema);
+    }
+    let replacement = format_system_registration_stmt(system, &catalog_by_id);
+    let init_body = &source[init_start..init_end];
+    let bytes = init_body.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = init_body[cursor..].find("app.") {
+        let stmt_start = cursor + rel;
+        let line_start = init_body[..stmt_start]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let mut scan = stmt_start;
+        let mut in_string = false;
+        let mut stmt_end = None;
+        while scan < bytes.len() {
+            let b = bytes[scan];
+            if in_string {
+                if b == b'\\' {
+                    scan += 2;
+                    continue;
+                }
+                if b == b'"' {
+                    in_string = false;
+                }
+                scan += 1;
+                continue;
+            }
+            if b == b'"' {
+                in_string = true;
+                scan += 1;
+                continue;
+            }
+            if b == b';' {
+                stmt_end = Some(scan + 1);
+                break;
+            }
+            scan += 1;
+        }
+        let Some(end_pos) = stmt_end else {
+            break;
+        };
+        let stmt = &init_body[stmt_start..end_pos];
+        let is_system_stmt = stmt.contains(".run(")
+            || stmt.contains("add_system(")
+            || stmt.contains("add_message_system(");
+        let matches_fn = stmt.contains(&format!("({fn_name})"))
+            || stmt.contains(&format!(", {fn_name})"))
+            || stmt.contains(&format!(",{fn_name})"));
+        if is_system_stmt && matches_fn {
+            let abs_start = init_start + line_start;
+            let mut abs_end = init_start + end_pos;
+            if source.as_bytes().get(abs_end) == Some(&b'\n') {
+                abs_end += 1;
+            }
+            let mut updated =
+                String::with_capacity(source.len() - (abs_end - abs_start) + replacement.len());
+            updated.push_str(&source[..abs_start]);
+            updated.push_str(&replacement);
+            updated.push_str(&source[abs_end..]);
+            return updated;
+        }
+        cursor = end_pos;
+    }
+    source.to_string()
+}
+
+pub fn format_system_registration_stmt(
+    system: &SystemSchemaAsset,
+    catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
+) -> String {
+    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
+    let stage_expr = format_stage_expr(system.stage);
+    let read_msg_type = system
+        .message_read
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .and_then(message_rust_type);
+    if let Some(msg_ty) = read_msg_type {
+        let mut chain = format!("    app.on_event::<{msg_ty}>()");
+        if system.stage != SystemStageSpec::PostFixed {
+            chain.push_str(&format!(".in_stage({stage_expr})"));
+        }
+        if !system.reactive_only {
+            chain.push_str(".always_run()");
+        }
+        for filter in &system.event_filters {
+            let values: Vec<&str> = filter
+                .values
+                .iter()
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .collect();
+            if values.is_empty() {
+                continue;
+            }
+            match filter.kind {
+                EventFilterKind::Block => {
+                    if values.len() == 1 {
+                        chain.push_str(&format!(".for_block(\"{}\")", values[0]));
+                    } else {
+                        let quoted: Vec<String> =
+                            values.iter().map(|v| format!("\"{v}\"")).collect();
+                        chain.push_str(&format!(".for_blocks(&[{}])", quoted.join(", ")));
+                    }
+                }
+                EventFilterKind::BlockTag => {
+                    if values.len() == 1 {
+                        chain.push_str(&format!(".for_block_tag(\"{}\")", values[0]));
+                    } else {
+                        let quoted: Vec<String> =
+                            values.iter().map(|v| format!("\"{v}\"")).collect();
+                        chain.push_str(&format!(".for_block_tags(&[{}])", quoted.join(", ")));
+                    }
+                }
+                EventFilterKind::Structure => {
+                    if values.len() == 1 {
+                        chain.push_str(&format!(".for_structure(\"{}\")", values[0]));
+                    } else {
+                        let quoted: Vec<String> =
+                            values.iter().map(|v| format!("\"{v}\"")).collect();
+                        chain.push_str(&format!(".for_structures(&[{}])", quoted.join(", ")));
+                    }
+                }
+                EventFilterKind::EntityComponent => {
+                    for value in values {
+                        if let Some(schema) = catalog_by_id.get(value) {
+                            let struct_name = resolve_struct_name(schema);
+                            chain.push_str(&format!(".for_entity_with::<{struct_name}>()"));
+                        }
+                    }
+                }
+                EventFilterKind::MobSpecies => {}
+            }
+        }
+        chain.push_str(&format!(".run({fn_name});\n"));
+        return chain;
+    }
+    if resolve_system_message_type(system).is_some() {
+        format!("    app.add_message_system({stage_expr}, {fn_name});\n")
+    } else {
+        format!("    app.add_system({stage_expr}, {fn_name});\n")
+    }
 }
 
 fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset) {

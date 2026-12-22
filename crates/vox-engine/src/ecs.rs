@@ -46,8 +46,8 @@ use crate::voxel_engine::{
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::LightInstance;
 use crate::wasm_ecs_runtime::{
-    BlockNameLookup, ComponentRegistry, DynamicMessageBus, MirrorHandle, StructureNameLookup,
-    WasmEcsManager, WasmFrameContext,
+    BlockNameLookup, BlockTagLookup, ComponentRegistry, DynamicMessageBus, EventRouter,
+    MirrorHandle, StructureNameLookup, WasmEcsManager, WasmFrameContext, route_wasm_events_system,
 };
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
@@ -319,6 +319,7 @@ impl EcsWorld {
         });
         world.insert_resource(WasmFrameContext::default());
         world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(EventRouter::default());
         world.insert_resource(WasmEcsManager::default());
         let component_registry = ComponentRegistry::with_native_components(&mut world);
         world.insert_resource(component_registry);
@@ -361,6 +362,7 @@ impl EcsWorld {
         let mut post_fixed_schedule = Schedule::default();
         post_fixed_schedule.add_systems(
             (
+                route_wasm_events_system,
                 consume_collision_events_system,
                 sync_camera_rig_system,
                 extract_render_pose_system,
@@ -571,8 +573,21 @@ impl EcsWorld {
         for (index, name) in assets.block_names.iter().enumerate() {
             block_map.insert(name.clone(), index as u32);
         }
+        let mut block_tags: HashMap<u64, Vec<u32>> = HashMap::new();
+        for entry in &assets.block_tags {
+            if let Some(&block_id) = block_map.get(&entry.block_name) {
+                let hash = vox_mod_abi::fnv1a_64_hash(entry.tag_name.as_bytes());
+                let list = block_tags.entry(hash).or_default();
+                if !list.contains(&block_id) {
+                    list.push(block_id);
+                    list.sort_unstable();
+                }
+            }
+        }
         self.world
             .insert_resource(BlockNameLookup(Arc::new(block_map)));
+        self.world
+            .insert_resource(BlockTagLookup(Arc::new(block_tags)));
         let mut structure_map = HashMap::with_capacity(assets.structure_names.len());
         for (index, name) in assets.structure_names.iter().enumerate() {
             structure_map.insert(name.clone(), index as u32);
@@ -612,6 +627,7 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<WasmEcsManager>();
         let _ = self.world.remove_resource::<MirrorHandle>();
         let _ = self.world.remove_resource::<BlockNameLookup>();
+        let _ = self.world.remove_resource::<BlockTagLookup>();
         let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
@@ -679,7 +695,7 @@ impl EcsWorld {
                         };
                         let mut bus = self.world.resource_mut::<DynamicMessageBus>();
                         if let Some(handle) = bus.handle_by_name(msg_name) {
-                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                            bus.push_current(handle, bytemuck::bytes_of(&payload));
                         }
                     }
                     WorldLifecycleEvent::StructureSpawned { instance } => {
@@ -745,7 +761,7 @@ impl EcsWorld {
                         if let Some(handle) =
                             bus.handle_by_name(vox_mod_abi::MESSAGE_CHUNK_UNLOADED)
                         {
-                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                            bus.push_current(handle, bytemuck::bytes_of(&payload));
                         }
                     }
                     WorldLifecycleEvent::ChunkLoaded { coordinate } => {
@@ -761,7 +777,7 @@ impl EcsWorld {
                         let mut bus = self.world.resource_mut::<DynamicMessageBus>();
                         if let Some(handle) = bus.handle_by_name(vox_mod_abi::MESSAGE_CHUNK_LOADED)
                         {
-                            bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+                            bus.push_current(handle, bytemuck::bytes_of(&payload));
                         }
                     }
                 }
@@ -1365,7 +1381,7 @@ fn publish_structure_lifecycle_message(
     };
     let mut bus = world.resource_mut::<DynamicMessageBus>();
     if let Some(handle) = bus.handle_by_name(message_name) {
-        bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+        bus.push_current(handle, bytemuck::bytes_of(&payload));
     }
 }
 
@@ -1393,7 +1409,7 @@ fn publish_structure_voxel_message(
     };
     let mut bus = world.resource_mut::<DynamicMessageBus>();
     if let Some(handle) = bus.handle_by_name(message_name) {
-        bus.push_current(handle, bytemuck::bytes_of(&payload).to_vec());
+        bus.push_current(handle, bytemuck::bytes_of(&payload));
     }
 }
 

@@ -6,5 +6,14 @@
   "include_entity_id": false,
   "query": [],
   "message_read": "vox:block_broken",
+  "event_filters": [
+    {
+      "kind": "block",
+      "values": [
+        "core:cactus_bottom",
+        "core:cactus_top"
+      ]
+    }
+  ],
   "target_language": "rust"
 }

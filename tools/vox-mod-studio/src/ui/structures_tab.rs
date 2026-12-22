@@ -16,6 +16,7 @@ use crate::ui::app_shell::{
     VoxModStudioApp,
 };
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
+use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
     render_list_panel, render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
@@ -1030,6 +1031,11 @@ fn render_static_inspector(
             AttachmentTarget::StaticStructure(app.selected_structure_index),
             cx,
         ))
+        .child(render_event_bindings_section(
+            app,
+            EventBindingTarget::StaticStructure(app.selected_structure_index),
+            cx,
+        ))
 }
 
 fn render_procedural_inspector(
@@ -1166,6 +1172,11 @@ fn render_procedural_inspector(
                 el.child(render_component_attachments_section(
                     app,
                     AttachmentTarget::ProceduralStructure(idx),
+                    cx,
+                ))
+                .child(render_event_bindings_section(
+                    app,
+                    EventBindingTarget::ProceduralStructure(idx),
                     cx,
                 ))
             },

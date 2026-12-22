@@ -322,6 +322,7 @@ pub struct VoxModStudioApp {
     pub ecs_codegen_system_hashes: BTreeMap<String, u64>,
     pub ecs_confirm_regenerate: bool,
     pub ecs_compiling: bool,
+    pub ecs_wasm_stale: bool,
     pub ecs_last_compile_log: String,
     pub ecs_sys_id_input: Entity<InputState>,
     pub ecs_sys_fn_input: Entity<InputState>,
@@ -330,6 +331,9 @@ pub struct VoxModStudioApp {
     pub ecs_sys_add_col_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub ecs_sys_msg_read_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub ecs_sys_msg_write_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub ecs_sys_route_kind_index: usize,
+    pub ecs_sys_route_value_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub event_bind_system_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
     pub(crate) ecs_dynamic_subscriptions: Vec<Subscription>,
     pub(crate) attachment_dynamic_subscriptions: Vec<Subscription>,
     pub structure_preview_dirty: bool,
@@ -2013,6 +2017,12 @@ impl VoxModStudioApp {
         let ecs_sys_msg_write_select = cx.new(|cx| {
             SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
         });
+        let ecs_sys_route_value_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
+        let event_bind_system_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
 
         subscriptions.push(cx.subscribe_in(
             &ecs_unified_code_editor,
@@ -2106,7 +2116,7 @@ impl VoxModStudioApp {
         subscriptions.push(cx.subscribe_in(
             &ecs_sys_msg_read_select,
             window,
-            |this, _entity, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+            |this, _entity, event: &SelectEvent<SearchableVec<SearchableOption>>, window, cx| {
                 if let SelectEvent::Confirm(Some(val)) = event
                     && let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
                 {
@@ -2115,6 +2125,9 @@ impl VoxModStudioApp {
                     } else {
                         Some(val.clone())
                     };
+                    this.ecs_sys_route_kind_index = 0;
+                    this.ecs_wasm_stale = true;
+                    this.sync_ecs_route_value_select(window, cx);
                     this.mark_project_dirty();
                     cx.notify();
                 }
@@ -2323,6 +2336,7 @@ impl VoxModStudioApp {
             ecs_codegen_system_hashes: BTreeMap::new(),
             ecs_confirm_regenerate: false,
             ecs_compiling: false,
+            ecs_wasm_stale: false,
             ecs_last_compile_log: String::new(),
             ecs_sys_id_input,
             ecs_sys_fn_input,
@@ -2331,6 +2345,9 @@ impl VoxModStudioApp {
             ecs_sys_add_col_select,
             ecs_sys_msg_read_select,
             ecs_sys_msg_write_select,
+            ecs_sys_route_kind_index: 0,
+            ecs_sys_route_value_select,
+            event_bind_system_select,
             ecs_dynamic_subscriptions: Vec::new(),
             attachment_dynamic_subscriptions: Vec::new(),
             structure_preview_dirty: true,
@@ -3579,6 +3596,7 @@ impl VoxModStudioApp {
                 seed: self.sim_seed as u64,
                 local_voxels,
                 block_ids,
+                block_tags: std::collections::HashMap::new(),
                 structure_ids,
                 initial_entities,
             },

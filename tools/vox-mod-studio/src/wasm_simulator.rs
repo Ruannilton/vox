@@ -9,9 +9,11 @@ use vox_mod_abi::{
     COMPONENT_MOB_HERBIVORE_AI, COMPONENT_MOB_LOCOMOTION, COMPONENT_MOB_MOVEMENT_CONFIG,
     COMPONENT_MOB_SPECIES_ID, COMPONENT_MOB_VITALS, COMPONENT_PLAYER_TAG,
     COMPONENT_STRUCTURE_INSTANCE, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
-    COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, ColumnAccess, CommandHeader, EntityId,
-    EventRecordHeader, FrameHeader, INVALID_BLOCK_ID, INVALID_ENTITY_BITS, INVALID_STRUCTURE_ID,
-    INVALID_SURFACE_Y, MAX_QUERY_COLUMNS, MESSAGE_BLOCK_BROKEN, MESSAGE_BLOCK_PLACED,
+    COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, ColumnAccess, CommandHeader,
+    EVENT_MATCH_ANY, EVENT_MATCH_BLOCK_TAG_AT_U32, EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64,
+    EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId, EventRecordHeader, EventRouteRule, FrameHeader,
+    INVALID_BLOCK_ID, INVALID_ENTITY_BITS, INVALID_STRUCTURE_ID, INVALID_SURFACE_Y,
+    MAX_EVENT_ROUTE_RULES, MAX_QUERY_COLUMNS, MESSAGE_BLOCK_BROKEN, MESSAGE_BLOCK_PLACED,
     MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED, MESSAGE_STRUCTURE_SPAWNED,
     MESSAGE_STRUCTURE_UNLOADED, MESSAGE_STRUCTURE_VOXEL_BROKEN, MESSAGE_STRUCTURE_VOXEL_REPLACED,
     SCRATCH_ALIGNMENT, STAGE_FIXED_CUSTOM_INTERVAL, STAGE_FIXED_EVERY_TICK, STAGE_FIXED_FAST,
@@ -108,6 +110,7 @@ pub struct SimEcsContext {
     pub seed: u64,
     pub local_voxels: HashMap<[i32; 3], u16>,
     pub block_ids: HashMap<String, u32>,
+    pub block_tags: HashMap<u64, Vec<u32>>,
     pub structure_ids: HashMap<String, u32>,
     pub initial_entities: Vec<SimPrefabEntity>,
 }
@@ -125,6 +128,8 @@ struct SimEcsSystemDecl {
     wants_entity: bool,
     columns: Vec<ColumnAccess>,
     msg_reads: Vec<u32>,
+    route_flags: u32,
+    route_rules: Vec<EventRouteRule>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,11 +347,27 @@ impl StudioWasmSimulator {
             }
 
             for sys in &systems {
+                let matched_events: Vec<(u32, &[u8])> = if messages.is_some() {
+                    filter_sim_events_for_system(
+                        sys,
+                        &incoming_local_handles,
+                        &store.data().context.block_tags,
+                    )
+                } else {
+                    Vec::new()
+                };
                 let should_run = match messages {
-                    Some(_) => sys
-                        .msg_reads
-                        .iter()
-                        .any(|wanted| incoming_local_handles.iter().any(|(h, _)| h == wanted)),
+                    Some(_) => {
+                        if !sys.route_rules.is_empty()
+                            && (sys.route_flags & EVENT_ROUTE_FLAG_REACTIVE_ONLY) != 0
+                        {
+                            !matched_events.is_empty()
+                        } else {
+                            sys.msg_reads.iter().any(|wanted| {
+                                incoming_local_handles.iter().any(|(h, _)| h == wanted)
+                            })
+                        }
+                    }
                     None => is_fixed_stage(sys.stage_id),
                 };
                 if !should_run {
@@ -360,7 +381,7 @@ impl StudioWasmSimulator {
                         event_ptr,
                         event_cap,
                         &sys.msg_reads,
-                        &incoming_local_handles,
+                        &matched_events,
                     )
                 } else {
                     0
@@ -507,6 +528,62 @@ pub fn apply_mutations_to_canvas(
         }
     }
     applied
+}
+
+fn filter_sim_events_for_system<'a>(
+    sys: &SimEcsSystemDecl,
+    incoming: &[(u32, &'a [u8])],
+    block_tags: &HashMap<u64, Vec<u32>>,
+) -> Vec<(u32, &'a [u8])> {
+    if sys.route_rules.is_empty() {
+        return incoming
+            .iter()
+            .copied()
+            .filter(|(handle, _)| sys.msg_reads.contains(handle))
+            .collect();
+    }
+    let mut matched = Vec::new();
+    for &(handle, payload) in incoming {
+        let is_match = sys.route_rules.iter().any(|rule| {
+            if rule.message_handle != handle {
+                return false;
+            }
+            match rule.match_kind {
+                EVENT_MATCH_ANY => true,
+                EVENT_MATCH_FIELD_U32 => {
+                    let target = rule.match_value as u32;
+                    if target == INVALID_BLOCK_ID {
+                        return false;
+                    }
+                    let start = rule.field_offset as usize;
+                    payload
+                        .get(start..start + 4)
+                        .is_some_and(|s| u32::from_le_bytes(s.try_into().unwrap()) == target)
+                }
+                EVENT_MATCH_FIELD_U64 => {
+                    let start = rule.field_offset as usize;
+                    payload.get(start..start + 8).is_some_and(|s| {
+                        u64::from_le_bytes(s.try_into().unwrap()) == rule.match_value
+                    })
+                }
+                EVENT_MATCH_BLOCK_TAG_AT_U32 => {
+                    let start = rule.field_offset as usize;
+                    let Some(slice) = payload.get(start..start + 4) else {
+                        return false;
+                    };
+                    let block_id = u32::from_le_bytes(slice.try_into().unwrap());
+                    block_tags
+                        .get(&rule.match_value)
+                        .is_some_and(|ids| ids.contains(&block_id))
+                }
+                _ => false,
+            }
+        });
+        if is_match {
+            matched.push((handle, payload));
+        }
+    }
+    matched
 }
 
 fn is_fixed_stage(stage_id: u32) -> bool {
@@ -903,7 +980,44 @@ fn register_sim_ecs_host_functions(
                 wants_entity: wants_entity != 0,
                 columns,
                 msg_reads,
+                route_flags: 0,
+                route_rules: Vec::new(),
             });
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "register_event_routes",
+        |mut caller: Caller<'_, SimEcsHostState>,
+         system_id: u32,
+         flags: u32,
+         rules_ptr: u32,
+         rules_len: u32| {
+            let mut rules = Vec::new();
+            if rules_len > 0 && (rules_len as usize) <= MAX_EVENT_ROUTE_RULES {
+                if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) {
+                    let start = rules_ptr as usize;
+                    let byte_len = (rules_len as usize) * size_of::<EventRouteRule>();
+                    if let Some(slice) = memory.data(&caller).get(start..start + byte_len) {
+                        for chunk in slice.chunks_exact(size_of::<EventRouteRule>()) {
+                            rules.push(bytemuck::pod_read_unaligned(chunk));
+                        }
+                    }
+                }
+            }
+            if !caller.data().init_phase {
+                return;
+            }
+            if let Some(sys) = caller
+                .data_mut()
+                .pending_systems
+                .iter_mut()
+                .find(|s| s.system_id == system_id)
+            {
+                sys.route_flags = flags;
+                sys.route_rules = rules;
+            }
         },
     )?;
 
@@ -1838,6 +1952,7 @@ mod tests {
             seed: 1,
             local_voxels,
             block_ids,
+            block_tags: HashMap::new(),
             structure_ids,
             initial_entities: Vec::new(),
         };
@@ -1938,6 +2053,7 @@ mod tests {
                 .iter()
                 .map(|(k, &v)| (k.clone(), u32::from(v)))
                 .collect(),
+            block_tags: HashMap::new(),
             structure_ids: structure_table.entries().clone(),
             initial_entities,
         };

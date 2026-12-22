@@ -908,6 +908,16 @@ fn render_ecs_systems_overview(
                                             .whitespace_nowrap()
                                             .child(status_label),
                                     )
+                                })
+                                .when(!is_native_system && app.ecs_wasm_stale, |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(studio_danger())
+                                            .whitespace_nowrap()
+                                            .child("WASM desatualizado"),
+                                    )
                                 }),
                         )
                         .child(
@@ -1063,6 +1073,55 @@ fn render_ecs_systems_overview(
             .as_ref()
             .map(|sys| sys.query.clone())
             .unwrap_or_default();
+        let routing_collapsed = app.is_section_collapsed("ecs-sys-routing");
+        let routing_event_schema = selected_system
+            .as_ref()
+            .and_then(|sys| sys.message_read.as_deref())
+            .filter(|id| !id.is_empty())
+            .and_then(crate::ecs_model::find_native_event);
+        let reactive_only = selected_system
+            .as_ref()
+            .is_some_and(|sys| sys.reactive_only);
+        let active_event_filters = selected_system
+            .as_ref()
+            .map(|sys| sys.event_filters.clone())
+            .unwrap_or_default();
+        let routing_supported_filters = routing_event_schema
+            .map(|schema| schema.supported_filters)
+            .unwrap_or(&[]);
+        let active_route_kind = routing_supported_filters
+            .get(app.ecs_sys_route_kind_index)
+            .copied()
+            .or_else(|| routing_supported_filters.first().copied());
+        let route_kind_segmented = if !is_native_system && routing_supported_filters.len() > 1 {
+            let options: Vec<(&'static str, &'static str)> = routing_supported_filters
+                .iter()
+                .map(|kind| match kind {
+                    crate::ecs_model::EventFilterKind::Block => ("blk", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::BlockTag => ("tag", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::Structure => ("str", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::MobSpecies => ("mob", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::EntityComponent => ("cmp", kind.short_label()),
+                })
+                .collect();
+            let active_idx = app
+                .ecs_sys_route_kind_index
+                .min(routing_supported_filters.len().saturating_sub(1));
+            Some(
+                render_segmented(
+                    "ecs-sys-route-kind",
+                    &options,
+                    active_idx,
+                    |this, idx, window, cx| {
+                        this.set_ecs_system_route_kind(idx, window, cx);
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
 
         root = root
             .child(render_vertical_resize_handle(
@@ -1181,6 +1240,136 @@ fn render_ecs_systems_overview(
                             ),
                         cx,
                     ))
+                    .when(routing_event_schema.is_some(), |el| {
+                        el.child(render_inspector_section(
+                            "ecs-sys-routing",
+                            "Filtros de Roteamento",
+                            routing_collapsed,
+                            |this, _, cx| this.toggle_section("ecs-sys-routing", cx),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(SPACE_2))
+                                .child(
+                                    Checkbox::new("ecs-sys-reactive-only")
+                                        .label("Executar apenas quando houver evento")
+                                        .checked(reactive_only)
+                                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                            if !is_native_system {
+                                                this.set_ecs_system_reactive_only(*checked, cx);
+                                            }
+                                        })),
+                                )
+                                .when_some(route_kind_segmented, |el, seg| el.child(seg))
+                                .when(!is_native_system && active_route_kind.is_some(), |el| {
+                                    let kind = active_route_kind.unwrap();
+                                    el.child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(SPACE_1))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(render_searchable_select(
+                                                        &app.ecs_sys_route_value_select,
+                                                        "Selecionar alvo…",
+                                                    )),
+                                            )
+                                            .child(
+                                                Button::new("ecs-sys-add-route-filter")
+                                                    .label("+ Filtro")
+                                                    .h(px(28.0))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if let Some(val) = this
+                                                            .ecs_sys_route_value_select
+                                                            .read(cx)
+                                                            .selected_value()
+                                                            .cloned()
+                                                        {
+                                                            this.add_ecs_system_event_filter(
+                                                                kind, &val, cx,
+                                                            );
+                                                        }
+                                                    })),
+                                            ),
+                                    )
+                                })
+                                .when(active_event_filters.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(studio_muted())
+                                            .child("Sem filtros — recebe todos os eventos deste tipo."),
+                                    )
+                                })
+                                .children(
+                                    active_event_filters
+                                        .into_iter()
+                                        .flat_map(|spec| {
+                                            let kind = spec.kind;
+                                            spec.values.into_iter().map(move |value| (kind, value))
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(idx, (kind, value))| {
+                                            let rm_value = value.clone();
+                                            let mono_chip = mono.clone();
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .px(px(SPACE_2))
+                                                .py(px(SPACE_1))
+                                                .gap(px(SPACE_1))
+                                                .rounded(px(RADIUS_CONTROL))
+                                                .bg(studio_raised())
+                                                .border_1()
+                                                .border_color(studio_control_border())
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(SPACE_1))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(studio_accent())
+                                                                .child(format!("[{}]", kind.short_label())),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .font_family(mono_chip)
+                                                                .text_xs()
+                                                                .text_color(studio_text())
+                                                                .child(value),
+                                                        ),
+                                                )
+                                                .when(!is_native_system, |el| {
+                                                    el.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "ecs-sys-route-rm-{idx}-{rm_value}"
+                                                        )))
+                                                        .label("×")
+                                                        .h(px(22.0))
+                                                        .text_color(studio_danger())
+                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                            this.remove_ecs_system_event_filter_value(
+                                                                kind, &rm_value, cx,
+                                                            );
+                                                        })),
+                                                    )
+                                                })
+                                        }),
+                                ),
+                            cx,
+                        ))
+                    })
                     .child(render_inspector_section(
                         "ecs-sys-query",
                         "Colunas da Query",

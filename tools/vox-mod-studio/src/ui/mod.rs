@@ -5,6 +5,7 @@ pub mod blocks_tab;
 pub mod component_attachments;
 pub mod controls;
 pub mod ecs_tab;
+pub mod event_bindings;
 pub mod graphs_tab;
 pub mod manifest_tab;
 pub mod mobs_tab;

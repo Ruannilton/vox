@@ -476,6 +476,7 @@ impl VoxModStudioApp {
         if let Some(target) = target {
             self.sync_component_attachments_controls(target, window, cx);
         }
+        self.sync_event_bind_select_for_active_tab(window, cx);
     }
 
     pub fn sync_component_attachments_controls(
@@ -649,6 +650,7 @@ impl VoxModStudioApp {
     }
 
     pub fn set_unified_ecs_script_source(&mut self, source: String) {
+        self.ecs_wasm_stale = true;
         let mod_id = self.project.manifest.id.clone();
         if let Some(script) = self
             .project
@@ -757,6 +759,358 @@ impl VoxModStudioApp {
         let write_val = system.message_write.unwrap_or_default();
         self.ecs_sys_msg_write_select
             .update(cx, |select, cx| select.set_selected_value(&write_val, window, cx));
+        self.sync_ecs_route_value_select(window, cx);
+    }
+
+    pub fn sync_ecs_route_value_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected_system = self
+            .project
+            .all_system_catalog()
+            .get(self.selected_ecs_system_index)
+            .cloned();
+        let options = match selected_system {
+            Some(sys) if sys.origin == ComponentOrigin::Local => {
+                if let Some(event_id) = sys.message_read.as_deref().filter(|s| !s.is_empty())
+                    && let Some(event_schema) = crate::ecs_model::find_native_event(event_id)
+                    && !event_schema.supported_filters.is_empty()
+                {
+                    let kind = event_schema
+                        .supported_filters
+                        .get(self.ecs_sys_route_kind_index)
+                        .copied()
+                        .unwrap_or(event_schema.supported_filters[0]);
+                    let mod_id = &self.project.manifest.id;
+                    match kind {
+                        crate::ecs_model::EventFilterKind::Block => self
+                            .project
+                            .blocks
+                            .iter()
+                            .map(|block| {
+                                let qualified = format!("{mod_id}:{}", block.name);
+                                SearchableOption::new(qualified.clone(), qualified)
+                            })
+                            .collect(),
+                        crate::ecs_model::EventFilterKind::BlockTag => {
+                            let mut tags = std::collections::BTreeSet::new();
+                            for block in &self.project.blocks {
+                                for tag in &block.tags {
+                                    if !tag.trim().is_empty() {
+                                        tags.insert(tag.clone());
+                                    }
+                                }
+                            }
+                            tags.into_iter()
+                                .map(|tag| SearchableOption::new(tag.clone(), format!("#{tag}")))
+                                .collect()
+                        }
+                        crate::ecs_model::EventFilterKind::Structure => {
+                            let mut items: Vec<SearchableOption> = self
+                                .project
+                                .static_structures
+                                .iter()
+                                .map(|st| {
+                                    let q = format!("{mod_id}:{}", st.name);
+                                    SearchableOption::new(q.clone(), q)
+                                })
+                                .collect();
+                            items.extend(self.project.procedural_structures.iter().map(|st| {
+                                let q = format!("{mod_id}:{}", st.name);
+                                SearchableOption::new(q.clone(), q)
+                            }));
+                            items
+                        }
+                        crate::ecs_model::EventFilterKind::MobSpecies => sorted_mob_keys(&self.project)
+                            .into_iter()
+                            .map(|key| {
+                                let q = format!("{mod_id}:{key}");
+                                SearchableOption::new(q.clone(), q)
+                            })
+                            .collect(),
+                        crate::ecs_model::EventFilterKind::EntityComponent => self
+                            .project
+                            .all_component_catalog()
+                            .into_iter()
+                            .map(|comp| SearchableOption::new(comp.id.clone(), comp.id))
+                            .collect(),
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        };
+        let first_value = options.first().map(|opt| opt.value.clone());
+        self.ecs_sys_route_value_select.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(options), window, cx);
+            if let Some(val) = first_value.as_ref() {
+                select.set_selected_value(val, window, cx);
+            }
+        });
+    }
+
+    pub fn set_ecs_system_reactive_only(&mut self, reactive_only: bool, cx: &mut Context<Self>) {
+        let mut updated_id = None;
+        if let Some(system) = self
+            .project
+            .ecs_systems
+            .get_mut(self.selected_ecs_system_index)
+        {
+            system.reactive_only = reactive_only;
+            updated_id = Some(system.id.clone());
+        }
+        if let Some(system_id) = updated_id {
+            self.sync_system_init_registration(&system_id);
+            self.ecs_wasm_stale = true;
+            self.mark_project_dirty();
+            cx.notify();
+        }
+    }
+
+    pub fn set_ecs_system_route_kind(
+        &mut self,
+        kind_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ecs_sys_route_kind_index = kind_index;
+        self.sync_ecs_route_value_select(window, cx);
+        cx.notify();
+    }
+
+    pub fn add_ecs_system_event_filter(
+        &mut self,
+        kind: crate::ecs_model::EventFilterKind,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let system_id = {
+            let Some(system) = self
+                .project
+                .ecs_systems
+                .get_mut(self.selected_ecs_system_index)
+            else {
+                return;
+            };
+            if let Some(spec) = system.event_filters.iter_mut().find(|f| f.kind == kind) {
+                if !spec.values.iter().any(|existing| existing == trimmed) {
+                    spec.values.push(trimmed.to_string());
+                }
+            } else {
+                system.event_filters.push(crate::ecs_model::EventFilterSpec {
+                    kind,
+                    values: vec![trimmed.to_string()],
+                });
+            }
+            system.id.clone()
+        };
+        self.sync_system_init_registration(&system_id);
+        self.ecs_wasm_stale = true;
+        self.mark_project_dirty();
+        cx.notify();
+    }
+
+    pub fn remove_ecs_system_event_filter_value(
+        &mut self,
+        kind: crate::ecs_model::EventFilterKind,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let system_id = {
+            let Some(system) = self
+                .project
+                .ecs_systems
+                .get_mut(self.selected_ecs_system_index)
+            else {
+                return;
+            };
+            if let Some(spec) = system.event_filters.iter_mut().find(|f| f.kind == kind) {
+                spec.values.retain(|existing| existing != value);
+            }
+            system.event_filters.retain(|f| !f.values.is_empty());
+            system.id.clone()
+        };
+        self.sync_system_init_registration(&system_id);
+        self.ecs_wasm_stale = true;
+        self.mark_project_dirty();
+        cx.notify();
+    }
+
+    fn sync_system_init_registration(&mut self, system_id: &str) {
+        let Some(system) = self
+            .project
+            .ecs_systems
+            .iter()
+            .find(|sys| sys.id == system_id)
+            .cloned()
+        else {
+            return;
+        };
+        let full = self.unified_ecs_script_source();
+        if full.trim().is_empty() {
+            return;
+        }
+        let catalog = self.project.all_component_catalog();
+        let updated = crate::ecs_codegen::sync_system_registration_in_init(&full, &system, &catalog);
+        if updated != full {
+            self.set_unified_ecs_script_source(updated);
+        }
+    }
+
+    pub fn sync_event_bind_select_for_active_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_kind = match self.active_tab {
+            StudioTab::Blocks => crate::ecs_model::EventFilterKind::Block,
+            StudioTab::Structures => crate::ecs_model::EventFilterKind::Structure,
+            StudioTab::Mobs => crate::ecs_model::EventFilterKind::MobSpecies,
+            _ => {
+                self.event_bind_system_select.update(cx, |select, cx| {
+                    select.set_items(SearchableVec::new(Vec::new()), window, cx);
+                });
+                return;
+            }
+        };
+        let options: Vec<SearchableOption> = self
+            .project
+            .ecs_systems
+            .iter()
+            .filter(|sys| {
+                sys.message_read
+                    .as_deref()
+                    .and_then(crate::ecs_model::find_native_event)
+                    .is_some_and(|ev| ev.supported_filters.contains(&target_kind))
+            })
+            .map(|sys| SearchableOption::new(sys.id.clone(), sys.id.clone()))
+            .collect();
+        let first_value = options.first().map(|opt| opt.value.clone());
+        self.event_bind_system_select.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(options), window, cx);
+            if let Some(val) = first_value.as_ref() {
+                select.set_selected_value(val, window, cx);
+            }
+        });
+    }
+
+    pub fn bind_asset_to_ecs_system(
+        &mut self,
+        system_id: &str,
+        kind: crate::ecs_model::EventFilterKind,
+        qualified_name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(system) = self
+            .project
+            .ecs_systems
+            .iter_mut()
+            .find(|sys| sys.id == system_id)
+        else {
+            return;
+        };
+        if let Some(spec) = system.event_filters.iter_mut().find(|f| f.kind == kind) {
+            if !spec.values.iter().any(|v| v == qualified_name) {
+                spec.values.push(qualified_name.to_string());
+            }
+        } else {
+            system.event_filters.push(crate::ecs_model::EventFilterSpec {
+                kind,
+                values: vec![qualified_name.to_string()],
+            });
+        }
+        self.mark_project_dirty();
+        self.status_message = format!("'{qualified_name}' vinculado ao sistema '{system_id}'");
+        cx.notify();
+    }
+
+    pub fn unbind_asset_from_ecs_system(
+        &mut self,
+        system_id: &str,
+        kind: crate::ecs_model::EventFilterKind,
+        qualified_name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(system) = self
+            .project
+            .ecs_systems
+            .iter_mut()
+            .find(|sys| sys.id == system_id)
+        else {
+            return;
+        };
+        if let Some(spec) = system.event_filters.iter_mut().find(|f| f.kind == kind) {
+            spec.values.retain(|v| v != qualified_name);
+        }
+        system.event_filters.retain(|f| !f.values.is_empty());
+        self.mark_project_dirty();
+        self.status_message = format!("'{qualified_name}' desvinculado de '{system_id}'");
+        cx.notify();
+    }
+
+    pub fn create_reactive_system_for_asset(
+        &mut self,
+        kind: crate::ecs_model::EventFilterKind,
+        raw_name: &str,
+        qualified_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mod_id = self.project.manifest.id.clone();
+        let default_event = match kind {
+            crate::ecs_model::EventFilterKind::Structure => "vox:structure_voxel_broken",
+            _ => "vox:block_broken",
+        };
+        let mut stem = format!("{raw_name}_event");
+        let mut counter = 2usize;
+        while self
+            .project
+            .ecs_systems
+            .iter()
+            .any(|sys| sys.id == format!("{mod_id}:{stem}"))
+        {
+            stem = format!("{raw_name}_event_{counter}");
+            counter += 1;
+        }
+        let mut system = SystemSchemaAsset::default_new(&mod_id, &stem);
+        system.stage = SystemStageSpec::PostFixed;
+        system.message_read = Some(default_event.to_string());
+        system.event_filters = vec![crate::ecs_model::EventFilterSpec {
+            kind,
+            values: vec![qualified_name.to_string()],
+        }];
+        system.reactive_only = true;
+        let new_id = system.id.clone();
+        self.project.ecs_systems.push(system);
+        self.selected_ecs_system_index = self.project.ecs_systems.len().saturating_sub(1);
+        self.active_tab = StudioTab::Ecs;
+        self.ecs_sub_mode = 1;
+        self.mark_project_dirty();
+        self.sync_ecs_system_inputs(window, cx);
+        self.sync_ecs_unified_editor(window, cx);
+        self.status_message = format!("Sistema reativo '{new_id}' criado");
+        cx.notify();
+    }
+
+    pub fn open_ecs_system_by_id(
+        &mut self,
+        system_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let catalog = self.project.all_system_catalog();
+        if let Some(index) = catalog.iter().position(|sys| sys.id == system_id) {
+            self.active_tab = StudioTab::Ecs;
+            self.ecs_sub_mode = 1;
+            self.selected_ecs_system_index = index;
+            self.ecs_sys_route_kind_index = 0;
+            self.sync_ecs_system_inputs(window, cx);
+            self.sync_ecs_unified_editor(window, cx);
+            cx.notify();
+        }
     }
 
     pub fn apply_ecs_editor_text_change(&mut self, edited_text: String) {
@@ -1073,6 +1427,7 @@ impl VoxModStudioApp {
                 script.last_compile_log = result.log;
                 script.last_compile_ok = Some(true);
             }
+            self.ecs_wasm_stale = false;
             self.mark_project_dirty();
             self.status_message = format!("ecs/{mod_id}.wasm compilado com sucesso");
         } else {

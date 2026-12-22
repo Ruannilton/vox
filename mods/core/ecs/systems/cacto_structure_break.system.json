@@ -6,5 +6,13 @@
   "include_entity_id": false,
   "query": [],
   "message_read": "vox:structure_voxel_broken",
+  "event_filters": [
+    {
+      "kind": "structure",
+      "values": [
+        "core:cacto"
+      ]
+    }
+  ],
   "target_language": "rust"
 }

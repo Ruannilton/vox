@@ -22,13 +22,15 @@ use vox_mod_abi::{
     COLUMN_ACCESS_WITH, COLUMN_ACCESS_WITHOUT, COLUMN_ACCESS_WRITE, COMPONENT_DYNAMIC_VOXEL_LIGHT,
     COMPONENT_LAST_SIMULATED_TICK, COMPONENT_PLAYER_TAG, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
     COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, CommandHeader, ENTITY_TARGET_TEMP,
-    EntityId, EventRecordHeader, FrameHeader, INVALID_BLOCK_ID, INVALID_ENTITY_BITS,
-    INVALID_STRUCTURE_ID, INVALID_SURFACE_Y, MAX_QUERY_COLUMNS, MESSAGE_BLOCK_BROKEN,
-    MESSAGE_BLOCK_PLACED, MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED, MESSAGE_STRUCTURE_SPAWNED,
-    MESSAGE_STRUCTURE_UNLOADED, MESSAGE_STRUCTURE_VOXEL_BROKEN, MESSAGE_STRUCTURE_VOXEL_REPLACED,
-    SCRATCH_ALIGNMENT, STAGE_FIXED_CUSTOM_INTERVAL, STAGE_FIXED_EVERY_TICK, STAGE_FIXED_FAST,
-    STAGE_FIXED_MEDIUM, STAGE_FIXED_SLOW, STAGE_FIXED_VERY_SLOW, STAGE_POST_FIXED,
-    VoxelCoordBatchEntry,
+    EVENT_MATCH_ANY, EVENT_MATCH_BLOCK_TAG_AT_U32, EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64,
+    EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64, EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId,
+    EventRecordHeader, EventRouteRule, FrameHeader, INVALID_BLOCK_ID, INVALID_ENTITY_BITS,
+    INVALID_STRUCTURE_ID, INVALID_SURFACE_Y, MAX_EVENT_ROUTE_RULES, MAX_QUERY_COLUMNS,
+    MESSAGE_BLOCK_BROKEN, MESSAGE_BLOCK_PLACED, MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED,
+    MESSAGE_STRUCTURE_SPAWNED, MESSAGE_STRUCTURE_UNLOADED, MESSAGE_STRUCTURE_VOXEL_BROKEN,
+    MESSAGE_STRUCTURE_VOXEL_REPLACED, SCRATCH_ALIGNMENT, STAGE_FIXED_CUSTOM_INTERVAL,
+    STAGE_FIXED_EVERY_TICK, STAGE_FIXED_FAST, STAGE_FIXED_MEDIUM, STAGE_FIXED_SLOW,
+    STAGE_FIXED_VERY_SLOW, STAGE_POST_FIXED, VoxelCoordBatchEntry,
 };
 use wasmtime::{
     Caller, Config, Engine, ExternType, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder,
@@ -50,6 +52,7 @@ pub const MAX_COMMANDS_PER_TICK: usize = 4_096;
 pub const MAX_VOXEL_MUTATIONS_PER_TICK: usize = 1_024;
 pub const MAX_BATCH_VOXEL_READS: usize = 1_024;
 pub const DEFAULT_BATCH_CAPACITY: usize = 256;
+const DENSE_ROUTE_LIMIT: usize = 65_536;
 const MAX_WASM_KEY_BYTES: usize = 256;
 const MAX_WASM_LOG_BYTES: usize = 512;
 
@@ -303,12 +306,53 @@ pub struct RegisteredMessage {
     pub align: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+struct EventFrameBuffer {
+    handles: Vec<u32>,
+    offsets: Vec<u32>,
+    lengths: Vec<u32>,
+    bytes: Vec<u8>,
+}
+
+impl EventFrameBuffer {
+    fn clear(&mut self) {
+        self.handles.clear();
+        self.offsets.clear();
+        self.lengths.clear();
+        self.bytes.clear();
+    }
+
+    fn push(&mut self, handle: u32, payload: &[u8]) {
+        let offset = self.bytes.len() as u32;
+        self.bytes.extend_from_slice(payload);
+        self.handles.push(handle);
+        self.offsets.push(offset);
+        self.lengths.push(payload.len() as u32);
+    }
+
+    fn len(&self) -> usize {
+        self.handles.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.handles.is_empty()
+    }
+
+    fn record(&self, index: usize) -> Option<(u32, &[u8])> {
+        let handle = *self.handles.get(index)?;
+        let start = *self.offsets.get(index)? as usize;
+        let length = *self.lengths.get(index)? as usize;
+        Some((handle, self.bytes.get(start..start + length)?))
+    }
+}
+
 #[derive(Resource, Debug)]
 pub struct DynamicMessageBus {
     by_name: HashMap<String, RegisteredMessage>,
     by_handle: Vec<RegisteredMessage>,
-    current_frame_records: Vec<(u32, Vec<u8>)>,
-    next_frame_records: Vec<(u32, Vec<u8>)>,
+    current_frame_records: EventFrameBuffer,
+    next_frame_records: EventFrameBuffer,
+    generation: u64,
 }
 
 impl Default for DynamicMessageBus {
@@ -316,8 +360,9 @@ impl Default for DynamicMessageBus {
         let mut bus = Self {
             by_name: HashMap::new(),
             by_handle: Vec::new(),
-            current_frame_records: Vec::new(),
-            next_frame_records: Vec::new(),
+            current_frame_records: EventFrameBuffer::default(),
+            next_frame_records: EventFrameBuffer::default(),
+            generation: 1,
         };
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_PLACED, 24, 4);
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
@@ -363,12 +408,34 @@ impl DynamicMessageBus {
         self.by_name.get(name).map(|entry| entry.handle)
     }
 
-    pub fn push_current(&mut self, handle: u32, payload: Vec<u8>) {
-        self.current_frame_records.push((handle, payload));
+    pub fn message_size(&self, handle: u32) -> Option<usize> {
+        if handle == 0 {
+            return None;
+        }
+        self.by_handle
+            .get((handle - 1) as usize)
+            .map(|entry| entry.size)
     }
 
-    pub fn push_next(&mut self, handle: u32, payload: Vec<u8>) {
-        self.next_frame_records.push((handle, payload));
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn current_len(&self) -> usize {
+        self.current_frame_records.len()
+    }
+
+    pub fn is_current_empty(&self) -> bool {
+        self.current_frame_records.is_empty()
+    }
+
+    pub fn push_current(&mut self, handle: u32, payload: &[u8]) {
+        self.current_frame_records.push(handle, payload);
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn push_next(&mut self, handle: u32, payload: &[u8]) {
+        self.next_frame_records.push(handle, payload);
     }
 
     pub fn rotate_frame(&mut self) {
@@ -377,6 +444,7 @@ impl DynamicMessageBus {
             &mut self.current_frame_records,
             &mut self.next_frame_records,
         );
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn pack_for_handles(&self, wanted_handles: &[(u32, u32)], out: &mut [u8]) -> usize {
@@ -385,32 +453,443 @@ impl DynamicMessageBus {
         }
         let mut cursor = 0usize;
         let header_size = size_of::<EventRecordHeader>();
-        for (handle, payload) in &self.current_frame_records {
+        for record_index in 0..self.current_frame_records.len() {
+            let Some((handle, payload)) = self.current_frame_records.record(record_index) else {
+                continue;
+            };
             let Some(&(local_handle, _)) = wanted_handles
                 .iter()
-                .find(|&&(_, global_handle)| global_handle == *handle)
+                .find(|&&(_, global_handle)| global_handle == handle)
             else {
                 continue;
             };
-            let aligned_len = align_up(payload.len(), 8);
-            let total = header_size + aligned_len;
-            if cursor + total > out.len() {
-                break;
-            }
-            let header = EventRecordHeader {
-                message_handle: local_handle,
-                payload_len: payload.len() as u32,
-            };
-            out[cursor..cursor + header_size].copy_from_slice(bytemuck::bytes_of(&header));
-            out[cursor + header_size..cursor + header_size + payload.len()]
-                .copy_from_slice(payload);
-            for byte in &mut out[cursor + header_size + payload.len()..cursor + total] {
-                *byte = 0;
-            }
-            cursor += total;
+            cursor = write_event_record(out, cursor, header_size, local_handle, payload);
         }
         cursor
     }
+
+    pub fn pack_selected_records(
+        &self,
+        record_indices: &[u32],
+        wanted_handles: &[(u32, u32)],
+        out: &mut [u8],
+    ) -> usize {
+        if record_indices.is_empty() || wanted_handles.is_empty() || out.is_empty() {
+            return 0;
+        }
+        let mut cursor = 0usize;
+        let header_size = size_of::<EventRecordHeader>();
+        for &record_index in record_indices {
+            let Some((handle, payload)) = self.current_frame_records.record(record_index as usize)
+            else {
+                continue;
+            };
+            let Some(&(local_handle, _)) = wanted_handles
+                .iter()
+                .find(|&&(_, global_handle)| global_handle == handle)
+            else {
+                continue;
+            };
+            cursor = write_event_record(out, cursor, header_size, local_handle, payload);
+        }
+        cursor
+    }
+}
+
+fn write_event_record(
+    out: &mut [u8],
+    cursor: usize,
+    header_size: usize,
+    local_handle: u32,
+    payload: &[u8],
+) -> usize {
+    let aligned_len = align_up(payload.len(), 8);
+    let total = header_size + aligned_len;
+    if cursor + total > out.len() {
+        return cursor;
+    }
+    let header = EventRecordHeader {
+        message_handle: local_handle,
+        payload_len: payload.len() as u32,
+    };
+    out[cursor..cursor + header_size].copy_from_slice(bytemuck::bytes_of(&header));
+    out[cursor + header_size..cursor + header_size + payload.len()].copy_from_slice(payload);
+    for byte in &mut out[cursor + header_size + payload.len()..cursor + total] {
+        *byte = 0;
+    }
+    cursor + total
+}
+
+#[derive(Default)]
+struct U32FieldRouteIndex {
+    field_offset: u16,
+    dense: Vec<Vec<u32>>,
+    sparse: HashMap<u32, Vec<u32>>,
+}
+
+impl U32FieldRouteIndex {
+    fn insert(&mut self, value: u32, route_id: u32) {
+        if value == INVALID_BLOCK_ID {
+            return;
+        }
+        let target = if (value as usize) < DENSE_ROUTE_LIMIT {
+            let index = value as usize;
+            if self.dense.len() <= index {
+                self.dense.resize_with(index + 1, Vec::new);
+            }
+            &mut self.dense[index]
+        } else {
+            self.sparse.entry(value).or_default()
+        };
+        if !target.contains(&route_id) {
+            target.push(route_id);
+            target.sort_unstable();
+        }
+    }
+
+    fn lookup(&self, payload: &[u8]) -> &[u32] {
+        let start = self.field_offset as usize;
+        let Some(slice) = payload.get(start..start + 4) else {
+            return &[];
+        };
+        let value = u32::from_le_bytes(slice.try_into().unwrap());
+        if (value as usize) < self.dense.len() {
+            return self.dense[value as usize].as_slice();
+        }
+        self.sparse.get(&value).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+#[derive(Default)]
+struct U64FieldRouteIndex {
+    field_offset: u16,
+    by_value: HashMap<u64, Vec<u32>>,
+}
+
+impl U64FieldRouteIndex {
+    fn insert(&mut self, value: u64, route_id: u32) {
+        let target = self.by_value.entry(value).or_default();
+        if !target.contains(&route_id) {
+            target.push(route_id);
+            target.sort_unstable();
+        }
+    }
+
+    fn lookup(&self, payload: &[u8]) -> &[u32] {
+        let start = self.field_offset as usize;
+        let Some(slice) = payload.get(start..start + 8) else {
+            return &[];
+        };
+        let value = u64::from_le_bytes(slice.try_into().unwrap());
+        self.by_value.get(&value).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
+struct EntityComponentRouteRule {
+    field_offset: u16,
+    component_id: ComponentId,
+    route_id: u32,
+}
+
+#[derive(Default)]
+struct MessageRouteTable {
+    wildcards: Vec<u32>,
+    u32_indexes: Vec<U32FieldRouteIndex>,
+    u64_indexes: Vec<U64FieldRouteIndex>,
+    entity_component_rules: Vec<EntityComponentRouteRule>,
+}
+
+impl MessageRouteTable {
+    fn u32_index_mut(&mut self, field_offset: u16) -> &mut U32FieldRouteIndex {
+        if let Some(pos) = self
+            .u32_indexes
+            .iter()
+            .position(|index| index.field_offset == field_offset)
+        {
+            return &mut self.u32_indexes[pos];
+        }
+        self.u32_indexes.push(U32FieldRouteIndex {
+            field_offset,
+            dense: Vec::new(),
+            sparse: HashMap::new(),
+        });
+        self.u32_indexes.last_mut().unwrap()
+    }
+
+    fn u64_index_mut(&mut self, field_offset: u16) -> &mut U64FieldRouteIndex {
+        if let Some(pos) = self
+            .u64_indexes
+            .iter()
+            .position(|index| index.field_offset == field_offset)
+        {
+            return &mut self.u64_indexes[pos];
+        }
+        self.u64_indexes.push(U64FieldRouteIndex {
+            field_offset,
+            by_value: HashMap::new(),
+        });
+        self.u64_indexes.last_mut().unwrap()
+    }
+}
+
+struct RoutedSystemEntry {
+    reactive_only: bool,
+    inbox: Vec<u32>,
+    last_pushed_record: u32,
+}
+
+#[derive(Resource, Default)]
+pub struct EventRouter {
+    entries: Vec<RoutedSystemEntry>,
+    tables: HashMap<u32, MessageRouteTable>,
+    last_routed_generation: u64,
+    has_any_pending: bool,
+    has_entity_rules: bool,
+}
+
+impl EventRouter {
+    pub fn has_pending(&self, route_id: usize) -> bool {
+        self.entries
+            .get(route_id)
+            .is_some_and(|entry| !entry.inbox.is_empty())
+    }
+
+    pub fn is_reactive_only(&self, route_id: usize) -> bool {
+        self.entries
+            .get(route_id)
+            .is_some_and(|entry| entry.reactive_only)
+    }
+
+    pub fn inbox(&self, route_id: usize) -> &[u32] {
+        self.entries
+            .get(route_id)
+            .map(|entry| entry.inbox.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn has_entity_rules(&self) -> bool {
+        self.has_entity_rules
+    }
+
+    pub fn register_system_routes(
+        &mut self,
+        bus: &DynamicMessageBus,
+        local_handles: Vec<(u32, u32)>,
+        local_to_global_message: &HashMap<u32, u32>,
+        local_to_global_component: &HashMap<u32, RegisteredComponent>,
+        block_tags: &HashMap<u64, Vec<u32>>,
+        flags: u32,
+        explicit_rules: Option<&[EventRouteRule]>,
+    ) -> usize {
+        let route_id = self.entries.len();
+        let reactive_only = explicit_rules.is_some() && (flags & EVENT_ROUTE_FLAG_REACTIVE_ONLY) != 0;
+        self.entries.push(RoutedSystemEntry {
+            reactive_only,
+            inbox: Vec::new(),
+            last_pushed_record: u32::MAX,
+        });
+
+        let route_id_u32 = route_id as u32;
+        if let Some(rules) = explicit_rules {
+            for rule in rules {
+                let Some(&global_handle) = local_to_global_message.get(&rule.message_handle) else {
+                    continue;
+                };
+                let msg_size = bus.message_size(global_handle).unwrap_or(0);
+                let table = self.tables.entry(global_handle).or_default();
+                match rule.match_kind {
+                    EVENT_MATCH_ANY => {
+                        if !table.wildcards.contains(&route_id_u32) {
+                            table.wildcards.push(route_id_u32);
+                            table.wildcards.sort_unstable();
+                        }
+                    }
+                    EVENT_MATCH_FIELD_U32 => {
+                        if (rule.field_offset as usize) + 4 <= msg_size {
+                            table
+                                .u32_index_mut(rule.field_offset)
+                                .insert(rule.match_value as u32, route_id_u32);
+                        }
+                    }
+                    EVENT_MATCH_BLOCK_TAG_AT_U32 => {
+                        if (rule.field_offset as usize) + 4 <= msg_size
+                            && let Some(block_ids) = block_tags.get(&rule.match_value)
+                        {
+                            let index = table.u32_index_mut(rule.field_offset);
+                            for &block_id in block_ids {
+                                index.insert(block_id, route_id_u32);
+                            }
+                        }
+                    }
+                    EVENT_MATCH_FIELD_U64 => {
+                        if (rule.field_offset as usize) + 8 <= msg_size {
+                            table
+                                .u64_index_mut(rule.field_offset)
+                                .insert(rule.match_value, route_id_u32);
+                        }
+                    }
+                    EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64 => {
+                        if (rule.field_offset as usize) + 8 <= msg_size
+                            && let Some(reg) =
+                                local_to_global_component.get(&(rule.match_value as u32))
+                        {
+                            table.entity_component_rules.push(EntityComponentRouteRule {
+                                field_offset: rule.field_offset,
+                                component_id: reg.component_id,
+                                route_id: route_id_u32,
+                            });
+                            self.has_entity_rules = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            for &(_, global_handle) in &local_handles {
+                let table = self.tables.entry(global_handle).or_default();
+                if !table.wildcards.contains(&route_id_u32) {
+                    table.wildcards.push(route_id_u32);
+                    table.wildcards.sort_unstable();
+                }
+            }
+        }
+
+        self.last_routed_generation = 0;
+        route_id
+    }
+
+    pub fn ensure_routed_from_bus(&mut self, bus: &DynamicMessageBus) {
+        let bus_generation = bus.generation();
+        if self.last_routed_generation == bus_generation {
+            return;
+        }
+        let _zone = vox_tracy::zone_span("wasm_ecs_route_events");
+        if self.has_any_pending {
+            for entry in &mut self.entries {
+                entry.inbox.clear();
+                entry.last_pushed_record = u32::MAX;
+            }
+            self.has_any_pending = false;
+        }
+        self.last_routed_generation = bus_generation;
+        if bus.is_current_empty() {
+            return;
+        }
+        for record_index in 0..bus.current_len() {
+            let Some((global_handle, payload)) = bus.current_frame_records.record(record_index)
+            else {
+                continue;
+            };
+            let Some(table) = self.tables.get(&global_handle) else {
+                continue;
+            };
+            let record_idx_u32 = record_index as u32;
+            for &route_id in &table.wildcards {
+                push_inbox_entry(
+                    &mut self.entries,
+                    &mut self.has_any_pending,
+                    route_id,
+                    record_idx_u32,
+                );
+            }
+            for index in &table.u32_indexes {
+                for &route_id in index.lookup(payload) {
+                    push_inbox_entry(
+                        &mut self.entries,
+                        &mut self.has_any_pending,
+                        route_id,
+                        record_idx_u32,
+                    );
+                }
+            }
+            for index in &table.u64_indexes {
+                for &route_id in index.lookup(payload) {
+                    push_inbox_entry(
+                        &mut self.entries,
+                        &mut self.has_any_pending,
+                        route_id,
+                        record_idx_u32,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn route_entity_rules(&mut self, bus: &DynamicMessageBus, world: &World) {
+        if !self.has_entity_rules || bus.is_current_empty() {
+            return;
+        }
+        self.ensure_routed_from_bus(bus);
+        for record_index in 0..bus.current_len() {
+            let Some((global_handle, payload)) = bus.current_frame_records.record(record_index)
+            else {
+                continue;
+            };
+            let Some(table) = self.tables.get(&global_handle) else {
+                continue;
+            };
+            let record_idx_u32 = record_index as u32;
+            for rule in &table.entity_component_rules {
+                let start = rule.field_offset as usize;
+                let Some(slice) = payload.get(start..start + 8) else {
+                    continue;
+                };
+                let entity_bits = u64::from_le_bytes(slice.try_into().unwrap());
+                if entity_bits == INVALID_ENTITY_BITS {
+                    continue;
+                }
+                let Some(entity) = Entity::try_from_bits(entity_bits) else {
+                    continue;
+                };
+                if let Ok(entity_ref) = world.get_entity(entity)
+                    && entity_ref.contains_id(rule.component_id)
+                {
+                    push_inbox_entry(
+                        &mut self.entries,
+                        &mut self.has_any_pending,
+                        rule.route_id,
+                        record_idx_u32,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn push_inbox_entry(
+    entries: &mut [RoutedSystemEntry],
+    has_any_pending: &mut bool,
+    route_id: u32,
+    record_index: u32,
+) {
+    let Some(entry) = entries.get_mut(route_id as usize) else {
+        return;
+    };
+    if entry.last_pushed_record == record_index {
+        return;
+    }
+    entry.last_pushed_record = record_index;
+    entry.inbox.push(record_index);
+    *has_any_pending = true;
+}
+
+pub fn route_wasm_events_system(world: &mut World) {
+    let has_entity = world
+        .get_resource::<EventRouter>()
+        .is_some_and(EventRouter::has_entity_rules);
+    if !has_entity {
+        world.resource_scope(|world, mut router: bevy_ecs::prelude::Mut<EventRouter>| {
+            if let Some(bus) = world.get_resource::<DynamicMessageBus>() {
+                router.ensure_routed_from_bus(bus);
+            }
+        });
+        return;
+    }
+    world.resource_scope(|world, mut router: bevy_ecs::prelude::Mut<EventRouter>| {
+        if let Some(bus) = world.get_resource::<DynamicMessageBus>() {
+            router.route_entity_rules(bus, world);
+        }
+    });
 }
 
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -427,6 +906,9 @@ pub struct MirrorHandle(pub Arc<RwLock<MirrorManager>>);
 
 #[derive(Resource, Clone, Default)]
 pub struct BlockNameLookup(pub Arc<HashMap<String, u32>>);
+
+#[derive(Resource, Clone, Default)]
+pub struct BlockTagLookup(pub Arc<HashMap<u64, Vec<u32>>>);
 
 #[derive(Resource, Clone, Default)]
 pub struct StructureNameLookup(pub Arc<HashMap<String, u32>>);
@@ -470,6 +952,12 @@ struct ResolvedColumn {
     is_zst: bool,
 }
 
+#[derive(Clone, Debug)]
+struct PendingEventRouteDecl {
+    flags: u32,
+    rules: Vec<EventRouteRule>,
+}
+
 struct WasmEcsHostState {
     module_label: Arc<str>,
     limits: StoreLimits,
@@ -477,12 +965,14 @@ struct WasmEcsHostState {
     pending_components: Vec<PendingComponentDecl>,
     pending_messages: Vec<PendingMessageDecl>,
     pending_systems: Vec<PendingSystemDecl>,
+    pending_event_routes: HashMap<u32, PendingEventRouteDecl>,
     local_to_global_component: HashMap<u32, RegisteredComponent>,
     local_to_global_message: HashMap<u32, u32>,
     flushed_cmd_bytes: Vec<u8>,
     queued_voxel_edits: Vec<([i32; 3], u32)>,
     mirror: Option<Arc<RwLock<MirrorManager>>>,
     block_names: Arc<HashMap<String, u32>>,
+    block_tags: Arc<HashMap<u64, Vec<u32>>>,
     structure_names: Arc<HashMap<String, u32>>,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
@@ -571,6 +1061,10 @@ impl WasmEcsManager {
             .get_resource::<BlockNameLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
             .unwrap_or_default();
+        let block_tags = world
+            .get_resource::<BlockTagLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
         let structure_names = world
             .get_resource::<StructureNameLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
@@ -587,12 +1081,14 @@ impl WasmEcsManager {
             pending_components: Vec::new(),
             pending_messages: Vec::new(),
             pending_systems: Vec::new(),
+            pending_event_routes: HashMap::new(),
             local_to_global_component: HashMap::new(),
             local_to_global_message: HashMap::new(),
             flushed_cmd_bytes: Vec::new(),
             queued_voxel_edits: Vec::new(),
             mirror,
             block_names,
+            block_tags,
             structure_names,
             voxel_entity_snapshot: None,
             structure_entity_snapshot: None,
@@ -712,6 +1208,8 @@ impl WasmEcsManager {
         let pending_components = store.data().pending_components.clone();
         let pending_messages = store.data().pending_messages.clone();
         let pending_systems = store.data().pending_systems.clone();
+        let pending_event_routes = store.data().pending_event_routes.clone();
+        let block_tags_snapshot = Arc::clone(&store.data().block_tags);
 
         if world.get_resource::<ComponentRegistry>().is_none() {
             let registry = ComponentRegistry::with_native_components(world);
@@ -719,6 +1217,9 @@ impl WasmEcsManager {
         }
         if world.get_resource::<DynamicMessageBus>().is_none() {
             world.insert_resource(DynamicMessageBus::default());
+        }
+        if world.get_resource::<EventRouter>().is_none() {
+            world.insert_resource(EventRouter::default());
         }
 
         let mut local_to_global_component = HashMap::new();
@@ -776,6 +1277,8 @@ impl WasmEcsManager {
         let mod_index = self.mods.len();
         self.mods.push(Arc::clone(&mod_arc));
 
+        let system_count = pending_systems.len();
+        let mut routed_count = 0usize;
         for sys_decl in pending_systems {
             if sys_decl.columns.len() > MAX_QUERY_COLUMNS {
                 return Err(WasmEcsError::InitFailed {
@@ -818,6 +1321,34 @@ impl WasmEcsManager {
                 }
             }
 
+            let route_info = if !resolved_msg_reads.is_empty()
+                || pending_event_routes.contains_key(&sys_decl.system_id)
+            {
+                routed_count += 1;
+                let explicit = pending_event_routes.get(&sys_decl.system_id);
+                let flags = explicit.map_or(0, |decl| decl.flags);
+                let rules = explicit.map(|decl| decl.rules.as_slice());
+                let route_id = world.resource_scope(
+                    |world, mut router: bevy_ecs::prelude::Mut<EventRouter>| {
+                        let bus = world.resource::<DynamicMessageBus>();
+                        router.register_system_routes(
+                            bus,
+                            resolved_msg_reads.clone(),
+                            &local_to_global_message,
+                            &local_to_global_component,
+                            &block_tags_snapshot,
+                            flags,
+                            rules,
+                        )
+                    },
+                );
+                let reactive_only =
+                    world.resource::<EventRouter>().is_reactive_only(route_id);
+                Some((route_id, reactive_only))
+            } else {
+                None
+            };
+
             schedule_dynamic_system(
                 world,
                 fixed_schedule,
@@ -826,16 +1357,19 @@ impl WasmEcsManager {
                 sys_decl,
                 resolved_cols,
                 resolved_msg_reads,
+                route_info,
                 self.config.fuel_per_tick,
                 self.config.batch_capacity,
             );
         }
 
         info!(
-            "WASM ECS: modulo '{}' carregado ({} componentes, {} mensagens)",
+            "WASM ECS: modulo '{}' carregado ({} componentes, {} mensagens, {} sistemas, {} roteados)",
             label,
             pending_components.len(),
-            pending_messages.len()
+            pending_messages.len(),
+            system_count,
+            routed_count
         );
 
         Ok(mod_index)
@@ -855,6 +1389,7 @@ fn schedule_dynamic_system(
     sys_decl: PendingSystemDecl,
     resolved_cols: Vec<ResolvedColumn>,
     resolved_msg_reads: Vec<(u32, u32)>,
+    route_info: Option<(usize, bool)>,
     fuel_per_tick: u64,
     batch_capacity: usize,
 ) {
@@ -869,6 +1404,7 @@ fn schedule_dynamic_system(
             Commands<'static, 'static>,
             Res<'static, WasmFrameContext>,
             ResMut<'static, DynamicMessageBus>,
+            ResMut<'static, EventRouter>,
             ResMut<'static, PendingWorldCommands>,
             Res<'static, ComponentRegistry>,
             Option<Res<'static, VoxelEntityIndex>>,
@@ -903,6 +1439,7 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -910,18 +1447,33 @@ fn schedule_dynamic_system(
                   mut commands: Commands,
                   frame_ctx: Res<WasmFrameContext>,
                   mut message_bus: ResMut<DynamicMessageBus>,
+                  mut event_router: ResMut<EventRouter>,
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
                   voxel_index: Option<Res<VoxelEntityIndex>>,
                   structure_index: Option<Res<StructureEntityIndex>>,
                   mut scratch: Local<HostBatchScratch>| {
+                if let Some((route_id, reactive_only)) = route_info {
+                    event_router.ensure_routed_from_bus(&message_bus);
+                    if reactive_only && !event_router.has_pending(route_id) {
+                        return;
+                    }
+                }
                 let mut instance = mod_arc.lock();
                 if instance.quarantined {
                     return;
                 }
                 write_frame_header(&mut instance, *frame_ctx);
-                let event_bytes_len =
-                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads);
+                let event_bytes_len = if let Some((route_id, _)) = route_info {
+                    pack_routed_events_into_guest(
+                        &mut instance,
+                        &message_bus,
+                        event_router.inbox(route_id),
+                        &resolved_msg_reads,
+                    )
+                } else {
+                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads)
+                };
 
                 scratch.entities.clear();
                 for entity_mut in query.iter() {
@@ -1013,17 +1565,32 @@ fn schedule_dynamic_system(
             move |mut commands: Commands,
                   frame_ctx: Res<WasmFrameContext>,
                   mut message_bus: ResMut<DynamicMessageBus>,
+                  mut event_router: ResMut<EventRouter>,
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
                   voxel_index: Option<Res<VoxelEntityIndex>>,
                   structure_index: Option<Res<StructureEntityIndex>>| {
+                if let Some((route_id, reactive_only)) = route_info {
+                    event_router.ensure_routed_from_bus(&message_bus);
+                    if reactive_only && !event_router.has_pending(route_id) {
+                        return;
+                    }
+                }
                 let mut instance = mod_arc.lock();
                 if instance.quarantined {
                     return;
                 }
                 write_frame_header(&mut instance, *frame_ctx);
-                let event_bytes_len =
-                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads);
+                let event_bytes_len = if let Some((route_id, _)) = route_info {
+                    pack_routed_events_into_guest(
+                        &mut instance,
+                        &message_bus,
+                        event_router.inbox(route_id),
+                        &resolved_msg_reads,
+                    )
+                } else {
+                    pack_events_into_guest(&mut instance, &message_bus, &resolved_msg_reads)
+                };
                 let header = BatchHeader {
                     entity_count: 0,
                     column_count: 0,
@@ -1140,6 +1707,25 @@ fn pack_events_into_guest(
         return 0;
     }
     bus.pack_for_handles(wanted_handles, &mut mem[ptr..ptr + cap])
+}
+
+fn pack_routed_events_into_guest(
+    instance: &mut WasmModInstance,
+    bus: &DynamicMessageBus,
+    record_indices: &[u32],
+    wanted_handles: &[(u32, u32)],
+) -> usize {
+    if record_indices.is_empty() || wanted_handles.is_empty() {
+        return 0;
+    }
+    let ptr = instance.event_ptr as usize;
+    let cap = instance.event_cap as usize;
+    let WasmModInstance { store, memory, .. } = &mut *instance;
+    let mem = memory.data_mut(&mut *store);
+    if ptr + cap > mem.len() {
+        return 0;
+    }
+    bus.pack_selected_records(record_indices, wanted_handles, &mut mem[ptr..ptr + cap])
 }
 
 fn pack_soa_batch(
@@ -1360,7 +1946,7 @@ fn drain_guest_commands(
             }
             CMD_OP_EMIT_MESSAGE => {
                 if let Some(&global_msg) = local_messages.get(&header.component_or_message_handle) {
-                    message_bus.push_next(global_msg, payload.to_vec());
+                    message_bus.push_next(global_msg, payload);
                 }
             }
             CMD_OP_QUEUE_VOXEL_EDIT => {
@@ -1726,6 +2312,37 @@ fn register_ecs_host_functions(
                 columns,
                 msg_reads,
             });
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "register_event_routes",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         system_id: u32,
+         flags: u32,
+         rules_ptr: u32,
+         rules_len: u32| {
+            let mut rules = Vec::new();
+            if rules_len > 0 && (rules_len as usize) <= MAX_EVENT_ROUTE_RULES {
+                if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) {
+                    let start = rules_ptr as usize;
+                    let byte_len = (rules_len as usize) * size_of::<EventRouteRule>();
+                    if let Some(slice) = memory.data(&caller).get(start..start + byte_len) {
+                        for chunk in slice.chunks_exact(size_of::<EventRouteRule>()) {
+                            let rule: EventRouteRule = bytemuck::pod_read_unaligned(chunk);
+                            rules.push(rule);
+                        }
+                    }
+                }
+            }
+            if !caller.data().init_phase {
+                return;
+            }
+            caller
+                .data_mut()
+                .pending_event_routes
+                .insert(system_id, PendingEventRouteDecl { flags, rules });
         },
     )?;
 
@@ -2504,7 +3121,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
 
         world.resource_mut::<DynamicMessageBus>().push_current(
             broken_handle,
-            bytemuck::bytes_of(&build_message(4)).to_vec(),
+            bytemuck::bytes_of(&build_message(4)),
         );
         post.run(&mut world);
         world.resource_mut::<DynamicMessageBus>().rotate_frame();
@@ -2517,7 +3134,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
 
         world.resource_mut::<DynamicMessageBus>().push_current(
             broken_handle,
-            bytemuck::bytes_of(&build_message(3)).to_vec(),
+            bytemuck::bytes_of(&build_message(3)),
         );
         post.run(&mut world);
         world.resource_mut::<DynamicMessageBus>().rotate_frame();
@@ -2547,7 +3164,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         };
         world.resource_mut::<DynamicMessageBus>().push_current(
             block_broken_handle,
-            bytemuck::bytes_of(&block_broken_msg).to_vec(),
+            bytemuck::bytes_of(&block_broken_msg),
         );
         post.run(&mut world);
         world.resource_mut::<DynamicMessageBus>().rotate_frame();
@@ -2558,5 +3175,130 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         assert_eq!(manual_edits.len(), 2);
         assert!(manual_edits.contains(&([10, 7, 10], 0)));
         assert!(manual_edits.contains(&([10, 8, 10], 0)));
+    }
+
+    #[test]
+    fn event_router_filters_expands_tags_deduplicates_and_batches() {
+        let mut bus = DynamicMessageBus::default();
+        let block_broken_global = bus.handle_by_name(MESSAGE_BLOCK_BROKEN).unwrap();
+        let mut local_to_global_msg = HashMap::new();
+        local_to_global_msg.insert(1, block_broken_global);
+        let local_handles = vec![(1, block_broken_global)];
+        let local_to_global_comp = HashMap::new();
+
+        let cactus_tag = vox_mod_abi::fnv1a_64_hash(b"cactus");
+        let mut block_tags = HashMap::new();
+        block_tags.insert(cactus_tag, vec![10, 11]);
+
+        let mut router = EventRouter::default();
+        let rules = [
+            EventRouteRule {
+                message_handle: 1,
+                match_kind: EVENT_MATCH_FIELD_U32,
+                field_offset: 12,
+                match_value: 10,
+            },
+            EventRouteRule {
+                message_handle: 1,
+                match_kind: EVENT_MATCH_BLOCK_TAG_AT_U32,
+                field_offset: 12,
+                match_value: cactus_tag,
+            },
+        ];
+        let route_id = router.register_system_routes(
+            &bus,
+            local_handles.clone(),
+            &local_to_global_msg,
+            &local_to_global_comp,
+            &block_tags,
+            EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            Some(&rules),
+        );
+        let unresolved_rules = [EventRouteRule {
+            message_handle: 1,
+            match_kind: EVENT_MATCH_FIELD_U32,
+            field_offset: 12,
+            match_value: INVALID_BLOCK_ID as u64,
+        }];
+        let unresolved_route_id = router.register_system_routes(
+            &bus,
+            local_handles.clone(),
+            &local_to_global_msg,
+            &local_to_global_comp,
+            &block_tags,
+            EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            Some(&unresolved_rules),
+        );
+
+        router.ensure_routed_from_bus(&bus);
+        assert!(!router.has_pending(route_id));
+        assert!(!router.has_pending(unresolved_route_id));
+
+        let dirt_broken = vox_mod_abi::BlockChangedMessage {
+            old_block_id: 2,
+            ..Default::default()
+        };
+        bus.push_current(block_broken_global, bytemuck::bytes_of(&dirt_broken));
+        router.ensure_routed_from_bus(&bus);
+        assert!(!router.has_pending(route_id));
+        assert!(!router.has_pending(unresolved_route_id));
+
+        let cactus_bottom = vox_mod_abi::BlockChangedMessage {
+            x: 1,
+            old_block_id: 10,
+            ..Default::default()
+        };
+        let cactus_top = vox_mod_abi::BlockChangedMessage {
+            x: 2,
+            old_block_id: 11,
+            ..Default::default()
+        };
+        bus.push_current(block_broken_global, bytemuck::bytes_of(&cactus_bottom));
+        bus.push_current(block_broken_global, bytemuck::bytes_of(&cactus_top));
+        router.ensure_routed_from_bus(&bus);
+        assert_eq!(router.inbox(route_id), &[1, 2]);
+        assert!(!router.has_pending(unresolved_route_id));
+
+        let mut packed = vec![0u8; 256];
+        let written = bus.pack_selected_records(router.inbox(route_id), &local_handles, &mut packed);
+        assert_eq!(written, 2 * (size_of::<EventRecordHeader>() + 24));
+    }
+
+    #[test]
+    fn event_router_entity_has_component_matches_only_entities_with_component() {
+        let mut world = World::new();
+        let registry = ComponentRegistry::with_native_components(&mut world);
+        let target_entity = world.spawn(Transform::default()).id();
+        let other_entity = world.spawn_empty().id();
+        let transform_reg = registry.get_by_name(COMPONENT_TRANSFORM).unwrap().clone();
+
+        let mut bus = DynamicMessageBus::default();
+        let custom_msg = bus.register_or_resolve("test:entity_hit", 8, 8).unwrap();
+        let mut local_to_global_msg = HashMap::new();
+        local_to_global_msg.insert(1, custom_msg);
+        let mut local_to_global_comp = HashMap::new();
+        local_to_global_comp.insert(7, transform_reg);
+
+        let mut router = EventRouter::default();
+        let rules = [EventRouteRule {
+            message_handle: 1,
+            match_kind: EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64,
+            field_offset: 0,
+            match_value: 7,
+        }];
+        let route_id = router.register_system_routes(
+            &bus,
+            vec![(1, custom_msg)],
+            &local_to_global_msg,
+            &local_to_global_comp,
+            &HashMap::new(),
+            EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            Some(&rules),
+        );
+
+        bus.push_current(custom_msg, &other_entity.to_bits().to_le_bytes());
+        bus.push_current(custom_msg, &target_entity.to_bits().to_le_bytes());
+        router.route_entity_rules(&bus, &world);
+        assert_eq!(router.inbox(route_id), &[1]);
     }
 }

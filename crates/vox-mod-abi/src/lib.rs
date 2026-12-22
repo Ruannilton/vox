@@ -6,8 +6,18 @@ use bytemuck::{Pod, Zeroable};
 
 pub const ABI_VERSION: u32 = 1;
 pub const MAX_QUERY_COLUMNS: usize = 16;
+pub const MAX_EVENT_ROUTE_RULES: usize = 64;
 pub const SCRATCH_ALIGNMENT: usize = 16;
 pub const CMD_ALIGNMENT: usize = 8;
+
+pub const EVENT_MATCH_ANY: u16 = 0;
+pub const EVENT_MATCH_FIELD_U32: u16 = 1;
+pub const EVENT_MATCH_FIELD_U64: u16 = 2;
+pub const EVENT_MATCH_BLOCK_TAG_AT_U32: u16 = 3;
+pub const EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64: u16 = 4;
+
+/// Bit 0: executar sistema apenas quando houver eventos roteados compatíveis no frame.
+pub const EVENT_ROUTE_FLAG_REACTIVE_ONLY: u32 = 1 << 0;
 
 pub const VOX_REFLECT_SECTION_NAME: &str = "vox_reflect";
 pub const VOX_REFLECT_MAGIC: [u8; 4] = *b"VXRF";
@@ -168,6 +178,15 @@ pub struct CommandHeader {
 pub struct EventRecordHeader {
     pub message_handle: u32,
     pub payload_len: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct EventRouteRule {
+    pub message_handle: u32,
+    pub match_kind: u16,
+    pub field_offset: u16,
+    pub match_value: u64,
 }
 
 #[repr(C)]
@@ -377,6 +396,8 @@ const _: () = assert!(size_of::<BatchHeader>() == 272);
 const _: () = assert!(size_of::<CommandHeader>() == 24);
 const _: () = assert!(align_of::<CommandHeader>() == 8);
 const _: () = assert!(size_of::<EventRecordHeader>() == 8);
+const _: () = assert!(size_of::<EventRouteRule>() == 16);
+const _: () = assert!(align_of::<EventRouteRule>() == 8);
 const _: () = assert!(size_of::<VoxelCoordBatchEntry>() == 16);
 const _: () = assert!(size_of::<BlockChangedMessage>() == 24);
 const _: () = assert!(size_of::<ChunkLifecycleMessage>() == 16);
@@ -408,6 +429,17 @@ const _: () = assert!(size_of::<AbiMobHerbivoreAi>() == 40);
 const _: () = assert!(align_of::<AbiMobHerbivoreAi>() == 8);
 const _: () = assert!(size_of::<AbiStructureInstance>() == 28);
 const _: () = assert!(align_of::<AbiStructureInstance>() == 4);
+
+pub const fn fnv1a_64_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        hash ^= bytes[index] as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
+        index += 1;
+    }
+    hash
+}
 
 #[cfg(test)]
 mod tests {
@@ -447,5 +479,15 @@ mod tests {
         assert_eq!(offset_of!(AbiMobHerbivoreAi, perception_radius), 8);
         assert_eq!(offset_of!(AbiMobHerbivoreAi, grazed_replacement_block_id), 36);
         assert_eq!(offset_of!(AbiStructureInstance, anchor), 16);
+
+        assert_eq!(size_of::<EventRouteRule>(), 16);
+        assert_eq!(align_of::<EventRouteRule>(), 8);
+        assert_eq!(offset_of!(EventRouteRule, match_kind), 4);
+        assert_eq!(offset_of!(EventRouteRule, field_offset), 6);
+        assert_eq!(offset_of!(EventRouteRule, match_value), 8);
+
+        assert_eq!(fnv1a_64_hash(b""), 0xcbf2_9ce4_8422_2325u64);
+        assert_eq!(fnv1a_64_hash(b"cactus"), fnv1a_64_hash("cactus".as_bytes()));
+        assert_ne!(fnv1a_64_hash(b"cactus"), fnv1a_64_hash(b"edible_grass"));
     }
 }

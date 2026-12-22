@@ -55,6 +55,13 @@ echo.
 echo Compilando ferramentas de mods e .vpack (VS-33)...
 odin build .\tools\vox_mod -out:./bin/vox-mod.exe || exit /b 1
 odin build .\tools\vox_pack -out:./bin/vox-pack.exe || exit /b 1
+if exist ".\mods\core\.vox-projects\rust\unified\ecs_core\Cargo.toml" (
+    echo [BUILD] core.wasm (ECS unificado)
+    set "CARGO_TARGET_DIR=%CD%\mods\core\.vox-projects\rust\target"
+    "%CARGO_EXE%" build --manifest-path ".\mods\core\.vox-projects\rust\unified\ecs_core\Cargo.toml" --target wasm32-unknown-unknown --release || exit /b 1
+    set "CARGO_TARGET_DIR="
+    copy /Y ".\mods\core\.vox-projects\rust\target\wasm32-unknown-unknown\release\vox_ecs_core.wasm" ".\mods\core\ecs\core.wasm" >nul || exit /b 1
+)
 .\bin\vox-mod.exe .\mods\core -o .\bin\mods\core.vmod || exit /b 1
 .\bin\vox-pack.exe .\bin\mods\core.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json || exit /b 1
 

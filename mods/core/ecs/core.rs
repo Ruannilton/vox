@@ -1,8 +1,7 @@
 use vox_mod_sdk::{
     export_mod, log, voxel, App, BlockBrokenMessage, Commands, Component, DynamicVoxelLight,
     EntityId, LastSimulatedTick, MessageReader, MessageWriter, Pod, Query, Res, Stage,
-    StructureVoxelBrokenMessage, Time, VoxelBlockId, VoxelPosition, WorldInfo, Zeroable,
-    INVALID_BLOCK_ID, INVALID_STRUCTURE_ID,
+    StructureVoxelBrokenMessage, Time, VoxelPosition, WorldInfo, Zeroable, INVALID_BLOCK_ID,
 };
 
 const CACTO_STRUCTURE_NAME: &str = "core:cacto";
@@ -23,21 +22,82 @@ pub struct TorchFuel {
     pub depleted_block_id: u32,
 }
 
-fn init(app: &mut App) {
-    app.register_component::<VoxelPosition>();
-    app.register_component::<VoxelBlockId>();
-    app.register_component::<LastSimulatedTick>();
-    app.register_component::<DynamicVoxelLight>();
-    app.register_component::<TorchFuel>();
+impl Default for TorchFuel {
+    fn default() -> Self {
+        Self {
+            remaining: 3600.0f32,
+            capacity: 3600.0f32,
+            burn_rate_per_tick: 1.0f32,
+            low_fuel_threshold: 0.25f32,
+            min_light_scale: 0.2f32,
+            depleted_block_id: 0u32,
+        }
+    }
+}
 
-    app.register_message::<StructureVoxelBrokenMessage>();
-    app.register_message::<BlockBrokenMessage>();
+fn cacto_block_break_system(
+    mut query: Query<'_, ()>,
+    mut commands: Commands,
+    reader: MessageReader<BlockBrokenMessage>,
+    mut writer: MessageWriter<BlockBrokenMessage>,
+    time: Res<Time>,
+) {
+    let _ = (&mut query, &mut writer, &time);
+    let cactus_bottom_block_id =
+        voxel::resolve_block(CACTUS_BOTTOM_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
+    let cactus_top_block_id =
+        voxel::resolve_block(CACTUS_TOP_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
+    for message in reader.iter() {
+        let event = message.0;
+        break_cactus_column_above(
+            event.x,
+            event.y,
+            event.z,
+            cactus_bottom_block_id,
+            cactus_top_block_id,
+            &mut commands,
+        );
+    }
+}
 
-    app.add_system(Stage::FixedSlow, torch_fuel_tick_system);
-    app.add_message_system(Stage::PostFixed, cacto_structure_break_system);
-    app.add_message_system(Stage::PostFixed, cacto_block_break_system);
-    app.add_system(Stage::FixedVerySlow, print_torch_value);
-    log::info("core: modulo ECS unificado carregado");
+fn cacto_structure_break_system(
+    mut query: Query<'_, ()>,
+    mut commands: Commands,
+    reader: MessageReader<StructureVoxelBrokenMessage>,
+    mut writer: MessageWriter<StructureVoxelBrokenMessage>,
+    time: Res<Time>,
+) {
+    let _ = (&mut query, &mut writer, &time);
+    let cactus_bottom_block_id =
+        voxel::resolve_block(CACTUS_BOTTOM_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
+    let cactus_top_block_id =
+        voxel::resolve_block(CACTUS_TOP_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
+    for message in reader.iter() {
+        let event = message.0;
+        break_cactus_column_above(
+            event.voxel_x,
+            event.voxel_y,
+            event.voxel_z,
+            cactus_bottom_block_id,
+            cactus_top_block_id,
+            &mut commands,
+        );
+    }
+}
+
+fn print_torch_value(
+    mut query: Query<'_, &'static TorchFuel>,
+    mut commands: Commands,
+    time: Res<Time>,
+    world: Res<WorldInfo>,
+) {
+    let _ = (&mut commands, &time, &world);
+    for torch_fuel in query.iter() {
+        log::info(&format!(
+            "core: torch_fuel remaining={:.1}/{:.1}",
+            torch_fuel.remaining, torch_fuel.capacity
+        ));
+    }
 }
 
 fn torch_fuel_tick_system(
@@ -53,8 +113,9 @@ fn torch_fuel_tick_system(
     >,
     mut commands: Commands,
     time: Res<Time>,
-    _world: Res<WorldInfo>,
+    world: Res<WorldInfo>,
 ) {
+    let _ = &world;
     let current_tick = time.tick();
     for (entity, position, fuel, last_tick, light) in query.iter_mut() {
         let elapsed_ticks = current_tick.saturating_sub(last_tick.tick);
@@ -93,65 +154,18 @@ fn torch_fuel_tick_system(
         light.active = 1;
     }
 }
-
-fn cacto_structure_break_system(
-    _query: Query<'_, ()>,
-    mut commands: Commands,
-    broken_messages: MessageReader<StructureVoxelBrokenMessage>,
-    _writer: MessageWriter<StructureVoxelBrokenMessage>,
-    _time: Res<Time>,
-) {
-    let cacto_structure_id =
-        voxel::resolve_structure(CACTO_STRUCTURE_NAME).unwrap_or(INVALID_STRUCTURE_ID);
-    if cacto_structure_id == INVALID_STRUCTURE_ID {
-        return;
-    }
-    let cactus_bottom_block_id =
-        voxel::resolve_block(CACTUS_BOTTOM_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
-    let cactus_top_block_id =
-        voxel::resolve_block(CACTUS_TOP_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
-    for message in broken_messages.iter() {
-        let event = message.0;
-        if event.structure_id != cacto_structure_id {
-            continue;
-        }
-        break_cactus_column_above(
-            event.voxel_x,
-            event.voxel_y,
-            event.voxel_z,
-            cactus_bottom_block_id,
-            cactus_top_block_id,
-            &mut commands,
-        );
-    }
-}
-
-fn cacto_block_break_system(
-    _query: Query<'_, ()>,
-    mut commands: Commands,
-    broken_messages: MessageReader<BlockBrokenMessage>,
-    _writer: MessageWriter<BlockBrokenMessage>,
-    _time: Res<Time>,
-) {
-    let cactus_bottom_block_id =
-        voxel::resolve_block(CACTUS_BOTTOM_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
-    let cactus_top_block_id =
-        voxel::resolve_block(CACTUS_TOP_BLOCK_NAME).unwrap_or(INVALID_BLOCK_ID);
-    for message in broken_messages.iter() {
-        let event = message.0;
-        if event.old_block_id != cactus_bottom_block_id && event.old_block_id != cactus_top_block_id
-        {
-            continue;
-        }
-        break_cactus_column_above(
-            event.x,
-            event.y,
-            event.z,
-            cactus_bottom_block_id,
-            cactus_top_block_id,
-            &mut commands,
-        );
-    }
+fn init(app: &mut App) {
+    app.register_component::<DynamicVoxelLight>();
+    app.register_component::<LastSimulatedTick>();
+    app.register_component::<TorchFuel>();
+    app.register_component::<VoxelPosition>();
+    app.register_message::<BlockBrokenMessage>();
+    app.register_message::<StructureVoxelBrokenMessage>();
+    app.on_event::<BlockBrokenMessage>().for_blocks(&["core:cactus_bottom", "core:cactus_top"]).run(cacto_block_break_system);
+    app.on_event::<StructureVoxelBrokenMessage>().for_structure("core:cacto").run(cacto_structure_break_system);
+    app.add_system(Stage::FixedVerySlow, print_torch_value);
+    app.add_system(Stage::FixedSlow, torch_fuel_tick_system);
+    log::info("core: modulo ECS inicializado");
 }
 
 fn compute_fuel_light_scale(fuel_ratio: f32, low_fuel_threshold: f32, min_light_scale: f32) -> f32 {
@@ -187,16 +201,5 @@ fn break_cactus_column_above(
     }
 }
 
-fn print_torch_value(
-    mut query: Query<'_, &'static TorchFuel>,
-    mut commands: Commands,
-    time: Res<Time>,
-    world: Res<WorldInfo>,
-) {
-    let _ = (&mut commands, &time, &world);
-    for torch_fuel in query.iter() { 
-        log::info("torch");
-    }
-}
-
 export_mod!(init);
+
