@@ -1,4 +1,9 @@
 static const float GI_WEIGHT_CLAMP = 32.0;
+static const uint GUIDE_BLOCK_ID_DYNAMIC_ENTITY = 4095u;
+
+bool is_dynamic_entity_guide(uint block_id) {
+    return (block_id & 0xFFFu) == GUIDE_BLOCK_ID_DYNAMIC_ENTITY;
+}
 
 float2 guide_sign_not_zero(float2 value) {
     return float2(value.x >= 0.0 ? 1.0 : -1.0, value.y >= 0.0 ? 1.0 : -1.0);

@@ -170,7 +170,8 @@ float3 shade_surface(
     bool allow_ray_shadows
 ) {
     uint render_flags = light_globals.counts.z;
-    float3 emission = global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
+    bool is_dynamic_entity = is_dynamic_entity_guide(block_id);
+    float3 emission = is_dynamic_entity ? float3(0.0) : global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
     if ((render_flags & RENDER_FLAG_LIT) == 0u) {
         if (light_globals.counts.y == 0u) {
             return albedo + emission;
@@ -200,7 +201,7 @@ float3 shade_surface(
     if (light_globals.counts.y == 1u) return float3(sun_visibility);
     float3 sun = light_globals.sun_color.rgb * normal_dot_sun * sun_visibility;
 
-    float ao = (render_flags & RENDER_FLAG_VOXEL_AO) != 0u
+    float ao = (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u)
         ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
         : 1.0;
     if (light_globals.counts.y == 2u) return float3(ao);

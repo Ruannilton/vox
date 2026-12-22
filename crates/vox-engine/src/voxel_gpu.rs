@@ -19,7 +19,8 @@ use crate::voxel_types::{
     LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON,
     LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
     LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
-    MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate,
+    MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_PROXY_INSTANCES,
+    MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, MobProxyInstance,
     NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
     SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
     TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
@@ -93,6 +94,8 @@ pub struct VoxelGpu {
     pub hiz_globals_ubo: GpuBuffer,
     pub hiz_globals_alignment: vk::DeviceSize,
     pub hiz_rejected_dummy: GpuBuffer,
+    pub mob_proxy_instances: GpuBuffer,
+    pub mob_proxy_instance_capacity: usize,
     pub albedo_palette: GpuImage,
     pub albedo_mip_levels: u32,
     pub pbr_dummy: GpuImage,
@@ -106,6 +109,8 @@ pub struct VoxelGpu {
     pub heavy_shader_module: vk::ShaderModule,
     pub lod_shader_module: vk::ShaderModule,
     pub light_shader_module: vk::ShaderModule,
+    pub mob_proxy_shader_module: vk::ShaderModule,
+    pub mob_proxy_pipeline_layout: vk::PipelineLayout,
     pub worldgen_columns_pipeline: vk::Pipeline,
     pub generation_pipeline: vk::Pipeline,
     pub worldgen_probe_pipeline: vk::Pipeline,
@@ -138,6 +143,7 @@ pub struct VoxelGpu {
     pub coarse_mesh_pipeline: vk::Pipeline,
     pub coarse_mesh_p2_pipeline: vk::Pipeline,
     pub composite_pipelines: [vk::Pipeline; 3],
+    pub mob_proxy_pipeline: vk::Pipeline,
     pub compute_command_pool: vk::CommandPool,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_pool: vk::CommandPool,
@@ -693,6 +699,16 @@ impl VoxelGpu {
                 | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
 
+        let mob_proxy_buffer_size =
+            ((config.frames_in_flight as usize) * MAX_MOB_PROXY_INSTANCES * size_of::<MobProxyInstance>())
+                as vk::DeviceSize;
+        let mob_proxy_instances = GpuBuffer::create_host_sequential(
+            gpu,
+            mob_proxy_buffer_size,
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+
         let mut voxel_gpu = Self {
             scratch,
             generation_jobs,
@@ -760,6 +776,8 @@ impl VoxelGpu {
             hiz_globals_ubo,
             hiz_globals_alignment: alignment,
             hiz_rejected_dummy,
+            mob_proxy_instances,
+            mob_proxy_instance_capacity: MAX_MOB_PROXY_INSTANCES,
             albedo_palette: GpuImage::default(),
             albedo_mip_levels: 1,
             pbr_dummy: GpuImage::default(),
@@ -773,6 +791,8 @@ impl VoxelGpu {
             heavy_shader_module: vk::ShaderModule::null(),
             lod_shader_module: vk::ShaderModule::null(),
             light_shader_module: vk::ShaderModule::null(),
+            mob_proxy_shader_module: vk::ShaderModule::null(),
+            mob_proxy_pipeline_layout: vk::PipelineLayout::null(),
             worldgen_columns_pipeline: vk::Pipeline::null(),
             generation_pipeline: vk::Pipeline::null(),
             worldgen_probe_pipeline: vk::Pipeline::null(),
@@ -805,6 +825,7 @@ impl VoxelGpu {
             coarse_mesh_pipeline: vk::Pipeline::null(),
             coarse_mesh_p2_pipeline: vk::Pipeline::null(),
             composite_pipelines: [vk::Pipeline::null(); 3],
+            mob_proxy_pipeline: vk::Pipeline::null(),
             compute_command_pool,
             compute_command_buffers,
             coarse_command_pool,
@@ -893,6 +914,7 @@ impl VoxelGpu {
                 }
             }
             for pipeline in [
+                &mut self.mob_proxy_pipeline,
                 &mut self.coarse_mesh_p2_pipeline,
                 &mut self.coarse_mesh_pipeline,
                 &mut self.heavy_mesh_p2_pipeline,
@@ -931,6 +953,7 @@ impl VoxelGpu {
                 }
             }
             for module in [
+                &mut self.mob_proxy_shader_module,
                 &mut self.light_shader_module,
                 &mut self.lod_shader_module,
                 &mut self.heavy_shader_module,
@@ -943,6 +966,11 @@ impl VoxelGpu {
                     gpu.device.destroy_shader_module(*module, None);
                     *module = vk::ShaderModule::null();
                 }
+            }
+            if self.mob_proxy_pipeline_layout != vk::PipelineLayout::null() {
+                gpu.device
+                    .destroy_pipeline_layout(self.mob_proxy_pipeline_layout, None);
+                self.mob_proxy_pipeline_layout = vk::PipelineLayout::null();
             }
             if self.worldgen_probe_fence != vk::Fence::null() {
                 gpu.device.destroy_fence(self.worldgen_probe_fence, None);
@@ -975,6 +1003,7 @@ impl VoxelGpu {
         self.pbr_dummy.destroy(gpu);
         self.albedo_palette.destroy(gpu);
 
+        self.mob_proxy_instances.destroy(gpu);
         self.hiz_rejected_dummy.destroy(gpu);
         self.hiz_globals_ubo.destroy(gpu);
         self.rt_globals_ubo.destroy(gpu);

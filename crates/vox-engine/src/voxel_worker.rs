@@ -452,7 +452,7 @@ fn service_completions(
                             CHUNK_VOXEL_COUNT,
                         )
                     };
-                    shared.mirror.lock().materialize_from_ring(
+                    shared.mirror.write().materialize_from_ring(
                         task.coordinate,
                         task.generation,
                         task.mirror_ring_slot,
@@ -1206,7 +1206,7 @@ fn mirror_update_bubble(
 ) {
     let sim_radius = state.config.radius_simulation as i32;
     let sim_radius_squared = (sim_radius as i64) * (sim_radius as i64);
-    let mut mirror = shared.mirror.lock();
+    let mut mirror = shared.mirror.write();
     let to_forget: Vec<ChunkCoordinate> = mirror
         .pages
         .keys()
@@ -1246,7 +1246,7 @@ fn mirror_update_bubble(
 }
 
 fn mirror_service_retries(shared: &VoxelEngineShared, state: &mut WorkerState) {
-    let mut mirror = shared.mirror.lock();
+    let mut mirror = shared.mirror.write();
     if mirror.pending_retry_count.load(Ordering::Acquire) == 0 {
         return;
     }
@@ -1281,7 +1281,7 @@ fn drain_physics_mirror_requests(shared: &VoxelEngineShared, state: &mut WorkerS
         }
         std::mem::take(&mut *guard)
     };
-    let mut mirror = shared.mirror.lock();
+    let mut mirror = shared.mirror.write();
     for coord in requests {
         if mirror.pages.contains_key(&coord) {
             continue;
@@ -1422,7 +1422,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     }
 
     if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
-        let mut mirror = shared.mirror.lock();
+        let mut mirror = shared.mirror.write();
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         for (chunk, world_voxel, block_id) in staged_mirror_updates {
             let old_block_id = mirror

@@ -154,7 +154,7 @@ bool try_temporal_reservoir_reuse(
     uint previous_block_id;
     float3 previous_normal;
     unpack_guide_normal_block(prev_packed, previous_normal, previous_block_id);
-    if (previous_block_id == 0u || dot(surface_normal, previous_normal) <= 0.9) {
+    if (previous_block_id == 0u || is_dynamic_entity_guide(previous_block_id) || dot(surface_normal, previous_normal) <= 0.9) {
         return false;
     }
     float prev_depth = prev_depth_image.Load(int3(previous_pixel, 0));

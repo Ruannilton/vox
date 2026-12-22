@@ -1,0 +1,817 @@
+use std::collections::HashMap;
+
+use bevy_ecs::prelude::{
+    Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
+};
+use glam::Vec3;
+
+use crate::ecs::{FixedTimeAccumulator, PreviousTransform, Transform, Velocity};
+use crate::physics::JUMP_HEIGHT_VOXELS;
+use crate::physics_world::{
+    CharacterControllerConfig, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y, PhysicsWorld,
+    VoxelColliderCache,
+};
+use crate::tick_schedule::SimulationClock;
+use crate::voxel_assets::VoxelAssets;
+use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_mirror::MirrorPageState;
+use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
+use crate::wasm_ecs_runtime::MirrorHandle;
+
+pub const MOB_ACTION_IDLE: u8 = 0;
+pub const MOB_ACTION_WANDER: u8 = 1;
+pub const MOB_ACTION_GRAZE: u8 = 2;
+pub const MOB_ACTION_FLEE: u8 = 3;
+
+pub const MOB_STAGE_SEEKING: u8 = 0;
+pub const MOB_STAGE_MOVING: u8 = 1;
+pub const MOB_STAGE_EXECUTING: u8 = 2;
+
+pub const MOB_SPECIES_HERBIVORE_ID: u16 = 0;
+pub const MOB_DEFAULT_MAX_ACTIVE: usize = 8;
+
+pub const MOB_COLOR_IDLE: u32 = 0xFF88_AA77;
+pub const MOB_COLOR_WANDER: u32 = 0xFF44_BB66;
+pub const MOB_COLOR_GRAZE: u32 = 0xFF33_CCEE;
+pub const MOB_COLOR_FLEE: u32 = 0xFF33_44EE;
+pub const MOB_COLOR_FROZEN: u32 = 0xFF88_8888;
+pub const MOB_HEADING_COLOR: u32 = 0xFF22_22FF;
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MobSpeciesId(pub u16);
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MobLocomotion {
+    pub desired_velocity_xz: [f32; 2],
+    pub velocity: Vec3,
+    pub yaw_radians: f32,
+    pub grounded: bool,
+    pub frozen: bool,
+    pub jump_requested: bool,
+    pub max_step_up: f32,
+    pub min_step_width: f32,
+    pub snap_to_ground: f32,
+    pub half_extents: Vec3,
+}
+
+impl Default for MobLocomotion {
+    fn default() -> Self {
+        Self {
+            desired_velocity_xz: [0.0, 0.0],
+            velocity: Vec3::ZERO,
+            yaw_radians: 0.0,
+            grounded: false,
+            frozen: false,
+            jump_requested: false,
+            max_step_up: 1.05,
+            min_step_width: 0.25,
+            snap_to_ground: 0.5,
+            half_extents: Vec3::new(0.45, 0.55, 0.45),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MobVitals {
+    pub health: f32,
+    pub hunger: f32,
+    pub fear: f32,
+    pub energy: f32,
+    pub ai_phase: u16,
+    pub reserved: u16,
+}
+
+impl Default for MobVitals {
+    fn default() -> Self {
+        Self {
+            health: 1.0,
+            hunger: 0.35,
+            fear: 0.0,
+            energy: 1.0,
+            ai_phase: 0,
+            reserved: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MobBrainState {
+    pub active_action: u8,
+    pub sub_stage: u8,
+    pub reserved: u16,
+    pub action_timer: f32,
+    pub hysteresis_bonus: f32,
+    pub target_voxel: [i32; 3],
+    pub has_target_voxel: u32,
+    pub target_entity_bits: u64,
+}
+
+impl Default for MobBrainState {
+    fn default() -> Self {
+        Self {
+            active_action: MOB_ACTION_IDLE,
+            sub_stage: MOB_STAGE_SEEKING,
+            reserved: 0,
+            action_timer: 0.0,
+            hysteresis_bonus: 0.25,
+            target_voxel: [0; 3],
+            has_target_voxel: 0,
+            target_entity_bits: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PathStatus {
+    #[default]
+    Idle,
+    Pending,
+    Ready,
+    Unreachable,
+}
+
+#[derive(Component, Clone, Debug, Default)]
+pub struct MobNavigation {
+    pub waypoints: Vec<[i32; 3]>,
+    pub current_waypoint: usize,
+    pub path_status: PathStatus,
+    pub pending_goal: Option<[i32; 3]>,
+    pub replan_cooldown_ticks: u32,
+    pub edge_blocked_ticks: u32,
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct MobAnimationIntent {
+    pub action_id: u8,
+    pub sub_stage: u8,
+    pub grounded: u8,
+    pub frozen: u8,
+    pub speed_ratio: f32,
+    pub look_target: [f32; 3],
+    pub has_look_target: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct MobSpeciesSpec {
+    pub id: u16,
+    pub name: String,
+    pub half_extents: Vec3,
+    pub walk_speed: f32,
+    pub flee_speed: f32,
+    pub max_step_up: u8,
+    pub max_safe_drop: u8,
+    pub perception_radius: i32,
+    pub flee_trigger_distance: f32,
+    pub flee_safe_distance: f32,
+    pub edible_block_ids: Vec<u16>,
+    pub grazed_replacement_block_id: u32,
+    pub base_color_rgba: u32,
+    pub hysteresis_bonus: f32,
+    pub hunger_decay_per_second: f32,
+    pub graze_duration_seconds: f32,
+    pub graze_satiety_gain: f32,
+}
+
+#[derive(Resource, Clone, Debug)]
+pub struct MobSpeciesCatalog {
+    species: Vec<MobSpeciesSpec>,
+}
+
+impl Default for MobSpeciesCatalog {
+    fn default() -> Self {
+        Self {
+            species: vec![MobSpeciesSpec {
+                id: MOB_SPECIES_HERBIVORE_ID,
+                name: "core:herbivore_pilot".to_owned(),
+                half_extents: Vec3::new(0.45, 0.55, 0.45),
+                walk_speed: 2.8,
+                flee_speed: 5.2,
+                max_step_up: 1,
+                max_safe_drop: 3,
+                perception_radius: 12,
+                flee_trigger_distance: 6.5,
+                flee_safe_distance: 11.0,
+                edible_block_ids: Vec::new(),
+                grazed_replacement_block_id: 0,
+                base_color_rgba: MOB_COLOR_IDLE,
+                hysteresis_bonus: 0.28,
+                hunger_decay_per_second: 0.03,
+                graze_duration_seconds: 2.0,
+                graze_satiety_gain: 0.55,
+            }],
+        }
+    }
+}
+
+impl MobSpeciesCatalog {
+    pub fn from_assets(assets: &VoxelAssets) -> Self {
+        let mut catalog = Self::default();
+        let mut grass_id = None;
+        let mut dirt_id = None;
+        for (index, name) in assets.block_names.iter().enumerate() {
+            if name == "core:grama" {
+                grass_id = Some(index as u16);
+            } else if name == "core:terra" {
+                dirt_id = Some(index as u32);
+            }
+        }
+        if let Some(herbivore) = catalog.species.first_mut() {
+            if let Some(grass) = grass_id {
+                herbivore.edible_block_ids = vec![grass];
+            }
+            if let Some(dirt) = dirt_id {
+                herbivore.grazed_replacement_block_id = dirt;
+            }
+        }
+        catalog
+    }
+
+    pub fn get(&self, species_id: u16) -> Option<&MobSpeciesSpec> {
+        self.species.get(species_id as usize)
+    }
+
+    pub fn set_edible_blocks(&mut self, species_id: u16, edible: Vec<u16>, replacement: u32) {
+        if let Some(spec) = self.species.get_mut(species_id as usize) {
+            spec.edible_block_ids = edible;
+            spec.grazed_replacement_block_id = replacement;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ReservationEntry {
+    owner: Entity,
+    expires_at_tick: u64,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct VoxelReservationTable {
+    entries: HashMap<[i32; 3], ReservationEntry>,
+}
+
+impl VoxelReservationTable {
+    pub fn try_reserve(
+        &mut self,
+        voxel: [i32; 3],
+        owner: Entity,
+        current_tick: u64,
+        ttl_ticks: u64,
+    ) -> bool {
+        if let Some(existing) = self.entries.get(&voxel)
+            && existing.owner != owner
+            && existing.expires_at_tick > current_tick
+        {
+            return false;
+        }
+        self.entries.insert(
+            voxel,
+            ReservationEntry {
+                owner,
+                expires_at_tick: current_tick.saturating_add(ttl_ticks.max(1)),
+            },
+        );
+        true
+    }
+
+    pub fn release_owner(&mut self, owner: Entity) {
+        self.entries.retain(|_, entry| entry.owner != owner);
+    }
+
+    pub fn prune_expired(&mut self, current_tick: u64) {
+        self.entries
+            .retain(|_, entry| entry.expires_at_tick > current_tick);
+    }
+
+    pub fn owner_of(&self, voxel: [i32; 3], current_tick: u64) -> Option<Entity> {
+        let entry = self.entries.get(&voxel)?;
+        (entry.expires_at_tick > current_tick).then_some(entry.owner)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DormantMobRecord {
+    pub species_id: u16,
+    pub position: Vec3,
+    pub yaw_radians: f32,
+    pub vitals: MobVitals,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct DormantEntityStore {
+    chunks: HashMap<ChunkCoordinate, Vec<DormantMobRecord>>,
+}
+
+impl DormantEntityStore {
+    pub fn chunk_record_count(&self, chunk: ChunkCoordinate) -> usize {
+        self.chunks.get(&chunk).map_or(0, Vec::len)
+    }
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct MobRenderProxyBuffer {
+    pub instances: Vec<MobProxyInstance>,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct MobSpawnerState {
+    pub enabled: bool,
+    pub max_active: usize,
+    pub next_phase: u16,
+    pub seeded_once: bool,
+}
+
+pub(crate) fn spawn_mob_with_commands(
+    commands: &mut Commands,
+    spec: &MobSpeciesSpec,
+    position: Vec3,
+    yaw_radians: f32,
+    vitals: MobVitals,
+) {
+    commands.spawn((
+        MobSpeciesId(spec.id),
+        Transform {
+            position,
+            rotation: Vec3::new(0.0, yaw_radians, 0.0),
+        },
+        PreviousTransform {
+            position,
+            rotation: Vec3::new(0.0, yaw_radians, 0.0),
+        },
+        Velocity::default(),
+        MobLocomotion {
+            yaw_radians,
+            max_step_up: spec.max_step_up as f32 + 0.05,
+            min_step_width: 0.25,
+            snap_to_ground: 0.5,
+            half_extents: spec.half_extents,
+            ..Default::default()
+        },
+        vitals,
+        MobBrainState {
+            hysteresis_bonus: spec.hysteresis_bonus,
+            ..Default::default()
+        },
+        MobNavigation::default(),
+        MobAnimationIntent::default(),
+    ));
+}
+
+pub fn spawn_mob_entity(
+    world: &mut World,
+    species_id: u16,
+    position: Vec3,
+    yaw_radians: f32,
+    vitals: MobVitals,
+) -> Option<Entity> {
+    let spec = world
+        .get_resource::<MobSpeciesCatalog>()?
+        .get(species_id)?
+        .clone();
+    let entity = world
+        .spawn((
+            MobSpeciesId(species_id),
+            Transform {
+                position,
+                rotation: Vec3::new(0.0, yaw_radians, 0.0),
+            },
+            PreviousTransform {
+                position,
+                rotation: Vec3::new(0.0, yaw_radians, 0.0),
+            },
+            Velocity::default(),
+            MobLocomotion {
+                desired_velocity_xz: [0.0, 0.0],
+                velocity: Vec3::ZERO,
+                yaw_radians,
+                grounded: false,
+                frozen: false,
+                jump_requested: false,
+                max_step_up: spec.max_step_up as f32 + 0.05,
+                min_step_width: 0.25,
+                snap_to_ground: 0.5,
+                half_extents: spec.half_extents,
+            },
+            vitals,
+            MobBrainState {
+                hysteresis_bonus: spec.hysteresis_bonus,
+                ..Default::default()
+            },
+            MobNavigation::default(),
+            MobAnimationIntent::default(),
+        ))
+        .id();
+    Some(entity)
+}
+
+pub fn dehydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
+    let mut matching: Vec<(Entity, DormantMobRecord)> = Vec::new();
+    let mut query = world.query::<(Entity, &MobSpeciesId, &Transform, &MobLocomotion, &MobVitals)>();
+    for (entity, &MobSpeciesId(species_id), transform, locomotion, vitals) in query.iter(world) {
+        let entity_chunk = chunk_coordinate_from_world(transform.position.to_array());
+        if entity_chunk == chunk {
+            matching.push((
+                entity,
+                DormantMobRecord {
+                    species_id,
+                    position: transform.position,
+                    yaw_radians: locomotion.yaw_radians,
+                    vitals: *vitals,
+                },
+            ));
+        }
+    }
+    if matching.is_empty() {
+        return;
+    }
+
+    let mut records = Vec::with_capacity(matching.len());
+    for (entity, record) in matching {
+        if let Some(mut reservations) = world.get_resource_mut::<VoxelReservationTable>() {
+            reservations.release_owner(entity);
+        }
+        let _ = world.despawn(entity);
+        records.push(record);
+    }
+    world
+        .resource_mut::<DormantEntityStore>()
+        .chunks
+        .insert(chunk, records);
+}
+
+pub fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
+    let Some(records) = world
+        .resource_mut::<DormantEntityStore>()
+        .chunks
+        .remove(&chunk)
+    else {
+        return;
+    };
+    for record in records {
+        let _ = spawn_mob_entity(
+            world,
+            record.species_id,
+            record.position,
+            record.yaw_radians,
+            record.vitals,
+        );
+    }
+}
+
+pub(crate) fn mob_locomotion_system(
+    fixed_time: Res<FixedTimeAccumulator>,
+    physics_world: Res<PhysicsWorld>,
+    collider_cache: Res<VoxelColliderCache>,
+    mirror_handle: Option<Res<MirrorHandle>>,
+    mut query: Query<(
+        &mut Transform,
+        &mut PreviousTransform,
+        &mut Velocity,
+        &mut MobLocomotion,
+    )>,
+) {
+    let _zone = vox_tracy::zone_span("mob_locomotion");
+    let dt = fixed_time.fixed_delta_seconds;
+    let Some(mirror_handle) = mirror_handle else {
+        return;
+    };
+    let mirror = mirror_handle.0.read();
+
+    for (mut transform, mut previous, mut velocity_comp, mut locomotion) in &mut query {
+        previous.position = transform.position;
+        previous.rotation = transform.rotation;
+
+        let half_extents = locomotion.half_extents;
+        let desired_x = locomotion.desired_velocity_xz[0];
+        let desired_z = locomotion.desired_velocity_xz[1];
+        let margin = Vec3::splat(0.25);
+        let body_min = transform.position - half_extents;
+        let body_max = transform.position + half_extents;
+        let check_min = body_min
+            + Vec3::new(
+                (desired_x * dt).min(0.0),
+                (locomotion.velocity.y * dt).min(-0.5),
+                (desired_z * dt).min(0.0),
+            )
+            - margin;
+        let check_max = body_max
+            + Vec3::new(
+                (desired_x * dt).max(0.0),
+                (locomotion.velocity.y * dt).max(0.5),
+                (desired_z * dt).max(0.0),
+            )
+            + margin;
+
+        let (ready, _) = collider_cache.is_aabb_ready(&mirror, check_min, check_max);
+        if !ready {
+            locomotion.frozen = true;
+            locomotion.velocity = Vec3::ZERO;
+            velocity_comp.linear = Vec3::ZERO;
+            continue;
+        }
+        locomotion.frozen = false;
+
+        let mut jumping_this_step = false;
+        if locomotion.jump_requested {
+            locomotion.jump_requested = false;
+            if locomotion.grounded {
+                locomotion.velocity.y = (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
+                locomotion.grounded = false;
+                jumping_this_step = true;
+            }
+        }
+
+        locomotion.velocity.x = desired_x;
+        locomotion.velocity.z = desired_z;
+        locomotion.velocity.y =
+            (locomotion.velocity.y + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
+
+        let config = CharacterControllerConfig {
+            max_step_up: locomotion.max_step_up,
+            min_step_width: locomotion.min_step_width,
+            snap_to_ground: locomotion.snap_to_ground,
+        };
+        let move_result = physics_world.move_character_cuboid_with_config(
+            dt,
+            transform.position,
+            half_extents,
+            locomotion.velocity * dt,
+            jumping_this_step,
+            None,
+            config,
+        );
+        transform.position += move_result.translation;
+        transform.rotation.y = locomotion.yaw_radians;
+        locomotion.grounded = move_result.grounded;
+        if move_result.grounded && locomotion.velocity.y < 0.0 {
+            locomotion.velocity.y = 0.0;
+        }
+        velocity_comp.linear = locomotion.velocity;
+    }
+}
+
+pub(crate) fn extract_mob_render_proxies_system(
+    fixed_time: Res<FixedTimeAccumulator>,
+    mut out_buffer: ResMut<MobRenderProxyBuffer>,
+    query: Query<(
+        &Transform,
+        &PreviousTransform,
+        &MobLocomotion,
+        &MobBrainState,
+    )>,
+) {
+    let _zone = vox_tracy::zone_span("mob_proxy_extract");
+    let alpha = fixed_time.render_alpha;
+    out_buffer.instances.clear();
+    for (transform, previous, locomotion, brain) in &query {
+        if out_buffer.instances.len() >= MAX_MOB_PROXY_INSTANCES {
+            break;
+        }
+        let interpolated = previous.position.lerp(transform.position, alpha);
+        let body_color = if locomotion.frozen {
+            MOB_COLOR_FROZEN
+        } else {
+            match brain.active_action {
+                MOB_ACTION_WANDER => MOB_COLOR_WANDER,
+                MOB_ACTION_GRAZE => MOB_COLOR_GRAZE,
+                MOB_ACTION_FLEE => MOB_COLOR_FLEE,
+                _ => MOB_COLOR_IDLE,
+            }
+        };
+        out_buffer.instances.push(MobProxyInstance {
+            center_world: interpolated.to_array(),
+            yaw_radians: locomotion.yaw_radians,
+            half_extents: locomotion.half_extents.to_array(),
+            body_color_rgba: body_color,
+            heading_color_rgba: MOB_HEADING_COLOR,
+            flags: u32::from(locomotion.frozen),
+            reserved: [0; 6],
+        });
+    }
+}
+
+pub(crate) fn mob_pilot_spawner_system(
+    mut commands: Commands,
+    clock: Res<SimulationClock>,
+    catalog: Res<MobSpeciesCatalog>,
+    collider_cache: Res<VoxelColliderCache>,
+    mirror_handle: Option<Res<MirrorHandle>>,
+    mut spawner: ResMut<MobSpawnerState>,
+    player_query: Query<&Transform, With<crate::ecs::PlayerTag>>,
+    mob_query: Query<Entity, With<MobSpeciesId>>,
+) {
+    if !spawner.enabled || spawner.seeded_once {
+        return;
+    }
+    let Some(mirror_handle) = mirror_handle else {
+        return;
+    };
+    let Some(player_transform) = player_query.iter().next() else {
+        return;
+    };
+    let existing = mob_query.iter().count();
+    if existing >= spawner.max_active {
+        spawner.seeded_once = true;
+        return;
+    }
+    let Some(spec) = catalog.get(MOB_SPECIES_HERBIVORE_ID) else {
+        return;
+    };
+
+    let mirror = mirror_handle.0.read();
+    let base_x = player_transform.position.x.floor() as i32;
+    let base_y = player_transform.position.y.floor() as i32;
+    let base_z = player_transform.position.z.floor() as i32;
+    let offsets = [
+        (4, 3),
+        (-4, 3),
+        (4, -4),
+        (-5, -3),
+        (7, 1),
+        (-7, 1),
+        (1, 7),
+        (1, -7),
+    ];
+
+    let mut spawned = 0usize;
+    for &(dx, dz) in &offsets {
+        if existing + spawned >= spawner.max_active {
+            break;
+        }
+        let world_x = base_x + dx;
+        let world_z = base_z + dz;
+        let Some(ground_y) = mirror.column_ground(world_x, world_z, base_y + 12) else {
+            continue;
+        };
+        let chunk = chunk_coordinate_from_world([
+            world_x as f32,
+            (ground_y + 1) as f32,
+            world_z as f32,
+        ]);
+        let materialized = mirror
+            .pages
+            .get(&chunk)
+            .map(|&idx| &mirror.pool[idx])
+            .is_some_and(|page| page.state == MirrorPageState::Materialized);
+        if !materialized || !collider_cache.contains_chunk(chunk) {
+            continue;
+        }
+        let spawn_pos = Vec3::new(
+            world_x as f32 + 0.5,
+            ground_y as f32 + 1.0 + spec.half_extents.y,
+            world_z as f32 + 0.5,
+        );
+        let phase = spawner.next_phase % 6;
+        spawner.next_phase = spawner.next_phase.wrapping_add(1);
+        let vitals = MobVitals {
+            hunger: 0.3 + ((phase as f32) * 0.08),
+            ai_phase: phase,
+            ..Default::default()
+        };
+        let yaw = ((clock.tick as f32) * 0.3 + phase as f32).sin();
+        spawn_mob_with_commands(&mut commands, spec, spawn_pos, yaw, vitals);
+        spawned += 1;
+    }
+    if spawned > 0 {
+        spawner.seeded_once = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bevy_ecs::prelude::Schedule;
+    use parking_lot::RwLock;
+
+    use super::*;
+    use crate::voxel_mirror::{MirrorChunkPage, MirrorManager};
+
+    fn set_solid(page: &mut MirrorChunkPage, x: usize, y: usize, z: usize) {
+        page.solid[z | (x << 5)] |= 1u32 << y;
+        page.ids[y | (z << 5) | (x << 10)] = 1;
+    }
+
+    #[test]
+    fn mob_locomotion_freezes_in_unknown_chunk_and_steps_on_ready_floor() {
+        let mut world = World::new();
+        world.insert_resource(FixedTimeAccumulator::default());
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(PhysicsWorld::new());
+        world.insert_resource(VoxelColliderCache::default());
+
+        let mut mirror = MirrorManager::new(4, 2);
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+
+        let mob = spawn_mob_entity(
+            &mut world,
+            MOB_SPECIES_HERBIVORE_ID,
+            Vec3::new(4.5, 3.0, 4.5),
+            0.0,
+            MobVitals::default(),
+        )
+        .unwrap();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_locomotion_system);
+        schedule.run(&mut world);
+
+        assert!(world.get::<MobLocomotion>(mob).unwrap().frozen);
+        let archetype_before = world.entity(mob).archetype().id();
+
+        mirror = MirrorManager::new(4, 2);
+        let page_idx = mirror.acquire_page([0, 0, 0]).unwrap();
+        {
+            let page = &mut mirror.pool[page_idx];
+            page.state = MirrorPageState::Materialized;
+            page.edit_seq = 1;
+            for x in 0..16 {
+                for z in 0..16 {
+                    set_solid(page, x, 0, z);
+                }
+            }
+        }
+        world.resource_scope(|world, mut cache: bevy_ecs::prelude::Mut<VoxelColliderCache>| {
+            let mut physics = world.resource_mut::<PhysicsWorld>();
+            cache.sync_from_mirror(&mut physics, &mirror, [0, 0, 0], 4);
+            let _ = physics.step(0.0);
+        });
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+
+        let start_y = world.get::<Transform>(mob).unwrap().position.y;
+        schedule.run(&mut world);
+        assert!(!world.get::<MobLocomotion>(mob).unwrap().frozen);
+        assert!(world.get::<Transform>(mob).unwrap().position.y < start_y);
+        assert_eq!(world.entity(mob).archetype().id(), archetype_before);
+    }
+
+    #[test]
+    fn mob_reservation_table_enforces_ttl_and_exclusivity() {
+        let mut world = World::new();
+        let entity_a = world.spawn_empty().id();
+        let entity_b = world.spawn_empty().id();
+        let mut table = VoxelReservationTable::default();
+        let target = [2, 1, 2];
+
+        assert!(table.try_reserve(target, entity_a, 10, 5));
+        assert!(!table.try_reserve(target, entity_b, 12, 5));
+        assert_eq!(table.owner_of(target, 14), Some(entity_a));
+        assert_eq!(table.owner_of(target, 15), None);
+        assert!(table.try_reserve(target, entity_b, 15, 5));
+        table.release_owner(entity_b);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn mob_dormancy_dehydrates_releases_reservations_and_hydrates() {
+        let mut world = World::new();
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(VoxelReservationTable::default());
+        world.insert_resource(DormantEntityStore::default());
+
+        let mob = spawn_mob_entity(
+            &mut world,
+            MOB_SPECIES_HERBIVORE_ID,
+            Vec3::new(5.5, 4.0, 6.5),
+            1.2,
+            MobVitals {
+                hunger: 0.72,
+                ai_phase: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        world
+            .resource_mut::<VoxelReservationTable>()
+            .try_reserve([5, 3, 6], mob, 1, 30);
+
+        dehydrate_mobs_in_chunk(&mut world, [0, 0, 0]);
+        assert!(world.get_entity(mob).is_err());
+        assert!(world.resource::<VoxelReservationTable>().is_empty());
+        assert_eq!(
+            world
+                .resource::<DormantEntityStore>()
+                .chunk_record_count([0, 0, 0]),
+            1
+        );
+
+        hydrate_mobs_in_chunk(&mut world, [0, 0, 0]);
+        let mut query = world.query::<(&MobSpeciesId, &Transform, &MobVitals)>();
+        let restored: Vec<_> = query.iter(&world).collect();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].0.0, MOB_SPECIES_HERBIVORE_ID);
+        assert!((restored[0].2.hunger - 0.72).abs() < 1e-5);
+        assert_eq!(restored[0].2.ai_phase, 3);
+    }
+}

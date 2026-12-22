@@ -964,6 +964,7 @@ impl VoxApp {
             tick: self.total_frames,
             current_time_seconds,
             dynamic_voxel_lights: &dynamic_voxel_lights,
+            mob_proxies: self.ecs.mob_render_proxies(),
         };
 
         let recorded =

@@ -594,7 +594,8 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     GiReservoir selected = curr_sample;
     float selected_p_hat = p_hat_curr;
 
-    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u;
+    bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u
+        && !is_dynamic_entity_guide(block_id);
     if (history_valid) {
         float4 clip = mul(rt_globals.previous_view_projection_matrix, float4(world_position, 1.0));
         if (clip.w > 0.0) {
@@ -612,7 +613,9 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                     uint prev_block_id;
                     float3 prev_normal;
                     unpack_guide_normal_block(prev_packed, prev_normal, prev_block_id);
-                    matched_guide = (prev_block_id == block_id && dot(prev_normal, normal) > GI_NORMAL_MIN_DOT);
+                    matched_guide = (!is_dynamic_entity_guide(prev_block_id)
+                        && prev_block_id == block_id
+                        && dot(prev_normal, normal) > GI_NORMAL_MIN_DOT);
                 } else {
                     float subpixel_x = uv.x * viewport_size.x - float(base_prev_pixel.x) - 0.5;
                     int preferred = (abs(subpixel_x) > 1e-3)

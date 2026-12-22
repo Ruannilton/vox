@@ -15,6 +15,10 @@ float voxel_ray_bias(float3 position, uint block_id) {
 }
 
 float3 compute_voxel_ray_origin(float3 world_position, float3 normal, uint block_id, out int3 own_voxel) {
+    if (is_dynamic_entity_guide(block_id)) {
+        own_voxel = int3(2147483647, 2147483647, 2147483647);
+        return world_position + normal * 0.01;
+    }
     BlockDefinition def = global_block_registry[block_id & 0x7FFFFFFFu];
     bool is_full_cube = (mesh_templates[def.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
     float3 abs_normal = abs(normal);

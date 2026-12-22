@@ -13,7 +13,7 @@ use bevy_ecs::system::{
     IntoSystem, ParamBuilder, QueryParamBuilder, SystemParamBuilder, SystemState,
 };
 use bevy_ecs::world::FilteredEntityMut;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use thiserror::Error;
 use tracing::{error, info, warn};
 use vox_mod_abi::{
@@ -336,7 +336,7 @@ pub struct WasmFrameContext {
 }
 
 #[derive(Resource, Clone)]
-pub struct MirrorHandle(pub Arc<Mutex<MirrorManager>>);
+pub struct MirrorHandle(pub Arc<RwLock<MirrorManager>>);
 
 #[derive(Resource, Clone, Default)]
 pub struct BlockNameLookup(pub Arc<HashMap<String, u32>>);
@@ -394,7 +394,7 @@ struct WasmEcsHostState {
     local_to_global_message: HashMap<u32, u32>,
     flushed_cmd_bytes: Vec<u8>,
     queued_voxel_edits: Vec<([i32; 3], u32)>,
-    mirror: Option<Arc<Mutex<MirrorManager>>>,
+    mirror: Option<Arc<RwLock<MirrorManager>>>,
     block_names: Arc<HashMap<String, u32>>,
     structure_names: Arc<HashMap<String, u32>>,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
@@ -1701,7 +1701,7 @@ fn register_ecs_host_functions(
                 return INVALID_BLOCK_ID;
             };
             mirror
-                .lock()
+                .read()
                 .voxel_get([x, y, z])
                 .map(|sample| u32::from(sample.block_id))
                 .unwrap_or(INVALID_BLOCK_ID)
@@ -1741,7 +1741,7 @@ fn register_ecs_host_functions(
                     .collect()
             };
             let ids: Vec<u32> = {
-                let guard = mirror.lock();
+                let guard = mirror.read();
                 coords_vec
                     .iter()
                     .map(|c| {
@@ -1774,7 +1774,7 @@ fn register_ecs_host_functions(
                 return INVALID_SURFACE_Y;
             };
             mirror
-                .lock()
+                .read()
                 .column_ground(x, z, y_from)
                 .unwrap_or(INVALID_SURFACE_Y)
         },
@@ -2369,7 +2369,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         for (y, block_id) in [(5, 1), (7, 1), (8, 2), (9, 5)] {
             mirror.journal_apply([0, 0, 0], [10, y, 10], block_id, &solid_table);
         }
-        world.insert_resource(MirrorHandle(Arc::new(Mutex::new(mirror))));
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
 
         let mut manager = WasmEcsManager::default();
         manager

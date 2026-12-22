@@ -53,6 +53,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-22 | **Save/serialização persistente de mundo e estruturas** | Persistir edições, estruturas e `pending_chunk_mutations` (`TODO(BLK-22)`) |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Corpos `rapier3d` dinâmicos para sub-estruturas desconectadas (`multiblock_find_disconnected_bfs6`) |
+| BLK-50 | **Mobs Etapa 2: Pipeline visual, rig/malha no `.vmod`/`.vpack` e Asset Baker GPU (`mob-visual-pipeline`)** | Formato agnóstico (`rig.json` + peças `.vmesh`/cuboides com suporte a frames de stop-motion), Asset Baker adaptativo em Rust com cache em `bin/cache/mobs/`, meshlets `single_bone_id`, `BoneTransform` (32 B) / `PoseSSBO` em *rest pose*, compute culling frustum + Hi-Z de 1 fase e sombra de contato (*blob shadow*), evoluindo o passe proxy de `mob-ai-core` |
+| BLK-51 | **Mobs Etapa 3: Animação híbrida, ponte IA→Animação e extensibilidade WASM (`mob-hybrid-animation`)** | Clipes TRS + stop-motion 3D (`packed_frames[2]`), avaliação de pose interpolada + camada procedural (*look-at*, 2-bone IK, *spring*), controlador reativo lendo `MobAnimationIntent`, exposição de componentes POD + `MobSensors` na `vox-mod-abi`/`vox-mod-sdk` com *staggering* no `wasm_ecs_runtime.rs`, e otimizações sob demanda via Tracy (`ActiveMicroPart`, proxies de sombra em `wf_shadow_traverse`); depende de `BLK-50` |
+
+*A Etapa 1 de mobs (comportamental — física multi-mob, A\* 3D time-sliced, Utility AI nativa e proxy de cubos coloridos no Thin G-Buffer) está especificada em `docs/obsidian/especificacoes/mob-ai-core/`.*
 
 ## Observabilidade e Qualidade
 

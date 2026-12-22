@@ -686,7 +686,9 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
 
     float3 final_color;
     if (COMPOSITE_SPEC_VARIANT == 0u) {
-        float3 emission = global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
+        float3 emission = is_dynamic_entity_guide(block_id)
+            ? float3(0.0)
+            : global_block_registry[block_id & 0x7FFFFFFFu].emission_color;
         final_color = light_globals.counts.y == 0u ? (albedo + emission) : float3(0.0);
     } else {
         uint flags = uint(rt_globals.viewport_and_flags.w);
@@ -723,11 +725,13 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
         }
     }
 
-    int3 highlight_voxel;
-    float3 unused_origin = compute_voxel_ray_origin(world_position, normal, block_id, highlight_voxel);
-    if (target_highlight.target_valid != 0u
-        && all(highlight_voxel == target_highlight.target_voxel)) {
-        final_color *= 1.4;
+    if (!is_dynamic_entity_guide(block_id)) {
+        int3 highlight_voxel;
+        float3 unused_origin = compute_voxel_ray_origin(world_position, normal, block_id, highlight_voxel);
+        if (target_highlight.target_valid != 0u
+            && all(highlight_voxel == target_highlight.target_voxel)) {
+            final_color *= 1.4;
+        }
     }
 
     if (light_globals.counts.y == 0u) {

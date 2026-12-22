@@ -185,6 +185,22 @@ pub(crate) fn init_pipelines_and_descriptors(
         )?;
     }
 
+    let mob_proxy_path = shader_dir.join("mob_proxy.spv");
+    voxel_gpu.mob_proxy_shader_module = load_shader_module(&gpu.device, &mob_proxy_path)?;
+    let mob_push_range = [vk::PushConstantRange::default()
+        .stage_flags(vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT)
+        .offset(0)
+        .size(std::mem::size_of::<crate::voxel_types::MobProxyPushConstants>() as u32)];
+    let mob_layout_info =
+        vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&mob_push_range);
+    voxel_gpu.mob_proxy_pipeline_layout =
+        unsafe { gpu.device.create_pipeline_layout(&mob_layout_info, None)? };
+    voxel_gpu.mob_proxy_pipeline = create_mob_proxy_pipeline(
+        gpu,
+        voxel_gpu.mob_proxy_shader_module,
+        voxel_gpu.mob_proxy_pipeline_layout,
+    )?;
+
     create_and_update_descriptor_set(gpu, config, voxel_gpu)?;
     info!("Pipelines e descriptor set do voxel engine criados");
     Ok(())
@@ -308,6 +324,68 @@ pub(crate) fn create_compute_pipeline(
     let pipelines = unsafe {
         gpu.device
             .create_compute_pipelines(vk::PipelineCache::null(), &[create_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
+}
+
+fn create_mob_proxy_pipeline(
+    gpu: &GpuContext,
+    shader_module: vk::ShaderModule,
+    layout: vk::PipelineLayout,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::MESH_EXT)
+            .module(shader_module)
+            .name(c"build_mob_proxy_mesh"),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(shader_module)
+            .name(c"shade_mob_proxy"),
+    ];
+    let gbuffer_formats = [RT_GUIDE_NORMAL_BLOCK_FORMAT, RT_ALBEDO_ROUGHNESS_FORMAT];
+    let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
+        .color_attachment_formats(&gbuffer_formats)
+        .depth_attachment_format(gpu.depth_format);
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(true)
+        .depth_compare_op(vk::CompareOp::GREATER);
+    let blend_attachments = [
+        vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+        vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+    ];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+    let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+        .push_next(&mut rendering_info)
+        .stages(&stages)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(layout);
+    let pipelines = unsafe {
+        gpu.device
+            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])

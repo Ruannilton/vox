@@ -5,7 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ash::vk;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use tracing::info;
 
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
@@ -259,7 +259,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) wake_condvar: Condvar,
     pub(crate) frame_mutex: Mutex<Option<usize>>,
     pub(crate) publish_slots: [Mutex<PublishSnapshotSlot>; PUBLISH_SNAPSHOT_SLOT_COUNT],
-    pub(crate) mirror: Arc<Mutex<MirrorManager>>,
+    pub(crate) mirror: Arc<RwLock<MirrorManager>>,
     pub(crate) edit: Mutex<EditManager>,
     pub(crate) multiblock: Mutex<MultiblockRegistry>,
     pub(crate) solid_table: Arc<Vec<bool>>,
@@ -341,7 +341,7 @@ impl VoxelEngine {
 
         let block_physics_tables = Arc::new(BlockPhysicsTables::from_assets(assets));
         let solid_table = Arc::new(block_physics_tables.solid.clone());
-        let mirror = Arc::new(Mutex::new(MirrorManager::new(
+        let mirror = Arc::new(RwLock::new(MirrorManager::new(
             config.mirror_pages,
             config.mirror_ring_slots,
         )));
@@ -573,7 +573,7 @@ impl VoxelEngine {
         count
     }
 
-    pub(crate) fn mirror(&self) -> &Arc<Mutex<MirrorManager>> {
+    pub(crate) fn mirror(&self) -> &Arc<RwLock<MirrorManager>> {
         &self.shared.mirror
     }
 
@@ -606,7 +606,7 @@ impl VoxelEngine {
     }
 
     pub fn voxel_get(&self, world_voxel: [i32; 3]) -> Option<VoxelSample> {
-        self.shared.mirror.lock().voxel_get(world_voxel)
+        self.shared.mirror.read().voxel_get(world_voxel)
     }
 
     pub fn validate_surface_readback(
@@ -614,7 +614,7 @@ impl VoxelEngine {
     ) -> Result<crate::voxel_mirror::SurfaceReadbackReport, String> {
         self.shared
             .mirror
-            .lock()
+            .read()
             .validate_surface_chunk_readback(&self.shared.solid_table)
     }
 

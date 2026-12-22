@@ -21,6 +21,29 @@ pub const PHYSICS_TERMINAL_VELOCITY_Y: f32 = -60.0;
 pub const VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME: usize = 4;
 const CHUNK_SIZE_I32: i32 = 32;
 
+#[derive(Clone, Copy, Debug)]
+pub struct CharacterControllerConfig {
+    pub max_step_up: f32,
+    pub min_step_width: f32,
+    pub snap_to_ground: f32,
+}
+
+impl CharacterControllerConfig {
+    pub const fn player_default() -> Self {
+        Self {
+            max_step_up: 1.05,
+            min_step_width: 0.25,
+            snap_to_ground: 0.5,
+        }
+    }
+}
+
+impl Default for CharacterControllerConfig {
+    fn default() -> Self {
+        Self::player_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CharacterMoveResult {
     pub translation: Vec3,
@@ -209,17 +232,38 @@ impl PhysicsWorld {
         jumping_this_step: bool,
         exclude_collider: Option<ColliderHandle>,
     ) -> CharacterMoveResult {
+        self.move_character_cuboid_with_config(
+            delta_seconds,
+            center,
+            half_extents,
+            desired_translation,
+            jumping_this_step,
+            exclude_collider,
+            CharacterControllerConfig::player_default(),
+        )
+    }
+
+    pub fn move_character_cuboid_with_config(
+        &self,
+        delta_seconds: f32,
+        center: Vec3,
+        half_extents: Vec3,
+        desired_translation: Vec3,
+        jumping_this_step: bool,
+        exclude_collider: Option<ColliderHandle>,
+        config: CharacterControllerConfig,
+    ) -> CharacterMoveResult {
         let mut controller = KinematicCharacterController::default();
         controller.offset = CharacterLength::Absolute(0.01);
         controller.autostep = Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(1.05),
-            min_width: CharacterLength::Absolute(0.25),
+            max_height: CharacterLength::Absolute(config.max_step_up),
+            min_width: CharacterLength::Absolute(config.min_step_width),
             include_dynamic_bodies: false,
         });
         controller.snap_to_ground = if jumping_this_step {
             None
         } else {
-            Some(CharacterLength::Absolute(0.5))
+            Some(CharacterLength::Absolute(config.snap_to_ground))
         };
         controller.slide = true;
         controller.up = Vector::Y;

@@ -33,6 +33,7 @@ impl ApplicationHandler for VoxApp {
 
         self.ecs
             .load_wasm_mods(&engine_state.voxel_engine, &engine_state.voxel_assets);
+        self.ecs.configure_mob_species(&engine_state.voxel_assets);
         self.spawn_player(&engine_state);
 
         if self.cli.replay_path.is_none() {

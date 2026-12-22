@@ -12,7 +12,15 @@ use crate::config::Config;
 use crate::event_handlers::FrameEventActions;
 use crate::events::{EventBus, EventPayload, EventType};
 use crate::gameplay::GameplayManager;
-use crate::physics::JUMP_HEIGHT_VOXELS;
+use crate::mob::{
+    DormantEntityStore, MOB_SPECIES_HERBIVORE_ID, MobRenderProxyBuffer, MobSpawnerState,
+    MobSpeciesCatalog, MobSpeciesId, MobVitals, VoxelReservationTable, dehydrate_mobs_in_chunk,
+    extract_mob_render_proxies_system, hydrate_mobs_in_chunk, mob_locomotion_system,
+    mob_pilot_spawner_system, spawn_mob_with_commands,
+};
+use crate::mob_ai::mob_utility_ai_system;
+use crate::mob_nav::{MobPathfinderQueue, mob_astar_step_system, mob_steering_system};
+use crate::physics::{JUMP_HEIGHT_VOXELS, PhysicsRayResult};
 use crate::physics_world::{
     FrozenInUnknownChunk, GameCollisionEvent, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y,
     PhysicsWorld, VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME, VoxelColliderCache,
@@ -46,6 +54,7 @@ pub const ECS_MAX_FIXED_STEPS_PER_FRAME: u32 = 5;
 const GLFW_KEY_SPACE: i32 = 32;
 const GLFW_KEY_A: i32 = 65;
 const GLFW_KEY_D: i32 = 68;
+const GLFW_KEY_E: i32 = 69;
 const GLFW_KEY_S: i32 = 83;
 const GLFW_KEY_W: i32 = 87;
 const GLFW_KEY_ESCAPE: i32 = 256;
@@ -257,6 +266,9 @@ pub struct CycleSelectedBlockAction {
     pub from_mouse_wheel: bool,
 }
 
+#[derive(Event, Clone, Copy, Debug)]
+pub struct SpawnMobAction;
+
 pub struct EcsWorld {
     pub world: World,
     pub player_entity: Option<Entity>,
@@ -286,6 +298,17 @@ impl EcsWorld {
         world.insert_resource(VoxelColliderCache::default());
         world.insert_resource(VoxelEntityIndex::default());
         world.insert_resource(DormantVoxelStore::default());
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(MobPathfinderQueue::default());
+        world.insert_resource(VoxelReservationTable::default());
+        world.insert_resource(DormantEntityStore::default());
+        world.insert_resource(MobRenderProxyBuffer::default());
+        world.insert_resource(MobSpawnerState {
+            enabled: true,
+            max_active: crate::mob::MOB_DEFAULT_MAX_ACTIVE,
+            next_phase: 0,
+            seeded_once: false,
+        });
         world.insert_resource(WasmFrameContext::default());
         world.insert_resource(DynamicMessageBus::default());
         world.insert_resource(WasmEcsManager::default());
@@ -298,6 +321,7 @@ impl EcsWorld {
         world.add_observer(on_look_at_action);
         world.add_observer(on_voxel_edit_action);
         world.add_observer(on_cycle_selected_block);
+        world.add_observer(on_spawn_mob_action);
         world.add_observer(on_remove_physics_handle);
         world.add_observer(on_add_voxel_position);
         world.add_observer(on_remove_voxel_position);
@@ -310,10 +334,17 @@ impl EcsWorld {
                 sync_ecs_to_physics_system,
                 step_physics_world_system,
                 sync_physics_to_ecs_system,
+                mob_locomotion_system,
             )
                 .chain()
                 .in_set(FixedTickSet::EveryTick),
         );
+        fixed_schedule.add_systems(
+            (mob_utility_ai_system, mob_astar_step_system, mob_steering_system)
+                .chain()
+                .in_set(FixedTickSet::Fast),
+        );
+        fixed_schedule.add_systems(mob_pilot_spawner_system.in_set(FixedTickSet::Slow));
 
         let mut pre_fixed_schedule = Schedule::default();
         pre_fixed_schedule.add_systems((camera_look_system, player_movement_system).chain());
@@ -324,6 +355,7 @@ impl EcsWorld {
                 consume_collision_events_system,
                 sync_camera_rig_system,
                 extract_render_pose_system,
+                extract_mob_render_proxies_system,
             )
                 .chain(),
         );
@@ -457,6 +489,9 @@ impl EcsWorld {
                     GLFW_KEY_SPACE => {
                         self.world.trigger(JumpAction { pressed: true });
                     }
+                    GLFW_KEY_E => {
+                        self.world.trigger(SpawnMobAction);
+                    }
                     GLFW_KEY_TAB => {
                         self.world.trigger(CycleSelectedBlockAction {
                             delta: 1,
@@ -574,9 +609,13 @@ impl EcsWorld {
         voxel_engine: &VoxelEngine,
         assets: &VoxelAssets,
     ) {
+        if !self.world.contains_resource::<MirrorHandle>() {
+            self.world
+                .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        }
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
         let rebuilt_chunks = {
-            let mirror = voxel_engine.mirror().lock();
+            let mirror = voxel_engine.mirror().read();
             self.world
                 .resource_scope(|world, mut cache: Mut<VoxelColliderCache>| {
                     let mut physics_world = world.resource_mut::<PhysicsWorld>();
@@ -665,6 +704,7 @@ impl EcsWorld {
                     }
                     WorldLifecycleEvent::ChunkUnloaded { coordinate } => {
                         dehydrate_chunk(&mut self.world, coordinate);
+                        dehydrate_mobs_in_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
                             chunk_x: coordinate[0],
                             chunk_y: coordinate[1],
@@ -680,6 +720,7 @@ impl EcsWorld {
                     }
                     WorldLifecycleEvent::ChunkLoaded { coordinate } => {
                         hydrate_chunk(&mut self.world, coordinate);
+                        hydrate_mobs_in_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
                             chunk_x: coordinate[0],
                             chunk_y: coordinate[1],
@@ -823,6 +864,18 @@ impl EcsWorld {
         }
     }
 
+    pub fn configure_mob_species(&mut self, assets: &VoxelAssets) {
+        self.world
+            .insert_resource(MobSpeciesCatalog::from_assets(assets));
+    }
+
+    pub fn mob_render_proxies(&self) -> &[crate::voxel_types::MobProxyInstance] {
+        self.world
+            .resource::<MobRenderProxyBuffer>()
+            .instances
+            .as_slice()
+    }
+
     pub fn render_pose(&self) -> InterpolatedRenderPose {
         *self.world.resource::<InterpolatedRenderPose>()
     }
@@ -882,7 +935,7 @@ impl EcsWorld {
             + margin;
 
         let (ready, missing_chunks) = {
-            let mirror = voxel_engine.mirror().lock();
+            let mirror = voxel_engine.mirror().read();
             self.world
                 .resource::<VoxelColliderCache>()
                 .is_aabb_ready(&mirror, check_min, check_max)
@@ -981,6 +1034,67 @@ impl EcsWorld {
             transform.position = curr_eye;
         }
     }
+}
+
+fn on_spawn_mob_action(
+    _event: On<SpawnMobAction>,
+    input: Res<InputState>,
+    render_pose: Res<InterpolatedRenderPose>,
+    gameplay_state: Res<GameplayState>,
+    catalog: Res<MobSpeciesCatalog>,
+    mirror_handle: Option<Res<MirrorHandle>>,
+    mut spawner: ResMut<MobSpawnerState>,
+    mut commands: bevy_ecs::prelude::Commands,
+    existing_mobs: Query<Entity, With<MobSpeciesId>>,
+) {
+    if input.ui_capture_keyboard {
+        return;
+    }
+    if existing_mobs.iter().count() >= crate::voxel_types::MAX_MOB_PROXY_INSTANCES {
+        return;
+    }
+    let Some(spec) = catalog.get(MOB_SPECIES_HERBIVORE_ID) else {
+        return;
+    };
+
+    let target = gameplay_state.manager.target;
+    let spawn_position = if target.result == PhysicsRayResult::Hit {
+        Vec3::new(
+            (target.voxel[0] + target.normal[0]) as f32 + 0.5,
+            (target.voxel[1] + target.normal[1]) as f32 + spec.half_extents.y + 0.05,
+            (target.voxel[2] + target.normal[2]) as f32 + 0.5,
+        )
+    } else {
+        let forward_xz = Vec3::new(render_pose.direction.x, 0.0, render_pose.direction.z)
+            .normalize_or_zero();
+        let offset = if forward_xz.length_squared() > 1e-4 {
+            forward_xz * 3.5
+        } else {
+            Vec3::new(0.0, 0.0, 3.5)
+        };
+        let candidate = render_pose.position + offset;
+        let ground_y = mirror_handle.and_then(|handle| {
+            let world_x = candidate.x.floor() as i32;
+            let world_z = candidate.z.floor() as i32;
+            let base_y = render_pose.position.y.floor() as i32 + 8;
+            handle.0.read().column_ground(world_x, world_z, base_y)
+        });
+        let spawn_y = ground_y
+            .map(|y| y as f32 + 1.0 + spec.half_extents.y)
+            .unwrap_or(render_pose.position.y);
+        Vec3::new(candidate.x, spawn_y, candidate.z)
+    };
+
+    let to_player = render_pose.position - spawn_position;
+    let yaw_radians = to_player.x.atan2(to_player.z);
+    let phase = spawner.next_phase % 6;
+    spawner.next_phase = spawner.next_phase.wrapping_add(1);
+    let vitals = MobVitals {
+        hunger: 0.35 + (phase as f32) * 0.07,
+        ai_phase: phase,
+        ..Default::default()
+    };
+    spawn_mob_with_commands(&mut commands, spec, spawn_position, yaw_radians, vitals);
 }
 
 fn on_jump_action(

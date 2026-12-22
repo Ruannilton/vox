@@ -67,6 +67,7 @@ pub const TELEMETRY_TAG_WF_HIT_SHADE: u32 = 28;
 pub const TELEMETRY_TAG_WF_SHADOW_TRAVERSE: u32 = 29;
 pub const TELEMETRY_TAG_GI_RESTIR_TEMPORAL: u32 = 30;
 pub const TELEMETRY_TAG_GI_RESTIR_SPATIAL: u32 = 31;
+pub const TELEMETRY_TAG_MOB_PROXY_DRAW: u32 = 32;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -105,6 +106,7 @@ pub struct WorldFrameInput<'a> {
     pub tick: u64,
     pub current_time_seconds: f32,
     pub dynamic_voxel_lights: &'a [crate::voxel_types::LightInstance],
+    pub mob_proxies: &'a [crate::voxel_types::MobProxyInstance],
 }
 
 impl RenderTargets {
@@ -1942,6 +1944,103 @@ where
                 heavy_queue_readback,
                 ResourceUsage::TransferDst,
             );
+        }
+
+        if !input.mob_proxies.is_empty() {
+            let gpu_ref = unsafe { &*(gpu_ptr as *const GpuContext) };
+            let voxel_gpu_ref = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+            if voxel_gpu_ref.mob_proxy_pipeline != vk::Pipeline::null() {
+                let max_count = voxel_gpu_ref.mob_proxy_instance_capacity;
+                let mob_proxy_count = input.mob_proxies.len().min(max_count) as u32;
+                let slot_offset_bytes = (input.frame_index as usize
+                    * max_count
+                    * size_of::<crate::voxel_types::MobProxyInstance>())
+                    as vk::DeviceSize;
+                let copy_bytes =
+                    mob_proxy_count as usize * size_of::<crate::voxel_types::MobProxyInstance>();
+                unsafe {
+                    let dst = voxel_gpu_ref
+                        .mob_proxy_instances
+                        .mapped_ptr
+                        .add(slot_offset_bytes as usize);
+                    std::ptr::copy_nonoverlapping(
+                        input.mob_proxies.as_ptr() as *const u8,
+                        dst,
+                        copy_bytes,
+                    );
+                }
+                let bda_info = vk::BufferDeviceAddressInfo::default()
+                    .buffer(voxel_gpu_ref.mob_proxy_instances.handle);
+                let instances_address =
+                    unsafe { gpu_ref.device.get_buffer_device_address(&bda_info) }
+                        + slot_offset_bytes;
+                let mob_push = crate::voxel_types::MobProxyPushConstants {
+                    view_projection_matrix: input.view_projection.to_cols_array_2d(),
+                    instances_address,
+                    instance_count: mob_proxy_count,
+                    padding: 0,
+                };
+                let draw_mob_proxies = graph.add_graphics_pass(
+                    "draw_mob_proxies",
+                    extent,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let viewports = [vk::Viewport::default()
+                            .width(extent.width as f32)
+                            .height(extent.height as f32)
+                            .min_depth(0.0)
+                            .max_depth(1.0)];
+                        let scissors = [vk::Rect2D::default()
+                            .offset(vk::Offset2D { x: 0, y: 0 })
+                            .extent(extent)];
+                        unsafe {
+                            device.cmd_set_viewport(cmd, 0, &viewports);
+                            device.cmd_set_scissor(cmd, 0, &scissors);
+                            device.cmd_bind_pipeline(
+                                cmd,
+                                vk::PipelineBindPoint::GRAPHICS,
+                                voxel_gpu.mob_proxy_pipeline,
+                            );
+                            device.cmd_push_constants(
+                                cmd,
+                                voxel_gpu.mob_proxy_pipeline_layout,
+                                vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+                                0,
+                                bytemuck::bytes_of(&mob_push),
+                            );
+                            gpu.mesh_shader_loader
+                                .cmd_draw_mesh_tasks(cmd, mob_proxy_count, 1, 1);
+                        }
+                    })),
+                    false,
+                    TELEMETRY_TAG_MOB_PROXY_DRAW,
+                );
+                guide_normal_block = graph.attach_color(
+                    draw_mob_proxies,
+                    guide_normal_block,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+                albedo_roughness = graph.attach_color(
+                    draw_mob_proxies,
+                    albedo_roughness,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+                depth_buffer = graph.attach_depth(
+                    draw_mob_proxies,
+                    depth_buffer,
+                    vk::AttachmentLoadOp::LOAD,
+                    vk::AttachmentStoreOp::STORE,
+                    vk::ClearValue::default(),
+                    false,
+                );
+            }
         }
 
         if needs_light_grid

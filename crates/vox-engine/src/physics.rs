@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use vox_vpack::PHYSICS_DEFAULT_RESTITUTION;
 
 use crate::voxel_assets::VoxelAssets;
@@ -108,7 +108,7 @@ pub fn physics_aabb_voxels(position: [f32; 3], size: [f32; 3]) -> ([i32; 3], [i3
 }
 
 pub fn physics_raycast_with_mirror(
-    mirror_mutex: &Mutex<MirrorManager>,
+    mirror_mutex: &RwLock<MirrorManager>,
     tables: &BlockPhysicsTables,
     pending_requests: &Mutex<HashSet<ChunkCoordinate>>,
     pending_requests_count: &AtomicI32,
@@ -156,7 +156,7 @@ pub fn physics_raycast_with_mirror(
 
     let mut traveled_distance = 0.0f32;
     let mut hit_normal = [0i32; 3];
-    let mirror = mirror_mutex.lock();
+    let mirror = mirror_mutex.read();
     loop {
         let Some(sample) = mirror.voxel_get(cell) else {
             let (chunk_coordinate, _) = mirror_chunk_and_local(cell);
@@ -236,7 +236,7 @@ mod tests {
             hittable: vec![false, true],
             restitution: vec![0.0, 0.0],
         };
-        let mirror_mutex = Mutex::new(mirror);
+        let mirror_mutex = RwLock::new(mirror);
         let pending = Mutex::new(HashSet::new());
         let pending_count = AtomicI32::new(0);
 

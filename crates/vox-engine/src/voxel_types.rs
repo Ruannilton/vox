@@ -400,6 +400,32 @@ pub struct TargetHighlightUbo {
     pub target_valid: u32,
 }
 
+pub const MAX_MOB_PROXY_INSTANCES: usize = 1024;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobProxyInstance {
+    pub center_world: [f32; 3],
+    pub yaw_radians: f32,
+    pub half_extents: [f32; 3],
+    pub body_color_rgba: u32,
+    pub heading_color_rgba: u32,
+    pub flags: u32,
+    pub reserved: [u32; 6],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobProxyPushConstants {
+    pub view_projection_matrix: [[f32; 4]; 4],
+    pub instances_address: u64,
+    pub instance_count: u32,
+    pub padding: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<MobProxyInstance>() == 64);
+const _: () = assert!(std::mem::size_of::<MobProxyPushConstants>() == 80);
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct VoxelPushConstants {
