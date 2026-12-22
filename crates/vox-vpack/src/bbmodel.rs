@@ -21,6 +21,8 @@ pub struct ParsedCuboid {
     pub from: [f32; 3],
     pub to: [f32; 3],
     pub color_rgba: u32,
+    pub face_uvs: Option<[[f32; 4]; 6]>,
+    pub texture_index: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -46,7 +48,73 @@ pub struct ParsedBbTextureMeta {
     pub name: String,
     pub width: u32,
     pub height: u32,
+    pub uv_width: u32,
+    pub uv_height: u32,
     pub has_embedded_data: bool,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimationLoopMode {
+    #[default]
+    Loop,
+    Once,
+    Hold,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BoneKeyframe {
+    pub time: f32,
+    pub value: [f32; 3],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BoneAnimTrack {
+    pub bone_index: usize,
+    pub bone_name: String,
+    pub rotations_deg: Vec<BoneKeyframe>,
+    pub positions: Vec<BoneKeyframe>,
+    pub scales: Vec<BoneKeyframe>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StopMotionKeyframe {
+    pub time: f32,
+    pub frame_index: u8,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StopMotionTrack {
+    pub slot_index: usize,
+    pub slot_name: String,
+    pub fps: f32,
+    pub keyframes: Vec<StopMotionKeyframe>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ParsedAnimationClip {
+    pub name: String,
+    pub duration: f32,
+    pub loop_mode: AnimationLoopMode,
+    pub bone_tracks: Vec<BoneAnimTrack>,
+    pub stop_motion_tracks: Vec<StopMotionTrack>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EvaluatedBonePose {
+    pub translation: [f32; 3],
+    pub rotation_quat: [f32; 4],
+    pub scale: f32,
+}
+
+impl Default for EvaluatedBonePose {
+    fn default() -> Self {
+        Self {
+            translation: [0.0, 0.0, 0.0],
+            rotation_quat: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -57,6 +125,7 @@ pub struct ParsedRigDocument {
     pub vmesh_parts: Vec<ParsedVmeshPart>,
     pub stop_motion_slots: Vec<ParsedStopMotionSlot>,
     pub textures: Vec<ParsedBbTextureMeta>,
+    pub animations: Vec<ParsedAnimationClip>,
     pub animation_count: usize,
     pub source_format: String,
 }
@@ -66,12 +135,28 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
     let name = root
         .get("name")
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            root.get("model_identifier")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or("unnamed_bbmodel")
         .to_owned();
     let animation_count = root
         .get("animations")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
+    let res_w = root
+        .get("resolution")
+        .and_then(|r| r.get("width"))
+        .and_then(Value::as_u64)
+        .unwrap_or(16) as u32;
+    let res_h = root
+        .get("resolution")
+        .and_then(|r| r.get("height"))
+        .and_then(Value::as_u64)
+        .unwrap_or(16) as u32;
 
     let mut textures = Vec::new();
     if let Some(tex_arr) = root.get("textures").and_then(Value::as_array) {
@@ -81,22 +166,40 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                 .and_then(Value::as_str)
                 .unwrap_or("texture")
                 .to_owned();
-            let width = tex.get("width").and_then(Value::as_u64).unwrap_or(16) as u32;
-            let height = tex.get("height").and_then(Value::as_u64).unwrap_or(16) as u32;
-            let has_embedded_data = tex
+            let width = tex.get("width").and_then(Value::as_u64).unwrap_or(res_w as u64) as u32;
+            let height = tex.get("height").and_then(Value::as_u64).unwrap_or(res_h as u64) as u32;
+            let uv_width = tex
+                .get("uv_width")
+                .and_then(Value::as_u64)
+                .unwrap_or(width as u64)
+                .max(1) as u32;
+            let uv_height = tex
+                .get("uv_height")
+                .and_then(Value::as_u64)
+                .unwrap_or(height as u64)
+                .max(1) as u32;
+            let png_bytes = tex
                 .get("source")
                 .and_then(Value::as_str)
-                .is_some_and(|src| src.starts_with("data:image/"));
+                .map(decode_data_uri_base64)
+                .unwrap_or_default();
+            let has_embedded_data = !png_bytes.is_empty();
             textures.push(ParsedBbTextureMeta {
                 name: tex_name,
                 width,
                 height,
+                uv_width,
+                uv_height,
                 has_embedded_data,
+                png_bytes,
             });
         }
     }
 
-    let mut elements_by_uuid = std::collections::HashMap::<String, ([f32; 3], [f32; 3], u32)>::new();
+    let mut elements_by_uuid = std::collections::HashMap::<
+        String,
+        ([f32; 3], [f32; 3], u32, Option<[[f32; 4]; 6]>, Option<usize>),
+    >::new();
     let mut element_order: Vec<String> = Vec::new();
     if let Some(elements) = root.get("elements").and_then(Value::as_array) {
         for (index, elem) in elements.iter().enumerate() {
@@ -109,31 +212,95 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
             let to = read_vec3(elem.get("to"), [4.0, 8.0, 4.0]);
             let color_idx = elem.get("color").and_then(Value::as_u64).unwrap_or(index as u64);
             let color_rgba = bbmodel_palette_color(color_idx as usize);
+
+            let mut texture_index: Option<usize> = None;
+            let mut face_uvs: Option<[[f32; 4]; 6]> = None;
+            if let Some(faces_obj) = elem.get("faces").and_then(Value::as_object) {
+                let face_keys = ["east", "west", "up", "down", "south", "north"];
+                for key in face_keys {
+                    if let Some(tex_idx) = faces_obj
+                        .get(key)
+                        .and_then(|f| f.get("texture"))
+                        .and_then(Value::as_u64)
+                    {
+                        texture_index = Some(tex_idx as usize);
+                        break;
+                    }
+                }
+                let (uv_w, uv_h) = texture_index
+                    .and_then(|idx| textures.get(idx))
+                    .map(|t| (t.uv_width.max(1) as f32, t.uv_height.max(1) as f32))
+                    .unwrap_or((res_w.max(1) as f32, res_h.max(1) as f32));
+                let mut uvs = [[0.0f32; 4]; 6];
+                let mut any_uv = false;
+                for (fi, key) in face_keys.iter().enumerate() {
+                    if let Some(uv_arr) = faces_obj
+                        .get(*key)
+                        .and_then(|f| f.get("uv"))
+                        .and_then(Value::as_array)
+                        && uv_arr.len() >= 4
+                    {
+                        uvs[fi] = [
+                            uv_arr[0].as_f64().unwrap_or(0.0) as f32 / uv_w,
+                            uv_arr[1].as_f64().unwrap_or(0.0) as f32 / uv_h,
+                            uv_arr[2].as_f64().unwrap_or(0.0) as f32 / uv_w,
+                            uv_arr[3].as_f64().unwrap_or(0.0) as f32 / uv_h,
+                        ];
+                        any_uv = true;
+                    }
+                }
+                if any_uv {
+                    face_uvs = Some(uvs);
+                }
+            }
+
             elements_by_uuid.insert(
                 uuid.clone(),
                 (
                     scale_bb_vec3(from),
                     scale_bb_vec3(to),
                     color_rgba,
+                    face_uvs,
+                    texture_index,
                 ),
             );
             element_order.push(uuid);
         }
     }
 
+    let mut group_defs = std::collections::HashMap::<String, (String, [f32; 3], [f32; 3])>::new();
+    if let Some(groups) = root.get("groups").and_then(Value::as_array) {
+        for group in groups {
+            if let Some(uuid) = group.get("uuid").and_then(Value::as_str) {
+                let gname = group
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("group")
+                    .to_owned();
+                let origin = scale_bb_vec3(read_vec3(group.get("origin"), [0.0, 0.0, 0.0]));
+                let rot_deg = read_vec3(group.get("rotation"), [0.0, 0.0, 0.0]);
+                group_defs.insert(uuid.to_owned(), (gname, origin, rot_deg));
+            }
+        }
+    }
+
     let mut bones = Vec::new();
     let mut cuboids = Vec::new();
     let mut assigned = std::collections::HashSet::<String>::new();
+    let mut group_uuid_to_bone = std::collections::HashMap::<String, usize>::new();
 
     if let Some(outliner) = root.get("outliner").and_then(Value::as_array) {
         for node in outliner {
             collect_bbmodel_outliner_node(
                 node,
                 -1,
+                [0.0, 0.0, 0.0],
+                &group_defs,
                 &mut bones,
                 &mut cuboids,
                 &elements_by_uuid,
                 &mut assigned,
+                &mut group_uuid_to_bone,
             );
         }
     }
@@ -150,13 +317,16 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
 
     for uuid in element_order {
         if !assigned.contains(&uuid)
-            && let Some(&(from, to, color_rgba)) = elements_by_uuid.get(&uuid)
+            && let Some(&(from, to, color_rgba, face_uvs, texture_index)) =
+                elements_by_uuid.get(&uuid)
         {
             cuboids.push(ParsedCuboid {
                 bone_index: 0,
                 from,
                 to,
                 color_rgba,
+                face_uvs,
+                texture_index,
             });
         }
     }
@@ -169,6 +339,13 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
         ));
     }
 
+    let animations = parse_bbmodel_animations(
+        root.get("animations").and_then(Value::as_array),
+        &bones,
+        &group_uuid_to_bone,
+    );
+    let parsed_anim_count = animations.len().max(animation_count);
+
     Ok(ParsedRigDocument {
         name,
         bones,
@@ -176,7 +353,8 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
         vmesh_parts: Vec::new(),
         stop_motion_slots: Vec::new(),
         textures,
-        animation_count,
+        animations,
+        animation_count: parsed_anim_count,
         source_format: "bbmodel".to_owned(),
     })
 }
@@ -263,6 +441,8 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                 from,
                 to,
                 color_rgba,
+                face_uvs: None,
+                texture_index: None,
             });
         }
     }
@@ -303,6 +483,8 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                                 from,
                                 to,
                                 color_rgba,
+                                face_uvs: None,
+                                texture_index: None,
                             });
                         }
                     }
@@ -319,6 +501,13 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
         }
     }
 
+    let animations = parse_rig_animations(
+        root.get("animations").and_then(Value::as_array),
+        &name_to_index,
+        &stop_motion_slots,
+    );
+    let animation_count = animations.len();
+
     Ok(ParsedRigDocument {
         name,
         bones,
@@ -326,9 +515,229 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
         vmesh_parts,
         stop_motion_slots,
         textures: Vec::new(),
-        animation_count: 0,
+        animations,
+        animation_count,
         source_format: "rig.json".to_owned(),
     })
+}
+
+pub fn quat_from_euler_deg_xyz(deg: [f32; 3]) -> [f32; 4] {
+    let hx = deg[0].to_radians() * 0.5;
+    let hy = deg[1].to_radians() * 0.5;
+    let hz = deg[2].to_radians() * 0.5;
+    let (sx, cx) = hx.sin_cos();
+    let (sy, cy) = hy.sin_cos();
+    let (sz, cz) = hz.sin_cos();
+    quat_normalize([
+        sx * cy * cz + cx * sy * sz,
+        cx * sy * cz - sx * cy * sz,
+        cx * cy * sz + sx * sy * cz,
+        cx * cy * cz - sx * sy * sz,
+    ])
+}
+
+pub fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+pub fn quat_normalize(q: [f32; 4]) -> [f32; 4] {
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if len <= 1e-6 {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let inv = 1.0 / len;
+    [q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv]
+}
+
+pub fn quat_nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+    quat_normalize([
+        a[0] + (b[0] * sign - a[0]) * t,
+        a[1] + (b[1] * sign - a[1]) * t,
+        a[2] + (b[2] * sign - a[2]) * t,
+        a[3] + (b[3] * sign - a[3]) * t,
+    ])
+}
+
+pub fn quat_rotate_vec3(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let tx = 2.0 * (q[1] * v[2] - q[2] * v[1]);
+    let ty = 2.0 * (q[2] * v[0] - q[0] * v[2]);
+    let tz = 2.0 * (q[0] * v[1] - q[1] * v[0]);
+    [
+        v[0] + q[3] * tx + (q[1] * tz - q[2] * ty),
+        v[1] + q[3] * ty + (q[2] * tx - q[0] * tz),
+        v[2] + q[3] * tz + (q[0] * ty - q[1] * tx),
+    ]
+}
+
+pub fn sample_clip_time(clip: &ParsedAnimationClip, time_seconds: f32) -> f32 {
+    if clip.duration <= 1e-5 {
+        return 0.0;
+    }
+    match clip.loop_mode {
+        AnimationLoopMode::Loop => time_seconds.rem_euclid(clip.duration),
+        AnimationLoopMode::Once | AnimationLoopMode::Hold => {
+            time_seconds.clamp(0.0, clip.duration)
+        }
+    }
+}
+
+pub fn sample_vec3_keyframes(keys: &[BoneKeyframe], t: f32, default_value: [f32; 3]) -> [f32; 3] {
+    if keys.is_empty() {
+        return default_value;
+    }
+    if t <= keys[0].time {
+        return keys[0].value;
+    }
+    for pair in keys.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        if t <= b.time {
+            let span = (b.time - a.time).max(1e-6);
+            let alpha = ((t - a.time) / span).clamp(0.0, 1.0);
+            return [
+                a.value[0] + (b.value[0] - a.value[0]) * alpha,
+                a.value[1] + (b.value[1] - a.value[1]) * alpha,
+                a.value[2] + (b.value[2] - a.value[2]) * alpha,
+            ];
+        }
+    }
+    keys[keys.len() - 1].value
+}
+
+pub fn sample_stop_motion_frame(track: &StopMotionTrack, t: f32) -> u8 {
+    let mut active = 0u8;
+    for key in &track.keyframes {
+        if key.time <= t {
+            active = key.frame_index;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+pub fn evaluate_clip_pose(
+    doc: &ParsedRigDocument,
+    clip: Option<&ParsedAnimationClip>,
+    time_seconds: f32,
+) -> (Vec<EvaluatedBonePose>, [u8; MAX_STOPMOTION_SLOTS]) {
+    let bone_count = doc.bones.len();
+    let mut local_poses = Vec::with_capacity(bone_count);
+    for bone in &doc.bones {
+        local_poses.push(EvaluatedBonePose {
+            translation: bone.rest_translation,
+            rotation_quat: quat_normalize(bone.rest_rotation_quat),
+            scale: 1.0,
+        });
+    }
+
+    let mut slot_frames = [0u8; MAX_STOPMOTION_SLOTS];
+    if let Some(anim) = clip {
+        let t = sample_clip_time(anim, time_seconds);
+        for track in &anim.bone_tracks {
+            if let Some(local) = local_poses.get_mut(track.bone_index) {
+                let anim_pos = sample_vec3_keyframes(&track.positions, t, [0.0, 0.0, 0.0]);
+                let anim_rot_deg = sample_vec3_keyframes(&track.rotations_deg, t, [0.0, 0.0, 0.0]);
+                let anim_scale = sample_vec3_keyframes(&track.scales, t, [1.0, 1.0, 1.0]);
+                local.translation = [
+                    local.translation[0] + anim_pos[0],
+                    local.translation[1] + anim_pos[1],
+                    local.translation[2] + anim_pos[2],
+                ];
+                let anim_quat = quat_from_euler_deg_xyz(anim_rot_deg);
+                local.rotation_quat = quat_normalize(quat_mul(local.rotation_quat, anim_quat));
+                local.scale = (anim_scale[0] + anim_scale[1] + anim_scale[2]) / 3.0;
+            }
+        }
+        for sm_track in &anim.stop_motion_tracks {
+            if sm_track.slot_index < MAX_STOPMOTION_SLOTS {
+                slot_frames[sm_track.slot_index] = sample_stop_motion_frame(sm_track, t);
+            }
+        }
+    }
+
+    let mut world_poses = local_poses.clone();
+    for idx in 0..bone_count {
+        let parent_index = doc.bones[idx].parent_index;
+        if parent_index >= 0 && (parent_index as usize) < idx {
+            let parent = world_poses[parent_index as usize];
+            let local = local_poses[idx];
+            let rotated = quat_rotate_vec3(
+                parent.rotation_quat,
+                [
+                    local.translation[0] * parent.scale,
+                    local.translation[1] * parent.scale,
+                    local.translation[2] * parent.scale,
+                ],
+            );
+            world_poses[idx] = EvaluatedBonePose {
+                translation: [
+                    parent.translation[0] + rotated[0],
+                    parent.translation[1] + rotated[1],
+                    parent.translation[2] + rotated[2],
+                ],
+                rotation_quat: quat_normalize(quat_mul(parent.rotation_quat, local.rotation_quat)),
+                scale: parent.scale * local.scale,
+            };
+        }
+    }
+
+    (world_poses, slot_frames)
+}
+
+pub fn rig_animated_skeleton_lines(
+    doc: &ParsedRigDocument,
+    poses: &[EvaluatedBonePose],
+) -> Vec<([f32; 3], [f32; 3])> {
+    let mut lines = Vec::new();
+    for (idx, bone) in doc.bones.iter().enumerate() {
+        if bone.parent_index >= 0
+            && let (Some(parent), Some(child)) =
+                (poses.get(bone.parent_index as usize), poses.get(idx))
+        {
+            lines.push((parent.translation, child.translation));
+        }
+    }
+    lines
+}
+
+pub fn rig_animated_preview_vertices(
+    doc: &ParsedRigDocument,
+    poses: &[EvaluatedBonePose],
+    slot_frames: &[u8; MAX_STOPMOTION_SLOTS],
+) -> Vec<PreviewVertex> {
+    let mut out = Vec::with_capacity(doc.cuboids.len() * 36);
+    for cuboid in &doc.cuboids {
+        let pose = poses
+            .get(cuboid.bone_index)
+            .copied()
+            .unwrap_or_default();
+        let has_tex = cuboid
+            .texture_index
+            .and_then(|idx| doc.textures.get(idx))
+            .is_some_and(|t| !t.png_bytes.is_empty())
+            && cuboid.face_uvs.is_some();
+        append_posed_cuboid_preview_vertices(&mut out, cuboid, pose, has_tex);
+    }
+    for (slot_idx, slot) in doc.stop_motion_slots.iter().enumerate() {
+        if slot.frames.is_empty() {
+            continue;
+        }
+        let frame_idx = (slot_frames.get(slot_idx).copied().unwrap_or(0) as usize)
+            .min(slot.frames.len() - 1);
+        let pose = poses.get(slot.bone_index).copied().unwrap_or_default();
+        for cuboid in &slot.frames[frame_idx].cuboids {
+            append_posed_cuboid_preview_vertices(&mut out, cuboid, pose, false);
+        }
+    }
+    out
 }
 
 pub fn rig_world_bone_translations(doc: &ParsedRigDocument) -> Vec<[f32; 3]> {
@@ -349,50 +758,33 @@ pub fn rig_world_bone_translations(doc: &ParsedRigDocument) -> Vec<[f32; 3]> {
 }
 
 pub fn rig_skeleton_lines(doc: &ParsedRigDocument) -> Vec<([f32; 3], [f32; 3])> {
-    let world = rig_world_bone_translations(doc);
-    let mut lines = Vec::new();
-    for (idx, bone) in doc.bones.iter().enumerate() {
-        if bone.parent_index >= 0 && (bone.parent_index as usize) < world.len() {
-            lines.push((world[bone.parent_index as usize], world[idx]));
-        }
-    }
-    lines
+    let (poses, _) = evaluate_clip_pose(doc, None, 0.0);
+    rig_animated_skeleton_lines(doc, &poses)
 }
 
 pub fn rig_preview_vertices(doc: &ParsedRigDocument) -> Vec<PreviewVertex> {
-    let bone_world = rig_world_bone_translations(doc);
-    let mut out = Vec::with_capacity(doc.cuboids.len() * 36);
-    for cuboid in &doc.cuboids {
-        let offset = bone_world
-            .get(cuboid.bone_index)
-            .copied()
-            .unwrap_or([0.0; 3]);
-        append_cuboid_preview_vertices(&mut out, cuboid, offset);
-    }
-    for slot in &doc.stop_motion_slots {
-        if let Some(first_frame) = slot.frames.first() {
-            for cuboid in &first_frame.cuboids {
-                let offset = bone_world
-                    .get(slot.bone_index)
-                    .copied()
-                    .unwrap_or([0.0; 3]);
-                append_cuboid_preview_vertices(&mut out, cuboid, offset);
-            }
-        }
-    }
-    out
+    let (poses, slot_frames) = evaluate_clip_pose(doc, None, 0.0);
+    rig_animated_preview_vertices(doc, &poses, &slot_frames)
 }
 
 fn collect_bbmodel_outliner_node(
     node: &Value,
     parent_index: i32,
+    parent_origin: [f32; 3],
+    group_defs: &std::collections::HashMap<String, (String, [f32; 3], [f32; 3])>,
     bones: &mut Vec<ParsedBone>,
     cuboids: &mut Vec<ParsedCuboid>,
-    elements_by_uuid: &std::collections::HashMap<String, ([f32; 3], [f32; 3], u32)>,
+    elements_by_uuid: &std::collections::HashMap<
+        String,
+        ([f32; 3], [f32; 3], u32, Option<[[f32; 4]; 6]>, Option<usize>),
+    >,
     assigned: &mut std::collections::HashSet<String>,
+    group_uuid_to_bone: &mut std::collections::HashMap<String, usize>,
 ) {
     if let Some(uuid) = node.as_str() {
-        if let Some(&(from, to, color_rgba)) = elements_by_uuid.get(uuid) {
+        if let Some(&(from, to, color_rgba, face_uvs, texture_index)) =
+            elements_by_uuid.get(uuid)
+        {
             let bone_index = if parent_index >= 0 {
                 parent_index as usize
             } else {
@@ -400,9 +792,19 @@ fn collect_bbmodel_outliner_node(
             };
             cuboids.push(ParsedCuboid {
                 bone_index,
-                from,
-                to,
+                from: [
+                    from[0] - parent_origin[0],
+                    from[1] - parent_origin[1],
+                    from[2] - parent_origin[2],
+                ],
+                to: [
+                    to[0] - parent_origin[0],
+                    to[1] - parent_origin[1],
+                    to[2] - parent_origin[2],
+                ],
                 color_rgba,
+                face_uvs,
+                texture_index,
             });
             assigned.insert(uuid.to_owned());
         }
@@ -412,56 +814,339 @@ fn collect_bbmodel_outliner_node(
     let Some(obj) = node.as_object() else {
         return;
     };
-    let bone_name = obj
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("group")
-        .to_owned();
-    let origin = scale_bb_vec3(read_vec3(obj.get("origin"), [0.0, 0.0, 0.0]));
-    let bone_index = bones.len() as i32;
+    let group_uuid = obj.get("uuid").and_then(Value::as_str);
+    let (bone_name, origin, rot_deg) = if let Some(uuid) = group_uuid
+        && let Some((gname, gorigin, grot)) = group_defs.get(uuid)
+    {
+        (gname.clone(), *gorigin, *grot)
+    } else {
+        let gname = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("group")
+            .to_owned();
+        let gorigin = scale_bb_vec3(read_vec3(obj.get("origin"), [0.0, 0.0, 0.0]));
+        let grot = read_vec3(obj.get("rotation"), [0.0, 0.0, 0.0]);
+        (gname, gorigin, grot)
+    };
+    let bone_index = bones.len();
+    if let Some(uuid) = group_uuid {
+        group_uuid_to_bone.insert(uuid.to_owned(), bone_index);
+    }
     bones.push(ParsedBone {
         name: bone_name,
         parent_index,
-        rest_translation: [0.0, 0.0, 0.0],
-        rest_rotation_quat: [0.0, 0.0, 0.0, 1.0],
+        rest_translation: [
+            origin[0] - parent_origin[0],
+            origin[1] - parent_origin[1],
+            origin[2] - parent_origin[2],
+        ],
+        rest_rotation_quat: quat_from_euler_deg_xyz(rot_deg),
         pivot: origin,
     });
     if let Some(children) = obj.get("children").and_then(Value::as_array) {
         for child in children {
             collect_bbmodel_outliner_node(
                 child,
-                bone_index,
+                bone_index as i32,
+                origin,
+                group_defs,
                 bones,
                 cuboids,
                 elements_by_uuid,
                 assigned,
+                group_uuid_to_bone,
             );
         }
     }
 }
 
-fn append_cuboid_preview_vertices(
+fn decode_data_uri_base64(source: &str) -> Vec<u8> {
+    let Some(pos) = source.find("base64,") else {
+        return Vec::new();
+    };
+    let b64 = &source[pos + 7..];
+    let mut out = Vec::with_capacity((b64.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in b64.bytes() {
+        let val = match byte {
+            b'A'..=b'Z' => (byte - b'A') as u32,
+            b'a'..=b'z' => (byte - b'a' + 26) as u32,
+            b'0'..=b'9' => (byte - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => continue,
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    out
+}
+
+fn parse_loop_mode(value: Option<&str>) -> AnimationLoopMode {
+    match value.unwrap_or("loop").to_ascii_lowercase().as_str() {
+        "once" => AnimationLoopMode::Once,
+        "hold" => AnimationLoopMode::Hold,
+        _ => AnimationLoopMode::Loop,
+    }
+}
+
+fn read_json_f32(value: Option<&Value>, default: f32) -> f32 {
+    let Some(v) = value else {
+        return default;
+    };
+    if let Some(n) = v.as_f64() {
+        return n as f32;
+    }
+    if let Some(s) = v.as_str() {
+        return s.trim().parse::<f32>().unwrap_or(default);
+    }
+    default
+}
+
+fn parse_bbmodel_animations(
+    animations: Option<&Vec<Value>>,
+    bones: &[ParsedBone],
+    group_uuid_to_bone: &std::collections::HashMap<String, usize>,
+) -> Vec<ParsedAnimationClip> {
+    let Some(arr) = animations else {
+        return Vec::new();
+    };
+    let mut name_to_bone = std::collections::HashMap::<&str, usize>::new();
+    for (idx, bone) in bones.iter().enumerate() {
+        name_to_bone.insert(bone.name.as_str(), idx);
+    }
+    let mut clips = Vec::new();
+    for anim in arr {
+        let name = anim
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("anim")
+            .to_owned();
+        let mut duration = anim
+            .get("length")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let loop_mode = parse_loop_mode(anim.get("loop").and_then(Value::as_str));
+        let mut bone_tracks = Vec::new();
+
+        if let Some(animators) = anim.get("animators").and_then(Value::as_object) {
+            for (uuid_key, animator) in animators {
+                let anim_name = animator
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(uuid_key.as_str());
+                let Some(&bone_index) = group_uuid_to_bone
+                    .get(uuid_key)
+                    .or_else(|| name_to_bone.get(anim_name))
+                else {
+                    continue;
+                };
+                let mut rotations_deg = Vec::new();
+                let mut positions = Vec::new();
+                let mut scales = Vec::new();
+                if let Some(keyframes) = animator.get("keyframes").and_then(Value::as_array) {
+                    for kf in keyframes {
+                        let time = kf.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        duration = duration.max(time);
+                        let channel = kf.get("channel").and_then(Value::as_str).unwrap_or("");
+                        let Some(dp) = kf
+                            .get("data_points")
+                            .and_then(Value::as_array)
+                            .and_then(|d| d.first())
+                            .and_then(Value::as_object)
+                        else {
+                            continue;
+                        };
+                        let default_val = if channel == "scale" { 1.0 } else { 0.0 };
+                        let val = [
+                            read_json_f32(dp.get("x"), default_val),
+                            read_json_f32(dp.get("y"), default_val),
+                            read_json_f32(dp.get("z"), default_val),
+                        ];
+                        match channel {
+                            "rotation" => rotations_deg.push(BoneKeyframe { time, value: val }),
+                            "position" => positions.push(BoneKeyframe {
+                                time,
+                                value: scale_bb_vec3(val),
+                            }),
+                            "scale" => scales.push(BoneKeyframe { time, value: val }),
+                            _ => {}
+                        }
+                    }
+                }
+                rotations_deg.sort_by(|a, b| a.time.total_cmp(&b.time));
+                positions.sort_by(|a, b| a.time.total_cmp(&b.time));
+                scales.sort_by(|a, b| a.time.total_cmp(&b.time));
+                if !rotations_deg.is_empty() || !positions.is_empty() || !scales.is_empty() {
+                    bone_tracks.push(BoneAnimTrack {
+                        bone_index,
+                        bone_name: bones[bone_index].name.clone(),
+                        rotations_deg,
+                        positions,
+                        scales,
+                    });
+                }
+            }
+        }
+        clips.push(ParsedAnimationClip {
+            name,
+            duration,
+            loop_mode,
+            bone_tracks,
+            stop_motion_tracks: Vec::new(),
+        });
+    }
+    clips
+}
+
+fn parse_rig_animations(
+    animations: Option<&Vec<Value>>,
+    bone_map: &std::collections::HashMap<String, usize>,
+    stop_motion_slots: &[ParsedStopMotionSlot],
+) -> Vec<ParsedAnimationClip> {
+    let Some(arr) = animations else {
+        return Vec::new();
+    };
+    let mut clips = Vec::new();
+    for anim in arr {
+        let name = anim
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("anim")
+            .to_owned();
+        let mut duration = anim
+            .get("duration")
+            .or_else(|| anim.get("length"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        let loop_mode = parse_loop_mode(anim.get("loop").and_then(Value::as_str));
+        let mut bone_tracks = Vec::new();
+        if let Some(tracks) = anim.get("tracks").and_then(Value::as_array) {
+            for track in tracks {
+                let bone_name = track
+                    .get("bone")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let Some(&bone_index) = bone_map.get(bone_name) else {
+                    continue;
+                };
+                let mut rotations_deg = Vec::new();
+                if let Some(rots) = track.get("rotations").and_then(Value::as_array) {
+                    for key in rots {
+                        let time = key.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        duration = duration.max(time);
+                        let value = read_vec3(key.get("deg"), [0.0, 0.0, 0.0]);
+                        rotations_deg.push(BoneKeyframe { time, value });
+                    }
+                }
+                let mut positions = Vec::new();
+                if let Some(poss) = track.get("positions").and_then(Value::as_array) {
+                    for key in poss {
+                        let time = key.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        duration = duration.max(time);
+                        let value = read_vec3(key.get("value"), [0.0, 0.0, 0.0]);
+                        positions.push(BoneKeyframe { time, value });
+                    }
+                }
+                let mut scales = Vec::new();
+                if let Some(scls) = track.get("scales").and_then(Value::as_array) {
+                    for key in scls {
+                        let time = key.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        duration = duration.max(time);
+                        let value = read_vec3(key.get("value"), [1.0, 1.0, 1.0]);
+                        scales.push(BoneKeyframe { time, value });
+                    }
+                }
+                rotations_deg.sort_by(|a, b| a.time.total_cmp(&b.time));
+                positions.sort_by(|a, b| a.time.total_cmp(&b.time));
+                scales.sort_by(|a, b| a.time.total_cmp(&b.time));
+                bone_tracks.push(BoneAnimTrack {
+                    bone_index,
+                    bone_name: bone_name.to_owned(),
+                    rotations_deg,
+                    positions,
+                    scales,
+                });
+            }
+        }
+        let mut stop_motion_tracks = Vec::new();
+        if let Some(sms) = anim.get("stop_motion").and_then(Value::as_array) {
+            for sm in sms {
+                let slot_name = sm.get("slot").and_then(Value::as_str).unwrap_or("");
+                let Some(slot_index) = stop_motion_slots.iter().position(|s| s.name == slot_name)
+                else {
+                    continue;
+                };
+                let fps = sm.get("fps").and_then(Value::as_f64).unwrap_or(8.0) as f32;
+                let mut keyframes = Vec::new();
+                if let Some(frames) = sm.get("frames").and_then(Value::as_array) {
+                    for key in frames {
+                        let time = key.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        duration = duration.max(time);
+                        let frame_index =
+                            key.get("frame").and_then(Value::as_u64).unwrap_or(0) as u8;
+                        keyframes.push(StopMotionKeyframe { time, frame_index });
+                    }
+                }
+                keyframes.sort_by(|a, b| a.time.total_cmp(&b.time));
+                stop_motion_tracks.push(StopMotionTrack {
+                    slot_index,
+                    slot_name: slot_name.to_owned(),
+                    fps,
+                    keyframes,
+                });
+            }
+        }
+        clips.push(ParsedAnimationClip {
+            name,
+            duration,
+            loop_mode,
+            bone_tracks,
+            stop_motion_tracks,
+        });
+    }
+    clips
+}
+
+fn append_posed_cuboid_preview_vertices(
     out: &mut Vec<PreviewVertex>,
     cuboid: &ParsedCuboid,
-    offset: [f32; 3],
+    pose: EvaluatedBonePose,
+    has_texture: bool,
 ) {
     let min = [
-        cuboid.from[0].min(cuboid.to[0]) + offset[0],
-        cuboid.from[1].min(cuboid.to[1]) + offset[1],
-        cuboid.from[2].min(cuboid.to[2]) + offset[2],
+        cuboid.from[0].min(cuboid.to[0]),
+        cuboid.from[1].min(cuboid.to[1]),
+        cuboid.from[2].min(cuboid.to[2]),
     ];
     let max = [
-        cuboid.from[0].max(cuboid.to[0]) + offset[0],
-        cuboid.from[1].max(cuboid.to[1]) + offset[1],
-        cuboid.from[2].max(cuboid.to[2]) + offset[2],
+        cuboid.from[0].max(cuboid.to[0]),
+        cuboid.from[1].max(cuboid.to[1]),
+        cuboid.from[2].max(cuboid.to[2]),
     ];
-    let color = [
-        (cuboid.color_rgba & 0xFF) as f32 / 255.0,
-        ((cuboid.color_rgba >> 8) & 0xFF) as f32 / 255.0,
-        ((cuboid.color_rgba >> 16) & 0xFF) as f32 / 255.0,
-        ((cuboid.color_rgba >> 24) & 0xFF) as f32 / 255.0,
-    ];
-    let faces: [([f32; 3], [[f32; 3]; 4], u32); 6] = [
+    let color = if has_texture {
+        [1.0, 1.0, 1.0, 1.0]
+    } else {
+        [
+            (cuboid.color_rgba & 0xFF) as f32 / 255.0,
+            ((cuboid.color_rgba >> 8) & 0xFF) as f32 / 255.0,
+            ((cuboid.color_rgba >> 16) & 0xFF) as f32 / 255.0,
+            ((cuboid.color_rgba >> 24) & 0xFF) as f32 / 255.0,
+        ]
+    };
+    let tex_tag = if has_texture {
+        cuboid.texture_index.unwrap_or(0) as u32
+    } else {
+        u32::MAX
+    };
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
         (
             [1.0, 0.0, 0.0],
             [
@@ -470,7 +1155,6 @@ fn append_cuboid_preview_vertices(
                 [max[0], max[1], max[2]],
                 [max[0], max[1], min[2]],
             ],
-            0,
         ),
         (
             [-1.0, 0.0, 0.0],
@@ -480,7 +1164,6 @@ fn append_cuboid_preview_vertices(
                 [min[0], max[1], min[2]],
                 [min[0], max[1], max[2]],
             ],
-            1,
         ),
         (
             [0.0, 1.0, 0.0],
@@ -490,7 +1173,6 @@ fn append_cuboid_preview_vertices(
                 [max[0], max[1], min[2]],
                 [min[0], max[1], min[2]],
             ],
-            2,
         ),
         (
             [0.0, -1.0, 0.0],
@@ -500,7 +1182,6 @@ fn append_cuboid_preview_vertices(
                 [max[0], min[1], max[2]],
                 [min[0], min[1], max[2]],
             ],
-            3,
         ),
         (
             [0.0, 0.0, 1.0],
@@ -510,7 +1191,6 @@ fn append_cuboid_preview_vertices(
                 [max[0], max[1], max[2]],
                 [min[0], max[1], max[2]],
             ],
-            4,
         ),
         (
             [0.0, 0.0, -1.0],
@@ -520,21 +1200,42 @@ fn append_cuboid_preview_vertices(
                 [min[0], max[1], min[2]],
                 [max[0], max[1], min[2]],
             ],
-            5,
         ),
     ];
-    for (normal, corners, face_index) in faces {
+    for (face_idx, (normal, corners)) in faces.iter().enumerate() {
+        let uv_corners = if let Some(uvs) = cuboid.face_uvs {
+            let [u0, v0, u1, v1] = uvs[face_idx];
+            if face_idx <= 1 {
+                [[u1, v1], [u0, v1], [u0, v0], [u1, v0]]
+            } else {
+                [[u0, v1], [u1, v1], [u1, v0], [u0, v0]]
+            }
+        } else {
+            [[0.0, 0.0]; 4]
+        };
+        let rot_normal = quat_rotate_vec3(pose.rotation_quat, *normal);
         for index in [0usize, 1, 2, 0, 2, 3] {
+            let scaled = [
+                corners[index][0] * pose.scale,
+                corners[index][1] * pose.scale,
+                corners[index][2] * pose.scale,
+            ];
+            let rotated = quat_rotate_vec3(pose.rotation_quat, scaled);
             out.push(PreviewVertex {
-                position: corners[index],
-                normal,
-                uv: [0.0, 0.0],
+                position: [
+                    pose.translation[0] + rotated[0],
+                    pose.translation[1] + rotated[1],
+                    pose.translation[2] + rotated[2],
+                ],
+                normal: rot_normal,
+                uv: uv_corners[index],
                 color,
-                face_index,
+                face_index: tex_tag,
             });
         }
     }
 }
+
 
 fn read_vec3(value: Option<&Value>, default: [f32; 3]) -> [f32; 3] {
     let Some(arr) = value.and_then(Value::as_array) else {
@@ -616,7 +1317,138 @@ mod tests {
         assert_eq!(doc.bones.len(), 1);
         assert_eq!(doc.cuboids.len(), 1);
         assert_eq!(doc.animation_count, 1);
-        assert!((doc.cuboids[0].to[1] - 1.0).abs() < 1e-5);
-        assert_eq!(rig_preview_vertices(&doc).len(), 36);
+        assert!((doc.bones[0].rest_translation[1] - 0.5).abs() < 1e-5);
+        assert!((doc.cuboids[0].to[1] - 0.5).abs() < 1e-5);
+        let preview = rig_preview_vertices(&doc);
+        assert_eq!(preview.len(), 36);
+        let max_y = preview
+            .iter()
+            .map(|vertex| vertex.position[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((max_y - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn parses_bbmodel_v5_groups_textures_uvs_and_animations() {
+        let sample = r#"{
+            "name": "",
+            "model_identifier": "bison",
+            "resolution": { "width": 16, "height": 16 },
+            "elements": [
+                {
+                    "uuid": "e1",
+                    "from": [-4, 0, -4],
+                    "to": [4, 8, 4],
+                    "color": 0,
+                    "faces": {
+                        "north": { "uv": [0, 0, 8, 8], "texture": 0 },
+                        "south": { "uv": [8, 0, 16, 8], "texture": 0 },
+                        "east": { "uv": [0, 8, 8, 16], "texture": 0 },
+                        "west": { "uv": [8, 8, 16, 16], "texture": 0 },
+                        "up": { "uv": [0, 0, 8, 8], "texture": 0 },
+                        "down": { "uv": [0, 0, 8, 8], "texture": 0 }
+                    }
+                }
+            ],
+            "groups": [
+                { "uuid": "g1", "name": "Body", "origin": [0, 8, 0], "rotation": [0, 0, 0] }
+            ],
+            "outliner": [
+                { "uuid": "g1", "children": ["e1"] }
+            ],
+            "textures": [
+                {
+                    "name": "bison.png",
+                    "width": 16,
+                    "height": 16,
+                    "uv_width": 16,
+                    "uv_height": 16,
+                    "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII="
+                }
+            ],
+            "animations": [
+                {
+                    "name": "walk",
+                    "length": 1.0,
+                    "loop": "loop",
+                    "animators": {
+                        "g1": {
+                            "name": "Body",
+                            "keyframes": [
+                                { "channel": "rotation", "time": 0.0, "data_points": [{ "x": "0", "y": "0", "z": "0" }] },
+                                { "channel": "rotation", "time": 0.5, "data_points": [{ "x": "10", "y": "0", "z": "0" }] }
+                            ]
+                        }
+                    }
+                }
+            ]
+        }"#;
+        let doc = parse_bbmodel_json(sample).unwrap();
+        assert_eq!(doc.name, "bison");
+        assert_eq!(doc.bones[0].name, "Body");
+        assert_eq!(doc.textures.len(), 1);
+        assert!(doc.textures[0].has_embedded_data);
+        assert!(!doc.textures[0].png_bytes.is_empty());
+        assert_eq!(doc.cuboids[0].texture_index, Some(0));
+        assert!(doc.cuboids[0].face_uvs.is_some());
+        assert_eq!(doc.animations.len(), 1);
+        let (poses, slots) = evaluate_clip_pose(&doc, doc.animations.first(), 0.25);
+        let verts = rig_animated_preview_vertices(&doc, &poses, &slots);
+        assert_eq!(verts.len(), 36);
+        assert_eq!(verts[0].face_index, 0);
+        assert_eq!(verts[0].color, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn parses_rig_json_animations_and_evaluates_stop_motion() {
+        let sample = r##"{
+            "name": "pilot",
+            "bones": [
+                { "name": "root", "parent": null, "rest_translation": [0, 0, 0], "rest_rotation": [0, 0, 0, 1], "pivot": [0, 0, 0] }
+            ],
+            "parts": [
+                { "bone": "root", "from": [-0.5, 0, -0.5], "to": [0.5, 1, 0.5], "color": "#FFFFFF" }
+            ],
+            "stop_motion_slots": [
+                {
+                    "name": "face",
+                    "bone": "root",
+                    "frames": [
+                        { "parts": [{ "from": [-0.1, 0.5, 0.5], "to": [0.1, 0.6, 0.6], "color": "#000000" }] },
+                        { "parts": [{ "from": [-0.1, 0.55, 0.5], "to": [0.1, 0.57, 0.6], "color": "#000000" }] }
+                    ]
+                }
+            ],
+            "animations": [
+                {
+                    "name": "idle",
+                    "duration": 2.0,
+                    "loop": "loop",
+                    "tracks": [
+                        {
+                            "bone": "root",
+                            "rotations": [
+                                { "time": 0.0, "deg": [0, 0, 0] },
+                                { "time": 1.0, "deg": [0, 90, 0] }
+                            ]
+                        }
+                    ],
+                    "stop_motion": [
+                        {
+                            "slot": "face",
+                            "fps": 4.0,
+                            "frames": [
+                                { "time": 0.0, "frame": 0 },
+                                { "time": 0.8, "frame": 1 }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }"##;
+        let doc = parse_rig_json(sample).unwrap();
+        let (poses, slots) = evaluate_clip_pose(&doc, doc.animations.first(), 1.0);
+        assert!(poses[0].rotation_quat[1].abs() > 0.5);
+        assert_eq!(slots[0], 1);
     }
 }

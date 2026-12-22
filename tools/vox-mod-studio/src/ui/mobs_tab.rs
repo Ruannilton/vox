@@ -1,9 +1,12 @@
 use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::select::Select;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use vox_vpack::bbmodel::{ParsedRigDocument, parse_bbmodel_json, parse_rig_json};
+use vox_vpack::bbmodel::{
+    AnimationLoopMode, ParsedRigDocument, parse_bbmodel_json, parse_rig_json,
+};
 
 use crate::gl_renderer::OrbitCamera;
 use crate::io::import_bbmodel_file;
@@ -14,7 +17,8 @@ use crate::ui::controls::{
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
 };
 use crate::ui::theme::{
-    SPACE_1, SPACE_2, studio_muted, studio_surface, studio_text,
+    RADIUS_CONTROL, SPACE_1, SPACE_2, studio_accent, studio_border, studio_field, studio_muted,
+    studio_raised, studio_raised_hover, studio_selection_bg, studio_surface, studio_text,
 };
 
 pub(crate) fn sorted_mob_keys(project: &ModProject) -> Vec<String> {
@@ -120,67 +124,204 @@ pub fn render_mobs_tab(
         "Nenhum rig ou modelo vinculado".to_string()
     };
 
-    let dock_body = div()
-        .id("mobs-bones-scroll")
+    let anim_count = parsed_doc
+        .as_ref()
+        .map_or(0, |d| d.animations.len());
+    let anim_tab_label = format!("Animações ({anim_count})");
+    let active_clip = parsed_doc
+        .as_ref()
+        .and_then(|d| app.selected_mob_anim_index.and_then(|idx| d.animations.get(idx)));
+    let active_duration = active_clip.map_or(0.0, |c| c.duration);
+    let progress_frac = if active_duration > 1e-5 {
+        (app.mob_anim_time / active_duration).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let time_label = format!("{:.2}s / {:.2}s", app.mob_anim_time, active_duration);
+    let active_clip_label = active_clip
+        .map(|c| c.name.as_str())
+        .unwrap_or("Pose de repouso")
+        .to_string();
+
+    let dock_header_controls = div()
         .flex()
-        .flex_col()
+        .flex_row()
+        .items_center()
         .flex_1()
-        .gap(px(SPACE_1))
-        .overflow_y_scroll()
-        .when_some(parsed_doc.as_ref(), |el, doc| {
-            let bones = doc.bones.clone();
-            let textures = doc.textures.clone();
-            el.children(bones.iter().enumerate().map(|(idx, bone)| {
-                let parent_label = if bone.parent_index >= 0 {
-                    bones
-                        .get(bone.parent_index as usize)
-                        .map(|p| p.name.as_str())
-                        .unwrap_or("?")
-                } else {
-                    "raiz"
+        .gap(px(SPACE_2))
+        .child(render_segmented(
+            "mob-dock-mode",
+            &[
+                ("bones", "Ossos & Peças"),
+                ("anims", anim_tab_label.as_str()),
+            ],
+            app.mob_dock_mode,
+            |this, idx, _, cx| {
+                this.mob_dock_mode = idx;
+                cx.notify();
+            },
+            cx,
+        ))
+        .child(div().text_xs().text_color(studio_muted()).child(dock_summary));
+
+    let dock_body = if app.mob_dock_mode == 1 {
+        let is_rest = app.selected_mob_anim_index.is_none();
+        let mut rest_row = div()
+            .id("mob-anim-rest")
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(px(28.0))
+            .px(px(SPACE_2))
+            .rounded(px(RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_xs()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.mob_anim_select(None, cx);
+            }));
+        if is_rest {
+            rest_row = rest_row
+                .bg(studio_selection_bg())
+                .border_1()
+                .border_color(studio_accent())
+                .text_color(studio_text());
+        } else {
+            rest_row = rest_row
+                .bg(studio_raised())
+                .text_color(studio_muted())
+                .hover(|s| s.bg(studio_raised_hover()));
+        }
+        rest_row = rest_row
+            .child("Pose de repouso")
+            .child(div().text_color(studio_muted()).child("estática"));
+
+        let anim_list: Vec<_> = parsed_doc
+            .as_ref()
+            .map(|d| d.animations.clone())
+            .unwrap_or_default();
+
+        div()
+            .id("mobs-anims-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(2.0))
+            .overflow_y_scroll()
+            .child(rest_row)
+            .when(anim_list.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px(px(SPACE_2))
+                        .py(px(SPACE_2))
+                        .text_xs()
+                        .text_color(studio_muted())
+                        .child("Nenhuma animação disponível neste rig/modelo."),
+                )
+            })
+            .children(anim_list.into_iter().enumerate().map(|(idx, clip)| {
+                let selected = app.selected_mob_anim_index == Some(idx);
+                let loop_label = match clip.loop_mode {
+                    AnimationLoopMode::Loop => "Loop",
+                    AnimationLoopMode::Once => "Única",
+                    AnimationLoopMode::Hold => "Manter",
                 };
-                div()
+                let meta = format!(
+                    "{:.2} s · {loop_label} · {} ossos · {} stop-motion",
+                    clip.duration,
+                    clip.bone_tracks.len(),
+                    clip.stop_motion_tracks.len()
+                );
+                let mut row = div()
+                    .id(SharedString::from(format!("mob-anim-row-{idx}")))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .h(px(28.0))
                     .px(px(SPACE_2))
+                    .rounded(px(RADIUS_CONTROL))
+                    .cursor_pointer()
                     .text_xs()
-                    .child(
-                        div()
-                            .text_color(studio_text())
-                            .child(format!("[{idx}] {} ← {parent_label}", bone.name)),
-                    )
-                    .child(
-                        div()
-                            .text_color(studio_muted())
-                            .child(format!(
-                                "({:.2}, {:.2}, {:.2})",
-                                bone.rest_translation[0],
-                                bone.rest_translation[1],
-                                bone.rest_translation[2]
-                            )),
-                    )
-            }))
-            .when(!textures.is_empty(), |el| {
-                el.child(
-                    div()
-                        .pt(px(SPACE_2))
-                        .px(px(SPACE_2))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mob_anim_select(Some(idx), cx);
+                    }));
+                if selected {
+                    row = row
+                        .bg(studio_selection_bg())
+                        .border_1()
+                        .border_color(studio_accent())
+                        .text_color(studio_text());
+                } else {
+                    row = row
+                        .bg(studio_raised())
                         .text_color(studio_text())
-                        .child("Texturas embutidas"),
-                )
-                .children(textures.into_iter().map(|tex| {
+                        .hover(|s| s.bg(studio_raised_hover()));
+                }
+                row.child(clip.name)
+                    .child(div().text_color(studio_muted()).child(meta))
+            }))
+            .into_any_element()
+    } else {
+        div()
+            .id("mobs-bones-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(SPACE_1))
+            .overflow_y_scroll()
+            .when_some(parsed_doc.as_ref(), |el, doc| {
+                let bones = doc.bones.clone();
+                let textures = doc.textures.clone();
+                el.children(bones.iter().enumerate().map(|(idx, bone)| {
+                    let parent_label = if bone.parent_index >= 0 {
+                        bones
+                            .get(bone.parent_index as usize)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("?")
+                    } else {
+                        "raiz"
+                    };
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
                         .px(px(SPACE_2))
                         .text_xs()
-                        .text_color(studio_muted())
-                        .child(format!("{} — {}×{}", tex.name, tex.width, tex.height))
+                        .child(
+                            div()
+                                .text_color(studio_text())
+                                .child(format!("[{idx}] {} ← {parent_label}", bone.name)),
+                        )
+                        .child(div().text_color(studio_muted()).child(format!(
+                            "({:.2}, {:.2}, {:.2})",
+                            bone.rest_translation[0],
+                            bone.rest_translation[1],
+                            bone.rest_translation[2]
+                        )))
                 }))
+                .when(!textures.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .pt(px(SPACE_2))
+                            .px(px(SPACE_2))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(studio_text())
+                            .child("Texturas embutidas"),
+                    )
+                    .children(textures.into_iter().map(|tex| {
+                        div()
+                            .px(px(SPACE_2))
+                            .text_xs()
+                            .text_color(studio_muted())
+                            .child(format!("{} — {}×{}", tex.name, tex.width, tex.height))
+                    }))
+                })
             })
-        });
+            .into_any_element()
+    };
 
     let mut root = div()
         .flex()
@@ -444,12 +585,92 @@ pub fn render_mobs_tab(
                             el.child(img(img_arc).max_w_full().max_h_full())
                         }),
                 )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .h(px(36.0))
+                        .flex_none()
+                        .px(px(SPACE_2))
+                        .gap(px(SPACE_2))
+                        .bg(studio_surface())
+                        .border_t_1()
+                        .border_color(studio_border())
+                        .child(
+                            Button::new("mob-anim-play")
+                                .label(if app.mob_anim_playing {
+                                    "Pausar"
+                                } else {
+                                    "Reproduzir"
+                                })
+                                .h(px(28.0))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.mob_anim_toggle_play(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("mob-anim-stop")
+                                .label("Parar")
+                                .h(px(28.0))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mob_anim_stop(cx);
+                                })),
+                        )
+                        .child(
+                            Checkbox::new("mob-anim-loop")
+                                .label("Loop")
+                                .checked(app.mob_anim_loop)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.mob_anim_loop = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(render_segmented(
+                            "mob-anim-speed",
+                            &[("05x", "0.5×"), ("1x", "1×"), ("2x", "2×")],
+                            app.mob_anim_speed_index,
+                            |this, idx, _, cx| {
+                                this.mob_anim_speed_index = idx;
+                                cx.notify();
+                            },
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(6.0))
+                                .bg(studio_field())
+                                .rounded(px(3.0))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(progress_frac))
+                                        .bg(studio_accent()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_text())
+                                .whitespace_nowrap()
+                                .child(time_label),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .whitespace_nowrap()
+                                .child(active_clip_label),
+                        ),
+                )
                 .child(render_bottom_dock(
                     "mobs-bones",
-                    "Ossos & Peças",
+                    "Rig",
                     dock_height,
                     dock_collapsed,
-                    div().text_xs().text_color(studio_muted()).child(dock_summary),
+                    dock_header_controls,
                     dock_body,
                     |this, start_y, _, _| this.start_dock_resize(start_y),
                     |this, _, cx| this.toggle_dock_collapsed(cx),

@@ -2183,12 +2183,28 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
     }
 
     for (rig_name, json) in &project.mob_rigs {
-        if let Err(err) = vox_vpack::bbmodel::parse_rig_json(json) {
-            issues.push(ValidationIssue {
-                severity: ValidationSeverity::Error,
-                scope: format!("mob_rig:{rig_name}"),
-                message: format!("rig inválido: {err}"),
-            });
+        match vox_vpack::bbmodel::parse_rig_json(json) {
+            Ok(doc) => {
+                for clip in &doc.animations {
+                    if !clip.duration.is_finite() || clip.duration < 0.0 {
+                        issues.push(ValidationIssue {
+                            severity: ValidationSeverity::Error,
+                            scope: format!("mob_rig:{rig_name}"),
+                            message: format!(
+                                "animação '{}' possui duração inválida ({})",
+                                clip.name, clip.duration
+                            ),
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("mob_rig:{rig_name}"),
+                    message: format!("rig inválido: {err}"),
+                });
+            }
         }
     }
     for (model_name, json) in &project.blockbench_models {

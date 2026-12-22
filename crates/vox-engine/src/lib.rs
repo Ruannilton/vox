@@ -11,6 +11,7 @@ pub mod gpu_perf_counters;
 pub mod logging;
 pub mod mob;
 pub mod mob_ai;
+pub mod mob_anim;
 pub mod mob_baker;
 pub mod mob_nav;
 pub mod mob_render;

@@ -12,7 +12,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Extensão `.vmod`/`.vpack` V8: Tags, Espécies, Rigs e `.bbmodel`
 
-- [ ] **MVS-01 — Estender `.vmod` e `.vpack` para V8 com `BlockTags`, `MobSpecies`, `MobRigs` e `BlockbenchModels`**
+- [x] **MVS-01 — Estender `.vmod` e `.vpack` para V8 com `BlockTags`, `MobSpecies`, `MobRigs` e `BlockbenchModels`**
   - **Depende de**: —
   - **Escopo**:
     - `crates/vox-vpack/src/vmod.rs`: adicionar `VmodEntryKind::MobJson = 15`, `VmodEntryKind::MobRigJson = 16` e `VmodEntryKind::BlockbenchModel = 17`.
@@ -20,14 +20,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - `tools/vpack/vpack_format.odin`: espelhar exatamente o layout V8 e as novas seções.
   - **Validação**: `cargo test -p vox-vpack` (incluindo roundtrip V7/V8 e validação de header/offsets).
 
-- [ ] **MVS-02 — Atualizar `tools/vox_mod` e `tools/vox_pack` para empacotar tags, espécies, rigs e `.bbmodel`**
+- [x] **MVS-02 — Atualizar `tools/vox_mod` e `tools/vox_pack` para empacotar tags, espécies, rigs e `.bbmodel`**
   - **Depende de**: `MVS-01`
   - **Escopo**:
     - `tools/vox_mod/main.odin`: coletar `mobs/*.json` (`.MOB_JSON`), `mobs/rigs/*.rig.json` (`.MOB_RIG_JSON`) e `mobs/models/*.bbmodel` / `models/*.bbmodel` (`.BLOCKBENCH_MODEL`).
     - `tools/vox_pack/builder.odin` e `tools/vox_pack/resolver.odin`: parsear `"tags": [...]` em `blocks/*.json`, resolver overrides por namespace (`mod_id:recurso`) e serializar as seções `BLOCK_TAGS`, `MOB_SPECIES`, `MOB_RIGS` e `BLOCKBENCH_MODELS` no `.vpack` V8.
   - **Validação**: compilar `bin/vox-mod.exe` e `bin/vox-pack.exe` e gerar `bin/mods/core.vmod` + `bin/game.vpack` sem erros.
 
-- [ ] **MVS-03 — Migrar herbívoro piloto e tag `edible_grass` para `mods/core/`**
+- [x] **MVS-03 — Migrar herbívoro piloto e tag `edible_grass` para `mods/core/`**
   - **Depende de**: `MVS-02`
   - **Escopo**:
     - `mods/core/blocks/grama.json`: adicionar `"tags": ["edible_grass"]`.
@@ -122,14 +122,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 6 — Validação Integrada, Captura Tracy e Documentação
 
-- [ ] **MVS-14 — Executar validação integrada completa e replay `--full-teardown`**
+- [x] **MVS-14 — Executar validação integrada completa e replay `--full-teardown`**
   - **Depende de**: `MVS-11`, `MVS-13`
   - **Escopo**:
     - Recompilar `vox-mod`, `vox-pack`, `bin/game.vpack` V8 e shaders (`mob_render.spv`, `render.spv`).
     - Rodar `cargo test --workspace`, `cargo test --workspace --features tracy` (0 warnings), `python tools/sim/mob_visual_sim.py` e replay `--full-teardown` validando `EXIT_CODE=0`, `0 VUIDs` e `untracked_frees = 0`.
   - **Validação**: todos os comandos verdes, `0 VUIDs` e `untracked_frees = 0`.
 
-- [ ] **MVS-15 — Rodar captura Tracy comparativa e atualizar documentação raiz**
+- [x] **MVS-15 — Rodar captura Tracy comparativa e atualizar documentação raiz**
   - **Depende de**: `MVS-14`
   - **Escopo**:
     - Executar captura headless via `.agents/skills/vox-performance-analysis/scripts/run_perf_capture.ps1 -OutputName mob_visual_pipeline` e `extract_tracy_data.py`, verificando `mob_baker_load`, `mob_pose_upload`, `MobCull` e `MobDraw`.

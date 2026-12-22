@@ -16,5 +16,11 @@
   "hysteresis_bonus": 0.28,
   "hunger_decay_per_second": 0.03,
   "graze_duration_seconds": 2.0,
-  "graze_satiety_gain": 0.55
+  "graze_satiety_gain": 0.55,
+  "animation_map": {
+    "idle": "idle",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "flee"
+  }
 }

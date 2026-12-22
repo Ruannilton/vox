@@ -280,7 +280,14 @@ pub struct VoxModStudioApp {
     pub block_preview_dirty: bool,
     pub mob_preview_dirty: bool,
     pub mob_view_mode: usize,
+    pub mob_dock_mode: usize,
     pub selected_mob_index: usize,
+    pub selected_mob_anim_index: Option<usize>,
+    pub mob_anim_playing: bool,
+    pub mob_anim_loop: bool,
+    pub mob_anim_speed_index: usize,
+    pub mob_anim_time: f32,
+    pub mob_anim_generation: u64,
     pub structure_preview_dirty: bool,
     pub noise_dirty: bool,
     pub biome_chunk_mesh_dirty: bool,
@@ -1988,7 +1995,14 @@ impl VoxModStudioApp {
             block_preview_dirty: true,
             mob_preview_dirty: true,
             mob_view_mode: 0,
+            mob_dock_mode: 1,
             selected_mob_index: 0,
+            selected_mob_anim_index: None,
+            mob_anim_playing: false,
+            mob_anim_loop: true,
+            mob_anim_speed_index: 1,
+            mob_anim_time: 0.0,
+            mob_anim_generation: 0,
             structure_preview_dirty: true,
             noise_dirty: true,
             biome_chunk_mesh_dirty: true,
@@ -4164,6 +4178,107 @@ impl VoxModStudioApp {
         self.sync_block_controls(window, cx);
     }
 
+    pub fn mob_anim_speed(&self) -> f32 {
+        match self.mob_anim_speed_index {
+            0 => 0.5,
+            2 => 2.0,
+            _ => 1.0,
+        }
+    }
+
+    pub fn mob_anim_toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mob_anim_playing {
+            self.mob_anim_playing = false;
+            self.mob_anim_generation = self.mob_anim_generation.wrapping_add(1);
+            cx.notify();
+            return;
+        }
+        let mob_keys = sorted_mob_keys(&self.project);
+        let Some(sel_key) = mob_keys
+            .get(self.selected_mob_index.min(mob_keys.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        let (doc, _, _) = parse_mob_rig_for_key(&self.project, &sel_key);
+        let Some(rig) = doc else {
+            return;
+        };
+        if rig.animations.is_empty() {
+            return;
+        }
+        if self.selected_mob_anim_index.is_none() {
+            self.selected_mob_anim_index = Some(0);
+            self.mob_anim_time = 0.0;
+        }
+        self.mob_anim_playing = true;
+        self.mob_anim_generation = self.mob_anim_generation.wrapping_add(1);
+        let my_generation = self.mob_anim_generation;
+        self.mob_preview_dirty = true;
+        cx.notify();
+
+        let background = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                background.timer(Duration::from_millis(16)).await;
+                let keep_going = this
+                    .update_in(cx, |this, _, cx| {
+                        if !this.mob_anim_playing
+                            || this.mob_anim_generation != my_generation
+                            || this.active_tab != StudioTab::Mobs
+                        {
+                            this.mob_anim_playing = false;
+                            return false;
+                        }
+                        let keys = sorted_mob_keys(&this.project);
+                        let duration = keys
+                            .get(this.selected_mob_index.min(keys.len().saturating_sub(1)))
+                            .and_then(|key| {
+                                let (d, _, _) = parse_mob_rig_for_key(&this.project, key);
+                                d.and_then(|r| {
+                                    this.selected_mob_anim_index
+                                        .and_then(|idx| r.animations.get(idx).map(|a| a.duration))
+                                })
+                            })
+                            .unwrap_or(0.0);
+                        let dt = 0.016 * this.mob_anim_speed();
+                        this.mob_anim_time += dt;
+                        if duration > 1e-5 && this.mob_anim_time >= duration {
+                            if this.mob_anim_loop {
+                                this.mob_anim_time %= duration;
+                            } else {
+                                this.mob_anim_time = duration;
+                                this.mob_anim_playing = false;
+                            }
+                        }
+                        this.mob_preview_dirty = true;
+                        cx.notify();
+                        this.mob_anim_playing && this.mob_anim_generation == my_generation
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn mob_anim_stop(&mut self, cx: &mut Context<Self>) {
+        self.mob_anim_playing = false;
+        self.mob_anim_generation = self.mob_anim_generation.wrapping_add(1);
+        self.mob_anim_time = 0.0;
+        self.mob_preview_dirty = true;
+        cx.notify();
+    }
+
+    pub fn mob_anim_select(&mut self, anim_index: Option<usize>, cx: &mut Context<Self>) {
+        self.selected_mob_anim_index = anim_index;
+        self.mob_anim_time = 0.0;
+        self.mob_preview_dirty = true;
+        cx.notify();
+    }
+
     pub fn refresh_mob_rig_select_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = build_mob_rig_select_items(&self.project);
         self.mob_rig_select.update(cx, |s, cx| {
@@ -4762,18 +4877,37 @@ impl VoxModStudioApp {
                     (doc, half_extents)
                 })
                 .unwrap_or((None, [0.45, 0.55, 0.45]));
-            if let Some(renderer) = self.gl_renderer.as_mut()
-                && let Ok(pixels) = renderer.render_mob_rig_preview(
-                    doc.as_ref(),
-                    half_extents,
-                    self.mob_view_mode,
-                    &self.mob_camera,
-                    480,
-                    360,
-                )
-            {
-                self.mob_viewport_cache
-                    .update_bgra(window, 480, 360, pixels);
+            if let Some(renderer) = self.gl_renderer.as_mut() {
+                let rendered = if let (Some(rig), Some(anim_idx)) =
+                    (doc.as_ref(), self.selected_mob_anim_index)
+                    && let Some(clip) = rig.animations.get(anim_idx)
+                {
+                    let (poses, slot_frames) =
+                        vox_vpack::bbmodel::evaluate_clip_pose(rig, Some(clip), self.mob_anim_time);
+                    renderer.render_mob_rig_preview(
+                        Some(rig),
+                        Some((&poses, &slot_frames)),
+                        half_extents,
+                        self.mob_view_mode,
+                        &self.mob_camera,
+                        480,
+                        360,
+                    )
+                } else {
+                    renderer.render_mob_rig_preview(
+                        doc.as_ref(),
+                        None,
+                        half_extents,
+                        self.mob_view_mode,
+                        &self.mob_camera,
+                        480,
+                        360,
+                    )
+                };
+                if let Ok(pixels) = rendered {
+                    self.mob_viewport_cache
+                        .update_bgra(window, 480, 360, pixels);
+                }
             }
             self.mob_preview_dirty = false;
         }
@@ -6922,6 +7056,11 @@ impl Render for VoxModStudioApp {
                             .child(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.active_tab = tab;
+                                if tab != StudioTab::Mobs && this.mob_anim_playing {
+                                    this.mob_anim_playing = false;
+                                    this.mob_anim_generation =
+                                        this.mob_anim_generation.wrapping_add(1);
+                                }
                                 this.active_popover = None;
                                 this.list_context_menu = None;
                                 this.block_preview_dirty = true;

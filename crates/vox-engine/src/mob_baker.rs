@@ -6,8 +6,9 @@ use bytemuck::{cast_slice, pod_read_unaligned};
 use glam::Vec3;
 use tracing::warn;
 use vox_vpack::bbmodel::{
-    MAX_RIG_BONES, MAX_STOPMOTION_SLOTS, ParsedCuboid, ParsedRigDocument, parse_bbmodel_json,
-    parse_rig_json,
+    AnimationLoopMode, BoneAnimTrack, BoneKeyframe, MAX_RIG_BONES, MAX_STOPMOTION_SLOTS,
+    ParsedAnimationClip, ParsedCuboid, ParsedRigDocument, StopMotionKeyframe, StopMotionTrack,
+    parse_bbmodel_json, parse_rig_json,
 };
 
 use crate::voxel_assets::VoxelAssets;
@@ -17,7 +18,7 @@ use crate::voxel_types::{
 };
 
 pub const MOB_BAKER_CACHE_MAGIC: [u8; 4] = *b"MBKE";
-pub const MOB_BAKER_CACHE_VERSION: u32 = 2;
+pub const MOB_BAKER_CACHE_VERSION: u32 = 3;
 
 #[derive(Clone, Debug)]
 pub struct BakedBoneRest {
@@ -31,7 +32,22 @@ pub struct BakedMobArchetype {
     pub name: String,
     pub gpu: MobArchetypeGpu,
     pub bones: Vec<BakedBoneRest>,
+    pub bone_names: Vec<String>,
+    pub clips: Vec<vox_vpack::bbmodel::ParsedAnimationClip>,
     pub bounds_radius: f32,
+}
+
+impl BakedMobArchetype {
+    pub fn find_clip_index(&self, name: &str) -> Option<u16> {
+        self.clips
+            .iter()
+            .position(|clip| clip.name == name)
+            .map(|idx| idx as u16)
+    }
+
+    pub fn find_bone_index(&self, name: &str) -> Option<usize> {
+        self.bone_names.iter().position(|n| n == name)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -104,6 +120,40 @@ impl BakedMobAtlas {
                     bytes.extend_from_slice(&v.to_le_bytes());
                 }
             }
+            bytes.extend_from_slice(&(arch.bone_names.len() as u32).to_le_bytes());
+            for bone_name in &arch.bone_names {
+                write_string(&mut bytes, bone_name);
+            }
+            bytes.extend_from_slice(&(arch.clips.len() as u32).to_le_bytes());
+            for clip in &arch.clips {
+                write_string(&mut bytes, &clip.name);
+                bytes.extend_from_slice(&clip.duration.to_le_bytes());
+                let loop_byte = match clip.loop_mode {
+                    AnimationLoopMode::Loop => 0u8,
+                    AnimationLoopMode::Once => 1u8,
+                    AnimationLoopMode::Hold => 2u8,
+                };
+                bytes.push(loop_byte);
+                bytes.extend_from_slice(&(clip.bone_tracks.len() as u32).to_le_bytes());
+                for track in &clip.bone_tracks {
+                    bytes.extend_from_slice(&(track.bone_index as u32).to_le_bytes());
+                    write_string(&mut bytes, &track.bone_name);
+                    write_keyframes(&mut bytes, &track.rotations_deg);
+                    write_keyframes(&mut bytes, &track.positions);
+                    write_keyframes(&mut bytes, &track.scales);
+                }
+                bytes.extend_from_slice(&(clip.stop_motion_tracks.len() as u32).to_le_bytes());
+                for track in &clip.stop_motion_tracks {
+                    bytes.extend_from_slice(&(track.slot_index as u32).to_le_bytes());
+                    write_string(&mut bytes, &track.slot_name);
+                    bytes.extend_from_slice(&track.fps.to_le_bytes());
+                    bytes.extend_from_slice(&(track.keyframes.len() as u32).to_le_bytes());
+                    for key in &track.keyframes {
+                        bytes.extend_from_slice(&key.time.to_le_bytes());
+                        bytes.push(key.frame_index);
+                    }
+                }
+            }
         }
         bytes.extend_from_slice(cast_slice(&self.vertices));
         bytes.extend_from_slice(cast_slice(&self.triangles));
@@ -165,11 +215,72 @@ impl BakedMobAtlas {
                     rest_rotation_quat,
                 });
             }
+            let bone_name_count = read_u32(bytes, &mut cursor)? as usize;
+            let mut bone_names = Vec::with_capacity(bone_name_count);
+            for _ in 0..bone_name_count {
+                bone_names.push(read_string(bytes, &mut cursor)?);
+            }
+            let clip_count = read_u32(bytes, &mut cursor)? as usize;
+            let mut clips = Vec::with_capacity(clip_count);
+            for _ in 0..clip_count {
+                let clip_name = read_string(bytes, &mut cursor)?;
+                let duration = read_f32(bytes, &mut cursor)?;
+                let loop_mode = match read_slice(bytes, &mut cursor, 1)?[0] {
+                    1 => AnimationLoopMode::Once,
+                    2 => AnimationLoopMode::Hold,
+                    _ => AnimationLoopMode::Loop,
+                };
+                let bone_track_count = read_u32(bytes, &mut cursor)? as usize;
+                let mut bone_tracks = Vec::with_capacity(bone_track_count);
+                for _ in 0..bone_track_count {
+                    let bone_index = read_u32(bytes, &mut cursor)? as usize;
+                    let bone_name = read_string(bytes, &mut cursor)?;
+                    let rotations_deg = read_keyframes(bytes, &mut cursor)?;
+                    let positions = read_keyframes(bytes, &mut cursor)?;
+                    let scales = read_keyframes(bytes, &mut cursor)?;
+                    bone_tracks.push(BoneAnimTrack {
+                        bone_index,
+                        bone_name,
+                        rotations_deg,
+                        positions,
+                        scales,
+                    });
+                }
+                let sm_track_count = read_u32(bytes, &mut cursor)? as usize;
+                let mut stop_motion_tracks = Vec::with_capacity(sm_track_count);
+                for _ in 0..sm_track_count {
+                    let slot_index = read_u32(bytes, &mut cursor)? as usize;
+                    let slot_name = read_string(bytes, &mut cursor)?;
+                    let fps = read_f32(bytes, &mut cursor)?;
+                    let kf_count = read_u32(bytes, &mut cursor)? as usize;
+                    let mut keyframes = Vec::with_capacity(kf_count);
+                    for _ in 0..kf_count {
+                        let time = read_f32(bytes, &mut cursor)?;
+                        let frame_index = read_slice(bytes, &mut cursor, 1)?[0];
+                        keyframes.push(StopMotionKeyframe { time, frame_index });
+                    }
+                    stop_motion_tracks.push(StopMotionTrack {
+                        slot_index,
+                        slot_name,
+                        fps,
+                        keyframes,
+                    });
+                }
+                clips.push(ParsedAnimationClip {
+                    name: clip_name,
+                    duration,
+                    loop_mode,
+                    bone_tracks,
+                    stop_motion_tracks,
+                });
+            }
             archetype_by_name.insert(name.clone(), index as u32);
             archetypes.push(BakedMobArchetype {
                 name,
                 gpu,
                 bones,
+                bone_names,
+                clips,
                 bounds_radius,
             });
         }
@@ -230,13 +341,33 @@ impl BakedMobAtlas {
         }
         let rigid_meshlet_count = (self.meshlets.len() as u32).saturating_sub(rigid_meshlet_offset);
 
+        let mut bone_names = vec![String::new(); doc.bones.len()];
+        for (old_idx, bone) in doc.bones.iter().enumerate() {
+            if let Some(&new_idx) = old_to_new.get(old_idx) {
+                bone_names[new_idx] = bone.name.clone();
+            }
+        }
+        let mut clips = doc.animations.clone();
+        for clip in &mut clips {
+            for track in &mut clip.bone_tracks {
+                if let Some(&new_idx) = old_to_new.get(track.bone_index) {
+                    track.bone_index = new_idx;
+                }
+            }
+        }
+
         let stopmotion_slot_offset = self.part_frames.len() as u32;
-        for slot in &doc.stop_motion_slots {
-            if let Some(first_frame) = slot.frames.first() {
-                let slot_bone_index = old_to_new.get(slot.bone_index).copied().unwrap_or(0);
+        let stopmotion_slot_count = doc.stop_motion_slots.len() as u32;
+        for _ in 0..stopmotion_slot_count {
+            self.part_frames.push(MobPartFrameDesc::default());
+        }
+        for (slot_i, slot) in doc.stop_motion_slots.iter().enumerate() {
+            let slot_bone_index = old_to_new.get(slot.bone_index).copied().unwrap_or(0);
+            let frame_table_offset = self.part_frames.len() as u32;
+            for frame in &slot.frames {
                 let first_meshlet = self.meshlets.len() as u32;
-                let mut slot_radius = 0.1f32;
-                for cuboid in &first_frame.cuboids {
+                let mut frame_radius = 0.1f32;
+                for cuboid in &frame.cuboids {
                     let r = append_cuboid_meshlet(
                         &mut self.vertices,
                         &mut self.triangles,
@@ -244,7 +375,7 @@ impl BakedMobAtlas {
                         slot_bone_index,
                         cuboid,
                     );
-                    slot_radius = slot_radius.max(r);
+                    frame_radius = frame_radius.max(r);
                 }
                 let meshlet_count = (self.meshlets.len() as u32).saturating_sub(first_meshlet);
                 self.part_frames.push(MobPartFrameDesc {
@@ -253,12 +384,18 @@ impl BakedMobAtlas {
                     bone_id: slot_bone_index as u32,
                     flags: 0,
                     bounds_center: [0.0; 3],
-                    bounds_radius: slot_radius,
+                    bounds_radius: frame_radius,
                 });
             }
+            self.part_frames[stopmotion_slot_offset as usize + slot_i] = MobPartFrameDesc {
+                first_meshlet: frame_table_offset,
+                meshlet_count: slot.frames.len() as u32,
+                bone_id: slot_bone_index as u32,
+                flags: 1,
+                bounds_center: [0.0; 3],
+                bounds_radius: 0.0,
+            };
         }
-        let stopmotion_slot_count =
-            (self.part_frames.len() as u32).saturating_sub(stopmotion_slot_offset);
 
         let gpu = MobArchetypeGpu {
             rigid_meshlet_offset,
@@ -274,12 +411,14 @@ impl BakedMobAtlas {
             name: name.to_owned(),
             gpu,
             bones: sorted_bones,
+            bone_names,
+            clips,
             bounds_radius: max_radius,
         });
     }
 
     fn try_load_cache(dir: &Path, expected_hash: u64) -> Option<Self> {
-        let path = dir.join(format!("mobs_{:016x}.mbake", expected_hash));
+        let path = dir.join(format!("mobs_{expected_hash:016x}.mbake"));
         let bytes = fs::read(path).ok()?;
         Self::from_cache_bytes(&bytes, expected_hash)
     }
@@ -384,6 +523,43 @@ fn read_u64(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
 
 fn read_f32(bytes: &[u8], cursor: &mut usize) -> Option<f32> {
     Some(f32::from_le_bytes(read_slice(bytes, cursor, 4)?.try_into().ok()?))
+}
+
+fn write_string(bytes: &mut Vec<u8>, value: &str) {
+    let raw = value.as_bytes();
+    bytes.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(raw);
+}
+
+fn read_string(bytes: &[u8], cursor: &mut usize) -> Option<String> {
+    let len = read_u32(bytes, cursor)? as usize;
+    let slice = read_slice(bytes, cursor, len)?;
+    std::str::from_utf8(slice).ok().map(str::to_owned)
+}
+
+fn write_keyframes(bytes: &mut Vec<u8>, keys: &[BoneKeyframe]) {
+    bytes.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+    for key in keys {
+        bytes.extend_from_slice(&key.time.to_le_bytes());
+        for component in key.value {
+            bytes.extend_from_slice(&component.to_le_bytes());
+        }
+    }
+}
+
+fn read_keyframes(bytes: &[u8], cursor: &mut usize) -> Option<Vec<BoneKeyframe>> {
+    let count = read_u32(bytes, cursor)? as usize;
+    let mut keys = Vec::with_capacity(count);
+    for _ in 0..count {
+        let time = read_f32(bytes, cursor)?;
+        let value = [
+            read_f32(bytes, cursor)?,
+            read_f32(bytes, cursor)?,
+            read_f32(bytes, cursor)?,
+        ];
+        keys.push(BoneKeyframe { time, value });
+    }
+    Some(keys)
 }
 
 fn read_pod_vec<T: bytemuck::Pod>(bytes: &[u8], cursor: &mut usize, count: usize) -> Option<Vec<T>> {
@@ -544,5 +720,72 @@ mod tests {
         assert!(atlas.meshlets[0].triangle_count <= MOB_MESHLET_MAX_TRIANGLES as u16);
         assert_eq!(atlas.meshlets[0].single_bone_id, 0);
         assert_eq!(atlas.meshlets[1].single_bone_id, 1);
+    }
+
+    #[test]
+    fn cache_v3_roundtrip_preserves_clips_bone_names_and_stopmotion_slots() {
+        let sample = r##"{
+            "name": "pilot",
+            "bones": [
+                { "name": "body", "parent": null, "rest_translation": [0, 0.5, 0], "rest_rotation": [0,0,0,1], "pivot": [0,0,0] },
+                { "name": "head", "parent": "body", "rest_translation": [0, 0.3, 0.4], "rest_rotation": [0,0,0,1], "pivot": [0,0,0] }
+            ],
+            "parts": [
+                { "bone": "body", "from": [-0.3, -0.2, -0.4], "to": [0.3, 0.2, 0.4], "color": "#FFFFFF" }
+            ],
+            "stop_motion_slots": [
+                {
+                    "name": "face_expr",
+                    "bone": "head",
+                    "frames": [
+                        { "parts": [{ "from": [-0.1, 0.0, 0.2], "to": [0.1, 0.1, 0.25], "color": "#222222" }] },
+                        { "parts": [{ "from": [-0.1, 0.04, 0.2], "to": [0.1, 0.06, 0.25], "color": "#222222" }] }
+                    ]
+                }
+            ],
+            "animations": [
+                {
+                    "name": "idle",
+                    "duration": 2.0,
+                    "loop": "loop",
+                    "tracks": [
+                        {
+                            "bone": "head",
+                            "rotations": [
+                                { "time": 0.0, "deg": [0, 0, 0] },
+                                { "time": 1.0, "deg": [5, 0, 0] }
+                            ]
+                        }
+                    ],
+                    "stop_motion": [
+                        {
+                            "slot": "face_expr",
+                            "fps": 8.0,
+                            "frames": [
+                                { "time": 0.0, "frame": 0 },
+                                { "time": 1.0, "frame": 1 }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }"##;
+        let doc = parse_rig_json(sample).unwrap();
+        let mut atlas = BakedMobAtlas {
+            content_hash: 0x1234_5678_9ABC_DEF0,
+            ..BakedMobAtlas::default()
+        };
+        atlas.append_document("core:pilot", &doc);
+        let bytes = atlas.to_cache_bytes();
+        let loaded = BakedMobAtlas::from_cache_bytes(&bytes, atlas.content_hash).unwrap();
+        assert_eq!(loaded.archetypes.len(), 1);
+        assert_eq!(loaded.archetypes[0].bone_names, vec!["body", "head"]);
+        assert_eq!(loaded.archetypes[0].clips.len(), 1);
+        assert_eq!(loaded.archetypes[0].clips[0].name, "idle");
+        assert_eq!(loaded.archetypes[0].clips[0].bone_tracks.len(), 1);
+        assert_eq!(loaded.archetypes[0].clips[0].stop_motion_tracks.len(), 1);
+        assert_eq!(loaded.part_frames.len(), 3);
+        assert_eq!(loaded.part_frames[0].flags, 1);
+        assert_eq!(loaded.part_frames[0].meshlet_count, 2);
     }
 }

@@ -25,6 +25,10 @@ pub const COMPONENT_VOXEL_BLOCK_ID: &str = "vox:voxel_block_id";
 pub const COMPONENT_LAST_SIMULATED_TICK: &str = "vox:last_simulated_tick";
 pub const COMPONENT_DYNAMIC_VOXEL_LIGHT: &str = "vox:dynamic_voxel_light";
 pub const COMPONENT_PLAYER_TAG: &str = "vox:player_tag";
+pub const COMPONENT_MOB_SPECIES_ID: &str = "vox:mob_species_id";
+pub const COMPONENT_MOB_VITALS: &str = "vox:mob_vitals";
+pub const COMPONENT_MOB_BRAIN_STATE: &str = "vox:mob_brain_state";
+pub const COMPONENT_MOB_ANIMATION_INTENT: &str = "vox:mob_animation_intent";
 
 pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
 pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";

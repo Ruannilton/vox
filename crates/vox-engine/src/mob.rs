@@ -175,6 +175,10 @@ pub struct MobSpeciesSpec {
     pub hunger_decay_per_second: f32,
     pub graze_duration_seconds: f32,
     pub graze_satiety_gain: f32,
+    pub anim_idle: String,
+    pub anim_walk: String,
+    pub anim_graze: String,
+    pub anim_flee: String,
 }
 
 #[derive(Resource, Clone, Debug)]
@@ -204,6 +208,10 @@ impl Default for MobSpeciesCatalog {
                 hunger_decay_per_second: 0.03,
                 graze_duration_seconds: 2.0,
                 graze_satiety_gain: 0.55,
+                anim_idle: "idle".to_owned(),
+                anim_walk: "walk".to_owned(),
+                anim_graze: "graze".to_owned(),
+                anim_flee: "flee".to_owned(),
             }],
         }
     }
@@ -295,9 +303,31 @@ impl MobSpeciesCatalog {
                         .unwrap_or(0);
                     let base_color_rgba = value
                         .get("base_color")
+                        .or_else(|| value.get("base_color_hex"))
                         .and_then(serde_json::Value::as_str)
                         .and_then(parse_species_hex_rgba)
                         .unwrap_or(MOB_COLOR_IDLE);
+                    let anim_map = value.get("animation_map").and_then(serde_json::Value::as_object);
+                    let anim_idle = anim_map
+                        .and_then(|m| m.get("idle"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("idle")
+                        .to_owned();
+                    let anim_walk = anim_map
+                        .and_then(|m| m.get("walk").or_else(|| m.get("wander")))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("walk")
+                        .to_owned();
+                    let anim_graze = anim_map
+                        .and_then(|m| m.get("graze"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("graze")
+                        .to_owned();
+                    let anim_flee = anim_map
+                        .and_then(|m| m.get("flee"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("flee")
+                        .to_owned();
                     parsed_species.push(MobSpeciesSpec {
                         id: index as u16,
                         name: entry.species_name.clone(),
@@ -317,6 +347,10 @@ impl MobSpeciesCatalog {
                         hunger_decay_per_second: value.get("hunger_decay_per_second").and_then(serde_json::Value::as_f64).unwrap_or(0.03) as f32,
                         graze_duration_seconds: value.get("graze_duration_seconds").and_then(serde_json::Value::as_f64).unwrap_or(2.0) as f32,
                         graze_satiety_gain: value.get("graze_satiety_gain").and_then(serde_json::Value::as_f64).unwrap_or(0.55) as f32,
+                        anim_idle,
+                        anim_walk,
+                        anim_graze,
+                        anim_flee,
                     });
                 }
             }
@@ -473,6 +507,7 @@ pub(crate) fn spawn_mob_with_commands(
         },
         MobNavigation::default(),
         MobAnimationIntent::default(),
+        crate::mob_anim::MobAnimationState::default(),
     ));
 }
 
@@ -518,6 +553,7 @@ pub fn spawn_mob_entity(
             },
             MobNavigation::default(),
             MobAnimationIntent::default(),
+            crate::mob_anim::MobAnimationState::default(),
         ))
         .id();
     Some(entity)

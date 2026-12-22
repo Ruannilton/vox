@@ -193,7 +193,15 @@ void mob_cull(uint3 dispatch_id : SV_DispatchThreadID) {
     }
 
     for (uint si = 0u; si < arch.stopmotion_slot_count; si++) {
-        MobPartFrameDesc frame_desc = part_frames[arch.stopmotion_slot_offset + si];
+        MobPartFrameDesc slot_desc = part_frames[arch.stopmotion_slot_offset + si];
+        uint frame_count = slot_desc.meshlet_count;
+        if (frame_count == 0u) {
+            continue;
+        }
+        uint packed_word = (si < 4u) ? inst.packed_frames_0 : inst.packed_frames_1;
+        uint frame_idx = (packed_word >> ((si & 3u) * 8u)) & 0xFFu;
+        frame_idx = min(frame_idx, frame_count - 1u);
+        MobPartFrameDesc frame_desc = part_frames[slot_desc.first_meshlet + frame_idx];
         for (uint mi = 0u; mi < frame_desc.meshlet_count; mi++) {
             emit_visible_meshlet(instance_index, frame_desc.first_meshlet + mi, indirect_words, visible_items);
         }

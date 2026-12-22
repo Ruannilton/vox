@@ -646,3 +646,12 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 
 - **Formato `.vpack` V6 (`BlockBehaviors = 33`)**: `BlockBehaviorDefinition` (32 bytes, 1:1 com `block_count`) armazena `flags` (`FUEL_CONSUMER`, `MODULATE_LIGHT`), `fuel_capacity`, `fuel_burn_rate_per_tick`, `depleted_block_id`, `tick_period`, `min_light_scale` e `low_fuel_threshold`, compilado a partir do bloco `"fuel"` nos JSONs de bloco do `.vmod` e editável no `vox-mod-studio`.
 - **Simulação e iluminação**: `fuel_consumption_system` roda em `FixedTickSet::Slow` (a cada 30 ticks) calculando `(clock.tick - last_simulated_tick) * burn_rate_per_tick`; `collect_active_voxel_lights` prioriza até `MAX_DYNAMIC_ENTITY_LIGHTS` luzes por distância até a câmera com `stable_id` determinístico na faixa `2..2047` (disjunto da lanterna do jogador `1` e dos emissores estáticos `>= 2048`).
+
+## 23. Mobs e Animação Híbrida (`.vpack` V8, `mob_baker` v3, `mob_anim`)
+
+- **Seções `.vpack` V8 (`VPCK_VERSION = 8`, 39 seções, header `996 B`)**: `BlockTags = 35`, `MobSpecies = 36`, `MobRigs = 37`, `BlockbenchModels = 38`.
+- **Parser Blockbench 5.0 (`crates/vox-vpack/src/bbmodel.rs`)**: leitura de `groups[]` (`name`, `origin`, `rotation`), fallback `name` → `model_identifier`, decode Base64 de `textures[].source`, normalização de UVs por face (`east`/`west`/`up`/`down`/`south`/`north`) e avaliador compartilhado `evaluate_clip_pose`.
+- **Cache `mob_baker` v3 (`MOB_BAKER_CACHE_VERSION = 3`)**: serializa e restaura `bone_names`, `clips` (`bone_tracks` + `stop_motion_tracks`) e tabela multi-frame `part_frames` (`flags = 1` para header de slot, `flags = 0` para frames individuais).
+- **Shader `mob_render.slang`**: `mob_cull` desempacota 8 índices de frame de 8 bits de `inst.packed_frames_0`/`packed_frames_1` para despachar apenas o frame stop-motion ativo por slot.
+- **Runtime `mob_anim.rs` & WASM ABI**: `mob_animation_controller_system` (`FixedTickSet::EveryTick`, zona `mob_anim_control`) mapeia `MobAnimationIntent` via `MobSpeciesSpec::anim_{idle,walk,graze,flee}` com cross-fade `0.18 s`; componentes POD registrados em `wasm_ecs_runtime.rs`: `vox:mob_species_id`, `vox:mob_vitals`, `vox:mob_brain_state`, `vox:mob_animation_intent`.
+- **Benchmark verificado (`mob_hybrid_animation.tracy`, dev+tracy, validation off)**: `7599` frames (`327.0 FPS` mediano), `mean = 3.858 ms`, `median = 3.059 ms`, `p95 = 6.919 ms`, `p99 = 9.223 ms`, `>16.67ms = 0.07%`, `>33.33ms = 0.03%`; replay `--full-teardown` validado com `0 VUIDs` e `untracked_frees ram=0 vram=0 vram_blocks=0`.

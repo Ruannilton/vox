@@ -120,6 +120,26 @@ impl ComponentRegistry {
         registry.register_native::<LastSimulatedTick>(world, COMPONENT_LAST_SIMULATED_TICK, false);
         registry.register_native::<DynamicVoxelLight>(world, COMPONENT_DYNAMIC_VOXEL_LIGHT, false);
         registry.register_native::<PlayerTag>(world, COMPONENT_PLAYER_TAG, true);
+        registry.register_native::<crate::mob::MobSpeciesId>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_SPECIES_ID,
+            false,
+        );
+        registry.register_native::<crate::mob::MobVitals>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_VITALS,
+            false,
+        );
+        registry.register_native::<crate::mob::MobBrainState>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_BRAIN_STATE,
+            false,
+        );
+        registry.register_native::<crate::mob::MobAnimationIntent>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_ANIMATION_INTENT,
+            false,
+        );
         registry
     }
 

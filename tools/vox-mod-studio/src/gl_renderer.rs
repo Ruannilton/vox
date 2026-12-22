@@ -359,6 +359,10 @@ impl GlSceneRenderer {
     pub fn render_mob_rig_preview(
         &mut self,
         doc: Option<&vox_vpack::bbmodel::ParsedRigDocument>,
+        animated_pose: Option<(
+            &[vox_vpack::bbmodel::EvaluatedBonePose],
+            &[u8; vox_vpack::bbmodel::MAX_STOPMOTION_SLOTS],
+        )>,
         half_extents: [f32; 3],
         view_mode: usize,
         camera: &OrbitCamera,
@@ -384,11 +388,77 @@ impl GlSceneRenderer {
         push_axes(&mut lines, Vec3::ZERO, 1.0);
 
         if let Some(rig) = doc {
-            let preview = vox_vpack::bbmodel::rig_preview_vertices(rig);
-            let verts = to_gl_vertices(&preview);
-            self.draw_mesh(&verts, mvp, None, [0.0, 0.0, 0.0]);
+            let preview = if let Some((poses, slot_frames)) = animated_pose {
+                vox_vpack::bbmodel::rig_animated_preview_vertices(rig, poses, slot_frames)
+            } else {
+                vox_vpack::bbmodel::rig_preview_vertices(rig)
+            };
+            let decoded_textures: Vec<Option<TextureAsset>> = rig
+                .textures
+                .iter()
+                .map(|tex| {
+                    if tex.png_bytes.is_empty() {
+                        return None;
+                    }
+                    let img = image::load_from_memory(&tex.png_bytes).ok()?.to_rgba8();
+                    let (w, h) = img.dimensions();
+                    let rgba_pixels = img.into_raw();
+                    Some(TextureAsset {
+                        logical_name: tex.name.clone(),
+                        width: w,
+                        height: h,
+                        png_bytes: Vec::new(),
+                        rgba_pixels,
+                        average_rgba: [1.0, 1.0, 1.0, 1.0],
+                    })
+                })
+                .collect();
+            let mut untextured = Vec::new();
+            let mut by_texture: Vec<Vec<GlMeshVertex>> = vec![Vec::new(); decoded_textures.len()];
+            for tri in preview.chunks_exact(3) {
+                let tag = tri[0].face_index;
+                if tag != u32::MAX
+                    && let Some(bucket) = by_texture.get_mut(tag as usize)
+                    && decoded_textures
+                        .get(tag as usize)
+                        .is_some_and(Option::is_some)
+                {
+                    for v in tri {
+                        bucket.push(GlMeshVertex {
+                            position: v.position,
+                            normal: v.normal,
+                            uv: v.uv,
+                            color: v.color,
+                        });
+                    }
+                } else {
+                    for v in tri {
+                        untextured.push(GlMeshVertex {
+                            position: v.position,
+                            normal: v.normal,
+                            uv: v.uv,
+                            color: v.color,
+                        });
+                    }
+                }
+            }
+            for (tex_idx, batch) in by_texture.iter().enumerate() {
+                if !batch.is_empty()
+                    && let Some(Some(tex_asset)) = decoded_textures.get(tex_idx)
+                {
+                    self.draw_mesh(batch, mvp, Some(tex_asset), [0.0, 0.0, 0.0]);
+                }
+            }
+            if !untextured.is_empty() {
+                self.draw_mesh(&untextured, mvp, None, [0.0, 0.0, 0.0]);
+            }
             if view_mode == 1 {
-                for (a, b) in vox_vpack::bbmodel::rig_skeleton_lines(rig) {
+                let skel = if let Some((poses, _)) = animated_pose {
+                    vox_vpack::bbmodel::rig_animated_skeleton_lines(rig, poses)
+                } else {
+                    vox_vpack::bbmodel::rig_skeleton_lines(rig)
+                };
+                for (a, b) in skel {
                     lines.push(GlLineVertex {
                         position: a,
                         color: [0.95, 0.71, 0.27, 1.0],

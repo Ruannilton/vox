@@ -53,9 +53,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-22 | **Save/serialização persistente de mundo e estruturas** | Persistir edições, estruturas e `pending_chunk_mutations` (`TODO(BLK-22)`) |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Corpos `rapier3d` dinâmicos para sub-estruturas desconectadas (`multiblock_find_disconnected_bfs6`) |
-| BLK-51 | **Mobs Etapa 3: Animação híbrida, ponte IA→Animação e extensibilidade WASM (`mob-hybrid-animation`)** | Clipes TRS + stop-motion 3D (`packed_frames[2]`), avaliação de pose interpolada + camada procedural (*look-at*, 2-bone IK, *spring*), controlador reativo lendo `MobAnimationIntent`, exposição de componentes POD + `MobSensors` na `vox-mod-abi`/`vox-mod-sdk` com *staggering* no `wasm_ecs_runtime.rs`, e otimizações sob demanda via Tracy (`ActiveMicroPart`, proxies de sombra em `wf_shadow_traverse`); depende de `mob-visual-pipeline` |
 
-*A Etapa 1 de mobs (`mob-ai-core`) foi concluída e validada em `docs/obsidian/especificacoes/mob-ai-core/`. A Etapa 2 (`mob-visual-pipeline` — `.vpack` V8 com tags/espécies/rigs híbridos e modelos Blockbench `.bbmodel`, suporte no `Vox Mod Studio`, Asset Baker adaptativo em Rust, `PoseSSBO`, `mob_cull` Hi-Z e *blob shadow*) está especificada em `docs/obsidian/especificacoes/mob-visual-pipeline/`.*
+*As Etapas 1 (`mob-ai-core`), 2 (`mob-visual-pipeline`) e 3 (`mob-hybrid-animation` — animação híbrida TRS + stop-motion 3D, ponte IA→Animação, listagem e reprodução de animações + texturas Blockbench 5.0 no `Vox Mod Studio` e ABI WASM) de mobs foram concluídas e validadas em `docs/obsidian/especificacoes/mob-ai-core/`, `docs/obsidian/especificacoes/mob-visual-pipeline/` e `docs/obsidian/especificacoes/mob-hybrid-animation/`.*
 
 ## Observabilidade e Qualidade
 

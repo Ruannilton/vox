@@ -336,6 +336,7 @@ impl EcsWorld {
                 step_physics_world_system,
                 sync_physics_to_ecs_system,
                 mob_locomotion_system,
+                crate::mob_anim::mob_animation_controller_system,
             )
                 .chain()
                 .in_set(FixedTickSet::EveryTick),
