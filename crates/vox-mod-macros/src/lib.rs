@@ -54,19 +54,34 @@ fn expand_component(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream
 
     let mut pod_checks = Vec::with_capacity(fields.len());
     let mut field_entries = Vec::with_capacity(fields.len());
+    let reflected_fields: Vec<_> = fields
+        .iter()
+        .copied()
+        .filter(|field| {
+            !field
+                .ident
+                .as_ref()
+                .expect("campo nomeado")
+                .to_string()
+                .starts_with("_pad")
+        })
+        .collect();
 
     for field in &fields {
-        let field_ident = field.ident.as_ref().expect("campo nomeado");
-        let field_name = field_ident.to_string();
         let field_ty = &field.ty;
-        let reflect_kind = infer_reflect_kind(field_ty);
-
         pod_checks.push(quote! {
             const _: fn() = || {
                 fn assert_pod<T: vox_mod_sdk::PodField>() {}
                 assert_pod::<#field_ty>();
             };
         });
+    }
+
+    for field in &reflected_fields {
+        let field_ident = field.ident.as_ref().expect("campo nomeado");
+        let field_name = field_ident.to_string();
+        let field_ty = &field.ty;
+        let reflect_kind = infer_reflect_kind(field_ty);
 
         field_entries.push(quote! {
             vox_mod_sdk::ReflectFieldEntry {
@@ -90,8 +105,8 @@ fn expand_component(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream
         span = Span::call_site()
     );
     let comp_name_len = component_name.len();
-    let field_count_u16 = fields.len() as u16;
-    let field_names_bytes: Vec<_> = fields
+    let field_count_u16 = reflected_fields.len() as u16;
+    let field_names_bytes: Vec<_> = reflected_fields
         .iter()
         .map(|field| {
             let s = field.ident.as_ref().expect("campo nomeado").to_string();
@@ -99,9 +114,9 @@ fn expand_component(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream
             quote! { (#s.as_bytes(), #len) }
         })
         .collect();
-    let mut const_field_writes = Vec::with_capacity(fields.len());
+    let mut const_field_writes = Vec::with_capacity(reflected_fields.len());
     let mut total_fields_bytes_expr = quote! { 0usize };
-    for (index, field) in fields.iter().enumerate() {
+    for (index, field) in reflected_fields.iter().enumerate() {
         let field_ident = field.ident.as_ref().expect("campo nomeado");
         let field_name = field_ident.to_string();
         let field_name_len = field_name.len();
@@ -329,10 +344,10 @@ fn infer_reflect_kind(ty: &Type) -> u8 {
         }
         return 0;
     };
-    let Some(ident) = type_path.path.get_ident() else {
+    let Some(last_segment) = type_path.path.segments.last() else {
         return 0;
     };
-    match ident.to_string().as_str() {
+    match last_segment.ident.to_string().as_str() {
         "u8" => vox_mod_abi::REFLECT_KIND_U8,
         "i8" => vox_mod_abi::REFLECT_KIND_I8,
         "u16" => vox_mod_abi::REFLECT_KIND_U16,
@@ -343,7 +358,7 @@ fn infer_reflect_kind(ty: &Type) -> u8 {
         "i64" => vox_mod_abi::REFLECT_KIND_I64,
         "f32" => vox_mod_abi::REFLECT_KIND_F32,
         "f64" => vox_mod_abi::REFLECT_KIND_F64,
-        "bool" => vox_mod_abi::REFLECT_KIND_BOOL,
+        "bool" | "VoxBool" => vox_mod_abi::REFLECT_KIND_BOOL,
         _ => 0,
     }
 }

@@ -31,6 +31,8 @@ pub enum VmodEntryKind {
     MobJson = 15,
     MobRigJson = 16,
     BlockbenchModel = 17,
+    EcsComponentJson = 18,
+    EcsSystemJson = 19,
 }
 
 impl VmodEntryKind {
@@ -54,6 +56,8 @@ impl VmodEntryKind {
             15 => Some(Self::MobJson),
             16 => Some(Self::MobRigJson),
             17 => Some(Self::BlockbenchModel),
+            18 => Some(Self::EcsComponentJson),
+            19 => Some(Self::EcsSystemJson),
             _ => None,
         }
     }

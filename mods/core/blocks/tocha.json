@@ -35,5 +35,21 @@
   },
   "physics": {
     "blocking": true
+  },
+  "components": {
+    "core:torch_fuel": {
+      "remaining": 3600.0,
+      "capacity": 3600.0,
+      "burn_rate_per_tick": 1.0,
+      "low_fuel_threshold": 0.25,
+      "min_light_scale": 0.2,
+      "depleted_block_id": "core:tocha_apagada"
+    },
+    "vox:dynamic_voxel_light": {
+      "intensity_scale": 1.0,
+      "range_scale": 1.0,
+      "flicker_boost": 0.0,
+      "active": 1
+    }
   }
 }

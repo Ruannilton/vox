@@ -1,4 +1,6 @@
 mod docs_launcher;
+pub mod ecs_codegen;
+mod ecs_model;
 mod gl_context;
 mod gl_renderer;
 mod ide_project;

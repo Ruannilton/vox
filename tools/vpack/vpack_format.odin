@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 39
+VPACK_SECTION_COUNT :: 40
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -48,6 +48,7 @@ VpackSectionId :: enum u32 {
 	MOB_SPECIES               = 36,
 	MOB_RIGS                  = 37,
 	BLOCKBENCH_MODELS         = 38,
+	ENTITY_PREFABS            = 39,
 }
 
 VpackSection :: struct #packed {
@@ -88,6 +89,7 @@ VpackHeader :: struct #packed {
 	mob_species_count:          u32,
 	mob_rig_count:              u32,
 	blockbench_model_count:     u32,
+	entity_prefab_count:        u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -147,10 +149,11 @@ VpackData :: struct {
 	mob_species:               []VpackStringPair,
 	mob_rigs:                  []VpackStringPair,
 	blockbench_models:         []VpackStringPair,
+	entity_prefabs:            []VpackEntityPrefab,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 996)
+#assert(size_of(VpackHeader) == 1016)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -245,6 +248,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.MOB_SPECIES] = encode_string_pairs(data.mob_species, context.temp_allocator)
 	section_payloads[VpackSectionId.MOB_RIGS] = encode_string_pairs(data.mob_rigs, context.temp_allocator)
 	section_payloads[VpackSectionId.BLOCKBENCH_MODELS] = encode_string_pairs(data.blockbench_models, context.temp_allocator)
+	section_payloads[VpackSectionId.ENTITY_PREFABS] = encode_entity_prefabs(data.entity_prefabs, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -278,6 +282,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		mob_species_count         = u32(len(data.mob_species)),
 		mob_rig_count             = u32(len(data.mob_rigs)),
 		blockbench_model_count    = u32(len(data.blockbench_models)),
+		entity_prefab_count       = u32(len(data.entity_prefabs)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -495,6 +500,10 @@ vpack_decode :: proc(
 	if blockbench_models_err != "" {
 		return {}, blockbench_models_err
 	}
+	entity_prefabs, entity_prefabs_err := decode_entity_prefabs(section_bytes(raw_data_bytes, &header, .ENTITY_PREFABS), int(header.entity_prefab_count), allocator)
+	if entity_prefabs_err != "" {
+		return {}, entity_prefabs_err
+	}
 
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
@@ -541,6 +550,7 @@ vpack_decode :: proc(
 		mob_species               = mob_species,
 		mob_rigs                  = mob_rigs,
 		blockbench_models         = blockbench_models,
+		entity_prefabs            = entity_prefabs,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -621,6 +631,11 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	destroy_string_pairs(data.mob_species, allocator)
 	destroy_string_pairs(data.mob_rigs, allocator)
 	destroy_string_pairs(data.blockbench_models, allocator)
+	for prefab in data.entity_prefabs {
+		if prefab.component_name != "" do delete(prefab.component_name, allocator)
+		if prefab.raw_bytes != nil do delete(prefab.raw_bytes, allocator)
+	}
+	if data.entity_prefabs != nil do delete(data.entity_prefabs, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }
@@ -986,4 +1001,79 @@ destroy_string_pairs :: proc(pairs: []VpackStringPair, allocator := context.allo
 		if pair.value != "" do delete(pair.value, allocator)
 	}
 	if pairs != nil do delete(pairs, allocator)
+}
+
+encode_entity_prefabs :: proc(prefabs: []VpackEntityPrefab, allocator := context.allocator) -> []u8 {
+	if len(prefabs) == 0 {
+		return nil
+	}
+	total_bytes := 0
+	for prefab in prefabs {
+		total_bytes += 12 + len(prefab.component_name) + 4 + len(prefab.raw_bytes)
+	}
+	output := make([]u8, total_bytes, allocator)
+	offset := 0
+	for prefab in prefabs {
+		output[offset] = prefab.target_kind
+		target_id := prefab.target_id
+		name_len := u32(len(prefab.component_name))
+		data_len := u32(len(prefab.raw_bytes))
+		mem.copy(raw_data(output[offset + 4:]), &target_id, 4)
+		mem.copy(raw_data(output[offset + 8:]), &name_len, 4)
+		offset += 12
+		if len(prefab.component_name) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(prefab.component_name), len(prefab.component_name))
+			offset += len(prefab.component_name)
+		}
+		mem.copy(raw_data(output[offset:]), &data_len, 4)
+		offset += 4
+		if len(prefab.raw_bytes) > 0 {
+			mem.copy(raw_data(output[offset:]), raw_data(prefab.raw_bytes), len(prefab.raw_bytes))
+			offset += len(prefab.raw_bytes)
+		}
+	}
+	return output
+}
+
+decode_entity_prefabs :: proc(raw_bytes: []u8, count: int, allocator := context.allocator) -> ([]VpackEntityPrefab, string) {
+	if count == 0 {
+		return nil, ""
+	}
+	output := make([]VpackEntityPrefab, count, allocator)
+	offset := 0
+	for index in 0 ..< count {
+		if offset + 12 > len(raw_bytes) {
+			delete(output, allocator)
+			return nil, "seção ENTITY_PREFABS truncada (header)"
+		}
+		target_kind := raw_bytes[offset]
+		target_id: u32
+		name_len: u32
+		mem.copy(&target_id, raw_data(raw_bytes[offset + 4:]), 4)
+		mem.copy(&name_len, raw_data(raw_bytes[offset + 8:]), 4)
+		offset += 12
+		if offset + int(name_len) + 4 > len(raw_bytes) {
+			delete(output, allocator)
+			return nil, "seção ENTITY_PREFABS truncada (component_name)"
+		}
+		comp_name := strings.clone(string(raw_bytes[offset : offset + int(name_len)]), allocator)
+		offset += int(name_len)
+		data_len: u32
+		mem.copy(&data_len, raw_data(raw_bytes[offset:]), 4)
+		offset += 4
+		if offset + int(data_len) > len(raw_bytes) {
+			delete(comp_name, allocator)
+			delete(output, allocator)
+			return nil, "seção ENTITY_PREFABS truncada (raw_bytes)"
+		}
+		raw_copy := slice.clone(raw_bytes[offset : offset + int(data_len)], allocator)
+		offset += int(data_len)
+		output[index] = VpackEntityPrefab {
+			target_kind    = target_kind,
+			target_id      = target_id,
+			component_name = comp_name,
+			raw_bytes      = raw_copy,
+		}
+	}
+	return output, ""
 }

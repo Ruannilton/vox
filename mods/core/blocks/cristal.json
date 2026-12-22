@@ -7,8 +7,8 @@
   "render_inner_faces": true,
   "cull_same_block": true,
   "cast_shadows": false,
-  "roughness": 0.10,
-  "opacity": 0.78,
+  "roughness": 0.10000000149011612,
+  "opacity": 0.7799999713897705,
   "emission": [
     0.25,
     0.75,

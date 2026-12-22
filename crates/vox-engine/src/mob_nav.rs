@@ -4,7 +4,9 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 use bevy_ecs::prelude::{Entity, Query, Res, ResMut, Resource};
 
 use crate::ecs::Transform;
-use crate::mob::{MobLocomotion, MobNavigation, MobSpeciesCatalog, MobSpeciesId, PathStatus};
+use crate::mob::{
+    MobLocomotion, MobMovementConfig, MobNavigation, MobSpeciesCatalog, MobSpeciesId, PathStatus,
+};
 use crate::voxel_mirror::MirrorManager;
 use crate::wasm_ecs_runtime::MirrorHandle;
 
@@ -309,6 +311,7 @@ pub(crate) fn mob_steering_system(
         &Transform,
         &mut MobLocomotion,
         &mut MobNavigation,
+        Option<&MobMovementConfig>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_steering");
@@ -317,16 +320,24 @@ pub(crate) fn mob_steering_system(
     };
     let mirror = mirror_handle.0.read();
 
-    for (&MobSpeciesId(species_id), transform, mut locomotion, mut nav) in &mut query {
+    for (&MobSpeciesId(species_id), transform, mut locomotion, mut nav, movement_config) in
+        &mut query
+    {
         if nav.replan_cooldown_ticks > 0 {
             nav.replan_cooldown_ticks -= 1;
         }
-        if locomotion.frozen || nav.path_status != PathStatus::Ready {
+        if locomotion.frozen != 0 || nav.path_status != PathStatus::Ready {
             continue;
         }
         let Some(spec) = catalog.get(species_id) else {
             continue;
         };
+        let walk_speed = movement_config
+            .map(|cfg| cfg.walk_speed)
+            .unwrap_or(spec.walk_speed);
+        let max_safe_drop = movement_config
+            .map(|cfg| cfg.max_safe_drop)
+            .unwrap_or(spec.max_safe_drop);
         while nav.current_waypoint < nav.waypoints.len() {
             let wp = nav.waypoints[nav.current_waypoint];
             let dx = (wp[0] as f32 + 0.5) - transform.position.x;
@@ -355,8 +366,8 @@ pub(crate) fn mob_steering_system(
 
         let ahead_x = (transform.position.x + dir_x * STEERING_EDGE_LOOKAHEAD).floor() as i32;
         let ahead_z = (transform.position.z + dir_z * STEERING_EDGE_LOOKAHEAD).floor() as i32;
-        let feet_y = (transform.position.y - locomotion.half_extents.y + 0.05).floor() as i32;
-        if !is_edge_safe(&mirror, ahead_x, feet_y, ahead_z, spec.max_safe_drop as i32) {
+        let feet_y = (transform.position.y - locomotion.half_extents[1] + 0.05).floor() as i32;
+        if !is_edge_safe(&mirror, ahead_x, feet_y, ahead_z, max_safe_drop as i32) {
             locomotion.desired_velocity_xz = [0.0, 0.0];
             nav.waypoints.clear();
             nav.current_waypoint = 0;
@@ -366,7 +377,7 @@ pub(crate) fn mob_steering_system(
             continue;
         }
 
-        let speed = spec.walk_speed;
+        let speed = walk_speed;
         locomotion.yaw_radians = dir_x.atan2(dir_z);
         locomotion.desired_velocity_xz = [dir_x * speed, dir_z * speed];
     }

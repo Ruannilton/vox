@@ -52,7 +52,7 @@ pub(crate) fn extract_mob_render_instances_system(
             break;
         }
         let interp_pos = previous.position.lerp(transform.position, alpha);
-        let root_pos = interp_pos - Vec3::new(0.0, locomotion.half_extents.y, 0.0);
+        let root_pos = interp_pos - Vec3::new(0.0, locomotion.half_extents[1], 0.0);
         let root_rot = Quat::from_rotation_y(locomotion.yaw_radians);
         let pose_offset = frame.poses.len() as u32;
 
@@ -65,8 +65,9 @@ pub(crate) fn extract_mob_render_instances_system(
         );
 
         let ground_y = root_pos.y;
-        let shadow_radius = locomotion.half_extents.x.max(locomotion.half_extents.z) * 1.15;
-        let bounds_radius = archetype.bounds_radius.max(locomotion.half_extents.length());
+        let half_extents = Vec3::from_array(locomotion.half_extents);
+        let shadow_radius = half_extents.x.max(half_extents.z) * 1.15;
+        let bounds_radius = archetype.bounds_radius.max(half_extents.length());
         frame.instances.push(MobRenderInstance {
             pose_offset,
             archetype_id,

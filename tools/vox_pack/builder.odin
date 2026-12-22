@@ -466,6 +466,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 	}
 
+	entity_prefabs := build_entity_prefabs(resolved, block_registry, &built_structures)
+
 	return vpack.VpackData {
 		mods                      = mods_copy,
 		block_names               = block_names,
@@ -509,6 +511,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		mob_species               = clone_string_pairs(resolved.mob_species[:]),
 		mob_rigs                  = clone_string_pairs(resolved.mob_rigs[:]),
 		blockbench_models         = clone_string_pairs(resolved.blockbench_models[:]),
+		entity_prefabs            = entity_prefabs,
 	}
 }
 

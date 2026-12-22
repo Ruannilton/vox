@@ -32,7 +32,13 @@ pub const BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER: u32 = 1 << 3;
 pub const BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL: u32 = 1 << 4;
 pub const BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES: u32 = 1 << 5;
 pub const BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK: u32 = 1 << 6;
+// bit 0 = TRANSPARENT | bit 1 = NON_SOLID | bit 2 = CAST_SHADOWS | bit 3 = DYNAMIC_LIGHT_EMITTER | bit 4 = NO_NEIGHBOR_CULL | bit 5 = RENDER_INNER_FACES | bit 6 = CULL_SAME_BLOCK | bit 7 = TRANSLUCENT | bit 8 = HAS_ECS_ENTITY
 pub const BLOCK_DEFINITION_FLAG_TRANSLUCENT: u32 = 1 << 7;
+pub const BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY: u32 = 1 << 8;
+
+pub const ENTITY_PREFAB_TARGET_BLOCK: u8 = 0;
+pub const ENTITY_PREFAB_TARGET_MOB: u8 = 1;
+pub const ENTITY_PREFAB_TARGET_STRUCTURE: u8 = 2;
 
 // bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
 pub const BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER: u32 = 1 << 0;
@@ -93,7 +99,8 @@ pub const VPCK_VERSION_V4: u32 = 4;
 pub const VPCK_VERSION_V5: u32 = 5;
 pub const VPCK_VERSION_V6: u32 = 6;
 pub const VPCK_VERSION_V7: u32 = 7;
-pub const VPCK_VERSION: u32 = 8;
+pub const VPCK_VERSION_V8: u32 = 8;
+pub const VPCK_VERSION: u32 = 9;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -102,14 +109,16 @@ pub const VPACK_SECTION_COUNT_V4: usize = 32;
 pub const VPACK_SECTION_COUNT_V5: usize = 33;
 pub const VPACK_SECTION_COUNT_V6: usize = 34;
 pub const VPACK_SECTION_COUNT_V7: usize = 35;
-pub const VPACK_SECTION_COUNT: usize = 39;
+pub const VPACK_SECTION_COUNT_V8: usize = 39;
+pub const VPACK_SECTION_COUNT: usize = 40;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
 pub const VPACK_HEADER_BYTES_V5: usize = 880;
 pub const VPACK_HEADER_BYTES_V6: usize = 896;
 pub const VPACK_HEADER_BYTES_V7: usize = 916;
-pub const VPACK_HEADER_BYTES: usize = 996;
+pub const VPACK_HEADER_BYTES_V8: usize = 996;
+pub const VPACK_HEADER_BYTES: usize = 1016;
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;

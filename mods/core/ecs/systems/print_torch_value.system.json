@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "core:print_torch_value",
+  "fn_name": "print_torch_value",
+  "stage": "fixed_very_slow",
+  "include_entity_id": false,
+  "query": [
+    {
+      "component": "core:torch_fuel",
+      "access": "read",
+      "binding": "torch_fuel"
+    }
+  ],
+  "target_language": "rust"
+}

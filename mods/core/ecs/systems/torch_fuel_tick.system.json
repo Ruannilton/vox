@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "core:torch_fuel_tick",
+  "fn_name": "torch_fuel_tick_system",
+  "stage": "fixed_slow",
+  "include_entity_id": true,
+  "query": [
+    {
+      "component": "vox:voxel_position",
+      "access": "read",
+      "binding": "position"
+    },
+    {
+      "component": "core:torch_fuel",
+      "access": "write",
+      "binding": "fuel"
+    },
+    {
+      "component": "vox:last_simulated_tick",
+      "access": "write",
+      "binding": "last_tick"
+    },
+    {
+      "component": "vox:dynamic_voxel_light",
+      "access": "write",
+      "binding": "light"
+    }
+  ],
+  "target_language": "rust"
+}

@@ -15,6 +15,7 @@ use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, SelectedStructureKind,
     VoxModStudioApp,
 };
+use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
     render_list_panel, render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
@@ -1011,7 +1012,7 @@ fn render_static_inspector(
                     )
                     .child(
                         Button::new("struct-create-ecs-rs")
-                            .label("Criar / Abrir Módulo ECS (Rust)")
+                            .label("Abrir na aba ECS")
                             .h(px(28.0))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_or_create_ecs_script_for_selected_structure(
@@ -1022,6 +1023,11 @@ fn render_static_inspector(
                             })),
                     )
             },
+            cx,
+        ))
+        .child(render_component_attachments_section(
+            app,
+            AttachmentTarget::StaticStructure(app.selected_structure_index),
             cx,
         ))
 }
@@ -1138,7 +1144,7 @@ fn render_procedural_inspector(
                     )
                     .child(
                         Button::new("proc-create-ecs-rs")
-                            .label("Criar / Abrir Módulo ECS (Rust)")
+                            .label("Abrir na aba ECS")
                             .h(px(28.0))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_or_create_ecs_script_for_selected_structure(
@@ -1151,6 +1157,19 @@ fn render_procedural_inspector(
             },
             cx,
         ))
+        .when_some(
+            match app.selected_structure {
+                SelectedStructureKind::Procedural(idx) => Some(idx),
+                SelectedStructureKind::Static(_) => None,
+            },
+            |el, idx| {
+                el.child(render_component_attachments_section(
+                    app,
+                    AttachmentTarget::ProceduralStructure(idx),
+                    cx,
+                ))
+            },
+        )
 }
 
 fn handle_structure_viewport_click(

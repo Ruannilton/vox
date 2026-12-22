@@ -37,7 +37,8 @@ use wasmtime::{
 
 use crate::ecs::{PendingWorldCommands, PlayerTag, Transform, Velocity};
 use crate::stateful_voxel::{
-    DynamicVoxelLight, LastSimulatedTick, VoxelBlockId, VoxelEntityIndex, VoxelPosition,
+    DynamicVoxelLight, LastSimulatedTick, StructureEntityIndex, StructureInstance, VoxelBlockId,
+    VoxelEntityIndex, VoxelPosition,
 };
 use crate::tick_schedule::{FixedTickSet, on_tick_interval};
 use crate::voxel_mirror::MirrorManager;
@@ -140,6 +141,26 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_MOB_ANIMATION_INTENT,
             false,
         );
+        registry.register_native::<crate::mob::MobLocomotion>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_LOCOMOTION,
+            false,
+        );
+        registry.register_native::<crate::mob::MobMovementConfig>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_MOVEMENT_CONFIG,
+            false,
+        );
+        registry.register_native::<crate::mob::MobHerbivoreAi>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_HERBIVORE_AI,
+            false,
+        );
+        registry.register_native::<StructureInstance>(
+            world,
+            vox_mod_abi::COMPONENT_STRUCTURE_INSTANCE,
+            false,
+        );
         registry
     }
 
@@ -225,6 +246,52 @@ impl ComponentRegistry {
         };
         self.by_name.insert(name.to_owned(), entry.clone());
         self.by_id.insert(component_id, entry);
+    }
+}
+
+pub fn apply_prefab_components(
+    world: &mut World,
+    entity: Entity,
+    prefabs: &[vox_vpack::VpackEntityPrefab],
+) {
+    if prefabs.is_empty() {
+        return;
+    }
+    let resolved: Vec<(ComponentId, Layout, Vec<u8>)> = world
+        .get_resource::<ComponentRegistry>()
+        .map(|registry| {
+            prefabs
+                .iter()
+                .filter_map(|prefab| {
+                    let registered = registry.get_by_name(&prefab.component_name)?;
+                    if registered.is_zst {
+                        Some((registered.component_id, registered.layout, Vec::new()))
+                    } else if prefab.raw_bytes.len() == registered.layout.size() {
+                        Some((
+                            registered.component_id,
+                            registered.layout,
+                            prefab.raw_bytes.clone(),
+                        ))
+                    } else {
+                        warn!(
+                            "prefab '{}': tamanho divergente (recebido {}, esperado {})",
+                            prefab.component_name,
+                            prefab.raw_bytes.len(),
+                            registered.layout.size()
+                        );
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+        for (component_id, layout, bytes) in resolved {
+            let aligned = AlignedRawBytes::new(layout, &bytes);
+            unsafe {
+                entity_mut.insert_by_id(component_id, aligned.into_owning_ptr());
+            }
+        }
     }
 }
 
@@ -418,6 +485,7 @@ struct WasmEcsHostState {
     block_names: Arc<HashMap<String, u32>>,
     structure_names: Arc<HashMap<String, u32>>,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
+    structure_entity_snapshot: Option<*const StructureEntityIndex>,
     init_error: Option<String>,
 }
 
@@ -527,6 +595,7 @@ impl WasmEcsManager {
             block_names,
             structure_names,
             voxel_entity_snapshot: None,
+            structure_entity_snapshot: None,
             init_error: None,
         };
 
@@ -803,6 +872,7 @@ fn schedule_dynamic_system(
             ResMut<'static, PendingWorldCommands>,
             Res<'static, ComponentRegistry>,
             Option<Res<'static, VoxelEntityIndex>>,
+            Option<Res<'static, StructureEntityIndex>>,
             Local<'static, HostBatchScratch>,
         );
         let state: SystemState<DynamicSystemParams> = (
@@ -832,6 +902,7 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -842,6 +913,7 @@ fn schedule_dynamic_system(
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
                   voxel_index: Option<Res<VoxelEntityIndex>>,
+                  structure_index: Option<Res<StructureEntityIndex>>,
                   mut scratch: Local<HostBatchScratch>| {
                 let mut instance = mod_arc.lock();
                 if instance.quarantined {
@@ -886,6 +958,10 @@ fn schedule_dynamic_system(
                         let ptr: *const VoxelEntityIndex = &**idx;
                         instance.store.data_mut().voxel_entity_snapshot = Some(ptr);
                     }
+                    if let Some(ref sidx) = structure_index {
+                        let ptr: *const StructureEntityIndex = &**sidx;
+                        instance.store.data_mut().structure_entity_snapshot = Some(ptr);
+                    }
 
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
@@ -896,6 +972,7 @@ fn schedule_dynamic_system(
                     };
 
                     instance.store.data_mut().voxel_entity_snapshot = None;
+                    instance.store.data_mut().structure_entity_snapshot = None;
 
                     match run_result {
                         Ok(cmd_len) => {
@@ -938,7 +1015,8 @@ fn schedule_dynamic_system(
                   mut message_bus: ResMut<DynamicMessageBus>,
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
-                  voxel_index: Option<Res<VoxelEntityIndex>>| {
+                  voxel_index: Option<Res<VoxelEntityIndex>>,
+                  structure_index: Option<Res<StructureEntityIndex>>| {
                 let mut instance = mod_arc.lock();
                 if instance.quarantined {
                     return;
@@ -965,6 +1043,10 @@ fn schedule_dynamic_system(
                     let ptr: *const VoxelEntityIndex = &**idx;
                     instance.store.data_mut().voxel_entity_snapshot = Some(ptr);
                 }
+                if let Some(ref sidx) = structure_index {
+                    let ptr: *const StructureEntityIndex = &**sidx;
+                    instance.store.data_mut().structure_entity_snapshot = Some(ptr);
+                }
 
                 let _ = instance.store.set_fuel(fuel_per_tick);
                 let run_result = {
@@ -974,6 +1056,7 @@ fn schedule_dynamic_system(
                     run_fn.call(&mut instance.store, (system_id, scratch_ptr_u32))
                 };
                 instance.store.data_mut().voxel_entity_snapshot = None;
+                instance.store.data_mut().structure_entity_snapshot = None;
 
                 match run_result {
                     Ok(cmd_len) => {
@@ -1817,6 +1900,24 @@ fn register_ecs_host_functions(
 
     linker.func_wrap(
         "engine",
+        "structure_get_entity",
+        |caller: Caller<'_, WasmEcsHostState>,
+         instance_index: u32,
+         instance_generation: u32|
+         -> u64 {
+            let Some(ptr) = caller.data().structure_entity_snapshot else {
+                return INVALID_ENTITY_BITS;
+            };
+            let index = unsafe { &*ptr };
+            index
+                .get(instance_index, instance_generation)
+                .map(Entity::to_bits)
+                .unwrap_or(INVALID_ENTITY_BITS)
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
         "voxel_queue_set_block",
         |mut caller: Caller<'_, WasmEcsHostState>, x: i32, y: i32, z: i32, block_id: u32| -> u32 {
             let edits = &mut caller.data_mut().queued_voxel_edits;
@@ -2152,8 +2253,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
     #[test]
     fn core_torch_vmod_ecs_full_lifecycle_and_dehydration() {
         let wasm_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/torch.wasm");
-        let wasm_bytes = std::fs::read(&wasm_path).expect("mods/core/ecs/torch.wasm presente");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.wasm");
+        let wasm_bytes = std::fs::read(&wasm_path).expect("mods/core/ecs/core.wasm presente");
 
         let schemas = vox_vpack::wasm_reflect::parse_wasm_reflection(&wasm_bytes);
         let torch_schema = schemas
@@ -2183,40 +2284,39 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         assert!(!manager.is_quarantined(mod_idx));
 
         let pos = [4, 10, -2];
-        let placed_handle = world
-            .resource::<DynamicMessageBus>()
-            .handle_by_name(MESSAGE_BLOCK_PLACED)
-            .unwrap();
-        let placed_msg = vox_mod_abi::BlockChangedMessage {
-            x: pos[0],
-            y: pos[1],
-            z: pos[2],
-            old_block_id: 0,
-            new_block_id: 15,
-            reserved: 0,
+        let light_prefab = vox_mod_abi::AbiDynamicVoxelLight {
+            intensity_scale: 1.0,
+            range_scale: 1.0,
+            flicker_boost: 0.0,
+            active: 1,
         };
-        world
-            .resource_mut::<DynamicMessageBus>()
-            .push_current(placed_handle, bytemuck::bytes_of(&placed_msg).to_vec());
-
-        post.run(&mut world);
-        world.resource_mut::<DynamicMessageBus>().rotate_frame();
-
-        assert!(
-            world
-                .resource::<PendingWorldCommands>()
-                .block_edit_requests
-                .contains(&([pos[0], pos[1] + 1, pos[2]], 5))
-        );
-        world
-            .resource_mut::<PendingWorldCommands>()
-            .block_edit_requests
-            .clear();
-
-        let entity = world
-            .resource::<VoxelEntityIndex>()
-            .get(pos)
-            .expect("entidade da tocha deve ser criada");
+        let torch_bytes = vox_vpack::wasm_reflect::serialize_component_json(
+            torch_schema,
+            &serde_json::json!({
+                "remaining": 3600.0,
+                "capacity": 3600.0,
+                "burn_rate_per_tick": 1.0,
+                "low_fuel_threshold": 0.25,
+                "min_light_scale": 0.2,
+                "depleted_block_id": 19
+            }),
+        )
+        .expect("serializacao de core:torch_fuel");
+        let prefabs = vec![
+            vox_vpack::VpackEntityPrefab {
+                target_kind: vox_vpack::ENTITY_PREFAB_TARGET_BLOCK,
+                target_id: 15,
+                component_name: COMPONENT_DYNAMIC_VOXEL_LIGHT.to_owned(),
+                raw_bytes: bytemuck::bytes_of(&light_prefab).to_vec(),
+            },
+            vox_vpack::VpackEntityPrefab {
+                target_kind: vox_vpack::ENTITY_PREFAB_TARGET_BLOCK,
+                target_id: 15,
+                component_name: "core:torch_fuel".to_owned(),
+                raw_bytes: torch_bytes,
+            },
+        ];
+        let entity = crate::stateful_voxel::spawn_block_prefab_entity(&mut world, pos, 15, &prefabs);
         assert_eq!(
             world.get::<DynamicVoxelLight>(entity).map(|l| l.active),
             Some(1)
@@ -2323,22 +2423,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
                 .contains(&(pos, 19))
         );
 
-        world
-            .resource_mut::<DynamicMessageBus>()
-            .push_current(placed_handle, bytemuck::bytes_of(&placed_msg).to_vec());
-        post.run(&mut world);
-        world.resource_mut::<DynamicMessageBus>().rotate_frame();
-
-        assert!(
-            world
-                .resource::<PendingWorldCommands>()
-                .block_edit_requests
-                .contains(&([pos[0], pos[1] + 1, pos[2]], 5))
-        );
-        world
-            .resource_mut::<PendingWorldCommands>()
-            .block_edit_requests
-            .clear();
+        crate::stateful_voxel::spawn_block_prefab_entity(&mut world, pos, 15, &prefabs);
         assert!(world.resource::<VoxelEntityIndex>().get(pos).is_some());
 
         crate::stateful_voxel::clear_voxel_entity_at(&mut world, pos);
@@ -2369,8 +2454,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
     #[test]
     fn core_cacto_ecs_breaks_only_cactus_blocks_above() {
         let wasm_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/cacto.wasm");
-        let wasm_bytes = std::fs::read(&wasm_path).expect("mods/core/ecs/cacto.wasm presente");
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.wasm");
+        let wasm_bytes = std::fs::read(&wasm_path).expect("mods/core/ecs/core.wasm presente");
 
         let (mut world, mut fixed, mut post) = make_test_world();
         let mut block_map = HashMap::new();
@@ -2401,7 +2486,7 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
                 "cacto",
                 &wasm_bytes,
             )
-            .expect("cacto.wasm carrega");
+            .expect("core.wasm carrega");
 
         let broken_handle = world
             .resource::<DynamicMessageBus>()

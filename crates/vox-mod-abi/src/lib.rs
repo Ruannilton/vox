@@ -29,6 +29,10 @@ pub const COMPONENT_MOB_SPECIES_ID: &str = "vox:mob_species_id";
 pub const COMPONENT_MOB_VITALS: &str = "vox:mob_vitals";
 pub const COMPONENT_MOB_BRAIN_STATE: &str = "vox:mob_brain_state";
 pub const COMPONENT_MOB_ANIMATION_INTENT: &str = "vox:mob_animation_intent";
+pub const COMPONENT_MOB_LOCOMOTION: &str = "vox:mob_locomotion";
+pub const COMPONENT_MOB_MOVEMENT_CONFIG: &str = "vox:mob_movement_config";
+pub const COMPONENT_MOB_HERBIVORE_AI: &str = "vox:mob_herbivore_ai";
+pub const COMPONENT_STRUCTURE_INSTANCE: &str = "vox:structure_instance";
 
 pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
 pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";
@@ -77,6 +81,35 @@ pub const REFLECT_KIND_VEC2_F32: u8 = 12;
 pub const REFLECT_KIND_VEC3_F32: u8 = 13;
 pub const REFLECT_KIND_VEC4_F32: u8 = 14;
 pub const REFLECT_KIND_VEC3_I32: u8 = 15;
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct VoxBool(pub u8);
+
+impl VoxBool {
+    pub const FALSE: Self = Self(0);
+    pub const TRUE: Self = Self(1);
+
+    pub const fn from_bool(value: bool) -> Self {
+        Self(if value { 1 } else { 0 })
+    }
+
+    pub const fn is_true(self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl From<bool> for VoxBool {
+    fn from(value: bool) -> Self {
+        Self::from_bool(value)
+    }
+}
+
+impl From<VoxBool> for bool {
+    fn from(value: VoxBool) -> Self {
+        value.is_true()
+    }
+}
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
@@ -240,6 +273,102 @@ pub struct AbiDynamicVoxelLight {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AbiPlayerTag;
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct AbiMobSpeciesId {
+    pub species_id: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobVitals {
+    pub health: f32,
+    pub hunger: f32,
+    pub fear: f32,
+    pub energy: f32,
+    pub ai_phase: u16,
+    pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobBrainState {
+    pub active_action: u8,
+    pub sub_stage: u8,
+    pub reserved: u16,
+    pub action_timer: f32,
+    pub hysteresis_bonus: f32,
+    pub target_voxel: [i32; 3],
+    pub has_target_voxel: u32,
+    pub pad_target: u32,
+    pub target_entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobAnimationIntent {
+    pub action_id: u8,
+    pub sub_stage: u8,
+    pub grounded: u8,
+    pub frozen: u8,
+    pub speed_ratio: f32,
+    pub look_target: [f32; 3],
+    pub has_look_target: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobLocomotion {
+    pub desired_velocity_xz: [f32; 2],
+    pub velocity: [f32; 3],
+    pub yaw_radians: f32,
+    pub max_step_up: f32,
+    pub min_step_width: f32,
+    pub snap_to_ground: f32,
+    pub half_extents: [f32; 3],
+    pub grounded: u8,
+    pub frozen: u8,
+    pub jump_requested: u8,
+    pub reserved: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobMovementConfig {
+    pub walk_speed: f32,
+    pub flee_speed: f32,
+    pub half_extents: [f32; 3],
+    pub max_step_up: u8,
+    pub max_safe_drop: u8,
+    pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobHerbivoreAi {
+    pub edible_tag_hash: u64,
+    pub perception_radius: i32,
+    pub flee_trigger_distance: f32,
+    pub flee_safe_distance: f32,
+    pub hysteresis_bonus: f32,
+    pub hunger_decay_per_second: f32,
+    pub graze_duration_seconds: f32,
+    pub graze_satiety_gain: f32,
+    pub grazed_replacement_block_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct AbiStructureInstance {
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor: [i32; 3],
+}
+
+const _: () = assert!(size_of::<VoxBool>() == 1);
+const _: () = assert!(align_of::<VoxBool>() == 1);
 const _: () = assert!(size_of::<EntityId>() == 8);
 const _: () = assert!(size_of::<ColumnAccess>() == 8);
 const _: () = assert!(size_of::<FrameHeader>() == 32);
@@ -263,6 +392,22 @@ const _: () = assert!(size_of::<AbiLastSimulatedTick>() == 8);
 const _: () = assert!(size_of::<AbiDynamicVoxelLight>() == 16);
 const _: () = assert!(align_of::<AbiDynamicVoxelLight>() == 4);
 const _: () = assert!(size_of::<AbiPlayerTag>() == 0);
+const _: () = assert!(size_of::<AbiMobSpeciesId>() == 2);
+const _: () = assert!(align_of::<AbiMobSpeciesId>() == 2);
+const _: () = assert!(size_of::<AbiMobVitals>() == 20);
+const _: () = assert!(align_of::<AbiMobVitals>() == 4);
+const _: () = assert!(size_of::<AbiMobBrainState>() == 40);
+const _: () = assert!(align_of::<AbiMobBrainState>() == 8);
+const _: () = assert!(size_of::<AbiMobAnimationIntent>() == 24);
+const _: () = assert!(align_of::<AbiMobAnimationIntent>() == 4);
+const _: () = assert!(size_of::<AbiMobLocomotion>() == 52);
+const _: () = assert!(align_of::<AbiMobLocomotion>() == 4);
+const _: () = assert!(size_of::<AbiMobMovementConfig>() == 24);
+const _: () = assert!(align_of::<AbiMobMovementConfig>() == 4);
+const _: () = assert!(size_of::<AbiMobHerbivoreAi>() == 40);
+const _: () = assert!(align_of::<AbiMobHerbivoreAi>() == 8);
+const _: () = assert!(size_of::<AbiStructureInstance>() == 28);
+const _: () = assert!(align_of::<AbiStructureInstance>() == 4);
 
 #[cfg(test)]
 mod tests {
@@ -289,5 +434,18 @@ mod tests {
 
         assert_eq!(size_of::<BatchHeader>(), 272);
         assert_eq!(offset_of!(BatchHeader, columns), 16);
+
+        assert_eq!(offset_of!(AbiMobBrainState, target_voxel), 12);
+        assert_eq!(offset_of!(AbiMobBrainState, has_target_voxel), 24);
+        assert_eq!(offset_of!(AbiMobBrainState, pad_target), 28);
+        assert_eq!(offset_of!(AbiMobBrainState, target_entity_bits), 32);
+        assert_eq!(offset_of!(AbiMobLocomotion, velocity), 8);
+        assert_eq!(offset_of!(AbiMobLocomotion, half_extents), 36);
+        assert_eq!(offset_of!(AbiMobLocomotion, grounded), 48);
+        assert_eq!(offset_of!(AbiMobMovementConfig, half_extents), 8);
+        assert_eq!(offset_of!(AbiMobMovementConfig, max_step_up), 20);
+        assert_eq!(offset_of!(AbiMobHerbivoreAi, perception_radius), 8);
+        assert_eq!(offset_of!(AbiMobHerbivoreAi, grazed_replacement_block_id), 36);
+        assert_eq!(offset_of!(AbiStructureInstance, anchor), 16);
     }
 }

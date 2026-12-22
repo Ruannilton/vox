@@ -22,9 +22,11 @@ VmodEntryKind :: enum u32 {
 	WORLDGEN_GRAPH    = 12,
 	ECS_WASM_MODULE   = 13,
 	ECS_SCRIPT_SOURCE = 14,
-	MOB_JSON          = 15,
-	MOB_RIG_JSON      = 16,
-	BLOCKBENCH_MODEL  = 17,
+	MOB_JSON           = 15,
+	MOB_RIG_JSON       = 16,
+	BLOCKBENCH_MODEL   = 17,
+	ECS_COMPONENT_JSON = 18,
+	ECS_SYSTEM_JSON    = 19,
 }
 
 VmodHeader :: struct #packed {

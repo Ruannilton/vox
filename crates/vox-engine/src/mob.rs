@@ -41,39 +41,125 @@ pub const MOB_HEADING_COLOR: u32 = 0xFF22_22FF;
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MobSpeciesId(pub u16);
 
-#[derive(Component, Clone, Copy, Debug)]
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct MobLocomotion {
     pub desired_velocity_xz: [f32; 2],
-    pub velocity: Vec3,
+    pub velocity: [f32; 3],
     pub yaw_radians: f32,
-    pub grounded: bool,
-    pub frozen: bool,
-    pub jump_requested: bool,
     pub max_step_up: f32,
     pub min_step_width: f32,
     pub snap_to_ground: f32,
-    pub half_extents: Vec3,
+    pub half_extents: [f32; 3],
+    pub grounded: u8,
+    pub frozen: u8,
+    pub jump_requested: u8,
+    pub reserved: u8,
 }
 
 impl Default for MobLocomotion {
     fn default() -> Self {
         Self {
             desired_velocity_xz: [0.0, 0.0],
-            velocity: Vec3::ZERO,
+            velocity: [0.0, 0.0, 0.0],
             yaw_radians: 0.0,
-            grounded: false,
-            frozen: false,
-            jump_requested: false,
             max_step_up: 1.05,
             min_step_width: 0.25,
             snap_to_ground: 0.5,
-            half_extents: Vec3::new(0.45, 0.55, 0.45),
+            half_extents: [0.45, 0.55, 0.45],
+            grounded: 0,
+            frozen: 0,
+            jump_requested: 0,
+            reserved: 0,
         }
     }
 }
 
 #[repr(C)]
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobMovementConfig {
+    pub walk_speed: f32,
+    pub flee_speed: f32,
+    pub half_extents: [f32; 3],
+    pub max_step_up: u8,
+    pub max_safe_drop: u8,
+    pub reserved: u16,
+}
+
+impl Default for MobMovementConfig {
+    fn default() -> Self {
+        Self {
+            walk_speed: 2.8,
+            flee_speed: 5.2,
+            half_extents: [0.45, 0.55, 0.45],
+            max_step_up: 1,
+            max_safe_drop: 3,
+            reserved: 0,
+        }
+    }
+}
+
+impl MobMovementConfig {
+    pub fn from_spec(spec: &MobSpeciesSpec) -> Self {
+        Self {
+            walk_speed: spec.walk_speed,
+            flee_speed: spec.flee_speed,
+            half_extents: spec.half_extents.to_array(),
+            max_step_up: spec.max_step_up,
+            max_safe_drop: spec.max_safe_drop,
+            reserved: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobHerbivoreAi {
+    pub edible_tag_hash: u64,
+    pub perception_radius: i32,
+    pub flee_trigger_distance: f32,
+    pub flee_safe_distance: f32,
+    pub hysteresis_bonus: f32,
+    pub hunger_decay_per_second: f32,
+    pub graze_duration_seconds: f32,
+    pub graze_satiety_gain: f32,
+    pub grazed_replacement_block_id: u32,
+}
+
+impl Default for MobHerbivoreAi {
+    fn default() -> Self {
+        Self {
+            edible_tag_hash: crate::voxel_assets::fnv1a_64_tag("edible_grass"),
+            perception_radius: 12,
+            flee_trigger_distance: 6.5,
+            flee_safe_distance: 11.0,
+            hysteresis_bonus: 0.28,
+            hunger_decay_per_second: 0.03,
+            graze_duration_seconds: 2.0,
+            graze_satiety_gain: 0.55,
+            grazed_replacement_block_id: 0,
+        }
+    }
+}
+
+impl MobHerbivoreAi {
+    pub fn from_spec(spec: &MobSpeciesSpec) -> Self {
+        Self {
+            edible_tag_hash: 0,
+            perception_radius: spec.perception_radius,
+            flee_trigger_distance: spec.flee_trigger_distance,
+            flee_safe_distance: spec.flee_safe_distance,
+            hysteresis_bonus: spec.hysteresis_bonus,
+            hunger_decay_per_second: spec.hunger_decay_per_second,
+            graze_duration_seconds: spec.graze_duration_seconds,
+            graze_satiety_gain: spec.graze_satiety_gain,
+            grazed_replacement_block_id: spec.grazed_replacement_block_id,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct MobVitals {
     pub health: f32,
     pub hunger: f32,
@@ -106,6 +192,7 @@ pub struct MobBrainState {
     pub hysteresis_bonus: f32,
     pub target_voxel: [i32; 3],
     pub has_target_voxel: u32,
+    pub pad_target: u32,
     pub target_entity_bits: u64,
 }
 
@@ -119,6 +206,7 @@ impl Default for MobBrainState {
             hysteresis_bonus: 0.25,
             target_voxel: [0; 3],
             has_target_voxel: 0,
+            pad_target: 0,
             target_entity_bits: 0,
         }
     }
@@ -155,6 +243,54 @@ pub struct MobAnimationIntent {
     pub has_look_target: u32,
 }
 
+const _: () = assert!(
+    std::mem::size_of::<MobSpeciesId>() == std::mem::size_of::<vox_mod_abi::AbiMobSpeciesId>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobSpeciesId>() == std::mem::align_of::<vox_mod_abi::AbiMobSpeciesId>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobVitals>() == std::mem::size_of::<vox_mod_abi::AbiMobVitals>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobVitals>() == std::mem::align_of::<vox_mod_abi::AbiMobVitals>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobBrainState>() == std::mem::size_of::<vox_mod_abi::AbiMobBrainState>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobBrainState>() == std::mem::align_of::<vox_mod_abi::AbiMobBrainState>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobAnimationIntent>()
+        == std::mem::size_of::<vox_mod_abi::AbiMobAnimationIntent>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobAnimationIntent>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobAnimationIntent>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobLocomotion>() == std::mem::size_of::<vox_mod_abi::AbiMobLocomotion>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobLocomotion>() == std::mem::align_of::<vox_mod_abi::AbiMobLocomotion>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobMovementConfig>()
+        == std::mem::size_of::<vox_mod_abi::AbiMobMovementConfig>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobMovementConfig>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobMovementConfig>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobHerbivoreAi>() == std::mem::size_of::<vox_mod_abi::AbiMobHerbivoreAi>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobHerbivoreAi>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobHerbivoreAi>()
+);
+
 #[derive(Clone, Debug)]
 pub struct MobSpeciesSpec {
     pub id: u16,
@@ -184,6 +320,7 @@ pub struct MobSpeciesSpec {
 #[derive(Resource, Clone, Debug)]
 pub struct MobSpeciesCatalog {
     species: Vec<MobSpeciesSpec>,
+    tag_blocks_by_hash: HashMap<u64, Vec<u16>>,
 }
 
 impl Default for MobSpeciesCatalog {
@@ -213,13 +350,28 @@ impl Default for MobSpeciesCatalog {
                 anim_graze: "graze".to_owned(),
                 anim_flee: "flee".to_owned(),
             }],
+            tag_blocks_by_hash: HashMap::new(),
         }
     }
 }
 
 impl MobSpeciesCatalog {
+    pub fn blocks_with_tag_hash(&self, tag_hash: u64) -> &[u16] {
+        self.tag_blocks_by_hash
+            .get(&tag_hash)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     pub fn from_assets(assets: &VoxelAssets) -> Self {
         let mut catalog = Self::default();
+        for entry in &assets.block_tags {
+            let tag_hash = crate::voxel_assets::fnv1a_64_tag(&entry.tag_name);
+            catalog
+                .tag_blocks_by_hash
+                .entry(tag_hash)
+                .or_insert_with(|| assets.blocks_with_tag_hash(tag_hash));
+        }
         let tagged_grass = assets.blocks_with_tag("edible_grass");
         let mut grass_id = None;
         let mut dirt_id = None;
@@ -442,12 +594,13 @@ impl VoxelReservationTable {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DormantMobRecord {
     pub species_id: u16,
     pub position: Vec3,
     pub yaw_radians: f32,
     pub vitals: MobVitals,
+    pub dynamic_components: Vec<crate::stateful_voxel::DormantDynamicComponent>,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -481,7 +634,8 @@ pub(crate) fn spawn_mob_with_commands(
     yaw_radians: f32,
     vitals: MobVitals,
 ) {
-    commands.spawn((
+    let species_id = spec.id;
+    let entity_cmd = commands.spawn((
         MobSpeciesId(spec.id),
         Transform {
             position,
@@ -497,7 +651,7 @@ pub(crate) fn spawn_mob_with_commands(
             max_step_up: spec.max_step_up as f32 + 0.05,
             min_step_width: 0.25,
             snap_to_ground: 0.5,
-            half_extents: spec.half_extents,
+            half_extents: spec.half_extents.to_array(),
             ..Default::default()
         },
         vitals,
@@ -509,6 +663,23 @@ pub(crate) fn spawn_mob_with_commands(
         MobAnimationIntent::default(),
         crate::mob_anim::MobAnimationState::default(),
     ));
+    let spawned_entity = entity_cmd.id();
+    let fallback_spec = spec.clone();
+    commands.queue(move |world: &mut World| {
+        let prefabs = world
+            .get_resource::<crate::stateful_voxel::EntityPrefabsCatalog>()
+            .map(|catalog| catalog.mob_prefabs(species_id).to_vec())
+            .unwrap_or_default();
+        if !prefabs.is_empty() {
+            crate::wasm_ecs_runtime::apply_prefab_components(world, spawned_entity, &prefabs);
+        } else if let Ok(mut entity_mut) = world.get_entity_mut(spawned_entity) {
+            entity_mut.insert((
+                MobMovementConfig::from_spec(&fallback_spec),
+                MobHerbivoreAi::from_spec(&fallback_spec),
+            ));
+        }
+        sync_mob_locomotion_from_movement_config(world, spawned_entity);
+    });
 }
 
 pub fn spawn_mob_entity(
@@ -536,15 +707,16 @@ pub fn spawn_mob_entity(
             Velocity::default(),
             MobLocomotion {
                 desired_velocity_xz: [0.0, 0.0],
-                velocity: Vec3::ZERO,
+                velocity: [0.0, 0.0, 0.0],
                 yaw_radians,
-                grounded: false,
-                frozen: false,
-                jump_requested: false,
+                grounded: 0,
+                frozen: 0,
+                jump_requested: 0,
+                reserved: 0,
                 max_step_up: spec.max_step_up as f32 + 0.05,
                 min_step_width: 0.25,
                 snap_to_ground: 0.5,
-                half_extents: spec.half_extents,
+                half_extents: spec.half_extents.to_array(),
             },
             vitals,
             MobBrainState {
@@ -556,7 +728,30 @@ pub fn spawn_mob_entity(
             crate::mob_anim::MobAnimationState::default(),
         ))
         .id();
+    let prefabs = world
+        .get_resource::<crate::stateful_voxel::EntityPrefabsCatalog>()
+        .map(|catalog| catalog.mob_prefabs(species_id).to_vec())
+        .unwrap_or_default();
+    if !prefabs.is_empty() {
+        crate::wasm_ecs_runtime::apply_prefab_components(world, entity, &prefabs);
+    } else if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+        entity_mut.insert((
+            MobMovementConfig::from_spec(&spec),
+            MobHerbivoreAi::from_spec(&spec),
+        ));
+    }
+    sync_mob_locomotion_from_movement_config(world, entity);
     Some(entity)
+}
+
+fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
+    let config = world.get::<MobMovementConfig>(entity).copied();
+    if let Some(config) = config
+        && let Some(mut locomotion) = world.get_mut::<MobLocomotion>(entity)
+    {
+        locomotion.half_extents = config.half_extents;
+        locomotion.max_step_up = config.max_step_up as f32 + 0.05;
+    }
 }
 
 pub fn dehydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
@@ -565,6 +760,31 @@ pub fn dehydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
     for (entity, &MobSpeciesId(species_id), transform, locomotion, vitals) in query.iter(world) {
         let entity_chunk = chunk_coordinate_from_world(transform.position.to_array());
         if entity_chunk == chunk {
+            let mut dynamic_components = Vec::new();
+            if let Ok(entity_ref) = world.get_entity(entity)
+                && let Some(registry) =
+                    world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
+            {
+                for &component_id in entity_ref.archetype().components() {
+                    if let Some(reg) = registry.get_by_id(component_id)
+                        && !reg.is_native
+                        && let Ok(ptr) = entity_ref.get_by_id(component_id)
+                    {
+                        let bytes = if reg.is_zst || reg.layout.size() == 0 {
+                            Vec::new()
+                        } else {
+                            unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
+                                .to_vec()
+                        };
+                        dynamic_components.push(
+                            crate::stateful_voxel::DormantDynamicComponent {
+                                component_name: reg.name.clone(),
+                                bytes,
+                            },
+                        );
+                    }
+                }
+            }
             matching.push((
                 entity,
                 DormantMobRecord {
@@ -572,6 +792,7 @@ pub fn dehydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
                     position: transform.position,
                     yaw_radians: locomotion.yaw_radians,
                     vitals: *vitals,
+                    dynamic_components,
                 },
             ));
         }
@@ -603,13 +824,43 @@ pub fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
         return;
     };
     for record in records {
-        let _ = spawn_mob_entity(
+        if let Some(entity) = spawn_mob_entity(
             world,
             record.species_id,
             record.position,
             record.yaw_radians,
             record.vitals,
-        );
+        ) && !record.dynamic_components.is_empty()
+        {
+            let resolved: Vec<_> = world
+                .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
+                .map(|registry| {
+                    record
+                        .dynamic_components
+                        .iter()
+                        .filter_map(|dyn_comp| {
+                            registry
+                                .get_by_name(&dyn_comp.component_name)
+                                .and_then(|reg| {
+                                    if dyn_comp.bytes.len() == reg.layout.size() {
+                                        Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
+                                    } else {
+                                        None
+                                    }
+                                })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+                for (comp_id, layout, bytes) in resolved {
+                    let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
+                    unsafe {
+                        entity_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -636,7 +887,7 @@ pub(crate) fn mob_locomotion_system(
         previous.position = transform.position;
         previous.rotation = transform.rotation;
 
-        let half_extents = locomotion.half_extents;
+        let half_extents = Vec3::from_array(locomotion.half_extents);
         let desired_x = locomotion.desired_velocity_xz[0];
         let desired_z = locomotion.desired_velocity_xz[1];
         let margin = Vec3::splat(0.25);
@@ -645,42 +896,43 @@ pub(crate) fn mob_locomotion_system(
         let check_min = body_min
             + Vec3::new(
                 (desired_x * dt).min(0.0),
-                (locomotion.velocity.y * dt).min(-0.5),
+                (locomotion.velocity[1] * dt).min(-0.5),
                 (desired_z * dt).min(0.0),
             )
             - margin;
         let check_max = body_max
             + Vec3::new(
                 (desired_x * dt).max(0.0),
-                (locomotion.velocity.y * dt).max(0.5),
+                (locomotion.velocity[1] * dt).max(0.5),
                 (desired_z * dt).max(0.0),
             )
             + margin;
 
         let (ready, _) = collider_cache.is_aabb_ready(&mirror, check_min, check_max);
         if !ready {
-            locomotion.frozen = true;
-            locomotion.velocity = Vec3::ZERO;
+            locomotion.frozen = 1;
+            locomotion.velocity = [0.0, 0.0, 0.0];
             velocity_comp.linear = Vec3::ZERO;
             continue;
         }
-        locomotion.frozen = false;
+        locomotion.frozen = 0;
 
         let mut jumping_this_step = false;
-        if locomotion.jump_requested {
-            locomotion.jump_requested = false;
-            if locomotion.grounded {
-                locomotion.velocity.y = (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
-                locomotion.grounded = false;
+        if locomotion.jump_requested != 0 {
+            locomotion.jump_requested = 0;
+            if locomotion.grounded != 0 {
+                locomotion.velocity[1] = (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
+                locomotion.grounded = 0;
                 jumping_this_step = true;
             }
         }
 
-        locomotion.velocity.x = desired_x;
-        locomotion.velocity.z = desired_z;
-        locomotion.velocity.y =
-            (locomotion.velocity.y + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
+        locomotion.velocity[0] = desired_x;
+        locomotion.velocity[2] = desired_z;
+        locomotion.velocity[1] =
+            (locomotion.velocity[1] + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
 
+        let velocity_vec = Vec3::from_array(locomotion.velocity);
         let config = CharacterControllerConfig {
             max_step_up: locomotion.max_step_up,
             min_step_width: locomotion.min_step_width,
@@ -690,18 +942,18 @@ pub(crate) fn mob_locomotion_system(
             dt,
             transform.position,
             half_extents,
-            locomotion.velocity * dt,
+            velocity_vec * dt,
             jumping_this_step,
             None,
             config,
         );
         transform.position += move_result.translation;
         transform.rotation.y = locomotion.yaw_radians;
-        locomotion.grounded = move_result.grounded;
-        if move_result.grounded && locomotion.velocity.y < 0.0 {
-            locomotion.velocity.y = 0.0;
+        locomotion.grounded = u8::from(move_result.grounded);
+        if move_result.grounded && locomotion.velocity[1] < 0.0 {
+            locomotion.velocity[1] = 0.0;
         }
-        velocity_comp.linear = locomotion.velocity;
+        velocity_comp.linear = Vec3::from_array(locomotion.velocity);
     }
 }
 
@@ -731,7 +983,7 @@ pub(crate) fn extract_mob_render_proxies_system(
             continue;
         }
         let interpolated = previous.position.lerp(transform.position, alpha);
-        let body_color = if locomotion.frozen {
+        let body_color = if locomotion.frozen != 0 {
             MOB_COLOR_FROZEN
         } else {
             match brain.active_action {
@@ -744,7 +996,7 @@ pub(crate) fn extract_mob_render_proxies_system(
         out_buffer.instances.push(MobProxyInstance {
             center_world: interpolated.to_array(),
             yaw_radians: locomotion.yaw_radians,
-            half_extents: locomotion.half_extents.to_array(),
+            half_extents: locomotion.half_extents,
             body_color_rgba: body_color,
             heading_color_rgba: MOB_HEADING_COLOR,
             flags: u32::from(locomotion.frozen),
@@ -890,7 +1142,7 @@ mod tests {
         schedule.add_systems(mob_locomotion_system);
         schedule.run(&mut world);
 
-        assert!(world.get::<MobLocomotion>(mob).unwrap().frozen);
+        assert_ne!(world.get::<MobLocomotion>(mob).unwrap().frozen, 0);
         let archetype_before = world.entity(mob).archetype().id();
 
         mirror = MirrorManager::new(4, 2);
@@ -914,7 +1166,7 @@ mod tests {
 
         let start_y = world.get::<Transform>(mob).unwrap().position.y;
         schedule.run(&mut world);
-        assert!(!world.get::<MobLocomotion>(mob).unwrap().frozen);
+        assert_eq!(world.get::<MobLocomotion>(mob).unwrap().frozen, 0);
         assert!(world.get::<Transform>(mob).unwrap().position.y < start_y);
         assert_eq!(world.entity(mob).archetype().id(), archetype_before);
     }

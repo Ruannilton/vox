@@ -90,6 +90,7 @@ unsafe extern "C" {
     fn voxel_get_blocks_batch(coords_ptr: u32, out_ids_ptr: u32, count: u32) -> u32;
     fn voxel_get_surface_y(x: i32, z: i32, y_from: i32) -> i32;
     fn voxel_get_entity(x: i32, y: i32, z: i32) -> u64;
+    fn structure_get_entity(instance_index: u32, instance_generation: u32) -> u64;
     fn voxel_queue_set_block(x: i32, y: i32, z: i32, block_id: u32) -> u32;
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
 }
@@ -144,6 +145,10 @@ unsafe fn voxel_get_entity(_x: i32, _y: i32, _z: i32) -> u64 {
     INVALID_ENTITY_BITS
 }
 #[cfg(not(target_arch = "wasm32"))]
+unsafe fn structure_get_entity(_instance_index: u32, _instance_generation: u32) -> u64 {
+    INVALID_ENTITY_BITS
+}
+#[cfg(not(target_arch = "wasm32"))]
 unsafe fn voxel_queue_set_block(_x: i32, _y: i32, _z: i32, _block_id: u32) -> u32 {
     0
 }
@@ -162,10 +167,12 @@ impl PodField for i64 {}
 impl PodField for f32 {}
 impl PodField for f64 {}
 impl PodField for bool {}
+impl PodField for VoxBool {}
 impl PodField for [f32; 2] {}
 impl PodField for [f32; 3] {}
 impl PodField for [f32; 4] {}
 impl PodField for [i32; 3] {}
+impl<const N: usize> PodField for [u8; N] {}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ReflectFieldEntry {
@@ -223,6 +230,30 @@ impl Component for AbiPlayerTag {
     const NAME: &'static str = COMPONENT_PLAYER_TAG;
     const IS_ZST: bool = true;
 }
+impl Component for AbiMobSpeciesId {
+    const NAME: &'static str = COMPONENT_MOB_SPECIES_ID;
+}
+impl Component for AbiMobVitals {
+    const NAME: &'static str = COMPONENT_MOB_VITALS;
+}
+impl Component for AbiMobBrainState {
+    const NAME: &'static str = COMPONENT_MOB_BRAIN_STATE;
+}
+impl Component for AbiMobAnimationIntent {
+    const NAME: &'static str = COMPONENT_MOB_ANIMATION_INTENT;
+}
+impl Component for AbiMobLocomotion {
+    const NAME: &'static str = COMPONENT_MOB_LOCOMOTION;
+}
+impl Component for AbiMobMovementConfig {
+    const NAME: &'static str = COMPONENT_MOB_MOVEMENT_CONFIG;
+}
+impl Component for AbiMobHerbivoreAi {
+    const NAME: &'static str = COMPONENT_MOB_HERBIVORE_AI;
+}
+impl Component for AbiStructureInstance {
+    const NAME: &'static str = COMPONENT_STRUCTURE_INSTANCE;
+}
 
 pub type Transform = AbiTransform;
 pub type Velocity = AbiVelocity;
@@ -231,6 +262,14 @@ pub type VoxelBlockId = AbiVoxelBlockId;
 pub type LastSimulatedTick = AbiLastSimulatedTick;
 pub type DynamicVoxelLight = AbiDynamicVoxelLight;
 pub type PlayerTag = AbiPlayerTag;
+pub type MobSpeciesId = AbiMobSpeciesId;
+pub type MobVitals = AbiMobVitals;
+pub type MobBrainState = AbiMobBrainState;
+pub type MobAnimationIntent = AbiMobAnimationIntent;
+pub type MobLocomotion = AbiMobLocomotion;
+pub type MobMovementConfig = AbiMobMovementConfig;
+pub type MobHerbivoreAi = AbiMobHerbivoreAi;
+pub type StructureInstance = AbiStructureInstance;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -884,6 +923,15 @@ pub mod voxel {
         }
     }
 
+    pub fn get_structure_entity(instance_index: u32, instance_generation: u32) -> Option<EntityId> {
+        let bits = unsafe { structure_get_entity(instance_index, instance_generation) };
+        if bits == INVALID_ENTITY_BITS {
+            None
+        } else {
+            Some(EntityId(bits))
+        }
+    }
+
     pub fn queue_set_block(x: i32, y: i32, z: i32, block_id: u32) -> bool {
         unsafe { voxel_queue_set_block(x, y, z, block_id) != 0 }
     }
@@ -1259,6 +1307,26 @@ mod tests {
         assert_eq!(entry.fields[1].name, "scale");
         assert_eq!(entry.fields[1].kind, REFLECT_KIND_F32);
         assert_eq!(entry.fields[1].offset, 4);
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Pod, Zeroable, Component)]
+    #[component(name = "test_mod:flag")]
+    struct TestFlagComponent {
+        enabled: VoxBool,
+    }
+
+    #[test]
+    fn derive_component_supports_vox_bool_and_structure_instance() {
+        let entry = TestFlagComponent::reflect_entry();
+        assert_eq!(entry.name, "test_mod:flag");
+        assert_eq!(entry.size, 1);
+        assert_eq!(entry.fields[0].kind, REFLECT_KIND_BOOL);
+        assert_eq!(StructureInstance::NAME, "vox:structure_instance");
+        assert_eq!(MobSpeciesId::NAME, "vox:mob_species_id");
+        assert_eq!(MobVitals::NAME, "vox:mob_vitals");
+        assert_eq!(MobBrainState::NAME, "vox:mob_brain_state");
+        assert_eq!(MobAnimationIntent::NAME, "vox:mob_animation_intent");
     }
 
     #[test]

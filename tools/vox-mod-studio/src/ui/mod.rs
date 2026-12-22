@@ -1,7 +1,10 @@
 pub mod app_shell;
+mod app_shell_ecs;
 pub mod biomes_tab;
 pub mod blocks_tab;
+pub mod component_attachments;
 pub mod controls;
+pub mod ecs_tab;
 pub mod graphs_tab;
 pub mod manifest_tab;
 pub mod mobs_tab;

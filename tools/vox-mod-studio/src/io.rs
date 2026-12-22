@@ -9,9 +9,10 @@ use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
 
 use crate::model::{
-    BiomeAsset, BlockAsset, MeshAsset, ModManifest, ModProject, ProceduralStructureAsset,
-    RawJsonFile, ScriptAsset, ScriptLanguage, StaticStructureAsset, TextureAsset,
-    WorldgenGraphAsset, WorldgenScriptAsset, compute_average_rgba,
+    BiomeAsset, BlockAsset, ComponentOrigin, ComponentSchemaAsset, MeshAsset, ModManifest,
+    ModProject, ProceduralStructureAsset, RawJsonFile, ScriptAsset, ScriptLanguage,
+    StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
+    compute_average_rgba,
 };
 
 #[derive(Debug, Error)]
@@ -43,6 +44,9 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
         ecs_scripts: Vec::new(),
+        ecs_components: Vec::new(),
+        ecs_systems: Vec::new(),
+        dependency_ecs_components: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
         mob_definitions: BTreeMap::new(),
@@ -220,6 +224,38 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.ecs_scripts = ecs_script_map.into_values().collect();
 
+    for (_rel, bytes) in collect_files(root, "ecs/components", ".component.json")? {
+        if let Ok(mut comp) = serde_json::from_slice::<ComponentSchemaAsset>(&bytes) {
+            comp.origin = ComponentOrigin::Local;
+            project.ecs_components.push(comp);
+        }
+    }
+    project.ecs_components.sort_by(|a, b| a.id.cmp(&b.id));
+
+    for (_rel, bytes) in collect_files(root, "ecs/systems", ".system.json")? {
+        if let Ok(sys) = serde_json::from_slice::<SystemSchemaAsset>(&bytes) {
+            project.ecs_systems.push(sys);
+        }
+    }
+    project.ecs_systems.sort_by(|a, b| a.id.cmp(&b.id));
+
+    for dep_id in &project.manifest.dependencies {
+        if let Some(parent) = root.parent() {
+            let dep_dir = parent.join(dep_id);
+            if dep_dir.is_dir() {
+                for (_rel, bytes) in collect_files(&dep_dir, "ecs/components", ".component.json")? {
+                    if let Ok(mut comp) = serde_json::from_slice::<ComponentSchemaAsset>(&bytes) {
+                        comp.origin = ComponentOrigin::Dependency;
+                        project.dependency_ecs_components.push(comp);
+                    }
+                }
+            }
+        }
+    }
+    project
+        .dependency_ecs_components
+        .sort_by(|a, b| a.id.cmp(&b.id));
+
     for (rel, bytes) in collect_files(root, "worldgen", ".slang")? {
         let stem = rel
             .trim_start_matches("worldgen/")
@@ -374,6 +410,42 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "ecs", &ecs_script_files)?;
     }
 
+    let ecs_component_files: Vec<(String, Vec<u8>)> = project
+        .ecs_components
+        .iter()
+        .map(|comp| {
+            let bytes = serde_json::to_vec_pretty(comp).unwrap_or_default();
+            (format!("ecs/components/{}.component.json", comp.stem()), bytes)
+        })
+        .collect();
+    if !ecs_component_files.is_empty() || root.join("ecs/components").exists() {
+        write_category_dir(root, "ecs/components", &ecs_component_files)?;
+        prune_removed_files(
+            &root.join("ecs/components"),
+            ".component.json",
+            root,
+            &ecs_component_files,
+        )?;
+    }
+
+    let ecs_system_files: Vec<(String, Vec<u8>)> = project
+        .ecs_systems
+        .iter()
+        .map(|sys| {
+            let bytes = serde_json::to_vec_pretty(sys).unwrap_or_default();
+            (format!("ecs/systems/{}.system.json", sys.stem()), bytes)
+        })
+        .collect();
+    if !ecs_system_files.is_empty() || root.join("ecs/systems").exists() {
+        write_category_dir(root, "ecs/systems", &ecs_system_files)?;
+        prune_removed_files(
+            &root.join("ecs/systems"),
+            ".system.json",
+            root,
+            &ecs_system_files,
+        )?;
+    }
+
     let worldgen_files: Vec<(String, Vec<u8>)> = project
         .worldgen_scripts
         .iter()
@@ -491,6 +563,9 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         procedural_structures: Vec::new(),
         scripts: Vec::new(),
         ecs_scripts: Vec::new(),
+        ecs_components: Vec::new(),
+        ecs_systems: Vec::new(),
+        dependency_ecs_components: Vec::new(),
         worldgen_scripts: Vec::new(),
         worldgen_graphs: Vec::new(),
         mob_definitions: BTreeMap::new(),
@@ -710,6 +785,17 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     project.blockbench_models.insert(name, text);
                 }
             }
+            VmodEntryKind::EcsComponentJson => {
+                if let Ok(mut comp) = serde_json::from_slice::<ComponentSchemaAsset>(&entry.data) {
+                    comp.origin = ComponentOrigin::Local;
+                    project.ecs_components.push(comp);
+                }
+            }
+            VmodEntryKind::EcsSystemJson => {
+                if let Ok(sys) = serde_json::from_slice::<SystemSchemaAsset>(&entry.data) {
+                    project.ecs_systems.push(sys);
+                }
+            }
         }
     }
 
@@ -813,6 +899,22 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
                 wasm_bytes.clone(),
             ));
         }
+    }
+    for comp in &project.ecs_components {
+        let bytes = serde_json::to_vec_pretty(comp)?;
+        owned_entries.push((
+            VmodEntryKind::EcsComponentJson,
+            format!("ecs/components/{}.component.json", comp.stem()),
+            bytes,
+        ));
+    }
+    for sys in &project.ecs_systems {
+        let bytes = serde_json::to_vec_pretty(sys)?;
+        owned_entries.push((
+            VmodEntryKind::EcsSystemJson,
+            format!("ecs/systems/{}.system.json", sys.stem()),
+            bytes,
+        ));
     }
     for wg_script in &project.worldgen_scripts {
         if !wg_script.source.is_empty() {
@@ -1079,6 +1181,35 @@ fn write_category_dir(
     Ok(())
 }
 
+fn prune_removed_files(
+    dir: &Path,
+    extension: &str,
+    root: &Path,
+    expected_files: &[(String, Vec<u8>)],
+) -> Result<(), StudioIoError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let expected: std::collections::BTreeSet<PathBuf> = expected_files
+        .iter()
+        .map(|(rel, _)| root.join(rel))
+        .collect();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_lowercase().ends_with(extension))
+            && !expected.contains(&path)
+        {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 fn order_blocks_by_manifest(project: &mut ModProject) {
     if project.manifest.block_order.is_empty() {
         return;
@@ -1165,7 +1296,7 @@ mod tests {
         );
         assert_eq!(project.worldgen_graphs.len(), 7);
         assert_eq!(reloaded.worldgen_graphs, project.worldgen_graphs);
-        assert!(project.ecs_scripts.iter().any(|s| s.name == "torch"));
+        assert!(project.ecs_scripts.iter().any(|s| s.name == "core"));
         assert_eq!(reloaded.ecs_scripts.len(), project.ecs_scripts.len());
         assert_eq!(
             reloaded

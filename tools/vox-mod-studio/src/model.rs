@@ -13,6 +13,8 @@ use vox_vpack::{
     PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
+pub use crate::ecs_model::*;
+
 pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1259,6 +1261,7 @@ pub struct StaticStructureAsset {
     pub tick_interval_ms: u32,
     pub serialization_mode: StructureSerializationMode,
     pub voxels: Vec<Option<String>>,
+    pub custom_components: BTreeMap<String, Value>,
 }
 
 impl StaticStructureAsset {
@@ -1279,6 +1282,7 @@ impl StaticStructureAsset {
             tick_interval_ms: 0,
             serialization_mode: StructureSerializationMode::LayersY,
             voxels: vec![None; total],
+            custom_components: BTreeMap::new(),
         }
     }
 
@@ -1369,6 +1373,13 @@ impl StaticStructureAsset {
         }
         if self.tick_interval_ms > 0 {
             obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
+        }
+        if !self.custom_components.is_empty() {
+            let mut comps_map = Map::new();
+            for (k, v) in &self.custom_components {
+                comps_map.insert(k.clone(), v.clone());
+            }
+            obj.insert("components".to_string(), Value::Object(comps_map));
         }
 
         let mut unique_blocks = BTreeSet::new();
@@ -1628,6 +1639,7 @@ pub struct ProceduralStructureAsset {
     pub anchor_offset: [i32; 3],
     pub palette: BTreeMap<String, String>,
     pub params: BTreeMap<String, f32>,
+    pub custom_components: BTreeMap<String, Value>,
 }
 
 impl ProceduralStructureAsset {
@@ -1646,6 +1658,7 @@ impl ProceduralStructureAsset {
             anchor_offset: [0, 0, 0],
             palette,
             params,
+            custom_components: BTreeMap::new(),
         }
     }
 
@@ -1659,6 +1672,13 @@ impl ProceduralStructureAsset {
         if self.tick_interval_ms > 0 {
             obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
         }
+        if !self.custom_components.is_empty() {
+            let mut comps_map = Map::new();
+            for (k, v) in &self.custom_components {
+                comps_map.insert(k.clone(), v.clone());
+            }
+            obj.insert("components".to_string(), Value::Object(comps_map));
+        }
         obj.insert("max_extents".to_string(), json!(self.max_extents));
         obj.insert("anchor_offset".to_string(), json!(self.anchor_offset));
         let mut palette_map = Map::new();
@@ -1671,6 +1691,13 @@ impl ProceduralStructureAsset {
             params_map.insert(key.clone(), json!(value));
         }
         obj.insert("params".to_string(), Value::Object(params_map));
+        if !self.custom_components.is_empty() {
+            let mut comps_map = Map::new();
+            for (k, v) in &self.custom_components {
+                comps_map.insert(k.clone(), v.clone());
+            }
+            obj.insert("components".to_string(), Value::Object(comps_map));
+        }
         Value::Object(obj)
     }
 
@@ -1723,6 +1750,11 @@ impl ProceduralStructureAsset {
                 }
             }
         }
+        let custom_components = obj
+            .get("components")
+            .and_then(Value::as_object)
+            .map(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
         Ok(Self {
             name,
             handler,
@@ -1733,6 +1765,7 @@ impl ProceduralStructureAsset {
             anchor_offset,
             palette,
             params,
+            custom_components,
         })
     }
 }
@@ -1761,6 +1794,9 @@ pub struct ModProject {
     pub procedural_structures: Vec<ProceduralStructureAsset>,
     pub scripts: Vec<ScriptAsset>,
     pub ecs_scripts: Vec<ScriptAsset>,
+    pub ecs_components: Vec<ComponentSchemaAsset>,
+    pub ecs_systems: Vec<SystemSchemaAsset>,
+    pub dependency_ecs_components: Vec<ComponentSchemaAsset>,
     pub worldgen_scripts: Vec<WorldgenScriptAsset>,
     pub worldgen_graphs: Vec<WorldgenGraphAsset>,
     pub mob_definitions: BTreeMap<String, String>,
@@ -1777,6 +1813,98 @@ pub struct ModProject {
 }
 
 impl ModProject {
+    pub fn all_component_catalog(&self) -> Vec<ComponentSchemaAsset> {
+        let mut catalog = Vec::new();
+        let mut seen = BTreeSet::new();
+        for comp in &self.ecs_components {
+            if seen.insert(comp.id.clone()) {
+                catalog.push(comp.clone());
+            }
+        }
+        for comp in &self.dependency_ecs_components {
+            if seen.insert(comp.id.clone()) {
+                catalog.push(comp.clone());
+            }
+        }
+        for comp in native_component_catalog() {
+            if seen.insert(comp.id.clone()) {
+                catalog.push(comp);
+            }
+        }
+        catalog
+    }
+
+    pub fn all_system_catalog(&self) -> Vec<SystemSchemaAsset> {
+        let mut catalog = Vec::new();
+        let mut seen = BTreeSet::new();
+        for sys in &self.ecs_systems {
+            if seen.insert(sys.id.clone()) {
+                let mut item = sys.clone();
+                item.origin = ComponentOrigin::Local;
+                catalog.push(item);
+            }
+        }
+        for sys in native_system_catalog() {
+            if seen.insert(sys.id.clone()) {
+                catalog.push(sys);
+            }
+        }
+        catalog
+    }
+
+    pub fn find_component_schema(&self, component_id: &str) -> Option<ComponentSchemaAsset> {
+        self.all_component_catalog()
+            .into_iter()
+            .find(|comp| comp.id == component_id)
+    }
+
+    pub fn component_usages(&self, component_id: &str) -> Vec<String> {
+        let mut usages = Vec::new();
+        for block in &self.blocks {
+            if block.custom_components.contains_key(component_id) {
+                usages.push(format!("bloco:{}", block.name));
+            }
+        }
+        for structure in &self.static_structures {
+            if structure.custom_components.contains_key(component_id) {
+                usages.push(format!("estrutura:{}", structure.name));
+            }
+        }
+        for structure in &self.procedural_structures {
+            if structure.custom_components.contains_key(component_id) {
+                usages.push(format!("estrutura:{}", structure.name));
+            }
+        }
+        for (mob_name, raw_json) in &self.mob_definitions {
+            if parse_mob_custom_components(raw_json).contains_key(component_id) {
+                usages.push(format!("mob:{mob_name}"));
+            }
+        }
+        for system in &self.ecs_systems {
+            if system
+                .query
+                .iter()
+                .any(|col| col.component == component_id)
+            {
+                usages.push(format!("sistema:{}", system.id));
+            }
+        }
+        usages
+    }
+
+    pub fn is_dense_terrain_block(&self, block_name: &str) -> bool {
+        let short = strip_mod_prefix(block_name, &self.manifest.id);
+        for biome in &self.biomes {
+            if strip_mod_prefix(&biome.surface_block, &self.manifest.id) == short
+                || strip_mod_prefix(&biome.subsurface_block, &self.manifest.id) == short
+                || strip_mod_prefix(&biome.deep_block, &self.manifest.id) == short
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn reflected_components(&self) -> Vec<vox_vpack::wasm_reflect::ReflectedComponentSchema> {
         let mut out = Vec::new();
         for script in &self.ecs_scripts {
@@ -1833,6 +1961,9 @@ impl ModProject {
             procedural_structures: Vec::new(),
             scripts: Vec::new(),
             ecs_scripts: Vec::new(),
+            ecs_components: Vec::new(),
+            ecs_systems: Vec::new(),
+            dependency_ecs_components: Vec::new(),
             worldgen_scripts: Vec::new(),
             worldgen_graphs: Vec::new(),
             mob_definitions: BTreeMap::new(),
@@ -2300,6 +2431,84 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
                     severity: ValidationSeverity::Error,
                     scope: format!("mob:{mob_name}"),
                     message: format!("JSON de mob inválido: {err}"),
+                });
+            }
+        }
+    }
+
+    let catalog_ids: BTreeSet<String> = project
+        .all_component_catalog()
+        .into_iter()
+        .map(|comp| comp.id)
+        .collect();
+    for comp in &project.ecs_components {
+        if comp.id.trim().is_empty() {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: "ecs:component".to_string(),
+                message: "componente ECS sem ID".to_string(),
+            });
+        }
+        if comp.struct_name.trim().is_empty()
+            || !comp
+                .struct_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("ecs:{}", comp.id),
+                message: format!("nome de struct inválido: '{}'", comp.struct_name),
+            });
+        }
+        let (_, total_size, _, _) = comp.sorted_fields_and_layout();
+        if total_size > MAX_ECS_COMPONENT_SIZE_BYTES {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Error,
+                scope: format!("ecs:{}", comp.id),
+                message: format!(
+                    "tamanho {} B excede limite de {} B",
+                    total_size, MAX_ECS_COMPONENT_SIZE_BYTES
+                ),
+            });
+        }
+        let mut seen_fields = BTreeSet::new();
+        for field in &comp.fields {
+            if field.name.trim().is_empty() || !seen_fields.insert(field.name.clone()) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("ecs:{}", comp.id),
+                    message: format!("campo inválido ou duplicado: '{}'", field.name),
+                });
+            }
+            if field.kind == ComponentFieldKind::Enum && field.enum_variants.is_empty() {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    scope: format!("ecs:{}", comp.id),
+                    message: format!(
+                        "campo enum '{}' precisa ter ao menos 1 variante",
+                        field.name
+                    ),
+                });
+            }
+        }
+    }
+    for block in &project.blocks {
+        if !block.custom_components.is_empty() && project.is_dense_terrain_block(&block.name) {
+            issues.push(ValidationIssue {
+                severity: ValidationSeverity::Warning,
+                scope: format!("bloco:{}", block.name),
+                message:
+                    "bloco com componentes ECS é usado em terreno denso de bioma (impacto de performance)"
+                        .to_string(),
+            });
+        }
+        for comp_id in block.custom_components.keys() {
+            if !catalog_ids.contains(comp_id) {
+                issues.push(ValidationIssue {
+                    severity: ValidationSeverity::Warning,
+                    scope: format!("bloco:{}", block.name),
+                    message: format!("componente '{comp_id}' não encontrado no catálogo"),
                 });
             }
         }

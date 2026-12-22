@@ -32,8 +32,11 @@ use crate::player::{
     PLAYER_SPRINT_FACTOR, PLAYER_WALK_SPEED,
 };
 use crate::stateful_voxel::{
-    DormantVoxelStore, VoxelEntityIndex, clear_voxel_entity_at, collect_active_voxel_lights,
-    dehydrate_chunk, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position,
+    DormantStructureStore, DormantVoxelStore, EntityPrefabsCatalog, ScannedPrefabChunks,
+    StructureEntityIndex, VoxelEntityIndex, clear_voxel_entity_at, collect_active_voxel_lights,
+    dehydrate_chunk, dehydrate_structure_entity, hydrate_chunk, on_add_voxel_position,
+    on_remove_voxel_position, scan_chunk_block_prefabs, spawn_block_prefab_entity,
+    spawn_or_hydrate_structure_entity,
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
 use crate::voxel_assets::VoxelAssets;
@@ -298,6 +301,10 @@ impl EcsWorld {
         world.insert_resource(VoxelColliderCache::default());
         world.insert_resource(VoxelEntityIndex::default());
         world.insert_resource(DormantVoxelStore::default());
+        world.insert_resource(StructureEntityIndex::default());
+        world.insert_resource(DormantStructureStore::default());
+        world.insert_resource(ScannedPrefabChunks::default());
+        world.insert_resource(EntityPrefabsCatalog::default());
         world.insert_resource(MobSpeciesCatalog::default());
         world.insert_resource(MobPathfinderQueue::default());
         world.insert_resource(VoxelReservationTable::default());
@@ -572,6 +579,8 @@ impl EcsWorld {
         }
         self.world
             .insert_resource(StructureNameLookup(Arc::new(structure_map)));
+        self.world
+            .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         self.world.resource_mut::<WasmFrameContext>().world_seed =
             assets.biomes.globals.semente as u64;
 
@@ -643,6 +652,18 @@ impl EcsWorld {
                         new_block_id,
                     } => {
                         clear_voxel_entity_at(&mut self.world, world_voxel);
+                        if new_block_id != 0
+                            && let Some(def) = assets.registry.get(new_block_id as usize)
+                            && (def.flags & crate::voxel_types::BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY)
+                                != 0
+                        {
+                            spawn_block_prefab_entity(
+                                &mut self.world,
+                                world_voxel,
+                                new_block_id,
+                                assets.block_prefabs(new_block_id),
+                            );
+                        }
                         let msg_name = if new_block_id == 0 {
                             vox_mod_abi::MESSAGE_BLOCK_BROKEN
                         } else {
@@ -662,6 +683,11 @@ impl EcsWorld {
                         }
                     }
                     WorldLifecycleEvent::StructureSpawned { instance } => {
+                        spawn_or_hydrate_structure_entity(
+                            &mut self.world,
+                            instance,
+                            assets.structure_prefabs(instance.structure_id),
+                        );
                         publish_structure_lifecycle_message(
                             &mut self.world,
                             vox_mod_abi::MESSAGE_STRUCTURE_SPAWNED,
@@ -674,6 +700,7 @@ impl EcsWorld {
                             vox_mod_abi::MESSAGE_STRUCTURE_UNLOADED,
                             instance,
                         );
+                        dehydrate_structure_entity(&mut self.world, instance);
                     }
                     WorldLifecycleEvent::StructureVoxelBroken {
                         instance,
@@ -723,6 +750,7 @@ impl EcsWorld {
                     }
                     WorldLifecycleEvent::ChunkLoaded { coordinate } => {
                         hydrate_chunk(&mut self.world, coordinate);
+                        scan_chunk_block_prefabs(&mut self.world, coordinate, assets);
                         hydrate_mobs_in_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
                             chunk_x: coordinate[0],
@@ -870,6 +898,8 @@ impl EcsWorld {
     pub fn configure_mob_species(&mut self, assets: &VoxelAssets) {
         self.world
             .insert_resource(MobSpeciesCatalog::from_assets(assets));
+        self.world
+            .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         self.world
             .resource_mut::<crate::mob_render::MobRenderFrameData>()
             .atlas = crate::mob_baker::BakedMobAtlas::build_from_assets(assets);

@@ -13,6 +13,7 @@ use crate::model::{
     BlockAsset, BlockFuelSpec, BlockLightSpec, BlockMeshSpec, BlockTextureSpec, LightKind,
 };
 use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
+use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_color_field, render_inspector_section,
     render_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
@@ -885,6 +886,14 @@ fn render_block_inspector(
                             )),
                     )
                 }),
+            cx,
+        ))
+        .child(render_component_attachments_section(
+            app,
+            AttachmentTarget::Block(
+                app.selected_block_index
+                    .min(app.project.blocks.len().saturating_sub(1)),
+            ),
             cx,
         ))
 }

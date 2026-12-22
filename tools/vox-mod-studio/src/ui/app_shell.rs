@@ -33,10 +33,12 @@ use crate::slang_validator::{
 };
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
+use crate::ui::component_attachments::AttachmentTarget;
 use crate::ui::controls::{
     NumericSliderConfig, NumericSliderField, SearchableOption, create_searchable_select,
     sync_searchable_select,
 };
+use crate::ui::ecs_tab::render_ecs_tab;
 use crate::ui::graphs_tab::{
     copy_nodes_to_clipboard, create_template_graph_document, default_node_for_kind,
     delete_nodes_from_document, filtered_quick_add_node_kinds, input_pins_for_kind,
@@ -66,7 +68,6 @@ pub enum SelectedStructureKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptEditorMode {
     Wasm,
-    EcsWasm,
     WorldgenSlang,
 }
 
@@ -76,9 +77,10 @@ pub enum StudioTab {
     Biomes = 1,
     Structures = 2,
     Mobs = 3,
-    Scripts = 4,
-    WorldgenGraphs = 5,
-    Manifest = 6,
+    Ecs = 4,
+    Scripts = 5,
+    WorldgenGraphs = 6,
+    Manifest = 7,
 }
 
 impl StudioTab {
@@ -88,8 +90,9 @@ impl StudioTab {
             1 => Self::Biomes,
             2 => Self::Structures,
             3 => Self::Mobs,
-            4 => Self::Scripts,
-            5 => Self::WorldgenGraphs,
+            4 => Self::Ecs,
+            5 => Self::Scripts,
+            6 => Self::WorldgenGraphs,
             _ => Self::Manifest,
         }
     }
@@ -127,6 +130,8 @@ pub enum ListCollectionKind {
     Biomes,
     Structures,
     Mobs,
+    EcsComponents,
+    EcsSystems,
     Scripts,
     Graphs,
 }
@@ -223,6 +228,12 @@ pub struct BiomeSpawnInputs {
     pub max_y: Entity<InputState>,
 }
 
+pub struct EcsFieldRowInputs {
+    pub name: Entity<InputState>,
+    pub default: Entity<InputState>,
+    pub enum_variants: Entity<InputState>,
+}
+
 pub struct VoxModStudioApp {
     pub project: ModProject,
     pub saved_blocks: Vec<BlockAsset>,
@@ -233,6 +244,8 @@ pub struct VoxModStudioApp {
     pub saved_mob_definitions: BTreeMap<String, String>,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
+    pub saved_ecs_components: Vec<crate::model::ComponentSchemaAsset>,
+    pub saved_ecs_systems: Vec<crate::model::SystemSchemaAsset>,
 
     pub active_tab: StudioTab,
     pub selected_block_index: usize,
@@ -288,6 +301,37 @@ pub struct VoxModStudioApp {
     pub mob_anim_speed_index: usize,
     pub mob_anim_time: f32,
     pub mob_anim_generation: u64,
+    pub ecs_sub_mode: usize,
+    pub ecs_origin_filter: usize,
+    pub selected_ecs_component_id: Option<String>,
+    pub selected_ecs_system_index: usize,
+    pub ecs_component_filter_input: Entity<InputState>,
+    pub ecs_system_filter_input: Entity<InputState>,
+    pub ecs_comp_id_input: Entity<InputState>,
+    pub ecs_comp_struct_input: Entity<InputState>,
+    pub ecs_comp_display_input: Entity<InputState>,
+    pub ecs_comp_category_input: Entity<InputState>,
+    pub ecs_field_inputs: Vec<EcsFieldRowInputs>,
+    pub component_attach_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub attachment_field_inputs: BTreeMap<String, Entity<InputState>>,
+    pub ecs_unified_code_editor: Entity<EditorState>,
+    pub ecs_code_view_mode: usize,
+    pub ecs_focused_fn_span: Option<(usize, usize)>,
+    pub suppress_ecs_code_sync: bool,
+    pub ecs_codegen_last_hash: Option<u64>,
+    pub ecs_codegen_system_hashes: BTreeMap<String, u64>,
+    pub ecs_confirm_regenerate: bool,
+    pub ecs_compiling: bool,
+    pub ecs_last_compile_log: String,
+    pub ecs_sys_id_input: Entity<InputState>,
+    pub ecs_sys_fn_input: Entity<InputState>,
+    pub ecs_sys_period_input: Entity<InputState>,
+    pub ecs_sys_phase_input: Entity<InputState>,
+    pub ecs_sys_add_col_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub ecs_sys_msg_read_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub ecs_sys_msg_write_select: Entity<SelectState<SearchableVec<SearchableOption>>>,
+    pub(crate) ecs_dynamic_subscriptions: Vec<Subscription>,
+    pub(crate) attachment_dynamic_subscriptions: Vec<Subscription>,
     pub structure_preview_dirty: bool,
     pub noise_dirty: bool,
     pub biome_chunk_mesh_dirty: bool,
@@ -446,7 +490,10 @@ impl VoxModStudioApp {
         let saved_mob_definitions = project.mob_definitions.clone();
         let saved_mob_rigs = project.mob_rigs.clone();
         let saved_blockbench_models = project.blockbench_models.clone();
+        let saved_ecs_components = project.ecs_components.clone();
+        let saved_ecs_systems = project.ecs_systems.clone();
         let saved_worldgen_scripts = project.worldgen_scripts.clone();
+        let initial_ecs_component_id = project.ecs_components.first().map(|comp| comp.id.clone());
         let initial_brush = project.blocks.first().map(|b| b.name.clone());
         let initial_struct_size = project
             .static_structures
@@ -1127,12 +1174,8 @@ impl VoxModStudioApp {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
                     match this.script_editor_mode {
-                        ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
-                            let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
-                                &mut this.project.ecs_scripts
-                            } else {
-                                &mut this.project.scripts
-                            };
+                        ScriptEditorMode::Wasm => {
+                            let scripts = &mut this.project.scripts;
                             if let Some(script) = scripts.get_mut(this.selected_script_index)
                                 && script.name != val
                             {
@@ -1165,12 +1208,8 @@ impl VoxModStudioApp {
                     if matches!(event, InputEvent::Change) {
                         let val = state.read(cx).value().to_string();
                         match this.script_editor_mode {
-                            ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
-                                let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
-                                    &mut this.project.ecs_scripts
-                                } else {
-                                    &mut this.project.scripts
-                                };
+                            ScriptEditorMode::Wasm => {
+                                let scripts = &mut this.project.scripts;
                                 if let Some(script) = scripts.get_mut(this.selected_script_index)
                                     && script.source != val
                                 {
@@ -1943,6 +1982,264 @@ impl VoxModStudioApp {
             },
         ));
 
+        let ecs_component_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar componentes…"));
+        let ecs_system_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar sistemas…"));
+        let ecs_comp_id_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_comp_struct_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_comp_display_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_comp_category_input = cx.new(|cx| InputState::new(window, cx));
+        let component_attach_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
+        let ecs_unified_code_editor = cx.new(|cx| {
+            let mut editor = EditorState::new(window, cx)
+                .line_number(true)
+                .soft_wrap(false);
+            editor.set_highlighter("rust", cx);
+            editor
+        });
+        let ecs_sys_id_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_sys_fn_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_sys_period_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_sys_phase_input = cx.new(|cx| InputState::new(window, cx));
+        let ecs_sys_add_col_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
+        let ecs_sys_msg_read_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
+        let ecs_sys_msg_write_select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<SearchableOption>::new()), None, window, cx)
+        });
+
+        subscriptions.push(cx.subscribe_in(
+            &ecs_unified_code_editor,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) || this.suppress_ecs_code_sync {
+                    return;
+                }
+                let text = entity.read(cx).value().to_string();
+                this.apply_ecs_editor_text_change(text);
+                this.mark_project_dirty();
+                cx.notify();
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_id_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let value = entity.read(cx).value().trim().to_string();
+                if let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                    && sys.id != value
+                    && !value.is_empty()
+                {
+                    sys.id = value;
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_fn_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let value = entity.read(cx).value().trim().to_string();
+                if let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                    && sys.fn_name != value
+                    && !value.is_empty()
+                {
+                    sys.fn_name = value;
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_period_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                if let Ok(period) = entity.read(cx).value().trim().parse::<u32>()
+                    && let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                    && let crate::model::SystemStageSpec::FixedCustomInterval { phase, .. } = sys.stage
+                {
+                    sys.stage = crate::model::SystemStageSpec::FixedCustomInterval {
+                        period: period.max(1),
+                        phase,
+                    };
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_phase_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                if let Ok(phase) = entity.read(cx).value().trim().parse::<u32>()
+                    && let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                    && let crate::model::SystemStageSpec::FixedCustomInterval { period, .. } = sys.stage
+                {
+                    sys.stage = crate::model::SystemStageSpec::FixedCustomInterval {
+                        period,
+                        phase,
+                    };
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_msg_read_select,
+            window,
+            |this, _entity, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+                if let SelectEvent::Confirm(Some(val)) = event
+                    && let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                {
+                    sys.message_read = if val.is_empty() {
+                        None
+                    } else {
+                        Some(val.clone())
+                    };
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_sys_msg_write_select,
+            window,
+            |this, _entity, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
+                if let SelectEvent::Confirm(Some(val)) = event
+                    && let Some(sys) = this.project.ecs_systems.get_mut(this.selected_ecs_system_index)
+                {
+                    sys.message_write = if val.is_empty() {
+                        None
+                    } else {
+                        Some(val.clone())
+                    };
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &ecs_comp_id_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let new_id = entity.read(cx).value().trim().to_string();
+                let Some(current_id) = this.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                if new_id.is_empty() || new_id == current_id {
+                    return;
+                }
+                if let Some(comp) = this
+                    .project
+                    .ecs_components
+                    .iter_mut()
+                    .find(|item| item.id == current_id)
+                {
+                    comp.id = new_id.clone();
+                    this.selected_ecs_component_id = Some(new_id);
+                    this.mark_project_dirty();
+                    this.revalidate();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_comp_struct_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let new_struct = entity.read(cx).value().trim().to_string();
+                let Some(current_id) = this.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                if let Some(comp) = this
+                    .project
+                    .ecs_components
+                    .iter_mut()
+                    .find(|item| item.id == current_id)
+                    && comp.struct_name != new_struct
+                {
+                    comp.struct_name = new_struct;
+                    this.mark_project_dirty();
+                    this.revalidate();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_comp_display_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let new_display = entity.read(cx).value().to_string();
+                let Some(current_id) = this.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                if let Some(comp) = this
+                    .project
+                    .ecs_components
+                    .iter_mut()
+                    .find(|item| item.id == current_id)
+                    && comp.display_name != new_display
+                {
+                    comp.display_name = new_display;
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &ecs_comp_category_input,
+            window,
+            |this, entity, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let new_category = entity.read(cx).value().to_string();
+                let Some(current_id) = this.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                if let Some(comp) = this
+                    .project
+                    .ecs_components
+                    .iter_mut()
+                    .find(|item| item.id == current_id)
+                    && comp.category != new_category
+                {
+                    comp.category = new_category;
+                    this.mark_project_dirty();
+                    cx.notify();
+                }
+            },
+        ));
+
         let mut app = Self {
             project,
             saved_blocks,
@@ -1953,6 +2250,8 @@ impl VoxModStudioApp {
             saved_mob_definitions,
             saved_mob_rigs,
             saved_blockbench_models,
+            saved_ecs_components,
+            saved_ecs_systems,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
@@ -2003,6 +2302,37 @@ impl VoxModStudioApp {
             mob_anim_speed_index: 1,
             mob_anim_time: 0.0,
             mob_anim_generation: 0,
+            ecs_sub_mode: 0,
+            ecs_origin_filter: 0,
+            selected_ecs_component_id: initial_ecs_component_id,
+            selected_ecs_system_index: 0,
+            ecs_component_filter_input,
+            ecs_system_filter_input,
+            ecs_comp_id_input,
+            ecs_comp_struct_input,
+            ecs_comp_display_input,
+            ecs_comp_category_input,
+            ecs_field_inputs: Vec::new(),
+            component_attach_select,
+            attachment_field_inputs: BTreeMap::new(),
+            ecs_unified_code_editor,
+            ecs_code_view_mode: 0,
+            ecs_focused_fn_span: None,
+            suppress_ecs_code_sync: false,
+            ecs_codegen_last_hash: None,
+            ecs_codegen_system_hashes: BTreeMap::new(),
+            ecs_confirm_regenerate: false,
+            ecs_compiling: false,
+            ecs_last_compile_log: String::new(),
+            ecs_sys_id_input,
+            ecs_sys_fn_input,
+            ecs_sys_period_input,
+            ecs_sys_phase_input,
+            ecs_sys_add_col_select,
+            ecs_sys_msg_read_select,
+            ecs_sys_msg_write_select,
+            ecs_dynamic_subscriptions: Vec::new(),
+            attachment_dynamic_subscriptions: Vec::new(),
             structure_preview_dirty: true,
             noise_dirty: true,
             biome_chunk_mesh_dirty: true,
@@ -2141,18 +2471,18 @@ impl VoxModStudioApp {
         app.sync_inputs(window, cx);
         app.sync_biome_dynamic_inputs(window, cx);
         app.sync_script_editor(window, cx);
+        app.sync_ecs_component_inputs(window, cx);
+        app.sync_ecs_system_inputs(window, cx);
+        app.sync_ecs_unified_editor(window, cx);
+        app.sync_active_tab_attachments(window, cx);
         app
     }
 
     pub fn sync_script_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.suppress_script_editor_sync = true;
         match self.script_editor_mode {
-            ScriptEditorMode::Wasm | ScriptEditorMode::EcsWasm => {
-                let scripts = if self.script_editor_mode == ScriptEditorMode::EcsWasm {
-                    &self.project.ecs_scripts
-                } else {
-                    &self.project.scripts
-                };
+            ScriptEditorMode::Wasm => {
+                let scripts = &self.project.scripts;
                 if let Some(script) = scripts.get(self.selected_script_index).cloned() {
                     self.script_name_input.update(cx, |input, cx| {
                         input.set_value(script.name.clone(), window, cx);
@@ -2441,7 +2771,7 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
+        let is_ecs = false;
         let scripts = if is_ecs {
             &mut self.project.ecs_scripts
         } else {
@@ -2546,7 +2876,7 @@ impl VoxModStudioApp {
     }
 
     pub fn reset_selected_script_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
+        let is_ecs = false;
         let badge = {
             let scripts = if is_ecs {
                 &mut self.project.ecs_scripts
@@ -2585,7 +2915,7 @@ impl VoxModStudioApp {
         {
             self.sync_script_editor(window, cx);
         }
-        let is_ecs = self.script_editor_mode == ScriptEditorMode::EcsWasm;
+        let is_ecs = false;
         let scripts = if is_ecs {
             &self.project.ecs_scripts
         } else {
@@ -2658,16 +2988,6 @@ impl VoxModStudioApp {
                     .map(|s| format!("worldgen/{}.slang", s.name));
                 (IdeLanguageProject::Slang, target)
             }
-            ScriptEditorMode::EcsWasm => {
-                let selected = self.project.ecs_scripts.get(self.selected_script_index);
-                let lang = match selected.map(|s| s.language) {
-                    Some(ScriptLanguage::C) => IdeLanguageProject::C,
-                    _ => IdeLanguageProject::Rust,
-                };
-                let target =
-                    selected.map(|s| format!("ecs/{}.{}", s.name, s.language.extension()));
-                (lang, target)
-            }
             ScriptEditorMode::Wasm => {
                 let selected = self.project.scripts.get(self.selected_script_index);
                 let lang = match selected.map(|s| s.language) {
@@ -2700,11 +3020,11 @@ impl VoxModStudioApp {
     fn contextual_doc_section(&self) -> SdkDocSection {
         match self.active_tab {
             StudioTab::Scripts => match self.script_editor_mode {
-                ScriptEditorMode::EcsWasm => SdkDocSection::Ecs,
                 ScriptEditorMode::Wasm => SdkDocSection::Structures,
                 ScriptEditorMode::WorldgenSlang => SdkDocSection::Worldgen,
             },
             StudioTab::Structures => SdkDocSection::Structures,
+            StudioTab::Ecs => SdkDocSection::Ecs,
             StudioTab::Biomes | StudioTab::WorldgenGraphs => SdkDocSection::Worldgen,
             _ => SdkDocSection::Overview,
         }
@@ -3237,6 +3557,18 @@ impl VoxModStudioApp {
         if modules.is_empty() {
             return Err("Nenhum módulo ECS compilado disponível para simulação".to_string());
         }
+        let initial_entities = crate::wasm_simulator::build_sim_prefab_entities(
+            &self.project,
+            &local_voxels,
+            &block_table,
+            &structure_table,
+            structure_id,
+            anchor,
+            0,
+            self.sim_tick_count,
+            &std::collections::BTreeMap::new(),
+            &modules,
+        );
         Ok((
             modules,
             SimEcsContext {
@@ -3248,6 +3580,7 @@ impl VoxModStudioApp {
                 local_voxels,
                 block_ids,
                 structure_ids,
+                initial_entities,
             },
         ))
     }
@@ -3859,11 +4192,11 @@ impl VoxModStudioApp {
             self.project.ecs_scripts.len() - 1
         };
 
-        self.script_editor_mode = ScriptEditorMode::EcsWasm;
-        self.selected_script_index = script_index;
-        self.sync_script_editor(window, cx);
-        self.active_tab = StudioTab::Scripts;
-        self.status_message = format!("Módulo ECS '{}' aberto", script_name);
+        self.active_tab = StudioTab::Ecs;
+        self.ecs_sub_mode = 1;
+        self.sync_ecs_system_inputs(window, cx);
+        self.sync_ecs_unified_editor(window, cx);
+        self.status_message = format!("Sistemas ECS abertos para '{}'", script_name);
         cx.notify();
     }
 
@@ -4053,6 +4386,10 @@ impl VoxModStudioApp {
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
         self.sync_script_editor(window, cx);
+        self.sync_ecs_component_inputs(window, cx);
+        self.sync_ecs_system_inputs(window, cx);
+        self.sync_ecs_unified_editor(window, cx);
+        self.sync_active_tab_attachments(window, cx);
         self.revalidate();
         self.status_message = "Edicoes de biomas descartadas".to_string();
     }
@@ -4753,6 +5090,8 @@ impl VoxModStudioApp {
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
         self.saved_scripts = project.scripts.clone();
+        self.saved_ecs_components = project.ecs_components.clone();
+        self.saved_ecs_systems = project.ecs_systems.clone();
         self.saved_worldgen_scripts = project.worldgen_scripts.clone();
         self.brush_block = project.blocks.first().map(|b| b.name.clone());
         let struct_size = project
@@ -4788,6 +5127,10 @@ impl VoxModStudioApp {
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
         self.sync_script_editor(window, cx);
+        self.sync_ecs_component_inputs(window, cx);
+        self.sync_ecs_system_inputs(window, cx);
+        self.sync_ecs_unified_editor(window, cx);
+        self.sync_active_tab_attachments(window, cx);
         self.revalidate();
     }
 
@@ -5821,6 +6164,10 @@ impl VoxModStudioApp {
                     || self.project.mob_rigs != self.saved_mob_rigs
                     || self.project.blockbench_models != self.saved_blockbench_models
             }
+            StudioTab::Ecs => {
+                self.project.ecs_components != self.saved_ecs_components
+                    || self.project.ecs_systems != self.saved_ecs_systems
+            }
             StudioTab::Scripts => {
                 self.project.scripts != self.saved_scripts
                     || self.project.worldgen_scripts != self.saved_worldgen_scripts
@@ -5994,6 +6341,8 @@ impl VoxModStudioApp {
         self.saved_static_structures = self.project.static_structures.clone();
         self.saved_procedural_structures = self.project.procedural_structures.clone();
         self.saved_scripts = self.project.scripts.clone();
+        self.saved_ecs_components = self.project.ecs_components.clone();
+        self.saved_ecs_systems = self.project.ecs_systems.clone();
         self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
         self.saved_manifest = self.project.manifest.clone();
         for graph in &mut self.project.worldgen_graphs {
@@ -6080,6 +6429,16 @@ impl VoxModStudioApp {
                 self.refresh_mob_rig_select_items(window, cx);
                 self.revalidate();
                 self.status_message = "Edições de mobs descartadas".to_string();
+                cx.notify();
+            }
+            StudioTab::Ecs => {
+                self.project.ecs_components = self.saved_ecs_components.clone();
+                self.project.ecs_systems = self.saved_ecs_systems.clone();
+                self.selected_ecs_component_id =
+                    self.project.ecs_components.first().map(|comp| comp.id.clone());
+                self.sync_ecs_component_inputs(window, cx);
+                self.revalidate();
+                self.status_message = "Edições ECS descartadas".to_string();
                 cx.notify();
             }
             StudioTab::Scripts => {
@@ -6202,6 +6561,13 @@ impl VoxModStudioApp {
                 StudioTab::Biomes => self.biome_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Structures => self.structure_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Mobs => self.mob_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Ecs => {
+                    if self.ecs_sub_mode == 0 {
+                        self.ecs_component_filter_input.read(cx).focus_handle(cx).focus(window, cx);
+                    } else {
+                        self.ecs_system_filter_input.read(cx).focus_handle(cx).focus(window, cx);
+                    }
+                }
                 StudioTab::Scripts => self.script_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::WorldgenGraphs => self.graph_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Manifest => {}
@@ -6823,6 +7189,20 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::EcsComponents => {
+                self.duplicate_selected_ecs_component(window, cx);
+            }
+            ListCollectionKind::EcsSystems => {
+                if let Some(src) = self.project.ecs_systems.get(index).cloned() {
+                    let mut copy = src;
+                    copy.id = format!("{}_copia", copy.id);
+                    self.project.ecs_systems.push(copy);
+                    self.selected_ecs_system_index =
+                        self.project.ecs_systems.len().saturating_sub(1);
+                    self.mark_project_dirty();
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -6927,6 +7307,19 @@ impl VoxModStudioApp {
                 self.selected_graph_index = index;
                 self.delete_selected_worldgen_graph(window, cx);
             }
+            ListCollectionKind::EcsComponents => {
+                self.delete_selected_ecs_component(window, cx);
+            }
+            ListCollectionKind::EcsSystems => {
+                if index < self.project.ecs_systems.len() {
+                    self.project.ecs_systems.remove(index);
+                    self.selected_ecs_system_index = self
+                        .selected_ecs_system_index
+                        .min(self.project.ecs_systems.len().saturating_sub(1));
+                    self.mark_project_dirty();
+                    cx.notify();
+                }
+            }
         }
     }
 }
@@ -6951,6 +7344,7 @@ impl Render for VoxModStudioApp {
             StudioTab::Biomes => render_biomes_tab(self, window, cx).into_any_element(),
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
             StudioTab::Mobs => render_mobs_tab(self, window, cx).into_any_element(),
+            StudioTab::Ecs => render_ecs_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
             StudioTab::Manifest => render_manifest_tab(self, window, cx).into_any_element(),
@@ -7030,6 +7424,7 @@ impl Render for VoxModStudioApp {
                         (StudioTab::Biomes, "Biomas"),
                         (StudioTab::Structures, "Estruturas"),
                         (StudioTab::Mobs, "Mobs"),
+                        (StudioTab::Ecs, "ECS"),
                         (StudioTab::Scripts, "Scripts"),
                         (StudioTab::WorldgenGraphs, "Grafos"),
                         (StudioTab::Manifest, "Manifesto"),
@@ -7054,12 +7449,19 @@ impl Render for VoxModStudioApp {
                             .cursor_pointer()
                             .whitespace_nowrap()
                             .child(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.active_tab = tab;
                                 if tab != StudioTab::Mobs && this.mob_anim_playing {
                                     this.mob_anim_playing = false;
                                     this.mob_anim_generation =
                                         this.mob_anim_generation.wrapping_add(1);
+                                }
+                                if tab == StudioTab::Ecs {
+                                    this.sync_ecs_component_inputs(window, cx);
+                                    this.sync_ecs_system_inputs(window, cx);
+                                    this.sync_ecs_unified_editor(window, cx);
+                                } else {
+                                    this.sync_active_tab_attachments(window, cx);
                                 }
                                 this.active_popover = None;
                                 this.list_context_menu = None;

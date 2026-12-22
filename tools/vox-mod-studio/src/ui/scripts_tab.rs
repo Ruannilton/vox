@@ -25,7 +25,7 @@ pub fn render_scripts_tab(
 ) -> impl IntoElement {
     let mono = cx.theme().mono_font_family.clone();
     let is_slang = app.script_editor_mode == ScriptEditorMode::WorldgenSlang;
-    let is_ecs = app.script_editor_mode == ScriptEditorMode::EcsWasm;
+    let is_ecs = false;
     let filter_text = app.script_filter_input.read(cx).value().to_lowercase();
 
     let nav_width = app.layout_prefs.nav_width;
@@ -104,16 +104,14 @@ pub fn render_scripts_tab(
                 .pb(px(0.0))
                 .child(render_segmented(
                     "scripts-mode",
-                    &[("wasm", "Wasm"), ("ecs", "ECS Wasm"), ("slang", "Slang WG")],
+                    &[("wasm", "Wasm"), ("slang", "Slang WG")],
                     match app.script_editor_mode {
                         ScriptEditorMode::Wasm => 0,
-                        ScriptEditorMode::EcsWasm => 1,
-                        ScriptEditorMode::WorldgenSlang => 2,
+                        ScriptEditorMode::WorldgenSlang => 1,
                     },
                     |this, idx, window, cx| {
                         this.script_editor_mode = match idx {
                             0 => ScriptEditorMode::Wasm,
-                            1 => ScriptEditorMode::EcsWasm,
                             _ => ScriptEditorMode::WorldgenSlang,
                         };
                         this.sync_script_editor(window, cx);
@@ -251,11 +249,7 @@ pub fn render_scripts_tab(
                     &[("c", "C"), ("rs", "Rust")],
                     lang_idx,
                     |this, idx, window, cx| {
-                        let scripts = if this.script_editor_mode == ScriptEditorMode::EcsWasm {
-                            &mut this.project.ecs_scripts
-                        } else {
-                            &mut this.project.scripts
-                        };
+                        let scripts = &mut this.project.scripts;
                         if let Some(script) = scripts.get_mut(this.selected_script_index) {
                             script.language = if idx == 0 {
                                 ScriptLanguage::C
@@ -723,7 +717,6 @@ fn render_ide_project_section(
                     .h(px(28.0))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let section = match this.script_editor_mode {
-                            ScriptEditorMode::EcsWasm => crate::docs_launcher::SdkDocSection::Ecs,
                             ScriptEditorMode::Wasm => crate::docs_launcher::SdkDocSection::Structures,
                             ScriptEditorMode::WorldgenSlang => crate::docs_launcher::SdkDocSection::Worldgen,
                         };

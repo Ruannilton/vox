@@ -58,11 +58,24 @@ pub fn resolve_work_root(project: &ModProject) -> PathBuf {
     if let Some(ref path) = project.source_path
         && path.is_dir()
     {
-        return path.clone();
+        return absolutize_path(path);
     }
-    env::temp_dir()
+    let fallback = env::temp_dir()
         .join("vox-mod-studio-ide")
-        .join(&project.manifest.id)
+        .join(&project.manifest.id);
+    absolutize_path(&fallback)
+}
+
+pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
+    let absolute_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(current_directory) = env::current_dir() {
+        current_directory.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let canonical_path = fs::canonicalize(&absolute_path).unwrap_or(absolute_path);
+    strip_windows_verbatim_prefix(canonical_path)
 }
 
 pub fn sync_scripts_to_disk(project: &ModProject, work_root: &Path) -> Result<(), String> {
@@ -337,6 +350,39 @@ fn generate_rust_project(
         fs::write(member_dir.join("Cargo.toml"), manifest)
             .map_err(|err| format!("falha ao gravar Cargo.toml ECS: {err}"))?;
         member_paths.push(format!("members/{}", crate_dir_name));
+    }
+
+    let unified_source_path = work_root
+        .join("ecs")
+        .join(format!("{}.rs", project.manifest.id));
+    let unified_crate_dir = format!("ecs_{}", sanitize_ident(&project.manifest.id));
+    if !active_dirs.contains(&unified_crate_dir)
+        && unified_source_path.exists()
+        && (!project.ecs_components.is_empty() || !project.ecs_systems.is_empty())
+    {
+        active_dirs.insert(unified_crate_dir.clone());
+        let member_dir = members_dir.join(&unified_crate_dir);
+        fs::create_dir_all(&member_dir)
+            .map_err(|err| format!("falha ao criar '{}': {err}", member_dir.display()))?;
+        let sdk_dep = engine_root
+            .map(|root| root.join("crates").join("vox-mod-sdk"))
+            .filter(|p| p.join("Cargo.toml").exists())
+            .map(|p| {
+                format!(
+                    "\n[dependencies]\nvox-mod-sdk = {{ path = \"{}\" }}\nbytemuck = {{ version = \"1.19\", features = [\"derive\"] }}\n",
+                    to_toml_path(&p)
+                )
+            })
+            .unwrap_or_default();
+        let manifest = format!(
+            "[package]\nname = \"vox_ecs_{id}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\npath = \"{src}\"\n{sdk_dep}",
+            id = sanitize_ident(&project.manifest.id),
+            src = to_toml_path(&unified_source_path),
+            sdk_dep = sdk_dep
+        );
+        fs::write(member_dir.join("Cargo.toml"), manifest)
+            .map_err(|err| format!("falha ao gravar Cargo.toml ECS unificado: {err}"))?;
+        member_paths.push(format!("members/{}", unified_crate_dir));
     }
 
     if member_paths.is_empty() {
@@ -703,6 +749,15 @@ fn sanitize_ident(name: &str) -> String {
     out
 }
 
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
 fn to_toml_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -718,6 +773,15 @@ fn write_pretty_json(path: &Path, value: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::wasm_compiler::{starter_ecs_template, starter_template};
+
+    #[test]
+    fn resolve_work_root_absolutizes_relative_source_path() {
+        let mut project = ModProject::new_starter();
+        project.source_path = Some(PathBuf::from("."));
+        let resolved = resolve_work_root(&project);
+        assert!(resolved.is_absolute());
+        assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
+    }
 
     #[test]
     fn generate_rust_project_for_core_and_ecs_scripts_passes_cargo_check() {

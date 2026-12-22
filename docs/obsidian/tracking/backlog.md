@@ -55,6 +55,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
+- `dynamic-ecs-authoring` (`DEA-01`..`DEA-18` — implementada e validada nos testes; captura Tracy headless pendente).
 
 ## Observabilidade e Qualidade
 

@@ -12,6 +12,7 @@ use crate::gl_renderer::OrbitCamera;
 use crate::io::import_bbmodel_file;
 use crate::model::ModProject;
 use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
+use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_inspector_section, render_list_panel,
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
@@ -360,11 +361,15 @@ pub fn render_mobs_tab(
                         let json = serde_json::json!({
                             "name": key,
                             "rig": default_rig,
-                            "half_extents": [0.45, 0.55, 0.45],
-                            "walk_speed": 2.8,
-                            "flee_speed": 5.2,
-                            "max_step_up": 1,
-                            "edible_tags": ["edible_grass"]
+                            "components": {
+                                "vox:mob_movement_config": {
+                                    "walk_speed": 2.8,
+                                    "flee_speed": 5.2,
+                                    "half_extents": [0.45, 0.55, 0.45],
+                                    "max_step_up": 1,
+                                    "max_safe_drop": 3
+                                }
+                            }
                         });
                         this.project.mob_definitions.insert(
                             key.clone(),
@@ -684,8 +689,6 @@ pub fn render_mobs_tab(
             .map(|d| d.source_format.as_str())
             .unwrap_or("sem rig");
         let id_collapsed = app.is_section_collapsed("mob-identity");
-        let phys_collapsed = app.is_section_collapsed("mob-physics");
-        let ai_collapsed = app.is_section_collapsed("mob-ai");
 
         root = root
             .child(render_vertical_resize_handle(
@@ -736,59 +739,15 @@ pub fn render_mobs_tab(
                             ),
                         cx,
                     ))
-                    .child(render_inspector_section(
-                        "mob-physics",
-                        "Física & Colisão",
-                        phys_collapsed,
-                        |this, _, cx| this.toggle_section("mob-physics", cx),
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(SPACE_2))
-                            .child(labeled_input(
-                                "Meia-extensão (X, Y, Z)",
-                                &app.mob_extents_input,
-                            ))
-                            .child(labeled_input("Degrau máximo", &app.mob_step_up_input)),
-                        cx,
-                    ))
-                    .child(render_inspector_section(
-                        "mob-ai",
-                        "IA & Dieta",
-                        ai_collapsed,
-                        |this, _, cx| this.toggle_section("mob-ai", cx),
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(SPACE_2))
-                            .child(labeled_input(
-                                "Velocidade andando",
-                                &app.mob_walk_speed_input,
-                            ))
-                            .child(labeled_input(
-                                "Velocidade fugindo",
-                                &app.mob_flee_speed_input,
-                            ))
-                            .child(labeled_input(
-                                "Tags comestíveis",
-                                &app.mob_edible_tags_input,
-                            )),
-                        cx,
-                    )),
+                    .when_some(selected_key.clone(), |el, mob_key| {
+                        el.child(render_component_attachments_section(
+                            app,
+                            AttachmentTarget::Mob(mob_key),
+                            cx,
+                        ))
+                    }),
             );
     }
 
     root
-}
-
-fn labeled_input(
-    label: &'static str,
-    input: &Entity<gpui_kit::component::input::InputState>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(SPACE_1))
-        .child(div().text_xs().text_color(studio_muted()).child(label))
-        .child(Input::new(input))
 }

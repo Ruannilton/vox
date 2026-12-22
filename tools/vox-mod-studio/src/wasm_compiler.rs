@@ -666,6 +666,162 @@ pub fn compile_ecs_script_to_wasm(
     result
 }
 
+pub fn compile_unified_mod_ecs_to_wasm(
+    work_root: &Path,
+    mod_id: &str,
+    source: &str,
+) -> CompileScriptResult {
+    let sanitized = sanitize_stem(mod_id);
+    let resolved_work_root = crate::ide_project::absolutize_path(work_root);
+    let ecs_dir = resolved_work_root.join("ecs");
+    if let Err(err) = std::fs::create_dir_all(&ecs_dir) {
+        return CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao criar '{}': {err}", ecs_dir.display()),
+            success: false,
+        };
+    }
+
+    let source_path = ecs_dir.join(format!("{mod_id}.rs"));
+    if let Err(err) = std::fs::write(&source_path, source.as_bytes()) {
+        return CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao gravar '{}': {err}", source_path.display()),
+            success: false,
+        };
+    }
+
+    let rust_project_dir = resolved_work_root.join(".vox-projects").join("rust");
+    let member_dir = rust_project_dir
+        .join("unified")
+        .join(format!("ecs_{sanitized}"));
+    let target_dir = rust_project_dir.join("target");
+    if let Err(err) = std::fs::create_dir_all(&member_dir) {
+        return CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao criar '{}': {err}", member_dir.display()),
+            success: false,
+        };
+    }
+
+    let sdk_path = crate::ide_project::absolutize_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/vox-mod-sdk"),
+    )
+    .to_string_lossy()
+    .replace('\\', "/");
+    let normalized_source_path = crate::ide_project::absolutize_path(&source_path);
+    let source_toml = normalized_source_path.to_string_lossy().replace('\\', "/");
+    let crate_name = format!("vox_ecs_{sanitized}");
+    let cargo_toml = format!(
+        "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\npath = \"{source_toml}\"\n\n[dependencies]\nvox-mod-sdk = {{ path = \"{sdk_path}\" }}\nbytemuck = {{ version = \"1.19\", features = [\"derive\"] }}\n\n[workspace]\n"
+    );
+    let manifest_path = member_dir.join("Cargo.toml");
+    if let Err(err) = std::fs::write(&manifest_path, cargo_toml) {
+        return CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao gravar Cargo.toml unificado: {err}"),
+            success: false,
+        };
+    }
+
+    let output = Command::new("cargo")
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&manifest_path)
+        .arg("--target")
+        .arg("wasm32-unknown-unknown")
+        .arg("--release")
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output();
+
+    match output {
+        Ok(out) if out.status.success() => {
+            let built_wasm = target_dir
+                .join("wasm32-unknown-unknown")
+                .join("release")
+                .join(format!("{crate_name}.wasm"));
+            let output_wasm = ecs_dir.join(format!("{mod_id}.wasm"));
+            let bytes = match std::fs::read(&built_wasm) {
+                Ok(b) => b,
+                Err(err) => {
+                    return CompileScriptResult {
+                        wasm_bytes: None,
+                        export_summary: None,
+                        log: format!("Build concluiu mas falha ao ler '{}': {err}", built_wasm.display()),
+                        success: false,
+                    };
+                }
+            };
+            if !has_wasm_magic(&bytes) {
+                return CompileScriptResult {
+                    wasm_bytes: None,
+                    export_summary: None,
+                    log: "Saida .wasm unificada invalida.".to_string(),
+                    success: false,
+                };
+            }
+            let summary = match inspect_wasm_exports(&bytes) {
+                Ok(s) => s,
+                Err(err) => {
+                    return CompileScriptResult {
+                        wasm_bytes: None,
+                        export_summary: None,
+                        log: format!("Falha ao inspecionar exports .wasm: {err}"),
+                        success: false,
+                    };
+                }
+            };
+            if !summary.has_memory || !summary.has_mod_init || !summary.has_run_system {
+                return CompileScriptResult {
+                    wasm_bytes: None,
+                    export_summary: Some(summary),
+                    log: "Modulo ECS unificado deve exportar 'memory', 'mod_init' e 'mod_run_system'.".to_string(),
+                    success: false,
+                };
+            }
+            let _ = std::fs::write(&output_wasm, &bytes);
+            let reflected_names: Vec<String> = vox_vpack::wasm_reflect::parse_wasm_reflection(&bytes)
+                .into_iter()
+                .map(|schema| schema.name)
+                .collect();
+            let reflect_label = if reflected_names.is_empty() {
+                "nenhum".to_string()
+            } else {
+                reflected_names.join(", ")
+            };
+            let log = format!(
+                "Compilacao unificada OK: {} ({} bytes).\nComponentes refletidos: {}\nExports: {}",
+                output_wasm.display(),
+                bytes.len(),
+                reflect_label,
+                summary.exports.join(", ")
+            );
+            CompileScriptResult {
+                wasm_bytes: Some(bytes),
+                export_summary: Some(summary),
+                log,
+                success: true,
+            }
+        }
+        Ok(out) => CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: String::from_utf8_lossy(&out.stderr).into_owned(),
+            success: false,
+        },
+        Err(err) => CompileScriptResult {
+            wasm_bytes: None,
+            export_summary: None,
+            log: format!("Falha ao executar cargo: {err}"),
+            success: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +837,31 @@ mod tests {
         assert!(summary.has_on_generate);
         assert!(!summary.has_on_event);
         assert!(result.wasm_bytes.unwrap().len() > 8);
+    }
+
+    #[test]
+    fn compile_unified_mod_ecs_handles_relative_work_root() {
+        let relative_work_root = if Path::new("../../target").is_dir() {
+            PathBuf::from(format!("../../target/test_rel_unified_ecs_{}", std::process::id()))
+        } else {
+            PathBuf::from(format!("target/test_rel_unified_ecs_{}", std::process::id()))
+        };
+        assert!(!relative_work_root.is_absolute());
+        let _ = std::fs::remove_dir_all(&relative_work_root);
+
+        let source_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.rs");
+        let source = std::fs::read_to_string(source_path).expect("mods/core/ecs/core.rs");
+        let result = compile_unified_mod_ecs_to_wasm(&relative_work_root, "core", &source);
+        let _ = std::fs::remove_dir_all(&relative_work_root);
+
+        assert!(
+            result.success,
+            "falha build wasm32 com work_root relativo: {}",
+            result.log
+        );
+        let summary = result.export_summary.expect("exports");
+        assert!(summary.has_memory && summary.has_mod_init && summary.has_run_system);
     }
 
     #[test]

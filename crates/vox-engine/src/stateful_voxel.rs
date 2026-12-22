@@ -1,13 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::{
     Add, Component, Entity, On, Query, Remove, ResMut, Resource, World,
 };
+use vox_vpack::VpackEntityPrefab;
 
+use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_engine::chunk_coordinate_from_world;
-use crate::voxel_types::{ChunkCoordinate, LightInstance};
+use crate::voxel_engine::{StructureInstanceRef, chunk_coordinate_from_world};
+use crate::voxel_mirror::MirrorPageState;
+use crate::voxel_types::{
+    BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY, CHUNK_SIZE, ChunkCoordinate, LightInstance,
+};
+use crate::wasm_ecs_runtime::MirrorHandle;
 
 const DYNAMIC_VOXEL_STABLE_ID_BASE: u32 = 2;
 const DYNAMIC_VOXEL_STABLE_ID_SPAN: u32 = 2046;
@@ -37,6 +43,25 @@ pub struct DynamicVoxelLight {
     pub flicker_boost: f32,
     pub active: u32,
 }
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StructureInstance {
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor: [i32; 3],
+}
+
+const _: () = assert!(
+    std::mem::size_of::<StructureInstance>()
+        == std::mem::size_of::<vox_mod_abi::AbiStructureInstance>()
+);
+const _: () = assert!(
+    std::mem::align_of::<StructureInstance>()
+        == std::mem::align_of::<vox_mod_abi::AbiStructureInstance>()
+);
 
 const _: () = assert!(
     std::mem::size_of::<VoxelPosition>() == std::mem::size_of::<vox_mod_abi::AbiVoxelPosition>()
@@ -106,6 +131,96 @@ impl VoxelEntityIndex {
 #[derive(Resource, Default, Debug)]
 pub struct DormantVoxelStore {
     chunks: HashMap<ChunkCoordinate, Vec<DormantVoxelRecord>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DormantStructureRecord {
+    pub last_simulated_tick: u64,
+    pub dynamic_components: Vec<DormantDynamicComponent>,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct StructureEntityIndex {
+    by_instance: HashMap<(u32, u32), Entity>,
+}
+
+impl StructureEntityIndex {
+    pub fn get(&self, instance_index: u32, instance_generation: u32) -> Option<Entity> {
+        self.by_instance
+            .get(&(instance_index, instance_generation))
+            .copied()
+    }
+
+    pub fn insert(&mut self, instance_index: u32, instance_generation: u32, entity: Entity) {
+        self.by_instance
+            .insert((instance_index, instance_generation), entity);
+    }
+
+    pub fn remove(&mut self, instance_index: u32, instance_generation: u32) -> Option<Entity> {
+        self.by_instance
+            .remove(&(instance_index, instance_generation))
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_instance.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_instance.is_empty()
+    }
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct DormantStructureStore {
+    records: HashMap<(u32, [i32; 3]), DormantStructureRecord>,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct ScannedPrefabChunks {
+    chunks: HashSet<ChunkCoordinate>,
+}
+
+#[derive(Resource, Clone, Default, Debug)]
+pub struct EntityPrefabsCatalog {
+    by_block: HashMap<u32, Vec<VpackEntityPrefab>>,
+    by_mob: HashMap<u16, Vec<VpackEntityPrefab>>,
+    by_structure: HashMap<u32, Vec<VpackEntityPrefab>>,
+}
+
+impl EntityPrefabsCatalog {
+    pub fn from_assets(assets: &VoxelAssets) -> Self {
+        let by_mob = assets
+            .mob_prefabs_by_id
+            .iter()
+            .map(|(&id, prefabs)| (id as u16, prefabs.clone()))
+            .collect();
+        Self {
+            by_block: assets.block_prefabs_by_id.clone(),
+            by_mob,
+            by_structure: assets.structure_prefabs_by_id.clone(),
+        }
+    }
+
+    pub fn block_prefabs(&self, block_id: u32) -> &[VpackEntityPrefab] {
+        self.by_block
+            .get(&block_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn mob_prefabs(&self, species_id: u16) -> &[VpackEntityPrefab] {
+        self.by_mob
+            .get(&species_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn structure_prefabs(&self, structure_id: u32) -> &[VpackEntityPrefab] {
+        self.by_structure
+            .get(&structure_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
 }
 
 impl DormantVoxelStore {
@@ -181,6 +296,219 @@ pub fn clear_voxel_entity_at(world: &mut World, world_voxel: [i32; 3]) {
     world
         .resource_mut::<DormantVoxelStore>()
         .remove_voxel(world_voxel);
+}
+
+pub fn spawn_block_prefab_entity(
+    world: &mut World,
+    world_voxel: [i32; 3],
+    block_id: u32,
+    prefabs: &[VpackEntityPrefab],
+) -> Entity {
+    let _zone = vox_tracy::zone_span("ecs_prefab_spawn");
+    clear_voxel_entity_at(world, world_voxel);
+    let chunk = chunk_coordinate_from_world([
+        world_voxel[0] as f32,
+        world_voxel[1] as f32,
+        world_voxel[2] as f32,
+    ]);
+    let current_tick = world
+        .get_resource::<SimulationClock>()
+        .map_or(0, |clock| clock.tick);
+    let entity = world
+        .spawn((
+            VoxelPosition(world_voxel),
+            VoxelChunk(chunk),
+            VoxelBlockId(block_id),
+            LastSimulatedTick(current_tick),
+        ))
+        .id();
+    crate::wasm_ecs_runtime::apply_prefab_components(world, entity, prefabs);
+    entity
+}
+
+pub fn scan_chunk_block_prefabs(
+    world: &mut World,
+    chunk: ChunkCoordinate,
+    assets: &VoxelAssets,
+) {
+    if !assets.has_any_block_prefabs() {
+        return;
+    }
+    if world.contains_resource::<ScannedPrefabChunks>()
+        && world
+            .resource::<ScannedPrefabChunks>()
+            .chunks
+            .contains(&chunk)
+    {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("ecs_chunk_prefab_scan");
+    if world.contains_resource::<ScannedPrefabChunks>() {
+        world
+            .resource_mut::<ScannedPrefabChunks>()
+            .chunks
+            .insert(chunk);
+    }
+    let mut found_voxels: Vec<([i32; 3], u32)> = Vec::new();
+    if let Some(mirror_handle) = world.get_resource::<MirrorHandle>() {
+        let mirror = mirror_handle.0.read();
+        if let Some(&page_index) = mirror.pages.get(&chunk) {
+            let page = &mirror.pool[page_index];
+            if page.state == MirrorPageState::Materialized {
+                let size = CHUNK_SIZE as usize;
+                let base_x = chunk[0] * (CHUNK_SIZE as i32);
+                let base_y = chunk[1] * (CHUNK_SIZE as i32);
+                let base_z = chunk[2] * (CHUNK_SIZE as i32);
+                for x in 0..size {
+                    for z in 0..size {
+                        let xz_offset = (x << 10) | (z << 5);
+                        for y in 0..size {
+                            let block_id = page.ids[xz_offset | y] as u32;
+                            if block_id == 0 {
+                                continue;
+                            }
+                            if let Some(def) = assets.registry.get(block_id as usize)
+                                && (def.flags & BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY) != 0
+                            {
+                                found_voxels.push((
+                                    [base_x + x as i32, base_y + y as i32, base_z + z as i32],
+                                    block_id,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (world_voxel, block_id) in found_voxels {
+        if world.resource::<VoxelEntityIndex>().get(world_voxel).is_none() {
+            spawn_block_prefab_entity(world, world_voxel, block_id, assets.block_prefabs(block_id));
+        }
+    }
+}
+
+pub fn spawn_or_hydrate_structure_entity(
+    world: &mut World,
+    instance: StructureInstanceRef,
+    prefabs: &[VpackEntityPrefab],
+) -> Option<Entity> {
+    let _zone = vox_tracy::zone_span("ecs_structure_entity_sync");
+    let dormant = world
+        .get_resource_mut::<DormantStructureStore>()
+        .and_then(|mut store| {
+            store
+                .records
+                .remove(&(instance.structure_id, instance.anchor))
+        });
+    if prefabs.is_empty() && dormant.is_none() {
+        return None;
+    }
+    let current_tick = dormant
+        .as_ref()
+        .map(|record| record.last_simulated_tick)
+        .unwrap_or_else(|| {
+            world
+                .get_resource::<SimulationClock>()
+                .map_or(0, |clock| clock.tick)
+        });
+    let entity = world
+        .spawn((
+            StructureInstance {
+                structure_id: instance.structure_id,
+                instance_index: instance.instance_index,
+                instance_generation: instance.instance_generation,
+                rotation_yaw: instance.rotation_yaw,
+                anchor: instance.anchor,
+            },
+            LastSimulatedTick(current_tick),
+        ))
+        .id();
+    if !prefabs.is_empty() {
+        crate::wasm_ecs_runtime::apply_prefab_components(world, entity, prefabs);
+    }
+    if let Some(record) = dormant
+        && !record.dynamic_components.is_empty()
+    {
+        let resolved: Vec<_> = world
+            .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
+            .map(|registry| {
+                record
+                    .dynamic_components
+                    .iter()
+                    .filter_map(|dyn_comp| {
+                        registry
+                            .get_by_name(&dyn_comp.component_name)
+                            .and_then(|reg| {
+                                if dyn_comp.bytes.len() == reg.layout.size() {
+                                    Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
+                                } else {
+                                    None
+                                }
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+            for (comp_id, layout, bytes) in resolved {
+                let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
+                unsafe {
+                    entity_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
+                }
+            }
+        }
+    }
+    if let Some(mut index) = world.get_resource_mut::<StructureEntityIndex>() {
+        index.insert(instance.instance_index, instance.instance_generation, entity);
+    }
+    Some(entity)
+}
+
+pub fn dehydrate_structure_entity(world: &mut World, instance: StructureInstanceRef) {
+    let _zone = vox_tracy::zone_span("ecs_structure_entity_sync");
+    let Some(entity) = world
+        .get_resource_mut::<StructureEntityIndex>()
+        .and_then(|mut index| index.remove(instance.instance_index, instance.instance_generation))
+    else {
+        return;
+    };
+    let mut last_simulated_tick = 0u64;
+    let mut dynamic_components = Vec::new();
+    if let Ok(entity_ref) = world.get_entity(entity) {
+        last_simulated_tick = entity_ref
+            .get::<LastSimulatedTick>()
+            .map_or(0, |value| value.0);
+        if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
+            for &component_id in entity_ref.archetype().components() {
+                if let Some(reg) = registry.get_by_id(component_id)
+                    && !reg.is_native
+                    && let Ok(ptr) = entity_ref.get_by_id(component_id)
+                {
+                    let bytes = if reg.is_zst || reg.layout.size() == 0 {
+                        Vec::new()
+                    } else {
+                        unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
+                            .to_vec()
+                    };
+                    dynamic_components.push(DormantDynamicComponent {
+                        component_name: reg.name.clone(),
+                        bytes,
+                    });
+                }
+            }
+        }
+    }
+    let _ = world.despawn(entity);
+    if let Some(mut store) = world.get_resource_mut::<DormantStructureStore>() {
+        store.records.insert(
+            (instance.structure_id, instance.anchor),
+            DormantStructureRecord {
+                last_simulated_tick,
+                dynamic_components,
+            },
+        );
+    }
 }
 
 pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {

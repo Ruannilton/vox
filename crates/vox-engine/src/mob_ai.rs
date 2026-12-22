@@ -4,8 +4,9 @@ use glam::Vec3;
 use crate::ecs::{PendingWorldCommands, PlayerTag, Transform};
 use crate::mob::{
     MOB_ACTION_FLEE, MOB_ACTION_GRAZE, MOB_ACTION_IDLE, MOB_ACTION_WANDER, MOB_STAGE_EXECUTING,
-    MOB_STAGE_MOVING, MOB_STAGE_SEEKING, MobAnimationIntent, MobBrainState, MobLocomotion,
-    MobNavigation, MobSpeciesCatalog, MobSpeciesId, MobVitals, PathStatus, VoxelReservationTable,
+    MOB_STAGE_MOVING, MOB_STAGE_SEEKING, MobAnimationIntent, MobBrainState, MobHerbivoreAi,
+    MobLocomotion, MobMovementConfig, MobNavigation, MobSpeciesCatalog, MobSpeciesId, MobVitals,
+    PathStatus, VoxelReservationTable,
 };
 use crate::mob_nav::{
     LocalNavWindow, MobPathfinderQueue, NAV_WINDOW_RADIUS_XZ, NAV_WINDOW_RADIUS_Y,
@@ -29,6 +30,8 @@ pub(crate) fn mob_utility_ai_system(
     mut mob_query: Query<(
         Entity,
         &MobSpeciesId,
+        &MobHerbivoreAi,
+        Option<&MobMovementConfig>,
         &Transform,
         &mut MobLocomotion,
         &mut MobVitals,
@@ -51,6 +54,8 @@ pub(crate) fn mob_utility_ai_system(
     for (
         entity,
         &MobSpeciesId(species_id),
+        herbivore_ai,
+        movement_config,
         transform,
         mut locomotion,
         mut vitals,
@@ -59,17 +64,29 @@ pub(crate) fn mob_utility_ai_system(
         mut anim_intent,
     ) in &mut mob_query
     {
-        if locomotion.frozen {
+        if locomotion.frozen != 0 {
             update_animation_intent(&mut anim_intent, &brain, &locomotion, 0.0, None);
             continue;
         }
         let Some(spec) = catalog.get(species_id) else {
             continue;
         };
-        let speed_xz = (locomotion.velocity.x * locomotion.velocity.x
-            + locomotion.velocity.z * locomotion.velocity.z)
+        let walk_speed = movement_config
+            .map(|cfg| cfg.walk_speed)
+            .unwrap_or(spec.walk_speed);
+        let flee_speed = movement_config
+            .map(|cfg| cfg.flee_speed)
+            .unwrap_or(spec.flee_speed);
+        let max_step_up = movement_config
+            .map(|cfg| cfg.max_step_up)
+            .unwrap_or(spec.max_step_up);
+        let max_safe_drop = movement_config
+            .map(|cfg| cfg.max_safe_drop)
+            .unwrap_or(spec.max_safe_drop);
+        let speed_xz = (locomotion.velocity[0] * locomotion.velocity[0]
+            + locomotion.velocity[2] * locomotion.velocity[2])
             .sqrt();
-        let speed_ratio = (speed_xz / spec.walk_speed.max(1e-3)).clamp(0.0, 2.0);
+        let speed_ratio = (speed_xz / walk_speed.max(1e-3)).clamp(0.0, 2.0);
         let phase_due = (clock.tick / 3) % AI_PHASE_BUCKETS == (vitals.ai_phase as u64 % AI_PHASE_BUCKETS);
 
         if !phase_due {
@@ -82,20 +99,22 @@ pub(crate) fn mob_utility_ai_system(
             continue;
         }
 
-        vitals.hunger = (vitals.hunger + spec.hunger_decay_per_second * AI_DELTA_SECONDS)
+        vitals.hunger = (vitals.hunger + herbivore_ai.hunger_decay_per_second * AI_DELTA_SECONDS)
             .clamp(0.0, 1.0);
         let player_dist = player_info
             .map(|(_, pos)| transform.position.distance(pos))
             .unwrap_or(f32::MAX);
-        if player_dist <= spec.flee_trigger_distance {
-            vitals.fear = (1.0 - (player_dist / spec.flee_trigger_distance)).clamp(0.35, 1.0);
-        } else if player_dist >= spec.flee_safe_distance {
+        if player_dist <= herbivore_ai.flee_trigger_distance {
+            vitals.fear =
+                (1.0 - (player_dist / herbivore_ai.flee_trigger_distance)).clamp(0.35, 1.0);
+        } else if player_dist >= herbivore_ai.flee_safe_distance {
             vitals.fear = (vitals.fear - 0.35).clamp(0.0, 1.0);
         } else {
             vitals.fear = (vitals.fear - 0.1).clamp(0.0, 1.0);
         }
 
-        let desired_action = select_utility_action(&vitals, &brain, spec.hysteresis_bonus);
+        let desired_action =
+            select_utility_action(&vitals, &brain, herbivore_ai.hysteresis_bonus);
         if desired_action != brain.active_action {
             if brain.active_action == MOB_ACTION_GRAZE {
                 reservations.release_owner(entity);
@@ -120,8 +139,7 @@ pub(crate) fn mob_utility_ai_system(
                         transform.position.z - player_pos.z,
                     );
                     let dir = away.normalize_or_zero();
-                    locomotion.desired_velocity_xz =
-                        [dir.x * spec.flee_speed, dir.z * spec.flee_speed];
+                    locomotion.desired_velocity_xz = [dir.x * flee_speed, dir.z * flee_speed];
                     if dir.length_squared() > 1e-4 {
                         locomotion.yaw_radians = dir.x.atan2(dir.z);
                     }
@@ -131,21 +149,31 @@ pub(crate) fn mob_utility_ai_system(
             MOB_ACTION_GRAZE => {
                 let feet_voxel = [
                     transform.position.x.floor() as i32,
-                    (transform.position.y - locomotion.half_extents.y + 0.05).floor() as i32,
+                    (transform.position.y - locomotion.half_extents[1] + 0.05).floor() as i32,
                     transform.position.z.floor() as i32,
                 ];
+                let edible_ids = if herbivore_ai.edible_tag_hash != 0 {
+                    let resolved = catalog.blocks_with_tag_hash(herbivore_ai.edible_tag_hash);
+                    if !resolved.is_empty() {
+                        resolved
+                    } else {
+                        spec.edible_block_ids.as_slice()
+                    }
+                } else {
+                    spec.edible_block_ids.as_slice()
+                };
                 match brain.sub_stage {
                     MOB_STAGE_SEEKING => {
                         let window = LocalNavWindow::capture(
                             &mirror,
                             feet_voxel,
-                            spec.perception_radius.min(NAV_WINDOW_RADIUS_XZ),
+                            herbivore_ai.perception_radius.min(NAV_WINDOW_RADIUS_XZ),
                             NAV_WINDOW_RADIUS_Y,
                         );
                         if let Some(target_ground) = window.find_nearest_edible(
                             feet_voxel,
-                            &spec.edible_block_ids,
-                            spec.perception_radius,
+                            edible_ids,
+                            herbivore_ai.perception_radius,
                             2,
                         ) && reservations.try_reserve(
                             target_ground,
@@ -163,8 +191,8 @@ pub(crate) fn mob_utility_ai_system(
                                 entity,
                                 feet_voxel,
                                 goal,
-                                spec.max_step_up as i32,
-                                spec.max_safe_drop as i32,
+                                max_step_up as i32,
+                                max_safe_drop as i32,
                                 2,
                                 window,
                             );
@@ -182,7 +210,7 @@ pub(crate) fn mob_utility_ai_system(
                             if dx * dx + dz * dz <= 1.25 {
                                 locomotion.desired_velocity_xz = [0.0, 0.0];
                                 brain.sub_stage = MOB_STAGE_EXECUTING;
-                                brain.action_timer = spec.graze_duration_seconds;
+                                brain.action_timer = herbivore_ai.graze_duration_seconds;
                             } else if nav.path_status == PathStatus::Unreachable {
                                 reservations.release_owner(entity);
                                 brain.has_target_voxel = 0;
@@ -196,15 +224,17 @@ pub(crate) fn mob_utility_ai_system(
                         locomotion.desired_velocity_xz = [0.0, 0.0];
                         brain.action_timer -= AI_DELTA_SECONDS;
                         if brain.action_timer <= 0.0 {
-                            if brain.has_target_voxel != 0 && spec.grazed_replacement_block_id != 0
+                            if brain.has_target_voxel != 0
+                                && herbivore_ai.grazed_replacement_block_id != 0
                             {
                                 pending_world.block_edit_requests.push((
                                     brain.target_voxel,
-                                    spec.grazed_replacement_block_id,
+                                    herbivore_ai.grazed_replacement_block_id,
                                 ));
                             }
                             reservations.release_owner(entity);
-                            vitals.hunger = (vitals.hunger - spec.graze_satiety_gain).clamp(0.0, 1.0);
+                            vitals.hunger = (vitals.hunger - herbivore_ai.graze_satiety_gain)
+                                .clamp(0.0, 1.0);
                             brain.has_target_voxel = 0;
                             brain.active_action = MOB_ACTION_IDLE;
                             brain.sub_stage = MOB_STAGE_EXECUTING;
@@ -223,7 +253,7 @@ pub(crate) fn mob_utility_ai_system(
                     let offset_z = (((seed >> 3) & 7) as i32) - 3;
                     let feet_voxel = [
                         transform.position.x.floor() as i32,
-                        (transform.position.y - locomotion.half_extents.y + 0.05).floor() as i32,
+                        (transform.position.y - locomotion.half_extents[1] + 0.05).floor() as i32,
                         transform.position.z.floor() as i32,
                     ];
                     let goal = [feet_voxel[0] + offset_x, feet_voxel[1], feet_voxel[2] + offset_z];
@@ -241,8 +271,8 @@ pub(crate) fn mob_utility_ai_system(
                             entity,
                             feet_voxel,
                             goal,
-                            spec.max_step_up as i32,
-                            spec.max_safe_drop as i32,
+                            max_step_up as i32,
+                            max_safe_drop as i32,
                             2,
                             window,
                         );
@@ -314,8 +344,8 @@ fn update_animation_intent(
 ) {
     intent.action_id = brain.active_action;
     intent.sub_stage = brain.sub_stage;
-    intent.grounded = u8::from(locomotion.grounded);
-    intent.frozen = u8::from(locomotion.frozen);
+    intent.grounded = locomotion.grounded;
+    intent.frozen = locomotion.frozen;
     intent.speed_ratio = speed_ratio;
     if let Some(target) = look_target {
         intent.look_target = target.to_array();

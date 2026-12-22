@@ -148,7 +148,7 @@ pub(crate) fn mob_animation_controller_system(
         state.tail_spring_angle = (state.tail_spring_angle + state.tail_spring_velocity * dt)
             .clamp(-0.6, 0.6);
 
-        let root_y = transform.position.y - locomotion.half_extents.y;
+        let root_y = transform.position.y - locomotion.half_extents[1];
         let dy = root_y - state.last_root_y;
         state.last_root_y = root_y;
         if dy > 0.08 && dy < 1.5 {

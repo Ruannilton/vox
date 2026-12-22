@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "core:cacto_structure_break",
+  "fn_name": "cacto_structure_break_system",
+  "stage": "post_fixed",
+  "include_entity_id": false,
+  "query": [],
+  "message_read": "vox:structure_voxel_broken",
+  "target_language": "rust"
+}

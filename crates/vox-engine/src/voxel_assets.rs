@@ -8,7 +8,7 @@ use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
     STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackBlockTag,
-    VpackBlockbenchModel, VpackData, VpackMobRig, VpackMobSpecies, decode_vpack,
+    VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig, VpackMobSpecies, decode_vpack,
 };
 
 use crate::voxel_types::{
@@ -63,6 +63,10 @@ pub struct VoxelAssets {
     pub mob_species: Vec<VpackMobSpecies>,
     pub mob_rigs: Vec<VpackMobRig>,
     pub blockbench_models: Vec<VpackBlockbenchModel>,
+    pub entity_prefabs: Vec<VpackEntityPrefab>,
+    pub block_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>>,
+    pub mob_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>>,
+    pub structure_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>>,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -167,6 +171,36 @@ impl VoxelAssets {
             layers: decoded.biome_noise_layers,
         };
 
+        let mut block_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>> =
+            std::collections::HashMap::new();
+        let mut mob_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>> =
+            std::collections::HashMap::new();
+        let mut structure_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>> =
+            std::collections::HashMap::new();
+        for prefab in &decoded.entity_prefabs {
+            match prefab.target_kind {
+                vox_vpack::ENTITY_PREFAB_TARGET_BLOCK => {
+                    block_prefabs_by_id
+                        .entry(prefab.target_id)
+                        .or_default()
+                        .push(prefab.clone());
+                }
+                vox_vpack::ENTITY_PREFAB_TARGET_MOB => {
+                    mob_prefabs_by_id
+                        .entry(prefab.target_id)
+                        .or_default()
+                        .push(prefab.clone());
+                }
+                vox_vpack::ENTITY_PREFAB_TARGET_STRUCTURE => {
+                    structure_prefabs_by_id
+                        .entry(prefab.target_id)
+                        .or_default()
+                        .push(prefab.clone());
+                }
+                _ => {}
+            }
+        }
+
         let assets = Self {
             loaded: true,
             pack_path: target_path.clone(),
@@ -186,6 +220,10 @@ impl VoxelAssets {
             mob_species: decoded.mob_species,
             mob_rigs: decoded.mob_rigs,
             blockbench_models: decoded.blockbench_models,
+            entity_prefabs: decoded.entity_prefabs,
+            block_prefabs_by_id,
+            mob_prefabs_by_id,
+            structure_prefabs_by_id,
             texture_width,
             texture_height,
             texture_layers,
@@ -241,10 +279,52 @@ impl VoxelAssets {
         Ok(assets)
     }
 
+    pub fn block_prefabs(&self, block_id: u32) -> &[VpackEntityPrefab] {
+        self.block_prefabs_by_id
+            .get(&block_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn mob_prefabs(&self, species_id: u16) -> &[VpackEntityPrefab] {
+        self.mob_prefabs_by_id
+            .get(&(species_id as u32))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn structure_prefabs(&self, structure_id: u32) -> &[VpackEntityPrefab] {
+        self.structure_prefabs_by_id
+            .get(&structure_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn has_any_block_prefabs(&self) -> bool {
+        !self.block_prefabs_by_id.is_empty()
+    }
+
     pub fn blocks_with_tag(&self, tag: &str) -> Vec<u16> {
         let mut ids = Vec::new();
         for entry in &self.block_tags {
             if entry.tag_name == tag {
+                for (index, name) in self.block_names.iter().enumerate().skip(1) {
+                    if name == &entry.block_name {
+                        ids.push(index as u16);
+                        break;
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    pub fn blocks_with_tag_hash(&self, tag_hash: u64) -> Vec<u16> {
+        let mut ids = Vec::new();
+        for entry in &self.block_tags {
+            if fnv1a_64_tag(&entry.tag_name) == tag_hash {
                 for (index, name) in self.block_names.iter().enumerate().skip(1) {
                     if name == &entry.block_name {
                         ids.push(index as u16);
@@ -518,6 +598,15 @@ fn validate_vpack_structure_bounds(
     }
 
     Ok(())
+}
+
+pub fn fnv1a_64_tag(tag: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in tag.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
+    }
+    hash
 }
 
 #[cfg(test)]

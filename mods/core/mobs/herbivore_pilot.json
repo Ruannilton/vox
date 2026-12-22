@@ -1,26 +1,31 @@
 {
   "name": "herbivore_pilot",
   "rig": "core:herbivore_pilot",
-  "half_extents": [0.45, 0.55, 0.45],
-  "walk_speed": 2.8,
-  "flee_speed": 5.2,
-  "max_step_up": 1,
-  "max_safe_drop": 3,
-  "perception_radius": 12,
-  "flee_trigger_distance": 6.5,
-  "flee_safe_distance": 11.0,
-  "edible_tags": ["edible_grass"],
-  "edible_blocks": ["core:grama"],
-  "grazed_replacement_block": "core:terra",
   "base_color_hex": "#77AA88",
-  "hysteresis_bonus": 0.28,
-  "hunger_decay_per_second": 0.03,
-  "graze_duration_seconds": 2.0,
-  "graze_satiety_gain": 0.55,
   "animation_map": {
     "idle": "idle",
     "wander": "walk",
     "graze": "graze",
     "flee": "flee"
+  },
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 2.8,
+      "flee_speed": 5.2,
+      "half_extents": [0.45, 0.55, 0.45],
+      "max_step_up": 1,
+      "max_safe_drop": 3
+    },
+    "vox:mob_herbivore_ai": {
+      "edible_tag_hash": "edible_grass",
+      "perception_radius": 12,
+      "flee_trigger_distance": 6.5,
+      "flee_safe_distance": 11.0,
+      "hysteresis_bonus": 0.28,
+      "hunger_decay_per_second": 0.03,
+      "graze_duration_seconds": 2.0,
+      "graze_satiety_gain": 0.55,
+      "grazed_replacement_block_id": "core:terra"
+    }
   }
 }

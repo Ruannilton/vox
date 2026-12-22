@@ -163,6 +163,8 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "ecs", ".rs", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "ecs", ".c", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "ecs", ".h", .ECS_SCRIPT_SOURCE, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs/components", ".component.json", .ECS_COMPONENT_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "ecs/systems", ".system.json", .ECS_SYSTEM_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "mobs", ".json", .MOB_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "mobs/rigs", ".rig.json", .MOB_RIG_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "mobs/models", ".bbmodel", .BLOCKBENCH_MODEL, &entries, &owned_buffers, &owned_paths)

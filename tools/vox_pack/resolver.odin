@@ -128,6 +128,8 @@ ResolvedPack :: struct {
 	wasm_modules:                    [dynamic]ResolvedWasmEntry,
 	wasm_index:                      map[string]int,
 	ecs_wasm_modules:                [dynamic]ResolvedEcsWasmEntry,
+	ecs_component_schemas:           [dynamic]vpack.VpackStringPair,
+	ecs_component_schema_index:      map[string]int,
 	worldgen_modules:                [dynamic]ResolvedWorldgenModuleEntry,
 	worldgen_module_index:           map[string]int,
 	worldgen_graphs:                 [dynamic]ResolvedWorldgenGraphEntry,
@@ -209,6 +211,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
 	resolved.wasm_index = make(map[string]int, 8)
 	resolved.ecs_wasm_modules = make([dynamic]ResolvedEcsWasmEntry, 0, 8)
+	resolved.ecs_component_schemas = make([dynamic]vpack.VpackStringPair, 0, 16)
+	resolved.ecs_component_schema_index = make(map[string]int, 16)
 	resolved.worldgen_modules = make([dynamic]ResolvedWorldgenModuleEntry, 0, 8)
 	resolved.worldgen_module_index = make(map[string]int, 8)
 	resolved.worldgen_graphs = make([dynamic]ResolvedWorldgenGraphEntry, 0, 8)
@@ -260,6 +264,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_wasm_module(&resolved, mod_id, entry)
 			case .ECS_WASM_MODULE:
 				register_ecs_wasm_module(&resolved, mod_id, entry)
+			case .ECS_COMPONENT_JSON:
+				register_string_pair_entry(&resolved.ecs_component_schemas, &resolved.ecs_component_schema_index, mod_id, entry.path, "ecs/components/", ".component.json", entry.data)
 			case .WORLDGEN_SLANG:
 				register_worldgen_module(&resolved, mod_id, entry)
 			case .WORLDGEN_GRAPH:

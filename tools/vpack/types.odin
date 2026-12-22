@@ -31,8 +31,14 @@ BLOCK_DEFINITION_FLAG_CAST_SHADOWS :: u32(4)
 BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER :: u32(8)
 	BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL :: u32(16)
 	BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES :: u32(32)
-	BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK :: u32(64)
-	BLOCK_DEFINITION_FLAG_TRANSLUCENT :: u32(128)
+BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK :: u32(64)
+BLOCK_DEFINITION_FLAG_TRANSLUCENT :: u32(128)
+// bit 8 = HAS_ECS_ENTITY
+BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY :: u32(256)
+
+ENTITY_PREFAB_TARGET_BLOCK :: u8(0)
+ENTITY_PREFAB_TARGET_MOB :: u8(1)
+ENTITY_PREFAB_TARGET_STRUCTURE :: u8(2)
 
 // bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
 BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER :: u32(1)
@@ -85,7 +91,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(8)
+VPCK_VERSION :: u32(9)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 
@@ -98,6 +104,13 @@ VpackEcsWasmModule :: struct {
 	mod_id:      string,
 	module_name: string,
 	wasm_bytes:  []u8,
+}
+
+VpackEntityPrefab :: struct {
+	target_kind:    u8,
+	target_id:      u32,
+	component_name: string,
+	raw_bytes:      []u8,
 }
 
 VpackWorldgenModule :: struct {
