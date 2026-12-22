@@ -12,6 +12,8 @@ use crate::vulkan::GpuContext;
 
 pub const RT_GUIDE_NORMAL_BLOCK_FORMAT: vk::Format = vk::Format::R32_UINT;
 pub const RT_ALBEDO_ROUGHNESS_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+pub const RT_OIT_ACCUM_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+pub const RT_OIT_REVEAL_FORMAT: vk::Format = vk::Format::R8_UNORM;
 
 pub(crate) fn init_pipelines_and_descriptors(
     gpu: &GpuContext,
@@ -174,6 +176,20 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"shade_voxel",
         true,
         vk::CullModeFlags::BACK,
+    )?;
+    voxel_gpu.translucent_mesh_pipeline = create_translucent_mesh_pipeline(
+        gpu,
+        voxel_gpu.render_shader_module,
+        c"build_brick_mesh",
+        voxel_gpu.render_shader_module,
+        c"shade_translucent",
+    )?;
+    voxel_gpu.translucent_heavy_mesh_pipeline = create_translucent_mesh_pipeline(
+        gpu,
+        voxel_gpu.heavy_shader_module,
+        c"build_heavy_meshlet",
+        voxel_gpu.render_shader_module,
+        c"shade_translucent",
     )?;
 
     for variant in 0..3 {
@@ -550,6 +566,104 @@ fn create_mesh_pipeline(
             .color_write_mask(vk::ColorComponentFlags::RGBA),
         vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA),
+    ];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+
+    let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+        .push_next(&mut rendering_info)
+        .stages(&stages)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(gpu.graphics_pipeline_layout);
+
+    let pipelines = unsafe {
+        gpu.device
+            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
+}
+
+fn create_translucent_mesh_pipeline(
+    gpu: &GpuContext,
+    mesh_module: vk::ShaderModule,
+    mesh_entry: &CStr,
+    fragment_module: vk::ShaderModule,
+    fragment_entry: &CStr,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let spec_data: [u32; 2] = [0, 1];
+    let spec_bytes = bytemuck::cast_slice(&spec_data);
+    let spec_map = [
+        vk::SpecializationMapEntry::default()
+            .constant_id(0)
+            .offset(0)
+            .size(std::mem::size_of::<u32>()),
+        vk::SpecializationMapEntry::default()
+            .constant_id(2)
+            .offset(std::mem::size_of::<u32>() as u32)
+            .size(std::mem::size_of::<u32>()),
+    ];
+    let spec_info = vk::SpecializationInfo::default()
+        .map_entries(&spec_map)
+        .data(spec_bytes);
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::MESH_EXT)
+            .module(mesh_module)
+            .name(mesh_entry)
+            .specialization_info(&spec_info),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(fragment_module)
+            .name(fragment_entry),
+    ];
+
+    let oit_formats = [RT_OIT_ACCUM_FORMAT, RT_OIT_REVEAL_FORMAT];
+    let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
+        .color_attachment_formats(&oit_formats)
+        .depth_attachment_format(gpu.depth_format);
+
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(false)
+        .depth_compare_op(vk::CompareOp::GREATER);
+    let blend_attachments = [
+        vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::ONE)
+            .dst_color_blend_factor(vk::BlendFactor::ONE)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE)
+            .alpha_blend_op(vk::BlendOp::ADD)
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+        vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::ZERO)
+            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_COLOR)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .alpha_blend_op(vk::BlendOp::ADD)
+            .color_write_mask(vk::ColorComponentFlags::R),
     ];
     let color_blend =
         vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);

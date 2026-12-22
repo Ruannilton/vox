@@ -24,6 +24,7 @@ glam.workspace = true
 rapier3d.workspace = true
 egui.workspace = true
 bytemuck.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
 serde_json.workspace = true
 parking_lot.workspace = true

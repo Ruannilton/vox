@@ -8,17 +8,18 @@ use tracing::warn;
 use vox_vpack::bbmodel::{
     AnimationLoopMode, BoneAnimTrack, BoneKeyframe, MAX_RIG_BONES, MAX_STOPMOTION_SLOTS,
     ParsedAnimationClip, ParsedCuboid, ParsedRigDocument, StopMotionKeyframe, StopMotionTrack,
-    parse_bbmodel_json, parse_rig_json,
+    cuboid_face_uv_corners, parse_bbmodel_json, parse_rig_json,
 };
 
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_types::{
-    MOB_MESHLET_MAX_TRIANGLES, MOB_MESHLET_MAX_VERTICES, MOB_MULTI_BONE_ID, MobArchetypeGpu,
-    MobMeshletHeader, MobPartFrameDesc, MobVertex,
+    MOB_MESHLET_MAX_TRIANGLES, MOB_MESHLET_MAX_VERTICES, MOB_MULTI_BONE_ID,
+    MOB_TEXTURE_INDEX_NONE, MobArchetypeGpu, MobMeshletHeader, MobPartFrameDesc, MobTextureDesc,
+    MobVertex,
 };
 
 pub const MOB_BAKER_CACHE_MAGIC: [u8; 4] = *b"MBKE";
-pub const MOB_BAKER_CACHE_VERSION: u32 = 3;
+pub const MOB_BAKER_CACHE_VERSION: u32 = 4;
 
 #[derive(Clone, Debug)]
 pub struct BakedBoneRest {
@@ -58,6 +59,8 @@ pub struct BakedMobAtlas {
     pub triangles: Vec<u32>,
     pub meshlets: Vec<MobMeshletHeader>,
     pub part_frames: Vec<MobPartFrameDesc>,
+    pub texture_descs: Vec<MobTextureDesc>,
+    pub texture_pixels: Vec<u32>,
     pub content_hash: u64,
 }
 
@@ -104,6 +107,8 @@ impl BakedMobAtlas {
         bytes.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&(self.meshlets.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&(self.part_frames.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.texture_descs.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.texture_pixels.len() as u32).to_le_bytes());
         for arch in &self.archetypes {
             let name_bytes = arch.name.as_bytes();
             bytes.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
@@ -159,12 +164,14 @@ impl BakedMobAtlas {
         bytes.extend_from_slice(cast_slice(&self.triangles));
         bytes.extend_from_slice(cast_slice(&self.meshlets));
         bytes.extend_from_slice(cast_slice(&self.part_frames));
+        bytes.extend_from_slice(cast_slice(&self.texture_descs));
+        bytes.extend_from_slice(cast_slice(&self.texture_pixels));
         bytes
     }
 
     pub fn from_cache_bytes(bytes: &[u8], expected_hash: u64) -> Option<Self> {
         let mut cursor = 0usize;
-        if bytes.len() < 36 {
+        if bytes.len() < 44 {
             return None;
         }
         if bytes[0..4] != MOB_BAKER_CACHE_MAGIC {
@@ -184,6 +191,8 @@ impl BakedMobAtlas {
         let triangle_count = read_u32(bytes, &mut cursor)? as usize;
         let meshlet_count = read_u32(bytes, &mut cursor)? as usize;
         let part_frame_count = read_u32(bytes, &mut cursor)? as usize;
+        let texture_desc_count = read_u32(bytes, &mut cursor)? as usize;
+        let texture_pixel_count = read_u32(bytes, &mut cursor)? as usize;
 
         let mut archetypes = Vec::with_capacity(arch_count);
         let mut archetype_by_name = HashMap::with_capacity(arch_count);
@@ -289,6 +298,8 @@ impl BakedMobAtlas {
         let triangles = read_pod_vec::<u32>(bytes, &mut cursor, triangle_count)?;
         let meshlets = read_pod_vec::<MobMeshletHeader>(bytes, &mut cursor, meshlet_count)?;
         let part_frames = read_pod_vec::<MobPartFrameDesc>(bytes, &mut cursor, part_frame_count)?;
+        let texture_descs = read_pod_vec::<MobTextureDesc>(bytes, &mut cursor, texture_desc_count)?;
+        let texture_pixels = read_pod_vec::<u32>(bytes, &mut cursor, texture_pixel_count)?;
 
         Some(Self {
             archetypes,
@@ -297,6 +308,8 @@ impl BakedMobAtlas {
             triangles,
             meshlets,
             part_frames,
+            texture_descs,
+            texture_pixels,
             content_hash,
         })
     }
@@ -328,6 +341,45 @@ impl BakedMobAtlas {
             .collect();
         sorted_cuboids.sort_by_key(|(bone_index, _)| *bone_index);
 
+        let mut local_to_global_textures = Vec::with_capacity(doc.textures.len());
+        for tex in &doc.textures {
+            if tex.png_bytes.is_empty() {
+                local_to_global_textures.push(None);
+                continue;
+            }
+            match image::load_from_memory(&tex.png_bytes) {
+                Ok(decoded) => {
+                    let rgba = decoded.to_rgba8();
+                    let (width, height) = rgba.dimensions();
+                    if width == 0 || height == 0 {
+                        local_to_global_textures.push(None);
+                        continue;
+                    }
+                    let pixel_offset = self.texture_pixels.len() as u32;
+                    for chunk in rgba.as_raw().chunks_exact(4) {
+                        self.texture_pixels.push(u32::from_le_bytes([
+                            chunk[0], chunk[1], chunk[2], chunk[3],
+                        ]));
+                    }
+                    let global_index = self.texture_descs.len() as u32;
+                    self.texture_descs.push(MobTextureDesc {
+                        width,
+                        height,
+                        pixel_offset,
+                        flags: 0,
+                    });
+                    local_to_global_textures.push(Some(global_index));
+                }
+                Err(error) => {
+                    warn!(
+                        "mob_baker: '{}' falha ao decodificar textura '{}': {}",
+                        name, tex.name, error
+                    );
+                    local_to_global_textures.push(None);
+                }
+            }
+        }
+
         let mut max_radius = 0.5f32;
         for (bone_index, cuboid) in sorted_cuboids {
             let radius = append_cuboid_meshlet(
@@ -336,6 +388,7 @@ impl BakedMobAtlas {
                 &mut self.meshlets,
                 bone_index,
                 cuboid,
+                &local_to_global_textures,
             );
             max_radius = max_radius.max(radius);
         }
@@ -374,6 +427,7 @@ impl BakedMobAtlas {
                         &mut self.meshlets,
                         slot_bone_index,
                         cuboid,
+                        &local_to_global_textures,
                     );
                     frame_radius = frame_radius.max(r);
                 }
@@ -578,6 +632,7 @@ fn append_cuboid_meshlet(
     meshlets: &mut Vec<MobMeshletHeader>,
     bone_index: usize,
     cuboid: &ParsedCuboid,
+    local_to_global_textures: &[Option<u32>],
 ) -> f32 {
     let vertex_offset = vertices.len() as u32;
     let triangle_offset = triangles.len() as u32;
@@ -654,12 +709,30 @@ fn append_cuboid_meshlet(
 
     for (face_idx, (normal, corners)) in faces.iter().enumerate() {
         let base = (face_idx * 4) as u32;
-        for &pos in corners {
+        let resolved_texture = if cuboid.face_uvs.is_some() {
+            cuboid.face_textures[face_idx]
+                .or(cuboid.texture_index)
+                .and_then(|local_idx| local_to_global_textures.get(local_idx).copied().flatten())
+        } else {
+            None
+        };
+        let (texture_index, uv_corners, color_rgba) = match (resolved_texture, cuboid.face_uvs) {
+            (Some(global_idx), Some(uvs)) => (
+                global_idx,
+                cuboid_face_uv_corners(face_idx, uvs[face_idx], cuboid.face_uv_rotations[face_idx]),
+                0xFFFF_FFFF,
+            ),
+            _ => (MOB_TEXTURE_INDEX_NONE, [[0.0, 0.0]; 4], cuboid.color_rgba),
+        };
+        for (corner_idx, &pos) in corners.iter().enumerate() {
             vertices.push(MobVertex {
                 position: pos,
                 bone_id: bone_index as u32,
                 normal: *normal,
-                color_rgba: cuboid.color_rgba,
+                color_rgba,
+                uv: uv_corners[corner_idx],
+                texture_index,
+                reserved: 0,
             });
         }
         triangles.push(base | ((base + 1) << 8) | ((base + 2) << 16));
@@ -787,5 +860,36 @@ mod tests {
         assert_eq!(loaded.part_frames.len(), 3);
         assert_eq!(loaded.part_frames[0].flags, 1);
         assert_eq!(loaded.part_frames[0].meshlet_count, 2);
+        assert!(loaded.vertices.iter().all(|v| v.texture_index == MOB_TEXTURE_INDEX_NONE));
+    }
+
+    #[test]
+    fn bakes_real_bison_bbmodel_with_embedded_texture_and_cache_v4_roundtrip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/core/mobs/models/bison.bbmodel");
+        let json = fs::read_to_string(&path).expect("bison.bbmodel ausente");
+        let doc = parse_bbmodel_json(&json).expect("bison.bbmodel invalido");
+        let mut atlas = BakedMobAtlas {
+            content_hash: 0xB150_4000_0000_0004,
+            ..BakedMobAtlas::default()
+        };
+        atlas.append_document("core:bison", &doc);
+        assert_eq!(atlas.texture_descs.len(), 1);
+        assert_eq!(atlas.texture_descs[0].width, 128);
+        assert_eq!(atlas.texture_descs[0].height, 128);
+        assert_eq!(atlas.texture_pixels.len(), 128 * 128);
+        assert!(atlas.vertices.iter().any(|v| v.texture_index == 0));
+        assert!(
+            atlas
+                .vertices
+                .iter()
+                .filter(|v| v.texture_index == 0)
+                .all(|v| (0.0..=1.0).contains(&v.uv[0]) && (0.0..=1.0).contains(&v.uv[1]))
+        );
+        let bytes = atlas.to_cache_bytes();
+        let loaded = BakedMobAtlas::from_cache_bytes(&bytes, atlas.content_hash).unwrap();
+        assert_eq!(loaded.texture_descs.len(), 1);
+        assert_eq!(loaded.texture_pixels.len(), 128 * 128);
+        assert_eq!(loaded.vertices.len(), atlas.vertices.len());
     }
 }

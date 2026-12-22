@@ -22,7 +22,7 @@ use crate::voxel_types::{
     MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES,
     MAX_MOB_VISIBLE_MESHLETS, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, MobArchetypeGpu,
     MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
-    MobShadowDisc, MobVertex, MobVisibleMeshletItem, BoneTransform,
+    MobShadowDisc, MobTextureDesc, MobVertex, MobVisibleMeshletItem, BoneTransform,
     NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
     SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
     TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
@@ -104,6 +104,8 @@ pub struct VoxelGpu {
     pub mob_meshlets: GpuBuffer,
     pub mob_part_frames: GpuBuffer,
     pub mob_archetypes: GpuBuffer,
+    pub mob_texture_descs: GpuBuffer,
+    pub mob_texture_pixels: GpuBuffer,
     pub mob_poses: GpuBuffer,
     pub mob_render_instances: GpuBuffer,
     pub mob_shadow_discs: GpuBuffer,
@@ -159,6 +161,8 @@ pub struct VoxelGpu {
     pub heavy_mesh_p2_pipeline: vk::Pipeline,
     pub coarse_mesh_pipeline: vk::Pipeline,
     pub coarse_mesh_p2_pipeline: vk::Pipeline,
+    pub translucent_mesh_pipeline: vk::Pipeline,
+    pub translucent_heavy_mesh_pipeline: vk::Pipeline,
     pub composite_pipelines: [vk::Pipeline; 3],
     pub mob_proxy_pipeline: vk::Pipeline,
     pub mob_cull_pipeline: vk::Pipeline,
@@ -679,7 +683,7 @@ impl VoxelGpu {
             (config.coarse_resident_slots as u64) * (size_of::<CoarseChunkHeader>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
-        let coarse_generation_jobs = GpuBuffer::create_host_sequential(
+        let coarse_generation_jobs = GpuBuffer::create_host_random(
             gpu,
             (COARSE_BATCHES_IN_FLIGHT as u64)
                 * (COARSE_CHUNKS_PER_BATCH as u64)
@@ -761,6 +765,16 @@ impl VoxelGpu {
             (baked_mobs.archetypes.len().max(1) * size_of::<MobArchetypeGpu>()) as vk::DeviceSize,
             bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
+        let mob_texture_descs = GpuBuffer::create(
+            gpu,
+            (baked_mobs.texture_descs.len().max(1) * size_of::<MobTextureDesc>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
+        let mob_texture_pixels = GpuBuffer::create(
+            gpu,
+            (baked_mobs.texture_pixels.len().max(1) * size_of::<u32>()) as vk::DeviceSize,
+            bda_storage | vk::BufferUsageFlags::TRANSFER_DST,
+        )?;
         let mob_poses = GpuBuffer::create_host_sequential(
             gpu,
             ((config.frames_in_flight as usize) * MAX_MOB_POSE_BONES * size_of::<BoneTransform>())
@@ -813,7 +827,13 @@ impl VoxelGpu {
                 archetypes_address: gpu.device.get_buffer_device_address(
                     &vk::BufferDeviceAddressInfo::default().buffer(mob_archetypes.handle),
                 ),
-                reserved: [0; 3],
+                texture_descs_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_descs.handle),
+                ),
+                texture_pixels_address: gpu.device.get_buffer_device_address(
+                    &vk::BufferDeviceAddressInfo::default().buffer(mob_texture_pixels.handle),
+                ),
+                reserved: 0,
             };
             std::ptr::copy_nonoverlapping(
                 &table as *const MobGpuTable as *const u8,
@@ -897,6 +917,8 @@ impl VoxelGpu {
             mob_meshlets,
             mob_part_frames,
             mob_archetypes,
+            mob_texture_descs,
+            mob_texture_pixels,
             mob_poses,
             mob_render_instances,
             mob_shadow_discs,
@@ -952,6 +974,8 @@ impl VoxelGpu {
             heavy_mesh_p2_pipeline: vk::Pipeline::null(),
             coarse_mesh_pipeline: vk::Pipeline::null(),
             coarse_mesh_p2_pipeline: vk::Pipeline::null(),
+            translucent_mesh_pipeline: vk::Pipeline::null(),
+            translucent_heavy_mesh_pipeline: vk::Pipeline::null(),
             composite_pipelines: [vk::Pipeline::null(); 3],
             mob_proxy_pipeline: vk::Pipeline::null(),
             mob_cull_pipeline: vk::Pipeline::null(),
@@ -1054,6 +1078,8 @@ impl VoxelGpu {
                 &mut self.mob_cull_pipeline,
                 &mut self.mob_proxy_pipeline,
                 &mut self.coarse_mesh_p2_pipeline,
+                &mut self.translucent_mesh_pipeline,
+                &mut self.translucent_heavy_mesh_pipeline,
                 &mut self.coarse_mesh_pipeline,
                 &mut self.heavy_mesh_p2_pipeline,
                 &mut self.heavy_mesh_pipeline,
@@ -1152,6 +1178,8 @@ impl VoxelGpu {
         self.mob_shadow_discs.destroy(gpu);
         self.mob_render_instances.destroy(gpu);
         self.mob_poses.destroy(gpu);
+        self.mob_texture_pixels.destroy(gpu);
+        self.mob_texture_descs.destroy(gpu);
         self.mob_archetypes.destroy(gpu);
         self.mob_part_frames.destroy(gpu);
         self.mob_meshlets.destroy(gpu);

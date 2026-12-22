@@ -4,6 +4,7 @@ import rt;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
+[[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
 
 groupshared uint shared_item_offsets[BRICKS_PER_CHUNK];
 groupshared uint shared_surviving_bricks[32];
@@ -19,6 +20,7 @@ groupshared uint shared_wave_vertex_totals[4];
 groupshared uint shared_wave_triangle_totals[4];
 groupshared uint shared_total_vertices;
 groupshared uint shared_total_triangles;
+groupshared uint shared_has_translucent;
 
 static const float3 FAST_CUBE_FACE_CORNERS[24] = {
     float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0), float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 0.0),
@@ -64,6 +66,11 @@ struct AlbedoGradients {
 struct GBufferOutput {
     uint   guide_normal_block : SV_Target0;
     float4 albedo_roughness   : SV_Target1;
+};
+
+struct WboitOutput {
+    float4 accum  : SV_Target0;
+    float  reveal : SV_Target1;
 };
 
 struct CompositeVertexOutput {
@@ -136,6 +143,26 @@ void lod_transition_discard(MeshVertex input) {
     } else {
         if (threshold >= weight) discard;
     }
+}
+
+float resolve_roughness(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
+    float base_roughness = block_definition.base_roughness > 0.0 ? block_definition.base_roughness : 0.85;
+    if (block_definition.pbr_texture_index != 0u) {
+        uint pbr_layer = block_definition.pbr_texture_index;
+        float4 pbr_sample;
+        if (input.uv.x >= 0.0) {
+            pbr_sample = block_pbr_textures.SampleGrad(float3(input.uv, float(pbr_layer)), gradients.uv_ddx, gradients.uv_ddy);
+        } else {
+            float3 blend_weights = abs(normal);
+            blend_weights = blend_weights / (blend_weights.x + blend_weights.y + blend_weights.z);
+            float4 x_proj = block_pbr_textures.SampleGrad(float3(input.world_position.zy, float(pbr_layer)), gradients.world_pos_ddx.zy, gradients.world_pos_ddy.zy);
+            float4 y_proj = block_pbr_textures.SampleGrad(float3(input.world_position.xz, float(pbr_layer)), gradients.world_pos_ddx.xz, gradients.world_pos_ddy.xz);
+            float4 z_proj = block_pbr_textures.SampleGrad(float3(input.world_position.xy, float(pbr_layer)), gradients.world_pos_ddx.xy, gradients.world_pos_ddy.xy);
+            pbr_sample = x_proj * blend_weights.x + y_proj * blend_weights.y + z_proj * blend_weights.z;
+        }
+        base_roughness *= pbr_sample.g;
+    }
+    return clamp(base_roughness, PBR_MIN_ROUGHNESS, 1.0);
 }
 
 float4 resolve_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
@@ -454,6 +481,7 @@ void build_brick_mesh(
         shared_plane_count = chunk_headers[slot].plane_count;
         shared_palette_size = chunk_headers[slot].palette_size;
         shared_brick_solidity[0] = read_brick_solidity(slot, brick_coord);
+        shared_has_translucent = 0u;
     } else if (local_id.x < 7u) {
         shared_brick_solidity[local_id.x] = read_brick_solidity_b2(
             slot,
@@ -467,6 +495,20 @@ void build_brick_mesh(
             : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
+
+    if (MESH_PASS_TRANSLUCENT != 0u) {
+        for (uint palette_idx = local_id.x; palette_idx < shared_palette_size; palette_idx += 32u) {
+            uint candidate_block_id = chunk_headers[slot].palette[palette_idx];
+            if ((global_block_registry[candidate_block_id].flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u) {
+                InterlockedOr(shared_has_translucent, 1u);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (shared_has_translucent == 0u) {
+            SetMeshOutputCounts(0u, 0u);
+            return;
+        }
+    }
 
     uint voxels_in_group  = VOXELS_PER_BRICK >> subdivision_log2;
     bool active           = local_id.x < voxels_in_group;
@@ -491,9 +533,11 @@ void build_brick_mesh(
         }
         block_id = chunk_headers[slot].palette[min(palette_index, max(shared_palette_size, 1u) - 1u)];
         block_definition = global_block_registry[block_id];
+        bool is_translucent = (block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u;
+        bool matches_pass = (MESH_PASS_TRANSLUCENT != 0u) ? is_translucent : !is_translucent;
         mesh_template = mesh_templates[block_definition.mesh_template_index];
 
-        if (mesh_template.triangle_count > 0u) {
+        if (matches_pass && mesh_template.triangle_count > 0u) {
             if ((mesh_template.flags & TEMPLATE_FLAG_HAS_FLUSH_FACES) != 0u) {
                 if ((block_definition.flags & (BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES | BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK)) != 0u) {
                     face_mask = compute_visible_face_mask(
@@ -646,7 +690,43 @@ GBufferOutput shade_voxel(MeshVertex input) {
 
     GBufferOutput output;
     output.guide_normal_block = pack_guide_normal_block(normal, input.block_id);
-    output.albedo_roughness = float4(albedo.rgb, block_definition.base_roughness);
+    output.albedo_roughness = float4(albedo.rgb, resolve_roughness(input, block_definition, normal, gradients));
+    return output;
+}
+
+[shader("fragment")]
+WboitOutput shade_translucent(MeshVertex input) {
+    AlbedoGradients gradients = compute_albedo_gradients(input);
+    float3 normal = face_normal_from_derivatives(gradients.world_pos_ddx, gradients.world_pos_ddy, input.world_position);
+    lod_transition_discard(input);
+    BlockDefinition block_definition = global_block_registry[input.block_id];
+    float4 albedo = resolve_albedo(input, block_definition, normal, gradients);
+    float base_opacity = block_definition.base_opacity > 0.0 ? block_definition.base_opacity : 1.0;
+    float alpha = saturate(albedo.a * base_opacity);
+    if (alpha < 0.01) {
+        discard;
+    }
+
+    float roughness = resolve_roughness(input, block_definition, normal, gradients);
+    float metallic = saturate(block_definition.base_metallic);
+    float3 shaded_color;
+    float effective_alpha;
+    shade_translucent_surface(
+        input.world_position,
+        normal,
+        albedo.rgb,
+        alpha,
+        roughness,
+        metallic,
+        input.block_id,
+        shaded_color,
+        effective_alpha);
+
+    float view_distance = length(input.world_position - push_constants.camera_position);
+    float weight = wboit_weight(view_distance, effective_alpha);
+    WboitOutput output;
+    output.accum = float4(shaded_color * effective_alpha * weight, effective_alpha * weight);
+    output.reveal = effective_alpha;
     return output;
 }
 
@@ -676,13 +756,29 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
     if (block_id == 0u) {
-        return float4(0.0, 0.2, 0.8, 1.0);
+        float3 sky_color = float3(0.0, 0.2, 0.8);
+        float revealage = oit_reveal_image.Load(int3(pixel, 0));
+        if (revealage < 0.9995) {
+            float4 accum = oit_accum_image.Load(int3(pixel, 0));
+            float3 average_color = accum.rgb / max(accum.a, 1e-4);
+            float3 sky_linear = float3(0.0, 0.14, 1.0);
+            sky_color = lerp(average_color, sky_linear, saturate(revealage));
+            if (light_globals.counts.y == 0u) {
+                sky_color = aces_tonemap(sky_color);
+            }
+        }
+        return float4(sky_color, 1.0);
     }
 
     float depth = depth_image.Load(int3(pixel, 0));
     float2 viewport_size = rt_globals.viewport_and_flags.xy;
     float3 world_position = reconstruct_world_position(pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
-    float3 albedo = albedo_roughness_image[pixel].rgb;
+    float4 albedo_rough = albedo_roughness_image[pixel];
+    float3 albedo = albedo_rough.rgb;
+    float roughness = clamp(albedo_rough.a, PBR_MIN_ROUGHNESS, 1.0);
+    float metallic = is_dynamic_entity_guide(block_id)
+        ? 0.0
+        : saturate(global_block_registry[block_id & 0x7FFFFFFFu].base_metallic);
 
     float3 final_color;
     if (COMPOSITE_SPEC_VARIANT == 0u) {
@@ -708,6 +804,8 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             world_position,
             normal,
             albedo,
+            roughness,
+            metallic,
             block_id,
             pixel,
             ambient_weight,
@@ -718,7 +816,13 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
         }
         if (gi_enabled && debug_view != 1u) {
-            final_color += indirect_radiance * albedo;
+            float3 view_dir = normalize(push_constants.camera_position - world_position);
+            float ndotv = max(dot(normal, view_dir), 1e-4);
+            float3 f0 = lerp(float3(0.04), albedo, metallic);
+            float3 fresnel_ibl = pbr_fresnel_schlick_roughness(ndotv, f0, roughness);
+            float3 kd_ibl = (1.0 - fresnel_ibl) * (1.0 - metallic);
+            float3 gi_term = indirect_radiance * (kd_ibl * albedo + fresnel_ibl * lerp(0.45, 0.08, roughness));
+            final_color += gi_term;
         }
         if (debug_view == 2u) {
             final_color = gi_enabled ? (indirect_radiance * albedo) : float3(0.0);
@@ -751,6 +855,12 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     }
 
     if (light_globals.counts.y == 0u) {
+        float revealage = oit_reveal_image.Load(int3(pixel, 0));
+        if (revealage < 0.9995) {
+            float4 accum = oit_accum_image.Load(int3(pixel, 0));
+            float3 average_color = accum.rgb / max(accum.a, 1e-4);
+            final_color = lerp(average_color, final_color, saturate(revealage));
+        }
         final_color = aces_tonemap(final_color);
     }
 

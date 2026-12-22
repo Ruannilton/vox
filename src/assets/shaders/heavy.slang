@@ -1,6 +1,7 @@
 import common;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
+[[vk::constant_id(2)]] const uint MESH_PASS_TRANSLUCENT = 0u;
 
 static const uint HEAVY_REJECTED_PHASE1_COUNT_WORD = 5u;
 
@@ -319,6 +320,11 @@ void build_heavy_meshlet(
     uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
     TemplateMeshlet meshlet = template_meshlets[item.meshlet];
     BlockDefinition definition = global_block_registry[item.block_id];
+    bool is_translucent = (definition.flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u;
+    if ((MESH_PASS_TRANSLUCENT != 0u) != is_translucent) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
+    }
 
     uint vertex_count = min(meshlet.vertex_count, HEAVY_MESHLET_MAX_VERTICES);
     uint triangle_count = min(meshlet.triangle_count, HEAVY_MESHLET_MAX_TRIANGLES);

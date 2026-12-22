@@ -10,9 +10,9 @@ use crate::voxel_engine::{
     WorkerGpuHandles, build_streaming_cursor, calculate_squared_distance,
 };
 use crate::voxel_types::{
-    CHUNK_SIZE, COARSE_BATCHES_IN_FLIGHT, COARSE_CHUNKS_PER_BATCH, ChunkCoordinate,
-    CoarseGenerationJob, NEIGHBOR_OFFSETS, NEIGHBOR_SLOT_INVALID, VisibleCoarseChunk,
-    VoxelPushConstants,
+    CHUNK_FLAG_EMPTY, CHUNK_SIZE, COARSE_BATCHES_IN_FLIGHT, COARSE_CHUNKS_PER_BATCH,
+    COARSE_SOURCE_EMPTY_SLOT, ChunkCoordinate, CoarseGenerationJob, NEIGHBOR_OFFSETS,
+    NEIGHBOR_SLOT_INVALID, VisibleCoarseChunk, VoxelPushConstants,
 };
 
 const COARSE_STREAM_SLICE_BUDGET_MS: f64 = 2.0;
@@ -26,6 +26,7 @@ const SLOT_INDEX_INVALID: u32 = u32::MAX;
 pub(crate) enum CoarseChunkState {
     Generating,
     Cached,
+    Empty,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +52,7 @@ struct CoarseTask {
 
 struct CoarseSubmittedBatch {
     compute_timeline_value: u64,
+    batch_ring_index: usize,
     tasks: Vec<CoarseTask>,
 }
 
@@ -100,6 +102,8 @@ pub(crate) struct CoarseLodManager {
     pub(crate) highest_completed_value: u64,
     pub(crate) world_revision: u64,
     stale_count: u64,
+    empty_chunks_active: usize,
+    slots_saved_total: u64,
     slots_starved: bool,
     level_sticky: HashMap<ChunkCoordinate, u8>,
     last_drawn: HashMap<ChunkCoordinate, u8>,
@@ -151,6 +155,8 @@ impl CoarseLodManager {
             highest_completed_value: 0,
             world_revision: 0,
             stale_count: 0,
+            empty_chunks_active: 0,
+            slots_saved_total: 0,
             slots_starved: false,
             level_sticky: HashMap::new(),
             last_drawn: HashMap::new(),
@@ -228,9 +234,12 @@ impl CoarseLodManager {
     }
 
     pub(crate) fn ready(&self, coordinate: ChunkCoordinate) -> bool {
-        self.records
-            .get(&coordinate)
-            .is_some_and(|record| record.state == CoarseChunkState::Cached && !record.regenerating)
+        self.records.get(&coordinate).is_some_and(|record| {
+            matches!(
+                record.state,
+                CoarseChunkState::Cached | CoarseChunkState::Empty
+            ) && !record.regenerating
+        })
     }
 
     pub(crate) fn mark_dirty(&mut self, coordinate: ChunkCoordinate) {
@@ -253,6 +262,34 @@ impl CoarseLodManager {
 
     pub(crate) fn has_active_transitions(&self) -> bool {
         !self.transitions.is_empty()
+    }
+
+    pub(crate) fn references_full_slot(&self, slot: u32) -> bool {
+        if self.priority_tasks[self.priority_task_head..]
+            .iter()
+            .any(|task| task.source_full_slot == slot)
+        {
+            return true;
+        }
+        for (bucket_index, bucket) in self.task_buckets.iter().enumerate() {
+            let head = self.task_bucket_heads[bucket_index];
+            if bucket[head..]
+                .iter()
+                .any(|task| task.source_full_slot == slot)
+            {
+                return true;
+            }
+        }
+        for batch in &self.submitted_batches {
+            if batch
+                .tasks
+                .iter()
+                .any(|task| task.source_full_slot == slot)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(crate) fn full_transition(&self, coordinate: ChunkCoordinate) -> Option<(u32, u32)> {
@@ -441,12 +478,22 @@ impl CoarseLodManager {
                     .get_semaphore_counter_value(handles.gpu.coarse_timeline)
                     .unwrap_or(0)
             };
+            if !self.submitted_batches.is_empty() {
+                handles.invalidate_coarse_generation_jobs();
+            }
             while let Some(front) = self.submitted_batches.front() {
                 if front.compute_timeline_value > completed {
                     break;
                 }
                 let batch = self.submitted_batches.pop_front().unwrap();
-                for task in &batch.tasks {
+                for (task_index, task) in batch.tasks.iter().enumerate() {
+                    let result_flags = unsafe {
+                        (*handles
+                            .coarse_generation_jobs_ptr
+                            .add(batch.batch_ring_index * COARSE_CHUNKS_PER_BATCH + task_index))
+                        .reserved
+                    };
+                    let is_empty = (result_flags & CHUNK_FLAG_EMPTY) != 0;
                     if let Some(mut record) = self.records.get(&task.coordinate).copied() {
                         if task.source_full_slot != SLOT_INDEX_INVALID
                             && record.regenerating
@@ -454,44 +501,95 @@ impl CoarseLodManager {
                             && record.pending_generation == task.generation
                         {
                             let old_slot = record.storage_slot_index;
-                            self.unlink_slot_neighbors(task.coordinate, old_slot);
-                            record.storage_slot_index = task.storage_slot_index;
-                            record.generation = task.generation;
-                            record.revision = task.revision;
-                            record.regenerating = false;
-                            record.pending_slot = 0;
-                            record.pending_generation = 0;
-                            record.state = CoarseChunkState::Cached;
-                            self.records.insert(task.coordinate, record);
-                            self.cached_add(task.coordinate, task.storage_slot_index);
-                            self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
-                            self.visible_mark_dirty_with_neighbors(task.coordinate);
-                            self.world_revision += 1;
-
-                            let completed_graphics = unsafe {
-                                handles
-                                    .gpu
-                                    .device
-                                    .get_semaphore_counter_value(handles.gpu.graphics_timeline)
-                                    .unwrap_or(0)
-                            };
-                            self.retiring_graphics_slots
-                                .push(CoarseRetiringGraphicsSlot {
-                                    storage_slot_index: old_slot,
-                                    release_frame_value: completed_graphics
-                                        + (self.config.frames_in_flight as u64),
-                                });
+                            if is_empty {
+                                if old_slot != SLOT_INDEX_INVALID {
+                                    self.unlink_slot_neighbors(task.coordinate, old_slot);
+                                    self.cached_remove(task.coordinate);
+                                    self.visible_mark_dirty_with_neighbors(task.coordinate);
+                                    let completed_graphics = unsafe {
+                                        handles
+                                            .gpu
+                                            .device
+                                            .get_semaphore_counter_value(
+                                                handles.gpu.graphics_timeline,
+                                            )
+                                            .unwrap_or(0)
+                                    };
+                                    self.retiring_graphics_slots
+                                        .push(CoarseRetiringGraphicsSlot {
+                                            storage_slot_index: old_slot,
+                                            release_frame_value: completed_graphics
+                                                + (self.config.frames_in_flight as u64),
+                                        });
+                                    self.empty_chunks_active += 1;
+                                }
+                                self.free_slots.push(task.storage_slot_index);
+                                self.slots_saved_total += 1;
+                                record.storage_slot_index = SLOT_INDEX_INVALID;
+                                record.generation = task.generation;
+                                record.revision = task.revision;
+                                record.regenerating = false;
+                                record.pending_slot = 0;
+                                record.pending_generation = 0;
+                                record.state = CoarseChunkState::Empty;
+                                self.records.insert(task.coordinate, record);
+                                self.world_revision += 1;
+                            } else {
+                                if old_slot != SLOT_INDEX_INVALID {
+                                    self.unlink_slot_neighbors(task.coordinate, old_slot);
+                                    let completed_graphics = unsafe {
+                                        handles
+                                            .gpu
+                                            .device
+                                            .get_semaphore_counter_value(
+                                                handles.gpu.graphics_timeline,
+                                            )
+                                            .unwrap_or(0)
+                                    };
+                                    self.retiring_graphics_slots
+                                        .push(CoarseRetiringGraphicsSlot {
+                                            storage_slot_index: old_slot,
+                                            release_frame_value: completed_graphics
+                                                + (self.config.frames_in_flight as u64),
+                                        });
+                                } else {
+                                    self.empty_chunks_active =
+                                        self.empty_chunks_active.saturating_sub(1);
+                                }
+                                record.storage_slot_index = task.storage_slot_index;
+                                record.generation = task.generation;
+                                record.revision = task.revision;
+                                record.regenerating = false;
+                                record.pending_slot = 0;
+                                record.pending_generation = 0;
+                                record.state = CoarseChunkState::Cached;
+                                self.records.insert(task.coordinate, record);
+                                self.cached_add(task.coordinate, task.storage_slot_index);
+                                self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
+                                self.visible_mark_dirty_with_neighbors(task.coordinate);
+                                self.world_revision += 1;
+                            }
                         } else if record.state == CoarseChunkState::Generating
                             && record.storage_slot_index == task.storage_slot_index
                             && record.generation == task.generation
                         {
-                            record.state = CoarseChunkState::Cached;
-                            record.revision = task.revision;
-                            self.records.insert(task.coordinate, record);
-                            self.cached_add(task.coordinate, task.storage_slot_index);
-                            self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
-                            self.visible_mark_dirty_with_neighbors(task.coordinate);
-                            self.world_revision += 1;
+                            if is_empty {
+                                record.state = CoarseChunkState::Empty;
+                                record.storage_slot_index = SLOT_INDEX_INVALID;
+                                record.revision = task.revision;
+                                self.records.insert(task.coordinate, record);
+                                self.free_slots.push(task.storage_slot_index);
+                                self.empty_chunks_active += 1;
+                                self.slots_saved_total += 1;
+                            } else {
+                                record.state = CoarseChunkState::Cached;
+                                record.revision = task.revision;
+                                self.records.insert(task.coordinate, record);
+                                self.cached_add(task.coordinate, task.storage_slot_index);
+                                self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
+                                self.visible_mark_dirty_with_neighbors(task.coordinate);
+                                self.world_revision += 1;
+                            }
                         } else {
                             self.stale_count += 1;
                         }
@@ -550,11 +648,15 @@ impl CoarseLodManager {
                 retry.push(coordinate);
                 continue;
             };
-            let source_full_slot = active_chunks
-                .get(&coordinate)
-                .filter(|full_record| full_record.state != ChunkState::Generating)
-                .map(|full_record| full_record.storage_slot_index)
-                .unwrap_or(SLOT_INDEX_INVALID);
+            let source_full_slot = match active_chunks.get(&coordinate) {
+                Some(full_record) if full_record.state == ChunkState::Empty => {
+                    COARSE_SOURCE_EMPTY_SLOT
+                }
+                Some(full_record) if full_record.state != ChunkState::Generating => {
+                    full_record.storage_slot_index
+                }
+                _ => SLOT_INDEX_INVALID,
+            };
             self.slot_generations[slot as usize] =
                 self.slot_generations[slot as usize].wrapping_add(1);
             let generation = self.slot_generations[slot as usize];
@@ -563,8 +665,10 @@ impl CoarseLodManager {
             record.pending_slot = slot;
             record.pending_generation = generation;
             self.records.insert(coordinate, record);
-            self.cached_set_slot(coordinate, record.storage_slot_index, true);
-            self.visible_mark_dirty(coordinate);
+            if record.state == CoarseChunkState::Cached {
+                self.cached_set_slot(coordinate, record.storage_slot_index, true);
+                self.visible_mark_dirty(coordinate);
+            }
             self.priority_tasks.push(CoarseTask {
                 coordinate,
                 storage_slot_index: slot,
@@ -589,8 +693,21 @@ impl CoarseLodManager {
         let start = Instant::now();
         let full_radius_squared =
             (self.config.lod_radius_full as i64) * (self.config.lod_radius_full as i64);
+        let generate_radius_squared =
+            (self.config.lod_radius_coarse as i64) * (self.config.lod_radius_coarse as i64);
         let unload_radius_squared = (self.config.lod_radius_coarse_unload as i64)
             * (self.config.lod_radius_coarse_unload as i64);
+        if self.cursor.center != camera_chunk {
+            self.cursor.pending_unload.clear();
+            for &coordinate in self.records.keys() {
+                if calculate_squared_distance(camera_chunk, coordinate) > unload_radius_squared {
+                    self.cursor.pending_unload.push(coordinate);
+                }
+            }
+            self.cursor.center = camera_chunk;
+            self.cursor.position = 0;
+            self.slots_starved = false;
+        }
         let mut slots_exhausted = false;
 
         while let Some(coordinate) = self.cursor.pending_unload.pop() {
@@ -617,7 +734,10 @@ impl CoarseLodManager {
                 self.cursor.center[2] + offset[2],
             ];
             let distance_squared = calculate_squared_distance([0, 0, 0], offset);
-            if distance_squared > full_radius_squared && !self.records.contains_key(&coordinate) {
+            if distance_squared > full_radius_squared
+                && distance_squared <= generate_radius_squared
+                && !self.records.contains_key(&coordinate)
+            {
                 if let Some(slot) = self.free_slots.pop() {
                     self.slot_generations[slot as usize] =
                         self.slot_generations[slot as usize].wrapping_add(1);
@@ -659,28 +779,20 @@ impl CoarseLodManager {
             }
         }
 
-        if self.cursor.pending_unload.is_empty() {
-            if self.cursor.center != camera_chunk {
-                for &coordinate in self.records.keys() {
-                    if calculate_squared_distance(camera_chunk, coordinate) > unload_radius_squared
-                    {
-                        self.cursor.pending_unload.push(coordinate);
-                    }
-                }
-                self.cursor.center = camera_chunk;
-                self.cursor.position = 0;
-            } else if self.cursor.position == self.cursor.offsets.len()
-                && self.slots_starved
-                && !self.free_slots.is_empty()
-            {
-                self.cursor.position = 0;
+        if slots_exhausted {
+            if !self.slots_starved {
+                warn!("pool de slots coarse esgotado; novas requisicoes aguardam reciclagem");
             }
+            self.slots_starved = true;
         }
-
-        if slots_exhausted && !self.slots_starved {
-            warn!("pool de slots coarse esgotado; novas requisicoes aguardam reciclagem");
+        if self.cursor.pending_unload.is_empty()
+            && self.cursor.position == self.cursor.offsets.len()
+            && self.slots_starved
+            && !self.free_slots.is_empty()
+        {
+            self.cursor.position = 0;
+            self.slots_starved = false;
         }
-        self.slots_starved = slots_exhausted;
     }
 
     fn unload_chunk(
@@ -701,34 +813,47 @@ impl CoarseLodManager {
         self.level_sticky.remove(&coordinate);
         self.last_drawn.remove(&coordinate);
         self.transitions.remove(&coordinate);
-        if record.state == CoarseChunkState::Generating {
-            self.visible_mark_dirty(coordinate);
-            self.retire_or_free_slot(coordinate, record.storage_slot_index, record.generation);
-        } else {
-            self.unlink_slot_neighbors(coordinate, record.storage_slot_index);
-            self.cached_remove(coordinate);
-            self.visible_mark_dirty_with_neighbors(coordinate);
-            self.world_revision += 1;
-            if record.regenerating {
-                self.retire_or_free_slot(
-                    coordinate,
-                    record.pending_slot,
-                    record.pending_generation,
-                );
+        match record.state {
+            CoarseChunkState::Generating => {
+                self.visible_mark_dirty(coordinate);
+                self.retire_or_free_slot(coordinate, record.storage_slot_index, record.generation);
             }
-            let completed_graphics = unsafe {
-                handles
-                    .gpu
-                    .device
-                    .get_semaphore_counter_value(handles.gpu.graphics_timeline)
-                    .unwrap_or(0)
-            };
-            let safe_frame = completed_graphics.max(requested_frame);
-            self.retiring_graphics_slots
-                .push(CoarseRetiringGraphicsSlot {
-                    storage_slot_index: record.storage_slot_index,
-                    release_frame_value: safe_frame + (self.config.frames_in_flight as u64),
-                });
+            CoarseChunkState::Empty => {
+                self.empty_chunks_active = self.empty_chunks_active.saturating_sub(1);
+                if record.regenerating {
+                    self.retire_or_free_slot(
+                        coordinate,
+                        record.pending_slot,
+                        record.pending_generation,
+                    );
+                }
+            }
+            CoarseChunkState::Cached => {
+                self.unlink_slot_neighbors(coordinate, record.storage_slot_index);
+                self.cached_remove(coordinate);
+                self.visible_mark_dirty_with_neighbors(coordinate);
+                self.world_revision += 1;
+                if record.regenerating {
+                    self.retire_or_free_slot(
+                        coordinate,
+                        record.pending_slot,
+                        record.pending_generation,
+                    );
+                }
+                let completed_graphics = unsafe {
+                    handles
+                        .gpu
+                        .device
+                        .get_semaphore_counter_value(handles.gpu.graphics_timeline)
+                        .unwrap_or(0)
+                };
+                let safe_frame = completed_graphics.max(requested_frame);
+                self.retiring_graphics_slots
+                    .push(CoarseRetiringGraphicsSlot {
+                        storage_slot_index: record.storage_slot_index,
+                        release_frame_value: safe_frame + (self.config.frames_in_flight as u64),
+                    });
+            }
         }
     }
 
@@ -955,6 +1080,7 @@ impl CoarseLodManager {
             self.submitted_batch_count += 1;
             self.submitted_batches.push_back(CoarseSubmittedBatch {
                 compute_timeline_value: timeline_value,
+                batch_ring_index: ring_index,
                 tasks,
             });
         }
@@ -1120,11 +1246,15 @@ impl CoarseLodManager {
             self.last_log_instant = Instant::now();
             self.logged_first_activity = true;
             info!(
-                "coarse cached={} gerando={} pendentes={} slots_livres={} lotes={} stale={} visíveis_publicados={}",
+                "coarse cached={} vazios={} gerando={} pendentes={} slots_livres={} economizados={} lotes={} stale={} visíveis_publicados={}",
                 cached,
-                self.records.len().saturating_sub(cached),
+                self.empty_chunks_active,
+                self.records
+                    .len()
+                    .saturating_sub(cached + self.empty_chunks_active),
                 total_pending,
                 self.free_slots.len(),
+                self.slots_saved_total,
                 self.submitted_batch_count,
                 self.stale_count,
                 self.last_published_count
@@ -1421,5 +1551,86 @@ mod tests {
             to_coarse: true,
         });
         assert_eq!(weight, 127);
+    }
+
+    #[test]
+    fn references_full_slot_detects_queued_and_submitted_coarse_tasks() {
+        let config = Config::default();
+        let mut manager = CoarseLodManager::new(&config);
+        assert!(!manager.references_full_slot(7));
+        manager.priority_tasks.push(CoarseTask {
+            coordinate: [1, 0, 1],
+            storage_slot_index: 3,
+            generation: 1,
+            revision: 1,
+            source_full_slot: 7,
+        });
+        assert!(manager.references_full_slot(7));
+        assert!(!manager.references_full_slot(8));
+        manager.priority_task_head = 1;
+        assert!(!manager.references_full_slot(7));
+        manager.submitted_batches.push_back(CoarseSubmittedBatch {
+            compute_timeline_value: 1,
+            batch_ring_index: 0,
+            tasks: vec![CoarseTask {
+                coordinate: [2, 0, 2],
+                storage_slot_index: 4,
+                generation: 2,
+                revision: 2,
+                source_full_slot: 9,
+            }],
+        });
+        assert!(manager.references_full_slot(9));
+    }
+
+    #[test]
+    fn coarse_ready_accepts_cached_and_empty_when_not_regenerating() {
+        let config = Config::default();
+        let mut manager = CoarseLodManager::new(&config);
+        manager.records.insert(
+            [1, 0, 0],
+            CoarseChunkRecord {
+                state: CoarseChunkState::Cached,
+                storage_slot_index: 0,
+                generation: 1,
+                revision: 0,
+                regenerating: false,
+                dirty_pending: false,
+                pending_slot: 0,
+                pending_generation: 0,
+            },
+        );
+        manager.records.insert(
+            [2, 0, 0],
+            CoarseChunkRecord {
+                state: CoarseChunkState::Empty,
+                storage_slot_index: SLOT_INDEX_INVALID,
+                generation: 1,
+                revision: 0,
+                regenerating: false,
+                dirty_pending: false,
+                pending_slot: 0,
+                pending_generation: 0,
+            },
+        );
+        assert!(manager.ready([1, 0, 0]));
+        assert!(manager.ready([2, 0, 0]));
+        manager.records.get_mut(&[2, 0, 0]).unwrap().regenerating = true;
+        assert!(!manager.ready([2, 0, 0]));
+    }
+
+    #[test]
+    fn coarse_generation_radius_cap_excludes_unload_hysteresis_shell() {
+        let mut config = Config::default();
+        config.lod_radius_full = 8;
+        config.lod_radius_coarse = 24;
+        config.lod_radius_coarse_unload = 26;
+        let generate_radius_squared =
+            (config.lod_radius_coarse as i64) * (config.lod_radius_coarse as i64);
+        let unload_radius_squared =
+            (config.lod_radius_coarse_unload as i64) * (config.lod_radius_coarse_unload as i64);
+        let dist_shell = calculate_squared_distance([0, 0, 0], [25, 0, 0]);
+        assert!(dist_shell > generate_radius_squared);
+        assert!(dist_shell <= unload_radius_squared);
     }
 }

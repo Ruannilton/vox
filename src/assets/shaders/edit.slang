@@ -279,6 +279,9 @@ void apply_voxel_edits(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThr
         chunk_headers[slot].flags = flags;
         chunk_headers[slot].palette_size = shared_edit_palette_size;
         chunk_headers[slot].plane_count = shared_edit_plane_count;
+        if (shared_edit_nonempty == 0u && job.edit_count > 0u) {
+            edit_results[job.first_edit] |= EDIT_RESULT_FLAG_CHUNK_EMPTY;
+        }
     }
 
     for (uint brick_idx = thread; brick_idx < BRICKS_PER_CHUNK; brick_idx += 128u) {

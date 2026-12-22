@@ -23,6 +23,8 @@ pub struct ParsedCuboid {
     pub color_rgba: u32,
     pub face_uvs: Option<[[f32; 4]; 6]>,
     pub texture_index: Option<usize>,
+    pub face_textures: [Option<usize>; 6],
+    pub face_uv_rotations: [u8; 6],
 }
 
 #[derive(Clone, Debug)]
@@ -198,7 +200,15 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
 
     let mut elements_by_uuid = std::collections::HashMap::<
         String,
-        ([f32; 3], [f32; 3], u32, Option<[[f32; 4]; 6]>, Option<usize>),
+        (
+            [f32; 3],
+            [f32; 3],
+            u32,
+            Option<[[f32; 4]; 6]>,
+            Option<usize>,
+            [Option<usize>; 6],
+            [u8; 6],
+        ),
     >::new();
     let mut element_order: Vec<String> = Vec::new();
     if let Some(elements) = root.get("elements").and_then(Value::as_array) {
@@ -215,22 +225,27 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
 
             let mut texture_index: Option<usize> = None;
             let mut face_uvs: Option<[[f32; 4]; 6]> = None;
+            let mut face_textures: [Option<usize>; 6] = [None; 6];
+            let mut face_uv_rotations: [u8; 6] = [0; 6];
             if let Some(faces_obj) = elem.get("faces").and_then(Value::as_object) {
                 let face_keys = ["east", "west", "up", "down", "south", "north"];
-                for key in face_keys {
-                    if let Some(tex_idx) = faces_obj
-                        .get(key)
-                        .and_then(|f| f.get("texture"))
-                        .and_then(Value::as_u64)
-                    {
-                        texture_index = Some(tex_idx as usize);
-                        break;
+                for (fi, key) in face_keys.iter().enumerate() {
+                    if let Some(face_obj) = faces_obj.get(*key) {
+                        let face_tex = face_obj
+                            .get("texture")
+                            .and_then(Value::as_u64)
+                            .map(|v| v as usize);
+                        face_textures[fi] = face_tex;
+                        if texture_index.is_none() && face_tex.is_some() {
+                            texture_index = face_tex;
+                        }
+                        let rot_deg = face_obj
+                            .get("rotation")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        face_uv_rotations[fi] = ((rot_deg / 90) % 4) as u8;
                     }
                 }
-                let (uv_w, uv_h) = texture_index
-                    .and_then(|idx| textures.get(idx))
-                    .map(|t| (t.uv_width.max(1) as f32, t.uv_height.max(1) as f32))
-                    .unwrap_or((res_w.max(1) as f32, res_h.max(1) as f32));
                 let mut uvs = [[0.0f32; 4]; 6];
                 let mut any_uv = false;
                 for (fi, key) in face_keys.iter().enumerate() {
@@ -240,6 +255,11 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                         .and_then(Value::as_array)
                         && uv_arr.len() >= 4
                     {
+                        let (uv_w, uv_h) = face_textures[fi]
+                            .or(texture_index)
+                            .and_then(|idx| textures.get(idx))
+                            .map(|t| (t.uv_width.max(1) as f32, t.uv_height.max(1) as f32))
+                            .unwrap_or((res_w.max(1) as f32, res_h.max(1) as f32));
                         uvs[fi] = [
                             uv_arr[0].as_f64().unwrap_or(0.0) as f32 / uv_w,
                             uv_arr[1].as_f64().unwrap_or(0.0) as f32 / uv_h,
@@ -262,6 +282,8 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                     color_rgba,
                     face_uvs,
                     texture_index,
+                    face_textures,
+                    face_uv_rotations,
                 ),
             );
             element_order.push(uuid);
@@ -317,7 +339,7 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
 
     for uuid in element_order {
         if !assigned.contains(&uuid)
-            && let Some(&(from, to, color_rgba, face_uvs, texture_index)) =
+            && let Some(&(from, to, color_rgba, face_uvs, texture_index, face_textures, face_uv_rotations)) =
                 elements_by_uuid.get(&uuid)
         {
             cuboids.push(ParsedCuboid {
@@ -327,6 +349,8 @@ pub fn parse_bbmodel_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                 color_rgba,
                 face_uvs,
                 texture_index,
+                face_textures,
+                face_uv_rotations,
             });
         }
     }
@@ -443,6 +467,8 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                 color_rgba,
                 face_uvs: None,
                 texture_index: None,
+                face_textures: [None; 6],
+                face_uv_rotations: [0; 6],
             });
         }
     }
@@ -485,6 +511,8 @@ pub fn parse_rig_json(json_str: &str) -> Result<ParsedRigDocument, String> {
                                 color_rgba,
                                 face_uvs: None,
                                 texture_index: None,
+                                face_textures: [None; 6],
+                                face_uv_rotations: [0; 6],
                             });
                         }
                     }
@@ -776,13 +804,21 @@ fn collect_bbmodel_outliner_node(
     cuboids: &mut Vec<ParsedCuboid>,
     elements_by_uuid: &std::collections::HashMap<
         String,
-        ([f32; 3], [f32; 3], u32, Option<[[f32; 4]; 6]>, Option<usize>),
+        (
+            [f32; 3],
+            [f32; 3],
+            u32,
+            Option<[[f32; 4]; 6]>,
+            Option<usize>,
+            [Option<usize>; 6],
+            [u8; 6],
+        ),
     >,
     assigned: &mut std::collections::HashSet<String>,
     group_uuid_to_bone: &mut std::collections::HashMap<String, usize>,
 ) {
     if let Some(uuid) = node.as_str() {
-        if let Some(&(from, to, color_rgba, face_uvs, texture_index)) =
+        if let Some(&(from, to, color_rgba, face_uvs, texture_index, face_textures, face_uv_rotations)) =
             elements_by_uuid.get(uuid)
         {
             let bone_index = if parent_index >= 0 {
@@ -805,6 +841,8 @@ fn collect_bbmodel_outliner_node(
                 color_rgba,
                 face_uvs,
                 texture_index,
+                face_textures,
+                face_uv_rotations,
             });
             assigned.insert(uuid.to_owned());
         }
@@ -1115,6 +1153,29 @@ fn parse_rig_animations(
     clips
 }
 
+pub fn cuboid_face_uv_corners(
+    face_idx: usize,
+    uv_rect: [f32; 4],
+    rotation_steps: u8,
+) -> [[f32; 2]; 4] {
+    let [u0, v0, u1, v1] = uv_rect;
+    let corners = if face_idx <= 1 {
+        [[u1, v1], [u0, v1], [u0, v0], [u1, v0]]
+    } else {
+        [[u0, v1], [u1, v1], [u1, v0], [u0, v0]]
+    };
+    let rot = (rotation_steps % 4) as usize;
+    if rot == 0 {
+        return corners;
+    }
+    [
+        corners[rot % 4],
+        corners[(rot + 1) % 4],
+        corners[(rot + 2) % 4],
+        corners[(rot + 3) % 4],
+    ]
+}
+
 fn append_posed_cuboid_preview_vertices(
     out: &mut Vec<PreviewVertex>,
     cuboid: &ParsedCuboid,
@@ -1204,12 +1265,7 @@ fn append_posed_cuboid_preview_vertices(
     ];
     for (face_idx, (normal, corners)) in faces.iter().enumerate() {
         let uv_corners = if let Some(uvs) = cuboid.face_uvs {
-            let [u0, v0, u1, v1] = uvs[face_idx];
-            if face_idx <= 1 {
-                [[u1, v1], [u0, v1], [u0, v0], [u1, v0]]
-            } else {
-                [[u0, v1], [u1, v1], [u1, v0], [u0, v0]]
-            }
+            cuboid_face_uv_corners(face_idx, uvs[face_idx], cuboid.face_uv_rotations[face_idx])
         } else {
             [[0.0, 0.0]; 4]
         };

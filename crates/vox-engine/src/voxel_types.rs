@@ -59,6 +59,7 @@ pub const BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER: u32 = 1 << 3;
 pub const BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL: u32 = 1 << 4;
 pub const BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES: u32 = 1 << 5;
 pub const BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK: u32 = 1 << 6;
+pub const BLOCK_DEFINITION_FLAG_TRANSLUCENT: u32 = 1 << 7;
 pub use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BlockBehaviorDefinition,
@@ -67,7 +68,7 @@ pub use vox_vpack::{
 pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 51;
 pub const PUSH_CONSTANTS_SIZE: u32 = 96;
 
-pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 14;
+pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 16;
 pub const FRAME_PUSH_BINDING_DEPTH: u32 = 0;
 pub const FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK: u32 = 1;
 pub const FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS: u32 = 2;
@@ -82,6 +83,8 @@ pub const FRAME_PUSH_BINDING_RT_GLOBALS: u32 = 10;
 pub const FRAME_PUSH_BINDING_HIZ_GLOBALS: u32 = 11;
 pub const FRAME_PUSH_BINDING_PREV_DEPTH: u32 = 12;
 pub const FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK: u32 = 13;
+pub const FRAME_PUSH_BINDING_OIT_ACCUM: u32 = 14;
+pub const FRAME_PUSH_BINDING_OIT_REVEAL: u32 = 15;
 
 pub const CHUNK_EMITTER_MASK_WORDS_PER_SLOT: usize = 33;
 pub const ENTITY_LIGHT_GRID_DIM_X: u32 = 64;
@@ -120,6 +123,10 @@ pub const EDIT_RESULT_APPLIED: u32 = 0;
 pub const EDIT_RESULT_NOOP: u32 = 1;
 pub const EDIT_RESULT_REJECTED_PALETTE_FULL: u32 = 2;
 pub const EDIT_RESULT_REJECTED_OVERFLOW: u32 = 3;
+pub const EDIT_RESULT_CODE_MASK: u32 = 0xFFFF;
+pub const EDIT_RESULT_FLAG_CHUNK_EMPTY: u32 = 1 << 16;
+pub const CHUNK_GEN_FLAG_CLEAR_EMPTY: u32 = 1;
+pub const COARSE_SOURCE_EMPTY_SLOT: u32 = 0xFFFF_FFFE;
 
 pub const LIGHT_GRID_DIM_X: i32 = 64;
 pub const LIGHT_GRID_DIM_Y: i32 = 16;
@@ -187,7 +194,8 @@ pub struct ChunkGenerationJob {
     pub chunk_world_origin: [i32; 3],
     pub storage_slot_index: u32,
     pub mirror_ring_slot: i32,
-    pub padding: [u32; 3],
+    pub generation_flags: u32,
+    pub padding: [u32; 2],
 }
 
 #[repr(C)]
@@ -417,6 +425,8 @@ pub struct BoneTransform {
     pub scale: f32,
 }
 
+pub const MOB_TEXTURE_INDEX_NONE: u32 = u32::MAX;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct MobVertex {
@@ -424,6 +434,18 @@ pub struct MobVertex {
     pub bone_id: u32,
     pub normal: [f32; 3],
     pub color_rgba: u32,
+    pub uv: [f32; 2],
+    pub texture_index: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MobTextureDesc {
+    pub width: u32,
+    pub height: u32,
+    pub pixel_offset: u32,
+    pub flags: u32,
 }
 
 #[repr(C)]
@@ -497,7 +519,9 @@ pub struct MobGpuTable {
     pub meshlets_address: u64,
     pub part_frames_address: u64,
     pub archetypes_address: u64,
-    pub reserved: [u64; 3],
+    pub texture_descs_address: u64,
+    pub texture_pixels_address: u64,
+    pub reserved: u64,
 }
 
 #[repr(C)]
@@ -514,7 +538,8 @@ pub struct MobPushConstants {
 }
 
 const _: () = assert!(std::mem::size_of::<BoneTransform>() == 32);
-const _: () = assert!(std::mem::size_of::<MobVertex>() == 32);
+const _: () = assert!(std::mem::size_of::<MobVertex>() == 48);
+const _: () = assert!(std::mem::size_of::<MobTextureDesc>() == 16);
 const _: () = assert!(std::mem::size_of::<MobMeshletHeader>() == 32);
 const _: () = assert!(std::mem::size_of::<MobPartFrameDesc>() == 32);
 const _: () = assert!(std::mem::size_of::<MobArchetypeGpu>() == 32);

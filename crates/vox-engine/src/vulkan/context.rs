@@ -9,7 +9,8 @@ use winit::window::Window;
 
 use crate::voxel_types::{
     DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_DEPTH, FRAME_PUSH_BINDING_HIZ_GLOBALS,
-    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_PREV_DEPTH,
+    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_OIT_ACCUM, FRAME_PUSH_BINDING_OIT_REVEAL,
+    FRAME_PUSH_BINDING_PREV_DEPTH,
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
     FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants, PUSH_CONSTANTS_SIZE,
 };
@@ -265,6 +266,7 @@ impl GpuContext {
             .shader_int16(true)
             .shader_int64(true)
             .fragment_stores_and_atomics(true)
+            .independent_blend(true)
             .sampler_anisotropy(device_sampler_anisotropy_supported);
         let mut enabled_v11 = vk::PhysicalDeviceVulkan11Features::default()
             .shader_draw_parameters(true)
@@ -651,6 +653,18 @@ fn create_voxel_layouts(
             .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);
+    frame_push_bindings[FRAME_PUSH_BINDING_OIT_ACCUM as usize] =
+        vk::DescriptorSetLayoutBinding::default()
+            .binding(FRAME_PUSH_BINDING_OIT_ACCUM)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT);
+    frame_push_bindings[FRAME_PUSH_BINDING_OIT_REVEAL as usize] =
+        vk::DescriptorSetLayoutBinding::default()
+            .binding(FRAME_PUSH_BINDING_OIT_REVEAL)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::FRAGMENT);
 
     let frame_push_layout_info = vk::DescriptorSetLayoutCreateInfo::default()
         .flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR)

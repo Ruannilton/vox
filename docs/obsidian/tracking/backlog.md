@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-20
+ultima_atualizacao: 2026-12-22
 ---
 
 # Backlog consolidado
@@ -13,48 +13,48 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-02 | **PBR Cook-Torrance real** | Amostrar `roughness`/`metallic` reais no fragment (hoje Lambert + emissão com roughness dummy) |
-| BLK-08 | **Rotação yaw × UV direcional** | Suportar unwraps simétricos à rotação ou templates por rotação para texturas direcionais |
-| BLK-09 | **Normais e tangentes por atributo** | Substituir derivadas de tela nos templates; pré-requisito de normal mapping |
-| BLK-29 | **Translucidez real (vidro, água)** | Blending com ordenação de transparência (OIT ou por chunk); hoje só cutout opaco |
-| BLK-30 | **Alpha-to-coverage para folhagem** | Depende de MSAA na pipeline |
-| BLK-47 | **Fog de distância no horizonte coarse LOD** | Suavizar transição e flicker distante no anel coarse |
-| BLK-49 | **Visibility Buffer na passagem primária (Fase 3)** | Emitir VisID 64-bit (`R32G32_UINT`) na passagem primária para blocos opacos e resolver materiais em compute alimentando o G-Buffer mínimo de guias + Wavefront RayGen; depende de `vram-gbuffer-wavefront-pt` e justifica-se com `BLK-02`/`BLK-09` |
+| BLK-08 | **Rotação yaw × UV direcional** | Suportar unwraps simétricos à rotação ou templates por rotação para blocos com texturas direcionais |
+| BLK-09 | **Normais e tangentes por atributo** | Substituir derivadas de tela nos templates/malhas `.vmesh`; pré-requisito de normal mapping |
+| BLK-47 | **Fog de distância no horizonte coarse LOD** | Suavizar transição e flicker distante na borda do anel coarse (`r = 24`) |
+| BLK-49 | **Visibility Buffer na passagem primária** | Evolução futura após `vram-gbuffer-wavefront-pt` (concluído); emitir VisID 64-bit (`R32G32_UINT`) para blocos opacos e resolver materiais em compute, justificado junto com `BLK-02`/`BLK-09` |
 
 ## Mundo e Streaming
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-03 | **Auditoria de overflow `i32` em distâncias** | Caminhos quentes já usam `i64`; auditar cálculos restantes |
-| BLK-05 | **Plateaus longos do streaming entre execuções** | Investigar comportamento intermitente de cadência de streaming |
-| BLK-10 | **Chunk editado até ficar 100% ar → `EMPTY`** | Transitar chunk esvaziado por edição para `EMPTY` e liberar o slot |
-| BLK-11 | **Atalho CPU "provavelmente vazio" por teto de worldgen** | Complemento ao `EMPTY` empírico sem gerar na GPU |
 | BLK-12 | **Reconfigurar raios de streaming em runtime** | Alterar raios sem reiniciar a aplicação (drenar/recarregar mundo) |
-| BLK-32 | **Alinhar `heights` do mirror abaixo de `y = 0`** | Garantir consistência entre `heights` exportado e ocupação densa em chunks sub-zero |
 | BLK-CPU-POST | **Pós-processamento 3D pós-voxels na CPU** | Etapa opcional `CpuPostProcessing` para regras que precisem inspecionar o volume 3D gerado antes da exposição ao render/física |
+
+*`BLK-10` (chunk editado até ficar 100% ar → `EMPTY` com aposentadoria B1, `CHUNK_GEN_FLAG_CLEAR_EMPTY` e `COARSE_SOURCE_EMPTY_SLOT`) foi implementado em `docs/obsidian/especificacoes/edited-chunk-to-empty/` (`ECE-01`..`ECE-06` validados; captura Tracy `ECE-07` pendente).*
+*`BLK-51` (pool de slots coarse LOD: `CoarseChunkState::Empty` virtual sem slot, cap `lod_radius_coarse` com banda de histerese real e recenter unload-first) foi concluído e validado em `docs/obsidian/especificacoes/coarse-lod-pool-recycling/` (`0` warnings de esgotamento, `slots_livres`: `0 → 46776`, `visíveis_publicados`: `46453 → 27585`).*
 
 ## Assets, Mods e Ferramentas
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-15 | **Atlas interno por face / texturas por face avançadas** | Depende de `BLK-08` |
-| BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vpack`/texturas/templates sem reiniciar |
-| BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover constante `10%` do shader para configuração por bioma/`.vpack` |
+| BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vmod`/`.vpack`, texturas, rigs/mobs e módulos WASM sem reiniciar a engine |
+| BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover a constante `10%` (`hash_value % 1000u < 100u` em `worldgen_api.slang`) para configuração por bioma/`.vpack` |
 
-*`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`. A unificação dos eventos de runtime de estruturas/multiblocos no runtime ECS WASM (`multiblock-events-ecs`) foi implementada em `docs/obsidian/especificacoes/multiblock-events-ecs/` (validação final `MBE-10` pendente).*
+*`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 
 ## Gameplay, ECS e Física
 
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-18 | **Replay determinístico bit-exato** | Garantir determinismo estrito para regressão visual automatizada |
-| BLK-19 | **Console interativo na UI (`vox-ui`)** | Executar comandos em runtime sobre o `EventBus` / `EcsWorld` |
+| BLK-19 | **Console interativo na UI (`vox-ui`)** | Executar comandos em runtime sobre o `EventBus` / `EcsWorld` (teleporte, spawn de mobs, debug) |
 | BLK-20 | **Gamepad e coalescência de `MouseMove` em gravações** | Reduzir volume de eventos gravados e adicionar suporte a controle |
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
-| BLK-22 | **Save/serialização persistente de mundo e estruturas** | Persistir edições, estruturas e `pending_chunk_mutations` (`TODO(BLK-22)`) |
-| BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Corpos `rapier3d` dinâmicos para sub-estruturas desconectadas (`multiblock_find_disconnected_bfs6`) |
+| BLK-22 | **Save/serialização persistente de mundo, estruturas e entidades** | Persistir edições E1, estruturas (`pending_chunk_mutations`), voxels dormentes (`DormantVoxelStore`) e mobs/entidades (`DormantEntityStore`) |
+| BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 
 *As Etapas 1 (`mob-ai-core`), 2 (`mob-visual-pipeline`) e 3 (`mob-hybrid-animation` — animação híbrida TRS + stop-motion 3D, ponte IA→Animação, listagem e reprodução de animações + texturas Blockbench 5.0 no `Vox Mod Studio` e ABI WASM) de mobs foram concluídas e validadas em `docs/obsidian/especificacoes/mob-ai-core/`, `docs/obsidian/especificacoes/mob-visual-pipeline/` e `docs/obsidian/especificacoes/mob-hybrid-animation/`.*
+
+## Especificações com tasks em aberto
+
+- `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
+- `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
+- `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
 
 ## Observabilidade e Qualidade
 

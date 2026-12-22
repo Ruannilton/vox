@@ -55,7 +55,8 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
     uint slot = job.storage_slot_index;
     uint occupancy_base = slot * COARSE_OCCUPANCY_WORDS_PER_SLOT;
     uint material_base = slot * COARSE_CELL_COUNT;
-    bool from_full_slot = job.source_full_slot != 0xFFFFFFFFu;
+    bool clear_empty = job.source_full_slot == COARSE_SOURCE_EMPTY_SLOT;
+    bool from_full_slot = job.source_full_slot != 0xFFFFFFFFu && !clear_empty;
 
     if (local_id.x < COARSE_OCCUPANCY_WORDS_PER_SLOT) {
         coarse_occupancy_pool[occupancy_base + local_id.x] = 0u;
@@ -64,7 +65,7 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
         shared_occupied_count = 0u;
     }
 
-    if (!from_full_slot) {
+    if (!from_full_slot && !clear_empty) {
         for (uint step = 0u; step < LOD_COLUMN_COUNT / LOD_THREADS; step++) {
             uint column = local_id.x + step * LOD_THREADS;
             int world_x = job.chunk_world_origin.x + int(column & 31u);
@@ -86,38 +87,40 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
         candidates.used = 0u;
         uint occupied_samples = 0u;
 
-        if (from_full_slot) {
-            for (uint sx = 0u; sx < uint(COARSE_VOXEL_SCALE); sx++) {
-                for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
-                    for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
-                        int3 local = cell_coord * COARSE_VOXEL_SCALE + int3(int(sx), int(sy), int(sz));
-                        uint block_id = read_block_identifier_fast(job.source_full_slot, local);
-                        if (!lod_block_is_coarse_solid(block_id)) continue;
-                        candidates.add(block_id);
-                        occupied_samples++;
+        if (!clear_empty) {
+            if (from_full_slot) {
+                for (uint sx = 0u; sx < uint(COARSE_VOXEL_SCALE); sx++) {
+                    for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
+                        for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
+                            int3 local = cell_coord * COARSE_VOXEL_SCALE + int3(int(sx), int(sy), int(sz));
+                            uint block_id = read_block_identifier_fast(job.source_full_slot, local);
+                            if (!lod_block_is_coarse_solid(block_id)) continue;
+                            candidates.add(block_id);
+                            occupied_samples++;
+                        }
                     }
                 }
-            }
-        } else {
-            int3 base_local = cell_coord * COARSE_VOXEL_SCALE;
-            for (uint sx = 0u; sx < uint(COARSE_VOXEL_SCALE); sx++) {
-                for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
-                    uint column = uint(base_local.x + int(sx)) | (uint(base_local.z + int(sz)) << 5u);
-                    uint column_height = uint(shared_lod_heights[column]);
-                    uint column_biome = uint(shared_lod_biomes[column]);
-                    BiomeDefinition biome = biome_definitions[column_biome];
-                    ColumnSample column_sample;
-                    column_sample.height = column_height;
-                    column_sample.biome_index = column_biome;
-                    column_sample.raw_height = float(column_height);
-                    column_sample.slope = 0.0;
-                    int3 column_world = job.chunk_world_origin + int3(base_local.x + int(sx), base_local.y, base_local.z + int(sz));
-                    for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
-                        int3 world = column_world + int3(0, int(sy), 0);
-                        uint block_id = worldgen_block_at(biome, column_sample, world);
-                        if (!lod_block_is_coarse_solid(block_id)) continue;
-                        candidates.add(block_id);
-                        occupied_samples++;
+            } else {
+                int3 base_local = cell_coord * COARSE_VOXEL_SCALE;
+                for (uint sx = 0u; sx < uint(COARSE_VOXEL_SCALE); sx++) {
+                    for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
+                        uint column = uint(base_local.x + int(sx)) | (uint(base_local.z + int(sz)) << 5u);
+                        uint column_height = uint(shared_lod_heights[column]);
+                        uint column_biome = uint(shared_lod_biomes[column]);
+                        BiomeDefinition biome = biome_definitions[column_biome];
+                        ColumnSample column_sample;
+                        column_sample.height = column_height;
+                        column_sample.biome_index = column_biome;
+                        column_sample.raw_height = float(column_height);
+                        column_sample.slope = 0.0;
+                        int3 column_world = job.chunk_world_origin + int3(base_local.x + int(sx), base_local.y, base_local.z + int(sz));
+                        for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
+                            int3 world = column_world + int3(0, int(sy), 0);
+                            uint block_id = worldgen_block_at(biome, column_sample, world);
+                            if (!lod_block_is_coarse_solid(block_id)) continue;
+                            candidates.add(block_id);
+                            occupied_samples++;
+                        }
                     }
                 }
             }
@@ -141,5 +144,6 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
         header.revision = job.revision;
         header.reserved = 0u;
         coarse_chunk_headers[slot] = header;
+        coarse_generation_jobs[push_constants.batch_job_offset + group_id.x].result_flags = header.flags;
     }
 }

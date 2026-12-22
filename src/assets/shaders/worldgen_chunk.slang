@@ -13,6 +13,16 @@ void worldgen_columns_2d(uint3 thread_id : SV_DispatchThreadID) {
     uint chunk_in_batch = thread_id.z;
     uint job_index = push_constants.batch_job_offset + chunk_in_batch;
     ChunkGenerationJob job = generation_jobs[job_index];
+    if ((job.generation_flags & CHUNK_GEN_FLAG_CLEAR_EMPTY) != 0u) {
+        if (job.mirror_ring_slot >= 0
+            && thread_id.x >= 1u && thread_id.x <= uint(CHUNK_SIZE)
+            && thread_id.y >= 1u && thread_id.y <= uint(CHUNK_SIZE)) {
+            uint local_x = thread_id.x - 1u;
+            uint local_z = thread_id.y - 1u;
+            mirror_heightmap_ring[(uint(job.mirror_ring_slot) * 1024u + local_x) | (local_z << 5u)] = uint16_t(0xFFFF);
+        }
+        return;
+    }
 
     int world_x = job.chunk_world_origin.x + int(thread_id.x) - 1;
     int world_z = job.chunk_world_origin.z + int(thread_id.y) - 1;
@@ -52,6 +62,14 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
     uint job_index = push_constants.batch_job_offset + chunk_in_batch;
     ChunkGenerationJob job = generation_jobs[job_index];
     uint dense_base = job_index * CHUNK_VOXEL_COUNT;
+    int3 coord = int3(int(local_x), int(local_y), int(local_z));
+    if ((job.generation_flags & CHUNK_GEN_FLAG_CLEAR_EMPTY) != 0u) {
+        temporary_dense_chunks[dense_base + dense_index_from_coordinate(coord)] = 0u;
+        if (job.mirror_ring_slot >= 0) {
+            mirror_export_ring[uint(job.mirror_ring_slot) * CHUNK_VOXEL_COUNT + mirror_index_from_coordinate(coord)] = uint16_t(0);
+        }
+        return;
+    }
 
     ColumnTileSample* column_tiles = (ColumnTileSample*)biome_globals[0].column_tiles_address;
     uint tile_base = job_index * COLUMN_TILE_SIZE;
@@ -72,7 +90,6 @@ void generate_voxels(uint3 thread_id : SV_DispatchThreadID) {
     column.raw_height = center.raw_height;
     column.slope = slope;
 
-    int3 coord = int3(int(local_x), int(local_y), int(local_z));
     int3 voxel_world_position = job.chunk_world_origin + coord;
     uint block_id = worldgen_block_at(biome_definitions[column.biome_index], column, voxel_world_position);
 

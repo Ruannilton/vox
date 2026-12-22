@@ -375,7 +375,7 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
         float3 sun_direction = light_globals.sun_direction.xyz;
         float ndl = max(dot(hit_normal, sun_direction), 0.0);
-        float3 sun_contrib = ndl > 0.0 ? (light_globals.sun_color.rgb * ndl * hit_albedo) : float3(0.0);
+        float3 sun_contrib = ndl > 0.0 ? (light_globals.sun_color.rgb * ndl * hit_albedo * (1.0 - saturate(hit_definition.base_metallic))) : float3(0.0);
         float sun_lum = gi_luminance(sun_contrib);
 
         float3 nee_contrib = float3(0.0);

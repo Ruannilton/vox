@@ -84,6 +84,7 @@ static const uint BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER = 8;
 static const uint BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL      = 16;
 static const uint BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES   = 32;
 static const uint BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK      = 64;
+static const uint BLOCK_DEFINITION_FLAG_TRANSLUCENT          = 128;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
 
 static const uint LIGHT_EMITTER_CAPACITY                    = 256;
@@ -145,6 +146,10 @@ static const uint EDIT_RESULT_APPLIED               = 0;
 static const uint EDIT_RESULT_NOOP                  = 1;
 static const uint EDIT_RESULT_REJECTED_PALETTE_FULL = 2;
 static const uint EDIT_RESULT_REJECTED_OVERFLOW     = 3;
+static const uint EDIT_RESULT_CODE_MASK             = 0xFFFFu;
+static const uint EDIT_RESULT_FLAG_CHUNK_EMPTY      = 1u << 16u;
+static const uint CHUNK_GEN_FLAG_CLEAR_EMPTY        = 1u;
+static const uint COARSE_SOURCE_EMPTY_SLOT          = 0xFFFFFFFEu;
 
 static const uint HIZ_MAX_MIP_LEVELS           = 16u;
 static const uint HIZ_REJECTED_STATE_WORDS     = 8u;

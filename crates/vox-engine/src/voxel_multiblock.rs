@@ -719,6 +719,9 @@ impl MultiblockRegistry {
         let mut edit_cursor = 0usize;
 
         for (task_index, task) in tasks.iter().enumerate() {
+            if task.clear_empty {
+                continue;
+            }
             let chunk_origin = [
                 task.coordinate[0] * CHUNK_SIZE,
                 task.coordinate[1] * CHUNK_SIZE,
@@ -795,7 +798,9 @@ impl MultiblockRegistry {
         let mut stamp_job_count = 0u32;
         let mut cell_cursor = 0usize;
 
-        for &(coordinate, storage_slot_index, source_full_slot) in tasks {
+        for (task_index, &(coordinate, storage_slot_index, source_full_slot)) in
+            tasks.iter().enumerate()
+        {
             if source_full_slot != u32::MAX {
                 continue;
             }
@@ -847,7 +852,7 @@ impl MultiblockRegistry {
                             storage_slot_index,
                             first_cell: (cell_base + first_local_cell) as u32,
                             cell_count: task_cell_count as u32,
-                            padding: 0,
+                            padding: (job_base + task_index) as u32,
                         };
                 }
                 stamp_job_count += 1;

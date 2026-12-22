@@ -3,5 +3,10 @@
   "mesh": "builtin:cube",
   "texture": "frosted_ice_0",
   "transparent": true,
-  "cast_shadows": false
+  "translucent": true,
+  "render_inner_faces": true,
+  "cull_same_block": true,
+  "cast_shadows": false,
+  "roughness": 0.18,
+  "opacity": 1.0
 }

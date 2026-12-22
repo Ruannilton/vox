@@ -39,6 +39,7 @@ void lod_stamp_cells(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThrea
     if (local_id.x == 0u && shared_stamp_added_count > 0u) {
         InterlockedAdd(coarse_chunk_headers[slot].occupied_count, shared_stamp_added_count);
         InterlockedAnd(coarse_chunk_headers[slot].flags, ~CHUNK_FLAG_EMPTY);
+        InterlockedAnd(coarse_generation_jobs[job.batch_job_index].result_flags, ~CHUNK_FLAG_EMPTY);
     }
 }
 

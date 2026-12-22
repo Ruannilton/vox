@@ -1,5 +1,7 @@
 import lib.gbuffer_guides;
 
+static const uint MOB_TEXTURE_INDEX_NONE = 0xFFFFFFFFu;
+
 struct BoneTransform {
     float4 rotation;
     float3 translation;
@@ -11,6 +13,16 @@ struct MobVertex {
     uint   bone_id;
     float3 normal;
     uint   color_rgba;
+    float2 uv;
+    uint   texture_index;
+    uint   reserved;
+};
+
+struct MobTextureDesc {
+    uint width;
+    uint height;
+    uint pixel_offset;
+    uint flags;
 };
 
 struct MobMeshletHeader {
@@ -66,9 +78,9 @@ struct MobGpuTable {
     uint64_t meshlets_address;
     uint64_t part_frames_address;
     uint64_t archetypes_address;
+    uint64_t texture_descs_address;
+    uint64_t texture_pixels_address;
     uint64_t reserved0;
-    uint64_t reserved1;
-    uint64_t reserved2;
 };
 
 struct MobPushConstants {
@@ -86,6 +98,8 @@ struct MobMeshVertexOut {
     float4 clip_position : SV_Position;
     float3 world_normal  : NORMAL;
     float4 color         : COLOR0;
+    float2 uv            : TEXCOORD0;
+    nointerpolation uint texture_index : TEXCOORD1;
 };
 
 struct MobGBufferOutput {
@@ -249,6 +263,8 @@ void build_mob_meshlet(
         out_v.clip_position = mul(mob_push.view_projection_matrix, float4(world_pos, 1.0));
         out_v.world_normal = world_norm;
         out_v.color = unpack_mob_color(mv.color_rgba);
+        out_v.uv = mv.uv;
+        out_v.texture_index = mv.texture_index;
         verts[vi] = out_v;
     }
 
@@ -264,8 +280,28 @@ void build_mob_meshlet(
 
 [shader("fragment")]
 MobGBufferOutput shade_mob_meshlet(MobMeshVertexOut input) {
+    float3 albedo = input.color.rgb;
+    if (input.texture_index != MOB_TEXTURE_INDEX_NONE) {
+        MobGpuTable* table = (MobGpuTable*)mob_push.atlas_table_address;
+        if (table.texture_descs_address != 0ull && table.texture_pixels_address != 0ull) {
+            MobTextureDesc* texture_descs = (MobTextureDesc*)table.texture_descs_address;
+            uint* texture_pixels = (uint*)table.texture_pixels_address;
+            MobTextureDesc desc = texture_descs[input.texture_index];
+            if (desc.width > 0u && desc.height > 0u) {
+                float2 uv_clamped = saturate(input.uv);
+                uint tx = min(uint(floor(uv_clamped.x * float(desc.width))), desc.width - 1u);
+                uint ty = min(uint(floor(uv_clamped.y * float(desc.height))), desc.height - 1u);
+                uint packed_pixel = texture_pixels[desc.pixel_offset + ty * desc.width + tx];
+                float4 texel = unpack_mob_color(packed_pixel);
+                if (texel.a < 0.5) {
+                    discard;
+                }
+                albedo = texel.rgb * input.color.rgb;
+            }
+        }
+    }
     MobGBufferOutput output;
     output.guide_normal_block = pack_guide_normal_block(normalize(input.world_normal), GUIDE_BLOCK_ID_DYNAMIC_ENTITY);
-    output.albedo_roughness = float4(input.color.rgb, 0.85);
+    output.albedo_roughness = float4(albedo, 0.85);
     return output;
 }

@@ -341,10 +341,14 @@ pub struct BlockAsset {
     pub texture: BlockTextureSpec,
     pub solid: bool,
     pub transparent: bool,
+    pub translucent: bool,
     pub cull_neighbors: bool,
     pub render_inner_faces: bool,
     pub cull_same_block: bool,
     pub cast_shadows: bool,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub opacity: f32,
     pub emission: [f32; 3],
     pub physics: BlockPhysicsSpec,
     pub light: Option<BlockLightSpec>,
@@ -362,10 +366,14 @@ impl BlockAsset {
             texture: BlockTextureSpec::All(default_texture),
             solid: true,
             transparent: false,
+            translucent: false,
             cull_neighbors: true,
             render_inner_faces: false,
             cull_same_block: false,
             cast_shadows: true,
+            roughness: 0.85,
+            metallic: 0.0,
+            opacity: 1.0,
             emission: [0.0, 0.0, 0.0],
             physics: BlockPhysicsSpec::default(),
             light: None,
@@ -417,6 +425,9 @@ impl BlockAsset {
         if self.transparent {
             object.insert("transparent".to_string(), json!(true));
         }
+        if self.translucent {
+            object.insert("translucent".to_string(), json!(true));
+        }
         if !self.solid {
             object.insert("solid".to_string(), json!(false));
         }
@@ -431,6 +442,15 @@ impl BlockAsset {
         }
         if !self.cast_shadows {
             object.insert("cast_shadows".to_string(), json!(false));
+        }
+        if (self.roughness - 0.85).abs() > 1e-4 {
+            object.insert("roughness".to_string(), json!(self.roughness));
+        }
+        if self.metallic.abs() > 1e-4 {
+            object.insert("metallic".to_string(), json!(self.metallic));
+        }
+        if (self.opacity - 1.0).abs() > 1e-4 {
+            object.insert("opacity".to_string(), json!(self.opacity));
         }
         if !self.tags.is_empty() {
             object.insert("tags".to_string(), json!(self.tags));
@@ -620,6 +640,10 @@ impl BlockAsset {
             .get("transparent")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let translucent = obj
+            .get("translucent")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let cull_neighbors = obj
             .get("cull_neighbors")
             .and_then(Value::as_bool)
@@ -636,6 +660,21 @@ impl BlockAsset {
             .get("cast_shadows")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        let roughness = obj
+            .get("roughness")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.04, 1.0))
+            .unwrap_or(0.85);
+        let metallic = obj
+            .get("metallic")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        let opacity = obj
+            .get("opacity")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.0, 1.0))
+            .unwrap_or(1.0);
         let emission = parse_vec3_opt(obj.get("emission")).unwrap_or([0.0, 0.0, 0.0]);
 
         let mut physics = BlockPhysicsSpec {
@@ -803,10 +842,14 @@ impl BlockAsset {
             texture,
             solid,
             transparent,
+            translucent,
             cull_neighbors,
             render_inner_faces,
             cull_same_block,
             cast_shadows,
+            roughness,
+            metallic,
+            opacity,
             emission,
             physics,
             light,

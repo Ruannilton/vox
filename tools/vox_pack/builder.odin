@@ -132,7 +132,20 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			transparent = bool_val
 		}
 
+		translucent := false
+		if translucent_val, has_translucent := fields["translucent"]; has_translucent {
+			bool_val, ok := translucent_val.(bool)
+			if !ok do fatal("{}: 'translucent' deve ser booleano", context_label)
+			translucent = bool_val
+			if translucent {
+				transparent = true
+			}
+		}
+
 		flags: u32 = vpack.BLOCK_DEFINITION_FLAG_TRANSPARENT if transparent else 0
+		if translucent {
+			flags |= vpack.BLOCK_DEFINITION_FLAG_TRANSLUCENT
+		}
 		if cast_val, has_cast := fields["cast_shadows"]; has_cast {
 			bool_val, ok := cast_val.(bool)
 			if !ok do fatal("{}: 'cast_shadows' deve ser booleano", context_label)
@@ -287,13 +300,37 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		}
 		block_behaviors[block_id] = behavior_def
 
+		base_roughness: f32 = 0.85
+		if rough_val, has_rough := fields["roughness"]; has_rough {
+			rough_num, ok_rough := json_number(rough_val)
+			if !ok_rough do fatal("{}: 'roughness' deve ser numero", context_label)
+			base_roughness = clamp(f32(rough_num), 0.04, 1.0)
+		}
+
+		base_metallic: f32 = 0.0
+		if metal_val, has_metal := fields["metallic"]; has_metal {
+			metal_num, ok_metal := json_number(metal_val)
+			if !ok_metal do fatal("{}: 'metallic' deve ser numero", context_label)
+			base_metallic = clamp(f32(metal_num), 0.0, 1.0)
+		}
+
+		base_opacity: f32 = 1.0
+		if opacity_val, has_opacity := fields["opacity"]; has_opacity {
+			opacity_num, ok_opacity := json_number(opacity_val)
+			if !ok_opacity do fatal("{}: 'opacity' deve ser numero", context_label)
+			base_opacity = clamp(f32(opacity_num), 0.0, 1.0)
+		}
+
 		block_registry[block_id] = vpack.BlockDefinition {
 			mesh_template_index = template_index,
 			pbr_texture_index   = 0,
 			flags               = flags,
 			albedo_faces        = albedo_faces,
 			emitter_def_index   = emitter_def_index,
+			base_opacity        = base_opacity,
 			emission_color      = emission_color,
+			base_roughness      = base_roughness,
+			base_metallic       = base_metallic,
 		}
 		block_names[block_id] = strings.clone(block_entry.canonical_name)
 

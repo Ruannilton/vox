@@ -1,0 +1,221 @@
+import itertools
+import math
+import sys
+
+PBR_PI = 3.14159265359
+PBR_MIN_ROUGHNESS = 0.04
+
+
+def saturate(value):
+    return max(0.0, min(1.0, value))
+
+
+def clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def dot3(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def normalize3(v):
+    length = math.sqrt(dot3(v, v))
+    if length <= 1e-8:
+        return (0.0, 0.0, 0.0)
+    return (v[0] / length, v[1] / length, v[2] / length)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def lerp3(a, b, t):
+    return (lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t))
+
+
+def pbr_distribution_ggx(ndoth, roughness):
+    r = clamp(roughness, PBR_MIN_ROUGHNESS, 1.0)
+    a = r * r
+    a2 = a * a
+    ndoth_clamped = saturate(ndoth)
+    denom = ndoth_clamped * ndoth_clamped * (a2 - 1.0) + 1.0
+    return a2 / max(PBR_PI * denom * denom, 1e-6)
+
+
+def pbr_geometry_schlick_ggx(ndotx, roughness):
+    r = roughness + 1.0
+    k = (r * r) / 8.0
+    x = saturate(ndotx)
+    return x / max(x * (1.0 - k) + k, 1e-6)
+
+
+def pbr_geometry_smith(ndotv, ndotl, roughness):
+    return pbr_geometry_schlick_ggx(ndotv, roughness) * pbr_geometry_schlick_ggx(ndotl, roughness)
+
+
+def pbr_fresnel_schlick(cos_theta, f0):
+    factor = (1.0 - saturate(cos_theta)) ** 5.0
+    return (
+        f0[0] + (1.0 - f0[0]) * factor,
+        f0[1] + (1.0 - f0[1]) * factor,
+        f0[2] + (1.0 - f0[2]) * factor,
+    )
+
+
+def pbr_fresnel_schlick_roughness(cos_theta, f0, roughness):
+    factor = (1.0 - saturate(cos_theta)) ** 5.0
+    max_f = (
+        max(1.0 - roughness, f0[0]),
+        max(1.0 - roughness, f0[1]),
+        max(1.0 - roughness, f0[2]),
+    )
+    return (
+        f0[0] + (max_f[0] - f0[0]) * factor,
+        f0[1] + (max_f[1] - f0[1]) * factor,
+        f0[2] + (max_f[2] - f0[2]) * factor,
+    )
+
+
+def pbr_direct_brdf(normal, view_dir, light_dir, light_radiance, albedo, roughness, metallic):
+    r = clamp(roughness, PBR_MIN_ROUGHNESS, 1.0)
+    m = saturate(metallic)
+    f0 = lerp3((0.04, 0.04, 0.04), albedo, m)
+    ndotl = saturate(dot3(normal, light_dir))
+    ndotv = max(dot3(normal, view_dir), 1e-4)
+    if ndotl <= 0.0:
+        return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+    half_vec = normalize3((view_dir[0] + light_dir[0], view_dir[1] + light_dir[1], view_dir[2] + light_dir[2]))
+    ndoth = saturate(dot3(normal, half_vec))
+    hdotv = saturate(dot3(half_vec, view_dir))
+    d = pbr_distribution_ggx(ndoth, r)
+    g = pbr_geometry_smith(ndotv, ndotl, r)
+    f = pbr_fresnel_schlick(hdotv, f0)
+    denom = max(4.0 * ndotv * ndotl, 1e-4)
+    spec = ((d * g) / denom)
+    specular = (spec * f[0], spec * f[1], spec * f[2])
+    kd = (
+        (1.0 - f[0]) * (1.0 - m),
+        (1.0 - f[1]) * (1.0 - m),
+        (1.0 - f[2]) * (1.0 - m),
+    )
+    diffuse = (kd[0] * albedo[0] / PBR_PI, kd[1] * albedo[1] / PBR_PI, kd[2] * albedo[2] / PBR_PI)
+    scale = ndotl * PBR_PI
+    diff_out = (diffuse[0] * light_radiance[0] * scale, diffuse[1] * light_radiance[1] * scale, diffuse[2] * light_radiance[2] * scale)
+    spec_out = (specular[0] * light_radiance[0] * scale, specular[1] * light_radiance[1] * scale, specular[2] * light_radiance[2] * scale)
+    return diff_out, spec_out
+
+
+def wboit_weight(view_distance, alpha):
+    z_norm = max(view_distance, 0.1) * 0.05
+    weight = ((alpha + 0.01) ** 2.0) * (10.0 / (1e-5 + z_norm * z_norm + (z_norm * 0.1) ** 6.0))
+    return clamp(weight, 1e-2, 128.0)
+
+
+def wboit_composite(layers, background):
+    accum_r = accum_g = accum_b = accum_a = 0.0
+    reveal = 1.0
+    for color, alpha, view_distance in layers:
+        w = wboit_weight(view_distance, alpha)
+        accum_r += color[0] * alpha * w
+        accum_g += color[1] * alpha * w
+        accum_b += color[2] * alpha * w
+        accum_a += alpha * w
+        reveal *= 1.0 - alpha
+    if reveal >= 0.9995:
+        return background
+    avg_r = accum_r / max(accum_a, 1e-4)
+    avg_g = accum_g / max(accum_a, 1e-4)
+    avg_b = accum_b / max(accum_a, 1e-4)
+    r = saturate(reveal)
+    return (
+        lerp(avg_r, background[0], r),
+        lerp(avg_g, background[1], r),
+        lerp(avg_b, background[2], r),
+    )
+
+
+def main():
+    failures = 0
+
+    def check(name, cond, detail=""):
+        nonlocal failures
+        if not cond:
+            failures += 1
+            print(f"[FAIL] {name}: {detail}")
+        else:
+            print(f"[PASS] {name}")
+
+    for roughness in [0.04, 0.1, 0.25, 0.5, 0.85, 1.0]:
+        for ndoth in [0.0, 0.25, 0.5, 0.9, 1.0]:
+            d = pbr_distribution_ggx(ndoth, roughness)
+            check(f"D_GGX finite r={roughness} h={ndoth}", math.isfinite(d) and d >= 0.0, str(d))
+
+    for roughness in [0.04, 0.2, 0.5, 1.0]:
+        for ndotv in [0.0001, 0.1, 0.5, 1.0]:
+            for ndotl in [0.0, 0.2, 1.0]:
+                g = pbr_geometry_smith(ndotv, ndotl, roughness)
+                check(f"G_Smith range r={roughness} v={ndotv} l={ndotl}", math.isfinite(g) and 0.0 <= g <= 1.0001, str(g))
+
+    f0_dielectric = (0.04, 0.04, 0.04)
+    f_norm = pbr_fresnel_schlick(1.0, f0_dielectric)
+    f_grazing = pbr_fresnel_schlick(0.0, f0_dielectric)
+    check("F_Schlick normal == F0", abs(f_norm[0] - 0.04) < 1e-6, str(f_norm))
+    check("F_Schlick grazing == 1.0", abs(f_grazing[0] - 1.0) < 1e-6, str(f_grazing))
+
+    f_r_smooth = pbr_fresnel_schlick_roughness(0.0, f0_dielectric, 0.04)[0]
+    f_r_rough = pbr_fresnel_schlick_roughness(0.0, f0_dielectric, 0.9)[0]
+    check("F_SchlickRoughness monotonic", f_r_smooth > f_r_rough, f"{f_r_smooth} <= {f_r_rough}")
+
+    normal = (0.0, 1.0, 0.0)
+    view_dir = normalize3((0.3, 0.8, 0.2))
+    light_dir = normalize3((0.5016, 0.8025, 0.3010))
+    albedo = (0.8, 0.6, 0.2)
+    diff_metal, spec_metal = pbr_direct_brdf(normal, view_dir, light_dir, (1.4, 1.4, 1.4), albedo, 0.22, 1.0)
+    check("Metal diffuse == 0", max(diff_metal) == 0.0, str(diff_metal))
+    check("Metal specular > 0", max(spec_metal) > 0.0, str(spec_metal))
+
+    diff_matte, spec_matte = pbr_direct_brdf(normal, view_dir, light_dir, (1.4, 1.4, 1.4), (0.5, 0.5, 0.5), 0.85, 0.0)
+    lambert_ref = 0.5 * 1.4 * saturate(dot3(normal, light_dir))
+    total_matte = diff_matte[0] + spec_matte[0]
+    ratio = total_matte / max(lambert_ref, 1e-6)
+    check("Matte exposure parity", 0.75 <= ratio <= 1.35, f"ratio={ratio:.3f}")
+
+    layers = [
+        ((0.2, 0.8, 1.0), 0.45, 2.0),
+        ((0.1, 0.4, 0.9), 0.55, 8.0),
+        ((0.9, 0.2, 0.5), 0.60, 20.0),
+    ]
+    bg = (0.3, 0.3, 0.3)
+    ref = wboit_composite(layers, bg)
+    max_err = 0.0
+    for perm in itertools.permutations(layers):
+        out = wboit_composite(list(perm), bg)
+        max_err = max(max_err, abs(out[0] - ref[0]), abs(out[1] - ref[1]), abs(out[2] - ref[2]))
+    check("WBOIT order independence (6 perms)", max_err < 1e-6, f"max_err={max_err}")
+
+    near_red = ((1.0, 0.0, 0.0), 0.5, 1.0)
+    far_blue = ((0.0, 0.0, 1.0), 0.5, 40.0)
+    depth_out = wboit_composite([near_red, far_blue], (0.0, 0.0, 0.0))
+    check("WBOIT depth priority near > far", depth_out[0] > depth_out[2], str(depth_out))
+
+    identity_out = wboit_composite([], (0.12, 0.34, 0.56))
+    check("WBOIT empty identity", identity_out == (0.12, 0.34, 0.56), str(identity_out))
+
+    accum_hdr = 8 * 32.0 * 1.0 * wboit_weight(0.1, 1.0)
+    accum_a_hdr = 8 * 1.0 * wboit_weight(0.1, 1.0)
+    check("WBOIT fp16 safe accum", accum_hdr < 65504.0 and accum_a_hdr < 65504.0, f"accum={accum_hdr}, a={accum_a_hdr}")
+
+    base_alpha = 0.4
+    for ndotv in [1.0, 0.5, 0.1, 0.0]:
+        fresnel_g = pbr_fresnel_schlick(ndotv, (0.04, 0.04, 0.04))[0]
+        eff_alpha = saturate(base_alpha + fresnel_g * (1.0 - base_alpha))
+        check(f"Fresnel alpha boost ndotv={ndotv}", base_alpha <= eff_alpha <= 1.0, str(eff_alpha))
+
+    if failures:
+        print(f"\nTOTAL: {failures} falha(s)")
+        sys.exit(1)
+    print("\nTOTAL: 0 falhas — PBR Cook-Torrance e WBOIT validados")
+
+
+if __name__ == "__main__":
+    main()

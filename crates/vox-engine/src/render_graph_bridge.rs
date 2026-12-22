@@ -12,7 +12,10 @@ use crate::config::Config;
 use crate::voxel_engine::WorldSnapshotMeta;
 use crate::voxel_entity_light::VoxelEntityLight;
 use crate::voxel_gpu::VoxelGpu;
-use crate::voxel_gpu_pipelines::{RT_ALBEDO_ROUGHNESS_FORMAT, RT_GUIDE_NORMAL_BLOCK_FORMAT};
+use crate::voxel_gpu_pipelines::{
+    RT_ALBEDO_ROUGHNESS_FORMAT, RT_GUIDE_NORMAL_BLOCK_FORMAT, RT_OIT_ACCUM_FORMAT,
+    RT_OIT_REVEAL_FORMAT,
+};
 use crate::voxel_hiz::VoxelHiZ;
 use crate::voxel_light::update_light_globals;
 use crate::voxel_rt::{
@@ -24,7 +27,8 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_DIRECT_FILTERED, FRAME_PUSH_BINDING_DIRECT_RADIANCE,
     FRAME_PUSH_BINDING_FILTERED_OUT, FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK,
     FRAME_PUSH_BINDING_HISTORY_A, FRAME_PUSH_BINDING_HISTORY_B, FRAME_PUSH_BINDING_HIZ_GLOBALS,
-    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_PREV_DEPTH,
+    FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_OIT_ACCUM, FRAME_PUSH_BINDING_OIT_REVEAL,
+    FRAME_PUSH_BINDING_PREV_DEPTH,
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RADIANCE,
     FRAME_PUSH_BINDING_RT_GLOBALS, GiReservoir, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS,
     HiZGlobals, LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH,
@@ -70,6 +74,7 @@ pub const TELEMETRY_TAG_GI_RESTIR_SPATIAL: u32 = 31;
 pub const TELEMETRY_TAG_MOB_PROXY_DRAW: u32 = 32;
 pub const TELEMETRY_TAG_MOB_CULL: u32 = 33;
 pub const TELEMETRY_TAG_MOB_DRAW: u32 = 34;
+pub const TELEMETRY_TAG_DRAW_TRANSLUCENT: u32 = 35;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -3351,8 +3356,168 @@ where
                 graph.write(rt_denoise2, rt_filtered_output, ResourceUsage::ComputeWrite);
         }
 
+        let mut oit_accum = graph.create_image(
+            "oit_accum",
+            ImageDesc {
+                extent: screen_extent,
+                format: RT_OIT_ACCUM_FORMAT,
+                usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                aspect: vk::ImageAspectFlags::COLOR,
+                mip_levels: 1,
+                array_layers: 1,
+            },
+            0,
+            0,
+        );
+        let mut oit_reveal = graph.create_image(
+            "oit_reveal",
+            ImageDesc {
+                extent: screen_extent,
+                format: RT_OIT_REVEAL_FORMAT,
+                usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+                aspect: vk::ImageAspectFlags::COLOR,
+                mip_levels: 1,
+                array_layers: 1,
+            },
+            0,
+            0,
+        );
+        let draw_translucent = graph.add_graphics_pass(
+            "draw_translucent",
+            extent,
+            Some(Box::new(move |device, cmd, _fg| {
+                let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                record_translucent_pass(
+                    device,
+                    cmd,
+                    gpu,
+                    voxel_gpu,
+                    extent,
+                    dynamic_offsets,
+                    rt_globals_offset,
+                    &push_constants,
+                    visible_count,
+                    state_offset,
+                    heavy_state_offset,
+                );
+            })),
+            false,
+            TELEMETRY_TAG_DRAW_TRANSLUCENT,
+        );
+        oit_accum = graph.attach_color(
+            draw_translucent,
+            oit_accum,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [0.0, 0.0, 0.0, 0.0],
+                },
+            },
+            false,
+        );
+        oit_reveal = graph.attach_color(
+            draw_translucent,
+            oit_reveal,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [1.0, 0.0, 0.0, 0.0],
+                },
+            },
+            false,
+        );
+        let _ = graph.attach_depth(
+            draw_translucent,
+            depth_buffer,
+            vk::AttachmentLoadOp::LOAD,
+            vk::AttachmentStoreOp::NONE,
+            vk::ClearValue::default(),
+            true,
+        );
+        let _ = graph.read(
+            draw_translucent,
+            occupancy_pool,
+            ResourceUsage::MeshShaderRead,
+        );
+        let _ = graph.read(
+            draw_translucent,
+            occupancy_pool,
+            ResourceUsage::FragmentRead,
+        );
+        let _ = graph.read(
+            draw_translucent,
+            material_plane_pool,
+            ResourceUsage::MeshShaderRead,
+        );
+        let _ = graph.read(
+            draw_translucent,
+            chunk_headers,
+            ResourceUsage::MeshShaderRead,
+        );
+        let _ = graph.read(
+            draw_translucent,
+            chunk_headers,
+            ResourceUsage::FragmentRead,
+        );
+        if visible_count > 0 {
+            let _ = graph.read(draw_translucent, work_queue, ResourceUsage::IndirectRead);
+            let _ = graph.read(draw_translucent, work_queue, ResourceUsage::MeshShaderRead);
+            let _ = graph.read(
+                draw_translucent,
+                heavy_queue_state,
+                ResourceUsage::IndirectRead,
+            );
+            let _ = graph.read(
+                draw_translucent,
+                heavy_queue_state,
+                ResourceUsage::MeshShaderRead,
+            );
+            let _ = graph.read(
+                draw_translucent,
+                heavy_queue_items,
+                ResourceUsage::MeshShaderRead,
+            );
+        }
+        if direct_grid_active
+            && let (
+                Some(instances_handle),
+                Some(grid_headers_handle),
+                Some(grid_indices_handle),
+            ) = (
+                entity_light_instances,
+                entity_light_grid_headers,
+                entity_light_grid_indices,
+            )
+        {
+            let _ = graph.read(
+                draw_translucent,
+                entity_light_state,
+                ResourceUsage::FragmentRead,
+            );
+            let _ = graph.read(
+                draw_translucent,
+                instances_handle,
+                ResourceUsage::FragmentRead,
+            );
+            let _ = graph.read(
+                draw_translucent,
+                grid_headers_handle,
+                ResourceUsage::FragmentRead,
+            );
+            let _ = graph.read(
+                draw_translucent,
+                grid_indices_handle,
+                ResourceUsage::FragmentRead,
+            );
+        }
+
         let comp_rt_filtered_handle = rt_filtered_output;
         let comp_direct_filtered_handle = direct_filtered;
+        let comp_oit_accum_handle = oit_accum;
+        let comp_oit_reveal_handle = oit_reveal;
         let composite = graph.add_graphics_pass(
             "composite",
             extent,
@@ -3378,6 +3543,8 @@ where
                     targets,
                     rt_filtered_view,
                     direct_filtered_view,
+                    fg.get_vk_image_view(comp_oit_accum_handle),
+                    fg.get_vk_image_view(comp_oit_reveal_handle),
                     gbuffer_current,
                     extent,
                     dynamic_offsets,
@@ -3404,6 +3571,8 @@ where
         let _ = graph.read(composite, depth_buffer, ResourceUsage::DepthSampledRead);
         let _ = graph.read(composite, guide_normal_block, ResourceUsage::FragmentRead);
         let _ = graph.read(composite, albedo_roughness, ResourceUsage::FragmentRead);
+        let _ = graph.read(composite, oit_accum, ResourceUsage::SampledRead);
+        let _ = graph.read(composite, oit_reveal, ResourceUsage::SampledRead);
         if lighting_direct_restir {
             let _ = graph.read(composite, direct_filtered, ResourceUsage::FragmentRead);
         }
@@ -4228,6 +4397,95 @@ fn record_mesh_draw_commands(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn record_translucent_pass(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    extent: vk::Extent2D,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    visible_count: u32,
+    state_offset: vk::DeviceSize,
+    heavy_state_offset: vk::DeviceSize,
+) {
+    if visible_count == 0 {
+        return;
+    }
+    let viewport = [vk::Viewport::default()
+        .width(extent.width as f32)
+        .height(extent.height as f32)
+        .min_depth(0.0)
+        .max_depth(1.0)];
+    let scissor = [vk::Rect2D::default().extent(extent)];
+    unsafe {
+        device.cmd_set_viewport(command_buffer, 0, &viewport);
+        device.cmd_set_scissor(command_buffer, 0, &scissor);
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            gpu.graphics_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let rt_globals_info = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let writes = [vk::WriteDescriptorSet::default()
+            .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&rt_globals_info)];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            gpu.graphics_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    let indirect_offset = (WORK_QUEUE_INDIRECT_X_WORD * 4) as vk::DeviceSize;
+    unsafe {
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.graphics_pipeline_layout,
+            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            voxel_gpu.translucent_mesh_pipeline,
+        );
+        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            command_buffer,
+            voxel_gpu.work_queue.handle,
+            state_offset + indirect_offset,
+            1,
+            12,
+        );
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            voxel_gpu.translucent_heavy_mesh_pipeline,
+        );
+        gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+            command_buffer,
+            voxel_gpu.heavy_queue_state.handle,
+            heavy_state_offset + indirect_offset,
+            1,
+            12,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn record_composite_pass(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
@@ -4236,6 +4494,8 @@ fn record_composite_pass(
     targets: &RenderTargets,
     filtered_view: vk::ImageView,
     direct_filtered_view: vk::ImageView,
+    oit_accum_view: vk::ImageView,
+    oit_reveal_view: vk::ImageView,
     gbuffer_current: usize,
     extent: vk::Extent2D,
     dynamic_offsets: [u32; 2],
@@ -4281,6 +4541,12 @@ fn record_composite_pass(
             .buffer(voxel_gpu.rt_globals_ubo.handle)
             .offset(rt_globals_offset)
             .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let oit_accum_info = [vk::DescriptorImageInfo::default()
+            .image_view(oit_accum_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let oit_reveal_info = [vk::DescriptorImageInfo::default()
+            .image_view(oit_reveal_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_binding(FRAME_PUSH_BINDING_DEPTH)
@@ -4306,6 +4572,14 @@ fn record_composite_pass(
                 .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
                 .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
                 .buffer_info(&rt_globals_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_OIT_ACCUM)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&oit_accum_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_OIT_REVEAL)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&oit_reveal_info),
         ];
         push_descriptors(
             push_loader,

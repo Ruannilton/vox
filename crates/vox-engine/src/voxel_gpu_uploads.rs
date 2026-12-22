@@ -63,6 +63,22 @@ pub(crate) fn upload_baked_mob_atlas(
             voxel_gpu.mob_archetypes.handle,
         )?;
     }
+    if !atlas.texture_descs.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.texture_descs),
+            voxel_gpu.mob_texture_descs.handle,
+        )?;
+    }
+    if !atlas.texture_pixels.is_empty() {
+        upload_bytes_to_device_buffer(
+            gpu,
+            command_buffer,
+            cast_slice(&atlas.texture_pixels),
+            voxel_gpu.mob_texture_pixels.handle,
+        )?;
+    }
     Ok(())
 }
 

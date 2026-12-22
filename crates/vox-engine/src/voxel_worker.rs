@@ -13,10 +13,11 @@ use crate::voxel_engine::{
     full_unlink_slot_neighbors, light_grid_publish, light_grid_recenter, task_bucket_index,
     task_matches, unpack_chunk_coordinate,
 };
+use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
 use crate::voxel_mirror::{MirrorPageState, VoxelEditRequest};
 use crate::voxel_types::{
-    CHUNK_FLAG_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate, ChunkGenerationJob,
-    SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
+    CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
+    ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
 
 const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
@@ -220,8 +221,10 @@ fn worker_wait_for_work(
     let mut guard = shared.wake_mutex.lock();
     let mut can_wait = !shared.worker_stop_requested.load(Ordering::Acquire);
     if check_empty_queues {
-        can_wait =
-            can_wait && state.pending_task_count == 0 && state.pending_export_tasks.is_empty();
+        can_wait = can_wait
+            && state.pending_task_count == 0
+            && state.pending_export_tasks.is_empty()
+            && state.pending_empty_transitions.is_empty();
     }
     if can_wait {
         shared.worker_sleeping.store(true, Ordering::Release);
@@ -406,10 +409,13 @@ fn service_completions(
                             .chunk_result_flags_ptr
                             .add(task.storage_slot_index as usize)
                     };
-                    if (flags & CHUNK_FLAG_EMPTY) != 0 {
+                    if (flags & CHUNK_FLAG_EMPTY) != 0 && !task.keep_slot_if_empty {
                         to_empty = true;
                     } else {
                         record.state = ChunkState::Cached;
+                        if task.keep_slot_if_empty {
+                            shared.edit.lock().force_next_flush = true;
+                        }
                         shared.lifecycle_events.lock().push_back(
                             WorldLifecycleEvent::ChunkLoaded {
                                 coordinate: task.coordinate,
@@ -587,6 +593,8 @@ fn streaming_cursor_advance(
                     generation,
                     mirror_ring_slot: -1,
                     export_only: false,
+                    clear_empty: false,
+                    keep_slot_if_empty: false,
                     enqueued_instant: Instant::now(),
                 });
             } else {
@@ -795,15 +803,23 @@ fn worker_try_submit_full_batch(
             ],
             storage_slot_index: task.storage_slot_index,
             mirror_ring_slot: task.mirror_ring_slot,
-            padding: [0; 3],
+            generation_flags: if task.clear_empty {
+                CHUNK_GEN_FLAG_CLEAR_EMPTY
+            } else {
+                0
+            },
+            padding: [0; 2],
         };
         unsafe {
             *handles.generation_jobs_ptr.add(job_offset + index) = job;
         }
     }
 
-    let batch_chunk_coords: Vec<ChunkCoordinate> =
-        claimed_tasks.iter().map(|task| task.coordinate).collect();
+    let batch_chunk_coords: Vec<ChunkCoordinate> = claimed_tasks
+        .iter()
+        .filter(|task| !task.clear_empty)
+        .map(|task| task.coordinate)
+        .collect();
     let missing_cells = shared
         .multiblock
         .lock()
@@ -1351,6 +1367,8 @@ fn attach_or_schedule_mirror(
                     generation: record.generation,
                     mirror_ring_slot: ring,
                     export_only: true,
+                    clear_empty: false,
+                    keep_slot_if_empty: false,
                     enqueued_instant: Instant::now(),
                 });
             } else {
@@ -1370,6 +1388,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     };
     let mut rejected_items: Vec<(ChunkCoordinate, VoxelEditRequest)> = Vec::new();
     let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32)> = Vec::new();
+    let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
     {
         let mut edit = shared.edit.lock();
         edit.collect_feedback(
@@ -1378,35 +1397,49 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             handles.edit_results_ptr,
             handles.edit_jobs_ptr,
             handles.voxel_edits_ptr,
-            |storage_slot_index, packed_edit| {
-                if let Some((&coord, _)) = state
-                    .active_chunks
-                    .iter()
-                    .find(|(_, rec)| rec.storage_slot_index == storage_slot_index)
-                {
-                    let voxel_index = packed_edit & 0x7FFF;
-                    let world_voxel = [
-                        coord[0] * CHUNK_SIZE + (voxel_index & 31) as i32,
-                        coord[1] * CHUNK_SIZE + (voxel_index >> 10) as i32,
-                        coord[2] * CHUNK_SIZE + ((voxel_index >> 5) & 31) as i32,
-                    ];
-                    rejected_items.push((
-                        coord,
-                        VoxelEditRequest {
-                            world_voxel,
-                            block_id: packed_edit >> 16,
-                        },
-                    ));
-                }
+            |meta, packed_edit| {
+                let coord = meta.coordinate;
+                let voxel_index = packed_edit & 0x7FFF;
+                let world_voxel = [
+                    coord[0] * CHUNK_SIZE + (voxel_index & 31) as i32,
+                    coord[1] * CHUNK_SIZE + (voxel_index >> 10) as i32,
+                    coord[2] * CHUNK_SIZE + ((voxel_index >> 5) & 31) as i32,
+                ];
+                rejected_items.push((
+                    coord,
+                    VoxelEditRequest {
+                        world_voxel,
+                        block_id: packed_edit >> 16,
+                    },
+                ));
+            },
+            |meta| {
+                emptied_metas.push(meta);
             },
         );
+        for meta in emptied_metas {
+            if !state
+                .pending_empty_transitions
+                .iter()
+                .any(|existing| existing.coordinate == meta.coordinate)
+            {
+                state.pending_empty_transitions.push(meta);
+            }
+        }
         if edit.flush_due() {
             let dirty = edit.stage_flush(
-                |coord| {
-                    state.active_chunks.get(&coord).and_then(|rec| {
-                        (rec.state == ChunkState::Cached || rec.state == ChunkState::Renderable)
-                            .then_some(rec.storage_slot_index)
-                    })
+                |coord| match state.active_chunks.get(&coord) {
+                    Some(rec)
+                        if rec.state == ChunkState::Cached
+                            || rec.state == ChunkState::Renderable =>
+                    {
+                        EditChunkTarget::Ready {
+                            storage_slot_index: rec.storage_slot_index,
+                            generation: rec.generation,
+                        }
+                    }
+                    Some(rec) if rec.state == ChunkState::Empty => EditChunkTarget::Empty,
+                    _ => EditChunkTarget::Unavailable,
                 },
                 |chunk, world_voxel, block_id| {
                     staged_mirror_updates.push((chunk, world_voxel, block_id));
@@ -1419,6 +1452,8 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 state.world_revision += 1;
             }
         }
+        materialize_pending_empty_chunks(state, &mut edit);
+        drain_pending_empty_transitions(shared, handles, state, &edit, completed_graphics);
     }
 
     if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
@@ -1454,6 +1489,108 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             }
         }
     }
+}
+
+fn materialize_pending_empty_chunks(
+    state: &mut WorkerState,
+    edit: &mut crate::voxel_edit::EditManager,
+) {
+    let coords_to_materialize: Vec<ChunkCoordinate> = edit
+        .pending
+        .iter()
+        .filter_map(|(&coord, requests)| {
+            let is_empty = state
+                .active_chunks
+                .get(&coord)
+                .is_some_and(|record| record.state == ChunkState::Empty);
+            let has_solid = requests.iter().any(|request| request.block_id != 0);
+            (is_empty && has_solid).then_some(coord)
+        })
+        .collect();
+    if coords_to_materialize.is_empty() {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("edit_empty_materialize");
+    for coord in coords_to_materialize {
+        let Some(slot) = state.free_storage_slots.pop() else {
+            break;
+        };
+        state.slot_generations[slot as usize] =
+            state.slot_generations[slot as usize].wrapping_add(1);
+        let generation = state.slot_generations[slot as usize];
+        if let Some(record) = state.active_chunks.get_mut(&coord) {
+            record.state = ChunkState::Generating;
+            record.storage_slot_index = slot;
+            record.generation = generation;
+        }
+        state.empty_chunks_active = state.empty_chunks_active.saturating_sub(1);
+        state.task_buckets[0].push(GenerationTask {
+            coordinate: coord,
+            storage_slot_index: slot,
+            generation,
+            mirror_ring_slot: -1,
+            export_only: false,
+            clear_empty: true,
+            keep_slot_if_empty: true,
+            enqueued_instant: Instant::now(),
+        });
+        state.pending_task_count += 1;
+    }
+}
+
+fn drain_pending_empty_transitions(
+    shared: &VoxelEngineShared,
+    handles: &WorkerGpuHandles,
+    state: &mut WorkerState,
+    edit: &crate::voxel_edit::EditManager,
+    completed_graphics: u64,
+) {
+    if state.pending_empty_transitions.is_empty() {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("edit_empty_transition");
+    let candidates = std::mem::take(&mut state.pending_empty_transitions);
+    let requested_frame = shared.requested_frame.load(Ordering::Acquire);
+    let safe_frame = completed_graphics.max(requested_frame);
+    let mut deferred = Vec::new();
+    for meta in candidates {
+        let matches_active = state
+            .active_chunks
+            .get(&meta.coordinate)
+            .is_some_and(|record| {
+                (record.state == ChunkState::Cached || record.state == ChunkState::Renderable)
+                    && record.storage_slot_index == meta.storage_slot_index
+                    && record.generation == meta.generation
+            });
+        if !matches_active || edit.has_unresolved_edits_for(meta.coordinate) {
+            continue;
+        }
+        if state.coarse_lod.references_full_slot(meta.storage_slot_index) {
+            deferred.push(meta);
+            continue;
+        }
+        full_unlink_slot_neighbors(state, meta.coordinate, meta.storage_slot_index);
+        light_grid_publish(
+            state.light_grid_min,
+            handles.chunk_grid_ptr,
+            meta.coordinate,
+            SLOT_INDEX_INVALID,
+        );
+        visible_set_remove(state, meta.coordinate);
+        if let Some(record) = state.active_chunks.get_mut(&meta.coordinate) {
+            record.state = ChunkState::Empty;
+            record.storage_slot_index = SLOT_INDEX_INVALID;
+        }
+        state.retiring_slots.push(RetiringSlot {
+            storage_slot_index: meta.storage_slot_index,
+            release_frame_value: safe_frame + state.config.frames_in_flight as u64,
+        });
+        state.empty_chunks_active += 1;
+        state.slots_saved_total += 1;
+        state.world_revision += 1;
+        state.coarse_lod.mark_dirty(meta.coordinate);
+    }
+    state.pending_empty_transitions = deferred;
 }
 
 fn log_empty_stats(state: &mut WorkerState) {

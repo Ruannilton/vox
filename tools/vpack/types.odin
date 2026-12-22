@@ -32,6 +32,7 @@ BLOCK_DEFINITION_FLAG_DYNAMIC_LIGHT_EMITTER :: u32(8)
 	BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL :: u32(16)
 	BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES :: u32(32)
 	BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK :: u32(64)
+	BLOCK_DEFINITION_FLAG_TRANSLUCENT :: u32(128)
 
 // bit 0 = FUEL_CONSUMER | bit 1 = MODULATE_LIGHT
 BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER :: u32(1)
@@ -139,7 +140,7 @@ BlockDefinition :: struct {
 	albedo_faces:        [6]u32,
 	rotation:            u32,
 	emitter_def_index:   u32,
-	padding_3:           u32,
+	base_opacity:        f32,
 	emission_color:      [3]f32,
 	base_roughness:      f32,
 	base_metallic:       f32,

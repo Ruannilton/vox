@@ -1,5 +1,7 @@
 {
   "name": "copper_block",
   "mesh": "builtin:cube",
-  "texture": "copper_block"
+  "texture": "copper_block",
+  "roughness": 0.32,
+  "metallic": 0.90
 }

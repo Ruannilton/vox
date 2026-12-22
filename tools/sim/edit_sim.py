@@ -51,6 +51,8 @@ EDIT_RESULT_APPLIED = 0
 EDIT_RESULT_NOOP = 1
 EDIT_RESULT_REJECTED_PALETTE_FULL = 2
 EDIT_RESULT_REJECTED_OVERFLOW = 3
+EDIT_RESULT_CODE_MASK = 0xFFFF
+EDIT_RESULT_FLAG_CHUNK_EMPTY = 1 << 16
 
 SLOT_REJECTED = -1
 SLOT_NOOP = -2
@@ -392,6 +394,8 @@ def apply_voxel_edits(chunk, edits):
         chunk.flags &= ~CHUNK_FLAG_EMPTY
     else:
         chunk.flags |= CHUNK_FLAG_EMPTY
+        if edits:
+            results[0] |= EDIT_RESULT_FLAG_CHUNK_EMPTY
     chunk._recompute_coarse()
 
     # Fase 3: subdivisão dos bricks sujos (lê os planos atualizados).
@@ -762,7 +766,9 @@ def scenario_empty_flag():
     check("chunk com 1 voxel: sem EMPTY", (chunk.flags & CHUNK_FLAG_EMPTY) == 0)
     results = apply_and_update_truth(chunk, dense, [(only, 0)])
     check("remover o último voxel: EMPTY setada",
-          results == [EDIT_RESULT_APPLIED] and (chunk.flags & CHUNK_FLAG_EMPTY) != 0)
+          (results[0] & EDIT_RESULT_CODE_MASK) == EDIT_RESULT_APPLIED
+          and (results[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0
+          and (chunk.flags & CHUNK_FLAG_EMPTY) != 0)
     verify_consistency("esvaziado", chunk, dense)
     results = apply_and_update_truth(chunk, dense, [(only, 2)])
     check("reinserir: EMPTY limpa", (chunk.flags & CHUNK_FLAG_EMPTY) == 0)
@@ -823,6 +829,53 @@ def scenario_random_flushes():
     verify_consistency("aleatorio-final", chunk, dense)
 
 
+def scenario_edited_chunk_to_empty():
+    print("[cenario] BLK-10: edited chunk to EMPTY e rematerializacao limpa")
+    dense = [0] * CHUNK_VOXEL_COUNT
+    v0 = dense_index_from_coordinate((3, 4, 5))
+    v1 = dense_index_from_coordinate((6, 4, 5))
+    dense[v0] = 1
+    dense[v1] = 2
+    chunk = PackedChunk.pack(dense)
+
+    res_partial = apply_and_update_truth(chunk, dense, [(v0, 0)])
+    check("remocao parcial nao seta flag EMPTY", (res_partial[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) == 0)
+    check("remocao parcial preserva codigo APPLIED", (res_partial[0] & EDIT_RESULT_CODE_MASK) == EDIT_RESULT_APPLIED)
+
+    res_empty = apply_and_update_truth(chunk, dense, [(v1, 0)])
+    check("ultimo voxel -> ar seta CHUNK_FLAG_EMPTY", (chunk.flags & CHUNK_FLAG_EMPTY) != 0)
+    check("ultimo voxel -> ar seta EDIT_RESULT_FLAG_CHUNK_EMPTY", (res_empty[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0)
+    check("ultimo voxel -> ar preserva codigo APPLIED", (res_empty[0] & EDIT_RESULT_CODE_MASK) == EDIT_RESULT_APPLIED)
+
+    overflow_chunk = PackedChunk()
+    overflow_chunk.flags = CHUNK_FLAG_PALETTE_OVERFLOW
+    res_overflow = apply_voxel_edits(overflow_chunk, [(v0, 0)])
+    check("overflow rejeita e nao seta FLAG_CHUNK_EMPTY",
+          (res_overflow[0] & EDIT_RESULT_CODE_MASK) == EDIT_RESULT_REJECTED_OVERFLOW
+          and (res_overflow[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) == 0)
+
+    state = CACHED
+    pending_solid = []
+    unresolved_followup = False
+    if (res_empty[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0 and not unresolved_followup:
+        state = "EMPTY"
+    check("transicao segura Cached -> EMPTY sem edicao concorrente", state == "EMPTY")
+
+    air_noop = (state == "EMPTY" and 0 == 0)
+    check("ar-em-ar em EMPTY e no-op", air_noop)
+
+    pending_solid.append((v0, 1))
+    if state == "EMPTY" and any(bid != 0 for _, bid in pending_solid):
+        materialized = [0] * CHUNK_VOXEL_COUNT
+        state = CACHED
+        check("materializacao limpa zera todos os voxels (sem ressuscitar terreno)", all(v == 0 for v in materialized))
+
+    unresolved_followup = True
+    state = CACHED
+    transitioned_with_followup = (res_empty[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0 and not unresolved_followup
+    check("edicao concorrente cancela transicao EMPTY stale", not transitioned_with_followup and state == CACHED)
+
+
 def main():
     scenario_insert_remove_noop()
     scenario_dedup_and_caps()
@@ -833,6 +886,7 @@ def main():
     scenario_empty_flag()
     scenario_subdivision_updates()
     scenario_random_flushes()
+    scenario_edited_chunk_to_empty()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

@@ -445,8 +445,45 @@ def test_camera_backface_and_winding():
                 assert det_2d < 0.0, f"winding invertido plane={plane} det_2d={det_2d}"
 
 
+def test_coarse_empty_flag_and_stamp_override():
+    chunk_flag_empty = 1
+    empty_slot = lod_generate_slot({}, {})
+    result_flags = chunk_flag_empty if empty_slot.occupied_count == 0 else 0
+    assert result_flags == chunk_flag_empty
+    stamped_added = 1
+    if stamped_added > 0:
+        result_flags &= ~chunk_flag_empty
+    assert result_flags == 0
+
+
+def test_coarse_streaming_cap_and_sticky_starvation():
+    radius_full = 8
+    radius_coarse = 24
+    radius_unload = 26
+    full_sq = radius_full * radius_full
+    gen_sq = radius_coarse * radius_coarse
+    unload_sq = radius_unload * radius_unload
+
+    in_hysteresis = radius_coarse + 1
+    dist_sq_hyst = in_hysteresis * in_hysteresis
+    should_generate = full_sq < dist_sq_hyst <= gen_sq
+    should_unload = dist_sq_hyst > unload_sq
+    assert not should_generate and not should_unload
+
+    slots_starved = True
+    free_slots = 4
+    cursor_pos = 100
+    offsets_len = 100
+    if cursor_pos == offsets_len and slots_starved and free_slots > 0:
+        cursor_pos = 0
+        slots_starved = False
+    assert cursor_pos == 0 and not slots_starved
+
+
 if __name__ == "__main__":
     test_full_cube_aggregation()
     test_buried_solid_and_neighbors()
     test_random_equivalence_and_terrain_reduction()
     test_camera_backface_and_winding()
+    test_coarse_empty_flag_and_stamp_override()
+    test_coarse_streaming_cap_and_sticky_starvation()

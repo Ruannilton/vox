@@ -143,6 +143,8 @@ pub struct GenerationTask {
     pub generation: u32,
     pub mirror_ring_slot: i32,
     pub export_only: bool,
+    pub clear_empty: bool,
+    pub keep_slot_if_empty: bool,
     pub enqueued_instant: Instant,
 }
 
@@ -206,6 +208,10 @@ pub struct WorkerGpuHandles {
     pub mirror_export_ring_memory_offset: vk::DeviceSize,
     pub mirror_export_ring_memory_size: vk::DeviceSize,
     pub mirror_export_ring_needs_invalidate: bool,
+    pub coarse_generation_jobs_memory: vk::DeviceMemory,
+    pub coarse_generation_jobs_memory_offset: vk::DeviceSize,
+    pub coarse_generation_jobs_memory_size: vk::DeviceSize,
+    pub coarse_generation_jobs_needs_invalidate: bool,
     pub edit_results_ptr: *const u32,
     pub edit_jobs_ptr: *const EditChunkJob,
     pub voxel_edits_ptr: *const u32,
@@ -226,6 +232,21 @@ impl WorkerGpuHandles {
             .memory(self.mirror_export_ring_memory)
             .offset(self.mirror_export_ring_memory_offset)
             .size(self.mirror_export_ring_memory_size)];
+        unsafe {
+            let _ = self.gpu.device.invalidate_mapped_memory_ranges(&range);
+        }
+    }
+
+    pub fn invalidate_coarse_generation_jobs(&self) {
+        if !self.coarse_generation_jobs_needs_invalidate
+            || self.coarse_generation_jobs_memory == vk::DeviceMemory::null()
+        {
+            return;
+        }
+        let range = [vk::MappedMemoryRange::default()
+            .memory(self.coarse_generation_jobs_memory)
+            .offset(self.coarse_generation_jobs_memory_offset)
+            .size(self.coarse_generation_jobs_memory_size)];
         unsafe {
             let _ = self.gpu.device.invalidate_mapped_memory_ranges(&range);
         }
@@ -294,6 +315,7 @@ pub(crate) struct WorkerState {
     pub(crate) task_bucket_center: ChunkCoordinate,
     pub(crate) task_bucket_initialized: bool,
     pub(crate) pending_export_tasks: Vec<GenerationTask>,
+    pub(crate) pending_empty_transitions: Vec<crate::voxel_edit::SubmittedEditJobMeta>,
     pub(crate) submitted_batches: VecDeque<SubmittedBatch>,
     pub(crate) last_mirror_camera_chunk: ChunkCoordinate,
     pub(crate) last_mirror_world_revision: u64,
@@ -420,6 +442,40 @@ impl VoxelEngine {
                 (vk::DeviceMemory::null(), 0, 0, false)
             }
         };
+        let (
+            coarse_generation_jobs_memory,
+            coarse_generation_jobs_memory_offset,
+            coarse_generation_jobs_memory_size,
+            coarse_generation_jobs_needs_invalidate,
+        ) = {
+            let allocator_guard = gpu.allocator.lock();
+            if let (Some(allocator), Some(allocation)) = (
+                allocator_guard.as_ref(),
+                voxel_gpu.coarse_generation_jobs.allocation.as_ref(),
+            ) {
+                let info = allocator.get_allocation_info(allocation);
+                let memory_props = unsafe {
+                    gpu.instance
+                        .get_physical_device_memory_properties(gpu.physical_device)
+                };
+                let memory_flags =
+                    memory_props.memory_types[info.memory_type as usize].property_flags;
+                let coherent = memory_flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
+                let atom = unsafe {
+                    gpu.instance
+                        .get_physical_device_properties(gpu.physical_device)
+                        .limits
+                        .non_coherent_atom_size
+                }
+                .max(1);
+                let aligned_offset = (info.offset / atom) * atom;
+                let end = info.offset + info.size;
+                let aligned_size = ((end - aligned_offset).div_ceil(atom)) * atom;
+                (info.device_memory, aligned_offset, aligned_size, !coherent)
+            } else {
+                (vk::DeviceMemory::null(), 0, 0, false)
+            }
+        };
         let handles = WorkerGpuHandles {
             gpu,
             descriptor_set: voxel_gpu.descriptor_set,
@@ -454,6 +510,10 @@ impl VoxelEngine {
             mirror_export_ring_memory_offset,
             mirror_export_ring_memory_size,
             mirror_export_ring_needs_invalidate,
+            coarse_generation_jobs_memory,
+            coarse_generation_jobs_memory_offset,
+            coarse_generation_jobs_memory_size,
+            coarse_generation_jobs_needs_invalidate,
             edit_results_ptr: voxel_gpu.edit_results.mapped_ptr as *const u32,
             edit_jobs_ptr: voxel_gpu.edit_jobs.mapped_ptr as *const EditChunkJob,
             voxel_edits_ptr: voxel_gpu.voxel_edits.mapped_ptr as *const u32,
@@ -491,6 +551,7 @@ impl VoxelEngine {
             task_bucket_center: [0, 0, 0],
             task_bucket_initialized: false,
             pending_export_tasks: Vec::new(),
+            pending_empty_transitions: Vec::new(),
             submitted_batches: VecDeque::new(),
             last_mirror_camera_chunk: [i32::MAX, i32::MAX, i32::MAX],
             last_mirror_world_revision: u64::MAX,

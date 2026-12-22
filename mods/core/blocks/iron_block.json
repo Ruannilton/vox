@@ -1,5 +1,7 @@
 {
   "name": "iron_block",
   "mesh": "builtin:cube",
-  "texture": "iron_block"
+  "texture": "iron_block",
+  "roughness": 0.28,
+  "metallic": 0.92
 }

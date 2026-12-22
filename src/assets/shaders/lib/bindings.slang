@@ -39,7 +39,7 @@ import lib.gpu_types;
 [[vk::binding(31, 0)]] RWStructuredBuffer<uint>                     heavy_queue_state;
 [[vk::binding(32, 0)]] RWStructuredBuffer<HeavyWorkItem>            heavy_queue_items;
 [[vk::binding(33, 0)]] StructuredBuffer<uint>                       template_colors;
-[[vk::binding(34, 0)]] StructuredBuffer<CoarseGenerationJob>        coarse_generation_jobs;
+[[vk::binding(34, 0)]] RWStructuredBuffer<CoarseGenerationJob>      coarse_generation_jobs;
 [[vk::binding(35, 0)]] RWStructuredBuffer<uint>                     coarse_occupancy_pool;
 [[vk::binding(36, 0)]] RWStructuredBuffer<uint16_t>                 coarse_material_pool;
 [[vk::binding(37, 0)]] RWStructuredBuffer<CoarseChunkHeader>          coarse_chunk_headers;
@@ -72,6 +72,8 @@ import lib.gpu_types;
 [[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
 [[vk::binding(12, 1)]] Texture2D<float>           prev_depth_image;
 [[vk::binding(13, 1)]] RWTexture2D<uint>          prev_guide_normal_block_image;
+[[vk::binding(14, 1)]] Texture2D<float4>          oit_accum_image;
+[[vk::binding(15, 1)]] Texture2D<float>           oit_reveal_image;
 
 uint* hiz_rejected_full_chunks_ptr()    { return (uint*)hiz_globals.rejected_full_chunks_address; }
 uint* hiz_rejected_full_bricks_ptr()    { return (uint*)hiz_globals.rejected_full_bricks_address; }

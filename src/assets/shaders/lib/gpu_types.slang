@@ -4,7 +4,8 @@ struct ChunkGenerationJob {
     int3 chunk_world_origin;
     uint storage_slot_index;
     int  mirror_ring_slot;
-    uint _padding[3];
+    uint generation_flags;
+    uint _padding[2];
 };
 
 struct ChunkHeader {
@@ -51,7 +52,7 @@ struct BlockDefinition {
     uint   albedo_faces[6];
     uint   rotation;
     uint   emitter_def_index;
-    uint   padding_3;
+    float  base_opacity;
     float3 emission_color;
     float  base_roughness;
     float  base_metallic;
@@ -222,7 +223,7 @@ struct CoarseGenerationJob {
     uint revision;
     uint generation;
     uint source_full_slot;
-    uint reserved;
+    uint result_flags;
 };
 
 struct EditChunkJob {
@@ -243,7 +244,7 @@ struct CoarseStampJob {
     uint storage_slot_index;
     uint first_cell;
     uint cell_count;
-    uint _padding;
+    uint batch_job_index;
 };
 
 struct LightJob {

@@ -1,5 +1,7 @@
 {
   "name": "gold_block",
   "mesh": "builtin:cube",
-  "texture": "gold_block"
+  "texture": "gold_block",
+  "roughness": 0.22,
+  "metallic": 0.96
 }

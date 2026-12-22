@@ -3,7 +3,12 @@
   "mesh": "builtin:cube",
   "texture": "ice",
   "transparent": true,
+  "translucent": true,
+  "render_inner_faces": true,
+  "cull_same_block": true,
   "cast_shadows": false,
+  "roughness": 0.10,
+  "opacity": 0.78,
   "emission": [
     0.25,
     0.75,

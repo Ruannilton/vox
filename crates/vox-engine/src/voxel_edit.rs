@@ -7,11 +7,29 @@ use crate::config::MAX_FRAMES_IN_FLIGHT;
 use crate::voxel_engine::floor_div_i32;
 use crate::voxel_mirror::VoxelEditRequest;
 use crate::voxel_types::{
-    CHUNK_SIZE, ChunkCoordinate, EDIT_RESULT_APPLIED, EDIT_RESULT_NOOP, EditChunkJob,
-    MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_CHUNK_PER_FLUSH, MAX_EDITS_PER_FLUSH, pack_voxel_edit,
+    CHUNK_SIZE, ChunkCoordinate, EDIT_RESULT_APPLIED, EDIT_RESULT_CODE_MASK,
+    EDIT_RESULT_FLAG_CHUNK_EMPTY, EDIT_RESULT_NOOP, EditChunkJob, MAX_EDIT_JOBS_PER_FLUSH,
+    MAX_EDITS_PER_CHUNK_PER_FLUSH, MAX_EDITS_PER_FLUSH, pack_voxel_edit,
 };
 
 pub const EDIT_FLUSH_INTERVAL_MS: f64 = 100.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditChunkTarget {
+    Ready {
+        storage_slot_index: u32,
+        generation: u32,
+    },
+    Empty,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubmittedEditJobMeta {
+    pub coordinate: ChunkCoordinate,
+    pub storage_slot_index: u32,
+    pub generation: u32,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EditRingCounts {
@@ -27,8 +45,10 @@ pub struct EditManager {
     pub last_flush: Instant,
     pub force_next_flush: bool,
     pub staged_jobs: Vec<EditChunkJob>,
+    pub staged_job_metas: Vec<SubmittedEditJobMeta>,
     pub staged_edits: Vec<u32>,
     pub ring_counts: [EditRingCounts; MAX_FRAMES_IN_FLIGHT as usize],
+    pub ring_job_metas: [Vec<SubmittedEditJobMeta>; MAX_FRAMES_IN_FLIGHT as usize],
     pub stats_applied: u64,
     pub stats_noop: u64,
     pub stats_rejected: u64,
@@ -50,8 +70,10 @@ impl EditManager {
             last_flush: Instant::now(),
             force_next_flush: false,
             staged_jobs: Vec::new(),
+            staged_job_metas: Vec::new(),
             staged_edits: Vec::new(),
             ring_counts: [EditRingCounts::default(); MAX_FRAMES_IN_FLIGHT as usize],
+            ring_job_metas: std::array::from_fn(|_| Vec::new()),
             stats_applied: 0,
             stats_noop: 0,
             stats_rejected: 0,
@@ -99,6 +121,36 @@ impl EditManager {
         self.last_flush.elapsed().as_secs_f64() * 1000.0 >= EDIT_FLUSH_INTERVAL_MS
     }
 
+    pub fn has_unresolved_edits_for(&self, coordinate: ChunkCoordinate) -> bool {
+        if self.pending.contains_key(&coordinate) {
+            return true;
+        }
+        if self
+            .queue
+            .iter()
+            .any(|request| voxel_chunk_and_index(request.world_voxel).0 == coordinate)
+        {
+            return true;
+        }
+        if self
+            .staged_job_metas
+            .iter()
+            .any(|meta| meta.coordinate == coordinate)
+        {
+            return true;
+        }
+        for slot_index in 0..MAX_FRAMES_IN_FLIGHT as usize {
+            if self.ring_counts[slot_index].edit_count > 0
+                && self.ring_job_metas[slot_index]
+                    .iter()
+                    .any(|meta| meta.coordinate == coordinate)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn write_ring(
         &mut self,
         frame_index: u32,
@@ -133,12 +185,13 @@ impl EditManager {
             edit_count,
             submitted_timeline_value: signal_value,
         };
+        self.ring_job_metas[frame_slot] = std::mem::take(&mut self.staged_job_metas);
         self.staged_jobs.clear();
         self.staged_edits.clear();
         job_count
     }
 
-    pub fn collect_feedback<F>(
+    pub fn collect_feedback<F, H>(
         &mut self,
         frames_in_flight: u32,
         completed_graphics: u64,
@@ -146,8 +199,10 @@ impl EditManager {
         edit_jobs_ptr: *const EditChunkJob,
         voxel_edits_ptr: *const u32,
         mut on_rejected: F,
+        mut on_chunk_emptied: H,
     ) where
-        F: FnMut(u32, u32),
+        F: FnMut(SubmittedEditJobMeta, u32),
+        H: FnMut(SubmittedEditJobMeta),
     {
         for slot_index in 0..frames_in_flight as usize {
             let previous = self.ring_counts[slot_index];
@@ -162,8 +217,13 @@ impl EditManager {
             let mut applied = 0u32;
             let mut noop = 0u32;
             let mut rejected = 0u32;
+            let metas = std::mem::take(&mut self.ring_job_metas[slot_index]);
+            let mut rejected_items = Vec::new();
+            let mut emptied_metas = Vec::new();
+
             for index in 0..previous.edit_count {
-                let code = unsafe { *edit_results_ptr.add(edit_base + index as usize) };
+                let raw = unsafe { *edit_results_ptr.add(edit_base + index as usize) };
+                let code = raw & EDIT_RESULT_CODE_MASK;
                 if code == EDIT_RESULT_APPLIED {
                     applied += 1;
                 } else if code == EDIT_RESULT_NOOP {
@@ -178,12 +238,27 @@ impl EditManager {
                         {
                             let packed_edit =
                                 unsafe { *voxel_edits_ptr.add(edit_base + index as usize) };
-                            on_rejected(candidate.storage_slot_index, packed_edit);
+                            if let Some(&meta) = metas.get(job_index) {
+                                rejected_items.push((meta, packed_edit));
+                            }
                             break;
                         }
                     }
                 }
             }
+
+            for job_index in 0..previous.job_count as usize {
+                let candidate = unsafe { *edit_jobs_ptr.add(job_base + job_index) };
+                if candidate.edit_count > 0 {
+                    let first_raw = unsafe { *edit_results_ptr.add(candidate.first_edit as usize) };
+                    if (first_raw & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0
+                        && let Some(&meta) = metas.get(job_index)
+                    {
+                        emptied_metas.push(meta);
+                    }
+                }
+            }
+
             info!(
                 "DEBUG EDIT feedback: {} edicoes ({} jobs) — applied={} noop={} rejected={}",
                 previous.edit_count, previous.job_count, applied, noop, rejected
@@ -192,6 +267,13 @@ impl EditManager {
             self.stats_noop += noop as u64;
             self.stats_rejected += rejected as u64;
             self.ring_counts[slot_index] = EditRingCounts::default();
+
+            for (meta, packed_edit) in rejected_items {
+                on_rejected(meta, packed_edit);
+            }
+            for meta in emptied_metas {
+                on_chunk_emptied(meta);
+            }
         }
     }
 
@@ -201,17 +283,18 @@ impl EditManager {
         mut on_staged_edit: G,
     ) -> HashSet<ChunkCoordinate>
     where
-        F: FnMut(ChunkCoordinate) -> Option<u32>,
+        F: FnMut(ChunkCoordinate) -> EditChunkTarget,
         G: FnMut(ChunkCoordinate, [i32; 3], u32),
     {
         self.staged_jobs.clear();
+        self.staged_job_metas.clear();
         self.staged_edits.clear();
 
         let ready_coords: Vec<ChunkCoordinate> = self
             .pending
             .keys()
             .copied()
-            .filter(|&coord| lookup_slot(coord).is_some())
+            .filter(|&coord| matches!(lookup_slot(coord), EditChunkTarget::Ready { .. }))
             .collect();
         for coord in ready_coords {
             if let Some(list) = self.pending.remove(&coord) {
@@ -224,16 +307,30 @@ impl EditManager {
         let current_queue = std::mem::take(&mut self.queue);
         self.lookup.clear();
 
-        let mut buckets: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut buckets: HashMap<u32, (SubmittedEditJobMeta, Vec<u32>)> = HashMap::new();
         let mut total_staged = 0usize;
         let mut kept = Vec::new();
         let mut dirty_chunks = HashSet::new();
 
         for request in current_queue {
             let (chunk, voxel_index) = voxel_chunk_and_index(request.world_voxel);
-            let Some(storage_slot_index) = lookup_slot(chunk) else {
-                self.defer_to_pending(chunk, request);
-                continue;
+            let (storage_slot_index, generation) = match lookup_slot(chunk) {
+                EditChunkTarget::Ready {
+                    storage_slot_index,
+                    generation,
+                } => (storage_slot_index, generation),
+                EditChunkTarget::Empty => {
+                    if request.block_id == 0 {
+                        self.stats_noop += 1;
+                    } else {
+                        self.defer_to_pending(chunk, request);
+                    }
+                    continue;
+                }
+                EditChunkTarget::Unavailable => {
+                    self.defer_to_pending(chunk, request);
+                    continue;
+                }
             };
             if total_staged >= MAX_EDITS_PER_FLUSH {
                 kept.push(request);
@@ -247,7 +344,16 @@ impl EditManager {
                 self.stats_deferred += 1;
                 continue;
             }
-            let bucket = buckets.entry(storage_slot_index).or_default();
+            let (_, bucket) = buckets.entry(storage_slot_index).or_insert_with(|| {
+                (
+                    SubmittedEditJobMeta {
+                        coordinate: chunk,
+                        storage_slot_index,
+                        generation,
+                    },
+                    Vec::new(),
+                )
+            });
             if bucket.len() >= MAX_EDITS_PER_CHUNK_PER_FLUSH {
                 kept.push(request);
                 self.stats_deferred += 1;
@@ -259,7 +365,7 @@ impl EditManager {
             on_staged_edit(chunk, request.world_voxel, request.block_id);
         }
 
-        for (slot, bucket) in buckets {
+        for (slot, (meta, bucket)) in buckets {
             let first_edit = self.staged_edits.len() as u32;
             let edit_count = bucket.len() as u32;
             self.staged_jobs.push(EditChunkJob {
@@ -268,6 +374,7 @@ impl EditManager {
                 edit_count,
                 padding: 0,
             });
+            self.staged_job_metas.push(meta);
             self.staged_edits.extend_from_slice(&bucket);
         }
 
@@ -314,5 +421,75 @@ mod tests {
         let packed = pack_voxel_edit(index, 7);
         assert_eq!(packed & 0x7FFF, index);
         assert_eq!(packed >> 16, 7);
+    }
+
+    #[test]
+    fn stage_flush_treats_air_on_empty_as_noop_and_defers_solid_on_empty() {
+        let mut manager = EditManager::new();
+        manager.enqueue([1, 2, 3], 0);
+        manager.enqueue([33, 2, 3], 5);
+
+        let dirty = manager.stage_flush(|_| EditChunkTarget::Empty, |_, _, _| {});
+        assert!(dirty.is_empty());
+        assert_eq!(manager.stats_noop, 1);
+        assert!(!manager.pending.contains_key(&[0, 0, 0]));
+        assert!(manager.pending.contains_key(&[1, 0, 0]));
+        assert_eq!(manager.pending[&[1, 0, 0]][0].block_id, 5);
+    }
+
+    #[test]
+    fn collect_feedback_detects_empty_flag_and_preserves_result_codes() {
+        let mut manager = EditManager::new();
+        let meta = SubmittedEditJobMeta {
+            coordinate: [2, 1, -1],
+            storage_slot_index: 7,
+            generation: 42,
+        };
+        let mut jobs = [EditChunkJob::default(); MAX_EDIT_JOBS_PER_FLUSH];
+        let mut edits = [0u32; MAX_EDITS_PER_FLUSH];
+        let mut results = [0u32; MAX_EDITS_PER_FLUSH];
+        results[0] = EDIT_RESULT_APPLIED | EDIT_RESULT_FLAG_CHUNK_EMPTY;
+        results[1] = EDIT_RESULT_NOOP;
+
+        manager.staged_jobs.push(EditChunkJob {
+            storage_slot_index: 7,
+            first_edit: 0,
+            edit_count: 2,
+            padding: 0,
+        });
+        manager.staged_job_metas.push(meta);
+        manager.staged_edits.extend_from_slice(&[pack_voxel_edit(1, 0), pack_voxel_edit(2, 0)]);
+
+        let count = manager.write_ring(0, 2, 10, jobs.as_mut_ptr(), edits.as_mut_ptr());
+        assert_eq!(count, 1);
+        assert!(manager.has_unresolved_edits_for([2, 1, -1]));
+
+        let mut emptied = Vec::new();
+        let mut rejected = Vec::new();
+        manager.collect_feedback(
+            2,
+            10,
+            results.as_ptr(),
+            jobs.as_ptr(),
+            edits.as_ptr(),
+            |m, p| rejected.push((m, p)),
+            |m| emptied.push(m),
+        );
+        assert_eq!(manager.stats_applied, 1);
+        assert_eq!(manager.stats_noop, 1);
+        assert_eq!(manager.stats_rejected, 0);
+        assert!(rejected.is_empty());
+        assert_eq!(emptied, vec![meta]);
+        assert!(!manager.has_unresolved_edits_for([2, 1, -1]));
+    }
+
+    #[test]
+    fn has_unresolved_edits_for_blocks_stale_empty_transition() {
+        let mut manager = EditManager::new();
+        let coord = [3, 0, -2];
+        assert!(!manager.has_unresolved_edits_for(coord));
+        manager.enqueue([3 * CHUNK_SIZE + 1, 1, -2 * CHUNK_SIZE + 2], 4);
+        assert!(manager.has_unresolved_edits_for(coord));
+        assert!(!manager.has_unresolved_edits_for([0, 0, 0]));
     }
 }
