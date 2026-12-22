@@ -990,11 +990,11 @@ fn render_ecs_systems_overview(
                                             .map(|s| s.id.as_str())
                                             .unwrap_or("sistema");
                                         format!(
-                                            "O sistema '{sys_id}' foi editado manualmente. Regenerar irá sobrescrever apenas esta função."
+                                            "O sistema '{sys_id}' foi editado manualmente. Regenerar atualizará apenas a assinatura e o registro, preservando o corpo."
                                         )
                                     } else {
                                         format!(
-                                            "O arquivo ecs/{mod_id}.rs foi editado manualmente. Regenerar irá sobrescrever todo o arquivo."
+                                            "O arquivo ecs/{mod_id}.rs foi editado manualmente. Regenerar atualizará apenas o boilerplate, preservando seu código."
                                         )
                                     }),
                             )

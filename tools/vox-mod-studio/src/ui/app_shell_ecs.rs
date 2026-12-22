@@ -1307,18 +1307,6 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_active_ecs_scope_manually_edited() {
-            self.ecs_confirm_regenerate = true;
-            self.status_message = if self.ecs_code_view_mode == 0 {
-                "Sistema editado manualmente: confirme a regeneração antes de sobrescrever."
-                    .to_string()
-            } else {
-                "Código editado manualmente: confirme a regeneração antes de sobrescrever."
-                    .to_string()
-            };
-            cx.notify();
-            return;
-        }
         self.confirm_regenerate_unified_ecs_code(window, cx);
     }
 
@@ -1353,10 +1341,13 @@ impl VoxModStudioApp {
                     self.mark_project_dirty();
                     self.sync_ecs_unified_editor(window, cx);
                     self.ecs_last_compile_log = format!(
-                        "Sistema '{}' regenerado em ecs/{mod_id}.rs com sucesso.",
+                        "Boilerplate do sistema '{}' atualizado em ecs/{mod_id}.rs (implementação preservada).",
                         system.id
                     );
-                    self.status_message = format!("Sistema '{}' regenerado", system.id);
+                    self.status_message = format!(
+                        "Boilerplate de '{}' atualizado (implementação preservada)",
+                        system.id
+                    );
                 }
                 Err(err) => {
                     self.ecs_confirm_regenerate = false;
@@ -1368,7 +1359,9 @@ impl VoxModStudioApp {
             return;
         }
 
-        match RustEcsGenerator.generate_mod_source(
+        let current_source = self.unified_ecs_script_source();
+        match crate::ecs_codegen::regenerate_mod_source_preserving_user_code(
+            &current_source,
             &mod_id,
             &self.project.ecs_components,
             &self.project.ecs_systems,
@@ -1380,9 +1373,11 @@ impl VoxModStudioApp {
                 self.ecs_confirm_regenerate = false;
                 self.mark_project_dirty();
                 self.sync_ecs_unified_editor(window, cx);
-                self.ecs_last_compile_log =
-                    format!("Código gerado para ecs/{mod_id}.rs com sucesso.");
-                self.status_message = format!("ecs/{mod_id}.rs gerado");
+                self.ecs_last_compile_log = format!(
+                    "Boilerplate de ecs/{mod_id}.rs atualizado (código do usuário preservado)."
+                );
+                self.status_message =
+                    format!("Boilerplate de ecs/{mod_id}.rs atualizado (código preservado)");
             }
             Err(err) => {
                 self.ecs_confirm_regenerate = false;

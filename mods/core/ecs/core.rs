@@ -1,8 +1,4 @@
-use vox_mod_sdk::{
-    export_mod, log, voxel, App, BlockBrokenMessage, Commands, Component, DynamicVoxelLight,
-    EntityId, LastSimulatedTick, MessageReader, MessageWriter, Pod, Query, Res, Stage,
-    StructureVoxelBrokenMessage, Time, VoxelPosition, WorldInfo, Zeroable, INVALID_BLOCK_ID,
-};
+use vox_mod_sdk::{App, BlockBrokenMessage, Commands, Component, DynamicVoxelLight, EntityId, INVALID_BLOCK_ID, LastSimulatedTick, MessageReader, MessageWriter, Pod, Query, Res, Stage, StructureVoxelBrokenMessage, Time, VoxelPosition, WorldInfo, Zeroable, export_mod, log, voxel};
 
 const CACTO_STRUCTURE_NAME: &str = "core:cacto";
 const CACTUS_BOTTOM_BLOCK_NAME: &str = "core:cactus_bottom";

@@ -249,6 +249,118 @@ pub fn generate_single_system_function(
     Ok(out.trim_end().to_string())
 }
 
+pub fn regenerate_mod_source_preserving_user_code(
+    full_source: &str,
+    mod_id: &str,
+    components: &[ComponentSchemaAsset],
+    systems: &[SystemSchemaAsset],
+    native_catalog: &[ComponentSchemaAsset],
+) -> Result<String, String> {
+    if full_source.trim().is_empty() {
+        return RustEcsGenerator.generate_mod_source(
+            mod_id,
+            components,
+            systems,
+            native_catalog,
+        );
+    }
+
+    let (catalog, imports, registered_components, registered_messages) =
+        collect_mod_requirements(components, systems, native_catalog)?;
+
+    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
+    for schema in &catalog {
+        catalog_by_id.insert(schema.id.as_str(), schema);
+    }
+
+    let mut updated = merge_vox_mod_sdk_imports(full_source, &imports);
+
+    for component in components {
+        let struct_name = resolve_struct_name(component);
+        let enum_consts = format_component_enum_consts(component);
+        if let Some((struct_start, struct_end)) = find_rust_struct_span(&updated, &struct_name) {
+            let new_struct = format_component_struct_only(component);
+            updated = replace_span(&updated, struct_start, struct_end, &new_struct);
+
+            let new_default = format_component_default_impl(component);
+            if let Some((impl_start, impl_end)) = find_rust_impl_default_span(&updated, &struct_name)
+            {
+                if let Some(default_code) = new_default {
+                    updated = replace_span(&updated, impl_start, impl_end, &default_code);
+                } else {
+                    let remove_end = trim_trailing_newlines(&updated, impl_end);
+                    updated = replace_span(&updated, impl_start, remove_end, "");
+                }
+            } else if let Some(default_code) = new_default
+                && let Some((_, new_struct_end)) = find_rust_struct_span(&updated, &struct_name)
+            {
+                let insert_text = format!("\n\n{default_code}");
+                updated.insert_str(new_struct_end, &insert_text);
+            }
+
+            if !enum_consts.is_empty()
+                && let Some((const_insert_pos, _)) = find_rust_struct_span(&updated, &struct_name)
+            {
+                let mut missing = String::new();
+                for line in enum_consts {
+                    if !updated.contains(line.trim()) {
+                        missing.push_str(&line);
+                    }
+                }
+                if !missing.is_empty() {
+                    updated.insert_str(const_insert_pos, &missing);
+                }
+            }
+        } else {
+            let mut def = String::new();
+            write_component_definition(&mut def, component);
+            updated = insert_before_first_fn_or_export(&updated, &def);
+        }
+    }
+
+    for system in systems {
+        let new_signature = format_system_signature(system, &catalog_by_id);
+        if let Some((fn_start, body_brace_start, _)) = find_rust_fn_parts(&updated, &system.fn_name)
+        {
+            let replacement = format!("{new_signature} ");
+            updated = replace_span(&updated, fn_start, body_brace_start, &replacement);
+        } else {
+            let mut stub = String::new();
+            write_system_function(&mut stub, system, &catalog_by_id);
+            updated = insert_before_init_or_export(&updated, stub.trim_end());
+        }
+    }
+
+    let mut new_init = String::from("fn init(app: &mut App) {\n");
+    for comp_name in &registered_components {
+        new_init.push_str(&format!("    app.register_component::<{comp_name}>();\n"));
+    }
+    for msg_name in &registered_messages {
+        new_init.push_str(&format!("    app.register_message::<{msg_name}>();\n"));
+    }
+    for system in systems {
+        new_init.push_str(&format_system_registration_stmt(system, &catalog_by_id));
+    }
+    new_init.push_str(&format!(
+        "    log::info(\"{mod_id}: modulo ECS inicializado\");\n"
+    ));
+    new_init.push('}');
+
+    if let Some((init_start, init_end)) = find_rust_fn_span(&updated, "init") {
+        updated = replace_span(&updated, init_start, init_end, &new_init);
+    } else if let Some(export_pos) = updated.rfind("export_mod!(") {
+        updated.insert_str(export_pos, &format!("{new_init}\n\n"));
+    } else {
+        updated.push_str(&format!("\n\n{new_init}\n\nexport_mod!(init);\n"));
+    }
+
+    if !updated.contains("export_mod!(") {
+        updated.push_str("\n\nexport_mod!(init);\n");
+    }
+
+    Ok(updated)
+}
+
 pub fn regenerate_single_system_in_source(
     full_source: &str,
     mod_id: &str,
@@ -261,7 +373,11 @@ pub fn regenerate_single_system_in_source(
     catalog.extend(native_catalog.iter().cloned());
     catalog.extend(components.iter().cloned());
 
-    let generated_fn = generate_single_system_function(system, &catalog)?;
+    let issues = validate_system_query(system, &catalog);
+    if !issues.is_empty() {
+        return Err(format!("Sistema '{}': {}", system.id, issues.join("\n")));
+    }
+
     if full_source.trim().is_empty() {
         let generated_full = RustEcsGenerator.generate_mod_source(
             mod_id,
@@ -269,53 +385,90 @@ pub fn regenerate_single_system_in_source(
             systems,
             native_catalog,
         )?;
+        let generated_fn = generate_single_system_function(system, &catalog)?;
         return Ok((generated_full, generated_fn));
     }
 
-    if let Some((start, end)) = find_rust_fn_span(full_source, &system.fn_name) {
-        let mut updated =
-            String::with_capacity(full_source.len() - (end - start) + generated_fn.len());
-        updated.push_str(&full_source[..start]);
-        updated.push_str(&generated_fn);
-        updated.push_str(&full_source[end..]);
-        let synced = sync_system_registration_in_init(&updated, system, &catalog);
-        return Ok((synced, generated_fn));
-    }
-
-    let mut updated = if let Some(export_pos) = full_source.rfind("export_mod!(") {
-        let mut buf = String::with_capacity(full_source.len() + generated_fn.len() + 4);
-        buf.push_str(&full_source[..export_pos]);
-        if !buf.ends_with("\n\n") {
-            if !buf.ends_with('\n') {
-                buf.push('\n');
-            }
-            buf.push('\n');
-        }
-        buf.push_str(&generated_fn);
-        buf.push_str("\n\n");
-        buf.push_str(&full_source[export_pos..]);
-        buf
-    } else {
-        format!("{}\n\n{}\n", full_source.trim_end(), generated_fn)
-    };
-
-    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
     let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
     for schema in &catalog {
         catalog_by_id.insert(schema.id.as_str(), schema);
     }
-    let register_stmt = format_system_registration_stmt(system, &catalog_by_id);
-    if let Some((init_start, init_end)) = find_rust_fn_span(&updated, "init")
-        && !updated[init_start..init_end].contains(&fn_name)
+
+    let mut required_imports: BTreeSet<String> = BTreeSet::new();
+    required_imports.insert("App".to_string());
+    required_imports.insert("Commands".to_string());
+    required_imports.insert("Query".to_string());
+    required_imports.insert("Res".to_string());
+    required_imports.insert("Stage".to_string());
+    required_imports.insert("Time".to_string());
+    let mut required_components: BTreeSet<String> = BTreeSet::new();
+    let mut required_messages: BTreeSet<String> = BTreeSet::new();
+
+    if system.include_entity_id {
+        required_imports.insert("EntityId".to_string());
+    }
+    if let Some(msg_ty) = resolve_system_message_type(system) {
+        required_imports.insert(msg_ty.to_string());
+        required_imports.insert("MessageReader".to_string());
+        required_imports.insert("MessageWriter".to_string());
+        required_messages.insert(msg_ty.to_string());
+    } else {
+        required_imports.insert("WorldInfo".to_string());
+    }
+    for col in &system.query {
+        let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
+            continue;
+        };
+        let struct_name = resolve_struct_name(schema);
+        if !components.iter().any(|c| c.id == schema.id) {
+            required_imports.insert(struct_name.clone());
+        }
+        required_components.insert(struct_name);
+        match col.access {
+            QueryAccessMode::With => {
+                required_imports.insert("With".to_string());
+            }
+            QueryAccessMode::Without => {
+                required_imports.insert("Without".to_string());
+            }
+            QueryAccessMode::Read | QueryAccessMode::Write => {}
+        }
+    }
+
+    let mut updated = merge_vox_mod_sdk_imports(full_source, &required_imports);
+    let updated_fn = if let Some((fn_start, body_brace_start, fn_end)) =
+        find_rust_fn_parts(&updated, &system.fn_name)
     {
-        let insert_pos = updated[init_start..init_end]
+        let new_signature = format_system_signature(system, &catalog_by_id);
+        let preserved_body = updated[body_brace_start..fn_end].to_string();
+        let replacement = format!("{new_signature} {preserved_body}");
+        updated = replace_span(&updated, fn_start, fn_end, &replacement);
+        replacement
+    } else {
+        let generated_fn = generate_single_system_function(system, &catalog)?;
+        updated = insert_before_init_or_export(&updated, &generated_fn);
+        generated_fn
+    };
+
+    updated = ensure_init_registrations(&updated, &required_components, &required_messages);
+    let synced = sync_system_registration_in_init(&updated, system, &catalog);
+    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
+    let final_source = if let Some((init_start, init_end)) = find_rust_fn_span(&synced, "init")
+        && !synced[init_start..init_end].contains(&fn_name)
+    {
+        let register_stmt = format_system_registration_stmt(system, &catalog_by_id);
+        let insert_pos = synced[init_start..init_end]
             .find("    log::info(")
             .map(|rel| init_start + rel)
             .unwrap_or_else(|| init_end.saturating_sub(1));
-        updated.insert_str(insert_pos, &register_stmt);
-    }
+        let mut with_reg = synced;
+        with_reg.insert_str(insert_pos, &register_stmt);
+        with_reg
+    } else {
+        synced
+    };
 
-    Ok((updated, generated_fn))
+    Ok((final_source, updated_fn))
 }
 
 pub fn reload_single_system_from_disk_source(
@@ -358,6 +511,10 @@ pub fn reload_single_system_from_disk_source(
 }
 
 pub fn find_rust_fn_span(source: &str, fn_name: &str) -> Option<(usize, usize)> {
+    find_rust_fn_parts(source, fn_name).map(|(start, _, end)| (start, end))
+}
+
+pub fn find_rust_fn_parts(source: &str, fn_name: &str) -> Option<(usize, usize, usize)> {
     if fn_name.is_empty() {
         return None;
     }
@@ -382,8 +539,10 @@ pub fn find_rust_fn_span(source: &str, fn_name: &str) -> Option<(usize, usize)> 
             let mut in_char = false;
             let mut in_line_comment = false;
             let mut block_comment_depth = 0usize;
+            let mut paren_depth = 0usize;
+            let mut saw_paren = false;
             let mut brace_depth = 0usize;
-            let mut opened = false;
+            let mut body_brace_start = None;
             while cursor < bytes.len() {
                 let b = bytes[cursor];
                 let next = bytes.get(cursor + 1).copied();
@@ -455,20 +614,33 @@ pub fn find_rust_fn_span(source: &str, fn_name: &str) -> Option<(usize, usize)> 
                     cursor += 1;
                     continue;
                 }
-                if b == b'{' {
-                    opened = true;
+                if body_brace_start.is_none() {
+                    if b == b'(' {
+                        saw_paren = true;
+                        paren_depth += 1;
+                    } else if b == b')' && paren_depth > 0 {
+                        paren_depth -= 1;
+                    } else if b == b'{' && (!saw_paren || paren_depth == 0) {
+                        body_brace_start = Some(cursor);
+                        brace_depth = 1;
+                    } else if b == b';' {
+                        break;
+                    }
+                } else if b == b'{' {
                     brace_depth += 1;
-                } else if b == b'}' && opened {
+                } else if b == b'}' {
                     brace_depth -= 1;
                     if brace_depth == 0 {
                         let end = cursor + 1;
-                        if source.is_char_boundary(line_start) && source.is_char_boundary(end) {
-                            return Some((line_start, end));
+                        let body_start = body_brace_start.unwrap();
+                        if source.is_char_boundary(line_start)
+                            && source.is_char_boundary(body_start)
+                            && source.is_char_boundary(end)
+                        {
+                            return Some((line_start, body_start, end));
                         }
                         return None;
                     }
-                } else if b == b';' && !opened {
-                    break;
                 }
                 cursor += 1;
             }
@@ -476,6 +648,318 @@ pub fn find_rust_fn_span(source: &str, fn_name: &str) -> Option<(usize, usize)> 
         search_from = fn_pos + needle.len();
     }
     None
+}
+
+fn find_rust_struct_span(source: &str, struct_name: &str) -> Option<(usize, usize)> {
+    if struct_name.is_empty() {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let needle = format!("struct {struct_name}");
+    let mut search_from = 0usize;
+    while let Some(rel_idx) = source[search_from..].find(&needle) {
+        let struct_pos = search_from + rel_idx;
+        let line_start = source[..struct_pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let prefix = source[line_start..struct_pos].trim();
+        let valid_prefix =
+            prefix.is_empty() || prefix == "pub" || prefix == "pub(crate)" || prefix == "pub(super)";
+        let after_pos = struct_pos + needle.len();
+        let next_char = source[after_pos..].chars().next();
+        let valid_suffix = matches!(
+            next_char,
+            Some('{') | Some(';') | Some(' ') | Some('\t') | Some('\n') | Some('\r') | Some('<')
+        );
+        if valid_prefix && valid_suffix {
+            let mut attr_start = line_start;
+            while attr_start > 0 {
+                let prev_end = attr_start - 1;
+                let prev_start = source[..prev_end].rfind('\n').map(|i| i + 1).unwrap_or(0);
+                let prev_trimmed = source[prev_start..prev_end].trim();
+                if prev_trimmed.starts_with("#[") {
+                    attr_start = prev_start;
+                } else {
+                    break;
+                }
+            }
+            let mut cursor = after_pos;
+            let mut brace_depth = 0usize;
+            let mut opened = false;
+            while cursor < bytes.len() {
+                let b = bytes[cursor];
+                if b == b'{' {
+                    opened = true;
+                    brace_depth += 1;
+                } else if b == b'}' && opened {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        return Some((attr_start, cursor + 1));
+                    }
+                } else if b == b';' && !opened {
+                    return Some((attr_start, cursor + 1));
+                }
+                cursor += 1;
+            }
+        }
+        search_from = struct_pos + needle.len();
+    }
+    None
+}
+
+fn find_rust_impl_default_span(source: &str, struct_name: &str) -> Option<(usize, usize)> {
+    let needle = format!("impl Default for {struct_name}");
+    let bytes = source.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel_idx) = source[search_from..].find(&needle) {
+        let impl_pos = search_from + rel_idx;
+        let line_start = source[..impl_pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let after_pos = impl_pos + needle.len();
+        let next_char = source[after_pos..].chars().next();
+        if matches!(
+            next_char,
+            Some('{') | Some(' ') | Some('\t') | Some('\n') | Some('\r')
+        ) {
+            let mut cursor = after_pos;
+            let mut brace_depth = 0usize;
+            let mut opened = false;
+            while cursor < bytes.len() {
+                let b = bytes[cursor];
+                if b == b'{' {
+                    opened = true;
+                    brace_depth += 1;
+                } else if b == b'}' && opened {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        return Some((line_start, cursor + 1));
+                    }
+                }
+                cursor += 1;
+            }
+        }
+        search_from = impl_pos + needle.len();
+    }
+    None
+}
+
+fn merge_vox_mod_sdk_imports(source: &str, required: &BTreeSet<String>) -> String {
+    let needle = "use vox_mod_sdk::";
+    let Some(start) = source.find(needle) else {
+        let list: Vec<String> = required.iter().cloned().collect();
+        return format!("use vox_mod_sdk::{{{}}};\n\n{source}", list.join(", "));
+    };
+    let Some(rel_semi) = source[start..].find(';') else {
+        return source.to_string();
+    };
+    let end = start + rel_semi + 1;
+    let body = source[start + needle.len()..start + rel_semi]
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}');
+    let mut merged: BTreeSet<String> = required.clone();
+    for item in body.split(',') {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() {
+            merged.insert(trimmed.to_string());
+        }
+    }
+    let list: Vec<String> = merged.into_iter().collect();
+    let replacement = format!("use vox_mod_sdk::{{{}}};", list.join(", "));
+    replace_span(source, start, end, &replacement)
+}
+
+fn ensure_init_registrations(
+    source: &str,
+    components: &BTreeSet<String>,
+    messages: &BTreeSet<String>,
+) -> String {
+    let Some((init_start, body_brace_start, init_end)) = find_rust_fn_parts(source, "init") else {
+        return source.to_string();
+    };
+    let init_slice = &source[init_start..init_end];
+    let mut missing = String::new();
+    for comp in components {
+        let stmt = format!("    app.register_component::<{comp}>();\n");
+        if !init_slice.contains(&format!("register_component::<{comp}>")) {
+            missing.push_str(&stmt);
+        }
+    }
+    for msg in messages {
+        let stmt = format!("    app.register_message::<{msg}>();\n");
+        if !init_slice.contains(&format!("register_message::<{msg}>")) {
+            missing.push_str(&stmt);
+        }
+    }
+    if missing.is_empty() {
+        return source.to_string();
+    }
+    let insert_pos = body_brace_start + 1;
+    let prefix = if source.as_bytes().get(insert_pos) == Some(&b'\n') {
+        insert_pos + 1
+    } else {
+        insert_pos
+    };
+    let mut updated = source.to_string();
+    updated.insert_str(prefix, &missing);
+    updated
+}
+
+fn collect_mod_requirements(
+    components: &[ComponentSchemaAsset],
+    systems: &[SystemSchemaAsset],
+    native_catalog: &[ComponentSchemaAsset],
+) -> Result<
+    (
+        Vec<ComponentSchemaAsset>,
+        BTreeSet<String>,
+        BTreeSet<String>,
+        BTreeSet<String>,
+    ),
+    String,
+> {
+    let mut catalog: Vec<ComponentSchemaAsset> = Vec::new();
+    catalog.extend(native_catalog.iter().cloned());
+    catalog.extend(components.iter().cloned());
+
+    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
+    for schema in &catalog {
+        catalog_by_id.insert(schema.id.as_str(), schema);
+    }
+
+    let mut errors = Vec::new();
+    for component in components {
+        let (_, total_size, _, _) = component.sorted_fields_and_layout();
+        if total_size > MAX_ECS_COMPONENT_SIZE_BYTES {
+            errors.push(format!(
+                "Componente '{}' excede {} bytes ({} bytes).",
+                component.id, MAX_ECS_COMPONENT_SIZE_BYTES, total_size
+            ));
+        }
+    }
+    for system in systems {
+        for issue in validate_system_query(system, &catalog) {
+            errors.push(format!("Sistema '{}': {}", system.id, issue));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    let mut imports: BTreeSet<String> = BTreeSet::new();
+    for base in [
+        "export_mod",
+        "log",
+        "App",
+        "Commands",
+        "Component",
+        "Pod",
+        "Query",
+        "Res",
+        "Stage",
+        "Time",
+        "Zeroable",
+    ] {
+        imports.insert(base.to_string());
+    }
+
+    let mut registered_components: BTreeSet<String> = BTreeSet::new();
+    let mut registered_messages: BTreeSet<String> = BTreeSet::new();
+
+    for component in components {
+        registered_components.insert(resolve_struct_name(component));
+        for field in &component.fields {
+            if field.kind == ComponentFieldKind::Bool {
+                imports.insert("VoxBool".to_string());
+            }
+        }
+    }
+    for system in systems {
+        if system.include_entity_id {
+            imports.insert("EntityId".to_string());
+        }
+        if let Some(msg_ty) = resolve_system_message_type(system) {
+            imports.insert(msg_ty.to_string());
+            imports.insert("MessageReader".to_string());
+            imports.insert("MessageWriter".to_string());
+            registered_messages.insert(msg_ty.to_string());
+        } else {
+            imports.insert("WorldInfo".to_string());
+        }
+        for col in &system.query {
+            let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
+                continue;
+            };
+            let struct_name = resolve_struct_name(schema);
+            if !components.iter().any(|c| c.id == schema.id) {
+                imports.insert(struct_name.clone());
+            }
+            registered_components.insert(struct_name);
+            match col.access {
+                QueryAccessMode::With => {
+                    imports.insert("With".to_string());
+                }
+                QueryAccessMode::Without => {
+                    imports.insert("Without".to_string());
+                }
+                QueryAccessMode::Read | QueryAccessMode::Write => {}
+            }
+        }
+    }
+
+    Ok((catalog, imports, registered_components, registered_messages))
+}
+
+fn replace_span(source: &str, start: usize, end: usize, replacement: &str) -> String {
+    let mut out = String::with_capacity(source.len() - (end - start) + replacement.len());
+    out.push_str(&source[..start]);
+    out.push_str(replacement);
+    out.push_str(&source[end..]);
+    out
+}
+
+fn trim_trailing_newlines(source: &str, mut end: usize) -> usize {
+    let bytes = source.as_bytes();
+    while end < bytes.len() && (bytes[end] == b'\n' || bytes[end] == b'\r') {
+        end += 1;
+    }
+    end
+}
+
+fn insert_before_first_fn_or_export(source: &str, snippet: &str) -> String {
+    let pos = source
+        .find("\nfn ")
+        .map(|i| i + 1)
+        .or_else(|| source.rfind("export_mod!("))
+        .unwrap_or(source.len());
+    let mut out = String::with_capacity(source.len() + snippet.len() + 4);
+    out.push_str(&source[..pos]);
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(snippet.trim_end());
+    out.push_str("\n\n");
+    out.push_str(&source[pos..]);
+    out
+}
+
+fn insert_before_init_or_export(source: &str, snippet: &str) -> String {
+    let pos = find_rust_fn_span(source, "init")
+        .map(|(start, _)| start)
+        .or_else(|| source.rfind("export_mod!("))
+        .unwrap_or(source.len());
+    let mut out = String::with_capacity(source.len() + snippet.len() + 4);
+    out.push_str(&source[..pos]);
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(snippet.trim_end());
+    out.push_str("\n\n");
+    out.push_str(&source[pos..]);
+    out
 }
 
 pub fn format_native_system_signature_preview(
@@ -780,35 +1264,37 @@ pub fn format_system_registration_stmt(
     }
 }
 
-fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset) {
+fn format_component_enum_consts(component: &ComponentSchemaAsset) -> Vec<String> {
     let struct_name = resolve_struct_name(component);
     let struct_upper = struct_name.to_uppercase();
-
+    let mut lines = Vec::new();
     for field in &component.fields {
         if field.kind == ComponentFieldKind::Enum {
             let field_upper = sanitize_rust_ident(&field.name, "field").to_uppercase();
             for (idx, variant) in field.enum_variants.iter().enumerate() {
                 let variant_upper = sanitize_rust_ident(variant, "VARIANT").to_uppercase();
-                out.push_str(&format!(
+                lines.push(format!(
                     "pub const {struct_upper}_{field_upper}_{variant_upper}: u32 = {idx};\n"
                 ));
             }
         }
     }
+    lines
+}
 
+fn format_component_struct_only(component: &ComponentSchemaAsset) -> String {
+    let struct_name = resolve_struct_name(component);
     if component.is_tag || component.fields.is_empty() {
-        out.push_str("#[repr(C)]\n");
-        out.push_str("#[derive(Clone, Copy, Default, Pod, Zeroable, Component)]\n");
-        out.push_str(&format!("#[component(name = \"{}\")]\n", component.id));
-        out.push_str(&format!("pub struct {struct_name};\n\n"));
-        return;
+        return format!(
+            "#[repr(C)]\n#[derive(Clone, Copy, Default, Pod, Zeroable, Component)]\n#[component(name = \"{}\")]\npub struct {struct_name};",
+            component.id
+        );
     }
-
     let (ordered, _, _, trailing_pad) = component.sorted_fields_and_layout();
-    out.push_str("#[repr(C)]\n");
-    out.push_str("#[derive(Clone, Copy, Pod, Zeroable, Component)]\n");
-    out.push_str(&format!("#[component(name = \"{}\")]\n", component.id));
-    out.push_str(&format!("pub struct {struct_name} {{\n"));
+    let mut out = format!(
+        "#[repr(C)]\n#[derive(Clone, Copy, Pod, Zeroable, Component)]\n#[component(name = \"{}\")]\npub struct {struct_name} {{\n",
+        component.id
+    );
     for field in &ordered {
         let field_name = sanitize_rust_ident(&field.name, "field");
         out.push_str(&format!(
@@ -819,11 +1305,17 @@ fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset
     if trailing_pad > 0 {
         out.push_str(&format!("    pub _pad: [u8; {trailing_pad}],\n"));
     }
-    out.push_str("}\n\n");
+    out.push('}');
+    out
+}
 
-    out.push_str(&format!("impl Default for {struct_name} {{\n"));
-    out.push_str("    fn default() -> Self {\n");
-    out.push_str("        Self {\n");
+fn format_component_default_impl(component: &ComponentSchemaAsset) -> Option<String> {
+    if component.is_tag || component.fields.is_empty() {
+        return None;
+    }
+    let struct_name = resolve_struct_name(component);
+    let (ordered, _, _, trailing_pad) = component.sorted_fields_and_layout();
+    let mut out = format!("impl Default for {struct_name} {{\n    fn default() -> Self {{\n        Self {{\n");
     for field in &ordered {
         let field_name = sanitize_rust_ident(&field.name, "field");
         let default_expr = format_field_default_expr(field);
@@ -832,28 +1324,35 @@ fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset
     if trailing_pad > 0 {
         out.push_str(&format!("            _pad: [0u8; {trailing_pad}],\n"));
     }
-    out.push_str("        }\n");
-    out.push_str("    }\n");
-    out.push_str("}\n\n");
+    out.push_str("        }\n    }\n}");
+    Some(out)
 }
 
-fn write_system_function(
-    out: &mut String,
+fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset) {
+    for line in format_component_enum_consts(component) {
+        out.push_str(&line);
+    }
+    out.push_str(&format_component_struct_only(component));
+    out.push_str("\n\n");
+    if let Some(default_impl) = format_component_default_impl(component) {
+        out.push_str(&default_impl);
+        out.push_str("\n\n");
+    }
+}
+
+fn format_system_signature(
     system: &SystemSchemaAsset,
     catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
-) {
+) -> String {
     let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
     let mut query_types: Vec<String> = Vec::new();
-    let mut query_bindings: Vec<String> = Vec::new();
     let mut filter_types: Vec<String> = Vec::new();
-    let mut has_mutable_col = false;
 
     if system.include_entity_id {
         query_types.push("EntityId".to_string());
-        query_bindings.push("entity".to_string());
     }
 
-    for (idx, col) in system.query.iter().enumerate() {
+    for col in &system.query {
         let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
             continue;
         };
@@ -861,22 +1360,9 @@ fn write_system_function(
         match col.access {
             QueryAccessMode::Read => {
                 query_types.push(format!("&'static {struct_name}"));
-                let binding = if col.binding.trim().is_empty() {
-                    format!("col_{idx}")
-                } else {
-                    sanitize_rust_ident(&col.binding, "item")
-                };
-                query_bindings.push(binding);
             }
             QueryAccessMode::Write => {
-                has_mutable_col = true;
                 query_types.push(format!("&'static mut {struct_name}"));
-                let binding = if col.binding.trim().is_empty() {
-                    format!("col_{idx}")
-                } else {
-                    sanitize_rust_ident(&col.binding, "item")
-                };
-                query_bindings.push(binding);
             }
             QueryAccessMode::With => {
                 filter_types.push(format!("With<{struct_name}>"));
@@ -895,7 +1381,7 @@ fn write_system_function(
         format!("Query<'_, {query_tuple}, {filter_tuple}>")
     };
 
-    out.push_str(&format!("fn {fn_name}(\n"));
+    let mut out = format!("fn {fn_name}(\n");
     out.push_str(&format!("    mut query: {query_param_type},\n"));
     out.push_str("    mut commands: Commands,\n");
     if let Some(msg_ty) = resolve_system_message_type(system) {
@@ -906,7 +1392,50 @@ fn write_system_function(
         out.push_str("    time: Res<Time>,\n");
         out.push_str("    world: Res<WorldInfo>,\n");
     }
-    out.push_str(") {\n");
+    out.push(')');
+    out
+}
+
+fn write_system_function(
+    out: &mut String,
+    system: &SystemSchemaAsset,
+    catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
+) {
+    let mut query_bindings: Vec<String> = Vec::new();
+    let mut has_mutable_col = false;
+
+    if system.include_entity_id {
+        query_bindings.push("entity".to_string());
+    }
+
+    for (idx, col) in system.query.iter().enumerate() {
+        if !catalog_by_id.contains_key(col.component.as_str()) {
+            continue;
+        }
+        match col.access {
+            QueryAccessMode::Read => {
+                let binding = if col.binding.trim().is_empty() {
+                    format!("col_{idx}")
+                } else {
+                    sanitize_rust_ident(&col.binding, "item")
+                };
+                query_bindings.push(binding);
+            }
+            QueryAccessMode::Write => {
+                has_mutable_col = true;
+                let binding = if col.binding.trim().is_empty() {
+                    format!("col_{idx}")
+                } else {
+                    sanitize_rust_ident(&col.binding, "item")
+                };
+                query_bindings.push(binding);
+            }
+            QueryAccessMode::With | QueryAccessMode::Without => {}
+        }
+    }
+
+    out.push_str(&format_system_signature(system, catalog_by_id));
+    out.push_str(" {\n");
 
     if resolve_system_message_type(system).is_some() {
         out.push_str("    let _ = (&mut commands, &reader, &mut writer, &time);\n");
@@ -1334,5 +1863,147 @@ mod tests {
         .expect("recarregar sistema");
         assert!(reloaded.contains("let _ = 42;"));
         assert!(reloaded.contains("let _ = 99;"));
+    }
+
+    #[test]
+    fn regenerate_single_system_updates_signature_and_preserves_user_body() {
+        let original = r#"use vox_mod_sdk::{App, Commands, Component, MessageReader, MessageWriter, Pod, Query, Res, Stage, Time, Zeroable, voxel, BlockBrokenMessage, INVALID_BLOCK_ID};
+
+const USER_CONST: i32 = 42;
+
+fn cacto_block_break_system(
+    mut query: Query<'_, ()>,
+    mut commands: Commands,
+    reader: MessageReader<BlockBrokenMessage>,
+    mut writer: MessageWriter<BlockBrokenMessage>,
+    time: Res<Time>,
+) {
+    let _ = (&mut query, &mut writer, &time, USER_CONST, INVALID_BLOCK_ID);
+    let _ = voxel::get_block(0, 0, 0);
+}
+
+fn init(app: &mut App) {
+    app.register_message::<BlockBrokenMessage>();
+    app.on_event::<BlockBrokenMessage>().for_block("core:grama").run(cacto_block_break_system);
+    log::info("core: modulo ECS inicializado");
+}
+
+export_mod!(init);
+"#;
+
+        let mut sys = SystemSchemaAsset::default_new("core", "cacto_block_break");
+        sys.fn_name = "cacto_block_break_system".to_string();
+        sys.stage = SystemStageSpec::PostFixed;
+        sys.message_read = Some("vox:block_broken".to_string());
+        sys.query = vec![QueryColumnSpec {
+            component: "vox:voxel_position".to_string(),
+            access: QueryAccessMode::Read,
+            binding: "position".to_string(),
+        }];
+        sys.event_filters = vec![crate::ecs_model::EventFilterSpec {
+            kind: EventFilterKind::Block,
+            values: vec!["core:cactus_bottom".to_string()],
+        }];
+
+        let (updated, updated_fn) = regenerate_single_system_in_source(
+            original,
+            "core",
+            &sys,
+            &[],
+            &[sys.clone()],
+            &native_component_catalog(),
+        )
+        .expect("regenerar sistema preservando corpo");
+
+        assert!(updated_fn.contains("&'static VoxelPosition"));
+        assert!(updated_fn.contains("voxel::get_block(0, 0, 0)"));
+        assert!(updated.contains("USER_CONST"));
+        assert!(updated.contains("INVALID_BLOCK_ID"));
+        assert!(updated.contains("VoxelPosition"));
+        assert!(updated.contains(".for_block(\"core:cactus_bottom\").run(cacto_block_break_system);"));
+        assert!(updated.contains("app.register_component::<VoxelPosition>();"));
+    }
+
+    #[test]
+    fn regenerate_full_mod_preserves_bodies_helpers_constants_and_updates_boilerplate() {
+        let original = r#"use vox_mod_sdk::{App, Commands, Component, Pod, Query, Res, Stage, Time, WorldInfo, Zeroable, export_mod, log, voxel};
+
+const MY_CUSTOM_CONST: f32 = 9.5;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "core:torch_fuel")]
+pub struct TorchFuel {
+    pub remaining: f32,
+}
+
+impl Default for TorchFuel {
+    fn default() -> Self {
+        Self { remaining: 10.0f32 }
+    }
+}
+
+fn torch_fuel_tick_system(
+    mut query: Query<'_, &'static mut TorchFuel>,
+    mut commands: Commands,
+    time: Res<Time>,
+    world: Res<WorldInfo>,
+) {
+    let _ = (&mut commands, &time, &world);
+    let _ = my_helper(MY_CUSTOM_CONST);
+}
+
+fn my_helper(value: f32) -> f32 {
+    value * 2.0
+}
+
+fn init(app: &mut App) {
+    app.register_component::<TorchFuel>();
+    app.add_system(Stage::FixedSlow, torch_fuel_tick_system);
+    log::info("core: modulo ECS inicializado");
+}
+
+export_mod!(init);
+"#;
+
+        let mut comp = ComponentSchemaAsset::default_new("core", "torch_fuel");
+        comp.struct_name = "TorchFuel".to_string();
+        comp.fields = vec![
+            ComponentFieldSpec::default_new("remaining".to_string(), ComponentFieldKind::F32),
+            ComponentFieldSpec::default_new("capacity".to_string(), ComponentFieldKind::F32),
+        ];
+
+        let mut existing_sys = SystemSchemaAsset::default_new("core", "torch_fuel_tick");
+        existing_sys.fn_name = "torch_fuel_tick_system".to_string();
+        existing_sys.stage = SystemStageSpec::FixedSlow;
+        existing_sys.include_entity_id = true;
+        existing_sys.query = vec![QueryColumnSpec {
+            component: comp.id.clone(),
+            access: QueryAccessMode::Write,
+            binding: "fuel".to_string(),
+        }];
+
+        let mut new_sys = SystemSchemaAsset::default_new("core", "on_break");
+        new_sys.fn_name = "on_break_system".to_string();
+        new_sys.stage = SystemStageSpec::PostFixed;
+        new_sys.message_read = Some("vox:block_broken".to_string());
+
+        let updated = regenerate_mod_source_preserving_user_code(
+            original,
+            "core",
+            &[comp],
+            &[existing_sys, new_sys],
+            &native_component_catalog(),
+        )
+        .expect("regenerar modulo completo preservando codigo");
+
+        assert!(updated.contains("const MY_CUSTOM_CONST: f32 = 9.5;"));
+        assert!(updated.contains("fn my_helper(value: f32) -> f32"));
+        assert!(updated.contains("let _ = my_helper(MY_CUSTOM_CONST);"));
+        assert!(updated.contains("voxel"));
+        assert!(updated.contains("pub capacity: f32,"));
+        assert!(updated.contains("EntityId, &'static mut TorchFuel"));
+        assert!(updated.contains("fn on_break_system("));
+        assert!(updated.contains("app.on_event::<BlockBrokenMessage>().run(on_break_system);"));
     }
 }
