@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "core:bat_flight_ai",
+  "struct_name": "FlightAi",
+  "display_name": "FlightAi",
+  "category": "Geral",
+  "is_tag": false,
+  "allowed_targets": [
+    "mob"
+  ],
+  "fields": [
+    {
+      "name": "target_altitude",
+      "kind": "f32",
+      "default": 148.0
+    },
+    {
+      "name": "heading_yaw",
+      "kind": "f32",
+      "default": 0.0
+    },
+    {
+      "name": "retarget_timer",
+      "kind": "f32",
+      "default": 0.0
+    },
+    {
+      "name": "cruise_speed",
+      "kind": "f32",
+      "default": 3.6
+    },
+    {
+      "name": "min_height",
+      "kind": "f32",
+      "default": 3.0
+    },
+    {
+      "name": "max_height",
+      "kind": "f32",
+      "default": 10.0
+    },
+    {
+      "name": "flap_phase",
+      "kind": "f32",
+      "default": 0.0
+    },
+    {
+      "name": "mode",
+      "kind": "i32",
+      "default": 1
+    }
+  ]
+}

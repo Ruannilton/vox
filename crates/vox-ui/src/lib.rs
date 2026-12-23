@@ -7,7 +7,9 @@ use winit::event::WindowEvent;
 use winit::window::Window;
 
 pub use backend::UiBackend;
-pub use translator::{make_icon_rect, make_solid_rect, translate_egui_meshes};
+pub use translator::{
+    icon_array_texture_id, make_icon_rect, make_solid_rect, translate_egui_meshes,
+};
 pub use types::{
     DEFAULT_MAX_ELEMENTS, FLAG_ICON_ARRAY, FLAG_TEXTURED, FLAG_TRIANGLE, UiElement, UiError,
     UiPushConstants, UiRenderInfo, UiSetup, VramAllocCallback, VramFreeCallback,

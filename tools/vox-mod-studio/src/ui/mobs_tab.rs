@@ -382,6 +382,11 @@ pub fn render_mobs_tab(
                         this.mark_project_dirty();
                         this.mob_preview_dirty = true;
                         this.sync_mob_controls(window, cx);
+                        this.sync_active_tab_attachments(window, cx);
+                        this.mob_name_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .focus(window, cx);
                         cx.notify();
                     },
                     |this, idx, window, cx| {
@@ -452,6 +457,32 @@ pub fn render_mobs_tab(
                                     },
                                     cx,
                                 ))
+                                .child(
+                                    Button::new("mob-save-item")
+                                        .label("Salvar item")
+                                        .h(px(28.0))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.save_collection_item(
+                                                ListCollectionKind::Mobs,
+                                                this.selected_mob_index,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("mob-revert-item")
+                                        .label("Desfazer")
+                                        .h(px(28.0))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.revert_collection_item(
+                                                ListCollectionKind::Mobs,
+                                                this.selected_mob_index,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
                                 .child(
                                     Button::new("mob-import-bbmodel")
                                         .label("Importar .bbmodel…")
@@ -716,6 +747,32 @@ pub fn render_mobs_tab(
                             .flex()
                             .flex_col()
                             .gap(px(SPACE_2))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(SPACE_1))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(studio_muted())
+                                                    .child("Nome"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(studio_muted())
+                                                    .child("Enter para renomear"),
+                                            ),
+                                    )
+                                    .child(Input::new(&app.mob_name_input)),
+                            )
                             .child(
                                 div()
                                     .flex()

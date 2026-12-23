@@ -237,6 +237,14 @@ fn render_ecs_components_catalog(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(SPACE_2))
+                                .child(
+                                    Button::new("ecs-sync-comps-code")
+                                        .label("Atualizar código ECS")
+                                        .h(px(28.0))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.sync_ecs_components_to_code_action(window, cx);
+                                        })),
+                                )
                                 .when(selected_comp.is_some() && !is_local, |el| {
                                     el.child(
                                         Button::new("ecs-dup-to-mod")

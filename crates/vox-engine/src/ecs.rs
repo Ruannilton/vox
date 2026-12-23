@@ -504,12 +504,7 @@ impl EcsWorld {
                     GLFW_KEY_E => {
                         self.world.trigger(SpawnMobAction);
                     }
-                    GLFW_KEY_TAB => {
-                        self.world.trigger(CycleSelectedBlockAction {
-                            delta: 1,
-                            from_mouse_wheel: false,
-                        });
-                    }
+                    GLFW_KEY_TAB => actions.toggle_selector_modal = true,
                     _ => {}
                 },
                 (EventType::KeyRelease, EventPayload::Key(key)) => {
@@ -912,8 +907,19 @@ impl EcsWorld {
     }
 
     pub fn configure_mob_species(&mut self, assets: &VoxelAssets) {
-        self.world
-            .insert_resource(MobSpeciesCatalog::from_assets(assets));
+        let catalog = MobSpeciesCatalog::from_assets(assets);
+        let current_species = self
+            .world
+            .resource::<GameplayState>()
+            .manager
+            .selected_mob_species;
+        if catalog.get(current_species).is_none() {
+            self.world
+                .resource_mut::<GameplayState>()
+                .manager
+                .set_selected_mob_species(MOB_SPECIES_HERBIVORE_ID);
+        }
+        self.world.insert_resource(catalog);
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         self.world
@@ -958,6 +964,44 @@ impl EcsWorld {
             .resource::<GameplayState>()
             .manager
             .selected_block
+    }
+
+    pub fn set_selected_block(&mut self, block_id: u32) {
+        if block_id == 0 {
+            return;
+        }
+        self.world
+            .resource_mut::<GameplayState>()
+            .manager
+            .set_selected_block(block_id);
+        self.world
+            .resource_mut::<InterpolatedRenderPose>()
+            .selected_block = block_id;
+    }
+
+    pub fn selected_mob_species(&self) -> u16 {
+        self.world
+            .resource::<GameplayState>()
+            .manager
+            .selected_mob_species
+    }
+
+    pub fn set_selected_mob_species(&mut self, species_id: u16) {
+        if self
+            .world
+            .resource::<MobSpeciesCatalog>()
+            .get(species_id)
+            .is_some()
+        {
+            self.world
+                .resource_mut::<GameplayState>()
+                .manager
+                .set_selected_mob_species(species_id);
+        }
+    }
+
+    pub fn mob_species_catalog(&self) -> &MobSpeciesCatalog {
+        self.world.resource::<MobSpeciesCatalog>()
     }
 
     pub fn collect_dynamic_voxel_lights(
@@ -1126,7 +1170,11 @@ fn on_spawn_mob_action(
     if existing_mobs.iter().count() >= crate::voxel_types::MAX_MOB_PROXY_INSTANCES {
         return;
     }
-    let Some(spec) = catalog.get(MOB_SPECIES_HERBIVORE_ID) else {
+    let selected_species_id = gameplay_state.manager.selected_mob_species;
+    let Some(spec) = catalog
+        .get(selected_species_id)
+        .or_else(|| catalog.get(MOB_SPECIES_HERBIVORE_ID))
+    else {
         return;
     };
 
@@ -1291,6 +1339,12 @@ fn player_movement_system(
     let Ok((mut player, camera_rig, mut velocity)) = query.single_mut() else {
         return;
     };
+    if input.ui_capture_keyboard {
+        velocity.linear.x = 0.0;
+        velocity.linear.z = 0.0;
+        player.desired_velocity_xz = [0.0, 0.0];
+        return;
+    }
 
     let mut speed = PLAYER_WALK_SPEED;
     if input.is_pressed(GLFW_KEY_LEFT_SHIFT) {
@@ -1651,5 +1705,81 @@ mod tests {
                 .unwrap()
                 .pending_jump
         );
+    }
+
+    #[test]
+    fn test_tab_toggles_selector_even_when_ui_captures_keyboard() {
+        let mut ecs = EcsWorld::new();
+        let mut events = EventBus::new(false, None, false, PathBuf::from("."));
+
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_TAB,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+        let actions_open = ecs.ingest_event_bus(&mut events, false, false);
+        assert!(actions_open.toggle_selector_modal);
+
+        events.push_now(
+            EventType::KeyPress,
+            EventPayload::Key(KeyPayload {
+                key: GLFW_KEY_TAB,
+                scancode: 0,
+                duration: -1.0,
+            }),
+        );
+        let actions_close = ecs.ingest_event_bus(&mut events, true, true);
+        assert!(actions_close.toggle_selector_modal);
+    }
+
+    #[test]
+    fn test_player_movement_zeroed_when_ui_captures_keyboard() {
+        let mut ecs = EcsWorld::new();
+        let player_entity = spawn_test_player(&mut ecs, Vec3::new(0.0, 40.0, 0.0));
+        {
+            let mut input = ecs.world.resource_mut::<InputState>();
+            input.pressed_keys.insert(GLFW_KEY_W);
+            input.ui_capture_keyboard = true;
+        }
+        ecs.pre_fixed_schedule.run(&mut ecs.world);
+        let controller = ecs.world.get::<PlayerController>(player_entity).unwrap();
+        assert_eq!(controller.desired_velocity_xz, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn test_set_selected_block_ignores_air_and_updates_pose() {
+        let mut ecs = EcsWorld::new();
+        ecs.set_selected_block(7);
+        assert_eq!(ecs.selected_block(), 7);
+        assert_eq!(ecs.render_pose().selected_block, 7);
+        ecs.set_selected_block(0);
+        assert_eq!(ecs.selected_block(), 7);
+    }
+
+    #[test]
+    fn test_selected_mob_species_updates_gameplay_state() {
+        let mut ecs = EcsWorld::new();
+        let mut assets = VoxelAssets::default();
+        assets.mob_species.push(vox_vpack::VpackMobSpecies {
+            species_name: "core:herbivore_pilot".to_owned(),
+            json_source: r#"{"rig":"herbivore_pilot"}"#.to_owned(),
+        });
+        assets.mob_species.push(vox_vpack::VpackMobSpecies {
+            species_name: "core:morcego".to_owned(),
+            json_source: r#"{"rig":"morcego"}"#.to_owned(),
+        });
+        ecs.configure_mob_species(&assets);
+        assert_eq!(ecs.mob_species_catalog().species().len(), 2);
+        ecs.set_selected_mob_species(1);
+        assert_eq!(ecs.selected_mob_species(), 1);
+        ecs.set_selected_mob_species(99);
+        assert_eq!(ecs.selected_mob_species(), 1);
+        ecs.world.trigger(SpawnMobAction);
+        let mut mob_query = ecs.world.query::<&MobSpeciesId>();
+        let spawned: Vec<u16> = mob_query.iter(&ecs.world).map(|id| id.0).collect();
+        assert_eq!(spawned, vec![1]);
     }
 }

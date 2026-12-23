@@ -274,49 +274,7 @@ pub fn regenerate_mod_source_preserving_user_code(
     }
 
     let mut updated = merge_vox_mod_sdk_imports(full_source, &imports);
-
-    for component in components {
-        let struct_name = resolve_struct_name(component);
-        let enum_consts = format_component_enum_consts(component);
-        if let Some((struct_start, struct_end)) = find_rust_struct_span(&updated, &struct_name) {
-            let new_struct = format_component_struct_only(component);
-            updated = replace_span(&updated, struct_start, struct_end, &new_struct);
-
-            let new_default = format_component_default_impl(component);
-            if let Some((impl_start, impl_end)) = find_rust_impl_default_span(&updated, &struct_name)
-            {
-                if let Some(default_code) = new_default {
-                    updated = replace_span(&updated, impl_start, impl_end, &default_code);
-                } else {
-                    let remove_end = trim_trailing_newlines(&updated, impl_end);
-                    updated = replace_span(&updated, impl_start, remove_end, "");
-                }
-            } else if let Some(default_code) = new_default
-                && let Some((_, new_struct_end)) = find_rust_struct_span(&updated, &struct_name)
-            {
-                let insert_text = format!("\n\n{default_code}");
-                updated.insert_str(new_struct_end, &insert_text);
-            }
-
-            if !enum_consts.is_empty()
-                && let Some((const_insert_pos, _)) = find_rust_struct_span(&updated, &struct_name)
-            {
-                let mut missing = String::new();
-                for line in enum_consts {
-                    if !updated.contains(line.trim()) {
-                        missing.push_str(&line);
-                    }
-                }
-                if !missing.is_empty() {
-                    updated.insert_str(const_insert_pos, &missing);
-                }
-            }
-        } else {
-            let mut def = String::new();
-            write_component_definition(&mut def, component);
-            updated = insert_before_first_fn_or_export(&updated, &def);
-        }
-    }
+    updated = sync_components_in_source(&updated, components);
 
     for system in systems {
         let new_signature = format_system_signature(system, &catalog_by_id);
@@ -359,6 +317,82 @@ pub fn regenerate_mod_source_preserving_user_code(
     }
 
     Ok(updated)
+}
+
+pub fn sync_ecs_components_in_source(
+    full_source: &str,
+    mod_id: &str,
+    components: &[ComponentSchemaAsset],
+    systems: &[SystemSchemaAsset],
+    native_catalog: &[ComponentSchemaAsset],
+) -> Result<String, String> {
+    if full_source.trim().is_empty() {
+        return RustEcsGenerator.generate_mod_source(mod_id, components, systems, native_catalog);
+    }
+    let mut required_imports: BTreeSet<String> = BTreeSet::new();
+    required_imports.insert("Component".to_string());
+    required_imports.insert("Pod".to_string());
+    required_imports.insert("Zeroable".to_string());
+    let mut required_components: BTreeSet<String> = BTreeSet::new();
+    for component in components {
+        required_components.insert(resolve_struct_name(component));
+        for field in &component.fields {
+            if field.kind == ComponentFieldKind::Bool {
+                required_imports.insert("VoxBool".to_string());
+            }
+        }
+    }
+    let mut updated = merge_vox_mod_sdk_imports(full_source, &required_imports);
+    updated = sync_components_in_source(&updated, components);
+    updated = ensure_init_registrations(&updated, &required_components, &BTreeSet::new());
+    Ok(updated)
+}
+
+fn sync_components_in_source(source: &str, components: &[ComponentSchemaAsset]) -> String {
+    let mut updated = source.to_string();
+    for component in components {
+        let struct_name = resolve_struct_name(component);
+        let enum_consts = format_component_enum_consts(component);
+        if let Some((struct_start, struct_end)) = find_rust_struct_span(&updated, &struct_name) {
+            let new_struct = format_component_struct_only(component);
+            updated = replace_span(&updated, struct_start, struct_end, &new_struct);
+
+            let new_default = format_component_default_impl(component);
+            if let Some((impl_start, impl_end)) = find_rust_impl_default_span(&updated, &struct_name)
+            {
+                if let Some(default_code) = new_default {
+                    updated = replace_span(&updated, impl_start, impl_end, &default_code);
+                } else {
+                    let remove_end = trim_trailing_newlines(&updated, impl_end);
+                    updated = replace_span(&updated, impl_start, remove_end, "");
+                }
+            } else if let Some(default_code) = new_default
+                && let Some((_, new_struct_end)) = find_rust_struct_span(&updated, &struct_name)
+            {
+                let insert_text = format!("\n\n{default_code}");
+                updated.insert_str(new_struct_end, &insert_text);
+            }
+
+            if !enum_consts.is_empty()
+                && let Some((const_insert_pos, _)) = find_rust_struct_span(&updated, &struct_name)
+            {
+                let mut missing = String::new();
+                for line in enum_consts {
+                    if !updated.contains(line.trim()) {
+                        missing.push_str(&line);
+                    }
+                }
+                if !missing.is_empty() {
+                    updated.insert_str(const_insert_pos, &missing);
+                }
+            }
+        } else {
+            let mut def = String::new();
+            write_component_definition(&mut def, component);
+            updated = insert_before_first_fn_or_export(&updated, &def);
+        }
+    }
+    updated
 }
 
 pub fn regenerate_single_system_in_source(
@@ -435,7 +469,20 @@ pub fn regenerate_single_system_in_source(
         }
     }
 
+    for component in components {
+        required_imports.insert("Component".to_string());
+        required_imports.insert("Pod".to_string());
+        required_imports.insert("Zeroable".to_string());
+        required_components.insert(resolve_struct_name(component));
+        for field in &component.fields {
+            if field.kind == ComponentFieldKind::Bool {
+                required_imports.insert("VoxBool".to_string());
+            }
+        }
+    }
+
     let mut updated = merge_vox_mod_sdk_imports(full_source, &required_imports);
+    updated = sync_components_in_source(&updated, components);
     let updated_fn = if let Some((fn_start, body_brace_start, fn_end)) =
         find_rust_fn_parts(&updated, &system.fn_name)
     {
@@ -2005,5 +2052,61 @@ export_mod!(init);
         assert!(updated.contains("EntityId, &'static mut TorchFuel"));
         assert!(updated.contains("fn on_break_system("));
         assert!(updated.contains("app.on_event::<BlockBrokenMessage>().run(on_break_system);"));
+    }
+
+    #[test]
+    fn regenerate_adds_new_component_flight_ai_in_both_single_and_full_modes() {
+        let original = r#"use vox_mod_sdk::{App, Commands, Component, Pod, Query, Res, Stage, Time, WorldInfo, Zeroable, export_mod, log};
+
+fn tick_system(
+    mut query: Query<'_, ()>,
+    mut commands: Commands,
+    time: Res<Time>,
+    world: Res<WorldInfo>,
+) {
+    let _ = (&mut query, &mut commands, &time, &world);
+}
+
+fn init(app: &mut App) {
+    app.add_system(Stage::FixedSlow, tick_system);
+    log::info("core: modulo ECS inicializado");
+}
+
+export_mod!(init);
+"#;
+
+        let mut flight = ComponentSchemaAsset::default_new("core", "bat_flight_ai");
+        flight.struct_name = "FlightAi".to_string();
+        flight.fields = vec![
+            ComponentFieldSpec::default_new("target_altitude".to_string(), ComponentFieldKind::F32),
+            ComponentFieldSpec::default_new("mode".to_string(), ComponentFieldKind::I32),
+        ];
+        let mut sys = SystemSchemaAsset::default_new("core", "tick");
+        sys.fn_name = "tick_system".to_string();
+
+        let (single_updated, _) = regenerate_single_system_in_source(
+            original,
+            "core",
+            &sys,
+            &[flight.clone()],
+            &[sys.clone()],
+            &native_component_catalog(),
+        )
+        .expect("single mode sync component");
+        assert!(single_updated.contains("pub struct FlightAi {"));
+        assert!(single_updated.contains("impl Default for FlightAi"));
+        assert!(single_updated.contains("app.register_component::<FlightAi>();"));
+
+        let full_updated = regenerate_mod_source_preserving_user_code(
+            original,
+            "core",
+            &[flight],
+            &[sys],
+            &native_component_catalog(),
+        )
+        .expect("full mode sync component");
+        assert!(full_updated.contains("pub struct FlightAi {"));
+        assert!(full_updated.contains("impl Default for FlightAi"));
+        assert!(full_updated.contains("app.register_component::<FlightAi>();"));
     }
 }

@@ -13,7 +13,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::voxapp::VoxApp;
@@ -37,7 +37,7 @@ impl ApplicationHandler for VoxApp {
         self.spawn_player(&engine_state);
 
         if self.cli.replay_path.is_none() {
-            self.cursor_capture_desired = !self.ui_hud.mode_active();
+            self.cursor_capture_desired = !self.ui_hud.ui_blocking_input();
             self.cursor_captured =
                 apply_cursor_capture(&engine_state.window, self.cursor_capture_desired);
         }
@@ -63,7 +63,13 @@ impl ApplicationHandler for VoxApp {
                 | WindowEvent::MouseInput { .. }
                 | WindowEvent::MouseWheel { .. }
         );
+        let is_tab_key = matches!(
+            &event,
+            WindowEvent::KeyboardInput { event: key_event, .. }
+                if key_event.physical_key == PhysicalKey::Code(KeyCode::Tab)
+        );
         if (!self.cursor_captured || !is_pointer_event)
+            && !is_tab_key
             && let Some(engine_state) = self.engine_state.as_mut()
         {
             let window = &engine_state.window;
@@ -100,7 +106,7 @@ impl ApplicationHandler for VoxApp {
         if let DeviceEvent::MouseMotion { delta } = event
             && self.window_focused
             && self.cursor_captured
-            && !self.ui_hud.mode_active()
+            && !self.ui_hud.ui_blocking_input()
             && !self.events.is_replay_active()
             && self.cli.replay_path.is_none()
         {
@@ -208,7 +214,7 @@ impl VoxApp {
             && let Some(engine_state) = self.engine_state.as_ref()
         {
             let window = &engine_state.window;
-            let should_capture = focused && self.cursor_capture_desired && !self.ui_hud.mode_active();
+            let should_capture = focused && self.cursor_capture_desired && !self.ui_hud.ui_blocking_input();
             self.cursor_captured = apply_cursor_capture(window, should_capture);
         }
     }
@@ -257,7 +263,8 @@ impl VoxApp {
             return;
         }
         let press = matches!(state, ElementState::Pressed);
-        if self.cli.replay_path.is_none() && !self.ui_hud.mode_active() && !self.cursor_captured {
+        if self.cli.replay_path.is_none() && !self.ui_hud.ui_blocking_input() && !self.cursor_captured
+        {
             if press
                 && self.window_focused
                 && let Some(engine_state) = self.engine_state.as_ref()
@@ -284,7 +291,9 @@ impl VoxApp {
         if self.events.is_replay_active() {
             return;
         }
-        if !self.ui_hud.mode_active() && (self.cursor_captured || self.cli.replay_path.is_some()) {
+        if !self.ui_hud.ui_blocking_input()
+            && (self.cursor_captured || self.cli.replay_path.is_some())
+        {
             let offset_y = match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,
                 MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
@@ -316,7 +325,7 @@ impl VoxApp {
 
         let event_time = self.events.time_now();
         self.events.replay_feed(event_time);
-        let ui_capture_keyboard = self.ui_hud.mode_active();
+        let ui_capture_keyboard = self.ui_hud.ui_blocking_input();
         let ui_capture_mouse = ui_capture_keyboard
             || (!self.cursor_captured
                 && !self.events.is_replay_active()
@@ -401,6 +410,19 @@ impl VoxApp {
 
             if actions.toggle_ui_mode {
                 let ui_active = self.ui_hud.toggle_mode();
+                if self.cli.replay_path.is_none() {
+                    self.cursor_capture_desired = !ui_active;
+                    self.pending_mouse_delta = (0.0, 0.0);
+                    self.cursor_captured = apply_cursor_capture(
+                        window,
+                        self.window_focused && self.cursor_capture_desired,
+                    );
+                }
+            }
+
+            if actions.toggle_selector_modal {
+                self.ui_hud.toggle_selector_modal();
+                let ui_active = self.ui_hud.ui_blocking_input();
                 if self.cli.replay_path.is_none() {
                     self.cursor_capture_desired = !ui_active;
                     self.pending_mouse_delta = (0.0, 0.0);

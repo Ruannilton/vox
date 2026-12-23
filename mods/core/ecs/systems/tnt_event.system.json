@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "core:tnt_event",
+  "fn_name": "tnt_explosion_system",
+  "stage": "post_fixed",
+  "include_entity_id": false,
+  "query": [],
+  "message_read": "vox:block_broken",
+  "event_filters": [
+    {
+      "kind": "block",
+      "values": [
+        "core:tnt"
+      ]
+    }
+  ],
+  "target_language": "rust"
+}

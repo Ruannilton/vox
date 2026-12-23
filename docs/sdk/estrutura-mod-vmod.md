@@ -20,7 +20,12 @@ meu_mod/
 ├── structures/                  # Estruturas estáticas ou procedurais (*.json)
 ├── meshes/                      # Malhas customizadas (*.json) e MagicaVoxel (*.vmesh)
 ├── textures/                    # Texturas dos blocos (*.png, 1..=256 px)
-├── ecs/                         # Scripts e binários do runtime ECS (*.rs, *.c, *.h, *.wasm)
+├── mobs/                        # Definições de espécies de mobs (*.json)
+│   ├── rigs/                    # Rigs declarativos (*.rig.json)
+│   └── models/                  # Modelos Blockbench (*.bbmodel)
+├── ecs/                         # Componentes (*.component.json), sistemas (*.system.json), fontes e binário ECS
+│   ├── components/
+│   └── systems/
 ├── scripts/                     # Scripts e binários de estruturas (*.rs, *.c, *.h, *.wasm)
 ├── wasm/                        # Pasta alternativa para *.wasm de estruturas (mesmo tipo de scripts/*.wasm)
 └── worldgen/                    # Shaders Slang (*.slang) e grafos de ruído
@@ -52,6 +57,11 @@ meu_mod/
 | `worldgen/graphs/` | `.vgraph.json` | `12` (`WorldgenGraph`) | `<mod_id>:<stem>` |
 | `ecs/` | `.wasm` | `13` (`EcsWasmModule`) | Módulo ECS `<stem>` do mod `mod_id` |
 | `ecs/` | `.rs`, `.c`, `.h` | `14` (`EcsScriptSource`) | Código-fonte ECS preservado para inspeção/Studio |
+| `mobs/` | `.json` | `15` (`MobJson`) | `<mod_id>:<mob.name>` |
+| `mobs/rigs/` | `.rig.json` | `16` (`MobRigJson`) | `<mod_id>:<stem>` |
+| `mobs/models/` | `.bbmodel` | `17` (`BlockbenchModel`) | `<mod_id>:<stem>` |
+| `ecs/components/` | `.component.json` | `18` (`EcsComponentJson`) | Schema visual de componente ECS |
+| `ecs/systems/` | `.system.json` | `19` (`EcsSystemJson`) | Schema visual de sistema ECS |
 
 ---
 
@@ -70,7 +80,7 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `name` *(obrigatório, sem `:`)*
 - `mesh` *(obrigatório)*: `"builtin:cube"`, `"builtin:cross"`, `{"builtin": "inset_cube", "inset": 0.0625}` (`inset` em `[0, 0.5)`) ou nome/caminho de malha `.json` / `.vmesh`.
 - `texture` *(obrigatório)*: string única ou objeto com `all`, `sides`, `top`, `bottom`, `front`, `back`, `left`, `right`.
-- `transparent`, `cast_shadows`, `solid`, `dynamic_light` *(booleanos opcionais)*.
+- `transparent`, `translucent`, `opacity`, `roughness`, `cast_shadows`, `solid`, `dynamic_light`, `tags` (opcionais).
 - `cull_neighbors` *(padrão `!transparent && solid`; `false` trata o bloco como ar no culling de faces vizinhas, sem afetar colisão)*, `render_inner_faces` *(padrão `false`; emite faces traseiras, ex.: grades e vidros)*, `cull_same_block` *(padrão `false`; suprime a face entre dois blocos iguais)*.
 - `emission`: `[r, g, b]` (`>= 0`).
 - `light`: nome de emissor em `emitters/` ou objeto inline (`type`: `point|spot|directional|aura`, `color`, `intensity`, `range`, `offset`, `direction`, `cast_shadows`, `flicker`, `flicker_hz`, `pulse`, `pulse_hz`, `dynamic`).
@@ -91,6 +101,11 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `kind: "static"`: `size: [x,y,z]` (máx. `[32, 64, 32]`), `palette`, e exatamente um entre `layers_y` ou `voxels`.
 - `kind: "procedural"`: `max_extents: [x,y,z]` (máx. `[32, 64, 32]`), `handler` (obrigatório), `palette`, `params`.
 - Comuns: `anchor_offset`, `random_yaw`, `events` (`on_spawn`, `on_broken`, `on_replaced`, `on_tick` com `tick_interval_ms > 0`).
+
+### `mobs/*.json`
+- `name` *(obrigatório, sem `:`)*, `rig` (nome do `.rig.json` ou `.bbmodel`), `base_color_hex` (opcional).
+- `animation_map`: mapa opcional `idle`, `wander`/`walk`, `graze`, `flee` → nome do clipe no rig/modelo.
+- `components`: mapa de componentes iniciais anexados ao mob (ex.: `vox:mob_movement_config`, `vox:mob_herbivore_ai` ou componentes próprios do mod).
 
 ### `textures/*.png` e `meshes/*`
 - `textures/*.png`: PNG válido `1..=256 × 1..=256`. Todas as texturas referenciadas por blocos no mesmo `.vpack` devem ter **a mesma dimensão**.
@@ -151,7 +166,7 @@ Container sem compressão, **little-endian**, **alinhado a 16 bytes** na seção
 
 | Offset | Tamanho | Tipo | Campo | Descrição |
 | :--- | :--- | :--- | :--- | :--- |
-| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=14`) |
+| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=19`) |
 | `+0x04` | 4 B | `u32` | `reserved` | `0` |
 | `+0x08` | 8 B | `u64` | `path_offset` | Offset absoluto do caminho lógico UTF-8 |
 | `+0x10` | 8 B | `u64` | `path_length` | Tamanho em bytes do caminho lógico |

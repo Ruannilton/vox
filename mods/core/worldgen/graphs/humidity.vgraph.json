@@ -7,8 +7,8 @@
       "id": 1,
       "kind": "Noise2D",
       "position": [
-        80.0,
-        100.0
+        38.194817,
+        144.12808
       ],
       "sub_op": 1,
       "seed_offset": 202,
@@ -26,8 +26,8 @@
       "id": 2,
       "kind": "Remap",
       "position": [
-        300.0,
-        100.0
+        245.42061,
+        147.61182
       ],
       "sub_op": 0,
       "seed_offset": 0,
@@ -45,8 +45,8 @@
       "id": 3,
       "kind": "ContextInput",
       "position": [
-        80.0,
-        280.0
+        25.420914,
+        324.127
       ],
       "sub_op": 5,
       "seed_offset": 0,
@@ -64,8 +64,8 @@
       "id": 4,
       "kind": "Remap",
       "position": [
-        300.0,
-        280.0
+        245.4204,
+        324.127
       ],
       "sub_op": 0,
       "seed_offset": 0,
@@ -83,8 +83,8 @@
       "id": 5,
       "kind": "MathBinary",
       "position": [
-        520.0,
-        180.0
+        465.42056,
+        224.12755
       ],
       "sub_op": 0,
       "seed_offset": 0,
@@ -102,8 +102,8 @@
       "id": 6,
       "kind": "Clamp",
       "position": [
-        720.0,
-        180.0
+        665.4201,
+        224.12755
       ],
       "sub_op": 0,
       "seed_offset": 0,
@@ -121,8 +121,8 @@
       "id": 7,
       "kind": "Output",
       "position": [
-        920.0,
-        180.0
+        865.42084,
+        224.12755
       ],
       "sub_op": 0,
       "seed_offset": 0,

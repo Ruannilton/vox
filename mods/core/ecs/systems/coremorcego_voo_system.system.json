@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "coremorcego_voo_system",
+  "fn_name": "morcego_voo_system",
+  "stage": "fixed_every_tick",
+  "include_entity_id": true,
+  "query": [
+    {
+      "component": "core:bat_flight_ai",
+      "access": "write",
+      "binding": "bat_flight_ai"
+    },
+    {
+      "component": "vox:mob_animation_intent",
+      "access": "write",
+      "binding": "mob_animation_intent"
+    },
+    {
+      "component": "vox:mob_locomotion",
+      "access": "write",
+      "binding": "mob_locomotion"
+    },
+    {
+      "component": "vox:transform",
+      "access": "read",
+      "binding": "transform"
+    }
+  ],
+  "target_language": "rust"
+}

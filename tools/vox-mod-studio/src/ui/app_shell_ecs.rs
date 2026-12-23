@@ -1302,6 +1302,36 @@ impl VoxModStudioApp {
         )
     }
 
+    pub fn sync_ecs_components_to_code_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mod_id = self.project.manifest.id.clone();
+        let current_source = self.unified_ecs_script_source();
+        match crate::ecs_codegen::sync_ecs_components_in_source(
+            &current_source,
+            &mod_id,
+            &self.project.ecs_components,
+            &self.project.ecs_systems,
+            &native_component_catalog(),
+        ) {
+            Ok(updated) => {
+                self.set_unified_ecs_script_source(updated);
+                self.mark_project_dirty();
+                self.sync_ecs_unified_editor(window, cx);
+                self.ecs_last_compile_log =
+                    format!("Componentes sincronizados em ecs/{mod_id}.rs.");
+                self.status_message = format!("Componentes atualizados em ecs/{mod_id}.rs");
+            }
+            Err(err) => {
+                self.ecs_last_compile_log = format!("Falha ao atualizar componentes:\n{err}");
+                self.status_message = "Erro ao atualizar componentes no código ECS".to_string();
+            }
+        }
+        cx.notify();
+    }
+
     pub fn request_regenerate_unified_ecs_code(
         &mut self,
         window: &mut Window,

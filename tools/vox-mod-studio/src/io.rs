@@ -516,13 +516,14 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "emitters", &files)?;
     }
 
-    if !project.mob_definitions.is_empty() {
+    if !project.mob_definitions.is_empty() || root.join("mobs").exists() {
         let files: Vec<(String, Vec<u8>)> = project
             .mob_definitions
             .iter()
             .map(|(name, json)| (format!("mobs/{name}.json"), json.as_bytes().to_vec()))
             .collect();
         write_category_dir(root, "mobs", &files)?;
+        prune_removed_mob_files(&root.join("mobs"), root, &files)?;
     }
     if !project.mob_rigs.is_empty() {
         let files: Vec<(String, Vec<u8>)> = project
@@ -541,6 +542,117 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "mobs/models", &files)?;
     }
 
+    Ok(())
+}
+
+pub fn save_single_block_file(root: &Path, block: &BlockAsset) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(&block.to_json_value())?;
+    let path = root.join("blocks").join(format!("{}.json", block.name));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_biome_file(root: &Path, biome: &BiomeAsset) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(&biome.to_json_value())?;
+    let path = root.join("biomes").join(format!("{}.json", biome.name));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_static_structure_file(
+    root: &Path,
+    structure: &StaticStructureAsset,
+) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
+    let path = root
+        .join("structures")
+        .join(format!("{}.json", structure.name));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_procedural_structure_file(
+    root: &Path,
+    structure: &ProceduralStructureAsset,
+) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
+    let path = root
+        .join("structures")
+        .join(format!("{}.json", structure.name));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_mob_file(root: &Path, name: &str, json: &str) -> Result<(), StudioIoError> {
+    let path = root.join("mobs").join(format!("{name}.json"));
+    write_single_file(&path, json.as_bytes())
+}
+
+pub fn save_single_ecs_component_file(
+    root: &Path,
+    comp: &ComponentSchemaAsset,
+) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(comp)?;
+    let path = root
+        .join("ecs/components")
+        .join(format!("{}.component.json", comp.stem()));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_ecs_system_file(
+    root: &Path,
+    sys: &SystemSchemaAsset,
+) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(sys)?;
+    let path = root
+        .join("ecs/systems")
+        .join(format!("{}.system.json", sys.stem()));
+    write_single_file(&path, &bytes)
+}
+
+pub fn save_single_script_file(root: &Path, script: &ScriptAsset) -> Result<(), StudioIoError> {
+    let path = root
+        .join("scripts")
+        .join(format!("{}.{}", script.name, script.language.extension()));
+    write_single_file(&path, script.source.as_bytes())
+}
+
+pub fn save_single_worldgen_script_file(
+    root: &Path,
+    script: &WorldgenScriptAsset,
+) -> Result<(), StudioIoError> {
+    let path = root.join("worldgen").join(format!("{}.slang", script.name));
+    write_single_file(&path, script.source.as_bytes())
+}
+
+fn write_single_file(path: &Path, bytes: &[u8]) -> Result<(), StudioIoError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, bytes)?;
+    Ok(())
+}
+
+fn prune_removed_mob_files(
+    dir: &Path,
+    root: &Path,
+    kept_files: &[(String, Vec<u8>)],
+) -> Result<(), StudioIoError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let kept: std::collections::HashSet<PathBuf> =
+        kept_files.iter().map(|(rel, _)| root.join(rel)).collect();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        if file_name.ends_with(".json") && !file_name.ends_with(".rig.json") && !kept.contains(&path)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
     Ok(())
 }
 

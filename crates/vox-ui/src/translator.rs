@@ -29,6 +29,7 @@ pub fn translate_egui_meshes(
                     && let Some(quad_element) = try_extract_aligned_quad(
                         &mesh.vertices,
                         &mesh.indices[index_cursor..index_cursor + 6],
+                        mesh.texture_id,
                         pixels_per_point,
                         clip_rect,
                     )
@@ -73,6 +74,10 @@ pub fn make_solid_rect(
     }
 }
 
+pub fn icon_array_texture_id(layer: u32) -> egui::TextureId {
+    egui::TextureId::User(layer as u64)
+}
+
 pub fn make_icon_rect(
     x: f32,
     y: f32,
@@ -95,6 +100,7 @@ pub fn make_icon_rect(
 fn try_extract_aligned_quad(
     vertices: &[egui::epaint::Vertex],
     indices_6: &[u32],
+    texture_id: egui::TextureId,
     pixels_per_point: f32,
     clip_rect: [f32; 4],
 ) -> Option<UiElement> {
@@ -204,14 +210,26 @@ fn try_extract_aligned_quad(
         | ((rgba[1] as u32) << 8)
         | ((rgba[2] as u32) << 16)
         | ((rgba[3] as u32) << 24);
+    let (uv_rect, flags, reserved) = match texture_id {
+        egui::TextureId::User(layer) => (
+            [min_u, 1.0 - min_v, max_u, 1.0 - max_v],
+            FLAG_ICON_ARRAY,
+            layer as u32,
+        ),
+        egui::TextureId::Managed(_) => (
+            [min_u, min_v, max_u, max_v],
+            if is_textured { FLAG_TEXTURED } else { 0 },
+            0,
+        ),
+    };
     Some(UiElement {
         pos_size: [min_x, min_y, width, height],
-        uv_rect: [min_u, min_v, max_u, max_v],
+        uv_rect,
         clip_rect,
         color: packed_color,
         corner_radius: 0.0,
-        flags: if is_textured { FLAG_TEXTURED } else { 0 },
-        reserved: 0,
+        flags,
+        reserved,
     })
 }
 
@@ -344,5 +362,41 @@ mod tests {
                 assert!(span_u < 0.25 && span_v < 0.25);
             }
         }
+    }
+
+    #[test]
+    fn user_texture_id_translates_to_icon_array_element() {
+        let context = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let build = |ctx: &egui::Context| {
+            egui::Area::new(egui::Id::new("icon_test")).show(ctx, |ui| {
+                let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(52.0, 52.0));
+                ui.painter().image(
+                    icon_array_texture_id(42),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            });
+        };
+        let _ = context.run(raw_input.clone(), build);
+        let output = context.run(raw_input, build);
+        let primitives = context.tessellate(output.shapes, 1.0);
+        let mut elements = Vec::new();
+        let overflowed = translate_egui_meshes(&primitives, 1.0, 16384, &mut elements);
+        assert!(!overflowed);
+        let icon = elements
+            .iter()
+            .find(|element| (element.flags & FLAG_ICON_ARRAY) != 0)
+            .expect("expected FLAG_ICON_ARRAY element");
+        assert_eq!(icon.flags, FLAG_ICON_ARRAY);
+        assert_eq!(icon.reserved, 42);
+        assert_eq!(icon.uv_rect, [0.0, 1.0, 1.0, 0.0]);
     }
 }

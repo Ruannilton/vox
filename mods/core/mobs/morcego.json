@@ -1,0 +1,33 @@
+{
+  "name": "morcego",
+  "rig": "core:morcego",
+  "animation_map": {
+    "idle": "pairar",
+    "wander": "voar",
+    "graze": "voar",
+    "flee": "voar_rapido"
+  },
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 3.6,
+      "flee_speed": 6.2,
+      "half_extents": [
+        0.3,
+        0.25,
+        0.3
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 10
+    },
+    "core:bat_flight_ai": {
+      "target_altitude": 148.0,
+      "heading_yaw": 0.0,
+      "retarget_timer": 0.0,
+      "cruise_speed": 3.6,
+      "min_height": 3.0,
+      "max_height": 10.0,
+      "flap_phase": 0.0,
+      "mode": 1
+    }
+  }
+}

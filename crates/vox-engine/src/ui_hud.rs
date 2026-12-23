@@ -6,12 +6,48 @@ use crate::config::{
 };
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
+const SELECTOR_COLUMNS: usize = 10;
+const SELECTOR_TILE_SPACING: f32 = 6.0;
+const SELECTOR_TILE_HEIGHT: f32 = 88.0;
+const SELECTOR_ROW_HEIGHT: f32 = SELECTOR_TILE_HEIGHT + SELECTOR_TILE_SPACING;
+const SELECTOR_ICON_SIZE: f32 = 52.0;
+const SELECTOR_MAX_WIDTH: f32 = 960.0;
+const SELECTOR_MAX_HEIGHT: f32 = 560.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SelectorTab {
+    #[default]
+    Blocks,
+    Mobs,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SelectorBlockEntry<'a> {
+    pub block_id: u32,
+    pub full_name: &'a str,
+    pub display_name: &'a str,
+    pub icon_texture_id: egui::TextureId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SelectorMobEntry<'a> {
+    pub species_id: u16,
+    pub full_name: &'a str,
+    pub display_name: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiSelectorActions {
+    pub selected_block: Option<u32>,
+    pub selected_mob_species: Option<u16>,
+}
 
 pub struct UiHudMetrics<'a> {
     pub loaded_count: u32,
     pub visible_count: u32,
     pub selected_block: u32,
     pub selected_block_name: Option<&'a str>,
+    pub selected_mob_name: Option<&'a str>,
     pub gpu_milliseconds: Option<f64>,
     pub ui_overflowed: bool,
     pub heavy_queue_overflowed: bool,
@@ -26,6 +62,10 @@ pub struct UiMenuActions {
 
 pub struct UiHudState {
     mode_active: bool,
+    selector_open: bool,
+    selector_just_opened: bool,
+    selector_tab: SelectorTab,
+    selector_search: String,
     metrics_visible: bool,
     save_status: Option<String>,
     fps_samples: [f64; UI_HUD_FPS_SAMPLE_COUNT],
@@ -43,6 +83,10 @@ impl UiHudState {
     pub fn new() -> Self {
         Self {
             mode_active: false,
+            selector_open: false,
+            selector_just_opened: false,
+            selector_tab: SelectorTab::Blocks,
+            selector_search: String::new(),
             metrics_visible: false,
             save_status: None,
             fps_samples: [0.0; UI_HUD_FPS_SAMPLE_COUNT],
@@ -80,7 +124,41 @@ impl UiHudState {
         self.mode_active
     }
 
+    pub fn selector_open(&self) -> bool {
+        self.selector_open
+    }
+
+    pub fn set_selector_open(&mut self, open: bool) {
+        self.selector_open = open;
+        if open {
+            self.mode_active = false;
+            self.selector_just_opened = true;
+        }
+    }
+
+    pub fn toggle_selector_modal(&mut self) -> bool {
+        self.selector_open = !self.selector_open;
+        if self.selector_open {
+            self.mode_active = false;
+            self.selector_just_opened = true;
+        }
+        info!(
+            "Modal seletor {}",
+            if self.selector_open { "ABERTO" } else { "fechado" }
+        );
+        self.selector_open
+    }
+
+    pub fn ui_blocking_input(&self) -> bool {
+        self.mode_active || self.selector_open
+    }
+
     pub fn toggle_mode(&mut self) -> bool {
+        if self.selector_open {
+            self.selector_open = false;
+            info!("Modal seletor fechado");
+            return self.ui_blocking_input();
+        }
         self.mode_active = !self.mode_active;
         info!(
             "Modo UI {}",
@@ -130,6 +208,11 @@ impl UiHudState {
                 ui.label(format!("Chunks carregados: {}", metrics.loaded_count));
                 ui.label(format!("Chunks renderizados: {}", metrics.visible_count));
                 ui.label(format!("Bloco selecionado: {}", block_text));
+                if let Some(mob_name) = metrics.selected_mob_name
+                    && !mob_name.is_empty()
+                {
+                    ui.label(format!("Mob selecionado: {}", mob_name));
+                }
                 if metrics.ui_overflowed {
                     ui.label("OVERFLOW de elementos");
                 }
@@ -144,6 +227,7 @@ impl UiHudState {
         egui_ctx: &egui::Context,
         selected_block: u32,
         selected_block_name: Option<&str>,
+        selected_mob_name: Option<&str>,
     ) {
         if selected_block == 0 {
             return;
@@ -160,8 +244,222 @@ impl UiHudState {
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.label(block_text);
+                        if let Some(mob_name) = selected_mob_name
+                            && !mob_name.is_empty()
+                        {
+                            ui.label(format!("[E] Mob: {}", mob_name));
+                        }
                     });
             });
+    }
+
+    pub fn build_selector_modal(
+        &mut self,
+        egui_ctx: &egui::Context,
+        blocks: &[SelectorBlockEntry<'_>],
+        mobs: &[SelectorMobEntry<'_>],
+        selected_block: u32,
+        selected_mob_species: u16,
+    ) -> UiSelectorActions {
+        let mut actions = UiSelectorActions::default();
+        if !self.selector_open {
+            return actions;
+        }
+        let _zone = vox_tracy::zone_span("ui_selector_modal");
+
+        let screen_size = egui_ctx.screen_rect().size();
+        let modal_width = (screen_size.x - 64.0).clamp(520.0, SELECTOR_MAX_WIDTH);
+        let modal_height = (screen_size.y - 80.0).clamp(320.0, SELECTOR_MAX_HEIGHT);
+        let query_lower = self.selector_search.trim().to_lowercase();
+
+        let filtered_blocks: Vec<SelectorBlockEntry<'_>> = blocks
+            .iter()
+            .copied()
+            .filter(|entry| {
+                matches_search_query(
+                    &query_lower,
+                    entry.display_name,
+                    entry.full_name,
+                    entry.block_id,
+                )
+            })
+            .collect();
+        let filtered_mobs: Vec<SelectorMobEntry<'_>> = mobs
+            .iter()
+            .copied()
+            .filter(|entry| {
+                matches_search_query(
+                    &query_lower,
+                    entry.display_name,
+                    entry.full_name,
+                    u32::from(entry.species_id),
+                )
+            })
+            .collect();
+
+        let active_block_name = blocks
+            .iter()
+            .find(|entry| entry.block_id == selected_block)
+            .map(|entry| entry.display_name);
+        let active_mob_name = mobs
+            .iter()
+            .find(|entry| entry.species_id == selected_mob_species)
+            .map(|entry| entry.display_name);
+
+        egui::Window::new("Catalogo")
+            .id(egui::Id::new("tab_selector_modal"))
+            .title_bar(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .fixed_size(egui::vec2(modal_width, modal_height))
+            .collapsible(false)
+            .resizable(false)
+            .show(egui_ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let blocks_label = format!("Blocos ({})", blocks.len());
+                    if ui
+                        .selectable_label(self.selector_tab == SelectorTab::Blocks, blocks_label)
+                        .clicked()
+                    {
+                        self.selector_tab = SelectorTab::Blocks;
+                    }
+                    let mobs_label = format!("Mobs ({})", mobs.len());
+                    if ui
+                        .selectable_label(self.selector_tab == SelectorTab::Mobs, mobs_label)
+                        .clicked()
+                    {
+                        self.selector_tab = SelectorTab::Mobs;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("Tab para fechar")
+                                .small()
+                                .color(egui::Color32::from_rgb(170, 176, 186)),
+                        );
+                    });
+                });
+
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    let clear_width = if self.selector_search.is_empty() {
+                        0.0
+                    } else {
+                        68.0
+                    };
+                    let search_width = (ui.available_width() - clear_width).max(160.0);
+                    let search_response = ui.add_sized(
+                        [search_width, 24.0],
+                        egui::TextEdit::singleline(&mut self.selector_search)
+                            .hint_text("Pesquisar por nome ou ID..."),
+                    );
+                    if self.selector_just_opened {
+                        search_response.request_focus();
+                        self.selector_just_opened = false;
+                    }
+                    if !self.selector_search.is_empty() && ui.button("Limpar").clicked() {
+                        self.selector_search.clear();
+                    }
+                });
+
+                ui.add_space(6.0);
+                let scroll_height = (ui.available_height() - 34.0).max(120.0);
+
+                match self.selector_tab {
+                    SelectorTab::Blocks => {
+                        if filtered_blocks.is_empty() {
+                            ui.label("Nenhum bloco encontrado.");
+                        } else {
+                            let total_rows = filtered_blocks.len().div_ceil(SELECTOR_COLUMNS);
+                            egui::ScrollArea::vertical()
+                                .id_salt(SelectorTab::Blocks)
+                                .auto_shrink([false, false])
+                                .max_height(scroll_height)
+                                .show_rows(ui, SELECTOR_ROW_HEIGHT, total_rows, |ui, row_range| {
+                                    let tile_width = compute_selector_tile_width(ui.available_width());
+                                    for row_index in row_range {
+                                        let start = row_index * SELECTOR_COLUMNS;
+                                        let end = (start + SELECTOR_COLUMNS).min(filtered_blocks.len());
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = SELECTOR_TILE_SPACING;
+                                            for entry in &filtered_blocks[start..end] {
+                                                let is_selected = entry.block_id == selected_block;
+                                                if draw_selector_tile(
+                                                    ui,
+                                                    tile_width,
+                                                    entry.display_name,
+                                                    entry.full_name,
+                                                    entry.block_id,
+                                                    is_selected,
+                                                    Some(entry.icon_texture_id),
+                                                ) {
+                                                    actions.selected_block = Some(entry.block_id);
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(SELECTOR_TILE_SPACING);
+                                    }
+                                });
+                        }
+                    }
+                    SelectorTab::Mobs => {
+                        if filtered_mobs.is_empty() {
+                            ui.label("Nenhum mob encontrado.");
+                        } else {
+                            let total_rows = filtered_mobs.len().div_ceil(SELECTOR_COLUMNS);
+                            egui::ScrollArea::vertical()
+                                .id_salt(SelectorTab::Mobs)
+                                .auto_shrink([false, false])
+                                .max_height(scroll_height)
+                                .show_rows(ui, SELECTOR_ROW_HEIGHT, total_rows, |ui, row_range| {
+                                    let tile_width = compute_selector_tile_width(ui.available_width());
+                                    for row_index in row_range {
+                                        let start = row_index * SELECTOR_COLUMNS;
+                                        let end = (start + SELECTOR_COLUMNS).min(filtered_mobs.len());
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = SELECTOR_TILE_SPACING;
+                                            for entry in &filtered_mobs[start..end] {
+                                                let is_selected =
+                                                    entry.species_id == selected_mob_species;
+                                                if draw_selector_tile(
+                                                    ui,
+                                                    tile_width,
+                                                    entry.display_name,
+                                                    entry.full_name,
+                                                    u32::from(entry.species_id),
+                                                    is_selected,
+                                                    None,
+                                                ) {
+                                                    actions.selected_mob_species =
+                                                        Some(entry.species_id);
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(SELECTOR_TILE_SPACING);
+                                    }
+                                });
+                        }
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let block_summary = match active_block_name {
+                        Some(name) if !name.is_empty() => format!("{} ({})", name, selected_block),
+                        _ => format!("ID {}", selected_block),
+                    };
+                    let mob_summary = match active_mob_name {
+                        Some(name) if !name.is_empty() => {
+                            format!("{} ({})", name, selected_mob_species)
+                        }
+                        _ => format!("ID {}", selected_mob_species),
+                    };
+                    ui.label(format!("Bloco: {}", block_summary));
+                    ui.separator();
+                    ui.label(format!("[E] Mob: {}", mob_summary));
+                });
+            });
+
+        actions
     }
 
     pub fn build_menu_window(
@@ -334,5 +632,264 @@ impl UiHudState {
         }
         let total: f64 = self.fps_samples.iter().sum();
         total / (self.fps_sample_count as f64)
+    }
+}
+
+pub fn display_item_name(full_name: &str) -> &str {
+    match full_name.split_once(':') {
+        Some((_, suffix)) if !suffix.is_empty() => suffix,
+        _ => full_name,
+    }
+}
+
+fn compute_selector_tile_width(available_width: f32) -> f32 {
+    let total_spacing = (SELECTOR_COLUMNS as f32 - 1.0) * SELECTOR_TILE_SPACING;
+    ((available_width - total_spacing) / SELECTOR_COLUMNS as f32)
+        .floor()
+        .max(44.0)
+}
+
+fn matches_search_query(query_lower: &str, display_name: &str, full_name: &str, id: u32) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    display_name.to_lowercase().contains(query_lower)
+        || full_name.to_lowercase().contains(query_lower)
+        || id.to_string().contains(query_lower)
+}
+
+fn draw_selector_tile(
+    ui: &mut egui::Ui,
+    tile_width: f32,
+    display_name: &str,
+    full_name: &str,
+    id: u32,
+    is_selected: bool,
+    icon_texture_id: Option<egui::TextureId>,
+) -> bool {
+    let (tile_rect, response) = ui.allocate_exact_size(
+        egui::vec2(tile_width, SELECTOR_TILE_HEIGHT),
+        egui::Sense::click(),
+    );
+    let background_color = if is_selected {
+        egui::Color32::from_rgb(56, 78, 108)
+    } else if response.hovered() {
+        egui::Color32::from_rgb(54, 58, 66)
+    } else {
+        egui::Color32::from_rgb(36, 39, 46)
+    };
+    let border_color = if is_selected {
+        egui::Color32::from_rgb(245, 194, 72)
+    } else if response.hovered() {
+        egui::Color32::from_rgb(120, 128, 142)
+    } else {
+        egui::Color32::from_rgb(62, 66, 76)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(tile_rect, egui::CornerRadius::ZERO, background_color);
+    draw_solid_border(painter, tile_rect, border_color, if is_selected { 2.0 } else { 1.0 });
+
+    let icon_size = SELECTOR_ICON_SIZE.min((tile_width - 12.0).max(24.0));
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(tile_rect.center().x, tile_rect.min.y + 8.0 + icon_size * 0.5),
+        egui::vec2(icon_size, icon_size),
+    );
+    if let Some(texture_id) = icon_texture_id {
+        painter.image(
+            texture_id,
+            icon_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        draw_default_mob_icon(painter, icon_rect);
+    }
+
+    let max_chars = ((tile_width - 8.0) / 6.2).floor().max(4.0) as usize;
+    let label = truncate_tile_label(display_name, max_chars);
+    painter.with_clip_rect(tile_rect).text(
+        egui::pos2(tile_rect.center().x, tile_rect.max.y - 14.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.0),
+        egui::Color32::from_rgb(232, 236, 242),
+    );
+
+    let clicked = response.clicked();
+    response.on_hover_text(format!("{} (ID {})", full_name, id));
+    clicked
+}
+
+fn draw_solid_border(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: egui::Color32,
+    thickness: f32,
+) {
+    let top = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.min.y + thickness));
+    let bottom = egui::Rect::from_min_max(egui::pos2(rect.min.x, rect.max.y - thickness), rect.max);
+    let left = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + thickness, rect.max.y));
+    let right = egui::Rect::from_min_max(egui::pos2(rect.max.x - thickness, rect.min.y), rect.max);
+    painter.rect_filled(top, egui::CornerRadius::ZERO, color);
+    painter.rect_filled(bottom, egui::CornerRadius::ZERO, color);
+    painter.rect_filled(left, egui::CornerRadius::ZERO, color);
+    painter.rect_filled(right, egui::CornerRadius::ZERO, color);
+}
+
+fn draw_default_mob_icon(painter: &egui::Painter, rect: egui::Rect) {
+    let width = rect.width();
+    let height = rect.height();
+    let x = rect.min.x;
+    let y = rect.min.y;
+    painter.rect_filled(
+        rect,
+        egui::CornerRadius::ZERO,
+        egui::Color32::from_rgb(38, 48, 44),
+    );
+    let body_color = egui::Color32::from_rgb(96, 176, 128);
+    let head_color = egui::Color32::from_rgb(118, 202, 150);
+    let ear_color = egui::Color32::from_rgb(76, 146, 104);
+    let eye_color = egui::Color32::from_rgb(240, 246, 250);
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.24, y + height * 0.14),
+            egui::vec2(width * 0.16, height * 0.16),
+        ),
+        egui::CornerRadius::ZERO,
+        ear_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.60, y + height * 0.14),
+            egui::vec2(width * 0.16, height * 0.16),
+        ),
+        egui::CornerRadius::ZERO,
+        ear_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.22, y + height * 0.24),
+            egui::vec2(width * 0.56, height * 0.36),
+        ),
+        egui::CornerRadius::ZERO,
+        head_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.30, y + height * 0.36),
+            egui::vec2(width * 0.12, height * 0.12),
+        ),
+        egui::CornerRadius::ZERO,
+        eye_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.58, y + height * 0.36),
+            egui::vec2(width * 0.12, height * 0.12),
+        ),
+        egui::CornerRadius::ZERO,
+        eye_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + width * 0.28, y + height * 0.60),
+            egui::vec2(width * 0.44, height * 0.26),
+        ),
+        egui::CornerRadius::ZERO,
+        body_color,
+    );
+}
+
+fn truncate_tile_label(text: &str, max_chars: usize) -> String {
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_owned();
+    }
+    if max_chars <= 3 {
+        return text.chars().take(max_chars).collect();
+    }
+    let mut truncated: String = text.chars().take(max_chars - 3).collect();
+    truncated.push_str("...");
+    truncated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_selector_modal_and_escape_priority() {
+        let mut hud = UiHudState::new();
+        assert!(!hud.ui_blocking_input());
+        assert!(hud.toggle_selector_modal());
+        assert!(hud.selector_open());
+        assert!(!hud.mode_active());
+        assert!(hud.ui_blocking_input());
+
+        assert!(!hud.toggle_mode());
+        assert!(!hud.selector_open());
+        assert!(!hud.mode_active());
+        assert!(!hud.ui_blocking_input());
+
+        assert!(hud.toggle_mode());
+        assert!(hud.mode_active());
+        assert!(hud.toggle_selector_modal());
+        assert!(hud.selector_open());
+        assert!(!hud.mode_active());
+    }
+
+    #[test]
+    fn selector_search_matches_short_full_and_id() {
+        assert!(matches_search_query("", "grama", "core:grama", 2));
+        assert!(matches_search_query("gram", "grama", "core:grama", 2));
+        assert!(matches_search_query("core:", "grama", "core:grama", 2));
+        assert!(matches_search_query("2", "grama", "core:grama", 2));
+        assert!(!matches_search_query("pedra", "grama", "core:grama", 2));
+    }
+
+    #[test]
+    fn selector_modal_renders_blocks_and_mobs_headless() {
+        let mut hud = UiHudState::new();
+        hud.set_selector_open(true);
+        let block_names: Vec<String> = (1..=25).map(|id| format!("core:bloco_{id}")).collect();
+        let blocks: Vec<SelectorBlockEntry<'_>> = block_names
+            .iter()
+            .enumerate()
+            .map(|(idx, full_name)| SelectorBlockEntry {
+                block_id: (idx + 1) as u32,
+                full_name,
+                display_name: display_item_name(full_name),
+                icon_texture_id: egui::TextureId::User(idx as u64),
+            })
+            .collect();
+        let mobs = [
+            SelectorMobEntry {
+                species_id: 0,
+                full_name: "core:herbivore_pilot",
+                display_name: "herbivore_pilot",
+            },
+            SelectorMobEntry {
+                species_id: 1,
+                full_name: "core:morcego",
+                display_name: "morcego",
+            },
+        ];
+        let context = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let _ = context.run(raw_input.clone(), |ctx| {
+            let _ = hud.build_selector_modal(ctx, &blocks, &mobs, 1, 0);
+        });
+        hud.selector_tab = SelectorTab::Mobs;
+        let output = context.run(raw_input, |ctx| {
+            let _ = hud.build_selector_modal(ctx, &blocks, &mobs, 1, 0);
+        });
+        let primitives = context.tessellate(output.shapes, 1.0);
+        assert!(!primitives.is_empty());
     }
 }

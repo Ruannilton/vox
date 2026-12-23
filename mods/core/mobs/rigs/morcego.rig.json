@@ -1,0 +1,390 @@
+{
+    "name": "morcego",
+    "bones": [
+        {
+            "name": "body",
+            "parent": null,
+            "rest_translation": [
+                0.0,
+                0.35,
+                0.0
+            ],
+            "rest_rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "pivot": [
+                0.0,
+                0.35,
+                0.0
+            ]
+        },
+        {
+            "name": "head",
+            "parent": "body",
+            "rest_translation": [
+                0.0,
+                0.14,
+                0.2
+            ],
+            "rest_rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "pivot": [
+                0.0,
+                0.0,
+                -0.05
+            ]
+        },
+        {
+            "name": "wing_left",
+            "parent": "body",
+            "rest_translation": [
+                -0.14,
+                0.06,
+                0.0
+            ],
+            "rest_rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "pivot": [
+                0.0,
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "name": "wing_right",
+            "parent": "body",
+            "rest_translation": [
+                0.14,
+                0.06,
+                0.0
+            ],
+            "rest_rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "pivot": [
+                0.0,
+                0.0,
+                0.0
+            ]
+        }
+    ],
+    "parts": [
+        {
+            "bone": "body",
+            "from": [
+                -0.12,
+                -0.1,
+                -0.16
+            ],
+            "to": [
+                0.12,
+                0.1,
+                0.16
+            ],
+            "color": "#2E2638"
+        },
+        {
+            "bone": "head",
+            "from": [
+                -0.11,
+                -0.09,
+                -0.09
+            ],
+            "to": [
+                0.11,
+                0.09,
+                0.1
+            ],
+            "color": "#3C314A"
+        },
+        {
+            "bone": "wing_left",
+            "from": [
+                -0.46,
+                -0.02,
+                -0.12
+            ],
+            "to": [
+                0.0,
+                0.04,
+                0.12
+            ],
+            "color": "#1E1826"
+        },
+        {
+            "bone": "wing_right",
+            "from": [
+                0.0,
+                -0.02,
+                -0.12
+            ],
+            "to": [
+                0.46,
+                0.04,
+                0.12
+            ],
+            "color": "#1E1826"
+        }
+    ],
+    "animations": [
+        {
+            "name": "pairar",
+            "duration": 0.5,
+            "loop": "loop",
+            "tracks": [
+                {
+                    "bone": "wing_left",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                -28
+                            ]
+                        },
+                        {
+                            "time": 0.25,
+                            "deg": [
+                                0,
+                                0,
+                                32
+                            ]
+                        },
+                        {
+                            "time": 0.5,
+                            "deg": [
+                                0,
+                                0,
+                                -28
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "bone": "wing_right",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                28
+                            ]
+                        },
+                        {
+                            "time": 0.25,
+                            "deg": [
+                                0,
+                                0,
+                                -32
+                            ]
+                        },
+                        {
+                            "time": 0.5,
+                            "deg": [
+                                0,
+                                0,
+                                28
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "voar",
+            "duration": 0.36,
+            "loop": "loop",
+            "tracks": [
+                {
+                    "bone": "body",
+                    "positions": [
+                        {
+                            "time": 0.0,
+                            "value": [
+                                0,
+                                0,
+                                0
+                            ]
+                        },
+                        {
+                            "time": 0.18,
+                            "value": [
+                                0,
+                                0.06,
+                                0
+                            ]
+                        },
+                        {
+                            "time": 0.36,
+                            "value": [
+                                0,
+                                0,
+                                0
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "bone": "wing_left",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                -40
+                            ]
+                        },
+                        {
+                            "time": 0.18,
+                            "deg": [
+                                0,
+                                0,
+                                46
+                            ]
+                        },
+                        {
+                            "time": 0.36,
+                            "deg": [
+                                0,
+                                0,
+                                -40
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "bone": "wing_right",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                40
+                            ]
+                        },
+                        {
+                            "time": 0.18,
+                            "deg": [
+                                0,
+                                0,
+                                -46
+                            ]
+                        },
+                        {
+                            "time": 0.36,
+                            "deg": [
+                                0,
+                                0,
+                                40
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "voar_rapido",
+            "duration": 0.22,
+            "loop": "loop",
+            "tracks": [
+                {
+                    "bone": "body",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                14,
+                                0,
+                                0
+                            ]
+                        },
+                        {
+                            "time": 0.22,
+                            "deg": [
+                                14,
+                                0,
+                                0
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "bone": "wing_left",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                -48
+                            ]
+                        },
+                        {
+                            "time": 0.11,
+                            "deg": [
+                                0,
+                                0,
+                                52
+                            ]
+                        },
+                        {
+                            "time": 0.22,
+                            "deg": [
+                                0,
+                                0,
+                                -48
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "bone": "wing_right",
+                    "rotations": [
+                        {
+                            "time": 0.0,
+                            "deg": [
+                                0,
+                                0,
+                                48
+                            ]
+                        },
+                        {
+                            "time": 0.11,
+                            "deg": [
+                                0,
+                                0,
+                                -52
+                            ]
+                        },
+                        {
+                            "time": 0.22,
+                            "deg": [
+                                0,
+                                0,
+                                48
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

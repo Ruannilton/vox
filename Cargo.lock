@@ -8765,7 +8765,7 @@ dependencies = [
 
 [[package]]
 name = "vox-engine"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "ash",
  "ash-window",
@@ -8795,7 +8795,7 @@ dependencies = [
 
 [[package]]
 name = "vox-framegraph"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "ash",
  "rspirv-reflect",
@@ -8805,14 +8805,14 @@ dependencies = [
 
 [[package]]
 name = "vox-mod-abi"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "vox-mod-macros"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8822,7 +8822,7 @@ dependencies = [
 
 [[package]]
 name = "vox-mod-sdk"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "bytemuck",
  "vox-mod-abi",
@@ -8831,7 +8831,7 @@ dependencies = [
 
 [[package]]
 name = "vox-mod-studio"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "bytemuck",
  "glam 0.29.3",
@@ -8853,7 +8853,7 @@ dependencies = [
 
 [[package]]
 name = "vox-tracy"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "parking_lot",
  "tracy-client",
@@ -8862,7 +8862,7 @@ dependencies = [
 
 [[package]]
 name = "vox-ui"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "ash",
  "bytemuck",
@@ -8876,7 +8876,7 @@ dependencies = [
 
 [[package]]
 name = "vox-vpack"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "bytemuck",
  "crc32fast",
@@ -8907,7 +8907,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.89"
+version = "0.1.90"
 dependencies = [
  "ash",
  "egui",

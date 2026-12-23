@@ -19,7 +19,12 @@ use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::ide_project::{
     IdeLanguageProject, open_in_vscode, prepare_language_project, reload_scripts_from_disk,
 };
-use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory};
+use crate::io::{
+    export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory,
+    save_single_biome_file, save_single_block_file, save_single_ecs_component_file,
+    save_single_ecs_system_file, save_single_mob_file, save_single_procedural_structure_file,
+    save_single_script_file, save_single_static_structure_file, save_single_worldgen_script_file,
+};
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
@@ -414,6 +419,8 @@ pub struct VoxModStudioApp {
     pub block_inset_input: Entity<InputState>,
     pub block_tags_input: Entity<InputState>,
     pub mob_filter_input: Entity<InputState>,
+    pub mob_name_input: Entity<InputState>,
+    pub suppress_mob_name_sync: bool,
     pub mob_rig_select: Entity<SelectState<SearchableVec<SharedString>>>,
     pub mob_extents_input: Entity<InputState>,
     pub mob_step_up_input: Entity<InputState>,
@@ -537,6 +544,8 @@ impl VoxModStudioApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("edible_grass, ..."));
         let mob_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filtrar mobs..."));
+        let mob_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("nome_do_mob"));
         let mob_rig_items = build_mob_rig_select_items(&project);
         let mob_rig_select = cx.new(|cx| {
             SelectState::new(
@@ -1968,6 +1977,18 @@ impl VoxModStudioApp {
         }
 
         subscriptions.push(cx.subscribe_in(
+            &mob_name_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| {
+                if !this.suppress_mob_name_sync
+                    && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
+                {
+                    let raw = state.read(cx).value().to_string();
+                    this.rename_selected_mob(&raw, window, cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
             &fuel_depleted_select,
             window,
             |this, _, event: &SelectEvent<SearchableVec<SearchableOption>>, _, cx| {
@@ -2422,6 +2443,8 @@ impl VoxModStudioApp {
             block_inset_input,
             block_tags_input,
             mob_filter_input,
+            mob_name_input,
+            suppress_mob_name_sync: false,
             mob_rig_select,
             mob_extents_input,
             mob_step_up_input,
@@ -4648,8 +4671,16 @@ impl VoxModStudioApp {
             .get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
             .cloned()
         else {
+            self.suppress_mob_name_sync = true;
+            self.mob_name_input
+                .update(cx, |s, cx| s.set_value("", window, cx));
+            self.suppress_mob_name_sync = false;
             return;
         };
+        self.suppress_mob_name_sync = true;
+        self.mob_name_input
+            .update(cx, |s, cx| s.set_value(key.clone(), window, cx));
+        self.suppress_mob_name_sync = false;
         let Some(raw) = self.project.mob_definitions.get(&key).cloned() else {
             return;
         };
@@ -4699,6 +4730,55 @@ impl VoxModStudioApp {
                     .update(cx, |s, cx| s.set_value(joined, window, cx));
             }
         }
+    }
+
+    pub fn rename_selected_mob(
+        &mut self,
+        raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let new_key = sanitize_mob_key(raw_name);
+        let keys = sorted_mob_keys(&self.project);
+        let Some(old_key) = keys
+            .get(self.selected_mob_index.min(keys.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        if new_key.is_empty() || new_key == old_key {
+            self.sync_mob_controls(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.project.mob_definitions.contains_key(&new_key) {
+            self.status_message = format!("Já existe um mob chamado '{new_key}'");
+            self.sync_mob_controls(window, cx);
+            cx.notify();
+            return;
+        }
+        let Some(raw) = self.project.mob_definitions.remove(&old_key) else {
+            return;
+        };
+        let mut obj = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        obj.insert("name".to_string(), serde_json::Value::String(new_key.clone()));
+        let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
+            .unwrap_or(raw);
+        self.project.mob_definitions.insert(new_key.clone(), serialized);
+        let updated_keys = sorted_mob_keys(&self.project);
+        self.selected_mob_index = updated_keys
+            .iter()
+            .position(|k| k == &new_key)
+            .unwrap_or(0);
+        self.mark_project_dirty();
+        self.mob_preview_dirty = true;
+        self.sync_mob_controls(window, cx);
+        self.sync_active_tab_attachments(window, cx);
+        self.status_message = format!("Mob renomeado para '{new_key}'");
+        cx.notify();
     }
 
     pub(crate) fn update_selected_mob_json(
@@ -5110,6 +5190,10 @@ impl VoxModStudioApp {
         self.saved_scripts = project.scripts.clone();
         self.saved_ecs_components = project.ecs_components.clone();
         self.saved_ecs_systems = project.ecs_systems.clone();
+        self.saved_mob_definitions = project.mob_definitions.clone();
+        self.saved_mob_rigs = project.mob_rigs.clone();
+        self.saved_blockbench_models = project.blockbench_models.clone();
+        self.saved_manifest = project.manifest.clone();
         self.saved_worldgen_scripts = project.worldgen_scripts.clone();
         self.brush_block = project.blocks.first().map(|b| b.name.clone());
         let struct_size = project
@@ -5142,6 +5226,7 @@ impl VoxModStudioApp {
         self.mark_biome_visuals_dirty();
         self.status_message = message;
         self.refresh_mesh_select_items(window, cx);
+        self.refresh_mob_rig_select_items(window, cx);
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
         self.sync_script_editor(window, cx);
@@ -6361,6 +6446,9 @@ impl VoxModStudioApp {
         self.saved_scripts = self.project.scripts.clone();
         self.saved_ecs_components = self.project.ecs_components.clone();
         self.saved_ecs_systems = self.project.ecs_systems.clone();
+        self.saved_mob_definitions = self.project.mob_definitions.clone();
+        self.saved_mob_rigs = self.project.mob_rigs.clone();
+        self.saved_blockbench_models = self.project.blockbench_models.clone();
         self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
         self.saved_manifest = self.project.manifest.clone();
         for graph in &mut self.project.worldgen_graphs {
@@ -6368,7 +6456,491 @@ impl VoxModStudioApp {
         }
     }
 
-    fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload_project_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.project.source_path.clone() else {
+            self.status_message =
+                "Mod ainda não está salvo em disco (abra uma pasta ou .vmod).".to_string();
+            cx.notify();
+            return;
+        };
+        let loaded = if path.is_dir() {
+            load_mod_directory(&path)
+        } else if path.is_file() {
+            load_vmod_file(&path)
+        } else {
+            Err(crate::io::StudioIoError::Message(format!(
+                "Caminho '{}' não encontrado.",
+                path.display()
+            )))
+        };
+        let prev_tab = self.active_tab;
+        let prev_ecs_sub_mode = self.ecs_sub_mode;
+        let prev_ecs_code_view_mode = self.ecs_code_view_mode;
+        let prev_block_name = self
+            .project
+            .blocks
+            .get(self.selected_block_index)
+            .map(|b| b.name.clone());
+        let prev_biome_name = self
+            .project
+            .biomes
+            .get(self.selected_biome_index)
+            .map(|b| b.name.clone());
+        let prev_mob_key = sorted_mob_keys(&self.project)
+            .get(self.selected_mob_index)
+            .cloned();
+        let prev_comp_id = self.selected_ecs_component_id.clone();
+        let prev_sys_id = self
+            .project
+            .all_system_catalog()
+            .get(self.selected_ecs_system_index)
+            .map(|s| s.id.clone());
+
+        match loaded {
+            Ok(proj) => {
+                let msg = format!(
+                    "Recursos recarregados de {} ({} blocos, {} mobs, {} componentes ECS)",
+                    path.display(),
+                    proj.blocks.len(),
+                    proj.mob_definitions.len(),
+                    proj.ecs_components.len()
+                );
+                self.reset_project(proj, msg, window, cx);
+                self.active_tab = prev_tab;
+                self.ecs_sub_mode = prev_ecs_sub_mode;
+                self.ecs_code_view_mode = prev_ecs_code_view_mode;
+                if let Some(name) = prev_block_name
+                    && let Some(idx) = self.project.blocks.iter().position(|b| b.name == name)
+                {
+                    self.selected_block_index = idx;
+                }
+                if let Some(name) = prev_biome_name
+                    && let Some(idx) = self.project.biomes.iter().position(|b| b.name == name)
+                {
+                    self.selected_biome_index = idx;
+                }
+                if let Some(key) = prev_mob_key {
+                    let keys = sorted_mob_keys(&self.project);
+                    if let Some(idx) = keys.iter().position(|k| k == &key) {
+                        self.selected_mob_index = idx;
+                    }
+                }
+                if let Some(comp_id) = prev_comp_id
+                    && self.project.ecs_components.iter().any(|c| c.id == comp_id)
+                {
+                    self.selected_ecs_component_id = Some(comp_id);
+                }
+                if let Some(sys_id) = prev_sys_id
+                    && let Some(idx) = self
+                        .project
+                        .all_system_catalog()
+                        .iter()
+                        .position(|s| s.id == sys_id)
+                {
+                    self.selected_ecs_system_index = idx;
+                }
+                self.sync_inputs(window, cx);
+                self.sync_mob_controls(window, cx);
+                self.sync_ecs_component_inputs(window, cx);
+                self.sync_ecs_system_inputs(window, cx);
+                self.sync_ecs_unified_editor(window, cx);
+                self.sync_active_tab_attachments(window, cx);
+            }
+            Err(err) => {
+                self.status_message = format!("Erro ao recarregar do disco: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn recompute_project_dirty(&mut self) {
+        self.project.dirty = [
+            StudioTab::Blocks,
+            StudioTab::Biomes,
+            StudioTab::Structures,
+            StudioTab::Mobs,
+            StudioTab::Ecs,
+            StudioTab::Scripts,
+            StudioTab::WorldgenGraphs,
+            StudioTab::Manifest,
+        ]
+        .into_iter()
+        .any(|tab| self.is_tab_dirty(tab));
+    }
+
+    pub(crate) fn save_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.project.source_path.clone().filter(|p| p.is_dir());
+        let write_result: Result<String, String> = match kind {
+            ListCollectionKind::Blocks => {
+                let Some(item) = self.project.blocks.get(index).cloned() else {
+                    return;
+                };
+                if let Some(root) = dir.as_deref() {
+                    if let Err(err) = save_single_block_file(root, &item) {
+                        Err(err.to_string())
+                    } else {
+                        self.sync_saved_vec_item(&mut self.saved_blocks.clone(), index, item.clone());
+                        if let Some(slot) = self.saved_blocks.iter_mut().find(|b| b.name == item.name) {
+                            *slot = item.clone();
+                        } else {
+                            self.saved_blocks.push(item.clone());
+                        }
+                        Ok(format!("Bloco '{}' salvo", item.name))
+                    }
+                } else {
+                    Ok(format!("Bloco '{}' salvo na memória", item.name))
+                }
+            }
+            ListCollectionKind::Biomes => {
+                let Some(item) = self.project.biomes.get(index).cloned() else {
+                    return;
+                };
+                if let Some(root) = dir.as_deref()
+                    && let Err(err) = save_single_biome_file(root, &item)
+                {
+                    Err(err.to_string())
+                } else {
+                    if let Some(slot) = self.saved_biomes.iter_mut().find(|b| b.name == item.name) {
+                        *slot = item.clone();
+                    } else {
+                        self.saved_biomes.push(item.clone());
+                    }
+                    Ok(format!("Bioma '{}' salvo", item.name))
+                }
+            }
+            ListCollectionKind::Structures => {
+                let static_len = self.project.static_structures.len();
+                if index < static_len {
+                    let item = self.project.static_structures[index].clone();
+                    if let Some(root) = dir.as_deref()
+                        && let Err(err) = save_single_static_structure_file(root, &item)
+                    {
+                        Err(err.to_string())
+                    } else {
+                        if let Some(slot) = self
+                            .saved_static_structures
+                            .iter_mut()
+                            .find(|s| s.name == item.name)
+                        {
+                            *slot = item.clone();
+                        } else {
+                            self.saved_static_structures.push(item.clone());
+                        }
+                        Ok(format!("Estrutura '{}' salva", item.name))
+                    }
+                } else {
+                    let proc_idx = index - static_len;
+                    let Some(item) = self.project.procedural_structures.get(proc_idx).cloned() else {
+                        return;
+                    };
+                    if let Some(root) = dir.as_deref()
+                        && let Err(err) = save_single_procedural_structure_file(root, &item)
+                    {
+                        Err(err.to_string())
+                    } else {
+                        if let Some(slot) = self
+                            .saved_procedural_structures
+                            .iter_mut()
+                            .find(|s| s.name == item.name)
+                        {
+                            *slot = item.clone();
+                        } else {
+                            self.saved_procedural_structures.push(item.clone());
+                        }
+                        Ok(format!("Estrutura '{}' salva", item.name))
+                    }
+                }
+            }
+            ListCollectionKind::Mobs => {
+                let keys = sorted_mob_keys(&self.project);
+                let Some(key) = keys.get(index).cloned() else {
+                    return;
+                };
+                let Some(json) = self.project.mob_definitions.get(&key).cloned() else {
+                    return;
+                };
+                if let Some(root) = dir.as_deref()
+                    && let Err(err) = save_single_mob_file(root, &key, &json)
+                {
+                    Err(err.to_string())
+                } else {
+                    self.saved_mob_definitions.insert(key.clone(), json);
+                    Ok(format!("Mob '{}' salvo", key))
+                }
+            }
+            ListCollectionKind::EcsComponents => {
+                let Some(id) = self.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                let Some(comp) = self
+                    .project
+                    .ecs_components
+                    .iter()
+                    .find(|c| c.id == id)
+                    .cloned()
+                else {
+                    return;
+                };
+                if let Some(root) = dir.as_deref()
+                    && let Err(err) = save_single_ecs_component_file(root, &comp)
+                {
+                    Err(err.to_string())
+                } else {
+                    if let Some(slot) = self
+                        .saved_ecs_components
+                        .iter_mut()
+                        .find(|c| c.id == comp.id)
+                    {
+                        *slot = comp.clone();
+                    } else {
+                        self.saved_ecs_components.push(comp.clone());
+                    }
+                    Ok(format!("Componente '{}' salvo", comp.id))
+                }
+            }
+            ListCollectionKind::EcsSystems => {
+                let Some(sys) = self.project.ecs_systems.get(index).cloned() else {
+                    return;
+                };
+                if let Some(root) = dir.as_deref()
+                    && let Err(err) = save_single_ecs_system_file(root, &sys)
+                {
+                    Err(err.to_string())
+                } else {
+                    if let Some(slot) = self.saved_ecs_systems.iter_mut().find(|s| s.id == sys.id) {
+                        *slot = sys.clone();
+                    } else {
+                        self.saved_ecs_systems.push(sys.clone());
+                    }
+                    Ok(format!("Sistema '{}' salvo", sys.id))
+                }
+            }
+            ListCollectionKind::Scripts => {
+                if self.script_editor_mode == ScriptEditorMode::WorldgenSlang {
+                    let Some(script) = self.project.worldgen_scripts.get(index).cloned() else {
+                        return;
+                    };
+                    if let Some(root) = dir.as_deref()
+                        && let Err(err) = save_single_worldgen_script_file(root, &script)
+                    {
+                        Err(err.to_string())
+                    } else {
+                        if let Some(slot) = self
+                            .saved_worldgen_scripts
+                            .iter_mut()
+                            .find(|s| s.name == script.name)
+                        {
+                            *slot = script.clone();
+                        } else {
+                            self.saved_worldgen_scripts.push(script.clone());
+                        }
+                        Ok(format!("Script '{}' salvo", script.name))
+                    }
+                } else {
+                    let Some(script) = self.project.scripts.get(index).cloned() else {
+                        return;
+                    };
+                    if let Some(root) = dir.as_deref()
+                        && let Err(err) = save_single_script_file(root, &script)
+                    {
+                        Err(err.to_string())
+                    } else {
+                        if let Some(slot) = self
+                            .saved_scripts
+                            .iter_mut()
+                            .find(|s| s.name == script.name)
+                        {
+                            *slot = script.clone();
+                        } else {
+                            self.saved_scripts.push(script.clone());
+                        }
+                        Ok(format!("Script '{}' salvo", script.name))
+                    }
+                }
+            }
+            ListCollectionKind::Graphs => Ok("Salve grafos via Ctrl+S.".to_string()),
+        };
+
+        match write_result {
+            Ok(msg) => {
+                self.recompute_project_dirty();
+                self.revalidate();
+                self.status_message = msg;
+            }
+            Err(err) => {
+                self.status_message = format!("Erro ao salvar item: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn sync_saved_vec_item<T>(&self, _vec: &mut Vec<T>, _index: usize, _item: T) {}
+
+    pub(crate) fn revert_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            ListCollectionKind::Mobs => {
+                let keys = sorted_mob_keys(&self.project);
+                let Some(key) = keys.get(index).cloned() else {
+                    return;
+                };
+                if let Some(saved_json) = self.saved_mob_definitions.get(&key).cloned() {
+                    self.project.mob_definitions.insert(key.clone(), saved_json);
+                    self.status_message = format!("Alterações do mob '{key}' desfeitas");
+                } else {
+                    self.project.mob_definitions.remove(&key);
+                    self.selected_mob_index = self
+                        .selected_mob_index
+                        .min(self.project.mob_definitions.len().saturating_sub(1));
+                    self.status_message = format!("Mob não salvo '{key}' removido");
+                }
+                self.mob_preview_dirty = true;
+                self.sync_mob_controls(window, cx);
+                self.sync_active_tab_attachments(window, cx);
+            }
+            ListCollectionKind::Blocks => {
+                let Some(name) = self.project.blocks.get(index).map(|b| b.name.clone()) else {
+                    return;
+                };
+                if let Some(saved) = self.saved_blocks.iter().find(|b| b.name == name).cloned() {
+                    self.project.blocks[index] = saved;
+                    self.status_message = format!("Alterações do bloco '{name}' desfeitas");
+                } else {
+                    self.project.blocks.remove(index);
+                    self.selected_block_index = self
+                        .selected_block_index
+                        .min(self.project.blocks.len().saturating_sub(1));
+                    self.status_message = format!("Bloco não salvo '{name}' removido");
+                }
+                self.block_preview_dirty = true;
+                self.thumbnails_dirty = true;
+                self.sync_block_controls(window, cx);
+            }
+            ListCollectionKind::Biomes => {
+                let Some(name) = self.project.biomes.get(index).map(|b| b.name.clone()) else {
+                    return;
+                };
+                if let Some(saved) = self.saved_biomes.iter().find(|b| b.name == name).cloned() {
+                    self.project.biomes[index] = saved;
+                    self.status_message = format!("Alterações do bioma '{name}' desfeitas");
+                } else {
+                    self.project.biomes.remove(index);
+                    self.selected_biome_index = self
+                        .selected_biome_index
+                        .min(self.project.biomes.len().saturating_sub(1));
+                    self.status_message = format!("Bioma não salvo '{name}' removido");
+                }
+                self.mark_biome_visuals_dirty();
+                self.sync_inputs(window, cx);
+                self.sync_biome_dynamic_inputs(window, cx);
+            }
+            ListCollectionKind::EcsComponents => {
+                let Some(id) = self.selected_ecs_component_id.clone() else {
+                    return;
+                };
+                if let Some(saved) = self.saved_ecs_components.iter().find(|c| c.id == id).cloned() {
+                    if let Some(slot) = self.project.ecs_components.iter_mut().find(|c| c.id == id) {
+                        *slot = saved;
+                    }
+                    self.status_message = format!("Alterações do componente '{id}' desfeitas");
+                } else {
+                    self.project.ecs_components.retain(|c| c.id != id);
+                    self.selected_ecs_component_id =
+                        self.project.ecs_components.first().map(|c| c.id.clone());
+                    self.status_message = format!("Componente não salvo '{id}' removido");
+                }
+                self.sync_ecs_component_inputs(window, cx);
+            }
+            ListCollectionKind::EcsSystems => {
+                let Some(id) = self.project.ecs_systems.get(index).map(|s| s.id.clone()) else {
+                    return;
+                };
+                if let Some(saved) = self.saved_ecs_systems.iter().find(|s| s.id == id).cloned() {
+                    self.project.ecs_systems[index] = saved;
+                    self.status_message = format!("Alterações do sistema '{id}' desfeitas");
+                } else {
+                    self.project.ecs_systems.remove(index);
+                    self.selected_ecs_system_index = self
+                        .selected_ecs_system_index
+                        .min(self.project.ecs_systems.len().saturating_sub(1));
+                    self.status_message = format!("Sistema não salvo '{id}' removido");
+                }
+                self.sync_ecs_system_inputs(window, cx);
+                self.sync_ecs_unified_editor(window, cx);
+            }
+            ListCollectionKind::Structures => {
+                let static_len = self.project.static_structures.len();
+                if index < static_len {
+                    let name = self.project.static_structures[index].name.clone();
+                    if let Some(saved) = self
+                        .saved_static_structures
+                        .iter()
+                        .find(|s| s.name == name)
+                        .cloned()
+                    {
+                        self.project.static_structures[index] = saved;
+                        self.status_message = format!("Alterações de '{name}' desfeitas");
+                    } else if static_len > 1 {
+                        self.project.static_structures.remove(index);
+                        self.selected_structure_index = self
+                            .selected_structure_index
+                            .min(self.project.static_structures.len().saturating_sub(1));
+                        self.selected_structure =
+                            SelectedStructureKind::Static(self.selected_structure_index);
+                        self.status_message = format!("Estrutura não salva '{name}' removida");
+                    }
+                    self.structure_preview_dirty = true;
+                    self.thumbnails_dirty = true;
+                    self.sync_inputs(window, cx);
+                } else {
+                    let proc_idx = index - static_len;
+                    let Some(name) = self
+                        .project
+                        .procedural_structures
+                        .get(proc_idx)
+                        .map(|s| s.name.clone())
+                    else {
+                        return;
+                    };
+                    if let Some(saved) = self
+                        .saved_procedural_structures
+                        .iter()
+                        .find(|s| s.name == name)
+                        .cloned()
+                    {
+                        self.project.procedural_structures[proc_idx] = saved;
+                        self.status_message = format!("Alterações de '{name}' desfeitas");
+                    } else {
+                        self.project.procedural_structures.remove(proc_idx);
+                        self.selected_structure = SelectedStructureKind::Static(0);
+                        self.status_message = format!("Estrutura não salva '{name}' removida");
+                    }
+                    self.structure_preview_dirty = true;
+                    self.sync_inputs(window, cx);
+                }
+            }
+            ListCollectionKind::Scripts | ListCollectionKind::Graphs => {
+                self.discard_active_tab_edits(window, cx);
+                return;
+            }
+        }
+        self.recompute_project_dirty();
+        self.revalidate();
+        cx.notify();
+    }
+
+    pub(crate) fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.project.source_path.clone().filter(|p| p.is_dir()) {
             match save_mod_directory(&self.project, &dir) {
                 Ok(()) => {
@@ -6568,6 +7140,11 @@ impl VoxModStudioApp {
             }
         }
 
+        if ctrl && event.keystroke.modifiers.shift && key.eq_ignore_ascii_case("r") {
+            self.reload_project_from_disk(window, cx);
+            return;
+        }
+
         if ctrl && key.eq_ignore_ascii_case("s") {
             self.save_project_action(window, cx);
             return;
@@ -6687,6 +7264,25 @@ impl VoxModStudioApp {
                 .flex_col()
                 .gap(px(2.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new("ctx-save-item")
+                        .ghost()
+                        .label("Salvar item")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_context_menu = None;
+                            this.save_collection_item(menu.kind, menu.index, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("ctx-revert-item")
+                        .ghost()
+                        .label("Desfazer alterações")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_context_menu = None;
+                            this.revert_collection_item(menu.kind, menu.index, window, cx);
+                        })),
+                )
+                .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
                 .child(
                     Button::new("ctx-dup")
                         .ghost()
@@ -6825,6 +7421,16 @@ impl VoxModStudioApp {
                                 }
                             })
                             .detach();
+                        })),
+                )
+                .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
+                .child(
+                    Button::new("fm-reload-disk")
+                        .ghost()
+                        .label("Recarregar do disco (Ctrl+Shift+R)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_popover = None;
+                            this.reload_project_from_disk(window, cx);
                         })),
                 )
                 .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
@@ -7517,6 +8123,14 @@ impl Render for VoxModStudioApp {
                             })),
                     )
                     .child(
+                        Button::new("btn-reload-disk")
+                            .label("Recarregar")
+                            .h(px(crate::ui::theme::CONTROL_HEIGHT))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.reload_project_from_disk(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("btn-sdk-docs")
                             .label("Docs SDK")
                             .h(px(crate::ui::theme::CONTROL_HEIGHT))
@@ -7604,6 +8218,18 @@ fn subscribe_graph_slider(
 fn this_dirty_struct(project: &mut ModProject, preview_dirty: &mut bool) {
     project.dirty = true;
     *preview_dirty = true;
+}
+
+fn sanitize_mob_key(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch.is_whitespace() || ch == '-' {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_string()
 }
 
 fn build_mob_rig_select_items(project: &ModProject) -> Vec<SharedString> {

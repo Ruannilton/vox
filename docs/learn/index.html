@@ -1,0 +1,1314 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guia do Criador — Vox Engine &amp; Vox Mod Studio</title>
+<style>
+:root {
+  --bg: #1B1D21;
+  --surface: #23262C;
+  --raised: #2C3037;
+  --field: #17191D;
+  --border: #363B44;
+  --control-border: #454B56;
+  --text: #E8EAED;
+  --muted: #A4ACB9;
+  --accent: #F2B544;
+  --on-accent: #1B1D21;
+  --selection-bg: #43391F;
+  --danger: #F07A72;
+  --ok: #6CCB8B;
+  --info: #6AA9FF;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15.5px;
+  line-height: 1.75;
+  display: flex;
+  min-height: 100vh;
+}
+aside.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: 20px 16px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.brand {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.brand h1 { margin: 0; font-size: 16px; font-weight: 700; color: var(--accent); }
+.brand span { font-size: 12px; color: var(--muted); }
+.progress-wrap {
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.progress-bar {
+  height: 6px;
+  background: var(--raised);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 11%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.search-box {
+  width: 100%;
+  background: var(--field);
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 7px 10px;
+  font-size: 13px;
+  outline: none;
+}
+.search-box:focus { border-color: var(--accent); }
+.search-status { font-size: 11.5px; color: var(--muted); min-height: 14px; }
+nav.nav-links { display: flex; flex-direction: column; gap: 3px; }
+nav.nav-links a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  border-left: 2px solid transparent;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  transition: background 0.12s, color 0.12s;
+}
+nav.nav-links a .num {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  width: 18px;
+  flex-shrink: 0;
+}
+nav.nav-links a:hover { background: var(--raised); color: var(--text); }
+nav.nav-links a.active {
+  background: var(--selection-bg);
+  color: var(--accent);
+  border-left-color: var(--accent);
+  font-weight: 600;
+}
+nav.nav-links a.active .num { color: var(--accent); }
+.view-toggle {
+  background: var(--raised);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  width: 100%;
+}
+.view-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.sidebar-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.sidebar-footer a { color: var(--info); text-decoration: none; }
+.sidebar-footer a:hover { text-decoration: underline; }
+main.content {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding: 36px 28px 90px 28px;
+  min-width: 0;
+}
+.reader {
+  width: 100%;
+  max-width: 780px;
+}
+section.lesson {
+  display: none;
+  margin-bottom: 48px;
+  animation: fadeIn 0.18s ease;
+}
+section.lesson.active,
+body.show-all section.lesson {
+  display: block;
+}
+body.show-all section.lesson {
+  padding-bottom: 44px;
+  border-bottom: 1px solid var(--border);
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.lesson-kicker {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+h2 {
+  font-size: 28px;
+  line-height: 1.25;
+  margin: 0 0 16px 0;
+  color: var(--text);
+}
+h3 {
+  font-size: 19px;
+  margin: 30px 0 10px 0;
+  color: var(--text);
+}
+h4 {
+  font-size: 15px;
+  margin: 18px 0 8px 0;
+  color: var(--info);
+}
+p { margin: 10px 0 14px 0; color: #DDE1E7; }
+ul, ol { margin: 10px 0 16px 0; padding-left: 22px; }
+li { margin-bottom: 8px; color: #DDE1E7; }
+code {
+  font-family: var(--mono);
+  font-size: 13px;
+  background: var(--field);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--accent);
+}
+.callout {
+  padding: 14px 18px;
+  border-radius: 7px;
+  margin: 20px 0;
+  border-left: 4px solid var(--info);
+  background: var(--surface);
+}
+.callout strong { display: block; margin-bottom: 4px; font-size: 14.5px; }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+.callout.concept { border-left-color: var(--info); }
+.callout.concept strong { color: var(--info); }
+.callout.core-ex { border-left-color: var(--ok); }
+.callout.core-ex strong { color: var(--ok); }
+.callout.project { border-left-color: var(--accent); background: #26231D; }
+.callout.project strong { color: var(--accent); }
+.callout.warn { border-left-color: var(--danger); }
+.callout.warn strong { color: var(--danger); }
+.step-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 18px 20px;
+  margin: 18px 0;
+}
+.step-badge {
+  display: inline-block;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.step-card h4 { margin: 2px 0 8px 0; font-size: 16px; color: var(--text); }
+.diagram-box {
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 18px 14px;
+  margin: 20px 0;
+  overflow-x: auto;
+}
+.diagram-box svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin: 14px 0;
+}
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--info);
+  font-size: 13.5px;
+  user-select: none;
+}
+details[open] summary { margin-bottom: 10px; }
+.code-wrap {
+  margin: 12px 0 14px 0;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.code-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+.copy-btn {
+  background: var(--raised);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+.tab-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+.tab-btn:hover { color: var(--text); background: var(--raised); }
+.tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--field); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 14px 0 18px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 13.5px;
+}
+th, td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+th { background: var(--raised); font-weight: 600; color: var(--text); }
+tr:last-child td { border-bottom: none; }
+.lesson-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 34px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.nav-btn {
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+.nav-btn:hover { border-color: var(--accent); color: var(--accent); }
+.nav-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.nav-btn.primary:hover { filter: brightness(1.06); }
+.nav-btn[disabled] { opacity: 0.35; pointer-events: none; }
+body.show-all .lesson-nav { display: none; }
+@media (max-width: 900px) {
+  body { flex-direction: column; }
+  aside.sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+  main.content { padding: 24px 16px 64px 16px; }
+}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <h1>Guia do Criador</h1>
+    <span>Vox Engine &amp; Mod Studio</span>
+  </div>
+  <div class="progress-wrap">
+    <div class="progress-label">
+      <span id="progress-text">Lição 1 de 9</span>
+      <span id="progress-pct">11%</span>
+    </div>
+    <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+  </div>
+  <input id="doc-search" class="search-box" type="search" placeholder="Buscar em todas as lições…">
+  <div id="search-status" class="search-status"></div>
+  <nav id="nav-links" class="nav-links">
+    <a href="#boas-vindas" class="active"><span class="num">0</span>Boas-vindas</a>
+    <a href="#blocos"><span class="num">1</span>Seu primeiro bloco</a>
+    <a href="#worldgen"><span class="num">2</span>Como o mundo nasce</a>
+    <a href="#biomas"><span class="num">3</span>Biomas &amp; Gelo</a>
+    <a href="#estruturas"><span class="num">4</span>Estruturas &amp; Árvores</a>
+    <a href="#ecs"><span class="num">5</span>ECS: Tocha &amp; Cacto</a>
+    <a href="#projeto-tnt"><span class="num">6</span>Projeto: Bloco TNT</a>
+    <a href="#mobs"><span class="num">7</span>Mobs &amp; Morcego</a>
+    <a href="#empacotar"><span class="num">8</span>Empacotar &amp; Testar</a>
+  </nav>
+  <button id="toggle-all-btn" class="view-toggle" type="button">Ver página inteira</button>
+  <div class="sidebar-footer">
+    Precisa só consultar campos JSON ou formatos binários? <a href="../sdk/index.html">Referência técnica (SDK)</a>.
+  </div>
+</aside>
+
+<main class="content">
+  <div class="reader">
+
+    <section id="boas-vindas" class="lesson active">
+      <span class="lesson-kicker">Começando</span>
+      <h2>Bem-vindo ao Vox Engine</h2>
+      <p>Este guia foi pensado para ser lido com calma, uma lição de cada vez. Ao final dele, você vai saber criar blocos, importar modelos do MagicaVoxel e do Blockbench, montar biomas, estruturas, reações com ECS e mobs animados usando o <strong>Vox Mod Studio</strong>.</p>
+      <p>Você não precisa saber como o motor funciona por dentro. Apenas três ideias já explicam quase tudo:</p>
+
+      <div class="callout concept">
+        <strong>Três ideias para levar no bolso</strong>
+        <ul>
+          <li><strong>Todo bloco mede 1×1×1</strong>, e o slot <code>0</code> é sempre <strong>ar vazio</strong> (<code>core:air</code>). Nunca tente substituir o ar.</li>
+          <li><strong>Todo recurso ganha um sobrenome</strong> (o <em>namespace</em>): se o seu mod se chama <code>meu_mod</code> e você cria o bloco <code>gelo_glacial</code>, o nome dele é <code>meu_mod:gelo_glacial</code>. O conteúdo que já vem com o jogo vive em <code>core:</code>.</li>
+          <li><strong>Mod próprio ou estender o <code>core</code>?</strong> Quase sempre vale criar um mod próprio dizendo <code>"dependencies": ["core"]</code>. Se quiser mudar algo que já existe no <code>core</code>, basta criar um arquivo em <code>overrides/</code> — assim o mod original continua intacto.</li>
+        </ul>
+      </div>
+
+      <h3>O caminho da sua ideia até o jogo</h3>
+      <div class="diagram-box">
+        <svg viewBox="0 0 740 100" width="740" height="100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Caminho do mod até o jogo">
+          <defs>
+            <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 Z" fill="#F2B544"/>
+            </marker>
+          </defs>
+          <rect x="8" y="18" width="160" height="62" rx="6" fill="#23262C" stroke="#454B56"/>
+          <text x="88" y="45" fill="#F2B544" font-size="13" font-weight="700" text-anchor="middle">Mod Studio</text>
+          <text x="88" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Você cria e visualiza</text>
+          <line x1="168" y1="49" x2="202" y2="49" stroke="#F2B544" stroke-width="2" marker-end="url(#a1)"/>
+
+          <rect x="204" y="18" width="142" height="62" rx="6" fill="#23262C" stroke="#6AA9FF"/>
+          <text x="275" y="45" fill="#6AA9FF" font-size="13" font-weight="700" text-anchor="middle">.vmod</text>
+          <text x="275" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Pacote do seu mod</text>
+          <line x1="346" y1="49" x2="380" y2="49" stroke="#F2B544" stroke-width="2" marker-end="url(#a1)"/>
+
+          <rect x="382" y="18" width="152" height="62" rx="6" fill="#23262C" stroke="#6CCB8B"/>
+          <text x="458" y="45" fill="#6CCB8B" font-size="13" font-weight="700" text-anchor="middle">game.vpack</text>
+          <text x="458" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">core + seu mod juntos</text>
+          <line x1="534" y1="49" x2="568" y2="49" stroke="#F2B544" stroke-width="2" marker-end="url(#a1)"/>
+
+          <rect x="570" y="18" width="160" height="62" rx="6" fill="#43391F" stroke="#F2B544"/>
+          <text x="650" y="45" fill="#F2B544" font-size="13" font-weight="700" text-anchor="middle">vox.exe</text>
+          <text x="650" y="64" fill="#E8EAED" font-size="11" text-anchor="middle">Você joga e testa</text>
+        </svg>
+      </div>
+
+      <h3>Só os 5 controles que você vai usar para testar</h3>
+      <ul>
+        <li><code>WASD</code> + mouse + <code>Espaço</code> para andar e pular.</li>
+        <li><code>Tab</code> ou scroll do mouse para trocar o bloco selecionado.</li>
+        <li><strong>Botão esquerdo</strong> coloca um bloco; <strong>botão direito</strong> quebra o bloco na mira.</li>
+        <li><code>E</code> invoca um mob na frente da mira.</li>
+        <li><code>Esc</code> alterna entre controlar a câmera e liberar o cursor.</li>
+      </ul>
+
+      <div class="callout core-ex">
+        <strong>Dica para aproveitar melhor este guia</strong>
+        <p>Não apresentamos todas as abas do Studio de uma vez. Cada lição apresenta apenas a aba e os botões que você vai usar naquele momento.</p>
+      </div>
+    </section>
+
+    <section id="blocos" class="lesson">
+      <span class="lesson-kicker">Lição 1 de 8</span>
+      <h2>Seu primeiro bloco (e modelos do MagicaVoxel)</h2>
+      <p>Abra o Vox Mod Studio, vá em <strong>Arquivo ▾ → Novo Mod</strong> (ou <strong>Abrir Pasta…</strong>) e você cairá diretamente na aba <strong>Blocos</strong>. É aqui que definimos como um bloco se parece e como ele se comporta ao toque.</p>
+
+      <div class="step-card">
+        <span class="step-badge">O básico</span>
+        <h4>Um bloco de textura simples — como <code>core:grama</code></h4>
+        <p>Na aba <strong>Blocos</strong>, clique em <strong>Novo bloco</strong> e dê um nome curto (sem <code>:</code>). No painel inferior de texturas, clique em <strong>Importar PNG…</strong> e escolha uma imagem. Por fim, decida como ela cobre o cubo: <strong>Todas</strong>, <strong>Topo/Lados/Base</strong> ou <strong>6 faces</strong>.</p>
+        <p>A grama do <code>core</code> usa <strong>Topo/Lados/Base</strong>: topo verde, lados com terra+grama e base de terra. Uma regra importante: todas as texturas PNG de blocos usadas no mesmo jogo precisam ter a <strong>mesma resolução</strong> (por exemplo, todas <code>16×16</code>).</p>
+      </div>
+
+      <h3>Evoluindo aos poucos: 4 recursos que valem ouro</h3>
+      <ul>
+        <li><strong>Formatos diferentes e MagicaVoxel:</strong> além do cubo normal, o campo <strong>Malha</strong> aceita cruz (plantas) e <code>inset_cube</code> (um cubo levemente mais fino, usado em <code>core:cactus_bottom</code>). Para objetos ricos em detalhe — como <code>core:tocha</code> e <code>core:castle</code> — clique em <strong>Importar .vox…</strong>. O Studio converte o arquivo do MagicaVoxel automaticamente e traz as cores direto da paleta do <code>.vox</code>, sem precisar de PNG.</li>
+        <li><strong>Transparência e física:</strong> em <code>core:ice</code>, as opções <strong>Transparente</strong>, <strong>Renderiza faces internas</strong> e <strong>Une blocos iguais</strong> fazem vários blocos de gelo parecerem uma placa contínua. Na seção <strong>Física</strong>, você escolhe se o bloco <strong>Bloqueia colisão</strong> e se é <strong>Alvejável por raycast</strong> (e no JSON pode ajustar <code>friction</code> para deixá-lo escorregadio).</li>
+        <li><strong>Luz:</strong> na seção <strong>Luz</strong>, <strong>Emissão</strong> faz a superfície do bloco brilhar sozinha. Já o tipo <strong>Point / Aura / Spot</strong> ilumina os blocos vizinhos. Marque <strong>Luz dinâmica (ECS)</strong> quando quiser que um comportamento mude ou apague essa luz durante o jogo — é exatamente o que <code>core:tocha</code> faz.</li>
+        <li><strong>Tags (etiquetas):</strong> o campo <strong>Tags</strong> dá um rótulo reutilizável ao bloco. <code>core:grama</code> tem a tag <code>edible_grass</code>, e é por causa dessa etiqueta que os mobs herbívoros sabem onde pastar.</li>
+      </ul>
+
+      <details>
+        <summary>Ver os arquivos reais do core (grama, gelo, cacto e tocha)</summary>
+        <div class="code-wrap">
+          <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab(this, 'l1-grama')">grama.json</button>
+            <button class="tab-btn" onclick="switchTab(this, 'l1-ice')">ice.json</button>
+            <button class="tab-btn" onclick="switchTab(this, 'l1-cactus')">cactus_bottom.json</button>
+            <button class="tab-btn" onclick="switchTab(this, 'l1-tocha')">tocha.json</button>
+          </div>
+          <div id="l1-grama" class="tab-panel active">
+            <div class="code-header"><span>mods/core/blocks/grama.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "grama",
+  "mesh": "builtin:cube",
+  "texture": { "top": "grass", "sides": "grass_side", "bottom": "dirt" },
+  "tags": ["edible_grass"]
+}</pre>
+          </div>
+          <div id="l1-ice" class="tab-panel">
+            <div class="code-header"><span>mods/core/blocks/ice.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "ice",
+  "mesh": "builtin:cube",
+  "texture": "ice",
+  "transparent": true,
+  "translucent": true,
+  "render_inner_faces": true,
+  "cull_same_block": true,
+  "cast_shadows": false,
+  "roughness": 0.12,
+  "opacity": 0.72,
+  "physics": { "blocking": true, "friction": 0.1 }
+}</pre>
+          </div>
+          <div id="l1-cactus" class="tab-panel">
+            <div class="code-header"><span>mods/core/blocks/cactus_bottom.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "cactus_bottom",
+  "mesh": { "builtin": "inset_cube", "inset": 0.0625 },
+  "texture": { "top": "cactus_bottom", "sides": "cactus_side", "bottom": "cactus_bottom" },
+  "transparent": true,
+  "solid": false,
+  "physics": { "blocking": true }
+}</pre>
+          </div>
+          <div id="l1-tocha" class="tab-panel">
+            <div class="code-header"><span>mods/core/blocks/tocha.json (resumo)</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "tocha",
+  "mesh": "meshes/torch.vmesh",
+  "solid": false,
+  "emission": [1.0, 0.65, 0.25],
+  "light": {
+    "type": "point", "color": [1.0, 0.72, 0.38],
+    "intensity": 3.0, "range": 7.0, "flicker": 0.15, "dynamic": true
+  },
+  "physics": { "blocking": true }
+}</pre>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section id="worldgen" class="lesson">
+      <span class="lesson-kicker">Lição 2 de 8</span>
+      <h2>Como o mundo nasce (Grafos e Manifesto)</h2>
+      <p>Em vez de desenhar um mapa inteiro à mão, a engine constrói o mundo a partir de uma semente (<code>Seed</code>) seguindo quatro etapas simples:</p>
+
+      <div class="diagram-box">
+        <svg viewBox="0 0 740 100" width="740" height="100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Etapas de geração de mundo">
+          <defs>
+            <marker id="a2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 Z" fill="#6CCB8B"/>
+            </marker>
+          </defs>
+          <rect x="8" y="18" width="160" height="62" rx="6" fill="#23262C" stroke="#6AA9FF"/>
+          <text x="88" y="45" fill="#6AA9FF" font-size="12.5" font-weight="700" text-anchor="middle">1. Relevo</text>
+          <text x="88" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Oceanos e continentes</text>
+          <line x1="168" y1="49" x2="196" y2="49" stroke="#6CCB8B" stroke-width="2" marker-end="url(#a2)"/>
+
+          <rect x="198" y="18" width="160" height="62" rx="6" fill="#23262C" stroke="#6AA9FF"/>
+          <text x="278" y="45" fill="#6AA9FF" font-size="12.5" font-weight="700" text-anchor="middle">2. Clima</text>
+          <text x="278" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Temperatura e umidade</text>
+          <line x1="358" y1="49" x2="386" y2="49" stroke="#6CCB8B" stroke-width="2" marker-end="url(#a2)"/>
+
+          <rect x="388" y="18" width="160" height="62" rx="6" fill="#23262C" stroke="#F2B544"/>
+          <text x="468" y="45" fill="#F2B544" font-size="12.5" font-weight="700" text-anchor="middle">3. Bioma</text>
+          <text x="468" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Combina clima e altura</text>
+          <line x1="548" y1="49" x2="576" y2="49" stroke="#6CCB8B" stroke-width="2" marker-end="url(#a2)"/>
+
+          <rect x="578" y="18" width="154" height="62" rx="6" fill="#23262C" stroke="#6CCB8B"/>
+          <text x="655" y="45" fill="#6CCB8B" font-size="12.5" font-weight="700" text-anchor="middle">4. Paisagem</text>
+          <text x="655" y="64" fill="#A4ACB9" font-size="11" text-anchor="middle">Blocos e estruturas</text>
+        </svg>
+      </div>
+
+      <p>Na aba <strong>Grafos</strong> do Studio, você molda as etapas 1 e 2 visualmente conectando nós. Pode alternar a vista central entre <strong>Editor de Nós</strong>, <strong>Voxel 3D</strong> e <strong>Mapa 2D</strong> para sentir o efeito das mudanças na hora.</p>
+
+      <div class="callout core-ex">
+        <strong>Como o <code>core</code> desenha oceanos, ilhas e continentes</strong>
+        <p>No grafo <code>core:base_terrain</code>, em vez de tentar fazer tudo num único nó, ele mistura três subgrafos (<code>ocean_terrain</code>, <code>island_terrain</code> e <code>continent_terrain</code>) usando dois nós <strong>SmoothSelect</strong> guiados por ruídos <strong>Noise2D</strong>. É simples de ler, fácil de ajustar e cria costas naturais.</p>
+      </div>
+
+      <p>Já os ajustes gerais do planeta — como <strong>Seed</strong>, nível do mar (<code>sea_level: 128.0</code>) e escala de altura (<code>height_scale: 128.0</code>) — ficam na aba <strong>Manifesto</strong>.</p>
+
+      <details>
+        <summary>E quando eu precisaria da aba Scripts → Slang WG?</summary>
+        <p>Quase nunca no começo. Os <strong>Grafos</strong> e os <strong>Biomas</strong> já cobrem a grande maioria dos mundos. A aba <strong>Scripts → Slang WG</strong> só entra se você quiser programar uma fórmula matemática própria por voxel (um gerador de bioma ou pipeline customizado).</p>
+      </details>
+    </section>
+
+    <section id="biomas" class="lesson">
+      <span class="lesson-kicker">Lição 3 de 8</span>
+      <h2>Biomas &amp; Projeto: Bioma de Gelo</h2>
+      <p>Cada bioma tem um "endereço" formado por três números: <strong>Temperatura</strong> (<code>-1</code> frio a <code>+1</code> quente), <strong>Umidade</strong> (<code>-1</code> seco a <code>+1</code> úmido) e <strong>Altura Ideal</strong>. Em cada ponto do mapa, ganha o bioma mais próximo daquele clima e altitude.</p>
+
+      <div class="diagram-box">
+        <svg viewBox="0 0 740 220" width="740" height="220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Mapa climático dos biomas">
+          <rect x="60" y="16" width="650" height="172" rx="6" fill="#1B1D21" stroke="#363B44"/>
+          <line x1="385" y1="16" x2="385" y2="188" stroke="#363B44" stroke-dasharray="4 4"/>
+          <line x1="60" y1="102" x2="710" y2="102" stroke="#363B44" stroke-dasharray="4 4"/>
+          <text x="385" y="210" fill="#A4ACB9" font-size="11.5" text-anchor="middle">← Frio (-1) &nbsp;&nbsp;&nbsp;&nbsp; Temperatura &nbsp;&nbsp;&nbsp;&nbsp; Quente (+1) →</text>
+          <text x="20" y="102" fill="#A4ACB9" font-size="11.5" text-anchor="middle" transform="rotate(-90 20 102)">Seco ← Umidade → Úmido</text>
+
+          <circle cx="96" cy="70" r="19" fill="#6AA9FF" fill-opacity="0.25" stroke="#6AA9FF" stroke-width="2"/>
+          <text x="96" y="67" fill="#E8EAED" font-size="10.5" font-weight="700" text-anchor="middle">geleira</text>
+          <text x="96" y="80" fill="#6AA9FF" font-size="9.5" text-anchor="middle">(novo)</text>
+
+          <circle cx="212" cy="88" r="18" fill="#E8EAED" fill-opacity="0.16" stroke="#A4ACB9"/>
+          <text x="212" y="92" fill="#E8EAED" font-size="10.5" text-anchor="middle">gelado</text>
+
+          <circle cx="336" cy="120" r="18" fill="#9CA3AF" fill-opacity="0.18" stroke="#9CA3AF"/>
+          <text x="336" y="124" fill="#E8EAED" font-size="10" text-anchor="middle">montanhoso</text>
+
+          <circle cx="468" cy="94" r="18" fill="#6CCB8B" fill-opacity="0.2" stroke="#6CCB8B"/>
+          <text x="468" y="98" fill="#E8EAED" font-size="10.5" text-anchor="middle">planicies</text>
+
+          <circle cx="622" cy="158" r="18" fill="#F2B544" fill-opacity="0.2" stroke="#F2B544"/>
+          <text x="622" y="162" fill="#E8EAED" font-size="10.5" text-anchor="middle">deserto</text>
+        </svg>
+      </div>
+
+      <p>No <code>core</code>, <code>planicies</code> mistura grama, terra, pedra e árvores; <code>deserto</code> usa areia com cactos; <code>gelado</code> cobre o topo com neve e pinheiros; e <code>oceano</code> usa <code>ideal_height</code> negativo (<code>-0.53</code>) para dominar tudo abaixo do nível do mar.</p>
+
+      <div class="callout project">
+        <strong>Projeto Prático #1 — Bioma completo de gelo (<code>geleira_cristalina</code>)</strong>
+        <p>Vamos criar um bioma inteiramente de blocos de gelo, com piso escorregadio, cristais brilhantes e picos glaciais, posicionado em um canto frio e úmido (<code>temp: -0.92</code>, <code>umidade: 0.35</code>) para não brigar com o <code>gelado</code> do <code>core</code>.</p>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 1</span>
+        <h4>Crie 3 blocos de gelo na aba Blocos</h4>
+        <ul>
+          <li><code>gelo_glacial</code> — superfície translúcida e bem escorregadia (<code>friction: 0.05</code>).</li>
+          <li><code>gelo_profundo</code> — subsolo sólido e mais opaco para dar contraste.</li>
+          <li><code>cristal_gelo</code> — formato em cruz (<code>builtin:cross</code>) com brilho azulado, usado como vegetação.</li>
+        </ul>
+        <details>
+          <summary>Ver os 3 arquivos JSON completos</summary>
+          <div class="code-wrap">
+            <div class="tabs">
+              <button class="tab-btn active" onclick="switchTab(this, 'bg-1')">gelo_glacial.json</button>
+              <button class="tab-btn" onclick="switchTab(this, 'bg-2')">gelo_profundo.json</button>
+              <button class="tab-btn" onclick="switchTab(this, 'bg-3')">cristal_gelo.json</button>
+            </div>
+            <div id="bg-1" class="tab-panel active">
+              <div class="code-header"><span>mods/meu_mod/blocks/gelo_glacial.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "gelo_glacial",
+  "mesh": "builtin:cube",
+  "texture": "gelo_glacial",
+  "transparent": true,
+  "translucent": true,
+  "render_inner_faces": true,
+  "cull_same_block": true,
+  "cast_shadows": false,
+  "roughness": 0.08,
+  "opacity": 0.78,
+  "physics": { "blocking": true, "friction": 0.05 }
+}</pre>
+            </div>
+            <div id="bg-2" class="tab-panel">
+              <div class="code-header"><span>mods/meu_mod/blocks/gelo_profundo.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "gelo_profundo",
+  "mesh": "builtin:cube",
+  "texture": "gelo_profundo",
+  "solid": true,
+  "roughness": 0.22,
+  "physics": { "blocking": true, "friction": 0.12 }
+}</pre>
+            </div>
+            <div id="bg-3" class="tab-panel">
+              <div class="code-header"><span>mods/meu_mod/blocks/cristal_gelo.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cristal_gelo",
+  "mesh": "builtin:cross",
+  "texture": "cristal_gelo",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "emission": [0.25, 0.75, 1.0],
+  "physics": { "blocking": false, "hittable": true }
+}</pre>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 2</span>
+        <h4>Monte uma estrutura <code>pico_gelo</code></h4>
+        <p>Na aba <strong>Estruturas</strong>, crie uma estrutura estática <code>3×7×3</code> chamada <code>pico_gelo</code>: base de <code>gelo_profundo</code>, coluna de <code>gelo_glacial</code> e um <code>cristal_gelo</code> no topo.</p>
+        <details>
+          <summary>Ver pico_gelo.json</summary>
+          <div class="code-wrap">
+            <div class="code-header"><span>mods/meu_mod/structures/pico_gelo.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "pico_gelo",
+  "kind": "static",
+  "random_yaw": true,
+  "size": [3, 7, 3],
+  "anchor_offset": [1, 0, 1],
+  "events": [],
+  "palette": { ".": "core:air", "D": "gelo_profundo", "G": "gelo_glacial", "C": "cristal_gelo" },
+  "layers_y": [
+    [".D.", "DDD", ".D."],
+    [".G.", "GDG", ".G."],
+    ["...", ".D.", "..."],
+    ["...", ".G.", "..."],
+    ["...", ".G.", "..."],
+    ["...", ".G.", "..."],
+    ["...", ".C.", "..."]
+  ]
+}</pre>
+          </div>
+        </details>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 3</span>
+        <h4>Configure o bioma na aba Biomas e teste ao vivo</h4>
+        <p>Clique em <strong>Novo bioma</strong>, chame de <code>geleira_cristalina</code> e ajuste <strong>Clima e Altura</strong> (<code>-0.92</code> / <code>0.35</code>, altura ideal <code>0.38</code>). Na seção <strong>Blocos</strong>, escolha <code>gelo_glacial</code> (superfície), <code>gelo_profundo</code> (subsolo), <code>core:blue_ice</code> (profundo) e <code>cristal_gelo</code> (planta).</p>
+        <p>Por fim, adicione 3 camadas de ruído no dock inferior (<strong>+ Camada</strong>): <em>Cellular</em> com <strong>Add</strong> para criar placas de gelo, <em>Simplex</em> com <strong>Add</strong> para ondas suaves e <em>Perlin</em> com <strong>Subtract</strong> para abrir fendas. Alterne entre <strong>Bioma Isolado</strong> e <strong>Multi-Bioma</strong> para ver o resultado.</p>
+        <details>
+          <summary>Ver geleira_cristalina.json</summary>
+          <div class="code-wrap">
+            <div class="code-header"><span>mods/meu_mod/biomes/geleira_cristalina.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "geleira_cristalina",
+  "climate": { "temperature": -0.92, "humidity": 0.35 },
+  "base_height": 176.0,
+  "ideal_height": 0.38,
+  "height_weight": 1.15,
+  "surface_block": "gelo_glacial",
+  "subsurface_block": "gelo_profundo",
+  "deep_block": "core:blue_ice",
+  "subsurface_depth": 6,
+  "plant_block": "cristal_gelo",
+  "layers": [
+    { "name": "Placas Glaciais", "type": "cellular", "op": "add", "amplitude": 3.6, "frequency": 0.022, "octaves": 2 },
+    { "name": "Ondas de Vento", "type": "simplex", "op": "add", "amplitude": 1.8, "frequency": 0.045, "octaves": 2 },
+    { "name": "Fendas de Gelo", "type": "perlin", "op": "subtract", "amplitude": 1.4, "frequency": 0.07, "octaves": 2 }
+  ],
+  "structures": [
+    { "structure": "pico_gelo", "chance_per_mille": 30, "min_terrain_y": 136, "max_terrain_y": 235 },
+    { "structure": "core:dead_gnarled_tree", "chance_per_mille": 5, "min_terrain_y": 136, "max_terrain_y": 190 }
+  ]
+}</pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="estruturas" class="lesson">
+      <span class="lesson-kicker">Lição 4 de 8</span>
+      <h2>Estruturas: do cacto às árvores</h2>
+      <p>Na aba <strong>Estruturas</strong> do Studio existem apenas dois tipos:</p>
+      <ul>
+        <li><strong>Estática (<code>EST</code>):</strong> forma fixa que você esculpe direto no editor 3D (com <strong>Fatia Y</strong>, espelhos <code>X</code>/<code>Z</code> e <code>Ctrl+Z</code>).</li>
+        <li><strong>Procedural (<code>DIN</code>):</strong> um script em <strong>Scripts → Wasm</strong> que gera blocos usando uma <code>Seed</code> e parâmetros numéricos — perfeito para árvores variadas.</li>
+      </ul>
+
+      <div class="callout core-ex">
+        <strong>Exemplo real #1 — <code>core:cacto</code> (Estática)</strong>
+        <p>O cacto tem só <code>1×4×1</code> blocos: três <code>cactus_bottom</code> e um <code>cactus_top</code>. O segredo está em <code>"events": ["on_broken"]</code>, que avisa o jogo para disparar um evento no ECS quando qualquer pedaço dele é quebrado.</p>
+      </div>
+
+      <div class="callout core-ex">
+        <strong>Exemplo real #2 — Todas as árvores do <code>core</code> (Procedural)</strong>
+        <p><code>procedural_tree</code>, <code>bushy_oak</code>, <code>spruce_pine</code>, <code>savanna_acacia</code>, <code>swamp_willow</code> e <code>oasis_palm</code> usam o <strong>mesmo</strong> gerador (<code>procedural_tree</code>). O que muda entre elas são apenas a <strong>paleta</strong> (qual tronco e folha usar) e os números em <code>params</code> (<code>tree_style</code> de <code>0</code> a <code>7</code>, altura, copa e raízes).</p>
+      </div>
+
+      <p>Isso significa que você pode inventar uma árvore nova (por exemplo, um pinheiro de gelo com <code>core:spruce_log</code> e <code>gelo_glacial</code>) sem escrever código — basta ajustar <code>palette</code> e <code>params</code> e clicar em <strong>on_generate</strong> na barra inferior da aba <strong>Estruturas</strong> para ver na hora.</p>
+
+      <details>
+        <summary>Ver JSONs reais: cacto.json e bushy_oak.json</summary>
+        <div class="code-wrap">
+          <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab(this, 'e-cacto')">cacto.json</button>
+            <button class="tab-btn" onclick="switchTab(this, 'e-oak')">bushy_oak.json</button>
+          </div>
+          <div id="e-cacto" class="tab-panel active">
+            <div class="code-header"><span>mods/core/structures/cacto.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "cacto",
+  "kind": "static",
+  "random_yaw": true,
+  "size": [1, 4, 1],
+  "events": ["on_broken"],
+  "palette": { ".": "core:air", "A": "cactus_bottom", "B": "cactus_top" },
+  "layers_y": [["A"], ["A"], ["A"], ["B"]]
+}</pre>
+          </div>
+          <div id="e-oak" class="tab-panel">
+            <div class="code-header"><span>mods/core/structures/bushy_oak.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "bushy_oak",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "max_extents": [17, 16, 17],
+  "palette": { "leaves": "core:oak_leaves", "log": "core:oak_log" },
+  "params": { "tree_style": 0.0, "min_height": 5.0, "max_height": 9.0, "leaf_cluster_radius": 2.0 }
+}</pre>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section id="ecs" class="lesson">
+      <span class="lesson-kicker">Lição 5 de 8</span>
+      <h2>ECS: memória, regras e eventos</h2>
+      <p>Agora que você já tem blocos, biomas e estruturas, falta dar vida a eles. É para isso que existe a aba <strong>ECS</strong> no Vox Mod Studio (tudo de ECS fica nela — não na aba <em>Scripts</em>).</p>
+
+      <div class="callout concept">
+        <strong>Três palavras simples</strong>
+        <ul>
+          <li><strong>Componente</strong> é uma ficha de dados (ex.: quanto combustível resta numa tocha).</li>
+          <li><strong>Sistema</strong> é uma regra que roda sozinha no tempo certo ou quando algo acontece.</li>
+          <li><strong>Evento</strong> é um aviso do jogo (ex.: <code>vox:block_broken</code> quando um bloco é quebrado).</li>
+        </ul>
+      </div>
+
+      <p>No Studio, o ritmo é sempre o mesmo: crie o componente em <strong>ECS → Componentes</strong>, anexe ele no bloco/estrutura/mob pela seção <strong>Componentes ECS</strong>, crie a regra em <strong>ECS → Sistemas</strong>, clique em <strong>Regenerar código</strong>, escreva a lógica (ali mesmo ou clicando em <strong>VS Code</strong>) e aperte <strong>Compilar WASM</strong>.</p>
+
+      <div class="callout warn">
+        <strong>Lembrete de performance</strong>
+        <p>Nunca anexe componentes ECS a blocos comuns de terreno (grama, pedra, gelo). Use ECS apenas em blocos especiais e raros (tochas, máquinas), estruturas ou mobs.</p>
+      </div>
+
+      <h3>Exemplo real #1 — Apagando a tocha aos poucos</h3>
+      <p>A tocha do <code>core</code> tem dois componentes anexados: <code>core:torch_fuel</code> (combustível restante, taxa de queima e qual bloco colocar quando acabar: <code>core:tocha_apagada</code>) e <code>vox:dynamic_voxel_light</code> (controle de brilho).</p>
+      <p>O sistema <code>torch_fuel_tick_system</code> roda devagar (<strong>Lento — 2 Hz</strong>). Em vez de apenas subtrair <code>1</code>, ele compara o tick atual com <code>LastSimulatedTick</code> — assim, mesmo se você andar para longe e voltar minutos depois, o tempo ausente é descontado certinho. Quando chega a zero, desliga a luz, troca o bloco por <code>core:tocha_apagada</code> e apaga a entidade.</p>
+
+      <details>
+        <summary>Ver o código real de torch_fuel_tick_system (mods/core/ecs/core.rs)</summary>
+        <div class="code-wrap">
+          <div class="code-header"><span>mods/core/ecs/core.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>fn torch_fuel_tick_system(
+    mut query: Query&lt;'_, (
+        EntityId,
+        &amp;'static VoxelPosition,
+        &amp;'static mut TorchFuel,
+        &amp;'static mut LastSimulatedTick,
+        &amp;'static mut DynamicVoxelLight,
+    )&gt;,
+    mut commands: Commands,
+    time: Res&lt;Time&gt;,
+    _world: Res&lt;WorldInfo&gt;,
+) {
+    let current_tick = time.tick();
+    for (entity, position, fuel, last_tick, light) in query.iter_mut() {
+        let elapsed_ticks = current_tick.saturating_sub(last_tick.tick);
+        if elapsed_ticks == 0 { continue; }
+        fuel.remaining = (fuel.remaining - fuel.burn_rate_per_tick * (elapsed_ticks as f32)).max(0.0);
+        last_tick.tick = current_tick;
+
+        if fuel.remaining &lt;= 0.0 {
+            light.active = 0;
+            commands.queue_set_block(position.coord, fuel.depleted_block_id);
+            commands.despawn(entity);
+            continue;
+        }
+        let ratio = (fuel.remaining / fuel.capacity.max(1e-5)).clamp(0.0, 1.0);
+        light.intensity_scale = compute_fuel_light_scale(ratio, fuel.low_fuel_threshold, fuel.min_light_scale);
+        light.active = 1;
+    }
+}</pre>
+        </div>
+      </details>
+
+      <h3>Exemplo real #2 — Quebrando o cacto em cascata</h3>
+      <p>Quando você quebra a base de um cacto no deserto, todos os gomos de cima somem juntos. Para cobrir tanto cactos gerados pelo mundo quanto cactos montados pelo jogador, o <code>core</code> registra dois eventos com <code>app.on_event()</code>:</p>
+      <div class="code-wrap">
+        <div class="code-header"><span>mods/core/ecs/core.rs — roteamento de eventos</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+        <pre>app.on_event::&lt;BlockBrokenMessage&gt;()
+    .for_blocks(&amp;["core:cactus_bottom", "core:cactus_top"])
+    .run(cacto_block_break_system);
+
+app.on_event::&lt;StructureVoxelBrokenMessage&gt;()
+    .for_structure("core:cacto")
+    .run(cacto_structure_break_system);</pre>
+      </div>
+      <p>Os dois sistemas chamam a mesma função auxiliar que sobe acima do bloco quebrado (<code>y + 1..=64</code>) e envia <code>commands.queue_set_block([x, current_y, z], 0)</code> enquanto encontrar cacto.</p>
+    </section>
+
+    <section id="projeto-tnt" class="lesson">
+      <span class="lesson-kicker">Lição 6 de 8 · Projeto Prático #2</span>
+      <h2>Bloco de TNT que explode num raio de 3</h2>
+      <p>Vamos criar uma TNT que destrói os blocos ao redor em um raio de 3 blocos quando clicada com o <strong>botão direito</strong>. No Vox Engine, o botão direito quebra o bloco na mira e dispara automaticamente <code>vox:block_broken</code> (<code>BlockBrokenMessage</code>) — é esse gancho que vamos usar.</p>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 1</span>
+        <h4>Criar o bloco <code>tnt_explosiva</code></h4>
+        <p>Na aba <strong>Blocos</strong>, crie <code>tnt_explosiva</code> usando texturas <strong>Topo/Lados/Base</strong> (pode reutilizar <code>tnt_top</code>, <code>tnt_side</code> e <code>tnt_bottom</code>). Se preferir modificar o <code>core:tnt</code> existente, basta usar <code>core:tnt</code> no filtro do passo seguinte.</p>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 2</span>
+        <h4>Ligar o evento de clique direito (quebra) ao ECS</h4>
+        <p>Ainda na aba <strong>Blocos</strong>, abra <strong>Eventos &amp; Reações</strong> no inspetor e clique em <strong>+ Novo sistema reativo</strong>. Na aba <strong>ECS → Sistemas</strong>, confira: Periodicidade <strong>Pós-fixed</strong>, Mensagem lida <strong><code>vox:block_broken</code></strong> e filtro de <strong>Bloco</strong> apontando para <code>meu_mod:tnt_explosiva</code>. Depois clique em <strong>Regenerar código</strong>.</p>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 3</span>
+        <h4>Escrever a explosão em esfera (e não cubo)</h4>
+        <p>Testar <code>dx*dx + dy*dy + dz*dz &lt;= 9</code> cria uma cratera arredondada (123 blocos) em vez de um buraco quadrado (343 blocos). Lemos todos os vizinhos de uma só vez com <code>voxel::get_blocks_batch</code>, pulamos ar e <code>core:bedrock</code>, e apagamos o resto. Efeito bônus: se outra TNT estiver no raio, ela quebra e detona em cadeia no próximo ciclo!</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>mods/meu_mod/ecs/meu_mod.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>use vox_mod_sdk::{
+    App, BlockBrokenMessage, Commands, INVALID_BLOCK_ID, MessageReader, MessageWriter,
+    Query, Res, Stage, Time, VoxelCoordBatchEntry, export_mod, log, voxel,
+};
+
+const AIR_BLOCK_ID: u32 = 0;
+const TNT_RADIUS: i32 = 3;
+const TNT_RADIUS_SQ: i32 = TNT_RADIUS * TNT_RADIUS;
+const TNT_SPHERE_MAX_VOXELS: usize = 123;
+
+fn tnt_explosao_system(
+    mut query: Query&lt;'_, ()&gt;,
+    mut commands: Commands,
+    reader: MessageReader&lt;BlockBrokenMessage&gt;,
+    mut writer: MessageWriter&lt;BlockBrokenMessage&gt;,
+    time: Res&lt;Time&gt;,
+) {
+    let _ = (&amp;mut query, &amp;mut writer, &amp;time);
+    let bedrock_id = voxel::resolve_block("core:bedrock").unwrap_or(INVALID_BLOCK_ID);
+
+    for message in reader.iter() {
+        let mut coords = [VoxelCoordBatchEntry { x: 0, y: 0, z: 0, padding: 0 }; TNT_SPHERE_MAX_VOXELS];
+        let mut count = 0usize;
+
+        for dx in -TNT_RADIUS..=TNT_RADIUS {
+            for dy in -TNT_RADIUS..=TNT_RADIUS {
+                for dz in -TNT_RADIUS..=TNT_RADIUS {
+                    if dx * dx + dy * dy + dz * dz &gt; TNT_RADIUS_SQ { continue; }
+                    if dx == 0 &amp;&amp; dy == 0 &amp;&amp; dz == 0 { continue; }
+                    coords[count] = VoxelCoordBatchEntry {
+                        x: message.0.x + dx,
+                        y: message.0.y + dy,
+                        z: message.0.z + dz,
+                        padding: 0,
+                    };
+                    count += 1;
+                }
+            }
+        }
+
+        let mut ids = [AIR_BLOCK_ID; TNT_SPHERE_MAX_VOXELS];
+        let read_count = voxel::get_blocks_batch(&amp;coords[..count], &amp;mut ids[..count]);
+
+        for index in 0..read_count {
+            if ids[index] == AIR_BLOCK_ID || ids[index] == bedrock_id { continue; }
+            let target = coords[index];
+            commands.queue_set_block([target.x, target.y, target.z], AIR_BLOCK_ID);
+        }
+        log::info("meu_mod: TNT detonada (raio 3)");
+    }
+}
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:tnt_explosiva")
+        .run(tnt_explosao_system);
+}
+
+export_mod!(init);</pre>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 4</span>
+        <h4>Compilar e detonar</h4>
+        <p>Clique em <strong>Compilar WASM</strong> na aba <strong>ECS → Sistemas</strong>, empacote o jogo (Lição 8) e teste: <strong>botão esquerdo</strong> coloca várias TNTs, <strong>botão direito</strong> detona tudo ao redor.</p>
+      </div>
+    </section>
+
+    <section id="mobs" class="lesson">
+      <span class="lesson-kicker">Lição 7 de 8 · Blockbench &amp; Projeto Prático #3</span>
+      <h2>Mobs, animações &amp; o morcego voador</h2>
+      <p>Todo mob junta três peças fáceis de entender: o <strong>modelo/rig</strong> (feito no Blockbench ou em <code>.rig.json</code>), a <strong>definição</strong> em <code>mobs/&lt;nome&gt;.json</code> (que liga ações a animações via <code>animation_map</code>) e a <strong>IA no ECS</strong> (que move o mob e escolhe qual animação tocar).</p>
+
+      <div class="callout core-ex">
+        <strong>O que já existe no <code>core</code>: herbívoro e bisão do Blockbench</strong>
+        <p>O <code>core:herbivore_pilot</code> usa um rig com ossos (<code>body</code>, <code>head</code>, patas, <code>tail</code>), 4 animações (<code>idle</code>, <code>walk</code>, <code>graze</code>, <code>flee</code>) e olhos que piscam via <em>stop-motion</em>. Ele procura blocos com a tag <code>edible_grass</code>, pasta virando <code>core:terra</code> e foge quando o jogador chega perto.</p>
+        <p>Na pasta <code>mods/core/mobs/models/</code> também há um modelo real do Blockbench (<code>bison.bbmodel</code>). Na aba <strong>Mobs</strong>, basta clicar em <strong>Importar .bbmodel…</strong>, selecionar o modelo no campo <strong>Modelo / Rig</strong>, conferir em <strong>Modelo / Esqueleto / AABB</strong> e testar os clipes no player inferior (<strong>Reproduzir</strong>, <strong>Pausar</strong>, <strong>Loop</strong>, <strong>0.5× / 1× / 2×</strong>).</p>
+      </div>
+
+      <h3>Como uma ação dispara a animação certa</h3>
+      <p>O componente <code>MobAnimationIntent</code> diz à engine qual ação o mob está fazendo: <code>0</code> toca <code>"idle"</code>, <code>1</code> toca <code>"wander"</code>/<code>"walk"</code>, <code>2</code> toca <code>"graze"</code> e <code>3</code> toca <code>"flee"</code>. Ao trocar de ação, a engine faz um <em>crossfade</em> suave de 0,18s automaticamente.</p>
+
+      <div class="callout project">
+        <strong>Projeto Prático #3 — Mob "Morcego" que voa aleatoriamente</strong>
+        <p>O truque para dar comportamento próprio ao morcego é <strong>não</strong> anexar <code>vox:mob_herbivore_ai</code>. Assim, um sistema ECS nosso controla o voo 3D e alterna entre <code>pairar</code>, <code>voar</code> e <code>voar_rapido</code>.</p>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 1</span>
+        <h4>Preparar o modelo do morcego</h4>
+        <p>No Blockbench (<em>Generic Model</em>), crie 4 ossos: <code>body</code>, <code>head</code>, <code>wing_left</code> e <code>wing_right</code> (com pivô encostado no tronco), anime 3 clipes em loop (<code>pairar</code>, <code>voar</code>, <code>voar_rapido</code>) e importe em <strong>Mobs → Importar .bbmodel…</strong>. Se quiser testar antes de modelar, use este rig pronto:</p>
+        <details>
+          <summary>Ver morcego.rig.json pronto (sem precisar do Blockbench)</summary>
+          <div class="code-wrap">
+            <div class="code-header"><span>mods/meu_mod/mobs/rigs/morcego.rig.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "morcego",
+  "bones": [
+    { "name": "body", "parent": null, "rest_translation": [0.0, 0.35, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.35, 0.0] },
+    { "name": "head", "parent": "body", "rest_translation": [0.0, 0.14, 0.2], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, -0.05] },
+    { "name": "wing_left", "parent": "body", "rest_translation": [-0.14, 0.06, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, 0.0] },
+    { "name": "wing_right", "parent": "body", "rest_translation": [0.14, 0.06, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    { "bone": "body", "from": [-0.12, -0.1, -0.16], "to": [0.12, 0.1, 0.16], "color": "#2E2638" },
+    { "bone": "head", "from": [-0.11, -0.09, -0.09], "to": [0.11, 0.09, 0.1], "color": "#3C314A" },
+    { "bone": "wing_left", "from": [-0.46, -0.02, -0.12], "to": [0.0, 0.04, 0.12], "color": "#1E1826" },
+    { "bone": "wing_right", "from": [0.0, -0.02, -0.12], "to": [0.46, 0.04, 0.12], "color": "#1E1826" }
+  ],
+  "animations": [
+    { "name": "pairar", "duration": 0.5, "loop": "loop", "tracks": [
+      { "bone": "wing_left", "rotations": [{ "time": 0.0, "deg": [0, 0, -28] }, { "time": 0.25, "deg": [0, 0, 32] }, { "time": 0.5, "deg": [0, 0, -28] }] },
+      { "bone": "wing_right", "rotations": [{ "time": 0.0, "deg": [0, 0, 28] }, { "time": 0.25, "deg": [0, 0, -32] }, { "time": 0.5, "deg": [0, 0, 28] }] }
+    ]},
+    { "name": "voar", "duration": 0.36, "loop": "loop", "tracks": [
+      { "bone": "body", "positions": [{ "time": 0.0, "value": [0, 0, 0] }, { "time": 0.18, "value": [0, 0.06, 0] }, { "time": 0.36, "value": [0, 0, 0] }] },
+      { "bone": "wing_left", "rotations": [{ "time": 0.0, "deg": [0, 0, -40] }, { "time": 0.18, "deg": [0, 0, 46] }, { "time": 0.36, "deg": [0, 0, -40] }] },
+      { "bone": "wing_right", "rotations": [{ "time": 0.0, "deg": [0, 0, 40] }, { "time": 0.18, "deg": [0, 0, -46] }, { "time": 0.36, "deg": [0, 0, 40] }] }
+    ]},
+    { "name": "voar_rapido", "duration": 0.22, "loop": "loop", "tracks": [
+      { "bone": "body", "rotations": [{ "time": 0.0, "deg": [14, 0, 0] }, { "time": 0.22, "deg": [14, 0, 0] }] },
+      { "bone": "wing_left", "rotations": [{ "time": 0.0, "deg": [0, 0, -48] }, { "time": 0.11, "deg": [0, 0, 52] }, { "time": 0.22, "deg": [0, 0, -48] }] },
+      { "bone": "wing_right", "rotations": [{ "time": 0.0, "deg": [0, 0, 48] }, { "time": 0.11, "deg": [0, 0, -52] }, { "time": 0.22, "deg": [0, 0, 48] }] }
+    ]}
+  ]
+}</pre>
+          </div>
+        </details>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 2</span>
+        <h4>Criar <code>BatFlightAi</code> e <code>morcego.json</code></h4>
+        <p>Em <strong>ECS → Componentes</strong>, crie <code>meu_mod:bat_flight_ai</code> com alvo <strong>Mobs</strong>. Depois, na aba <strong>Mobs</strong>, crie <code>morcego</code> apontando o rig e mapeando as 3 animações (sem <code>vox:mob_herbivore_ai</code>).</p>
+        <details>
+          <summary>Ver morcego.json</summary>
+          <div class="code-wrap">
+            <div class="code-header"><span>mods/meu_mod/mobs/morcego.json</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "morcego",
+  "rig": "meu_mod:morcego",
+  "animation_map": { "idle": "pairar", "wander": "voar", "graze": "voar", "flee": "voar_rapido" },
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 3.6, "flee_speed": 6.2,
+      "half_extents": [0.3, 0.25, 0.3], "max_step_up": 1, "max_safe_drop": 10
+    },
+    "meu_mod:bat_flight_ai": {
+      "target_altitude": 148.0, "heading_yaw": 0.0, "retarget_timer": 0.0,
+      "cruise_speed": 3.6, "min_height": 3.0, "max_height": 10.0, "flap_phase": 0.0, "mode": 1
+    }
+  }
+}</pre>
+          </div>
+        </details>
+      </div>
+
+      <div class="step-card">
+        <span class="step-badge">Passo 3</span>
+        <h4>Programar o voo aleatório em <strong>ECS → Sistemas</strong></h4>
+        <p>Crie <code>morcego_voo_system</code> em <strong>Todo tick (60 Hz)</strong>. Em cada frame ele faz três coisas simples: (1) sorteia um novo modo, rumo e altura acima do solo quando o timer zera; (2) compensa a gravidade (<code>24.0 * dt</code>) com um leve sobe-e-desce senoidal; e (3) atualiza <code>MobAnimationIntent</code> para tocar a animação de asas no ritmo certo.</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>mods/meu_mod/ecs/meu_mod.rs — morcego_voo_system</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>use vox_mod_sdk::{
+    App, Commands, Component, EntityId, MobAnimationIntent, MobLocomotion, Pod,
+    Query, Res, Stage, Time, Transform, WorldInfo, Zeroable, export_mod, voxel,
+};
+
+const PHYSICS_GRAVITY_COMPENSATION: f32 = 24.0;
+const BAT_MODE_HOVER: u32 = 0;
+const BAT_MODE_CRUISE: u32 = 1;
+const BAT_MODE_DART: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:bat_flight_ai")]
+pub struct BatFlightAi {
+    pub target_altitude: f32,
+    pub heading_yaw: f32,
+    pub retarget_timer: f32,
+    pub cruise_speed: f32,
+    pub min_height: f32,
+    pub max_height: f32,
+    pub flap_phase: f32,
+    pub mode: u32,
+}
+
+fn next_rand01(seed: &amp;mut u64) -&gt; f32 {
+    let mut x = *seed;
+    x ^= x &lt;&lt; 13;
+    x ^= x &gt;&gt; 7;
+    x ^= x &lt;&lt; 17;
+    *seed = x.max(1);
+    ((x &amp; 0xFFFF) as f32) / 65535.0
+}
+
+fn morcego_voo_system(
+    mut query: Query&lt;'_, (
+        EntityId,
+        &amp;'static Transform,
+        &amp;'static mut MobLocomotion,
+        &amp;'static mut MobAnimationIntent,
+        &amp;'static mut BatFlightAi,
+    )&gt;,
+    mut commands: Commands,
+    time: Res&lt;Time&gt;,
+    _world: Res&lt;WorldInfo&gt;,
+) {
+    let _ = &amp;mut commands;
+    let dt = time.fixed_delta_seconds().max(1.0 / 120.0);
+
+    for (entity, transform, locomotion, anim_intent, ai) in query.iter_mut() {
+        if locomotion.frozen != 0 { continue; }
+        ai.retarget_timer -= dt;
+        ai.flap_phase += dt * 7.5;
+
+        if ai.retarget_timer &lt;= 0.0 {
+            let mut rng = entity.0 ^ time.tick().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 1;
+            let roll = next_rand01(&amp;mut rng);
+            ai.mode = if roll &lt; 0.15 { BAT_MODE_HOVER } else if roll &lt; 0.80 { BAT_MODE_CRUISE } else { BAT_MODE_DART };
+            ai.heading_yaw += (next_rand01(&amp;mut rng) - 0.5) * 3.14;
+            ai.retarget_timer = 1.2 + next_rand01(&amp;mut rng) * 2.6;
+
+            let px = transform.position[0] as i32;
+            let py = transform.position[1] as i32;
+            let pz = transform.position[2] as i32;
+            let ground_y = voxel::get_surface_y(px, pz, py + 12).unwrap_or(py - 4) as f32;
+            ai.target_altitude = ground_y + ai.min_height + next_rand01(&amp;mut rng) * (ai.max_height - ai.min_height).max(1.0);
+        }
+
+        let speed = match ai.mode { BAT_MODE_HOVER =&gt; 0.0, BAT_MODE_DART =&gt; ai.cruise_speed * 1.7, _ =&gt; ai.cruise_speed };
+        locomotion.yaw_radians = ai.heading_yaw;
+        locomotion.desired_velocity_xz = [ai.heading_yaw.sin() * speed, ai.heading_yaw.cos() * speed];
+        let altitude_error = (ai.target_altitude - transform.position[1]).clamp(-3.0, 3.0);
+        locomotion.velocity[1] = altitude_error * 1.4 + ai.flap_phase.sin() * 0.45 + PHYSICS_GRAVITY_COMPENSATION * dt;
+
+        anim_intent.action_id = match ai.mode { BAT_MODE_HOVER =&gt; 0, BAT_MODE_DART =&gt; 3, _ =&gt; 1 };
+        anim_intent.speed_ratio = match ai.mode { BAT_MODE_HOVER =&gt; 0.2, BAT_MODE_DART =&gt; 1.6, _ =&gt; 1.0 };
+        anim_intent.grounded = 0;
+    }
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;Transform&gt;();
+    app.register_component::&lt;MobLocomotion&gt;();
+    app.register_component::&lt;MobAnimationIntent&gt;();
+    app.register_component::&lt;BatFlightAi&gt;();
+    app.add_system(Stage::FixedEveryTick, morcego_voo_system);
+}
+
+export_mod!(init);</pre>
+        </div>
+        <p><em>Para testar no jogo:</em> a tecla <code>E</code> invoca a primeira espécie carregada no catálogo. Para ver o morcego diretamente ao apertar <code>E</code>, você pode testar com um <code>override</code> temporário ou colocá-lo como primeira espécie do seu ambiente de testes.</p>
+      </div>
+    </section>
+
+    <section id="empacotar" class="lesson">
+      <span class="lesson-kicker">Lição 8 de 8</span>
+      <h2>Empacotar, testar &amp; resolver erros comuns</h2>
+      <p>Sempre que terminar uma rodada de mudanças no Vox Mod Studio, faça este checklist curto:</p>
+      <div class="step-card">
+        <span class="step-badge">4 passos</span>
+        <h4>Publicar suas mudanças no <code>vox.exe</code></h4>
+        <ol>
+          <li>Pressione <strong>Ctrl+S</strong> e abra <strong>Manifesto → Revalidar Mod</strong> (confira <code>0 erros</code>).</li>
+          <li>Se mexeu no ECS, clique em <strong>Compilar WASM</strong> na aba <strong>ECS → Sistemas</strong>.</li>
+          <li>Clique em <strong>Exportar .vmod</strong> no topo do Studio e salve em <code>bin/mods/meu_mod.vmod</code>.</li>
+          <li>Combine com o <code>core.vmod</code> e abra o jogo:</li>
+        </ol>
+        <div class="code-wrap">
+          <div class="code-header"><span>PowerShell</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+          <pre>.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod `
+  -o .\bin\game.vpack `
+  --previous-idmap .\bin\game.idmap.json `
+  --idmap-out .\bin\game.idmap.json
+cd .\bin; .\vox.exe</pre>
+        </div>
+      </div>
+
+      <details open>
+        <summary>Problemas comuns e como resolver rápido</summary>
+        <table>
+          <thead><tr><th>O que aconteceu</th><th>O que fazer</th></tr></thead>
+          <tbody>
+            <tr><td>Erro de textura ao empacotar</td><td>Garanta que todos os PNGs de blocos tenham o mesmo tamanho (ex.: <code>16×16</code>).</td></tr>
+            <tr><td>Mudança não aparece no jogo</td><td>Reexporte o <code>.vmod</code> e gere novamente o <code>game.vpack</code>.</td></tr>
+            <tr><td>Código ECS parece ignorado</td><td>Clique em <strong>Compilar WASM</strong> na aba <strong>ECS → Sistemas</strong> antes de exportar.</td></tr>
+            <tr><td>Erro com <code>bool</code> em componente</td><td>Use <code>VoxBool</code> ou <code>u32</code> (<code>0</code>/<code>1</code>) dentro de structs <code>Pod</code>.</td></tr>
+            <tr><td>Evento não dispara</td><td>Use periodicidade <strong>Pós-fixed</strong> e filtre com namespace completo (<code>meu_mod:bloco</code>).</td></tr>
+            <tr><td>Mob anda sem animação</td><td>Confira se os nomes em <code>animation_map</code> batem exatamente com os clipes do dock <strong>Rig</strong>.</td></tr>
+          </tbody>
+        </table>
+      </details>
+    </section>
+
+    <div class="lesson-nav">
+      <button id="prev-btn" class="nav-btn" type="button">← Lição anterior</button>
+      <button id="next-btn" class="nav-btn primary" type="button">Próxima lição →</button>
+    </div>
+
+  </div>
+</main>
+
+<script>
+const sections = Array.from(document.querySelectorAll('section.lesson'));
+const navLinks = Array.from(document.querySelectorAll('#nav-links a'));
+const prevBtn = document.getElementById('prev-btn');
+const nextBtn = document.getElementById('next-btn');
+const progressText = document.getElementById('progress-text');
+const progressPct = document.getElementById('progress-pct');
+const progressFill = document.getElementById('progress-fill');
+const toggleAllBtn = document.getElementById('toggle-all-btn');
+const searchInput = document.getElementById('doc-search');
+const searchStatus = document.getElementById('search-status');
+let currentIndex = 0;
+
+function showLesson(idx, updateHash = true) {
+  currentIndex = Math.max(0, Math.min(sections.length - 1, idx));
+  sections.forEach((sec, i) => sec.classList.toggle('active', i === currentIndex));
+  navLinks.forEach((a, i) => a.classList.toggle('active', i === currentIndex));
+  const pct = Math.round(((currentIndex + 1) / sections.length) * 100);
+  progressText.textContent = 'Lição ' + (currentIndex + 1) + ' de ' + sections.length;
+  progressPct.textContent = pct + '%';
+  progressFill.style.width = pct + '%';
+  prevBtn.disabled = currentIndex === 0;
+  nextBtn.disabled = currentIndex === sections.length - 1;
+  if (updateHash) history.replaceState(null, '', '#' + sections[currentIndex].id);
+  if (!document.body.classList.contains('show-all')) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+navLinks.forEach((link, idx) => {
+  link.addEventListener('click', (e) => {
+    if (document.body.classList.contains('show-all')) return;
+    e.preventDefault();
+    showLesson(idx);
+  });
+});
+
+prevBtn.addEventListener('click', () => showLesson(currentIndex - 1));
+nextBtn.addEventListener('click', () => showLesson(currentIndex + 1));
+
+toggleAllBtn.addEventListener('click', () => {
+  const all = document.body.classList.toggle('show-all');
+  toggleAllBtn.textContent = all ? 'Voltar ao modo lição' : 'Ver página inteira';
+  if (!all) showLesson(currentIndex, false);
+});
+
+searchInput.addEventListener('input', () => {
+  const q = searchInput.value.trim().toLowerCase();
+  if (!q) {
+    searchStatus.textContent = '';
+    sections.forEach(sec => sec.style.display = '');
+    if (!document.body.classList.contains('show-all')) showLesson(currentIndex, false);
+    return;
+  }
+  document.body.classList.add('show-all');
+  toggleAllBtn.textContent = 'Voltar ao modo lição';
+  let hits = 0;
+  sections.forEach(sec => {
+    const match = sec.textContent.toLowerCase().includes(q);
+    sec.style.display = match ? 'block' : 'none';
+    if (match) hits++;
+  });
+  searchStatus.textContent = hits + ' lição(ões) encontrada(s)';
+});
+
+function copyCode(btn) {
+  const pre = btn.closest('.code-wrap, .tab-panel').querySelector('pre');
+  if (!pre) return;
+  navigator.clipboard.writeText(pre.textContent).then(() => {
+    const old = btn.textContent;
+    btn.textContent = 'Copiado!';
+    setTimeout(() => btn.textContent = old, 1400);
+  });
+}
+
+function switchTab(btn, panelId) {
+  const wrap = btn.closest('.code-wrap');
+  wrap.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  wrap.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  const panel = wrap.querySelector('#' + panelId);
+  if (panel) panel.classList.add('active');
+}
+
+const hashIdx = sections.findIndex(s => '#' + s.id === window.location.hash);
+showLesson(hashIdx >= 0 ? hashIdx : 0, false);
+</script>
+</body>
+</html>

@@ -346,7 +346,7 @@ details[open] summary { margin-bottom: 10px; }
 <main class="content">
   <div class="hero">
     <h2>Bem-vindo ao SDK de Modding do Vox Engine</h2>
-    <p>Este guia foi escrito para quem está <strong>começando do zero</strong> no projeto e também serve como <strong>referência rápida</strong> para quem já programa. Cada sistema é ensinado em etapas curtas: primeiro o conceito em português simples, depois um código mínimo funcionando, e só então os recursos avançados.</p>
+    <p>Esta é a <strong>referência técnica</strong> de modding do Vox Engine (esquemas JSON, API ECS, estruturas, worldgen e formato binário <code>.vmod</code>). Se você está aprendendo aos poucos, comece pelo <a href="../learn/index.html">Guia do Criador</a>.</p>
     <div class="hero-grid">
       <a class="hero-card" href="#trilha-primeiro-mod">
         <strong>Nunca criei um mod</strong>
@@ -419,10 +419,9 @@ details[open] summary { margin-bottom: 10px; }
     <table>
       <thead><tr><th>O que você quer fazer</th><th>SDK ideal</th><th>Onde fica no mod</th></tr></thead>
       <tbody>
-        <tr><td>Dar comportamento a um bloco (ex.: tocha que gasta combustível, bloco que congela água, contador por tick)</td><td><strong>ECS WASM</strong> (<code>vox-mod-sdk</code>)</td><td><code>ecs/*.rs</code> → <code>ecs/*.wasm</code></td></tr>
-        <tr><td>Gerar geometria procedural determinística (árvores, torres, pilares, ruínas)</td><td><strong>Estruturas WASM</strong> (<code>vox_mod_sdk.rs</code> / <code>.h</code>)</td><td><code>scripts/*.rs</code> → <code>scripts/*.wasm</code></td></tr>
-        <tr><td>Dar comportamento a blocos e eventos de estruturas (tocha, cacto, ticks, quebra/substituição)</td><td><strong>ECS WASM</strong> (<code>vox-mod-sdk</code>)</td><td><code>ecs/*.rs</code> → <code>ecs/*.wasm</code></td></tr>
-        <tr><td>Mudar a altura do terreno, criar montanhas, oceanos ou regras de blocos por bioma</td><td><strong>Worldgen Slang + Grafos</strong></td><td><code>worldgen/*.slang</code> e <code>worldgen/graphs/*.vgraph.json</code></td></tr>
+        <tr><td>Dar comportamento a um bloco, mob ou evento de estrutura (ex.: tocha, cacto, TNT, voo de mob)</td><td><strong>Aba ECS</strong> (<code>vox-mod-sdk</code>)</td><td><code>ecs/components/</code>, <code>ecs/systems/</code>, <code>ecs/*.rs</code> → <code>.wasm</code></td></tr>
+        <tr><td>Gerar geometria procedural determinística (árvores, torres, pilares, ruínas)</td><td><strong>Aba Scripts → Wasm</strong> (<code>vox_mod_sdk.rs</code> / <code>.h</code>)</td><td><code>scripts/*.rs</code> → <code>scripts/*.wasm</code></td></tr>
+        <tr><td>Mudar a altura do terreno, criar montanhas, oceanos ou regras de blocos por bioma</td><td><strong>Grafos</strong> + <strong>Scripts → Slang WG</strong></td><td><code>worldgen/graphs/*.vgraph.json</code> e <code>worldgen/*.slang</code></td></tr>
       </tbody>
     </table>
   </section>
@@ -491,7 +490,7 @@ details[open] summary { margin-bottom: 10px; }
         <pre>.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\game.vpack --idmap-out .\bin\game.idmap.json
 cd .\bin; .\vox.exe</pre>
       </div>
-      <p>Dentro do jogo, aperte <code>Tab</code> (ou use o scroll do mouse) para selecionar <code>meu_mod:cristal_azul</code> e clique com o botão direito para colocá-lo no mundo!</p>
+      <p>Dentro do jogo, aperte <code>Tab</code> (ou use o scroll do mouse) para selecionar <code>meu_mod:cristal_azul</code>, use o <strong>botão esquerdo</strong> para colocá-lo no mundo e o <strong>botão direito</strong> para quebrar blocos (<code>E</code> invoca um mob na mira).</p>
     </div>
   </section>
   <section id="estrutura-mod" class="doc-section">
@@ -509,7 +508,12 @@ cd .\bin; .\vox.exe</pre>
 ├── structures/                  # Estruturas estáticas ou procedurais (*.json)
 ├── meshes/                      # Malhas customizadas (*.json) e MagicaVoxel (*.vmesh)
 ├── textures/                    # Texturas dos blocos (*.png, 1..=256 px)
-├── ecs/                         # Scripts e binários do runtime ECS (*.rs, *.c, *.h, *.wasm)
+├── mobs/                        # Definições de espécies de mobs (*.json)
+│   ├── rigs/                    # Rigs declarativos (*.rig.json)
+│   └── models/                  # Modelos Blockbench (*.bbmodel)
+├── ecs/                         # Componentes (*.component.json), sistemas (*.system.json), *.rs e *.wasm
+│   ├── components/
+│   └── systems/
 ├── scripts/                     # Scripts e binários de estruturas (*.rs, *.c, *.h, *.wasm)
 ├── wasm/                        # Pasta alternativa para *.wasm de estruturas (mesmo tipo de scripts/*.wasm)
 └── worldgen/                    # Shaders Slang (*.slang) e grafos de ruído
@@ -544,6 +548,11 @@ cd .\bin; .\vox.exe</pre>
         <tr><td><code>worldgen/graphs/</code></td><td><code>.vgraph.json</code></td><td><code>12</code> (WorldgenGraph)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code></td></tr>
         <tr><td><code>ecs/</code></td><td><code>.wasm</code></td><td><code>13</code> (EcsWasmModule)</td><td>Módulo ECS <code>&lt;stem&gt;</code> do mod <code>mod_id</code></td></tr>
         <tr><td><code>ecs/</code></td><td><code>.rs</code>, <code>.c</code>, <code>.h</code></td><td><code>14</code> (EcsScriptSource)</td><td>Código-fonte ECS preservado para inspeção/Studio</td></tr>
+        <tr><td><code>mobs/</code></td><td><code>.json</code></td><td><code>15</code> (MobJson)</td><td><code>&lt;mod_id&gt;:&lt;mob.name&gt;</code></td></tr>
+        <tr><td><code>mobs/rigs/</code></td><td><code>.rig.json</code></td><td><code>16</code> (MobRigJson)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code></td></tr>
+        <tr><td><code>mobs/models/</code></td><td><code>.bbmodel</code></td><td><code>17</code> (BlockbenchModel)</td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code></td></tr>
+        <tr><td><code>ecs/components/</code></td><td><code>.component.json</code></td><td><code>18</code> (EcsComponentJson)</td><td>Schema visual de componente ECS</td></tr>
+        <tr><td><code>ecs/systems/</code></td><td><code>.system.json</code></td><td><code>19</code> (EcsSystemJson)</td><td>Schema visual de sistema ECS</td></tr>
       </tbody>
     </table>
 
@@ -663,7 +672,7 @@ cd .\bin; .\vox.exe</pre>
   </section>
 
   <section id="ecs" class="doc-section">
-    <h2>3. SDK de ECS (WASM) — Dando Vida e Estado aos Blocos</h2>
+    <h2>4. Aba ECS — Componentes, Sistemas &amp; Eventos</h2>
     <p>Por padrão, os blocos do mundo são <strong>sem estado</strong> (<em>stateless</em>): o jogo só guarda qual ID de bloco está em cada coordenada <code>(x, y, z)</code>. Quando você quer que um bloco tenha memória (como combustível de uma tocha, carga de uma máquina ou um timer), usamos o <strong>ECS (Entity Component System)</strong>.</p>
     <ul>
       <li><strong>Entidade (<code>EntityId</code>)</strong>: um identificador numérico único para um objeto com estado (ex.: uma tocha específica na posição <code>[4, 10, -2]</code>).</li>
@@ -710,7 +719,7 @@ cd .\bin; .\vox.exe</pre>
     <div class="step-card">
       <span class="step-badge">Etapa 1 de 5</span>
       <h4>Olá Mundo mínimo em ECS</h4>
-      <p>No Vox Mod Studio, vá na aba <strong>Scripts</strong>, selecione <strong>ECS Wasm</strong>, clique em <strong>+ Novo script Wasm</strong> e dê o nome <code>hello_ecs</code>. Substitua o código por este mínimo:</p>
+      <p>No Vox Mod Studio, abra a aba dedicada <strong>ECS</strong>. Em <strong>ECS → Sistemas</strong>, clique em <strong>Novo sistema</strong>, configure a periodicidade e clique em <strong>Regenerar código</strong> (ou use o <strong>VS Code</strong>). Um módulo mínimo tem esta cara:</p>
       <div class="code-wrap">
         <div class="code-header"><span>mods/meu_mod/ecs/hello_ecs.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
         <pre>use vox_mod_sdk::{App, export_mod, log};
@@ -943,8 +952,8 @@ let read_count = voxel::get_blocks_batch(&amp;coords, &amp;mut ids);</pre>
     </details>
   </section>
   <section id="estruturas" class="doc-section">
-    <h2>4. SDK de Estruturas (WASM) — Construções e Reações Locais</h2>
-    <p>O SDK de Estruturas (módulo de importação <code>"env"</code> na <code>voxel_worker</code>) é focado exclusivamente em <strong>geração procedural determinística de geometria</strong> (<code>mod_on_generate</code>). Todos os eventos de runtime de estruturas (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> e <code>on_unload</code>) são tratados no runtime <strong>ECS WASM</strong> (seção <a href="#ecs">#ecs</a>) via <code>Structure*Message</code>.</p>
+    <h2>5. Estruturas (WASM) — Geração Procedural</h2>
+    <p>A aba <strong>Scripts → Wasm</strong> cuida exclusivamente da <strong>geração procedural determinística de geometria</strong> (<code>mod_on_generate</code>). Todos os eventos em tempo de execução (<code>on_broken</code>, <code>on_spawn</code>, <code>on_replaced</code>) são tratados na aba <strong>ECS</strong> via <code>app.on_event::&lt;Structure*Message&gt;()</code>.</p>
     <ul>
       <li><strong>Estrutura Estática (<code>"static"</code>)</strong>: você desenha os blocos fixos no editor 3D do Studio (ou via <code>layers_y</code>/<code>voxels</code> no JSON).</li>
       <li><strong>Estrutura Procedural (<code>"procedural"</code>)</strong>: um script WASM decide onde colocar cada bloco usando matemática e a <code>seed</code> do mundo.</li>
@@ -1066,7 +1075,7 @@ pub extern "C" fn mod_on_generate(
   </section>
 
   <section id="worldgen" class="doc-section">
-    <h2>5. SDK de Worldgen (Slang GPU) &amp; Grafos de Ruído</h2>
+    <h2>6. Worldgen (Slang GPU) &amp; Grafos de Ruído</h2>
     <p>A geração de terreno do Vox Engine roda 100% na GPU para carregar milhares de chunks por segundo. Para cada coluna <code>(x, z)</code> do mapa, a GPU calcula uma <strong>altura</strong> e escolhe um <strong>bioma</strong> com base em temperatura, umidade e altitude.</p>
 
     <div class="diagram-box">
@@ -1174,7 +1183,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
     <p>Funções principais: <code>worldgen_noise_2d(...)</code>, <code>worldgen_noise_2d_fractal(...)</code>, <code>eval_graph_value(graph_id, seed, ctx)</code>, <code>wang_hash(value)</code>, <code>plant_spawns(world_x, world_z)</code>, <code>smoothstep_transition(threshold, delta)</code>, <code>resolve_biome_generator(generator_type_id)</code>.</p>
   </section>
   <section id="empacotamento" class="doc-section">
-    <h2>6. Empacotamento &amp; Fluxo sem Studio (100% CLI)</h2>
+    <h2>7. Empacotamento &amp; Fluxo sem Studio (CLI)</h2>
     <p>Se você prefere trabalhar no seu editor favorito (VS Code, Neovim, Zed) sem abrir o Vox Mod Studio, siga este fluxo completo de linha de comando:</p>
 
     <div class="step-card">
@@ -1239,7 +1248,7 @@ Copy-Item .\meu_projeto_ecs\target\wasm32-unknown-unknown\release\meu_ecs.wasm .
   </section>
 
   <section id="formato-vmod" class="doc-section">
-    <h2>7. Formato Binário <code>.vmod</code></h2>
+    <h2>8. Formato Binário <code>.vmod</code></h2>
     <p>Se você quiser criar ferramentas próprias (geradores de assets, empacotadores em Python/Rust, inspetores ou pipelines de CI), esta é a especificação exata do container binário <code>.vmod</code> (definida em <code>crates/vox-vpack/src/vmod.rs</code>).</p>
     <p>O formato é <strong>sem compressão</strong>, <strong>little-endian</strong> (<code>u32</code> e <code>u64</code>) e <strong>alinhado a 16 bytes</strong> na seção de dados.</p>
 
@@ -1291,7 +1300,7 @@ Copy-Item .\meu_projeto_ecs\target\wasm32-unknown-unknown\release\meu_ecs.wasm .
     <table>
       <thead><tr><th>Offset relativo</th><th>Tamanho</th><th>Tipo</th><th>Campo</th><th>Descrição</th></tr></thead>
       <tbody>
-        <tr><td><code>+0x00</code></td><td>4 B</td><td><code>u32</code></td><td><code>kind</code></td><td><code>VmodEntryKind</code> (<code>0..=14</code>, conforme tabela da seção 3)</td></tr>
+        <tr><td><code>+0x00</code></td><td>4 B</td><td><code>u32</code></td><td><code>kind</code></td><td><code>VmodEntryKind</code> (<code>0..=19</code>, conforme tabela da seção 3)</td></tr>
         <tr><td><code>+0x04</code></td><td>4 B</td><td><code>u32</code></td><td><code>reserved</code></td><td>Sempre <code>0</code></td></tr>
         <tr><td><code>+0x08</code></td><td>8 B</td><td><code>u64</code></td><td><code>path_offset</code></td><td>Offset absoluto do caminho lógico UTF-8 (com <code>/</code>)</td></tr>
         <tr><td><code>+0x10</code></td><td>8 B</td><td><code>u64</code></td><td><code>path_length</code></td><td>Tamanho em bytes do caminho lógico</td></tr>
@@ -1330,7 +1339,7 @@ for i in range(count):
   </section>
 
   <section id="boas-praticas" class="doc-section">
-    <h2>7. Boas Práticas &amp; Erros Comuns</h2>
+    <h2>9. Boas Práticas &amp; Erros Comuns</h2>
     <table>
       <thead><tr><th>Sintoma / Erro</th><th>Por que acontece</th><th>Como resolver</th></tr></thead>
       <tbody>
@@ -1345,7 +1354,7 @@ for i in range(count):
   </section>
 
   <section id="glossario" class="doc-section">
-    <h2>8. Glossário Rápido</h2>
+    <h2>10. Glossário Rápido</h2>
     <table>
       <thead><tr><th>Termo</th><th>Significado simples</th></tr></thead>
       <tbody>
@@ -1360,7 +1369,7 @@ for i in range(count):
   </section>
 
   <section id="exemplos" class="doc-section">
-    <h2>9. Exemplos Completos de Referência</h2>
+    <h2>11. Exemplos Completos de Referência</h2>
     <p>Estes exemplos reúnem tudo o que você aprendeu nas trilhas acima.</p>
 
     <div class="code-wrap">

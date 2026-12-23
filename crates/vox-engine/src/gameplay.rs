@@ -13,6 +13,7 @@ pub const GAMEPLAY_REACH_DISTANCE: f32 = 12.0;
 pub struct GameplayManager {
     pub target: PhysicsRayHit,
     pub selected_block: u32,
+    pub selected_mob_species: u16,
     pub stats_target_hit: u64,
     pub stats_target_miss: u64,
     pub stats_target_unknown: u64,
@@ -28,8 +29,20 @@ impl GameplayManager {
     pub fn new() -> Self {
         Self {
             selected_block: 1,
+            selected_mob_species: crate::mob::MOB_SPECIES_HERBIVORE_ID,
             ..Default::default()
         }
+    }
+
+    pub fn set_selected_block(&mut self, block_id: u32) {
+        if block_id == 0 {
+            return;
+        }
+        self.selected_block = block_id;
+    }
+
+    pub fn set_selected_mob_species(&mut self, species_id: u16) {
+        self.selected_mob_species = species_id;
     }
 
     pub fn update_target(

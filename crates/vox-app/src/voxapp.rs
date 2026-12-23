@@ -33,12 +33,15 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
 use vox_engine::telemetry::Telemetry;
-use vox_engine::ui_hud::{UiHudMetrics, UiHudState, UiMenuActions};
+use vox_engine::ui_hud::{
+    SelectorBlockEntry, SelectorMobEntry, UiHudMetrics, UiHudState, UiMenuActions,
+    UiSelectorActions, display_item_name,
+};
 use vox_engine::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
 use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
 use vox_framegraph::ExecutorHooks;
-use vox_ui::{UiRenderInfo, UiSystem, make_icon_rect, make_solid_rect};
+use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id, make_icon_rect, make_solid_rect};
 
 use crate::voxapp::engine_state::EngineState;
 use crate::voxapp::vox_app_config::VoxAppConfig;
@@ -341,27 +344,77 @@ impl VoxApp {
             .block_names
             .get(selected_block as usize)
             .map(String::as_str);
+        let selected_mob_species = self.ecs.selected_mob_species();
+        let selected_mob_name = self
+            .ecs
+            .mob_species_catalog()
+            .get(selected_mob_species)
+            .map(|spec| display_item_name(&spec.name));
+        let mut selector_blocks: Vec<SelectorBlockEntry<'_>> = Vec::new();
+        let mut selector_mobs: Vec<SelectorMobEntry<'_>> = Vec::new();
+        if self.ui_hud.selector_open() {
+            for (block_index, block_name) in voxel_assets.block_names.iter().enumerate().skip(1) {
+                if block_name.is_empty() {
+                    continue;
+                }
+                let icon_layer = voxel_assets
+                    .registry
+                    .get(block_index)
+                    .map(|definition| definition.albedo_faces[4])
+                    .unwrap_or(0);
+                selector_blocks.push(SelectorBlockEntry {
+                    block_id: block_index as u32,
+                    full_name: block_name,
+                    display_name: display_item_name(block_name),
+                    icon_texture_id: icon_array_texture_id(icon_layer),
+                });
+            }
+            for spec in self.ecs.mob_species_catalog().species() {
+                selector_mobs.push(SelectorMobEntry {
+                    species_id: spec.id,
+                    full_name: &spec.name,
+                    display_name: display_item_name(&spec.name),
+                });
+            }
+        }
         let hud_metrics = UiHudMetrics {
             loaded_count: snapshot.loaded_count,
             visible_count: snapshot.visible_count + snapshot.coarse_visible_count,
             selected_block,
             selected_block_name,
+            selected_mob_name,
             gpu_milliseconds: telemetry.last_frame_total_ms(),
             ui_overflowed: ui_system.overflowed(),
             heavy_queue_overflowed: false,
         };
         let mut menu_actions = UiMenuActions::default();
+        let mut selector_actions = UiSelectorActions::default();
         let allocator_guard = gpu.allocator.lock();
         if let Some(allocator) = allocator_guard.as_ref() {
-            let ui_hud = &self.ui_hud;
+            let ui_hud = &mut self.ui_hud;
             let render_features = &mut self.config.render_features;
             let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
                 ui_hud.build_window(ctx, &hud_metrics);
-                ui_hud.build_selected_block_label(ctx, selected_block, selected_block_name);
+                if !ui_hud.ui_blocking_input() {
+                    ui_hud.build_selected_block_label(
+                        ctx,
+                        selected_block,
+                        selected_block_name,
+                        selected_mob_name,
+                    );
+                }
                 menu_actions = ui_hud.build_menu_window(ctx, render_features);
+                selector_actions = ui_hud.build_selector_modal(
+                    ctx,
+                    &selector_blocks,
+                    &selector_mobs,
+                    selected_block,
+                    selected_mob_species,
+                );
             });
         }
         drop(allocator_guard);
+        let ui_blocking_input = self.ui_hud.ui_blocking_input();
 
         let full_clip = [
             0.0f32,
@@ -370,7 +423,8 @@ impl VoxApp {
             swapchain.extent.height as f32,
         ];
         let mut extra_elements = Vec::with_capacity(8);
-        if selected_block != 0
+        if !ui_blocking_input
+            && selected_block != 0
             && let Some(block_definition) = voxel_assets.registry.get(selected_block as usize)
         {
             let front_face_layer = block_definition.albedo_faces[4];
@@ -403,7 +457,7 @@ impl VoxApp {
                 full_clip,
             ));
         }
-        if !self.ui_hud.mode_active() {
+        if !ui_blocking_input {
             let center_x = (swapchain.extent.width as f32) * 0.5;
             let center_y = (swapchain.extent.height as f32) * 0.5;
             extra_elements.push(make_solid_rect(
@@ -444,6 +498,13 @@ impl VoxApp {
             ));
         }
         ui_system.append_elements(&extra_elements);
+
+        if let Some(block_id) = selector_actions.selected_block {
+            self.ecs.set_selected_block(block_id);
+        }
+        if let Some(species_id) = selector_actions.selected_mob_species {
+            self.ecs.set_selected_mob_species(species_id);
+        }
 
         if menu_actions.save_requested {
             match self.config.save_render_features(&self.config_path) {
