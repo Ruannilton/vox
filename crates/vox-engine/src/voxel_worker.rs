@@ -15,6 +15,7 @@ use crate::voxel_engine::{
 };
 use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
 use crate::voxel_mirror::{MirrorPageState, VoxelEditRequest};
+use crate::voxel_multiblock::StructureCell;
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
@@ -830,7 +831,7 @@ fn worker_try_submit_full_batch(
     if !missing_cells.is_empty() {
         let query_coords: Vec<[i32; 2]> = missing_cells.iter().map(|&(_, xz)| xz).collect();
         let probed_values = handles.probe_worldgen_columns(&query_coords);
-        let probed_entries: Vec<([i32; 2], u32, u32)> = missing_cells
+        let probed_entries: Vec<(StructureCell, u32, u32)> = missing_cells
             .into_iter()
             .zip(probed_values)
             .map(|((cell_coord, _), (height, biome))| (cell_coord, height, biome))

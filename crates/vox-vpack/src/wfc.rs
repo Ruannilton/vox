@@ -36,7 +36,8 @@ const REQUIRED_PIECE_ODDS: u64 = 3;
 const MINIMUM_BACKTRACKS: usize = 256;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WfcFaces<Label> {
+#[serde(default)]
+pub struct WfcFaces<Label: Default> {
     pub east: Label,
     pub west: Label,
     pub up: Label,
@@ -47,7 +48,8 @@ pub struct WfcFaces<Label> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WfcPiece {
-    pub structure: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure: Option<String>,
     #[serde(default = "default_weight")]
     pub weight: u32,
     #[serde(default)]
@@ -56,6 +58,8 @@ pub struct WfcPiece {
     pub min_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<[u32; 2]>,
     pub faces: WfcFaces<String>,
 }
 
@@ -65,7 +69,9 @@ pub struct WfcRules {
     pub grid: [u32; 3],
     pub pieces: Vec<WfcPiece>,
     #[serde(default)]
-    pub border: WfcFaces<Option<String>>,
+    pub border: WfcFaces<Vec<String>>,
+    #[serde(default)]
+    pub oriented: Vec<String>,
     #[serde(default)]
     pub passages: Vec<String>,
     #[serde(default)]
@@ -110,6 +116,10 @@ pub enum WfcRulesError {
     MinimumAboveMaximum { structure: String },
     #[error("os mínimos das peças somam {minimum}; a grade tem {cells} posições")]
     MinimumAboveGrid { minimum: u64, cells: usize },
+    #[error("a peça '{structure}' usa andares fora da grade")]
+    InvalidLayers { structure: String },
+    #[error("a peça '{structure}' tem um lado sem rótulo")]
+    MissingFaceLabel { structure: String },
     #[error("a peça '{structure}' só pode girar com largura e profundidade iguais")]
     RotationNeedsSquarePiece { structure: String },
     #[error("o número de tentativas deve ficar entre 1 e {MAX_WFC_ATTEMPTS}")]
@@ -137,6 +147,7 @@ pub struct WfcSolver {
     border: [Option<Domain>; WFC_FACE_COUNT],
     passage_labels: Vec<bool>,
     piece_has_passage: Vec<bool>,
+    piece_layers: Vec<Option<[u32; 2]>>,
     max_attempts: u32,
 }
 
@@ -173,7 +184,7 @@ struct SolveState<'a> {
 
 struct SeededRandom(u64);
 
-impl<Label> WfcFaces<Label> {
+impl<Label: Default> WfcFaces<Label> {
     pub fn as_array(&self) -> [&Label; WFC_FACE_COUNT] {
         [
             &self.east,
@@ -197,6 +208,12 @@ impl<Label> WfcFaces<Label> {
     }
 }
 
+impl WfcPiece {
+    pub fn display_name(&self) -> &str {
+        self.structure.as_deref().unwrap_or("espaço livre")
+    }
+}
+
 impl WfcRules {
     pub fn extents(&self) -> [u32; 3] {
         std::array::from_fn(|axis| self.piece_size[axis].saturating_mul(self.grid[axis]))
@@ -212,7 +229,7 @@ impl WfcRules {
                     .any(|other| piece_offers_label(other, opposite_face(face), label));
                 let is_border = self.border.as_array().into_iter().enumerate().any(
                     |(border_face, border_label)| {
-                        border_label.as_ref() == Some(label)
+                        border_label.contains(label)
                             && (border_face == face
                                 || (piece.allow_rotation
                                     && is_horizontal(face)
@@ -252,7 +269,7 @@ impl WfcRules {
         let mut variants = 0usize;
         let mut minimum = 0u64;
         for piece in &self.pieces {
-            let structure = piece.structure.clone();
+            let structure = piece.display_name().to_owned();
             if piece.weight == 0 || piece.weight > MAX_WFC_PIECE_WEIGHT {
                 return Err(WfcRulesError::InvalidWeight { structure });
             }
@@ -261,6 +278,15 @@ impl WfcRules {
                 .is_some_and(|maximum| maximum < piece.min_count)
             {
                 return Err(WfcRulesError::MinimumAboveMaximum { structure });
+            }
+            if piece
+                .layers
+                .is_some_and(|[first, last]| first > last || last >= self.grid[1])
+            {
+                return Err(WfcRulesError::InvalidLayers { structure });
+            }
+            if piece.faces.as_array().contains(&&String::new()) {
+                return Err(WfcRulesError::MissingFaceLabel { structure });
             }
             if piece.allow_rotation && self.piece_size[0] != self.piece_size[2] {
                 return Err(WfcRulesError::RotationNeedsSquarePiece { structure });
@@ -290,31 +316,34 @@ impl WfcSolution {
 impl WfcSolver {
     pub fn new(rules: &WfcRules) -> Result<Self, WfcRulesError> {
         rules.validate()?;
-        let mut label_ids: BTreeMap<&str, usize> = BTreeMap::new();
-        for piece in &rules.pieces {
-            for label in piece.faces.as_array() {
-                let next_id = label_ids.len();
-                label_ids.entry(label).or_insert(next_id);
-            }
-        }
-
+        let mut label_ids: BTreeMap<(&str, u32), usize> = BTreeMap::new();
         let mut variants = Vec::new();
         let mut piece_variants = Vec::with_capacity(rules.pieces.len());
         for (piece_index, piece) in rules.pieces.iter().enumerate() {
             let rotations = rotation_count(piece);
-            let base_faces = piece
-                .faces
-                .as_array()
-                .map(|label| label_ids[label.as_str()]);
+            let labels = piece.faces.as_array();
             let mut domain = Domain::default();
             for rotation_steps in 0..rotations {
+                let mut faces = rotate_faces([0, 1, 2, 3, 4, 5], rotation_steps);
+                for (face, label_id) in faces.iter_mut().enumerate() {
+                    let label = labels[*label_id];
+                    let orientation = if is_horizontal(face) || !rules.oriented.contains(label) {
+                        0
+                    } else {
+                        rotation_steps
+                    };
+                    let next_id = label_ids.len();
+                    *label_id = *label_ids
+                        .entry((label.as_str(), orientation))
+                        .or_insert(next_id);
+                }
                 domain.insert(variants.len());
                 variants.push(Variant {
                     placement: WfcPlacement {
                         piece_index,
                         rotation_steps,
                     },
-                    faces: rotate_faces(base_faces, rotation_steps),
+                    faces,
                     weight: u64::from(piece.weight) * u64::from(ROTATION_COUNT / rotations),
                 });
             }
@@ -330,20 +359,19 @@ impl WfcSolver {
 
         let border_labels = rules.border.as_array();
         let border = std::array::from_fn(|face| {
-            border_labels[face].as_ref().map(|label| {
+            (!border_labels[face].is_empty()).then(|| {
                 label_ids
-                    .get(label.as_str())
-                    .map(|&label_id| face_label_variants[label_id][face])
-                    .unwrap_or_default()
+                    .iter()
+                    .filter(|((label, _), _)| border_labels[face].iter().any(|name| name == label))
+                    .fold(Domain::default(), |allowed, (_, &label_id)| {
+                        allowed.union(face_label_variants[label_id][face])
+                    })
             })
         });
         let mut passage_labels = vec![false; label_ids.len()];
-        for label in &rules.passages {
-            if let Some(&label_id) = label_ids.get(label.as_str()) {
-                passage_labels[label_id] = true;
-            }
+        for ((label, _), &label_id) in &label_ids {
+            passage_labels[label_id] = rules.passages.iter().any(|name| name == label);
         }
-
         let piece_has_passage = rules
             .pieces
             .iter()
@@ -359,6 +387,7 @@ impl WfcSolver {
         Ok(Self {
             grid: rules.grid,
             piece_has_passage,
+            piece_layers: rules.pieces.iter().map(|piece| piece.layers).collect(),
             variants,
             piece_variants,
             minimum_counts: rules.pieces.iter().map(|piece| piece.min_count).collect(),
@@ -615,6 +644,16 @@ impl<'a> SolveState<'a> {
             }
         }
         for piece_index in 0..self.solver.piece_variants.len() {
+            if let Some([first_layer, last_layer]) = self.solver.piece_layers[piece_index] {
+                let piece_domain = self.solver.piece_variants[piece_index];
+                for cell in 0..self.domains.len() {
+                    let layer = cell_coordinate(self.solver.grid, cell)[1];
+                    if layer < first_layer || layer > last_layer {
+                        let remaining = self.domains[cell].without(piece_domain);
+                        self.restrict(cell, remaining)?;
+                    }
+                }
+            }
             if self.solver.maximum_counts[piece_index] == 0 {
                 self.forbid_piece_elsewhere(piece_index)?;
             }
@@ -895,6 +934,9 @@ pub fn assemble_wfc_voxels<Block>(
         let Some(placement) = placement else {
             continue;
         };
+        if rules.pieces[placement.piece_index].structure.is_none() {
+            continue;
+        }
         let cell = cell_coordinate(solution.grid, index);
         for y in 0..size[1] {
             for z in 0..size[2] {
@@ -998,11 +1040,12 @@ mod tests {
     fn piece(structure: &str, weight: u32, allow_rotation: bool, faces: [&str; 6]) -> WfcPiece {
         let [east, west, up, down, south, north] = faces.map(str::to_owned);
         WfcPiece {
-            structure: structure.to_owned(),
+            structure: Some(structure.to_owned()),
             weight,
             allow_rotation,
             min_count: 0,
             max_count: None,
+            layers: None,
             faces: WfcFaces {
                 east,
                 west,
@@ -1015,7 +1058,7 @@ mod tests {
     }
 
     fn dungeon_rules(grid: [u32; 3]) -> WfcRules {
-        let wall = Some("rocha".to_owned());
+        let wall = vec!["rocha".to_owned()];
         WfcRules {
             piece_size: [4, 4, 4],
             grid,
@@ -1067,6 +1110,7 @@ mod tests {
                 north: wall,
             },
             passages: Vec::new(),
+            oriented: Vec::new(),
             carve_air: false,
             max_attempts: DEFAULT_WFC_ATTEMPTS,
         }
@@ -1095,9 +1139,8 @@ mod tests {
                         }
                     }
                     None => {
-                        if let Some(border) = rules.border.as_array()[face] {
-                            assert_eq!(label, border);
-                        }
+                        let border = rules.border.as_array()[face];
+                        assert!(border.is_empty() || border.contains(label));
                     }
                 }
             }
@@ -1189,9 +1232,47 @@ mod tests {
     }
 
     #[test]
+    fn layers_and_oriented_labels_restrict_vertical_pieces() {
+        let mut rules = dungeon_rules([8, 4, 8]);
+        rules.oriented = vec!["escada".to_owned()];
+        rules.passages = vec!["porta".to_owned(), "escada".to_owned()];
+        rules.pieces[5].min_count = 2;
+        rules.pieces[5].layers = Some([1, 1]);
+        let solver = WfcSolver::new(&rules).expect("regras");
+        for seed in 0..40 {
+            let solution = solver.solve(seed).expect("solucao");
+            assert_faces_match(&rules, &solution);
+            let mut stairs = 0;
+            for (index, placement) in solution.cells.iter().enumerate() {
+                let Some(placement) = placement.filter(|placement| placement.piece_index == 5)
+                else {
+                    continue;
+                };
+                stairs += 1;
+                assert_eq!(cell_coordinate(rules.grid, index)[1], 1);
+                let above = neighbor_cell(rules.grid, index, FACE_UP).expect("andar acima");
+                assert_eq!(
+                    solution.cells[above],
+                    Some(WfcPlacement {
+                        piece_index: 6,
+                        rotation_steps: placement.rotation_steps,
+                    })
+                );
+            }
+            assert!(stairs >= 2);
+        }
+
+        rules.pieces[5].layers = Some([1, 4]);
+        assert!(matches!(
+            WfcSolver::new(&rules),
+            Err(WfcRulesError::InvalidLayers { .. })
+        ));
+    }
+
+    #[test]
     fn rejects_rules_that_can_never_work() {
         let mut rules = dungeon_rules([4, 1, 4]);
-        rules.border.east = Some("inexistente".to_owned());
+        rules.border.east = vec!["inexistente".to_owned()];
         let solver = WfcSolver::new(&rules).expect("regras");
         assert!(matches!(
             solver.solve(1),
@@ -1314,6 +1395,117 @@ mod tests {
         let mut solid_voxels = 0;
         assemble_wfc_voxels(&rules, &solution, marker, |_, _| solid_voxels += 1);
         assert_eq!(solid_voxels, 1);
+
+        rules.carve_air = true;
+        rules.pieces[1].structure = None;
+        assemble_wfc_voxels(&rules, &solution, marker, |_, _| solid_voxels += 1);
+        assert_eq!(solid_voxels, 1);
+    }
+
+    fn core_structure(name: &str) -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mods/core/structures")
+            .join(format!("{name}.json"));
+        let source = std::fs::read_to_string(path).expect("estrutura do mods/core");
+        serde_json::from_str(&source).expect("json da estrutura")
+    }
+
+    fn walkable_from(solid: &BTreeMap<[u32; 3], bool>, start: [u32; 3]) -> BTreeSet<[u32; 3]> {
+        let is_free = |x: u32, y: u32, z: u32| solid.get(&[x, y, z]) == Some(&false);
+        let stands = |x: u32, y: u32, z: u32| {
+            y > 0
+                && is_free(x, y, z)
+                && is_free(x, y + 1, z)
+                && solid.get(&[x, y - 1, z]) == Some(&true)
+        };
+        assert!(stands(start[0], start[1], start[2]));
+        let mut reached = BTreeSet::from([start]);
+        let mut queue = vec![start];
+        while let Some([x, y, z]) = queue.pop() {
+            for face in [FACE_EAST, FACE_WEST, FACE_SOUTH, FACE_NORTH] {
+                let (Some(next_x), Some(next_z)) = (
+                    x.checked_add_signed(FACE_OFFSETS[face][0]),
+                    z.checked_add_signed(FACE_OFFSETS[face][2]),
+                ) else {
+                    continue;
+                };
+                for next_y in [y + 1, y, y.saturating_sub(1)] {
+                    let clears_head = next_y != y + 1 || is_free(x, y + 2, z);
+                    let position = [next_x, next_y, next_z];
+                    if clears_head && stands(next_x, next_y, next_z) && reached.insert(position) {
+                        queue.push(position);
+                    }
+                }
+            }
+        }
+        reached
+    }
+
+    #[test]
+    fn core_dungeon_can_be_walked_from_the_entrance_to_every_room() {
+        let rules: WfcRules = serde_json::from_value(core_structure("masmorra")).expect("regras");
+        assert!(rules.unmatched_faces().is_empty());
+        let layers: Vec<Option<Vec<Vec<Vec<char>>>>> = rules
+            .pieces
+            .iter()
+            .map(|piece| {
+                let document = core_structure(piece.structure.as_deref()?);
+                let rows: Vec<Vec<String>> =
+                    serde_json::from_value(document["layers_y"].clone()).expect("camadas");
+                Some(
+                    rows.iter()
+                        .map(|layer| layer.iter().map(|row| row.chars().collect()).collect())
+                        .collect(),
+                )
+            })
+            .collect();
+        let entrance = rules
+            .pieces
+            .iter()
+            .position(|piece| piece.structure.as_deref() == Some("masmorra_entrada"))
+            .expect("entrada");
+        let solver = WfcSolver::new(&rules).expect("solver");
+        for seed in 0..60 {
+            let solution = solver.solve(seed).expect("solucao");
+            let mut solid = BTreeMap::new();
+            assemble_wfc_voxels(
+                &rules,
+                &solution,
+                |piece_index, [x, y, z]| {
+                    let symbol = layers[piece_index].as_ref()?[y as usize][z as usize][x as usize];
+                    (symbol != '.').then_some(symbol)
+                },
+                |position, symbol| {
+                    let is_solid = symbol.is_some_and(|symbol| symbol != 'T');
+                    assert!(solid.insert(position, is_solid).is_none());
+                },
+            );
+            let origins: Vec<(usize, [u32; 3])> = solution
+                .cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, placement)| {
+                    let piece_index = (*placement)?.piece_index;
+                    rules.pieces[piece_index].structure.as_ref()?;
+                    let cell = cell_coordinate(rules.grid, index);
+                    let origin = std::array::from_fn(|axis| cell[axis] * rules.piece_size[axis]);
+                    Some((piece_index, origin))
+                })
+                .collect();
+            let [x, y, z] = origins
+                .iter()
+                .find(|(piece_index, _)| *piece_index == entrance)
+                .expect("entrada no mapa")
+                .1;
+            let reached = walkable_from(&solid, [x + 3, y + 1, z + 3]);
+            for (piece_index, [x, y, z]) in origins {
+                assert!(
+                    reached.contains(&[x + 3, y + 1, z + 3]),
+                    "semente {seed}: peça {piece_index} inalcançável em {:?}",
+                    [x, y, z]
+                );
+            }
+        }
     }
 
     #[test]
@@ -1321,13 +1513,13 @@ mod tests {
         let faces = r#"{"east":"a","west":"a","up":"a","down":"a","south":"a","north":"a"}"#;
         let source = format!(
             r#"{{"name":"x","kind":"wfc","piece_size":[4,4,4],"grid":[2,1,2],
-            "pieces":[{{"structure":"sala","faces":{faces}}}],"border":{{"east":"a"}}}}"#
+            "pieces":[{{"structure":"sala","faces":{faces}}}],"border":{{"east":["a"]}}}}"#
         );
         let rules: WfcRules = serde_json::from_str(&source).expect("json");
         assert_eq!(rules.pieces[0].weight, 1);
         assert_eq!(rules.max_attempts, DEFAULT_WFC_ATTEMPTS);
-        assert_eq!(rules.border.east.as_deref(), Some("a"));
-        assert_eq!(rules.border.west, None);
+        assert_eq!(rules.border.east, vec!["a".to_owned()]);
+        assert!(rules.border.west.is_empty());
         assert_eq!(rules.extents(), [8, 4, 8]);
         let text = serde_json::to_string(&rules).expect("serializar");
         assert_eq!(

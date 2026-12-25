@@ -11,22 +11,26 @@ pub mod worldgen;
 pub use format::{
     VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
     VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackMobTag,
-    VpackModInfo, VpackSection, VpackSectionId, VpackStructureTag, VpackWasmModule,
+    VpackModInfo, VpackSection, VpackSectionId, VpackStructureTag, VpackWasmModule, VpackWfcRules,
     VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
     decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
     structure_param_lookup,
 };
 pub use noise_graph::*;
 pub use types::*;
+pub use wfc::{
+    WfcFaces, WfcPiece, WfcPlacement, WfcRules, WfcRulesError, WfcSolution, WfcSolveError,
+    WfcSolver, WfcUnmatchedFace, assemble_wfc_voxels,
+};
 pub use worldgen::{
     FNL_CELLULAR_DISTANCE_EUCLIDEAN, FNL_CELLULAR_DISTANCE_EUCLIDEANSQ,
     FNL_CELLULAR_DISTANCE_HYBRID, FNL_CELLULAR_DISTANCE_MANHATTAN,
     FNL_CELLULAR_RETURN_TYPE_CELLVALUE, FNL_CELLULAR_RETURN_TYPE_DISTANCE,
     FNL_CELLULAR_RETURN_TYPE_DISTANCE2, FNL_CELLULAR_RETURN_TYPE_DISTANCE2ADD,
     FNL_CELLULAR_RETURN_TYPE_DISTANCE2DIV, FNL_CELLULAR_RETURN_TYPE_DISTANCE2MUL,
-    FNL_CELLULAR_RETURN_TYPE_DISTANCE2SUB, FNL_FRACTAL_FBM, FNL_FRACTAL_NONE,
-    FNL_FRACTAL_PINGPONG, FNL_FRACTAL_RIDGED, FNL_NOISE_CELLULAR, FNL_NOISE_OPENSIMPLEX2,
-    FNL_NOISE_OPENSIMPLEX2S, FNL_NOISE_PERLIN, FnlState, StructureCellCandidate, biome_height,
-    fnl_create_state, fnl_get_noise_2d, structure_cell_candidate,
-    structure_rotate_local_coordinate, structure_rotated_size, worldgen_column_cpu,
+    FNL_CELLULAR_RETURN_TYPE_DISTANCE2SUB, FNL_FRACTAL_FBM, FNL_FRACTAL_NONE, FNL_FRACTAL_PINGPONG,
+    FNL_FRACTAL_RIDGED, FNL_NOISE_CELLULAR, FNL_NOISE_OPENSIMPLEX2, FNL_NOISE_OPENSIMPLEX2S,
+    FNL_NOISE_PERLIN, FnlState, StructureCellCandidate, biome_height, fnl_create_state,
+    fnl_get_noise_2d, structure_cell_candidate, structure_rotate_local_coordinate,
+    structure_rotated_size, worldgen_column_cpu,
 };

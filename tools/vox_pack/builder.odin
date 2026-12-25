@@ -55,6 +55,7 @@ BuiltStructures :: struct {
 	palette_entries: []vpack.StructurePaletteEntry,
 	params:          []vpack.StructureParam,
 	index_by_name:   map[string]u32,
+	wfc_rules:       []vpack.VpackStringPair,
 }
 
 build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.VpackData {
@@ -511,6 +512,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_palette_entries = built_structures.palette_entries,
 		structure_params          = built_structures.params,
 		biome_structures          = biome_structures,
+		wfc_rules                 = built_structures.wfc_rules,
 		wasm_modules              = wasm_modules_slice,
 		ecs_wasm_modules          = ecs_wasm_modules_slice,
 		worldgen_modules          = worldgen_modules_slice,
@@ -1033,6 +1035,7 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 	voxel_list := make([dynamic]u32)
 	palette_list := make([dynamic]vpack.StructurePaletteEntry)
 	param_list := make([dynamic]vpack.StructureParam)
+	wfc_rules_list := make([dynamic]vpack.VpackStringPair)
 
 	for entry, structure_index in resolved.structures {
 		context_label := fmt.tprintf("estrutura '{}'", entry.canonical_name)
@@ -1051,8 +1054,10 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 			kind_code = vpack.STRUCTURE_KIND_STATIC
 		case "procedural":
 			kind_code = vpack.STRUCTURE_KIND_PROCEDURAL
+		case "wfc":
+			kind_code = vpack.STRUCTURE_KIND_WFC
 		case:
-			fatal("{}: 'kind' inválido '{}' (esperado 'static' ou 'procedural')", context_label, kind_string)
+			fatal("{}: 'kind' inválido '{}' (esperado 'static', 'procedural' ou 'wfc')", context_label, kind_string)
 		}
 
 		flags: u32 = 0
@@ -1237,6 +1242,20 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 			}
 
 			append(&voxel_list, ..voxel_grid)
+		} else if kind_code == vpack.STRUCTURE_KIND_WFC {
+			layout, wfc_error := vpack.wfc_validate(fields)
+			if message, failed := wfc_error.?; failed {
+				fatal("{}: {}", context_label, message)
+			}
+			rules_source, rules_error := vpack.wfc_rules_json(fields)
+			if message, failed := rules_error.?; failed {
+				fatal("{}: {}", context_label, message)
+			}
+			size = layout.extents
+			append(&wfc_rules_list, vpack.VpackStringPair {
+				key   = strings.clone(entry.canonical_name),
+				value = rules_source,
+			})
 		} else {
 			if _, has_layers := fields["layers_y"]; has_layers {
 				fatal("{}: estrutura 'procedural' não deve declarar 'layers_y'", context_label)
@@ -1297,6 +1316,8 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 		handlers[structure_index] = handler_name
 	}
 
+	validate_wfc_pieces(resolved, definitions, index_by_name)
+
 	voxels_slice: []u32 = nil
 	if len(voxel_list) > 0 {
 		voxels_slice = voxel_list[:]
@@ -1326,6 +1347,37 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 		palette_entries = palette_slice,
 		params          = params_slice,
 		index_by_name   = index_by_name,
+		wfc_rules       = wfc_rules_list[:],
+	}
+}
+
+@(private="file")
+validate_wfc_pieces :: proc(
+	resolved: ^ResolvedPack,
+	definitions: []vpack.StructureDefinition,
+	index_by_name: map[string]u32,
+) {
+	for entry, structure_index in resolved.structures {
+		if definitions[structure_index].kind != vpack.STRUCTURE_KIND_WFC {
+			continue
+		}
+		layout, _ := vpack.wfc_validate(entry.fields)
+		for piece_value in entry.fields["pieces"].(json.Array) {
+			piece_name, has_piece_name := piece_value.(json.Object)["structure"].(json.String)
+			if !has_piece_name {
+				continue
+			}
+			piece_index, piece_found := index_by_name[piece_name]
+			if !piece_found || definitions[piece_index].kind != vpack.STRUCTURE_KIND_STATIC {
+				fatal("estrutura '{}': a peça '{}' não é uma estrutura estática do pacote", entry.canonical_name, piece_name)
+			}
+			if definitions[piece_index].size != layout.piece_size {
+				fatal(
+					"estrutura '{}': a peça '{}' mede {}; 'piece_size' pede {}",
+					entry.canonical_name, piece_name, definitions[piece_index].size, layout.piece_size,
+				)
+			}
+		}
 	}
 }
 

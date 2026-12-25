@@ -1,0 +1,84 @@
+{
+  "name": "masmorra_corredor",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks"
+  },
+  "layers_y": [
+    [
+      "BBCBBCMB",
+      "BMBBBCBB",
+      "CBBBMBBM",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "BBBBBBBB",
+      "BBBBMMBB",
+      "BBMBBBBB"
+    ],
+    [
+      "BBBCMBBB",
+      "BBBMBBBB",
+      "BMBMCBBB",
+      "........",
+      "........",
+      "CBBCBMBB",
+      "BBBBBBCB",
+      "BBMMBBBB"
+    ],
+    [
+      "CBBBBMMB",
+      "BCCBBBBB",
+      "BCBBBBBB",
+      "........",
+      "........",
+      "BBBBBCBB",
+      "MBCMBMBB",
+      "BBBBCBMC"
+    ],
+    [
+      "BCBBBBBB",
+      "BBBBBBBB",
+      "BCMBBMBB",
+      "........",
+      "........",
+      "BBBBBBBC",
+      "BBBBBMCB",
+      "CBBBBBBB"
+    ],
+    [
+      "BBBMBBBB",
+      "MBBBBCBB",
+      "MBBBBMBB",
+      "BBBBBMBB",
+      "BBBBBBMB",
+      "BBBBCCBB",
+      "BBBBBBMB",
+      "MMMBBBBC"
+    ],
+    [
+      "BBBMBMCM",
+      "BBBBMBBB",
+      "BBBBMBBC",
+      "BCBBBBBB",
+      "BBBBBBBB",
+      "BBMMBBBB",
+      "BCBBBBBB",
+      "BBMBBBCC"
+    ]
+  ]
+}

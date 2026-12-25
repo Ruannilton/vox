@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
-- **Atualizado em**: 2026-12-25 19:00
-- **Próximo passo**: `WFC-04`; o Ruan escolheu áreas de até `128 × 64 × 128`
-- **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan.
+- **Atualizado em**: 2026-12-25 22:30 UTC
+- **Próximo passo**: `WFC-08` a `WFC-10` (Studio)
+- **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan. A masmorra de exemplo já está no `mods/core`, ligada ao bioma planícies; falta conferir no jogo. As ferramentas Odin compilam e rodam no Linux.
 
 ## Regras de Execução
 
@@ -36,24 +36,24 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Formato e empacotamento
 
-- [ ] **WFC-04 — Ler, validar e montar os voxels do `kind: "wfc"`**
+- [x] **WFC-04 — Ler, validar e montar os voxels do `kind: "wfc"`**
   - **Depende de**: `WFC-03`
   - **Escopo**: documento JSON em `vox-vpack` e montagem dos voxels das peças rotacionadas, com `carve_air`.
   - **Validação**: `cargo test -p vox-vpack --lib wfc`.
 
-- [ ] **WFC-05 — Empacotar em `.vmod` e `.vpack` v12**
+- [x] **WFC-05 — Empacotar em `.vmod` e `.vpack` v12**
   - **Depende de**: `WFC-04`
   - **Escopo**: `tools/vpack`, `tools/vox_mod`, `tools/vox_pack`, `format.rs`, `voxel_assets.rs`.
   - **Validação**: `.vpack` gerado pelo Odin lido pelo Rust com as mesmas regras; `.vpack` v11 ainda carrega.
 
 ## Fase 3 — Engine
 
-- [ ] **WFC-06 — Gerar a área no `MultiblockRegistry`**
+- [x] **WFC-06 — Gerar a área no `MultiblockRegistry`**
   - **Depende de**: `WFC-05`
   - **Escopo**: `voxel_multiblock.rs`, com zone Tracy `wfc_solve`.
   - **Validação**: `cargo test -p vox-engine --lib voxel_multiblock`.
 
-- [ ] **WFC-07 — Posicionar áreas maiores que 32 voxels**
+- [x] **WFC-07 — Posicionar áreas maiores que 32 voxels**
   - **Depende de**: `WFC-06`
   - **Escopo**: grade própria para áreas grandes e lote de stamps sem perda de voxels.
   - **Validação**: teste que gera os chunks em ordens diferentes e compara voxel a voxel com a área inteira.

@@ -33,8 +33,9 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
   | --- | --- |
   | `piece_size` | `[x, y, z]` em voxels; `x = z` quando alguma peça permite rotação |
   | `grid` | `[x, y, z]` em peças |
-  | `pieces[]` | `structure`, `weight`, `allow_rotation`, `min_count`, `max_count` e `faces` (`east`, `west`, `up`, `down`, `south`, `north`) |
-  | `border` | rótulo exigido em cada lado externo (mesmos nomes de `faces`); lado ausente = livre |
+  | `pieces[]` | `structure` (ausente = espaço livre, que não altera o terreno), `weight`, `allow_rotation`, `min_count`, `max_count`, `layers` (andares permitidos, `[primeiro, último]`) e `faces` (`east`, `west`, `up`, `down`, `south`, `north`) |
+  | `border` | lista de rótulos aceitos em cada lado externo (mesmos nomes de `faces`); lista vazia = livre |
+  | `oriented` | rótulos de `up`/`down` que só encaixam com a mesma rotação (escadas) |
   | `passages` | rótulos que contam como passagem; vazio = não filtra |
   | `carve_air` | `true` = vazio da peça vira ar |
   | `max_attempts` | tentativas antes de desistir |
@@ -47,7 +48,8 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
   - `grid` com no máximo 4096 peças e 256 variantes (peça × rotação).
   - Falha do solver não derruba a geração: a instância é descartada com aviso no log.
   - A geração roda na worker thread (regra 12) e sai pelo Stamp Buffer atual. `stamp_chunk_voxels` já grava `block_id = 0`, então a escavação não muda shader.
-  - `MAX_STAMP_EDITS_PER_BATCH` (65536) hoje corta o excedente em silêncio; uma área grande não pode perder voxels por isso.
+  - O buffer de stamps comporta um chunk inteiro por chunk do lote: nenhum voxel é descartado.
+  - Áreas acima de 32 voxels em `x` ou `z` usam regiões de `256 × 256`; nelas, `chance_per_mille` vale por região. Uma área grande suprime as estruturas pequenas ancoradas dentro dela.
   - Sem `events`, a instância não registra voxels em `voxel_to_mb`.
 
 ## 4. Fases

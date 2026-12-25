@@ -1,0 +1,84 @@
+{
+  "name": "masmorra_curva",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks"
+  },
+  "layers_y": [
+    [
+      "BBBMBBMB",
+      "BBBBBBBM",
+      "BBBBBMBB",
+      "BBBKKKKK",
+      "BBMKKKKK",
+      "BBBKKBBB",
+      "BBCKKBMB",
+      "CBCKKBBB"
+    ],
+    [
+      "BBBBBBBM",
+      "CBBBBCMM",
+      "BBBBBBBC",
+      "BMB.....",
+      "BMB.....",
+      "BBB..CBB",
+      "BMC..BBM",
+      "BBM..BBB"
+    ],
+    [
+      "BCBBBBCB",
+      "BBMBCBMM",
+      "MCBBBCBB",
+      "CBC.....",
+      "BBB.....",
+      "BBB..CCM",
+      "BMB..CBB",
+      "BCC..BBB"
+    ],
+    [
+      "CBBMBBBM",
+      "BBBBBBCM",
+      "BBBBCMBM",
+      "BCB.....",
+      "BBM.....",
+      "BBB..BBM",
+      "BBB..MBB",
+      "BBC..BBB"
+    ],
+    [
+      "BMBBBBMB",
+      "BBMBCBBB",
+      "BCBBMBBB",
+      "BBBBBCBB",
+      "BBBCBMBB",
+      "BBBBBCBB",
+      "BBBBBBCB",
+      "BMBBCBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "BBBBMBBB",
+      "BBBBBBBM",
+      "BBBBBBBB",
+      "BBBBMBBB",
+      "BBBBCBBB",
+      "BCBBBBBB",
+      "BMBBBBBB"
+    ]
+  ]
+}
