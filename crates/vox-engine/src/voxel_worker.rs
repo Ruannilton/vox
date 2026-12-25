@@ -466,6 +466,9 @@ fn service_completions(
                         export_slice,
                         &shared.solid_table,
                     );
+                    if active_matches {
+                        shared.fluid_bridge.enqueue_rehydrate(task.coordinate);
+                    }
                 }
 
                 if to_empty {

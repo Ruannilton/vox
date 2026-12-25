@@ -29,6 +29,9 @@ pub enum FluidCommand {
     DehydrateChunk {
         coord: ChunkCoordinate,
     },
+    RehydrateChunk {
+        coord: ChunkCoordinate,
+    },
     AddMass {
         world_voxel: [i32; 3],
         fluid_id: u8,
@@ -123,6 +126,21 @@ impl FluidBridge {
             .lock()
             .push_back(FluidCommand::DehydrateChunk { coord });
         self.wake_condvar.notify_one();
+    }
+
+    pub fn enqueue_rehydrate(&self, coord: ChunkCoordinate) {
+        self.commands
+            .lock()
+            .push_back(FluidCommand::RehydrateChunk { coord });
+        self.wake_condvar.notify_one();
+    }
+
+    pub fn requeue_gpu_delta_if_absent(&self, delta: FluidGpuDelta) {
+        let coord = match &delta {
+            FluidGpuDelta::Upsert { coord, .. } | FluidGpuDelta::Remove { coord } => *coord,
+        };
+        let mut guard = self.gpu_deltas.lock();
+        guard.entry(coord).or_insert(delta);
     }
 
     pub fn enqueue_add_mass(&self, world_voxel: [i32; 3], fluid_id: u8, delta_mass: i32) {
@@ -269,11 +287,29 @@ pub(crate) fn spawn_fluid_worker(
                                     .insert(coord, FluidGpuDelta::Remove { coord });
                                 bridge.read_snapshot.write().chunks.remove(&coord);
                             }
+                            FluidCommand::RehydrateChunk { coord } => {
+                                fluid.hydrate_chunk(coord);
+                            }
                             FluidCommand::AddMass {
                                 world_voxel,
                                 fluid_id,
                                 delta_mass,
                             } => {
+                                let (target_coord, _) = fluid_chunk_and_local(world_voxel);
+                                if !matches!(
+                                    fluid.chunks.get(&target_coord),
+                                    Some(FluidChunkStorage::Dense(_) | FluidChunkStorage::Drained)
+                                ) && !fluid.dormant_store.contains_chunk(target_coord)
+                                {
+                                    snapshot_solid_bits(&mirror, &[target_coord], &mut solid_cache);
+                                    let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
+                                    fluid.hydrate_chunk_from_hydrology(
+                                        target_coord,
+                                        &mut |x, z| hydrology.sample_water_for_hydration(x, z),
+                                        &is_solid,
+                                        &mut bodies,
+                                    );
+                                }
                                 fluid.add_mass(world_voxel, fluid_id, delta_mass);
                             }
                         }

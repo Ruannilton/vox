@@ -20,22 +20,22 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Conservação entre Chunks e Integridade de API
 
-- [ ] **FLH-02 — Introduzir `FluidChunkStorage::Drained` e estender `DormantFluidStore`**
+- [x] **FLH-02 — Introduzir `FluidChunkStorage::Drained` e estender `DormantFluidStore`**
   - **Depende de**: `FLH-01`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid.rs`, adicionar variante `FluidChunkStorage::Drained`; alterar `step_simulation_with_seeder` para liberar páginas vazias para `Drained` (nunca `Empty`); fazer `hydrate_chunk_from_hydrology` retornar `false` para `Drained`; estender `DormantFluidRun` com `boundary_flags: u8` e `body_id: u32`; manter entradas vazias em `DormantFluidStore` para chunks `Drained` (não remover a chave quando `runs.is_empty()`).
   - **Validação**: teste unitário drenando lago de `3.072` blocos, colocando `1` bloco no chunk vizinho e verificando que a massa total permanece `1`.
 
-- [ ] **FLH-03 — Restaurar runs dormentes em `ensure_dense_page` sem perda com pool cheio**
+- [x] **FLH-03 — Restaurar runs dormentes em `ensure_dense_page` sem perda com pool cheio**
   - **Depende de**: `FLH-02`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid.rs`, criar `restore_dormant_runs(coord, page_index)` chamado dentro de `ensure_dense_page` nos braços `Empty | Drained | None` somente **após** alocar a página do pool (`free_pages.pop()?`). Remover a remoção prematura do store em `hydrate_chunk` quando o pool está cheio.
   - **Validação**: teste unitário com `max_dense_pages = 1` comprovando que falha de alocação preserva os runs no `DormantFluidStore` e que `add_mass` após reload restaura os runs e `boundary_flags`.
 
-- [ ] **FLH-04 — Ligar `RehydrateChunk`, hidratação em `AddMass` e backpressure de slots GPU**
+- [x] **FLH-04 — Ligar `RehydrateChunk`, hidratação em `AddMass` e backpressure de slots GPU**
   - **Depende de**: `FLH-03`
   - **Escopo**: adicionar `FluidCommand::RehydrateChunk { coord }` em `crates/vox-engine/src/voxel_fluid_worker.rs` e enviá-lo de `crates/vox-engine/src/voxel_worker.rs` quando o chunk ficar `MirrorPageState::Materialized`; hidratar pela hidrologia antes de somar em `FluidCommand::AddMass`; em `crates/vox-engine/src/voxel_fluid_gpu.rs`, devolver `Upsert` à fila quando faltar slot (sem sobrescrever delta mais novo do mesmo chunk) e elevar `FLUID_GPU_SLOTS_DEFAULT` para `256` em `crates/vox-engine/src/config.rs`.
   - **Validação**: teste unitário de backpressure de `gpu_deltas` sem descarte e `cargo test -p vox-engine --lib -- config voxel_fluid`.
 
-- [ ] **FLH-05 — Endurecer `add_mass` e contrato WASM `world_fluid_add_mass`**
+- [x] **FLH-05 — Endurecer `add_mass` e contrato WASM `world_fluid_add_mass`**
   - **Depende de**: `FLH-02`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid.rs`, ao remover massa com `fluid_id == 0` preservar o `fluid_id` existente da célula; ao somar fluido diferente do já presente retornar `0` sem misturar nem criar célula com `mass > 0 && fluid_id == 0`. Em `crates/vox-engine/src/wasm_ecs_runtime.rs`, documentar/alinhar retorno de `world_fluid_add_mass` como indicação de pedido enfileirado (não massa aplicada).
   - **Validação**: teste unitário cobrindo remoção com `fluid_id = 0` e adição conflitante de ID.

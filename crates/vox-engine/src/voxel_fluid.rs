@@ -52,6 +52,7 @@ pub struct FluidSample {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FluidChunkStorage {
     Empty,
+    Drained,
     UniformStatic {
         fluid_id: u8,
         surface_local_y: u8,
@@ -144,6 +145,8 @@ pub struct DormantFluidRun {
     pub count: u16,
     pub fluid_id: u8,
     pub mass: u16,
+    pub boundary_flags: u8,
+    pub body_id: u32,
 }
 
 #[derive(Default, Debug)]
@@ -162,12 +165,16 @@ impl DormantFluidStore {
                 index += 1;
                 continue;
             }
+            let boundary_flags = page.boundary_flags[index];
+            let body_id = page.global_body_of(index);
             let start = index;
             let mut count = 1usize;
             while index + count < CHUNK_VOXEL_COUNT
                 && count < u16::MAX as usize
                 && page.fluid_id[index + count] == fluid
                 && page.mass[index + count] == mass
+                && page.boundary_flags[index + count] == boundary_flags
+                && page.global_body_of(index + count) == body_id
             {
                 count += 1;
             }
@@ -176,14 +183,24 @@ impl DormantFluidStore {
                 count: count as u16,
                 fluid_id: fluid,
                 mass,
+                boundary_flags,
+                body_id,
             });
             index += count;
         }
-        if runs.is_empty() {
-            self.chunks.remove(&page.coord);
-        } else {
-            self.chunks.insert(page.coord, runs);
-        }
+        self.chunks.insert(page.coord, runs);
+    }
+
+    pub fn store_drained(&mut self, coord: ChunkCoordinate) {
+        self.chunks.insert(coord, Vec::new());
+    }
+
+    pub fn contains_chunk(&self, coord: ChunkCoordinate) -> bool {
+        self.chunks.contains_key(&coord)
+    }
+
+    pub fn is_chunk_drained(&self, coord: ChunkCoordinate) -> bool {
+        self.chunks.get(&coord).is_some_and(|runs| runs.is_empty())
     }
 
     pub fn take_chunk(&mut self, coord: ChunkCoordinate) -> Option<Vec<DormantFluidRun>> {
@@ -347,8 +364,14 @@ impl FluidManager {
         S: FnMut(i32, i32) -> Option<(i32, i32, u8, u8, bool)>,
         F: Fn([i32; 3]) -> bool,
     {
-        if matches!(self.chunks.get(&coord), Some(FluidChunkStorage::Dense(_))) {
+        if matches!(
+            self.chunks.get(&coord),
+            Some(FluidChunkStorage::Dense(_) | FluidChunkStorage::Drained)
+        ) {
             return false;
+        }
+        if self.dormant_store.contains_chunk(coord) {
+            return self.hydrate_chunk(coord);
         }
         let origin_x = coord[0] * CHUNK_SIZE;
         let origin_y = coord[1] * CHUNK_SIZE;
@@ -511,10 +534,11 @@ impl FluidManager {
                 self.mark_dirty(coord, page_index);
                 Some(page_index)
             }
-            Some(FluidChunkStorage::Empty) | None => {
+            Some(FluidChunkStorage::Empty | FluidChunkStorage::Drained) | None => {
                 let page_index = self.free_pages.pop()?;
                 self.pages[page_index].reset(coord);
                 self.chunks.insert(coord, FluidChunkStorage::Dense(page_index));
+                self.restore_dormant_runs(coord, page_index);
                 self.mark_dirty(coord, page_index);
                 Some(page_index)
             }
@@ -531,35 +555,52 @@ impl FluidManager {
 
     pub fn dehydrate_chunk(&mut self, coord: ChunkCoordinate) {
         if let Some(storage) = self.chunks.remove(&coord) {
-            if let FluidChunkStorage::Dense(page_index) = storage {
-                self.dormant_store.store_page(&self.pages[page_index]);
-                self.free_pages.push(page_index);
+            match storage {
+                FluidChunkStorage::Dense(page_index) => {
+                    self.dormant_store.store_page(&self.pages[page_index]);
+                    self.free_pages.push(page_index);
+                }
+                FluidChunkStorage::Drained => {
+                    self.dormant_store.store_drained(coord);
+                }
+                FluidChunkStorage::Empty | FluidChunkStorage::UniformStatic { .. } => {}
             }
             self.dirty_chunks.remove(&coord);
         }
     }
 
     pub fn hydrate_chunk(&mut self, coord: ChunkCoordinate) -> bool {
-        let Some(runs) = self.dormant_store.take_chunk(coord) else {
+        if !self.dormant_store.contains_chunk(coord) {
             return false;
-        };
-        let Some(page_index) = self.ensure_dense_page(coord) else {
+        }
+        if self.dormant_store.is_chunk_drained(coord) {
+            let _ = self.dormant_store.take_chunk(coord);
+            self.chunks.insert(coord, FluidChunkStorage::Drained);
+            return false;
+        }
+        self.ensure_dense_page(coord).is_some()
+    }
+
+    fn restore_dormant_runs(&mut self, coord: ChunkCoordinate, page_index: usize) -> bool {
+        let Some(runs) = self.dormant_store.take_chunk(coord) else {
             return false;
         };
         let page = &mut self.pages[page_index];
         for run in runs {
+            let local_body = page.intern_body_id(run.body_id);
             for offset in 0..run.count as usize {
                 let idx = run.start_index as usize + offset;
                 if idx < CHUNK_VOXEL_COUNT {
                     page.fluid_id[idx] = run.fluid_id;
                     page.mass[idx] = run.mass;
-                    page.drain_dist[idx] = if run.mass > 0 { FLUID_DRAIN_NONE } else { 0 };
+                    page.boundary_flags[idx] = run.boundary_flags;
+                    page.local_body_id[idx] = local_body;
+                    page.drain_dist[idx] = FLUID_DRAIN_NONE;
                     let (lx, ly, lz) = fluid_local_coord(idx);
                     page.wake_voxel(lx, ly, lz);
                 }
             }
         }
-        self.mark_dirty(coord, page_index);
         true
     }
 
@@ -720,7 +761,9 @@ impl FluidManager {
                     FluidSample::default()
                 }
             }
-            Some(FluidChunkStorage::Empty) | None => FluidSample::default(),
+            Some(FluidChunkStorage::Empty | FluidChunkStorage::Drained) | None => {
+                FluidSample::default()
+            }
         }
     }
 
@@ -738,11 +781,29 @@ impl FluidManager {
         let page = &mut self.pages[page_index];
         let idx = fluid_local_index(local[0], local[1], local[2]);
         let old_mass = page.mass[idx] as i32;
+        let old_fluid = page.fluid_id[idx];
+        if delta_mass > 0 {
+            if old_mass > 0 && old_fluid != 0 && old_fluid != fluid_id {
+                return 0;
+            }
+        } else {
+            if old_mass == 0 {
+                return 0;
+            }
+            if fluid_id != 0 && old_fluid != 0 && old_fluid != fluid_id {
+                return 0;
+            }
+        }
         let new_mass = (old_mass + delta_mass).clamp(0, FLUID_MASS_HARD_CAP as i32);
         let applied = new_mass - old_mass;
         if applied != 0 {
+            let effective_fluid = if old_mass > 0 && old_fluid != 0 {
+                old_fluid
+            } else {
+                fluid_id
+            };
             page.mass[idx] = new_mass as u16;
-            page.fluid_id[idx] = if new_mass > 0 { fluid_id } else { 0 };
+            page.fluid_id[idx] = if new_mass > 0 { effective_fluid } else { 0 };
             if new_mass == 0 {
                 page.drain_dist[idx] = FLUID_DRAIN_NONE;
             }
@@ -1618,7 +1679,7 @@ impl FluidManager {
             self.mark_dirty(coord, page_index);
         }
         for coord in to_release {
-            self.release_dense_page(coord, FluidChunkStorage::Empty);
+            self.release_dense_page(coord, FluidChunkStorage::Drained);
         }
         updated_chunks
     }
@@ -1784,7 +1845,7 @@ where
         Some(FluidChunkStorage::UniformStatic {
             surface_local_y, ..
         }) => below_local[1] > *surface_local_y as usize,
-        Some(FluidChunkStorage::Empty) | None => true,
+        Some(FluidChunkStorage::Empty | FluidChunkStorage::Drained) | None => true,
     }
 }
 
@@ -2071,6 +2132,65 @@ mod tests {
             .map(|(x, y, z)| manager.fluid_sample_at([x, y, z]).mass as u64)
             .sum();
         assert!(lower_basin_mass > (FLUID_MASS_UNIT as u64) * 16);
+    }
+
+    #[test]
+    fn drained_lake_stays_drained_on_neighbor_touch_and_reload() {
+        let mut manager = FluidManager::new(4, 256);
+        let mut bodies = crate::voxel_fluid_bodies::WaterBodyRegistry::new();
+        let page_idx = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        let idx = fluid_local_index(10, 4, 10);
+        manager.pages[page_idx].fluid_id[idx] = 1;
+        manager.pages[page_idx].mass[idx] = FLUID_MASS_UNIT;
+        manager.pages[page_idx].wake_voxel(10, 4, 10);
+        manager.add_mass([10, 4, 10], 1, -(FLUID_MASS_UNIT as i32));
+        for _ in 0..FLUID_SLEEP_TICKS + 2 {
+            manager.step_simulation(|p| p[1] < 4);
+        }
+        assert_eq!(manager.chunks.get(&[0, 0, 0]), Some(&FluidChunkStorage::Drained));
+        let hydrated = manager.hydrate_chunk_from_hydrology(
+            [0, 0, 0],
+            &mut |_, _| Some((8, 1, crate::voxel_hydrology::HYDRO_WATER_KIND_LAKE, 1, true)),
+            &|p| p[1] < 1,
+            &mut bodies,
+        );
+        assert!(!hydrated);
+        manager.dehydrate_chunk([0, 0, 0]);
+        assert!(manager.dormant_store.is_chunk_drained([0, 0, 0]));
+        assert!(!manager.hydrate_chunk([0, 0, 0]));
+        assert_eq!(manager.chunks.get(&[0, 0, 0]), Some(&FluidChunkStorage::Drained));
+    }
+
+    #[test]
+    fn dormant_runs_survive_full_pool_and_preserve_ocean_metadata() {
+        let mut manager = FluidManager::new(1, 64);
+        let page_idx = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        let idx = fluid_local_index(0, 4, 0);
+        manager.pages[page_idx].fluid_id[idx] = 1;
+        manager.pages[page_idx].mass[idx] = FLUID_MASS_UNIT;
+        manager.pages[page_idx].boundary_flags[idx] = FLUID_BOUNDARY_OCEAN;
+        manager.pages[page_idx].local_body_id[idx] = manager.pages[page_idx].intern_body_id(42);
+        manager.dehydrate_chunk([0, 0, 0]);
+        let _ = manager.ensure_dense_page([1, 0, 0]).unwrap();
+        assert!(!manager.hydrate_chunk([0, 0, 0]));
+        assert!(manager.dormant_store.contains_chunk([0, 0, 0]));
+        manager.release_dense_page([1, 0, 0], FluidChunkStorage::Empty);
+        let reloaded = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        assert_eq!(manager.pages[reloaded].boundary_flags[idx], FLUID_BOUNDARY_OCEAN);
+        assert_eq!(manager.pages[reloaded].global_body_of(idx), 42);
+        assert_eq!(manager.pages[reloaded].mass[idx], FLUID_MASS_UNIT);
+    }
+
+    #[test]
+    fn add_mass_preserves_fluid_id_on_zero_removal_and_rejects_mismatch() {
+        let mut manager = FluidManager::new(2, 64);
+        assert_eq!(manager.add_mass([5, 5, 5], 1, FLUID_MASS_UNIT as i32), FLUID_MASS_UNIT as i32);
+        assert_eq!(manager.add_mass([5, 5, 5], 0, -200), -200);
+        let sample = manager.fluid_sample_at([5, 5, 5]);
+        assert_eq!(sample.fluid_id, 1);
+        assert_eq!(sample.mass, FLUID_MASS_UNIT - 200);
+        assert_eq!(manager.add_mass([5, 5, 5], 2, 100), 0);
+        assert_eq!(manager.add_mass([5, 5, 5], 2, -100), 0);
     }
 }
 

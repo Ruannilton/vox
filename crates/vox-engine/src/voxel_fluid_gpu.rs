@@ -462,6 +462,13 @@ impl VoxelFluidGpu {
                         break;
                     }
                     let Some((slot_index, _)) = self.acquire_slot(coord) else {
+                        fluid_bridge.requeue_gpu_delta_if_absent(
+                            crate::voxel_fluid_worker::FluidGpuDelta::Upsert {
+                                coord,
+                                occupancy,
+                                cells,
+                            },
+                        );
                         continue;
                     };
                     let staging_offset = (slot_in_ring * self.upload_chunks_per_frame as usize
