@@ -454,8 +454,10 @@ impl FluidManager {
 
         while let Some((lx, ly, lz, surface_y, water_kind, fluid_id)) = queue.pop_front() {
             let idx = fluid_local_index(lx, ly, lz);
+            let world_y = origin_y + ly as i32;
+            let head_mass = (surface_y - 1 - world_y).max(0) * FLUID_MASS_UNIT as i32;
             page.fluid_id[idx] = fluid_id;
-            page.mass[idx] = FLUID_MASS_UNIT;
+            page.mass[idx] = hydrostatic_mass(head_mass) as u16;
             page.drain_dist[idx] = FLUID_DRAIN_NONE;
             if water_kind == crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN {
                 page.local_body_id[idx] = local_ocean_body;
@@ -515,8 +517,9 @@ impl FluidManager {
                     for z in 0..CHUNK_SIZE as usize {
                         for y in 0..=max_y {
                             let idx = fluid_local_index(x, y, z);
+                            let head_mass = (max_y as i32 - y as i32).max(0) * FLUID_MASS_UNIT as i32;
                             page.fluid_id[idx] = fluid_id;
-                            page.mass[idx] = FLUID_MASS_UNIT;
+                            page.mass[idx] = hydrostatic_mass(head_mass) as u16;
                             page.drain_dist[idx] = FLUID_DRAIN_NONE;
                             page.local_body_id[idx] = local_body;
                             if is_open_ocean
@@ -1717,6 +1720,14 @@ pub fn fluid_chunk_and_local(world_voxel: [i32; 3]) -> (ChunkCoordinate, [usize;
     (chunk_coord, local)
 }
 
+pub(crate) fn hydrostatic_mass(head_mass: i32) -> i32 {
+    let unit = FLUID_MASS_UNIT as i64;
+    let compression = FLUID_MAX_COMPRESSION_PER_LAYER as i64;
+    let head = head_mass.max(0) as i64;
+    let target = unit + (head * compression) / unit;
+    target.min(FLUID_MASS_HARD_CAP as i64) as i32
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_vertical_flux(
     bottom_page: usize,
@@ -1732,14 +1743,12 @@ fn push_vertical_flux(
     dirty_outgoing: &mut Vec<usize>,
 ) {
     let flux_up = stable_bottom_mass(bottom_mass + top_mass) - bottom_mass;
-    if bottom_mass >= FLUID_MASS_UNIT as i32
-        && top_mass > 0
-        && flux_up.abs() <= FLUID_VERTICAL_COMPRESSION_THRESHOLD
-    {
+    let submerged = bottom_mass >= FLUID_MASS_UNIT as i32 && top_mass > 0;
+    if submerged && flux_up.abs() <= FLUID_VERTICAL_COMPRESSION_THRESHOLD {
         return;
     }
     if flux_up < 0 && bottom_fluid != 0 {
-        let f = if top_mass == 0 {
+        let raw = if top_mass == 0 {
             let pressure_limit = (FLUID_MASS_UNIT as i32) + FLUID_UPWARD_PRESSURE_THRESHOLD;
             if bottom_mass <= pressure_limit {
                 return;
@@ -1747,6 +1756,11 @@ fn push_vertical_flux(
             (-flux_up).min(bottom_mass - pressure_limit)
         } else {
             (-flux_up).min(bottom_mass)
+        };
+        let f = if submerged && raw > 0 {
+            (raw / 2).max(1)
+        } else {
+            raw
         };
         if f > 0 {
             fluxes.push((bottom_page, bottom_idx, top_page, top_idx, f, bottom_fluid, 0, 0));
@@ -1757,7 +1771,12 @@ fn push_vertical_flux(
             outgoing_flat[flat] += f;
         }
     } else if flux_up > 0 && top_fluid != 0 {
-        let f = flux_up.min(top_mass);
+        let raw = flux_up.min(top_mass);
+        let f = if submerged && raw > 0 {
+            (raw / 2).max(1)
+        } else {
+            raw
+        };
         if f > 0 {
             fluxes.push((top_page, top_idx, bottom_page, bottom_idx, f, top_fluid, 0, 0));
             let flat = top_page * CHUNK_VOXEL_COUNT + top_idx;
@@ -1922,15 +1941,18 @@ fn directional_lateral_flux(src_mass: i32, dst_mass: i32, src_drain: u8, dst_dra
 }
 
 fn stable_bottom_mass(total: i32) -> i32 {
-    let unit = FLUID_MASS_UNIT as i32;
-    if total <= unit {
+    let unit = FLUID_MASS_UNIT as i64;
+    let compression = FLUID_MAX_COMPRESSION_PER_LAYER as i64;
+    let total_wide = total as i64;
+    if total_wide <= unit {
         return total;
     }
-    let compression = FLUID_MAX_COMPRESSION_PER_LAYER as i32;
-    let numerator = total * unit + unit * compression;
-    let denominator = 2 * unit + compression;
-    let target = numerator / denominator;
-    target.clamp(unit, total.min(FLUID_MASS_HARD_CAP as i32))
+    let target = if total_wide < 2 * unit + compression {
+        (unit * unit + total_wide * compression) / (unit + compression)
+    } else {
+        (total_wide + compression) / 2
+    };
+    target.clamp(unit, total_wide.min(FLUID_MASS_HARD_CAP as i64)) as i32
 }
 
 #[cfg(test)]
@@ -2192,6 +2214,92 @@ mod tests {
         assert_eq!(manager.add_mass([5, 5, 5], 2, 100), 0);
         assert_eq!(manager.add_mass([5, 5, 5], 2, -100), 0);
     }
+
+    #[test]
+    fn stable_bottom_mass_matches_hydrostatic_compression() {
+        assert_eq!(stable_bottom_mass(4096), 2056);
+        assert_eq!(hydrostatic_mass(0), FLUID_MASS_UNIT as i32);
+        assert_eq!(
+            hydrostatic_mass(FLUID_MASS_UNIT as i32),
+            (FLUID_MASS_UNIT + FLUID_MAX_COMPRESSION_PER_LAYER) as i32
+        );
+    }
+
+    #[test]
+    fn open_ocean_touch_sleeps_on_single_page_without_pumping() {
+        let mut manager = FluidManager::new(16, 4096);
+        let mut bodies = crate::voxel_fluid_bodies::WaterBodyRegistry::new();
+        let sea_level = 20i32;
+        let ocean_body = bodies.allocate_body(1, true);
+        let page_idx = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        let local_body = manager.pages[page_idx].intern_body_id(ocean_body);
+        for x in 0..32usize {
+            for z in 0..32usize {
+                for y in 4..20usize {
+                    let idx = fluid_local_index(x, y, z);
+                    let head_mass = (sea_level - 1 - y as i32).max(0) * FLUID_MASS_UNIT as i32;
+                    manager.pages[page_idx].fluid_id[idx] = 1;
+                    manager.pages[page_idx].mass[idx] = hydrostatic_mass(head_mass) as u16;
+                    manager.pages[page_idx].local_body_id[idx] = local_body;
+                    manager.pages[page_idx].drain_dist[idx] = FLUID_DRAIN_NONE;
+                    if x == 0 || x == 31 || z == 0 || z == 31 {
+                        manager.pages[page_idx].boundary_flags[idx] = FLUID_BOUNDARY_OCEAN;
+                    }
+                }
+            }
+        }
+        manager.pages[page_idx].wake_voxel(16, 19, 16);
+        let is_solid = |p: [i32; 3]| p[1] < 4;
+        for _ in 0..16 {
+            manager.apply_boundary_conditions(sea_level, &[], &bodies);
+            manager.step_simulation(is_solid);
+        }
+        assert_eq!(manager.dense_page_count(), 1);
+        assert!(!manager.has_active_dense_pages());
+        assert_eq!(manager.fluid_sample_at([16, 20, 16]).mass, 0);
+    }
+
+    #[test]
+    fn ocean_seabed_hole_settles_without_cascade() {
+        let mut manager = FluidManager::new(16, 4096);
+        let mut bodies = crate::voxel_fluid_bodies::WaterBodyRegistry::new();
+        let sea_level = 20i32;
+        let ocean_body = bodies.allocate_body(1, true);
+        let page_idx = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        let local_body = manager.pages[page_idx].intern_body_id(ocean_body);
+        for x in 0..32usize {
+            for z in 0..32usize {
+                for y in 4..20usize {
+                    let idx = fluid_local_index(x, y, z);
+                    let head_mass = (sea_level - 1 - y as i32).max(0) * FLUID_MASS_UNIT as i32;
+                    manager.pages[page_idx].fluid_id[idx] = 1;
+                    manager.pages[page_idx].mass[idx] = hydrostatic_mass(head_mass) as u16;
+                    manager.pages[page_idx].local_body_id[idx] = local_body;
+                    manager.pages[page_idx].drain_dist[idx] = FLUID_DRAIN_NONE;
+                    if x == 0 || x == 31 || z == 0 || z == 31 {
+                        manager.pages[page_idx].boundary_flags[idx] = FLUID_BOUNDARY_OCEAN;
+                    }
+                }
+            }
+        }
+        let is_solid = |p: [i32; 3]| {
+            let in_hole = (15..=17).contains(&p[0])
+                && (15..=17).contains(&p[2])
+                && (1..=3).contains(&p[1]);
+            !in_hole && p[1] < 4
+        };
+        for x in 15..=17 {
+            for z in 15..=17 {
+                manager.pages[page_idx].wake_voxel(x, 4, z);
+            }
+        }
+        for _ in 0..120 {
+            manager.apply_boundary_conditions(sea_level, &[], &bodies);
+            manager.step_simulation(is_solid);
+        }
+        assert_eq!(manager.dense_page_count(), 1);
+        assert_eq!(manager.fluid_sample_at([16, 20, 16]).mass, 0);
+    }
 }
 
 impl FluidManager {
@@ -2225,7 +2333,7 @@ impl FluidManager {
                             continue;
                         }
                         let world_y = origin_y + y as i32;
-                        if (flags & FLUID_BOUNDARY_OCEAN) != 0 && world_y < sea_level {
+                        if (flags & FLUID_BOUNDARY_OCEAN) != 0 {
                             let body_id = page.global_body_of(idx);
                             let is_open = bodies
                                 .bodies
@@ -2233,17 +2341,22 @@ impl FluidManager {
                                 .map(|b| b.is_open_ocean)
                                 .unwrap_or(false);
                             if is_open {
-                                let depth = (sea_level - world_y).max(0) as u16;
-                                let target = FLUID_MASS_UNIT
-                                    .saturating_add(depth.saturating_mul(FLUID_MAX_COMPRESSION_PER_LAYER))
-                                    .min(FLUID_MASS_HARD_CAP);
-                                if (page.mass[idx] as i32) + FLUID_LATERAL_EQUILIBRIUM_THRESHOLD
-                                    < (target as i32)
-                                {
-                                    page.mass[idx] = target;
-                                    if page.fluid_id[idx] == 0 {
-                                        page.fluid_id[idx] = 1;
+                                if world_y < sea_level {
+                                    let head_mass =
+                                        (sea_level - 1 - world_y).max(0) * FLUID_MASS_UNIT as i32;
+                                    let target = hydrostatic_mass(head_mass) as u16;
+                                    let diff = (target as i32) - (page.mass[idx] as i32);
+                                    if diff.abs() > FLUID_VERTICAL_COMPRESSION_THRESHOLD {
+                                        page.mass[idx] = target;
+                                        if page.fluid_id[idx] == 0 {
+                                            page.fluid_id[idx] = 1;
+                                        }
+                                        page.wake_voxel(x, y, z);
                                     }
+                                } else if page.mass[idx] > 0 {
+                                    page.mass[idx] = 0;
+                                    page.fluid_id[idx] = 0;
+                                    page.drain_dist[idx] = FLUID_DRAIN_NONE;
                                     page.wake_voxel(x, y, z);
                                 }
                             }

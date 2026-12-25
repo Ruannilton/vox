@@ -42,17 +42,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Modelo Único de Pressão Hidrostática
 
-- [ ] **FLH-06 — Unificar `hydrostatic_mass` e corrigir `stable_bottom_mass`**
+- [x] **FLH-06 — Unificar `hydrostatic_mass` e corrigir `stable_bottom_mass`**
   - **Depende de**: `FLH-05`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid.rs`, expor `pub(crate) fn hydrostatic_mass(head_mass: i32) -> i32` e reescrever `stable_bottom_mass(total: i32) -> i32` em aritmética `i64` (sem inversão de compressão: `total = 4096` deve dar fundo `2056` e topo `2040`).
   - **Validação**: teste unitário verificando `stable_bottom_mass(4096) == 2056`, monotonicidade e consistência com `hydrostatic_mass`.
 
-- [ ] **FLH-07 — Aplicar relaxação vertical em água submersa**
+- [x] **FLH-07 — Aplicar relaxação vertical em água submersa**
   - **Depende de**: `FLH-06`
   - **Escopo**: em `push_vertical_flux` (`crates/vox-engine/src/voxel_fluid.rs`), aplicar `let relaxed_flux = if bottom_mass >= FLUID_MASS_UNIT as i32 && top_mass > 0 { (flux / 2).max(1) } else { flux };`, mantendo queda livre com fluxo inteiro.
   - **Validação**: teste unitário de buraco `3×3×3` no fundo do mar dormindo em `1` página (sem oscilação infinita por 6.000 substeps).
 
-- [ ] **FLH-08 — Alinhar hidratação e borda bidirecional do oceano à mesma curva de pressão**
+- [x] **FLH-08 — Alinhar hidratação e borda bidirecional do oceano à mesma curva de pressão**
   - **Depende de**: `FLH-06`, `FLH-07`
   - **Escopo**: em `hydrate_chunk_from_hydrology`, inicializar cada célula com `hydrostatic_mass` da coluna acima em vez de `1024` fixo. Em `apply_boundary_conditions`, ajustar a borda oceânica para `hydrostatic_mass((sea_level - 1 - world_y) * 1024)` nos dois sentidos (completando e retirando excesso) e acordar o brick apenas se `abs(diff) > FLUID_VERTICAL_COMPRESSION_THRESHOLD`.
   - **Validação**: teste unitário: toque único no oceano aberto dorme em `<= 16` substeps ocupando `1` página; bacia fechada `32×32` com mar em `y = 20` mantém massa constante.
