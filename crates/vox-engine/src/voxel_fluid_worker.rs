@@ -14,8 +14,8 @@ use crate::voxel_fluid_bodies::WaterBodyRegistry;
 use crate::voxel_fluid_equilibrium::EquilibriumPlanRunner;
 use crate::voxel_fluid_gpu::{FLUID_OCCUPANCY_WORDS_PER_SLOT, pack_fluid_page_y_to_x};
 use crate::voxel_hydrology::{
-    HYDRO_CACHE_DEFAULT_CAPACITY, HYDRO_WATER_KIND_DRY, HydroTile, HydrologyCache,
-    hydrology_region_coord,
+    HYDRO_CACHE_DEFAULT_CAPACITY, HYDRO_WATER_KIND_DRY, HydroTile, HydroTileSample,
+    HydrologyCache, HydrologyTableSlot, hydrology_region_coord, hydrology_slot_hash,
 };
 use crate::voxel_mirror::{MirrorManager, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
@@ -41,6 +41,15 @@ pub enum FluidCommand {
         fluid_id: u8,
         delta_mass: i32,
     },
+    UpdateCameraRegion {
+        world_pos: [i32; 3],
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct HydrologyGpuSnapshot {
+    pub slots: Vec<HydrologyTableSlot>,
+    pub tiles: Vec<HydroTileSample>,
 }
 
 pub enum FluidGpuDelta {
@@ -48,6 +57,9 @@ pub enum FluidGpuDelta {
         coord: ChunkCoordinate,
         occupancy: Box<[u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]>,
         cells: Box<[u32; CHUNK_VOXEL_COUNT]>,
+    },
+    Drained {
+        coord: ChunkCoordinate,
     },
     Remove {
         coord: ChunkCoordinate,
@@ -114,6 +126,7 @@ pub struct FluidBridge {
     commands: Mutex<VecDeque<FluidCommand>>,
     wake_condvar: Condvar,
     gpu_deltas: Mutex<HashMap<ChunkCoordinate, FluidGpuDelta>>,
+    pending_hydro_gpu: Mutex<Option<HydrologyGpuSnapshot>>,
     read_snapshot: Mutex<Arc<FluidReadSnapshot>>,
     stop_requested: AtomicBool,
 }
@@ -130,9 +143,21 @@ impl FluidBridge {
             commands: Mutex::new(VecDeque::new()),
             wake_condvar: Condvar::new(),
             gpu_deltas: Mutex::new(HashMap::new()),
+            pending_hydro_gpu: Mutex::new(None),
             read_snapshot: Mutex::new(Arc::new(FluidReadSnapshot::default())),
             stop_requested: AtomicBool::new(false),
         }
+    }
+
+    pub fn enqueue_camera_region(&self, world_pos: [i32; 3]) {
+        self.commands
+            .lock()
+            .push_back(FluidCommand::UpdateCameraRegion { world_pos });
+        self.wake_condvar.notify_one();
+    }
+
+    pub fn take_hydrology_gpu_snapshot(&self) -> Option<HydrologyGpuSnapshot> {
+        self.pending_hydro_gpu.try_lock()?.take()
     }
 
     pub fn enqueue_voxel_edit(
@@ -165,7 +190,9 @@ impl FluidBridge {
 
     pub fn requeue_gpu_delta_if_absent(&self, delta: FluidGpuDelta) {
         let coord = match &delta {
-            FluidGpuDelta::Upsert { coord, .. } | FluidGpuDelta::Remove { coord } => *coord,
+            FluidGpuDelta::Upsert { coord, .. }
+            | FluidGpuDelta::Drained { coord }
+            | FluidGpuDelta::Remove { coord } => *coord,
         };
         let mut guard = self.gpu_deltas.lock();
         guard.entry(coord).or_insert(delta);
@@ -327,6 +354,49 @@ pub(crate) fn spawn_fluid_worker(
                                     snapshot_state.drained_or_dormant.remove(&coord);
                                 }
                             }
+                            FluidCommand::UpdateCameraRegion { world_pos } => {
+                                let center = hydrology_region_coord(world_pos[0], world_pos[2]);
+                                let slot_count = 32usize;
+                                let slot_mask = (slot_count - 1) as u32;
+                                let mut slots = vec![
+                                    HydrologyTableSlot {
+                                        region_x: 0,
+                                        region_z: 0,
+                                        tile_index: u32::MAX,
+                                        reserved: 0,
+                                    };
+                                    slot_count
+                                ];
+                                let mut tiles = Vec::new();
+                                let mut tile_index = 0u32;
+                                for rz in (center[1] - 2)..=(center[1] + 1) {
+                                    for rx in (center[0] - 2)..=(center[0] + 1) {
+                                        let Some(tile) = snapshot_state.hydrology_tiles.get(&[rx, rz]) else {
+                                            continue;
+                                        };
+                                        if tile_index >= 16 {
+                                            break;
+                                        }
+                                        let start = hydrology_slot_hash(rx, rz, slot_mask);
+                                        for probe in 0..slot_count {
+                                            let idx = (start + probe) & (slot_count - 1);
+                                            if slots[idx].tile_index == u32::MAX {
+                                                slots[idx] = HydrologyTableSlot {
+                                                    region_x: rx,
+                                                    region_z: rz,
+                                                    tile_index,
+                                                    reserved: 0,
+                                                };
+                                                tiles.extend_from_slice(tile.samples.as_slice());
+                                                tile_index += 1;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                *bridge.pending_hydro_gpu.lock() =
+                                    Some(HydrologyGpuSnapshot { slots, tiles });
+                            }
                             FluidCommand::AddMass {
                                 world_voxel,
                                 fluid_id,
@@ -459,7 +529,7 @@ pub(crate) fn spawn_fluid_worker(
                                 );
                             }
                             Some(FluidChunkStorage::Drained) => {
-                                deltas.insert(coord, FluidGpuDelta::Remove { coord });
+                                deltas.insert(coord, FluidGpuDelta::Drained { coord });
                                 snapshot_state.chunks.remove(&coord);
                                 snapshot_state.drained_or_dormant.insert(coord);
                             }

@@ -752,6 +752,12 @@ void build_macro_fluid_mesh(
     }
 }
 
+float fluid_wave_height(float2 world_xz, float time_s, float amplitude) {
+    float w0 = sin(world_xz.x * 0.45 + time_s * 1.40) * cos(world_xz.y * 0.35 - time_s * 1.10);
+    float w1 = sin((world_xz.x - world_xz.y) * 0.70 + time_s * 2.10) * 0.4;
+    return (w0 + w1) * amplitude;
+}
+
 [shader("fragment")]
 WboitOutput shade_fluid(FluidVertex input) {
     WboitOutput output;
@@ -768,21 +774,45 @@ WboitOutput shade_fluid(FluidVertex input) {
         }
     }
 
-    float flow_mag = saturate(length(input.flow_xz) * 1.2);
-    float3 meso_color = lerp(float3(0.05, 0.72, 0.95), float3(0.55, 0.95, 1.0), flow_mag * 0.55);
-    float3 base_color = (input.transition_param > 0.5)
-        ? meso_color
-        : float3(0.08, 0.32, 0.80);
+    FluidGlobals* fg = fluid_globals_ptr();
+    float time_s = fg.camera_fluid_state.z;
+    float3 view_vec = push_constants.camera_position - input.world_position;
+    float view_dist = length(view_vec);
+    float3 view_dir = view_dist > 1e-4 ? (view_vec / view_dist) : float3(0.0, 1.0, 0.0);
     float3 normal = normalize(input.normal);
-    float3 view_dir = normalize(push_constants.camera_position - input.world_position);
+    if (normal.y > 0.5) {
+        float h_x = fluid_wave_height(input.world_position.xz + float2(0.25, 0.0), time_s, 0.04)
+            - fluid_wave_height(input.world_position.xz - float2(0.25, 0.0), time_s, 0.04);
+        float h_z = fluid_wave_height(input.world_position.xz + float2(0.0, 0.25), time_s, 0.04)
+            - fluid_wave_height(input.world_position.xz - float2(0.0, 0.25), time_s, 0.04);
+        normal = normalize(normal + float3(-h_x, 0.0, -h_z));
+    }
+
+    float flow_mag = saturate(length(input.flow_xz) * 1.2);
+    float3 shallow_tint = lerp(float3(0.10, 0.62, 0.78), float3(0.45, 0.88, 0.96), flow_mag * 0.45);
+    float3 absorption = float3(0.45, 0.14, 0.08);
+    float optical_depth = clamp(view_dist * 0.08 + 0.6, 0.4, 8.0);
+    float3 transmittance = exp(-absorption * optical_depth);
+    float3 base_color = lerp(float3(0.02, 0.14, 0.28), shallow_tint, transmittance);
+
+    float ndotv = saturate(dot(normal, view_dir));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
     float3 sun_dir = normalize(light_globals.sun_direction.xyz);
     float ndotl = saturate(dot(normal, sun_dir));
     float3 half_vec = normalize(view_dir + sun_dir);
-    float spec = pow(saturate(dot(normal, half_vec)), 32.0) * 0.35;
-    float3 color = base_color * (0.35 + 0.65 * ndotl) + light_globals.sun_color.rgb * spec;
-    float weight = fluid_wboit_weight(length(input.world_position - push_constants.camera_position), 1.0);
-    output.accum = float4(color * weight, weight);
-    output.reveal = 1.0;
+    float ndoth = saturate(dot(normal, half_vec));
+    float roughness = 0.12;
+    float a2 = roughness * roughness * roughness * roughness;
+    float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
+    float3 sky_reflect = float3(0.42, 0.68, 0.92);
+    float3 color = lerp(base_color * (0.40 + 0.60 * ndotl), sky_reflect, fresnel * 0.75)
+        + light_globals.sun_color.rgb * (ggx * fresnel * ndotl * 0.25);
+
+    float alpha = saturate(lerp(0.68, 0.95, fresnel + (1.0 - transmittance.b) * 0.35));
+    float weight = fluid_wboit_weight(view_dist, alpha);
+    output.accum = float4(color * alpha * weight, alpha * weight);
+    output.reveal = 1.0 - alpha;
     return output;
 }
 

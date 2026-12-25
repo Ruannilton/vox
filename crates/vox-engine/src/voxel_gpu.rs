@@ -608,14 +608,14 @@ impl VoxelGpu {
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
-        let hydrology_table_slots = GpuBuffer::create(
+        let hydrology_table_slots = GpuBuffer::create_host_sequential(
             gpu,
             32 * (size_of::<crate::voxel_hydrology::HydrologyTableSlot>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
-        let hydrology_tiles_pool = GpuBuffer::create(
+        let hydrology_tiles_pool = GpuBuffer::create_host_sequential(
             gpu,
             16 * (crate::voxel_hydrology::HYDRO_TILE_TEXELS as u64)
                 * (size_of::<crate::voxel_hydrology::HydroTileSample>() as u64),

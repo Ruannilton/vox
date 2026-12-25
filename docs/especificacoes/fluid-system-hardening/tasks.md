@@ -81,7 +81,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid_worker.rs`, trocar `RwLock<FluidReadSnapshot>` por publicação de snapshot imutável via `Arc` (leitura nunca falha por contenção) e adicionar fallback na hidrologia quando o chunk não está no Meso, exceto se `Drained` ou presente no `DormantFluidStore`.
   - **Validação**: teste unitário de concorrência verificando que `sample_at` nunca retorna vazio durante empacotamento e respeita `Drained`.
 
-- [ ] **FLH-13 — Hidrologia por janela deslizante e remoção de oceano falso fora de `[-1024, 1024)`**
+- [x] **FLH-13 — Hidrologia por janela deslizante e remoção de oceano falso fora de `[-1024, 1024)`**
   - **Depende de**: `FLH-11`
   - **Escopo**: atualizar `crates/vox-engine/src/voxel_gpu_uploads.rs` e `crates/vox-engine/src/voxel_fluid_worker.rs` para carregar/evictar regiões de hidrologia ao redor da câmera em vez de fixar `[-2..=1]`. Em `fluid_render.slang`, retornar "sem dado" (não oceano) quando a região não estiver carregada.
   - **Validação**: teste unitário de carregamento/evicção fora de `[-1024, 1024)`.
@@ -110,12 +110,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 6 — Alinhamento Macro/Meso, Shading Dedicado e Gate Final
 
-- [ ] **FLH-18 — Corrigir supressão Macro por `(cx, cy, cz)` e unificar onda Macro/Meso**
+- [x] **FLH-18 — Corrigir supressão Macro por `(cx, cy, cz)` e unificar onda Macro/Meso**
   - **Depende de**: `FLH-02`, `FLH-13`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid_gpu.rs` e `src/assets/shaders/fluid_render.slang`, suprimir o Macro pela chave `(cx, cy, cz)` do chunk que contém a superfície, incluindo chunks `Drained` e presentes no `DormantFluidStore`. Unificar a função de onda entre Macro e Meso com amplitude atenuando para `0` na fronteira.
   - **Validação**: lago drenado desaparece visualmente tanto no Macro quanto no Meso; sem costura na transição de ondas.
 
-- [ ] **FLH-19 — Implementar `FluidShadingParams` e passe dedicado de água**
+- [x] **FLH-19 — Implementar `FluidShadingParams` e passe dedicado de água**
   - **Depende de**: `FLH-18`
   - **Escopo**: manter `FluidDefinition` (64 B) intacta no `.vpack` e criar `FluidShadingParams` apenas na GPU; reordenar passes em `crates/vox-engine/src/render_graph_bridge.rs` para `opacos → translúcidos submersos → água (lendo cópia de cor e amostragem pontual de depth) → translúcidos à frente`; substituir o debug opaco em `shade_fluid` por absorção Beer-Lambert, Fresnel Schlick (`ior = 1.333`) e reflexo solar usando `camera_fluid_state.z` como tempo. Estender simulador em `tools/sim/` antes de alterar o Slang.
   - **Validação**: compilação `slangc -O3` + `spirv-val --target-env vulkan1.4` em `fluid_render.spv` e `render.spv`.

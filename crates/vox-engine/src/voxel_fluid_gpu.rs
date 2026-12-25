@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 
 use ash::vk;
@@ -54,6 +54,7 @@ pub struct VoxelFluidGpu {
     free_slots: Vec<u32>,
     slot_generations: Vec<u32>,
     retiring_slots: Vec<RetiringFluidSlot>,
+    suppressed_coords: HashSet<ChunkCoordinate>,
 }
 
 impl VoxelFluidGpu {
@@ -193,6 +194,7 @@ impl VoxelFluidGpu {
             free_slots,
             slot_generations: vec![0; max_slots as usize],
             retiring_slots: Vec::new(),
+            suppressed_coords: HashSet::new(),
         })
     }
 
@@ -458,6 +460,7 @@ impl VoxelFluidGpu {
                     occupancy,
                     cells,
                 } => {
+                    self.suppressed_coords.remove(&coord);
                     if upload_count >= self.upload_chunks_per_frame as usize {
                         break;
                     }
@@ -514,7 +517,14 @@ impl VoxelFluidGpu {
                     }
                     upload_count += 1;
                 }
+                crate::voxel_fluid_worker::FluidGpuDelta::Drained { coord } => {
+                    self.suppressed_coords.insert(coord);
+                    if let Some(&entry) = self.active_slots.get(&coord) {
+                        self.retire_slot(coord, entry.generation, next_release_timeline);
+                    }
+                }
                 crate::voxel_fluid_worker::FluidGpuDelta::Remove { coord } => {
+                    self.suppressed_coords.remove(&coord);
                     if let Some(&entry) = self.active_slots.get(&coord) {
                         self.retire_slot(coord, entry.generation, next_release_timeline);
                     }
