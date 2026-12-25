@@ -70,10 +70,10 @@ bool eval_macro_water_column(int world_x, int world_z, out float surface_y, out 
         fluid_id = max((s.packed_flow_meta >> 24u) & 0xFFu, 1u);
         return true;
     }
-    surface_y = biome_globals[0].sea_level - 0.12;
+    surface_y = 0.0;
     flow_xz = float2(0.0);
-    fluid_id = 1u;
-    return true;
+    fluid_id = 0u;
+    return false;
 }
 
 float fluid_wboit_weight(float view_distance, float alpha) {
@@ -435,11 +435,11 @@ void fluid_sample_macro_vertex(
     uint corner = ((rx != shared_rx0) ? 1u : 0u) + ((rz != shared_rz0) ? 2u : 0u);
     uint tile_idx = shared_region_tile[corner];
     if (tile_idx == 0xFFFFFFFFu) {
-        has_water = true;
-        is_ocean = true;
-        surface_y = biome_globals[0].sea_level - 0.12;
+        has_water = false;
+        is_ocean = false;
+        surface_y = 0.0;
         flow_xz = float2(0.0);
-        fluid_id = 1u;
+        fluid_id = 0u;
         return;
     }
     int lx = clamp(wx - rx * rsize, 0, rsize - 1);
@@ -555,31 +555,7 @@ void build_macro_fluid_mesh(
             && shared_region_tile[1] == 0xFFFFFFFFu
             && shared_region_tile[2] == 0xFFFFFFFFu
             && shared_region_tile[3] == 0xFFFFFFFFu)) {
-        float3 bmin = float3(float(tile_origin_x), sea_y - 1.0, float(tile_origin_z));
-        float3 bmax = float3(float(tile_origin_x + CHUNK_SIZE), sea_y + 1.0, float(tile_origin_z + CHUNK_SIZE));
-        if (aabb_outside_frustum(bmin, bmax, frustum_planes)) {
-            SetMeshOutputCounts(0u, 0u);
-            return;
-        }
-        SetMeshOutputCounts(4u, 2u);
-        if (local_id.x < 4u) {
-            float wx = float(tile_origin_x + int(local_id.x & 1u) * CHUNK_SIZE);
-            float wz = float(tile_origin_z + int(local_id.x >> 1u) * CHUNK_SIZE);
-            float3 wp = float3(wx, sea_y, wz);
-            FluidVertex v;
-            v.world_position = wp;
-            v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
-            v.normal = float3(0.0, 1.0, 0.0);
-            v.flow_xz = float2(0.0);
-            v.fluid_id = 1u;
-            v.transition_flags = 0u;
-            v.transition_param = 0.0;
-            verts[local_id.x] = v;
-        }
-        if (local_id.x == 0u) {
-            tris[0] = uint3(0u, 3u, 1u);
-            tris[1] = uint3(0u, 2u, 3u);
-        }
+        SetMeshOutputCounts(0u, 0u);
         return;
     }
 

@@ -2460,7 +2460,11 @@ impl FluidManager {
         }
 
         for spring in springs {
-            let world_voxel = [spring.world_x, spring.head_y, spring.world_z];
+            let world_voxel = [spring.world_x, spring.head_y - 1, spring.world_z];
+            let (coord, _) = fluid_chunk_and_local(world_voxel);
+            if !matches!(self.chunks.get(&coord), Some(FluidChunkStorage::Dense(_))) {
+                continue;
+            }
             let current = self.fluid_sample_at(world_voxel);
             if current.mass < FLUID_MASS_UNIT {
                 let inject = (spring.discharge_per_tick as i32)

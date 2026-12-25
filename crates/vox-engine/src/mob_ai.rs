@@ -26,6 +26,7 @@ pub(crate) fn mob_utility_ai_system(
     clock: Res<SimulationClock>,
     catalog: Res<MobSpeciesCatalog>,
     mirror_handle: Option<Res<MirrorHandle>>,
+    fluid_handle: Option<Res<crate::ecs::FluidHandle>>,
     block_tags: Option<Res<BlockTagLookup>>,
     mut reservations: ResMut<VoxelReservationTable>,
     mut path_queue: ResMut<MobPathfinderQueue>,
@@ -286,8 +287,9 @@ pub(crate) fn mob_utility_ai_system(
                 );
                 match brain.sub_stage {
                     MOB_STAGE_SEEKING => {
-                        let window = LocalNavWindow::capture(
+                        let window = LocalNavWindow::capture_with_fluid(
                             &mirror,
+                            fluid_handle.as_deref().map(|h| h.0.as_ref()),
                             feet_voxel,
                             search_radius.min(NAV_WINDOW_RADIUS_XZ),
                             NAV_WINDOW_RADIUS_Y,
@@ -382,8 +384,9 @@ pub(crate) fn mob_utility_ai_system(
                         feet_voxel[1],
                         feet_voxel[2] + offset_z,
                     ];
-                    let window = LocalNavWindow::capture(
+                    let window = LocalNavWindow::capture_with_fluid(
                         &mirror,
+                        fluid_handle.as_deref().map(|h| h.0.as_ref()),
                         feet_voxel,
                         NAV_WINDOW_RADIUS_XZ,
                         NAV_WINDOW_RADIUS_Y,

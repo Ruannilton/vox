@@ -31,6 +31,7 @@ pub enum NavCellState {
 struct NavCell {
     state: NavCellState,
     block_id: u16,
+    fluid_cost: u16,
 }
 
 impl Default for NavCell {
@@ -38,6 +39,7 @@ impl Default for NavCell {
         Self {
             state: NavCellState::Unknown,
             block_id: 0,
+            fluid_cost: 0,
         }
     }
 }
@@ -53,6 +55,16 @@ pub struct LocalNavWindow {
 impl LocalNavWindow {
     pub fn capture(
         mirror: &MirrorManager,
+        center: [i32; 3],
+        radius_xz: i32,
+        radius_y: i32,
+    ) -> Self {
+        Self::capture_with_fluid(mirror, None, center, radius_xz, radius_y)
+    }
+
+    pub fn capture_with_fluid(
+        mirror: &MirrorManager,
+        fluid: Option<&crate::voxel_fluid_worker::FluidBridge>,
         center: [i32; 3],
         radius_xz: i32,
         radius_y: i32,
@@ -75,6 +87,9 @@ impl LocalNavWindow {
                     let wy = origin[1] + y as i32;
                     let idx = x + z * size_x + y * size_x * size_z;
                     if let Some(sample) = mirror.voxel_get([wx, wy, wz]) {
+                        let fluid_cost = fluid
+                            .map(|f| aquatic_step_cost(f.sample_at([wx, wy, wz])) as u16)
+                            .unwrap_or(0);
                         cells[idx] = NavCell {
                             state: if sample.solid {
                                 NavCellState::Solid
@@ -82,6 +97,7 @@ impl LocalNavWindow {
                                 NavCellState::Air
                             },
                             block_id: sample.block_id,
+                            fluid_cost,
                         };
                     }
                 }
@@ -95,6 +111,13 @@ impl LocalNavWindow {
             size_z,
             cells,
         }
+    }
+
+    pub fn fluid_cost(&self, world_voxel: [i32; 3]) -> u16 {
+        let Some(idx) = self.index_of(world_voxel) else {
+            return 0;
+        };
+        self.cells[idx].fluid_cost
     }
 
     pub fn cell_state(&self, world_voxel: [i32; 3]) -> NavCellState {
@@ -589,7 +612,8 @@ fn advance_astar_job(
             ) else {
                 continue;
             };
-            let step_cost = 10 + (neighbor[1] - current.coord[1]).abs() * 3;
+            let step_cost =
+                10 + (neighbor[1] - current.coord[1]).abs() * 3 + job.window.fluid_cost(neighbor) as i32;
             let tentative_g = current_g + step_cost;
             if tentative_g < *job.g_score.get(&neighbor).unwrap_or(&(i32::MAX / 4)) {
                 job.came_from.insert(neighbor, current.coord);
@@ -743,6 +767,29 @@ mod tests {
         let done = queue.step_budget(128);
         assert_eq!(done.len(), 1);
         let path = done[0].1.as_ref().expect("rota desviando do bloco perigoso");
+        assert!(!path.contains(&[4, 6, 4]));
+    }
+
+    #[test]
+    fn astar_avoids_deep_water_when_dry_detour_exists() {
+        let mirror = flat_mirror();
+        let mut window = LocalNavWindow::capture(&mirror, [4, 6, 4], 6, 4);
+        let idx = window.index_of([4, 6, 4]).unwrap();
+        window.cells[idx].fluid_cost = aquatic_step_cost(crate::voxel_fluid::FluidSample {
+            fluid_id: 1,
+            mass: crate::voxel_fluid::FLUID_MASS_UNIT,
+            fill_fraction: 1.0,
+            flow_xz: [0.0, 0.0],
+            body_id: 0,
+        }) as u16;
+
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut queue = MobPathfinderQueue::default();
+        queue.enqueue(entity, [3, 6, 4], [5, 6, 4], 1, 3, 2, window);
+        let done = queue.step_budget(128);
+        assert_eq!(done.len(), 1);
+        let path = done[0].1.as_ref().expect("rota desviando da agua profunda");
         assert!(!path.contains(&[4, 6, 4]));
     }
 }

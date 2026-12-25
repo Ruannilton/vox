@@ -76,7 +76,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Integração do Worker, Física Aquática, Hidrologia Deslizante e Corpos d'Água
 
-- [ ] **FLH-12 — Publicar `Arc<FluidReadSnapshot>` imutável e fallback Macro em `sample_at`**
+- [x] **FLH-12 — Publicar `Arc<FluidReadSnapshot>` imutável e fallback Macro em `sample_at`**
   - **Depende de**: `FLH-04`, `FLH-08`
   - **Escopo**: em `crates/vox-engine/src/voxel_fluid_worker.rs`, trocar `RwLock<FluidReadSnapshot>` por publicação de snapshot imutável via `Arc` (leitura nunca falha por contenção) e adicionar fallback na hidrologia quando o chunk não está no Meso, exceto se `Drained` ou presente no `DormantFluidStore`.
   - **Validação**: teste unitário de concorrência verificando que `sample_at` nunca retorna vazio durante empacotamento e respeita `Drained`.
@@ -86,12 +86,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: atualizar `crates/vox-engine/src/voxel_gpu_uploads.rs` e `crates/vox-engine/src/voxel_fluid_worker.rs` para carregar/evictar regiões de hidrologia ao redor da câmera em vez de fixar `[-2..=1]`. Em `fluid_render.slang`, retornar "sem dado" (não oceano) quando a região não estiver carregada.
   - **Validação**: teste unitário de carregamento/evicção fora de `[-1024, 1024)`.
 
-- [ ] **FLH-14 — Integrar nascentes seguras e corrigir `WaterBodyRegistry` antes de ligar**
+- [x] **FLH-14 — Integrar nascentes seguras e corrigir `WaterBodyRegistry` antes de ligar**
   - **Depende de**: `FLH-08`, `FLH-12`
   - **Escopo**: injetar `SpringSource`s em `head_y - 1` apenas em chunks já simulados (sem alocar páginas densas longe do jogador). Em `crates/vox-engine/src/voxel_fluid_bodies.rs`, corrigir `label_chunk_and_merge` para unir corpos nas faces entre chunks, reaproveitar IDs e drenar `pending_events` em `voxel_fluid_worker.rs`.
   - **Validação**: testes unitários de fusão cross-chunk sem vazamento de IDs nem crescimento ilimitado de `pending_events`.
 
-- [ ] **FLH-15 — Ligar `aquatic_step_cost` no pathfinding de mobs**
+- [x] **FLH-15 — Ligar `aquatic_step_cost` no pathfinding de mobs**
   - **Depende de**: `FLH-12`
   - **Escopo**: integrar `aquatic_step_cost` (`crates/vox-engine/src/mob_nav.rs`) no cálculo de custo de rota dos mobs usando `FluidBridge::sample_at`.
   - **Validação**: teste unitário de `mob_nav` comprovando que mobs evitam água profunda quando há caminho seco equivalente.

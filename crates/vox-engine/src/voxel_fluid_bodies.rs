@@ -119,6 +119,19 @@ impl WaterBodyRegistry {
         keep_id
     }
 
+    pub fn remap_body_id_in_pages(manager: &mut FluidManager, old_id: u32, new_id: u32) {
+        if old_id == new_id || old_id == 0 || new_id == 0 {
+            return;
+        }
+        for page in &mut manager.pages {
+            for entry in &mut page.local_to_global_body {
+                if *entry == old_id {
+                    *entry = new_id;
+                }
+            }
+        }
+    }
+
     pub fn label_chunk_and_merge(&mut self, manager: &mut FluidManager, coord: ChunkCoordinate) {
         let _zone = vox_tracy::zone_span("fluid_body_topology");
         let Some(FluidChunkStorage::Dense(page_index)) = manager.chunks.get(&coord).copied() else {
@@ -131,6 +144,7 @@ impl WaterBodyRegistry {
         ];
         let mut queue = VecDeque::new();
         let mut visited = vec![false; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize];
+        let mut merges: Vec<(u32, u32)> = Vec::new();
 
         for x in 0..CHUNK_SIZE as usize {
             for y in 0..CHUNK_SIZE as usize {
@@ -142,6 +156,11 @@ impl WaterBodyRegistry {
                     let mass = manager.pages[page_index].mass[idx];
                     let fluid_id = manager.pages[page_index].fluid_id[idx];
                     if fluid_id == 0 || mass < WATER_BODY_CONNECT_MIN_MASS {
+                        continue;
+                    }
+                    let existing_global = manager.pages[page_index].global_body_of(idx);
+                    if existing_global != 0 && self.bodies.contains_key(&existing_global) {
+                        visited[idx] = true;
                         continue;
                     }
                     let global_id = self.allocate_body(fluid_id, false);
@@ -171,6 +190,15 @@ impl WaterBodyRegistry {
                                 || ny >= CHUNK_SIZE
                                 || nz >= CHUNK_SIZE
                             {
+                                let nb_world = [origin[0] + nx, origin[1] + ny, origin[2] + nz];
+                                let nb_sample = manager.fluid_sample_at(nb_world);
+                                if nb_sample.fluid_id == fluid_id
+                                    && nb_sample.mass >= WATER_BODY_CONNECT_MIN_MASS
+                                    && nb_sample.body_id != 0
+                                    && nb_sample.body_id != global_id
+                                {
+                                    merges.push((global_id, nb_sample.body_id));
+                                }
                                 continue;
                             }
                             let nidx = fluid_local_index(nx as usize, ny as usize, nz as usize);
@@ -199,6 +227,12 @@ impl WaterBodyRegistry {
                 }
             }
         }
+
+        for (body_a, body_b) in merges {
+            let kept = self.union_bodies(body_a, body_b);
+            let dropped = if kept == body_a { body_b } else { body_a };
+            Self::remap_body_id_in_pages(manager, dropped, kept);
+        }
     }
 
     pub fn process_topology_events<F>(&mut self, manager: &mut FluidManager, is_solid: F) -> usize
@@ -210,7 +244,9 @@ impl WaterBodyRegistry {
         while let Some(event) = self.pending_events.pop_front() {
             match event {
                 WaterBodyTopologyEvent::FluidTouched { body_a, body_b } => {
-                    self.union_bodies(body_a, body_b);
+                    let kept = self.union_bodies(body_a, body_b);
+                    let dropped = if kept == body_a { body_b } else { body_a };
+                    Self::remap_body_id_in_pages(manager, dropped, kept);
                 }
                 WaterBodyTopologyEvent::SolidPlaced { world_voxel } => {
                     let mut neighbors = Vec::new();
