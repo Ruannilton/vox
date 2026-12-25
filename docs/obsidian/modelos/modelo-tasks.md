@@ -2,6 +2,14 @@
 
 Checklist de execução derivado de [`plan.md`](plan.md).
 
+## Estado
+
+- **Responsável**: livre
+- **Branch**: —
+- **Atualizado em**: AAAA-MM-DD HH:MM
+- **Próximo passo**: —
+- **Bloqueios e achados**: —
+
 ## Regras de Execução
 
 - Marcar `[x]` apenas após a validação da task passar.

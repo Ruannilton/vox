@@ -1,5 +1,6 @@
 # AGENTS.md — Motor de Voxels (Vulkan 1.4 / Rust / Slang)
 
+Fonte única de regras do projeto, lida pelo Claude e pelo Antigravity. O que for específico de uma ferramenta fica em `CLAUDE.md` (Claude) ou `.agents/rules/antigravity.md` (Antigravity), nunca aqui.
 
 ## Regras inegociáveis
 0. Não escrever comentários no código (apenas documentar máscara de bit).
@@ -20,22 +21,36 @@
 15. Eventos `winit` (`ApplicationHandler::window_event` / `device_event`) são produtores puros no bus de eventos (`events.rs`, VS-07): nunca executar física, câmera ou edição dentro de handlers de janela.
 16. Toda criação ou alteração de interface no Vox Mod Studio (`tools/vox-mod-studio/`) deve ler e seguir integralmente `tools/vox-mod-studio/AGENTS.md` (tokens de tema, componentes padronizados e composição de layout).
 
+## Trabalho compartilhado entre Claude e Antigravity
+O repositório é a única memória comum: o que ficar só no chat ou na memória interna de uma ferramenta não existe para a outra.
+
+- **Ao começar**: rodar `python tools/agent_sync/status.py` (features em aberto, responsável, branch e pastas com mudanças não commitadas) e ler `plan.md` e `tasks.md` da feature. Se o `tasks.md` estiver em outra branch: `git show <branch>:docs/especificacoes/<slug>/tasks.md`.
+- **Assumir uma feature**: preencher a seção `## Estado` do `tasks.md` (responsável, branch, próximo passo) e commitar antes de alterar código. Uma feature tem um único responsável por vez; se for da outra ferramenta, não alterar os arquivos dela sem o Ruan pedir.
+- **Branch**: uma por feature, criada a partir da `main`, como `claude/<slug>` ou `antigravity/<slug>`. Quando o ambiente impuser outro nome, registrar o nome real em `## Estado`. Ao assumir uma feature já iniciada, continuar na branch dela.
+- **Pasta**: uma ferramenta por pasta de trabalho. Para trabalharem ao mesmo tempo, a segunda usa `git worktree add ..\vox-<slug> -b <ferramenta>/<slug> main`.
+- **Trabalho alheio**: nunca executar `stash`, `reset`, `restore`, `clean`, troca de branch ou commit sobre mudanças não commitadas que você não fez.
+- **Ao parar ou passar adiante**: commitar o que compila, marcar as tasks validadas, atualizar `## Estado` (próximo passo, bloqueios e achados que a outra ferramenta precisaria redescobrir) e enviar a branch ao GitHub com `git push`. Sem o push, o Claude na nuvem não enxerga o trabalho.
+- **Onde registrar**: progresso em `tasks.md`; ideias e pendências em `docs/tracking/backlog.md`; decisões estruturais em ADR; regra permanente neste arquivo; procedimento reutilizável em `.agents/skills/`.
+- **Conflito de versão**: o hook incrementa `Cargo.toml` a cada commit; ao integrar branches, manter a maior versão em `Cargo.toml` e regenerar o `Cargo.lock` com `cargo check`.
+
 ## Workflow
-- **Planejamento de feature (`plan.md` + `tasks.md`)**: subagente com **Gemini 4 Neon (thinking high)**; cada feature é um diretório em `docs/obsidian/especificacoes/<slug>/` contendo apenas `plan.md` (modelo `docs/obsidian/modelos/modelo-plan.md`) e `tasks.md` (modelo `docs/obsidian/modelos/modelo-tasks.md`), com somente o conteúdo necessário para implementar e validar cada task.
-- **Desenvolvimento (implementação)**: subagente coder **Gemini 4 Hydrogen (thinking low)**, executando as tasks de `docs/obsidian/especificacoes/<slug>/tasks.md`.
-- **Debug**: subagente coder **Gemini 4 Hydrogen (thinking low)**.
-- **Escalonamento**: escalar para **Gemini 4 Neon** (parâmetro `model` do Agent) quando o subagente estiver travado.
+Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo específico de cada ferramenta.
+
+- **Planejamento de feature (`plan.md` + `tasks.md`)**: subagente com o **modelo forte**; cada feature é um diretório em `docs/especificacoes/<slug>/` contendo apenas `plan.md` (modelo `docs/modelos/modelo-plan.md`) e `tasks.md` (modelo `docs/modelos/modelo-tasks.md`), com somente o conteúdo necessário para implementar e validar cada task.
+- **Desenvolvimento (implementação)**: subagente coder com o **modelo rápido**, executando as tasks de `docs/especificacoes/<slug>/tasks.md`.
+- **Debug**: subagente coder com o **modelo rápido**.
+- **Escalonamento**: escalar para o **modelo forte** quando o subagente estiver travado.
 - **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.4` (e reflexão `rspirv-reflect` no Frame Graph).
 - **Pendências no código**: quando houver integração pendente, marcar com `TODO(BLK-XX)` ou `TODO(<slug>)` referenciando o backlog/feature correspondente.
-- **Documentação (`docs/obsidian/` e `docs/`)**:
-  - Estado atual da engine consolidado em `docs/obsidian/especificacoes/00-especificacao-raiz.md` (sem justificativas históricas ou alternativas descartadas).
-  - Novas features: criar `docs/obsidian/especificacoes/<slug>/plan.md` e `tasks.md` antes do código; ao concluir, atualizar `00-especificacao-raiz.md`, `docs/obsidian/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
-  - ADRs (`docs/obsidian/decisoes/` usando `docs/obsidian/modelos/modelo-decisao.md` e indexadas em `00-indice.md`) apenas quando houver decisão arquitetural estrutural.
+- **Documentação (`docs/`)**:
+  - Estado atual da engine consolidado em `docs/especificacoes/00-especificacao-raiz.md` (sem justificativas históricas ou alternativas descartadas).
+  - Novas features: criar `docs/especificacoes/<slug>/plan.md` e `tasks.md` antes do código; ao concluir, atualizar `00-especificacao-raiz.md`, `docs/tracking/backlog.md`, `docs/arquitetura.md` e `docs/manual-tecnico.md`.
+  - ADRs (`docs/decisoes/` usando `docs/modelos/modelo-decisao.md` e indexadas em `00-indice.md`) apenas quando houver decisão arquitetural estrutural.
   - Só marcar task como `[x]` com validação reproduzível executada.
 - **Instrumentação e performance (Tracy)**:
   - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
   - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/` e `log.txt` (`debug_paths.rs`).
-  - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `run_perf_capture.ps1` ou `run_tracy.bat` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**Gemini 4 Hydrogen, thinking low**) para comparar a performance com a versão anterior.
+  - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `run_perf_capture.ps1` ou `run_tracy.bat` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
 - **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `Cargo.toml`.
 
 ## Recursos, skills e documentação
@@ -44,13 +59,14 @@
   - `tools/vox_mod/` e `tools/vox_pack/` (Odin — empacotamento `.vmod` e `.vpack`).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin`).
   - `tools/sim/` e `tests/e2e_vs34/` (Python — simuladores e suíte E2E Tiers 1–4).
-- **Documentação de aprendizado**: `docs/obsidian/docs/00-indice-docs.md` (visões Alto nível, Sistemas e Referência) e `docs/port_rust/` (plano e tasks do port).
+- **Documentação de aprendizado**: `docs/obsidian/00-indice-docs.md` (visões Alto nível, Sistemas e Referência).
 - **Tracy**: documentação local em `docs/tracy/` (usar a skill `tracy-docs` sob demanda); binários de captura/análise em `tools/tracy/`; integração na engine via crate oficial `tracy-client` (`--features tracy`).
-- **Skills do projeto (`.agents/skills/`)**:
+- **Skills do projeto (`.agents/skills/`, espelhadas em `.claude/skills/` por `python tools/agent_sync/sync_skills.py`; editar só a original)**:
   - `vox-performance-analysis`: captura headless automatizada com Tracy (`vox_profiling.ini` + `benchmark_replay.jsonl`) e extração de CSVs/métricas por fase.
   - `tracy-docs`: consulta sob demanda à documentação oficial do Tracy em `docs/tracy/`.
 
 ## Comandos
+- **Estado do trabalho entre ferramentas**: `python tools/agent_sync/status.py`.
 - **Build e execução**: `run.bat` (compila shaders Slang → `bin/*.spv`, incluindo `rt.slang`, compila/executa `vox-mod` e `vox-pack` em Odin gerando `bin/game.vpack`, compila a engine Rust via `cargo build --bin vox`, copia para `bin/vox.exe` e executa em `bin/`).
 - **Build e execução com Tracy**: `run_tracy.bat [args...]` (abre `tools\tracy\tracy-profiler.exe` se disponível, compila shaders + mods/pack, compila com `cargo build --bin vox --features tracy`, copia para `bin/vox.exe` e executa em `bin/`).
 - **Testes unitários Rust**: `cargo test --workspace` (e `cargo test --workspace --features tracy`).

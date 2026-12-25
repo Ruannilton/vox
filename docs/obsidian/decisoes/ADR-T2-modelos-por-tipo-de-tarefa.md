@@ -44,3 +44,4 @@ Opção B, registrada também em `AGENTS.md` (workflow): decisões de arquitetur
 ## Histórico
 
 - 2026-11-05 — Decisão registrada como aceita e configurada em `~/.kimi-code/config.toml` e `AGENTS.md`.
+- 2026-12-25 — A divisão por papel continua, mas o modelo de cada papel passa a ser definido por ferramenta: `CLAUDE.md` (Claude) e `.agents/rules/antigravity.md` (Antigravity). Os modelos citados acima são históricos.
