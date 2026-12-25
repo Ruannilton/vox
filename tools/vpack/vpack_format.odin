@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 44
+VPACK_SECTION_COUNT :: 46
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -53,6 +53,8 @@ VpackSectionId :: enum u32 {
 	STRUCTURE_TAGS            = 41,
 	BLOCK_RULES               = 42,
 	WORLD_TICKERS             = 43,
+	FLUID_NAMES               = 44,
+	FLUID_DEFINITIONS         = 45,
 }
 
 VpackSection :: struct #packed {
@@ -98,6 +100,7 @@ VpackHeader :: struct #packed {
 	structure_tag_count:        u32,
 	block_rule_count:           u32,
 	world_ticker_count:         u32,
+	fluid_count:                u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -162,10 +165,12 @@ VpackData :: struct {
 	structure_tags:            []VpackStringPair,
 	block_rules:               []VpackStringPair,
 	world_tickers:             []VpackStringPair,
+	fluid_names:               []string,
+	fluid_definitions:         []FluidDefinition,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1096)
+#assert(size_of(VpackHeader) == 1132)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -265,6 +270,8 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.STRUCTURE_TAGS] = encode_string_pairs(data.structure_tags, context.temp_allocator)
 	section_payloads[VpackSectionId.BLOCK_RULES] = encode_string_pairs(data.block_rules, context.temp_allocator)
 	section_payloads[VpackSectionId.WORLD_TICKERS] = encode_string_pairs(data.world_tickers, context.temp_allocator)
+	section_payloads[VpackSectionId.FLUID_NAMES] = encode_string_table(data.fluid_names, context.temp_allocator)
+	section_payloads[VpackSectionId.FLUID_DEFINITIONS] = slice.to_bytes(data.fluid_definitions)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -303,6 +310,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		structure_tag_count       = u32(len(data.structure_tags)),
 		block_rule_count          = u32(len(data.block_rules)),
 		world_ticker_count        = u32(len(data.world_tickers)),
+		fluid_count               = u32(len(data.fluid_definitions)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -540,6 +548,11 @@ vpack_decode :: proc(
 	if world_tickers_err != "" {
 		return {}, world_tickers_err
 	}
+	fluid_names, fluid_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .FLUID_NAMES), int(header.fluid_count), allocator)
+	if fluid_names_err != "" {
+		return {}, fluid_names_err
+	}
+	fluid_definitions := clone_typed_section(FluidDefinition, section_bytes(raw_data_bytes, &header, .FLUID_DEFINITIONS), int(header.fluid_count), allocator)
 
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
@@ -591,6 +604,8 @@ vpack_decode :: proc(
 		structure_tags            = structure_tags,
 		block_rules               = block_rules,
 		world_tickers             = world_tickers,
+		fluid_names               = fluid_names,
+		fluid_definitions         = fluid_definitions,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -681,6 +696,11 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	destroy_string_pairs(data.structure_tags, allocator)
 	destroy_string_pairs(data.block_rules, allocator)
 	destroy_string_pairs(data.world_tickers, allocator)
+	for name in data.fluid_names {
+		if name != "" do delete(name, allocator)
+	}
+	delete(data.fluid_names, allocator)
+	delete(data.fluid_definitions, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }

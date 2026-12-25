@@ -1129,6 +1129,7 @@ struct WasmEcsHostState {
     queued_nav_reservations: Vec<crate::ecs::PendingNavReservation>,
     queued_nav_releases: Vec<u64>,
     mirror: Option<Arc<RwLock<MirrorManager>>>,
+    fluid: Option<Arc<crate::voxel_fluid_worker::FluidBridge>>,
     block_names: Arc<HashMap<String, u32>>,
     block_tags: Arc<HashMap<u64, Vec<u32>>>,
     mob_tags: Arc<HashMap<u64, Vec<u32>>>,
@@ -1357,6 +1358,7 @@ impl WasmEcsManager {
             queued_nav_reservations: Vec::new(),
             queued_nav_releases: Vec::new(),
             mirror,
+            fluid: None,
             block_names,
             block_tags,
             mob_tags,
@@ -2805,6 +2807,64 @@ fn register_ecs_host_functions(
                 .voxel_get([x, y, z])
                 .map(|sample| u32::from(sample.block_id))
                 .unwrap_or(INVALID_BLOCK_ID)
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_fluid_get",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         x: i32,
+         y: i32,
+         z: i32,
+         out_ptr: u32|
+         -> u32 {
+            let Some(fluid) = caller.data().fluid.clone() else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let sample = fluid.sample_at([x, y, z]);
+            let fx = (sample.flow_xz[0] * 127.0).clamp(-127.0, 127.0) as i16;
+            let fz = (sample.flow_xz[1] * 127.0).clamp(-127.0, 127.0) as i16;
+            let abi = vox_mod_abi::AbiFluidSample {
+                fluid_id: sample.fluid_id as u32,
+                mass: sample.mass as u32,
+                body_id: sample.body_id,
+                flow_packed: ((fx as u16) as u32) | (((fz as u16) as u32) << 16),
+            };
+            let start = out_ptr as usize;
+            let end = start.saturating_add(std::mem::size_of::<vox_mod_abi::AbiFluidSample>());
+            let Some(dst) = memory.data_mut(&mut caller).get_mut(start..end) else {
+                return 0;
+            };
+            let src = unsafe {
+                std::slice::from_raw_parts(
+                    &abi as *const vox_mod_abi::AbiFluidSample as *const u8,
+                    std::mem::size_of::<vox_mod_abi::AbiFluidSample>(),
+                )
+            };
+            dst.copy_from_slice(src);
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_fluid_add_mass",
+        |caller: Caller<'_, WasmEcsHostState>,
+         x: i32,
+         y: i32,
+         z: i32,
+         fluid_id: u32,
+         delta_mass: i32|
+         -> i32 {
+            let Some(fluid) = caller.data().fluid.as_ref() else {
+                return 0;
+            };
+            fluid.enqueue_add_mass([x, y, z], fluid_id as u8, delta_mass);
+            delta_mass
         },
     )?;
 

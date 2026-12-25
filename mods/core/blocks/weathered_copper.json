@@ -4,8 +4,8 @@
   "texture": "weathered_copper",
   "random_tickers": [
     {
-      "ticker": "vox:stage_transform",
       "next_block": "core:oxidized_copper",
+      "ticker": "vox:stage_transform",
       "mean_interval_seconds": 300.0
     }
   ]

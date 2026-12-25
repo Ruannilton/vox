@@ -11,21 +11,29 @@
   },
   "transparent": true,
   "solid": false,
-  "physics": {
-    "blocking": true
-  },
   "tags": [
     "cactus"
   ],
+  "physics": {
+    "blocking": true
+  },
   "support_rules": {
     "condition": {
       "any": [
         {
-          "block_at_offset": [0, -1, 0],
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
           "tag": "sand"
         },
         {
-          "block_at_offset": [0, -1, 0],
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
           "tag": "cactus"
         }
       ]
@@ -34,8 +42,8 @@
   },
   "random_tickers": [
     {
-      "ticker": "vox:column_growth",
       "max_height": 3,
+      "ticker": "vox:column_growth",
       "mean_interval_seconds": 120.0
     }
   ]

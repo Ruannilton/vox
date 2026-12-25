@@ -74,8 +74,10 @@ pub fn usage_to_sync_state(usage: ResourceUsage) -> SyncState {
         },
         ResourceUsage::DepthAttachmentReadOnly => SyncState {
             stage: vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
-                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
-            access: vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
+                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS
+                | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            access: vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ
+                | vk::AccessFlags2::SHADER_SAMPLED_READ,
             layout: vk::ImageLayout::DEPTH_READ_ONLY_OPTIMAL,
             is_write: false,
         },

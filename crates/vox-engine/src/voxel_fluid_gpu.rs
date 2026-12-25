@@ -1,0 +1,572 @@
+use std::collections::HashMap;
+use std::mem::size_of;
+
+use ash::vk;
+use vox_vpack::{FluidDefinition, default_water_fluid_definition};
+
+use crate::config::Config;
+use crate::voxel_fluid::{FluidDensePage, fluid_brick_index, fluid_local_index};
+use crate::voxel_types::{
+    CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate, FLUID_WORK_QUEUE_STATE_WORDS, FluidGlobals,
+    FluidMicroParticle, MacroWaterChunkDesc,
+};
+use crate::vulkan::{GpuBuffer, GpuContext};
+
+pub const FLUID_SLOT_INVALID: u32 = u32::MAX;
+pub const FLUID_OCCUPANCY_WORDS_PER_SLOT: usize = 1024;
+pub const FLUID_COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
+pub const FLUID_COARSE_CELL_COUNT: usize = 512;
+const FLUID_VISUAL_MIN_MASS: u16 = 24;
+
+#[derive(Clone, Copy, Debug)]
+struct FluidSlotEntry {
+    slot_index: u32,
+    generation: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RetiringFluidSlot {
+    slot_index: u32,
+    release_timeline_value: u64,
+}
+
+pub struct VoxelFluidGpu {
+    pub fluid_definitions: GpuBuffer,
+    pub fluid_occupancy_pool: GpuBuffer,
+    pub fluid_cell_pool: GpuBuffer,
+    pub fluid_chunk_slots: GpuBuffer,
+    pub fluid_work_queue: GpuBuffer,
+    pub macro_water_chunks: GpuBuffer,
+    pub micro_particles: GpuBuffer,
+    pub micro_particle_state: GpuBuffer,
+    pub coarse_fluid_occupancy_pool: GpuBuffer,
+    pub coarse_fluid_id_pool: GpuBuffer,
+    pub coarse_fluid_work_queue: GpuBuffer,
+    pub fluid_globals_buffer: GpuBuffer,
+    pub staging_ring: GpuBuffer,
+    pub max_slots: u32,
+    pub frames_in_flight: u32,
+    pub upload_chunks_per_frame: u32,
+    pub fluid_def_count: u32,
+    pub max_work_items: u32,
+    pub micro_capacity: u32,
+    active_slots: HashMap<ChunkCoordinate, FluidSlotEntry>,
+    free_slots: Vec<u32>,
+    slot_generations: Vec<u32>,
+    retiring_slots: Vec<RetiringFluidSlot>,
+}
+
+impl VoxelFluidGpu {
+    pub fn create(
+        gpu: &GpuContext,
+        config: &Config,
+        fluid_defs: &[FluidDefinition],
+    ) -> ash::prelude::VkResult<Self> {
+        let max_slots = if config.fluids_enabled {
+            config.fluid_gpu_slots.max(1)
+        } else {
+            1
+        };
+        let frames_in_flight = config.frames_in_flight.max(1);
+        let upload_chunks_per_frame = config.fluid_upload_chunks_per_frame.max(1);
+        let visible_cap = config.visible_capacity.max(1);
+        let max_work_items = if config.fluids_enabled {
+            max_slots.min(visible_cap) * 4096
+        } else {
+            1
+        };
+        let micro_capacity = if config.fluids_enabled {
+            config.fluid_micro_particle_capacity.max(1)
+        } else {
+            1
+        };
+
+        let effective_defs: Vec<FluidDefinition> = if fluid_defs.len() >= 2 {
+            fluid_defs.to_vec()
+        } else {
+            vec![FluidDefinition::default(), default_water_fluid_definition()]
+        };
+        let fluid_def_count = effective_defs.len() as u32;
+
+        let bda_usage = vk::BufferUsageFlags::STORAGE_BUFFER
+            | vk::BufferUsageFlags::TRANSFER_DST
+            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+
+        let fluid_definitions = GpuBuffer::create(
+            gpu,
+            (effective_defs.len() * size_of::<FluidDefinition>()) as u64,
+            bda_usage,
+        )?;
+        let fluid_occupancy_pool = GpuBuffer::create(
+            gpu,
+            (max_slots as u64) * (FLUID_OCCUPANCY_WORDS_PER_SLOT as u64) * 4,
+            bda_usage,
+        )?;
+        let fluid_cell_pool = GpuBuffer::create(
+            gpu,
+            (max_slots as u64) * (CHUNK_VOXEL_COUNT as u64) * 4,
+            bda_usage,
+        )?;
+        let fluid_chunk_slots = GpuBuffer::create_host_sequential(
+            gpu,
+            (frames_in_flight as u64) * (visible_cap as u64) * 4,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let fluid_work_queue = GpuBuffer::create(
+            gpu,
+            (frames_in_flight as u64)
+                * ((FLUID_WORK_QUEUE_STATE_WORDS as u64) + (max_work_items as u64))
+                * 4,
+            bda_usage | vk::BufferUsageFlags::INDIRECT_BUFFER,
+        )?;
+        let macro_water_chunks = GpuBuffer::create_host_sequential(
+            gpu,
+            (frames_in_flight as u64)
+                * (max_slots as u64)
+                * (size_of::<MacroWaterChunkDesc>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let micro_particles = GpuBuffer::create(
+            gpu,
+            (micro_capacity as u64) * (size_of::<FluidMicroParticle>() as u64),
+            bda_usage,
+        )?;
+        let micro_particle_state = GpuBuffer::create(
+            gpu,
+            64,
+            bda_usage | vk::BufferUsageFlags::INDIRECT_BUFFER,
+        )?;
+        let coarse_fluid_occupancy_pool = GpuBuffer::create(
+            gpu,
+            (FLUID_COARSE_OCCUPANCY_WORDS_PER_SLOT as u64) * 4,
+            bda_usage,
+        )?;
+        let coarse_fluid_id_pool = GpuBuffer::create(
+            gpu,
+            FLUID_COARSE_CELL_COUNT as u64,
+            bda_usage,
+        )?;
+        let coarse_fluid_work_queue = GpuBuffer::create(
+            gpu,
+            ((FLUID_WORK_QUEUE_STATE_WORDS as u64) + 64) * 4,
+            bda_usage | vk::BufferUsageFlags::INDIRECT_BUFFER,
+        )?;
+        let fluid_globals_buffer = GpuBuffer::create_host_sequential(
+            gpu,
+            (frames_in_flight as u64) * (size_of::<FluidGlobals>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let staging_chunk_bytes =
+            ((FLUID_OCCUPANCY_WORDS_PER_SLOT as u64) + (CHUNK_VOXEL_COUNT as u64)) * 4;
+        let staging_ring = GpuBuffer::create_host_sequential(
+            gpu,
+            (frames_in_flight as u64) * (upload_chunks_per_frame as u64) * staging_chunk_bytes,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+
+        let mut free_slots = Vec::with_capacity(max_slots as usize);
+        for slot in (0..max_slots).rev() {
+            free_slots.push(slot);
+        }
+
+        Ok(Self {
+            fluid_definitions,
+            fluid_occupancy_pool,
+            fluid_cell_pool,
+            fluid_chunk_slots,
+            fluid_work_queue,
+            macro_water_chunks,
+            micro_particles,
+            micro_particle_state,
+            coarse_fluid_occupancy_pool,
+            coarse_fluid_id_pool,
+            coarse_fluid_work_queue,
+            fluid_globals_buffer,
+            staging_ring,
+            max_slots,
+            frames_in_flight,
+            upload_chunks_per_frame,
+            fluid_def_count,
+            max_work_items,
+            micro_capacity,
+            active_slots: HashMap::new(),
+            free_slots,
+            slot_generations: vec![0; max_slots as usize],
+            retiring_slots: Vec::new(),
+        })
+    }
+
+    pub fn acquire_slot(&mut self, coord: ChunkCoordinate) -> Option<(u32, u32)> {
+        if let Some(&existing) = self.active_slots.get(&coord) {
+            return Some((existing.slot_index, existing.generation));
+        }
+        let slot_index = self.free_slots.pop()?;
+        let generation = self.slot_generations[slot_index as usize].wrapping_add(1);
+        self.slot_generations[slot_index as usize] = generation;
+        self.active_slots.insert(
+            coord,
+            FluidSlotEntry {
+                slot_index,
+                generation,
+            },
+        );
+        Some((slot_index, generation))
+    }
+
+    pub fn retire_slot(&mut self, coord: ChunkCoordinate, expected_gen: u32, release_timeline: u64) {
+        if let Some(&entry) = self.active_slots.get(&coord)
+            && entry.generation == expected_gen
+        {
+            self.active_slots.remove(&coord);
+            self.retiring_slots.push(RetiringFluidSlot {
+                slot_index: entry.slot_index,
+                release_timeline_value: release_timeline,
+            });
+        }
+    }
+
+    pub fn collect_retired_slots(&mut self, completed_graphics_timeline: u64) {
+        let mut index = 0;
+        while index < self.retiring_slots.len() {
+            if completed_graphics_timeline >= self.retiring_slots[index].release_timeline_value {
+                let retired = self.retiring_slots.swap_remove(index);
+                self.free_slots.push(retired.slot_index);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    pub fn active_slot_count(&self) -> u32 {
+        self.active_slots.len() as u32
+    }
+
+    pub fn slot_of(&self, coord: ChunkCoordinate) -> u32 {
+        self.active_slots
+            .get(&coord)
+            .map(|e| e.slot_index)
+            .unwrap_or(FLUID_SLOT_INVALID)
+    }
+
+    pub fn globals_address(&self, gpu: &GpuContext, frame_index: u32) -> u64 {
+        let base = unsafe {
+            gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(self.fluid_globals_buffer.handle),
+            )
+        };
+        let slot = (frame_index % self.frames_in_flight) as u64;
+        base + slot * (size_of::<FluidGlobals>() as u64)
+    }
+
+    pub fn destroy(&mut self, gpu: &GpuContext) {
+        self.staging_ring.destroy(gpu);
+        self.fluid_globals_buffer.destroy(gpu);
+        self.coarse_fluid_work_queue.destroy(gpu);
+        self.coarse_fluid_id_pool.destroy(gpu);
+        self.coarse_fluid_occupancy_pool.destroy(gpu);
+        self.micro_particle_state.destroy(gpu);
+        self.micro_particles.destroy(gpu);
+        self.macro_water_chunks.destroy(gpu);
+        self.fluid_work_queue.destroy(gpu);
+        self.fluid_chunk_slots.destroy(gpu);
+        self.fluid_cell_pool.destroy(gpu);
+        self.fluid_occupancy_pool.destroy(gpu);
+        self.fluid_definitions.destroy(gpu);
+    }
+}
+
+pub fn pack_fluid_page_y_to_x(
+    page: &FluidDensePage,
+    out_occupancy: &mut [u32; FLUID_OCCUPANCY_WORDS_PER_SLOT],
+    out_cells: &mut [u32; CHUNK_VOXEL_COUNT],
+) {
+    let _zone = vox_tracy::zone_span("fluid_upload");
+    out_occupancy.fill(0);
+    out_cells.fill(0);
+
+    for y in 0..CHUNK_SIZE as usize {
+        for z in 0..CHUNK_SIZE as usize {
+            for x in 0..CHUNK_SIZE as usize {
+                let cpu_idx = fluid_local_index(x, y, z);
+                let fluid_id = page.fluid_id[cpu_idx];
+                let mass = page.mass[cpu_idx];
+                if fluid_id == 0 || mass < FLUID_VISUAL_MIN_MASS {
+                    continue;
+                }
+                let gpu_idx = x | (z << 5) | (y << 10);
+                let visual_level = ((mass as u32) * 255 / 1024).clamp(1, 255);
+                let flow_x = page.flow_xz[cpu_idx][0] as u8 as u32;
+                let flow_z = page.flow_xz[cpu_idx][1] as u8 as u32;
+                // bits 0..8 = fluid_id | bits 8..16 = visual_level | bits 16..24 = flow_x | bits 24..32 = flow_z
+                out_cells[gpu_idx] =
+                    (fluid_id as u32) | (visual_level << 8) | (flow_x << 16) | (flow_z << 24);
+
+                let brick = fluid_brick_index(x, y, z);
+                let bit = (x & 3) | ((z & 3) << 2) | ((y & 1) << 4);
+                out_occupancy[brick] |= 1u32 << bit;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voxel_fluid::{FLUID_MASS_UNIT, FluidManager};
+
+    #[test]
+    fn pack_fluid_page_y_to_x_matches_layout_and_bits() {
+        let mut manager = FluidManager::new(2, 4096);
+        let page_idx = manager.ensure_dense_page([0, 0, 0]).unwrap();
+        let cpu_idx = fluid_local_index(3, 5, 7);
+        manager.pages[page_idx].fluid_id[cpu_idx] = 2;
+        manager.pages[page_idx].mass[cpu_idx] = FLUID_MASS_UNIT / 2;
+        manager.pages[page_idx].flow_xz[cpu_idx] = [10, -5];
+
+        let mut occ = [0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT];
+        let mut cells = [0u32; CHUNK_VOXEL_COUNT];
+        pack_fluid_page_y_to_x(&manager.pages[page_idx], &mut occ, &mut cells);
+
+        let gpu_idx = 3 | (7 << 5) | (5 << 10);
+        let packed = cells[gpu_idx];
+        assert_eq!(packed & 0xFF, 2);
+        assert_eq!((packed >> 8) & 0xFF, 127);
+        assert_eq!((packed >> 16) & 0xFF, 10u8 as u32);
+        assert_eq!((packed >> 24) & 0xFF, (-5i8) as u8 as u32);
+        assert!(occ.iter().any(|&w| w != 0));
+    }
+}
+
+pub fn aggregate_coarse_fluid_4x4x4(
+    page: &FluidDensePage,
+    out_occupancy: &mut [u32; FLUID_COARSE_OCCUPANCY_WORDS_PER_SLOT],
+    out_ids: &mut [u8; FLUID_COARSE_CELL_COUNT],
+) {
+    out_occupancy.fill(0);
+    out_ids.fill(0);
+    for cy in 0..8usize {
+        for cz in 0..8usize {
+            for cx in 0..8usize {
+                let mut found_fluid = 0u8;
+                'search: for dy in 0..4usize {
+                    for dz in 0..4usize {
+                        for dx in 0..4usize {
+                            let idx = fluid_local_index(cx * 4 + dx, cy * 4 + dy, cz * 4 + dz);
+                            let fid = page.fluid_id[idx];
+                            if fid != 0 && page.mass[idx] > 0 {
+                                found_fluid = fid;
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                if found_fluid != 0 {
+                    let linear = cx | (cz << 3) | (cy << 6);
+                    out_occupancy[linear >> 5] |= 1u32 << (linear & 31);
+                    out_ids[linear] = found_fluid;
+                }
+            }
+        }
+    }
+}
+
+impl VoxelFluidGpu {
+    pub fn work_queue_slot_bytes(&self) -> u64 {
+        ((FLUID_WORK_QUEUE_STATE_WORDS as u64) + (self.max_work_items as u64)) * 4
+    }
+
+    pub fn coarse_work_queue_slot_bytes(&self, coarse_visible_cap: u32) -> u64 {
+        ((FLUID_WORK_QUEUE_STATE_WORDS as u64) + (coarse_visible_cap.max(1) as u64) * 64) * 4
+    }
+
+    pub fn write_frame_globals(
+        &self,
+        gpu: &GpuContext,
+        frame_slot: u32,
+        camera_fluid_state: [f32; 4],
+        _macro_chunk_count: u32,
+        macro_grid_origin_chunk: [i32; 2],
+        macro_grid_side: u32,
+    ) -> u64 {
+        let slot = (frame_slot % self.frames_in_flight) as u64;
+        let visible_cap = (self.fluid_chunk_slots.size / ((self.frames_in_flight as u64) * 4))
+            .max(1) as u32;
+        let wq_slot_bytes = self.work_queue_slot_bytes();
+        let addr = |buf: &GpuBuffer| unsafe {
+            gpu.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(buf.handle),
+            )
+        };
+        let globals = FluidGlobals {
+            fluid_definitions_address: addr(&self.fluid_definitions),
+            fluid_occupancy_pool_address: addr(&self.fluid_occupancy_pool),
+            fluid_cell_pool_address: addr(&self.fluid_cell_pool),
+            fluid_chunk_slots_address: addr(&self.fluid_chunk_slots)
+                + slot * (visible_cap as u64) * 4,
+            fluid_work_queue_address: addr(&self.fluid_work_queue) + slot * wq_slot_bytes,
+            macro_water_chunks_address: addr(&self.macro_water_chunks)
+                + slot * (self.max_slots as u64) * (size_of::<MacroWaterChunkDesc>() as u64),
+            micro_particles_address: addr(&self.micro_particles),
+            micro_particle_state_address: addr(&self.micro_particle_state),
+            coarse_fluid_occupancy_pool_address: addr(&self.coarse_fluid_occupancy_pool),
+            coarse_fluid_id_pool_address: addr(&self.coarse_fluid_id_pool),
+            coarse_fluid_work_queue_address: addr(&self.coarse_fluid_work_queue),
+            padding_address: 0,
+            camera_fluid_state,
+            counts: [
+                self.active_slots.len() as u32,
+                self.max_work_items,
+                self.micro_capacity,
+                self.fluid_def_count,
+            ],
+            reserved: [
+                macro_grid_origin_chunk[0] as u32,
+                macro_grid_origin_chunk[1] as u32,
+                macro_grid_side,
+                self.active_slots.len() as u32,
+            ],
+        };
+        let byte_offset = (slot * (size_of::<FluidGlobals>() as u64)) as usize;
+        unsafe {
+            let dst = self.fluid_globals_buffer.mapped_ptr.add(byte_offset) as *mut FluidGlobals;
+            *dst = globals;
+        }
+        addr(&self.fluid_globals_buffer) + byte_offset as u64
+    }
+
+    pub fn sync_dirty_pages_and_descriptors(
+        &mut self,
+        gpu: &GpuContext,
+        command_buffer: vk::CommandBuffer,
+        frame_slot: u32,
+        completed_graphics_timeline: u64,
+        next_release_timeline: u64,
+        fluid_bridge: &crate::voxel_fluid_worker::FluidBridge,
+    ) -> u32 {
+        let _zone = vox_tracy::zone_span("fluid_gpu_sync");
+        self.collect_retired_slots(completed_graphics_timeline);
+        let deltas = fluid_bridge.try_take_gpu_deltas(self.upload_chunks_per_frame as usize);
+        let slot_in_ring = (frame_slot % self.frames_in_flight) as usize;
+        let staging_chunk_bytes =
+            (FLUID_OCCUPANCY_WORDS_PER_SLOT + CHUNK_VOXEL_COUNT) * size_of::<u32>();
+        let mut upload_count = 0usize;
+
+        for delta in deltas {
+            match delta {
+                crate::voxel_fluid_worker::FluidGpuDelta::Upsert {
+                    coord,
+                    occupancy,
+                    cells,
+                } => {
+                    if upload_count >= self.upload_chunks_per_frame as usize {
+                        break;
+                    }
+                    let Some((slot_index, _)) = self.acquire_slot(coord) else {
+                        continue;
+                    };
+                    let staging_offset = (slot_in_ring * self.upload_chunks_per_frame as usize
+                        + upload_count)
+                        * staging_chunk_bytes;
+                    let occ_bytes = FLUID_OCCUPANCY_WORDS_PER_SLOT * size_of::<u32>();
+                    let cells_bytes = CHUNK_VOXEL_COUNT * size_of::<u32>();
+                    unsafe {
+                        let occ_ptr = self.staging_ring.mapped_ptr.add(staging_offset)
+                            as *mut [u32; FLUID_OCCUPANCY_WORDS_PER_SLOT];
+                        let cells_ptr = self.staging_ring.mapped_ptr.add(staging_offset + occ_bytes)
+                            as *mut [u32; CHUNK_VOXEL_COUNT];
+                        std::ptr::copy_nonoverlapping(
+                            occupancy.as_ptr(),
+                            occ_ptr as *mut u32,
+                            FLUID_OCCUPANCY_WORDS_PER_SLOT,
+                        );
+                        std::ptr::copy_nonoverlapping(
+                            cells.as_ptr(),
+                            cells_ptr as *mut u32,
+                            CHUNK_VOXEL_COUNT,
+                        );
+                        let occ_region = [vk::BufferCopy::default()
+                            .src_offset(staging_offset as u64)
+                            .dst_offset((slot_index as u64) * occ_bytes as u64)
+                            .size(occ_bytes as u64)];
+                        gpu.device.cmd_copy_buffer(
+                            command_buffer,
+                            self.staging_ring.handle,
+                            self.fluid_occupancy_pool.handle,
+                            &occ_region,
+                        );
+                        let cells_region = [vk::BufferCopy::default()
+                            .src_offset((staging_offset + occ_bytes) as u64)
+                            .dst_offset((slot_index as u64) * cells_bytes as u64)
+                            .size(cells_bytes as u64)];
+                        gpu.device.cmd_copy_buffer(
+                            command_buffer,
+                            self.staging_ring.handle,
+                            self.fluid_cell_pool.handle,
+                            &cells_region,
+                        );
+                    }
+                    upload_count += 1;
+                }
+                crate::voxel_fluid_worker::FluidGpuDelta::Remove { coord } => {
+                    if let Some(&entry) = self.active_slots.get(&coord) {
+                        self.retire_slot(coord, entry.generation, next_release_timeline);
+                    }
+                }
+            }
+        }
+
+        if upload_count > 0 {
+            let barrier = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(
+                    vk::PipelineStageFlags2::COMPUTE_SHADER
+                        | vk::PipelineStageFlags2::MESH_SHADER_EXT,
+                )
+                .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
+            unsafe {
+                gpu.device.cmd_pipeline_barrier2(
+                    command_buffer,
+                    &vk::DependencyInfo::default().memory_barriers(&barrier),
+                );
+            }
+        }
+
+        let desc_base_index = slot_in_ring * self.max_slots as usize;
+        let desc_byte_offset = desc_base_index * size_of::<MacroWaterChunkDesc>();
+        unsafe {
+            let dst = self.macro_water_chunks.mapped_ptr.add(desc_byte_offset)
+                as *mut MacroWaterChunkDesc;
+            let mut idx = 0usize;
+            for (&coord, &entry) in &self.active_slots {
+                if idx >= self.max_slots as usize {
+                    break;
+                }
+                *dst.add(idx) = MacroWaterChunkDesc {
+                    chunk_world_origin: [
+                        coord[0] * CHUNK_SIZE,
+                        coord[1] * CHUNK_SIZE,
+                        coord[2] * CHUNK_SIZE,
+                    ],
+                    water_surface_y: 0.0,
+                    fluid_id: entry.slot_index,
+                    body_id: 0,
+                    mask_flags: 0,
+                    reserved: 0,
+                    neighbor_slots: [
+                        self.slot_of([coord[0] + 1, coord[1], coord[2]]),
+                        self.slot_of([coord[0] - 1, coord[1], coord[2]]),
+                        self.slot_of([coord[0], coord[1] + 1, coord[2]]),
+                        self.slot_of([coord[0], coord[1] - 1, coord[2]]),
+                        self.slot_of([coord[0], coord[1], coord[2] + 1]),
+                        self.slot_of([coord[0], coord[1], coord[2] - 1]),
+                    ],
+                    padding: [0, 0],
+                };
+                idx += 1;
+            }
+        }
+
+        self.active_slots.len() as u32
+    }
+}

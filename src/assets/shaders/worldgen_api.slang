@@ -343,3 +343,152 @@ public uint worldgen_block_at(BiomeDefinition biome, ColumnSample column, int3 v
     ActiveWorldPipeline pipeline;
     return pipeline.evaluate_block(biome, column, voxel_world_position);
 }
+
+public bool sample_hydrology_tile(int world_x, int world_z, out HydroTileSample out_sample) {
+    out_sample.packed_heights = 0u;
+    out_sample.packed_flow_meta = 0u;
+    uint64_t header_addr = biome_globals[0].hydrology_table_address;
+    if (header_addr == 0ull) return false;
+    HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
+    if (header.region_size == 0u || header.tile_res == 0u) return false;
+    int rsize = int(header.region_size);
+    int rx = (world_x >= 0) ? (world_x / rsize) : ((world_x - rsize + 1) / rsize);
+    int rz = (world_z >= 0) ? (world_z / rsize) : ((world_z - rsize + 1) / rsize);
+    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
+    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
+    for (uint probe = 0u; probe < 32u; probe++) {
+        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
+        if (s.tile_index == 0xFFFFFFFFu) return false;
+        if (s.region_x == rx && s.region_z == rz) {
+            int lx = clamp(world_x - rx * rsize, 0, rsize - 1);
+            int lz = clamp(world_z - rz * rsize, 0, rsize - 1);
+            uint tx = uint(lx * int(header.tile_res) / rsize);
+            uint tz = uint(lz * int(header.tile_res) / rsize);
+            HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
+            uint tile_offset = s.tile_index * header.tile_res * header.tile_res;
+            out_sample = tiles[tile_offset + tx + tz * header.tile_res];
+            return true;
+        }
+    }
+    return false;
+}
+
+public uint apply_hydrology_carve(int world_x, int world_z, uint column_height) {
+    float fx = (float(world_x) + 0.5) * 0.25 - 0.5;
+    float fz = (float(world_z) + 0.5) * 0.25 - 0.5;
+    int bx = int(floor(fx));
+    int bz = int(floor(fz));
+    float tx = frac(fx);
+    float tz = frac(fz);
+
+    float carve_weight = 0.0;
+    float weighted_bed = 0.0;
+    for (int dz = 0; dz <= 1; dz++) {
+        for (int dx = 0; dx <= 1; dx++) {
+            int sx = (bx + dx) * 4 + 2;
+            int sz = (bz + dz) * 4 + 2;
+            HydroTileSample s;
+            if (sample_hydrology_tile(sx, sz, s)) {
+                uint hydro_kind = (s.packed_flow_meta >> 16u) & 3u;
+                if (hydro_kind == 2u || hydro_kind == 3u) {
+                    int bed_y = int(s.packed_heights << 16u) >> 16;
+                    float w = ((dx == 0) ? (1.0 - tx) : tx) * ((dz == 0) ? (1.0 - tz) : tz);
+                    carve_weight += w;
+                    weighted_bed += w * float(bed_y);
+                }
+            }
+        }
+    }
+    if (carve_weight <= 0.05) {
+        return column_height;
+    }
+    float avg_bed = weighted_bed / carve_weight;
+    float blend = smoothstep(0.05, 0.80, carve_weight);
+    float carved = lerp(float(column_height), min(float(column_height), avg_bed), blend);
+    return uint(max(1, int(round(carved))));
+}
+
+public uint lookup_hydrology_region_tile(int rx, int rz) {
+    uint64_t header_addr = biome_globals[0].hydrology_table_address;
+    if (header_addr == 0ull) return 0xFFFFFFFFu;
+    HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
+    if (header.region_size == 0u || header.tile_res == 0u) return 0xFFFFFFFFu;
+    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
+    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
+    for (uint probe = 0u; probe < 32u; probe++) {
+        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
+        if (s.tile_index == 0xFFFFFFFFu) return 0xFFFFFFFFu;
+        if (s.region_x == rx && s.region_z == rz) return s.tile_index;
+    }
+    return 0xFFFFFFFFu;
+}
+
+public uint apply_hydrology_carve_cached(
+    int world_x,
+    int world_z,
+    uint column_height,
+    int rx0,
+    int rz0,
+    uint tile00,
+    uint tile10,
+    uint tile01,
+    uint tile11
+) {
+    if (tile00 == 0xFFFFFFFFu && tile10 == 0xFFFFFFFFu && tile01 == 0xFFFFFFFFu && tile11 == 0xFFFFFFFFu) {
+        return column_height;
+    }
+    uint64_t header_addr = biome_globals[0].hydrology_table_address;
+    if (header_addr == 0ull) return column_height;
+    HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
+    if (header.region_size == 0u || header.tile_res == 0u) return column_height;
+    int rsize = int(header.region_size);
+    int tres = int(header.tile_res);
+    HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
+
+    float fx = (float(world_x) + 0.5) * 0.25 - 0.5;
+    float fz = (float(world_z) + 0.5) * 0.25 - 0.5;
+    int bx = int(floor(fx));
+    int bz = int(floor(fz));
+    float tx = frac(fx);
+    float tz = frac(fz);
+
+    float carve_weight = 0.0;
+    float weighted_bed = 0.0;
+    for (int dz = 0; dz <= 1; dz++) {
+        for (int dx = 0; dx <= 1; dx++) {
+            int sx = (bx + dx) * 4 + 2;
+            int sz = (bz + dz) * 4 + 2;
+            int rx = (sx >= 0) ? (sx / rsize) : ((sx - rsize + 1) / rsize);
+            int rz = (sz >= 0) ? (sz / rsize) : ((sz - rsize + 1) / rsize);
+            uint tile_idx = 0xFFFFFFFFu;
+            if ((rx == rx0 || rx == rx0 + 1) && (rz == rz0 || rz == rz0 + 1)) {
+                if (rz == rz0) {
+                    tile_idx = (rx == rx0) ? tile00 : tile10;
+                } else {
+                    tile_idx = (rx == rx0) ? tile01 : tile11;
+                }
+            }
+            if (tile_idx != 0xFFFFFFFFu) {
+                int lx = clamp(sx - rx * rsize, 0, rsize - 1);
+                int lz = clamp(sz - rz * rsize, 0, rsize - 1);
+                uint ux = uint(lx * tres / rsize);
+                uint uz = uint(lz * tres / rsize);
+                HydroTileSample s = tiles[tile_idx * header.tile_res * header.tile_res + ux + uz * header.tile_res];
+                uint hydro_kind = (s.packed_flow_meta >> 16u) & 3u;
+                if (hydro_kind == 2u || hydro_kind == 3u) {
+                    int bed_y = int(s.packed_heights << 16u) >> 16;
+                    float w = ((dx == 0) ? (1.0 - tx) : tx) * ((dz == 0) ? (1.0 - tz) : tz);
+                    carve_weight += w;
+                    weighted_bed += w * float(bed_y);
+                }
+            }
+        }
+    }
+    if (carve_weight <= 0.05) {
+        return column_height;
+    }
+    float avg_bed = weighted_bed / carve_weight;
+    float blend = smoothstep(0.05, 0.80, carve_weight);
+    float carved = lerp(float(column_height), min(float(column_height), avg_bed), blend);
+    return uint(max(1, int(round(carved))));
+}

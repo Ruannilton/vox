@@ -30,6 +30,35 @@ impl Default for TorchFuel {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "core:bat_flight_ai")]
+pub struct FlightAi {
+    pub target_altitude: f32,
+    pub heading_yaw: f32,
+    pub retarget_timer: f32,
+    pub cruise_speed: f32,
+    pub min_height: f32,
+    pub max_height: f32,
+    pub flap_phase: f32,
+    pub mode: i32,
+}
+
+impl Default for FlightAi {
+    fn default() -> Self {
+        Self {
+            target_altitude: 148.0f32,
+            heading_yaw: 0.0f32,
+            retarget_timer: 0.0f32,
+            cruise_speed: 3.6f32,
+            min_height: 3.0f32,
+            max_height: 10.0f32,
+            flap_phase: 0.0f32,
+            mode: 1i32,
+        }
+    }
+}
+
 fn cacto_block_break_system(
     mut query: Query<'_, ()>,
     mut commands: Commands,
@@ -150,7 +179,51 @@ fn torch_fuel_tick_system(
     }
 }
 
+fn cana_event_system(
+    mut query: Query<'_, ()>,
+    mut commands: Commands,
+    reader: MessageReader<BlockBrokenMessage>,
+    mut writer: MessageWriter<BlockBrokenMessage>,
+    time: Res<Time>,
+) {
+    let _ = (&mut query, &mut writer, &time);
+    let cana_block_id =
+        voxel::resolve_block("core:cana").unwrap_or(INVALID_BLOCK_ID);
+    for message in reader.iter() {
+        let event = message.0;
+        break_cana_column_above(
+            event.x,
+            event.y,
+            event.z,
+            cana_block_id,
+            &mut commands,
+        );
+    }
+}
+
+fn break_cana_column_above(
+    x: i32,
+    y: i32,
+    z: i32,
+    cana_block_id: u32,
+    commands: &mut Commands,
+) {
+    for offset in 1..=MAX_CACTUS_COLUMN_HEIGHT {
+        let current_y = y + offset;
+        let Some(block_id) = voxel::get_block(x, current_y, z) else {
+            break;
+        };
+        if block_id == AIR_BLOCK_ID
+            || (block_id != cana_block_id)
+        {
+            break;
+        }
+        commands.queue_set_block([x, current_y, z], AIR_BLOCK_ID);
+    }
+}
+
 fn init(app: &mut App) {
+    app.register_component::<FlightAi>();
     app.register_component::<DynamicVoxelLight>();
     app.register_component::<LastSimulatedTick>();
     app.register_component::<TorchFuel>();
@@ -161,6 +234,7 @@ fn init(app: &mut App) {
     app.on_event::<StructureVoxelBrokenMessage>().for_structure("core:cacto").run(cacto_structure_break_system);
     app.add_system(Stage::FixedVerySlow, print_torch_value);
     app.add_system(Stage::FixedSlow, torch_fuel_tick_system);
+    app.on_event::<BlockBrokenMessage>().for_block("core:cana").run(cana_event_system);
     log::info("core: modulo ECS inicializado");
 }
 

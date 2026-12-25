@@ -37,6 +37,12 @@
     "blocking": true
   },
   "components": {
+    "vox:dynamic_voxel_light": {
+      "intensity_scale": 1.0,
+      "range_scale": 1.0,
+      "flicker_boost": 0.0,
+      "active": 1
+    },
     "vox:fuel_burner": {
       "remaining_seconds": 60.0,
       "max_seconds": 60.0,
@@ -52,12 +58,6 @@
       "amplitude": 0.15,
       "frequency_hz": 3.0,
       "phase_offset": 0.0
-    },
-    "vox:dynamic_voxel_light": {
-      "intensity_scale": 1.0,
-      "range_scale": 1.0,
-      "flicker_boost": 0.0,
-      "active": 1
     }
   }
 }

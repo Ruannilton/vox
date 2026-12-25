@@ -86,6 +86,10 @@ pub const TELEMETRY_TAG_SC_HIT_SHADE: u32 = 40;
 pub const TELEMETRY_TAG_SC_SHADOW: u32 = 41;
 pub const TELEMETRY_TAG_SC_INTEGRATE: u32 = 42;
 pub const TELEMETRY_TAG_SC_DENOISE: u32 = 43;
+pub const TELEMETRY_TAG_FLUID_BUILD_WQ: u32 = 44;
+pub const TELEMETRY_TAG_DRAW_FLUID: u32 = 45;
+pub const TELEMETRY_TAG_DRAW_COARSE_FLUID: u32 = 46;
+pub const TELEMETRY_TAG_FLUID_MICRO_PARTICLES: u32 = 47;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -129,6 +133,7 @@ pub struct WorldFrameInput<'a> {
     pub mob_poses: &'a [crate::voxel_types::BoneTransform],
     pub mob_render_instances: &'a [crate::voxel_types::MobRenderInstance],
     pub mob_shadow_discs: &'a [crate::voxel_types::MobShadowDisc],
+    pub camera_fluid_state: [f32; 4],
 }
 
 impl RenderTargets {
@@ -3878,6 +3883,68 @@ where
             0,
             0,
         );
+        let macro_radius = input
+            .config
+            .radius_generation
+            .max(input.config.radius_vision)
+            .clamp(8, 24) as i32;
+        let cam_chunk_x = crate::voxel_engine::floor_div_i32(
+            input.camera_position[0].floor() as i32,
+            crate::voxel_types::CHUNK_SIZE,
+        );
+        let cam_chunk_z = crate::voxel_engine::floor_div_i32(
+            input.camera_position[2].floor() as i32,
+            crate::voxel_types::CHUNK_SIZE,
+        );
+        let macro_grid_side = (macro_radius * 2 + 1) as u32;
+        let macro_tile_count = macro_grid_side * macro_grid_side;
+        let _ = (cam_chunk_x, cam_chunk_z);
+
+        let fluid_voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+        let mut fluid_wq_resource = None;
+        let mut active_meso_slots = 0u32;
+        let mut fluid_wq_offset = 0u64;
+        if let Some(fluid_gpu) = fluid_voxel_gpu.fluid_gpu.as_ref() {
+            active_meso_slots = fluid_gpu.active_slot_count();
+            fluid_wq_offset = (frame_slot as u64) * fluid_gpu.work_queue_slot_bytes();
+            if active_meso_slots > 0
+                && fluid_voxel_gpu.fluid_build_wq_pipeline != vk::Pipeline::null()
+                && fluid_voxel_gpu.fluid_finalize_wq_pipeline != vk::Pipeline::null()
+            {
+                let fluid_wq_handle = fluid_gpu.fluid_work_queue.handle;
+                let fluid_wq_size = fluid_gpu.fluid_work_queue.size;
+                let fluid_wq = graph.import_buffer(
+                    "fluid_work_queue",
+                    fluid_wq_handle,
+                    fluid_wq_size,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                );
+                let fluid_wq_pass = graph.add_pass(
+                    "fluid_build_wq",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        record_fluid_build_wq_pass(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            active_meso_slots,
+                            fluid_wq_offset,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_FLUID_BUILD_WQ,
+                );
+                let fluid_wq = graph.write(fluid_wq_pass, fluid_wq, ResourceUsage::ComputeReadWrite);
+                fluid_wq_resource = Some(fluid_wq);
+            }
+        }
+
         let draw_translucent = graph.add_graphics_pass(
             "draw_translucent",
             extent,
@@ -4008,6 +4075,74 @@ where
                 grid_indices_handle,
                 ResourceUsage::FragmentRead,
             );
+        }
+
+        if let Some(fluid_gpu) = fluid_voxel_gpu.fluid_gpu.as_ref()
+            && fluid_voxel_gpu.fluid_macro_mesh_pipeline != vk::Pipeline::null()
+            && macro_tile_count > 0
+        {
+            let micro_state = graph.import_buffer(
+                "micro_particle_state_draw",
+                fluid_gpu.micro_particle_state.handle,
+                fluid_gpu.micro_particle_state.size,
+                vk::PipelineStageFlags2::ALL_COMMANDS,
+            );
+            let fluid_depth_handle = depth_buffer;
+            let draw_fluid = graph.add_graphics_pass(
+                "draw_fluid",
+                extent,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let fluid_depth_view = fg.get_vk_image_view(fluid_depth_handle);
+                    record_fluid_pass(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        extent,
+                        fluid_depth_view,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        visible_count,
+                        macro_tile_count,
+                        active_meso_slots,
+                        fluid_wq_offset,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_DRAW_FLUID,
+            );
+            oit_accum = graph.attach_color(
+                draw_fluid,
+                oit_accum,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            oit_reveal = graph.attach_color(
+                draw_fluid,
+                oit_reveal,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::STORE,
+                vk::ClearValue::default(),
+                false,
+            );
+            let _ = graph.attach_depth(
+                draw_fluid,
+                depth_buffer,
+                vk::AttachmentLoadOp::LOAD,
+                vk::AttachmentStoreOp::NONE,
+                vk::ClearValue::default(),
+                true,
+            );
+            if let Some(wq) = fluid_wq_resource {
+                let _ = graph.read(draw_fluid, wq, ResourceUsage::IndirectRead);
+                let _ = graph.read(draw_fluid, wq, ResourceUsage::MeshShaderRead);
+            }
+            let _ = graph.read(draw_fluid, micro_state, ResourceUsage::IndirectRead);
         }
 
         let comp_rt_filtered_handle = rt_filtered_output;
@@ -4244,6 +4379,37 @@ where
             ) as *mut RtGlobals;
             (*rt_dst).mob_shadow_disc_count = disc_count as u32;
             (*rt_dst).mob_shadow_discs_address = disc_addr;
+        }
+    }
+    if let Some(fluid_gpu) = input.voxel_gpu.fluid_gpu.as_ref() {
+        let macro_radius = input
+            .config
+            .radius_generation
+            .max(input.config.radius_vision)
+            .clamp(8, 24) as i32;
+        let cam_cx = crate::voxel_engine::floor_div_i32(
+            input.camera_position[0].floor() as i32,
+            crate::voxel_types::CHUNK_SIZE,
+        );
+        let cam_cz = crate::voxel_engine::floor_div_i32(
+            input.camera_position[2].floor() as i32,
+            crate::voxel_types::CHUNK_SIZE,
+        );
+        let macro_grid_origin = [cam_cx - macro_radius, cam_cz - macro_radius];
+        let macro_grid_side = (macro_radius * 2 + 1) as u32;
+        let fluid_addr = fluid_gpu.write_frame_globals(
+            input.gpu,
+            frame_slot,
+            input.camera_fluid_state,
+            macro_grid_side * macro_grid_side,
+            macro_grid_origin,
+            macro_grid_side,
+        );
+        unsafe {
+            let rt_dst = input.voxel_gpu.rt_globals_ubo.mapped_ptr.add(
+                (frame_slot as usize) * (input.voxel_gpu.rt_globals_alignment as usize),
+            ) as *mut RtGlobals;
+            (*rt_dst).fluid_globals_address = fluid_addr;
         }
     }
 
@@ -4938,6 +5104,224 @@ fn record_mesh_draw_commands(
                 command_buffer,
                 voxel_gpu.coarse_work_queue.handle,
                 coarse_state_offset + indirect_word_offset,
+                1,
+                12,
+            );
+        }
+    }
+}
+
+fn record_fluid_build_wq_pass(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    visible_count: u32,
+    fluid_wq_offset: vk::DeviceSize,
+) {
+    let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_ref() else {
+        return;
+    };
+    if visible_count == 0
+        || voxel_gpu.fluid_build_wq_pipeline == vk::Pipeline::null()
+        || voxel_gpu.fluid_finalize_wq_pipeline == vk::Pipeline::null()
+    {
+        return;
+    }
+    unsafe {
+        device.cmd_fill_buffer(
+            command_buffer,
+            fluid_gpu.fluid_work_queue.handle,
+            fluid_wq_offset,
+            32,
+            0,
+        );
+        let fill_barrier = [vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .dst_access_mask(
+                vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+            )
+            .buffer(fluid_gpu.fluid_work_queue.handle)
+            .offset(fluid_wq_offset)
+            .size(32)];
+        device.cmd_pipeline_barrier2(
+            command_buffer,
+            &vk::DependencyInfo::default().buffer_memory_barriers(&fill_barrier),
+        );
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let rt_globals_info = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let writes = [vk::WriteDescriptorSet::default()
+            .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&rt_globals_info)];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    unsafe {
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.compute_pipeline_layout,
+            vk::ShaderStageFlags::COMPUTE,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            voxel_gpu.fluid_build_wq_pipeline,
+        );
+        device.cmd_dispatch(command_buffer, visible_count, 1, 1);
+        let build_barrier = [vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .dst_access_mask(
+                vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+            )
+            .buffer(fluid_gpu.fluid_work_queue.handle)
+            .offset(fluid_wq_offset)
+            .size(32)];
+        device.cmd_pipeline_barrier2(
+            command_buffer,
+            &vk::DependencyInfo::default().buffer_memory_barriers(&build_barrier),
+        );
+        device.cmd_bind_pipeline(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            voxel_gpu.fluid_finalize_wq_pipeline,
+        );
+        device.cmd_dispatch(command_buffer, 1, 1, 1);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_fluid_pass(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    extent: vk::Extent2D,
+    depth_view: vk::ImageView,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    _visible_count: u32,
+    macro_tile_count: u32,
+    active_meso_slots: u32,
+    fluid_wq_offset: vk::DeviceSize,
+) {
+    let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_ref() else {
+        return;
+    };
+    let viewport = [vk::Viewport::default()
+        .width(extent.width as f32)
+        .height(extent.height as f32)
+        .min_depth(0.0)
+        .max_depth(1.0)];
+    let scissor = [vk::Rect2D::default().extent(extent)];
+    unsafe {
+        device.cmd_set_viewport(command_buffer, 0, &viewport);
+        device.cmd_set_scissor(command_buffer, 0, &scissor);
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            gpu.graphics_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let rt_globals_info = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(depth_view)
+            .image_layout(vk::ImageLayout::DEPTH_READ_ONLY_OPTIMAL)];
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&rt_globals_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
+        ];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            gpu.graphics_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    unsafe {
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.graphics_pipeline_layout,
+            vk::ShaderStageFlags::MESH_EXT | vk::ShaderStageFlags::FRAGMENT,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+        if macro_tile_count > 0 && voxel_gpu.fluid_macro_mesh_pipeline != vk::Pipeline::null() {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                voxel_gpu.fluid_macro_mesh_pipeline,
+            );
+            gpu.mesh_shader_loader
+                .cmd_draw_mesh_tasks(command_buffer, macro_tile_count, 1, 1);
+        }
+        if active_meso_slots > 0 && voxel_gpu.fluid_meso_mesh_pipeline != vk::Pipeline::null() {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                voxel_gpu.fluid_meso_mesh_pipeline,
+            );
+            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                command_buffer,
+                fluid_gpu.fluid_work_queue.handle,
+                fluid_wq_offset + 8,
+                1,
+                12,
+            );
+        }
+        if voxel_gpu.fluid_micro_mesh_pipeline != vk::Pipeline::null() {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                voxel_gpu.fluid_micro_mesh_pipeline,
+            );
+            gpu.mesh_shader_loader.cmd_draw_mesh_tasks_indirect(
+                command_buffer,
+                fluid_gpu.micro_particle_state.handle,
+                4,
                 1,
                 12,
             );

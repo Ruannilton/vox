@@ -8,6 +8,9 @@ static const uint LOD_COLUMN_COUNT = 1024u;
 groupshared uint shared_occupied_count;
 groupshared uint16_t shared_lod_heights[LOD_COLUMN_COUNT];
 groupshared uint16_t shared_lod_biomes[LOD_COLUMN_COUNT];
+groupshared int shared_lod_rx0;
+groupshared int shared_lod_rz0;
+groupshared uint shared_lod_tiles[4];
 
 struct CoarseCandidates {
     uint ids[LOD_CANDIDATE_CAPACITY];
@@ -63,7 +66,31 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
     }
     if (local_id.x == 0u) {
         shared_occupied_count = 0u;
+        int rsize = 512;
+        uint64_t header_addr = biome_globals[0].hydrology_table_address;
+        if (header_addr != 0ull) {
+            HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
+            if (header.region_size > 0u) rsize = int(header.region_size);
+        }
+        int min_x = job.chunk_world_origin.x - 4;
+        int min_z = job.chunk_world_origin.z - 4;
+        int max_x = job.chunk_world_origin.x + CHUNK_SIZE + 4;
+        int max_z = job.chunk_world_origin.z + CHUNK_SIZE + 4;
+        int rx0 = (min_x >= 0) ? (min_x / rsize) : ((min_x - rsize + 1) / rsize);
+        int rz0 = (min_z >= 0) ? (min_z / rsize) : ((min_z - rsize + 1) / rsize);
+        int rx1 = (max_x >= 0) ? (max_x / rsize) : ((max_x - rsize + 1) / rsize);
+        int rz1 = (max_z >= 0) ? (max_z / rsize) : ((max_z - rsize + 1) / rsize);
+        shared_lod_rx0 = rx0;
+        shared_lod_rz0 = rz0;
+        uint t00 = lookup_hydrology_region_tile(rx0, rz0);
+        shared_lod_tiles[0] = t00;
+        shared_lod_tiles[1] = (rx1 != rx0) ? lookup_hydrology_region_tile(rx1, rz0) : t00;
+        shared_lod_tiles[2] = (rz1 != rz0) ? lookup_hydrology_region_tile(rx0, rz1) : t00;
+        shared_lod_tiles[3] = (rx1 != rx0 && rz1 != rz0)
+            ? lookup_hydrology_region_tile(rx1, rz1)
+            : ((rx1 != rx0) ? shared_lod_tiles[1] : shared_lod_tiles[2]);
     }
+    GroupMemoryBarrierWithGroupSync();
 
     if (!from_full_slot && !clear_empty) {
         for (uint step = 0u; step < LOD_COLUMN_COUNT / LOD_THREADS; step++) {
@@ -73,6 +100,17 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
             uint column_height;
             uint column_biome;
             worldgen_column(world_x, world_z, column_height, column_biome);
+            column_height = apply_hydrology_carve_cached(
+                world_x,
+                world_z,
+                column_height,
+                shared_lod_rx0,
+                shared_lod_rz0,
+                shared_lod_tiles[0],
+                shared_lod_tiles[1],
+                shared_lod_tiles[2],
+                shared_lod_tiles[3]
+            );
             shared_lod_heights[column] = uint16_t(column_height);
             shared_lod_biomes[column] = uint16_t(column_biome);
         }

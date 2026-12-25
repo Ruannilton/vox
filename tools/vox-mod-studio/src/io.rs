@@ -753,6 +753,12 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     content: String::from_utf8_lossy(&entry.data).into_owned(),
                 });
             }
+            VmodEntryKind::FluidJson => {
+                project.raw_fluids.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
             VmodEntryKind::BlockJson => {
                 let value: Value = serde_json::from_slice(&entry.data)?;
                 let block = BlockAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
@@ -953,6 +959,13 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
     for raw in &project.raw_emitters {
         owned_entries.push((
             VmodEntryKind::EmitterJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for raw in &project.raw_fluids {
+        owned_entries.push((
+            VmodEntryKind::FluidJson,
             raw.relative_path.clone(),
             raw.content.as_bytes().to_vec(),
         ));

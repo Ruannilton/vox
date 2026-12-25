@@ -746,3 +746,14 @@ mod tests {
         assert!(!path.contains(&[4, 6, 4]));
     }
 }
+
+pub fn aquatic_step_cost(fluid_sample: crate::voxel_fluid::FluidSample) -> u32 {
+    if fluid_sample.fluid_id == 0 || fluid_sample.fill_fraction < 0.15 {
+        return 0;
+    }
+    if fluid_sample.fill_fraction < 0.6 {
+        20
+    } else {
+        80
+    }
+}

@@ -146,6 +146,8 @@ struct BiomeGlobals {
     uint64_t graph_headers_address;
     uint64_t graph_ops_address;
     uint64_t column_tiles_address;
+    uint64_t hydrology_table_address;
+    uint2    hydrology_table_meta;
 };
 
 struct BiomeDefinition {
@@ -331,6 +333,77 @@ struct RtGlobals {
     uint64_t gi_reservoirs_b_address;
     uint64_t gi_reservoirs_temp_address;
     uint64_t mob_shadow_discs_address;
+    uint64_t fluid_globals_address;
+    uint64_t fluid_reserved;
+};
+
+struct FluidDefinition {
+    float3 absorption_rgb;
+    float  viscosity;
+    float4 scattering_tint_and_alpha;
+    float  density;
+    float  flow_drag;
+    float  roughness;
+    float  ior;
+    float3 emission_rgb;
+    uint   flags; // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
+};
+
+struct HydroTileSample {
+    uint packed_heights;   // bits 0..16 = river_bed_y (i16) | bits 16..32 = water_surface_y (i16)
+    uint packed_flow_meta; // bits 0..8 = flow_dir_x (i8) | bits 8..16 = flow_dir_z (i8) | bits 16..24 = water_kind_and_bank | bits 24..32 = fluid_id
+};
+
+struct HydrologyTableSlot {
+    int  region_x;
+    int  region_z;
+    uint tile_index;
+    uint reserved;
+};
+
+struct HydrologyTableHeader {
+    uint64_t slots_address;
+    uint64_t tiles_address;
+    uint     slot_mask;
+    uint     tile_capacity;
+    uint     region_size;
+    uint     tile_res;
+};
+
+struct MacroWaterChunkDesc {
+    int3  chunk_world_origin;
+    float water_surface_y;
+    uint  fluid_id;
+    uint  body_id;
+    uint  mask_flags;
+    uint  reserved;
+    uint  neighbor_slots[6];
+    uint  padding[2];
+};
+
+struct FluidMicroParticle {
+    float3 position;
+    float  ttl;
+    float3 velocity;
+    uint   packed_color_size;
+};
+
+struct FluidGlobals {
+    uint64_t fluid_definitions_address;
+    uint64_t fluid_occupancy_pool_address;
+    uint64_t fluid_cell_pool_address;
+    uint64_t fluid_chunk_slots_address;
+    uint64_t fluid_work_queue_address;
+    uint64_t macro_water_chunks_address;
+    uint64_t micro_particles_address;
+    uint64_t micro_particle_state_address;
+    uint64_t coarse_fluid_occupancy_pool_address;
+    uint64_t coarse_fluid_id_pool_address;
+    uint64_t coarse_fluid_work_queue_address;
+    uint64_t padding_address;
+    float4   camera_fluid_state;
+    uint4    counts;
+    uint4    reserved;
 };
 
 struct MobShadowDisc {

@@ -119,6 +119,7 @@ ResolvedPack :: struct {
 	textures:                        map[string]ResolvedTextureEntry,
 	meshes:                          map[string]ResolvedMeshEntry,
 	emitters:                        map[string]ResolvedEmitterEntry,
+	fluids:                          map[string]ResolvedEmitterEntry,
 	blocks:                          [dynamic]ResolvedBlockEntry,
 	block_index:                     map[string]int,
 	biomes:                          [dynamic]ResolvedBiomeEntry,
@@ -206,6 +207,7 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.textures = make(map[string]ResolvedTextureEntry, 64)
 	resolved.meshes = make(map[string]ResolvedMeshEntry, 32)
 	resolved.emitters = make(map[string]ResolvedEmitterEntry, 16)
+	resolved.fluids = make(map[string]ResolvedEmitterEntry, 8)
 	resolved.blocks = make([dynamic]ResolvedBlockEntry, 0, 64)
 	resolved.block_index = make(map[string]int, 64)
 	resolved.biomes = make([dynamic]ResolvedBiomeEntry, 0, 16)
@@ -268,6 +270,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_json_mesh(&resolved, mod_id, entry)
 			case .EMITTER_JSON:
 				register_emitters(&resolved, mod_id, entry)
+			case .FLUID_JSON:
+				register_fluid(&resolved, mod_id, entry)
 			case .WASM_MODULE:
 				register_wasm_module(&resolved, mod_id, entry)
 			case .ECS_WASM_MODULE:
@@ -320,6 +324,7 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.textures)
 	delete(resolved.meshes)
 	delete(resolved.emitters)
+	delete(resolved.fluids)
 	delete(resolved.blocks)
 	delete(resolved.block_index)
 	delete(resolved.biomes)
@@ -1247,5 +1252,32 @@ assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, prev
 	}
 	for block, block_idx in resolved.blocks {
 		resolved.block_id_order[block.assigned_id] = block_idx
+	}
+}
+
+register_fluid :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	parsed, err := json.parse(entry.data, allocator = context.allocator)
+	if err != nil {
+		fatal("fluido '{}': JSON inválido: {}", entry.path, err)
+	}
+	obj, ok := parsed.(json.Object)
+	if !ok {
+		fatal("fluido '{}': raiz deve ser um objeto JSON", entry.path)
+	}
+	name_val, has_name := obj["name"]
+	name_str := ""
+	if has_name {
+		if s, ok_s := name_val.(string); ok_s {
+			name_str = s
+		}
+	}
+	if name_str == "" {
+		fatal("fluido '{}': campo 'name' obrigatório", entry.path)
+	}
+	canonical := strings.concatenate({mod_id, ":", name_str})
+	resolved.fluids[canonical] = ResolvedEmitterEntry{
+		canonical_name = canonical,
+		owner_mod      = strings.clone(mod_id),
+		fields         = obj,
 	}
 }

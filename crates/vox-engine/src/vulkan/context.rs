@@ -634,7 +634,7 @@ fn create_voxel_layouts(
             .binding(FRAME_PUSH_BINDING_RT_GLOBALS)
             .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
             .descriptor_count(1)
-            .stage_flags(frame_push_compute_fragment);
+            .stage_flags(frame_push_all);
     frame_push_bindings[FRAME_PUSH_BINDING_HIZ_GLOBALS as usize] =
         vk::DescriptorSetLayoutBinding::default()
             .binding(FRAME_PUSH_BINDING_HIZ_GLOBALS)

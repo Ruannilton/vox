@@ -1008,3 +1008,14 @@ mod tests {
         );
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AbiFluidSample {
+    pub fluid_id: u32,
+    pub mass: u32,
+    pub body_id: u32,
+    pub flow_packed: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<AbiFluidSample>() == 16);

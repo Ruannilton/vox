@@ -405,7 +405,6 @@
     "stripped_warped_hyphae",
     "stripped_warped_stem",
     "structure_block",
-    "sugar_cane",
     "sulfur",
     "sulfur_bricks",
     "sunflower",
@@ -475,7 +474,8 @@
     "yellow_concrete_powder",
     "yellow_poplar_leaves",
     "yellow_terracotta",
-    "yellow_wool"
+    "yellow_wool",
+    "cana"
   ],
   "worldgen": {
     "pipeline": "core:CoreTopographicPipeline",

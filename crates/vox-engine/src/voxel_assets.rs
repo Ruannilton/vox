@@ -82,6 +82,8 @@ pub struct VoxelAssets {
     pub sparse_colors: Vec<u8>,
     pub emitter_definitions: Vec<LightEmitterDefinition>,
     pub emitter_count: u32,
+    pub fluid_names: Vec<String>,
+    pub fluid_definitions: Vec<vox_vpack::FluidDefinition>,
     pub structure_definitions: Vec<StructureDefinition>,
     pub structure_names: Vec<String>,
     pub structure_handlers: Vec<String>,
@@ -155,6 +157,17 @@ impl VoxelAssets {
         let texture_height = decoded.texture_mip_chain.height;
         let texture_layers = decoded.texture_mip_chain.layers;
         let emitter_count = decoded.emitter_definitions.len() as u32;
+        let (fluid_names, fluid_definitions) = if decoded.fluid_definitions.len() > 1 {
+            (decoded.fluid_names.clone(), decoded.fluid_definitions.clone())
+        } else {
+            (
+                vec!["core:empty".to_owned(), "core:water".to_owned()],
+                vec![
+                    vox_vpack::FluidDefinition::default(),
+                    vox_vpack::default_water_fluid_definition(),
+                ],
+            )
+        };
 
         let compiled_noise_graphs =
             decoded
@@ -243,6 +256,8 @@ impl VoxelAssets {
             sparse_colors: decoded.sparse_colors,
             emitter_definitions: decoded.emitter_definitions,
             emitter_count,
+            fluid_names,
+            fluid_definitions,
             structure_definitions: decoded.structure_definitions,
             structure_names: decoded.structure_names,
             structure_handlers: decoded.structure_handlers,

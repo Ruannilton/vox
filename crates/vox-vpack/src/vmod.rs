@@ -33,6 +33,7 @@ pub enum VmodEntryKind {
     BlockbenchModel = 17,
     EcsComponentJson = 18,
     EcsSystemJson = 19,
+    FluidJson = 20,
 }
 
 impl VmodEntryKind {
@@ -58,6 +59,7 @@ impl VmodEntryKind {
             17 => Some(Self::BlockbenchModel),
             18 => Some(Self::EcsComponentJson),
             19 => Some(Self::EcsSystemJson),
+            20 => Some(Self::FluidJson),
             _ => None,
         }
     }

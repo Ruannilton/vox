@@ -1,0 +1,40 @@
+{
+  "name": "cana",
+  "mesh": "builtin:cross",
+  "texture": "sugar_cane",
+  "transparent": true,
+  "tags": [
+    "plant",
+    "cactus"
+  ],
+  "physics": {
+    "blocking": false
+  },
+  "blast_resistance": 0.5,
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "max_height": 3,
+      "ticker": "vox:column_growth",
+      "mean_interval_seconds": 120.0
+    }
+  ]
+}

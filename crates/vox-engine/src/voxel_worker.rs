@@ -1231,6 +1231,7 @@ fn mirror_update_bubble(
         .collect();
     for coord in to_forget {
         mirror.release_page(coord);
+        shared.fluid_bridge.enqueue_dehydrate(coord);
     }
 
     for dx in -sim_radius..=sim_radius {
@@ -1471,6 +1472,14 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 cause,
                 &shared.solid_table,
             );
+            let new_is_solid = shared
+                .solid_table
+                .get(block_id as usize)
+                .copied()
+                .unwrap_or(false);
+            shared
+                .fluid_bridge
+                .enqueue_voxel_edit(chunk, world_voxel, new_is_solid);
             edited_events.push(WorldLifecycleEvent::VoxelEdited {
                 world_voxel,
                 old_block_id,

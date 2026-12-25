@@ -91,7 +91,28 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(10)
+VPCK_VERSION :: u32(11)
+
+MAX_FLUID_ID :: 255
+// bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
+FLUID_FLAG_OCEAN_DEFAULT :: u32(1 << 0)
+FLUID_FLAG_EXTINGUISH_FIRE :: u32(1 << 1)
+FLUID_FLAG_DAMAGING :: u32(1 << 2)
+FLUID_FLAG_WAVE_ANIMATION :: u32(1 << 3)
+
+FluidDefinition :: struct #packed {
+	absorption_rgb:            [3]f32,
+	viscosity:                 f32,
+	scattering_tint_and_alpha: [4]f32,
+	density:                   f32,
+	flow_drag:                 f32,
+	roughness:                 f32,
+	ior:                       f32,
+	emission_rgb:              [3]f32,
+	flags:                     u32,
+}
+
+#assert(size_of(FluidDefinition) == 64)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 
@@ -277,7 +298,9 @@ BiomeGlobals :: struct {
 	cliff_slope_threshold:  f32,
 	graph_headers_address:  u64,
 	graph_ops_address:      u64,
-	column_tiles_address:   u64,
+	column_tiles_address:    u64,
+	hydrology_table_address: u64,
+	hydrology_table_meta:    [2]u32,
 }
 
 BiomeDefinition :: struct {
@@ -388,7 +411,7 @@ StructureParam :: struct {
 #assert(size_of(SparseTemplateDescriptor) == 32)
 #assert(size_of(HeavyTemplate) == 16)
 #assert(size_of(TemplateMeshlet) == 48)
-#assert(size_of(BiomeGlobals) == 96)
+#assert(size_of(BiomeGlobals) == 112)
 #assert(size_of(BiomeDefinition) == 80)
 #assert(offset_of(BiomeDefinition, plant_block_id) == 40)
 #assert(offset_of(BiomeDefinition, packed_structures) == 44)

@@ -16,6 +16,13 @@ pub const SURFACE_CACHE_RAY_BUDGET_DEFAULT: u32 = 200_000;
 pub const SURFACE_CACHE_RAY_BUDGET_MIN: u32 = 32_768;
 pub const SURFACE_CACHE_RAY_BUDGET_MAX: u32 = 524_288;
 
+pub const FLUID_SIM_HZ_DEFAULT: u32 = 20;
+pub const FLUID_MAX_DENSE_PAGES_DEFAULT: u32 = 256;
+pub const FLUID_GPU_SLOTS_DEFAULT: u32 = 128;
+pub const FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT: u32 = 65536;
+pub const FLUID_ACTIVE_BRICK_BUDGET_DEFAULT: u32 = 4096;
+pub const FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT: u32 = 8;
+
 const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
 const MIRROR_PAGE_FACTOR_NUMERATOR: u64 = 3;
@@ -316,6 +323,13 @@ pub struct Config {
     pub provisioned_device_bytes: u64,
     pub pack_path: String,
     pub telemetry_hardware_counters: bool,
+    pub fluids_enabled: bool,
+    pub fluid_sim_hz: u32,
+    pub fluid_max_dense_pages: u32,
+    pub fluid_gpu_slots: u32,
+    pub fluid_micro_particle_capacity: u32,
+    pub fluid_active_brick_budget_per_tick: u32,
+    pub fluid_upload_chunks_per_frame: u32,
 }
 
 #[derive(Debug, Error)]
@@ -372,6 +386,13 @@ impl Default for Config {
             provisioned_device_bytes: 0,
             pack_path: ASSETS_DEFAULT_PACK_PATH.to_owned(),
             telemetry_hardware_counters: false,
+            fluids_enabled: true,
+            fluid_sim_hz: FLUID_SIM_HZ_DEFAULT,
+            fluid_max_dense_pages: FLUID_MAX_DENSE_PAGES_DEFAULT,
+            fluid_gpu_slots: FLUID_GPU_SLOTS_DEFAULT,
+            fluid_micro_particle_capacity: FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT,
+            fluid_active_brick_budget_per_tick: FLUID_ACTIVE_BRICK_BUDGET_DEFAULT,
+            fluid_upload_chunks_per_frame: FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT,
         }
     }
 }
@@ -839,7 +860,20 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
                 parse_bool_value(value_raw, path, line_index, &full_key)?;
             continue;
         }
+        if full_key == "fluids.enabled" {
+            configuration.fluids_enabled =
+                parse_bool_value(value_raw, path, line_index, &full_key)?;
+            continue;
+        }
         let target_field: &mut u32 = match full_key.as_str() {
+            "fluids.sim_hz" => &mut configuration.fluid_sim_hz,
+            "fluids.max_dense_pages" => &mut configuration.fluid_max_dense_pages,
+            "fluids.gpu_fluid_slots" => &mut configuration.fluid_gpu_slots,
+            "fluids.micro_particle_capacity" => &mut configuration.fluid_micro_particle_capacity,
+            "fluids.active_brick_budget_per_tick" => {
+                &mut configuration.fluid_active_brick_budget_per_tick
+            }
+            "fluids.upload_chunks_per_frame" => &mut configuration.fluid_upload_chunks_per_frame,
             "streaming.vision" => &mut configuration.radius_vision,
             "streaming.generation" => &mut configuration.radius_generation,
             "streaming.unload" => &mut configuration.radius_unload,
@@ -1038,6 +1072,47 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
         )));
     }
 
+    if configuration.fluid_sim_hz < 1 || configuration.fluid_sim_hz > 60 {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] sim_hz = {} fora do intervalo valido 1..60",
+            configuration.fluid_sim_hz
+        )));
+    }
+    if configuration.fluid_max_dense_pages < 16 || configuration.fluid_max_dense_pages > 2048 {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] max_dense_pages = {} fora do intervalo valido 16..2048",
+            configuration.fluid_max_dense_pages
+        )));
+    }
+    if configuration.fluid_gpu_slots < 64 || configuration.fluid_gpu_slots > 4096 {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] gpu_fluid_slots = {} fora do intervalo valido 64..4096",
+            configuration.fluid_gpu_slots
+        )));
+    }
+    if configuration.fluid_micro_particle_capacity > 262144 {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] micro_particle_capacity = {} fora do intervalo valido 0..262144",
+            configuration.fluid_micro_particle_capacity
+        )));
+    }
+    if configuration.fluid_active_brick_budget_per_tick < 64
+        || configuration.fluid_active_brick_budget_per_tick > 65536
+    {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] active_brick_budget_per_tick = {} fora do intervalo valido 64..65536",
+            configuration.fluid_active_brick_budget_per_tick
+        )));
+    }
+    if configuration.fluid_upload_chunks_per_frame < 1
+        || configuration.fluid_upload_chunks_per_frame > 256
+    {
+        return Err(ConfigError::Invalid(format!(
+            "[fluids] upload_chunks_per_frame = {} fora do intervalo valido 1..256",
+            configuration.fluid_upload_chunks_per_frame
+        )));
+    }
+
     let hysteresis_margin = configuration.lod_hysteresis_half_chunks.div_ceil(2) + 1;
     let desired_full_vision = (configuration.lod_radius_full + hysteresis_margin).max(
         configuration.radius_simulation.max(
@@ -1154,6 +1229,17 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     } else {
         0
     };
+    let fluid_bytes = if configuration.fluids_enabled {
+        let meso_pool_bytes = (configuration.fluid_gpu_slots as u64) * (1024 * 4 + 32768 * 4);
+        let meso_wq_bytes = (configuration.frames_in_flight as u64)
+            * (8 + (configuration.fluid_gpu_slots.min(visible as u32) as u64) * 4096)
+            * 4;
+        let micro_ring_bytes = (configuration.fluid_micro_particle_capacity as u64) * 32;
+        let hydrology_tiles_bytes = 16 * 128 * 128 * 8;
+        meso_pool_bytes + meso_wq_bytes + micro_ring_bytes + hydrology_tiles_bytes
+    } else {
+        0
+    };
     configuration.provisioned_device_bytes = scratch_bytes
         + full_pool_bytes
         + work_queue_bytes
@@ -1162,7 +1248,8 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
         + coarse_queue_bytes
         + legacy_light_bytes
         + entity_light_bytes
-        + surface_cache_bytes;
+        + surface_cache_bytes
+        + fluid_bytes;
 
     Ok(())
 }
@@ -1170,7 +1257,15 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
 fn is_valid_ini_section(section: &str) -> bool {
     matches!(
         section,
-        "streaming" | "compute" | "sync" | "lod" | "lighting" | "textures" | "occlusion" | "assets"
+        "streaming"
+            | "compute"
+            | "sync"
+            | "lod"
+            | "lighting"
+            | "textures"
+            | "occlusion"
+            | "assets"
+            | "fluids"
     )
 }
 

@@ -253,6 +253,80 @@ pub(crate) fn init_pipelines_and_descriptors(
         )?;
     }
 
+    if config.fluids_enabled {
+        let fluid_render_path = shader_dir.join("fluid_render.spv");
+        if fluid_render_path.exists() {
+            voxel_gpu.fluid_render_shader_module =
+                load_shader_module(&gpu.device, &fluid_render_path)?;
+            let create_compute = |entry: &std::ffi::CStr| -> ash::prelude::VkResult<vk::Pipeline> {
+                let stage = vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::COMPUTE)
+                    .module(voxel_gpu.fluid_render_shader_module)
+                    .name(entry);
+                let info = vk::ComputePipelineCreateInfo::default()
+                    .stage(stage)
+                    .layout(gpu.compute_pipeline_layout);
+                unsafe {
+                    gpu.device
+                        .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
+                        .map_err(|(_, err)| err)
+                        .map(|list| list[0])
+                }
+            };
+            voxel_gpu.fluid_build_wq_pipeline = create_compute(c"build_fluid_work_queue")?;
+            voxel_gpu.fluid_finalize_wq_pipeline = create_compute(c"finalize_fluid_work_queue")?;
+            voxel_gpu.fluid_coarse_build_wq_pipeline =
+                create_compute(c"build_coarse_fluid_work_queue")?;
+            voxel_gpu.fluid_coarse_finalize_wq_pipeline =
+                create_compute(c"finalize_coarse_fluid_work_queue")?;
+            voxel_gpu.fluid_meso_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+                gpu,
+                voxel_gpu.fluid_render_shader_module,
+                c"build_fluid_mesh",
+                voxel_gpu.fluid_render_shader_module,
+                c"shade_fluid",
+            )?;
+            voxel_gpu.fluid_macro_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+                gpu,
+                voxel_gpu.fluid_render_shader_module,
+                c"build_macro_fluid_mesh",
+                voxel_gpu.fluid_render_shader_module,
+                c"shade_fluid",
+            )?;
+            voxel_gpu.fluid_coarse_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+                gpu,
+                voxel_gpu.fluid_render_shader_module,
+                c"build_coarse_fluid_mesh",
+                voxel_gpu.fluid_render_shader_module,
+                c"shade_fluid",
+            )?;
+        }
+        let fluid_particles_path = shader_dir.join("fluid_particles.spv");
+        if fluid_particles_path.exists() {
+            voxel_gpu.fluid_particles_shader_module =
+                load_shader_module(&gpu.device, &fluid_particles_path)?;
+            let step_stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::COMPUTE)
+                .module(voxel_gpu.fluid_particles_shader_module)
+                .name(c"fluid_micro_step");
+            let step_info = vk::ComputePipelineCreateInfo::default()
+                .stage(step_stage)
+                .layout(gpu.compute_pipeline_layout);
+            voxel_gpu.fluid_micro_step_pipeline = unsafe {
+                gpu.device
+                    .create_compute_pipelines(vk::PipelineCache::null(), &[step_info], None)
+                    .map_err(|(_, err)| err)?[0]
+            };
+            voxel_gpu.fluid_micro_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
+                gpu,
+                voxel_gpu.fluid_particles_shader_module,
+                c"fluid_micro_mesh",
+                voxel_gpu.fluid_particles_shader_module,
+                c"fluid_micro_fragment",
+            )?;
+        }
+    }
+
     create_and_update_descriptor_set(gpu, config, voxel_gpu)?;
     info!("Pipelines e descriptor set do voxel engine criados");
     Ok(())
@@ -835,4 +909,82 @@ fn create_and_update_descriptor_set(
         gpu.device.update_descriptor_sets(&writes, &[]);
     }
     Ok(())
+}
+
+fn create_fluid_wboit_mesh_pipeline(
+    gpu: &GpuContext,
+    mesh_module: vk::ShaderModule,
+    mesh_entry: &std::ffi::CStr,
+    fragment_module: vk::ShaderModule,
+    fragment_entry: &std::ffi::CStr,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::MESH_EXT)
+            .module(mesh_module)
+            .name(mesh_entry),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(fragment_module)
+            .name(fragment_entry),
+    ];
+    let oit_formats = [RT_OIT_ACCUM_FORMAT, RT_OIT_REVEAL_FORMAT];
+    let mut rendering_info = vk::PipelineRenderingCreateInfo::default()
+        .color_attachment_formats(&oit_formats)
+        .depth_attachment_format(gpu.depth_format);
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        .line_width(1.0);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(false)
+        .depth_compare_op(vk::CompareOp::GREATER);
+    let blend_attachments = [
+        vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::ONE)
+            .dst_color_blend_factor(vk::BlendFactor::ONE)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE)
+            .alpha_blend_op(vk::BlendOp::ADD)
+            .color_write_mask(vk::ColorComponentFlags::RGBA),
+        vk::PipelineColorBlendAttachmentState::default()
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::ZERO)
+            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_COLOR)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .alpha_blend_op(vk::BlendOp::ADD)
+            .color_write_mask(vk::ColorComponentFlags::R),
+    ];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+    let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+        .push_next(&mut rendering_info)
+        .stages(&stages)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(gpu.graphics_pipeline_layout);
+    let pipelines = unsafe {
+        gpu.device
+            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .map_err(|(_, err)| err)?
+    };
+    Ok(pipelines[0])
 }

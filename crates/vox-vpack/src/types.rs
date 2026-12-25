@@ -101,7 +101,8 @@ pub const VPCK_VERSION_V6: u32 = 6;
 pub const VPCK_VERSION_V7: u32 = 7;
 pub const VPCK_VERSION_V8: u32 = 8;
 pub const VPCK_VERSION_V9: u32 = 9;
-pub const VPCK_VERSION: u32 = 10;
+pub const VPCK_VERSION_V10: u32 = 10;
+pub const VPCK_VERSION: u32 = 11;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -112,7 +113,8 @@ pub const VPACK_SECTION_COUNT_V6: usize = 34;
 pub const VPACK_SECTION_COUNT_V7: usize = 35;
 pub const VPACK_SECTION_COUNT_V8: usize = 39;
 pub const VPACK_SECTION_COUNT_V9: usize = 40;
-pub const VPACK_SECTION_COUNT: usize = 44;
+pub const VPACK_SECTION_COUNT_V10: usize = 44;
+pub const VPACK_SECTION_COUNT: usize = 46;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
@@ -121,7 +123,46 @@ pub const VPACK_HEADER_BYTES_V6: usize = 896;
 pub const VPACK_HEADER_BYTES_V7: usize = 916;
 pub const VPACK_HEADER_BYTES_V8: usize = 996;
 pub const VPACK_HEADER_BYTES_V9: usize = 1016;
-pub const VPACK_HEADER_BYTES: usize = 1096;
+pub const VPACK_HEADER_BYTES_V10: usize = 1096;
+pub const VPACK_HEADER_BYTES: usize = 1132;
+
+pub const MAX_FLUID_ID: usize = 255;
+// bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
+pub const FLUID_FLAG_OCEAN_DEFAULT: u32 = 1 << 0;
+pub const FLUID_FLAG_EXTINGUISH_FIRE: u32 = 1 << 1;
+pub const FLUID_FLAG_DAMAGING: u32 = 1 << 2;
+pub const FLUID_FLAG_WAVE_ANIMATION: u32 = 1 << 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct FluidDefinition {
+    pub absorption_rgb: [f32; 3],
+    pub viscosity: f32,
+    pub scattering_tint_and_alpha: [f32; 4],
+    pub density: f32,
+    pub flow_drag: f32,
+    pub roughness: f32,
+    pub ior: f32,
+    pub emission_rgb: [f32; 3],
+    // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
+    pub flags: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<FluidDefinition>() == 64);
+
+pub fn default_water_fluid_definition() -> FluidDefinition {
+    FluidDefinition {
+        absorption_rgb: [0.42, 0.14, 0.06],
+        viscosity: 0.05,
+        scattering_tint_and_alpha: [0.06, 0.24, 0.34, 0.78],
+        density: 1000.0,
+        flow_drag: 0.35,
+        roughness: 0.04,
+        ior: 1.333,
+        emission_rgb: [0.0, 0.0, 0.0],
+        flags: FLUID_FLAG_OCEAN_DEFAULT | FLUID_FLAG_EXTINGUISH_FIRE | FLUID_FLAG_WAVE_ANIMATION,
+    }
+}
 
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;
@@ -330,7 +371,11 @@ pub struct BiomeGlobals {
     pub graph_headers_address: u64,
     pub graph_ops_address: u64,
     pub column_tiles_address: u64,
+    pub hydrology_table_address: u64,
+    pub hydrology_table_meta: [u32; 2],
 }
+
+const _: () = assert!(core::mem::size_of::<BiomeGlobals>() == 112);
 
 impl Default for BiomeGlobals {
     fn default() -> Self {
@@ -355,6 +400,8 @@ impl Default for BiomeGlobals {
             graph_headers_address: 0,
             graph_ops_address: 0,
             column_tiles_address: 0,
+            hydrology_table_address: 0,
+            hydrology_table_meta: [0, 0],
         }
     }
 }
@@ -527,7 +574,8 @@ mod tests {
         assert_eq!(size_of::<NoiseGraphHeader>(), 16);
         assert_eq!(size_of::<NoiseNodeOp>(), 64);
         assert_eq!(size_of::<ColumnTileSample>(), 8);
-        assert_eq!(size_of::<BiomeGlobals>(), 96);
+        assert_eq!(size_of::<BiomeGlobals>(), 112);
+        assert_eq!(size_of::<FluidDefinition>(), 64);
         assert_eq!(offset_of!(BiomeGlobals, num_graphs), 36);
         assert_eq!(offset_of!(BiomeGlobals, sea_level), 56);
         assert_eq!(offset_of!(BiomeGlobals, graph_headers_address), 72);

@@ -199,6 +199,8 @@ unsafe extern "C" {
     fn world_eval_condition(x: i32, y: i32, z: i32, condition_id: u32) -> u32;
     fn register_edit_guard(guard_id: u32, event_kind: u32, rules_ptr: u32, rules_len: u32);
     fn register_chunk_ticker(desc_ptr: u32);
+    fn world_fluid_get(x: i32, y: i32, z: i32, out_ptr: u32) -> u32;
+    fn world_fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32;
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
 }
 
@@ -2341,4 +2343,32 @@ mod tests {
         assert_eq!(builder.rules[1].match_kind, EVENT_MATCH_BLOCK_TAG_AT_U32);
         assert_eq!(builder.rules[1].match_value, fnv1a_64_hash(b"cactus"));
     }
+}
+
+pub use vox_mod_abi::AbiFluidSample;
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_fluid_get(_x: i32, _y: i32, _z: i32, _out_ptr: u32) -> u32 {
+    0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_fluid_add_mass(
+    _x: i32,
+    _y: i32,
+    _z: i32,
+    _fluid_id: u32,
+    _delta_mass: i32,
+) -> i32 {
+    0
+}
+
+pub fn fluid_get(x: i32, y: i32, z: i32) -> Option<AbiFluidSample> {
+    let mut sample = AbiFluidSample::default();
+    let ok = unsafe { world_fluid_get(x, y, z, (&mut sample as *mut AbiFluidSample) as u32) };
+    if ok != 0 { Some(sample) } else { None }
+}
+
+pub fn fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32 {
+    unsafe { world_fluid_add_mass(x, y, z, fluid_id, delta_mass) }
 }

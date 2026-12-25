@@ -89,6 +89,17 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	append(&state.sparse_descriptors, vpack.SparseTemplateDescriptor{})
 	append(&state.emitters, vpack.LightEmitterDefinition{})
 
+	fluid_names_dyn := make([dynamic]string, 0, len(resolved.fluids) + 1)
+	fluid_defs_dyn := make([dynamic]vpack.FluidDefinition, 0, len(resolved.fluids) + 1)
+	append(&fluid_names_dyn, strings.clone("core:empty"))
+	append(&fluid_defs_dyn, vpack.FluidDefinition{})
+	for canonical_name, fluid_entry in resolved.fluids {
+		append(&fluid_names_dyn, strings.clone(canonical_name))
+		append(&fluid_defs_dyn, parse_fluid_definition(fluid_entry.fields))
+	}
+	fluid_names := fluid_names_dyn[:]
+	fluid_definitions := fluid_defs_dyn[:]
+
 	for canonical_name, emitter_entry in resolved.emitters {
 		definition := parse_light_object(fmt.tprintf("emitter '{}'", canonical_name), emitter_entry.fields)
 		emitter_index := u32(len(state.emitters))
@@ -519,6 +530,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_tags            = clone_string_pairs(resolved.structure_tags[:]),
 		block_rules               = clone_string_pairs(resolved.block_rules[:]),
 		world_tickers             = clone_string_pairs(resolved.world_tickers[:]),
+		fluid_names               = fluid_names,
+		fluid_definitions         = fluid_definitions,
 	}
 }
 
@@ -2077,4 +2090,57 @@ json_integer :: proc(value: json.Value) -> (i64, bool) {
 		}
 	}
 	return 0, false
+}
+
+parse_fluid_definition :: proc(fields: json.Object) -> vpack.FluidDefinition {
+	def: vpack.FluidDefinition
+	def.absorption_rgb = fluid_json_vec3(fields, "absorption_rgb", [3]f32{0.42, 0.14, 0.06})
+	tint := fluid_json_vec3(fields, "scattering_tint", [3]f32{0.06, 0.24, 0.34})
+	alpha := fluid_json_f32(fields, "alpha", 0.78)
+	def.scattering_tint_and_alpha = [4]f32{tint[0], tint[1], tint[2], alpha}
+	def.viscosity = fluid_json_f32(fields, "viscosity", 0.05)
+	def.density = fluid_json_f32(fields, "density", 1000.0)
+	def.flow_drag = fluid_json_f32(fields, "flow_drag", 0.35)
+	def.roughness = fluid_json_f32(fields, "roughness", 0.04)
+	def.ior = fluid_json_f32(fields, "ior", 1.333)
+	def.emission_rgb = fluid_json_vec3(fields, "emission_rgb", [3]f32{0.0, 0.0, 0.0})
+	flags: u32 = 0
+	if fluid_json_bool(fields, "ocean_default", false) do flags |= vpack.FLUID_FLAG_OCEAN_DEFAULT
+	if fluid_json_bool(fields, "extinguish_fire", false) do flags |= vpack.FLUID_FLAG_EXTINGUISH_FIRE
+	if fluid_json_bool(fields, "damaging", false) do flags |= vpack.FLUID_FLAG_DAMAGING
+	if fluid_json_bool(fields, "wave_animation", false) do flags |= vpack.FLUID_FLAG_WAVE_ANIMATION
+	def.flags = flags
+	return def
+}
+
+@(private="file")
+fluid_json_f32 :: proc(fields: json.Object, key: string, default_val: f32) -> f32 {
+	if val, ok := fields[key]; ok {
+		if num, ok_num := val.(json.Float); ok_num do return f32(num)
+		if num, ok_num := val.(json.Integer); ok_num do return f32(num)
+	}
+	return default_val
+}
+
+@(private="file")
+fluid_json_bool :: proc(fields: json.Object, key: string, default_val: bool) -> bool {
+	if val, ok := fields[key]; ok {
+		if b, ok_b := val.(bool); ok_b do return b
+	}
+	return default_val
+}
+
+@(private="file")
+fluid_json_vec3 :: proc(fields: json.Object, key: string, default_val: [3]f32) -> [3]f32 {
+	if val, ok := fields[key]; ok {
+		if arr, ok_arr := val.(json.Array); ok_arr && len(arr) == 3 {
+			out := default_val
+			for i in 0 ..< 3 {
+				if num, ok_num := arr[i].(json.Float); ok_num do out[i] = f32(num)
+				if num, ok_num := arr[i].(json.Integer); ok_num do out[i] = f32(num)
+			}
+			return out
+		}
+	}
+	return default_val
 }

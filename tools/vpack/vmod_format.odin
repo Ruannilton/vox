@@ -27,6 +27,7 @@ VmodEntryKind :: enum u32 {
 	BLOCKBENCH_MODEL   = 17,
 	ECS_COMPONENT_JSON = 18,
 	ECS_SYSTEM_JSON    = 19,
+	FLUID_JSON         = 20,
 }
 
 VmodHeader :: struct #packed {

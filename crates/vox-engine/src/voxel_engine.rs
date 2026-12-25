@@ -282,6 +282,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) frame_mutex: Mutex<Option<usize>>,
     pub(crate) publish_slots: [Mutex<PublishSnapshotSlot>; PUBLISH_SNAPSHOT_SLOT_COUNT],
     pub(crate) mirror: Arc<RwLock<MirrorManager>>,
+    pub(crate) fluid_bridge: Arc<crate::voxel_fluid_worker::FluidBridge>,
     pub(crate) edit: Mutex<EditManager>,
     pub(crate) multiblock: Mutex<MultiblockRegistry>,
     pub(crate) solid_table: Arc<Vec<bool>>,
@@ -337,11 +338,16 @@ pub struct VoxelEngine {
     raycast_pending_requests: Mutex<HashSet<ChunkCoordinate>>,
     raycast_pending_count: AtomicI32,
     worker: Option<JoinHandle<()>>,
+    fluid_worker: Option<JoinHandle<()>>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
 }
 
 impl VoxelEngine {
+    pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
+        Arc::clone(&self.shared.fluid_bridge)
+    }
+
     pub fn start(
         gpu: Arc<GpuContext>,
         voxel_gpu: &VoxelGpu,
@@ -395,6 +401,7 @@ impl VoxelEngine {
             frame_mutex: Mutex::new(None),
             publish_slots,
             mirror,
+            fluid_bridge: Arc::new(crate::voxel_fluid_worker::FluidBridge::new()),
             edit: Mutex::new(EditManager::new()),
             multiblock: Mutex::new(multiblock_registry),
             solid_table,
@@ -580,12 +587,27 @@ impl VoxelEngine {
             config.resident_slots
         );
 
+        let fluid_worker = if config.fluids_enabled {
+            Some(crate::voxel_fluid_worker::spawn_fluid_worker(
+                Arc::clone(&shared.fluid_bridge),
+                Arc::clone(&shared.mirror),
+                voxel_gpu.prewarmed_hydro_tiles.clone(),
+                config.fluid_max_dense_pages as usize,
+                config.fluid_active_brick_budget_per_tick,
+                config.fluid_sim_hz,
+                assets.biomes.globals.sea_level.round() as i32,
+            ))
+        } else {
+            None
+        };
+
         Self {
             shared,
             block_physics_tables,
             raycast_pending_requests: Mutex::new(HashSet::new()),
             raycast_pending_count: AtomicI32::new(0),
             worker: Some(worker),
+            fluid_worker,
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
             frames_in_flight: config.frames_in_flight,
         }
@@ -848,6 +870,10 @@ impl VoxelEngine {
     }
 
     pub fn stop_workers(&mut self) {
+        if let Some(handle) = self.fluid_worker.take() {
+            self.shared.fluid_bridge.request_stop();
+            let _ = handle.join();
+        }
         if let Some(handle) = self.worker.take() {
             self.shared
                 .worker_stop_requested

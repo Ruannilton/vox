@@ -22,8 +22,10 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE, TELEMETRY_TAG_COMPOSITE,
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
     TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL,
-    TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
-    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_GI_RESTIR_SPATIAL,
+    TELEMETRY_TAG_DRAW_FLUID, TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2,
+    TELEMETRY_TAG_DRAW_TRANSLUCENT, TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
+    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_FLUID_BUILD_WQ,
+    TELEMETRY_TAG_GI_RESTIR_SPATIAL,
     TELEMETRY_TAG_GI_RESTIR_TEMPORAL, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
     TELEMETRY_TAG_HIZ_BUILD_P1, TELEMETRY_TAG_HIZ_BUILD_P2, TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
     TELEMETRY_TAG_LIGHT_GRID_ALLOCATE, TELEMETRY_TAG_LIGHT_GRID_COUNT,
@@ -225,7 +227,7 @@ impl VoxApp {
         let window = &engine_state.window;
         let gpu = &engine_state.gpu;
         let swapchain = &engine_state.swapchain;
-        let voxel_gpu = &engine_state.voxel_gpu;
+        let voxel_gpu = &mut engine_state.voxel_gpu;
         let voxel_hiz = &mut engine_state.voxel_hiz;
         let entity_light = &mut engine_state.voxel_entity_light;
         let voxel_rt = &mut engine_state.voxel_rt;
@@ -975,6 +977,39 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_FLUID_BUILD_WQ => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            72,
+                            73,
+                            "FluidBuildWq",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DRAW_TRANSLUCENT => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            74,
+                            75,
+                            "DrawTranslucent",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
+                    TELEMETRY_TAG_DRAW_FLUID => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            76,
+                            77,
+                            "DrawFluid",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_COMPOSITE => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1105,6 +1140,15 @@ impl VoxApp {
                     TELEMETRY_TAG_SC_DENOISE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 71)
                     }
+                    TELEMETRY_TAG_FLUID_BUILD_WQ => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 73)
+                    }
+                    TELEMETRY_TAG_DRAW_TRANSLUCENT => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 75)
+                    }
+                    TELEMETRY_TAG_DRAW_FLUID => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 77)
+                    }
                     TELEMETRY_TAG_COMPOSITE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 45)
                     }
@@ -1131,6 +1175,24 @@ impl VoxApp {
             max_dynamic_voxel_lights,
             &mut dynamic_voxel_lights,
         );
+
+        if let Some(fluid_gpu) = voxel_gpu.fluid_gpu.as_mut() {
+            let completed_graphics_value = unsafe {
+                gpu.device
+                    .get_semaphore_counter_value(gpu.graphics_timeline)
+                    .unwrap_or(0)
+            };
+            let next_graphics_value = self.total_frames.saturating_add(1);
+            let fluid_bridge = voxel_engine.fluid_bridge();
+            fluid_gpu.sync_dirty_pages_and_descriptors(
+                gpu,
+                frame.command_buffer,
+                self.frame_index as u32,
+                completed_graphics_value,
+                next_graphics_value,
+                &fluid_bridge,
+            );
+        }
 
         let mut world_input = WorldFrameInput {
             gpu,
@@ -1161,6 +1223,10 @@ impl VoxApp {
             mob_poses: self.ecs.mob_render_poses(),
             mob_render_instances: self.ecs.mob_render_instances(),
             mob_shadow_discs: self.ecs.mob_shadow_discs(),
+            camera_fluid_state: self.ecs.sample_camera_fluid_state(
+                current_time_seconds,
+                engine_state.voxel_assets.biomes.globals.sea_level,
+            ),
         };
 
         let recorded =

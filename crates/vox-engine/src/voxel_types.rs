@@ -319,6 +319,8 @@ pub struct RtGlobals {
     pub gi_reservoirs_b_address: u64,
     pub gi_reservoirs_temp_address: u64,
     pub mob_shadow_discs_address: u64,
+    pub fluid_globals_address: u64,
+    pub fluid_reserved: u64,
 }
 
 pub const WF_COUNTERS_BYTES: u64 = 64;
@@ -630,6 +632,55 @@ const _: () = assert!(std::mem::size_of::<MobShadowDisc>() == 16);
 const _: () = assert!(std::mem::size_of::<MobGpuTable>() == 64);
 const _: () = assert!(std::mem::size_of::<MobPushConstants>() == 112);
 
+pub const FLUID_GPU_CELL_SIZE_BYTES: usize = 4;
+pub const FLUID_WORK_QUEUE_STATE_WORDS: usize = 8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct MacroWaterChunkDesc {
+    pub chunk_world_origin: [i32; 3],
+    pub water_surface_y: f32,
+    pub fluid_id: u32,
+    pub body_id: u32,
+    pub mask_flags: u32,
+    pub reserved: u32,
+    pub neighbor_slots: [u32; 6],
+    pub padding: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct FluidMicroParticle {
+    pub position: [f32; 3],
+    pub ttl: f32,
+    pub velocity: [f32; 3],
+    pub packed_color_size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct FluidGlobals {
+    pub fluid_definitions_address: u64,
+    pub fluid_occupancy_pool_address: u64,
+    pub fluid_cell_pool_address: u64,
+    pub fluid_chunk_slots_address: u64,
+    pub fluid_work_queue_address: u64,
+    pub macro_water_chunks_address: u64,
+    pub micro_particles_address: u64,
+    pub micro_particle_state_address: u64,
+    pub coarse_fluid_occupancy_pool_address: u64,
+    pub coarse_fluid_id_pool_address: u64,
+    pub coarse_fluid_work_queue_address: u64,
+    pub padding_address: u64,
+    pub camera_fluid_state: [f32; 4],
+    pub counts: [u32; 4],
+    pub reserved: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<MacroWaterChunkDesc>() == 64);
+const _: () = assert!(std::mem::size_of::<FluidMicroParticle>() == 32);
+const _: () = assert!(std::mem::size_of::<FluidGlobals>() == 144);
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct MobProxyInstance {
@@ -763,7 +814,7 @@ mod tests {
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
         assert_eq!(size_of::<LightGlobals>(), 176);
-        assert_eq!(size_of::<RtGlobals>(), 384);
+        assert_eq!(size_of::<RtGlobals>(), 400);
         assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
         assert_eq!(offset_of!(RtGlobals, surface_cache_globals_address), 120);
         assert_eq!(offset_of!(RtGlobals, light_state_address), 128);

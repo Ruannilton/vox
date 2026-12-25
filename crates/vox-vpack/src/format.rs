@@ -8,16 +8,17 @@ use crate::noise_graph::{
 };
 use crate::types::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BiomeStructureEntry, BlockBehaviorDefinition,
-    BlockDefinition, HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID, MeshTemplate,
-    PhysicsDefinition, STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor, StructureDefinition,
-    StructurePaletteEntry, StructureParam, TEXTURE_MIP_LEVELS_CAP, TemplateMeshlet,
-    TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES, VPACK_HEADER_BYTES_V2,
-    VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5, VPACK_HEADER_BYTES_V6,
-    VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9, VPACK_SECTION_COUNT,
-    VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5,
-    VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7, VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9,
-    VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5,
-    VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8, VPCK_VERSION_V9,
+    BlockDefinition, FluidDefinition, HeavyTemplate, LightEmitterDefinition, MAX_BLOCK_ID,
+    MeshTemplate, PhysicsDefinition, STRUCTURE_KEY_CAPACITY, SparseTemplateDescriptor,
+    StructureDefinition, StructurePaletteEntry, StructureParam, TEXTURE_MIP_LEVELS_CAP,
+    TemplateMeshlet, TextureMipChain, TextureMipLevelInfo, VPACK_HEADER_BYTES,
+    VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5,
+    VPACK_HEADER_BYTES_V6, VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9,
+    VPACK_HEADER_BYTES_V10, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
+    VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
+    VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9, VPACK_SECTION_COUNT_V10, VPCK_MAGIC,
+    VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5,
+    VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8, VPCK_VERSION_V9, VPCK_VERSION_V10,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -71,6 +72,8 @@ pub enum VpackSectionId {
     StructureTags = 41,
     BlockRules = 42,
     WorldTickers = 43,
+    FluidNames = 44,
+    FluidDefinitions = 45,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,6 +121,7 @@ pub struct VpackHeader {
     pub structure_tag_count: u32,
     pub block_rule_count: u32,
     pub world_ticker_count: u32,
+    pub fluid_count: u32,
     pub texture_width: u32,
     pub texture_height: u32,
     pub texture_layers: u32,
@@ -266,6 +270,8 @@ pub struct VpackData {
     pub structure_tags: Vec<VpackStructureTag>,
     pub block_rules: Vec<VpackBlockRule>,
     pub world_tickers: Vec<VpackWorldTicker>,
+    pub fluid_names: Vec<String>,
+    pub fluid_definitions: Vec<FluidDefinition>,
 }
 
 impl VpackData {
@@ -371,10 +377,12 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         has_mob_fields,
         has_entity_prefabs_field,
         has_v10_fields,
+        has_v11_fields,
     ) = match declared_version {
         VPCK_VERSION_V2 => (
             VPACK_HEADER_BYTES_V2,
             VPACK_SECTION_COUNT_V2,
+            false,
             false,
             false,
             false,
@@ -393,12 +401,14 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             false,
             false,
             false,
+            false,
         ),
         VPCK_VERSION_V4 => (
             VPACK_HEADER_BYTES_V4,
             VPACK_SECTION_COUNT_V4,
             true,
             true,
+            false,
             false,
             false,
             false,
@@ -415,6 +425,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             false,
             false,
             false,
+            false,
         ),
         VPCK_VERSION_V6 => (
             VPACK_HEADER_BYTES_V6,
@@ -422,6 +433,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             true,
+            false,
             false,
             false,
             false,
@@ -437,6 +449,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             false,
             false,
             false,
+            false,
         ),
         VPCK_VERSION_V8 => (
             VPACK_HEADER_BYTES_V8,
@@ -446,6 +459,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             true,
+            false,
             false,
             false,
         ),
@@ -459,10 +473,24 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             true,
             false,
+            false,
+        ),
+        VPCK_VERSION_V10 => (
+            VPACK_HEADER_BYTES_V10,
+            VPACK_SECTION_COUNT_V10,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
         ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
+            true,
             true,
             true,
             true,
@@ -551,6 +579,11 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         } else {
             (0, 0, 0, 0)
         };
+    let fluid_count = if has_v11_fields {
+        cursor.read_u32()?
+    } else {
+        0
+    };
     let texture_width = cursor.read_u32()?;
     let texture_height = cursor.read_u32()?;
     let texture_layers = cursor.read_u32()?;
@@ -615,6 +648,7 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
         structure_tag_count,
         block_rule_count,
         world_ticker_count,
+        fluid_count,
         texture_width,
         texture_height,
         texture_layers,
@@ -972,7 +1006,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.entity_prefab_count as usize,
         )?
     };
-    let mob_tags = if header.version < VPCK_VERSION {
+    let mob_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
         let pairs = decode_string_table(
@@ -989,7 +1023,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             })
             .collect()
     };
-    let structure_tags = if header.version < VPCK_VERSION {
+    let structure_tags = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
         let pairs = decode_string_table(
@@ -1006,7 +1040,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             })
             .collect()
     };
-    let block_rules = if header.version < VPCK_VERSION {
+    let block_rules = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
         let pairs = decode_string_table(
@@ -1023,7 +1057,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             })
             .collect()
     };
-    let world_tickers = if header.version < VPCK_VERSION {
+    let world_tickers = if header.version < VPCK_VERSION_V10 {
         Vec::new()
     } else {
         let pairs = decode_string_table(
@@ -1039,6 +1073,19 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
                 json_source: pair[1].clone(),
             })
             .collect()
+    };
+    let (fluid_names, fluid_definitions) = if header.version < VPCK_VERSION {
+        (Vec::new(), Vec::new())
+    } else {
+        let names = decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::FluidNames),
+            header.fluid_count as usize,
+        )?;
+        let definitions = clone_typed_section(
+            section_bytes(raw_bytes, &header, VpackSectionId::FluidDefinitions),
+            header.fluid_count as usize,
+        );
+        (names, definitions)
     };
     let biome_definitions = if header.version < VPCK_VERSION_V4 {
         decode_legacy_biome_definitions_48(
@@ -1059,6 +1106,12 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
 
     let biome_globals = if header.version < VPCK_VERSION_V5 {
         decode_legacy_biome_globals_48(section_bytes(
+            raw_bytes,
+            &header,
+            VpackSectionId::BiomeGlobals,
+        ))
+    } else if header.version < VPCK_VERSION {
+        decode_legacy_biome_globals_96(section_bytes(
             raw_bytes,
             &header,
             VpackSectionId::BiomeGlobals,
@@ -1187,6 +1240,8 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         structure_tags,
         block_rules,
         world_tickers,
+        fluid_names,
+        fluid_definitions,
     })
 }
 
@@ -1231,6 +1286,15 @@ fn decode_entity_prefabs_section(
         });
     }
     Ok(prefabs)
+}
+
+fn decode_legacy_biome_globals_96(raw_bytes: &[u8]) -> BiomeGlobals {
+    if raw_bytes.len() < 96 {
+        return BiomeGlobals::default();
+    }
+    let mut padded = [0u8; core::mem::size_of::<BiomeGlobals>()];
+    padded[..96].copy_from_slice(&raw_bytes[..96]);
+    bytemuck::pod_read_unaligned(&padded)
 }
 
 fn decode_legacy_biome_globals_48(raw_bytes: &[u8]) -> BiomeGlobals {

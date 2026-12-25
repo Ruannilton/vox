@@ -135,6 +135,9 @@ pub struct PlayerController {
     pub jump_apex_y: f32,
 }
 
+#[derive(Resource, Clone)]
+pub struct FluidHandle(pub Arc<crate::voxel_fluid_worker::FluidBridge>);
+
 #[derive(Resource, Default, Debug)]
 pub struct InputState {
     pub pressed_keys: HashSet<i32>,
@@ -639,6 +642,8 @@ impl EcsWorld {
     pub fn load_wasm_mods(&mut self, voxel_engine: &VoxelEngine, assets: &VoxelAssets) {
         self.world
             .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        self.world
+            .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         let mut block_map = HashMap::with_capacity(assets.block_names.len());
         for (index, name) in assets.block_names.iter().enumerate() {
             block_map.insert(name.clone(), index as u32);
@@ -746,6 +751,7 @@ impl EcsWorld {
     pub fn shutdown_wasm_mods(&mut self) {
         let _ = self.world.remove_resource::<WasmEcsManager>();
         let _ = self.world.remove_resource::<MirrorHandle>();
+        let _ = self.world.remove_resource::<FluidHandle>();
         let _ = self.world.remove_resource::<BlockNameLookup>();
         let _ = self.world.remove_resource::<BlockTagLookup>();
         let _ = self.world.remove_resource::<MobTagLookup>();
@@ -762,6 +768,10 @@ impl EcsWorld {
         if !self.world.contains_resource::<MirrorHandle>() {
             self.world
                 .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        }
+        if !self.world.contains_resource::<FluidHandle>() {
+            self.world
+                .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         }
         let camera_chunk = chunk_coordinate_from_world(self.render_pose().position.to_array());
         let rebuilt_chunks = {
@@ -1392,10 +1402,34 @@ impl EcsWorld {
             }
         }
 
-        controller.velocity.x = desired_x;
-        controller.velocity.z = desired_z;
-        controller.velocity.y =
-            (controller.velocity.y + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
+        let fluid_sample = self
+            .world
+            .get_resource::<FluidHandle>()
+            .map(|handle| {
+                let torso = [
+                    (controller.body_min.x + 0.3).floor() as i32,
+                    (controller.body_min.y + 0.8).floor() as i32,
+                    (controller.body_min.z + 0.3).floor() as i32,
+                ];
+                handle.0.sample_at(torso)
+            })
+            .unwrap_or_default();
+        let submerged = fluid_sample.fluid_id != 0 && fluid_sample.fill_fraction > 0.25;
+        if submerged {
+            controller.velocity.x = desired_x * 0.65 + fluid_sample.flow_xz[0] * 3.5;
+            controller.velocity.z = desired_z * 0.65 + fluid_sample.flow_xz[1] * 3.5;
+            if controller.space_pressed {
+                controller.velocity.y = 4.5;
+            } else {
+                controller.velocity.y = (controller.velocity.y + PHYSICS_GRAVITY_Y * 0.25 * dt)
+                    .max(PHYSICS_TERMINAL_VELOCITY_Y * 0.35);
+            }
+        } else {
+            controller.velocity.x = desired_x;
+            controller.velocity.z = desired_z;
+            controller.velocity.y =
+                (controller.velocity.y + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
+        }
 
         let desired_translation = controller.velocity * dt;
         let center = controller.body_min + half_extents;
@@ -2333,5 +2367,26 @@ mod tests {
                 .len(),
             1
         );
+    }
+}
+
+impl EcsWorld {
+    pub fn sample_camera_fluid_state(&self, time_seconds: f32, sea_level: f32) -> [f32; 4] {
+        let Some(fluid_handle) = self.world.get_resource::<FluidHandle>() else {
+            return [0.0, 0.0, time_seconds, sea_level];
+        };
+        let Some(player_entity) = self.player_entity else {
+            return [0.0, 0.0, time_seconds, sea_level];
+        };
+        let Some(controller) = self.world.get::<PlayerController>(player_entity) else {
+            return [0.0, 0.0, time_seconds, sea_level];
+        };
+        let eye_voxel = [
+            (controller.body_min.x + PLAYER_HALF_WIDTH).floor() as i32,
+            (controller.body_min.y + PLAYER_EYE_HEIGHT).floor() as i32,
+            (controller.body_min.z + PLAYER_HALF_WIDTH).floor() as i32,
+        ];
+        let sample = fluid_handle.0.sample_at(eye_voxel);
+        [sample.fluid_id as f32, sample.fill_fraction, time_seconds, sea_level]
     }
 }

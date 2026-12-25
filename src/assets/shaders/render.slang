@@ -881,6 +881,17 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             float3 average_color = accum.rgb / max(accum.a, 1e-4);
             final_color = lerp(average_color, final_color, saturate(revealage));
         }
+        if (rt_globals.fluid_globals_address != 0ull) {
+            FluidGlobals* fg = fluid_globals_ptr();
+            if (fg.camera_fluid_state.x > 0.5) {
+                FluidDefinition* defs = (FluidDefinition*)fg.fluid_definitions_address;
+                uint fid = min(uint(fg.camera_fluid_state.x), max(fg.counts.w, 1u) - 1u);
+                FluidDefinition def = defs[fid];
+                float cam_dist = length(world_position - push_constants.camera_position);
+                float3 underwater_t = exp(-def.absorption_rgb * (cam_dist * 0.25));
+                final_color = lerp(def.scattering_tint_and_alpha.rgb, final_color, underwater_t);
+            }
+        }
         final_color = aces_tonemap(final_color);
     }
 

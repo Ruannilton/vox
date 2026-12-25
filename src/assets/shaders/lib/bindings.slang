@@ -99,3 +99,4 @@ GiReservoir*     gi_reservoirs_a_ptr()         { return (GiReservoir*)rt_globals
 GiReservoir*     gi_reservoirs_b_ptr()         { return (GiReservoir*)rt_globals.gi_reservoirs_b_address; }
 GiReservoir*     gi_reservoirs_temp_ptr()      { return (GiReservoir*)rt_globals.gi_reservoirs_temp_address; }
 SurfaceCacheGlobals* surface_cache_globals_ptr() { return (SurfaceCacheGlobals*)rt_globals.surface_cache_globals_address; }
+FluidGlobals* fluid_globals_ptr() { return (FluidGlobals*)rt_globals.fluid_globals_address; }

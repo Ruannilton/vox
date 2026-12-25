@@ -48,11 +48,12 @@ As ADRs registram decisões arquiteturais estruturais do projeto. O estado atual
 | ADR-RG1 | [[ADR-RG1-arquitetura-frame-graph|Arquitetura de Frame Graph (Render Graph) declarativo sobre Vulkan 1.4]] | `aceita` | VS-00, VS-05, VS-16, VS-24, VS-25, VS-27, VS-28, VS-30, VS-31, VS-32 |
 | ADR-A2 | [[ADR-A2-sistema-mods-vmod-vpack|Arquitetura de mods com namespaces, pacotes .vmod e compilação AOT .vpack]] | `aceita` | VS-12, VS-21, VS-22, VS-29, VS-31, VS-33 |
 | ADR-MB1 | [[ADR-MB1-sistema-multiblocos-estruturas|Arquitetura geral de multiblocos e estruturas via Stamp Buffer e framework Pub/Sub em CPU]] | `aceita` | VS-18, VS-22, VS-27, VS-31, VS-33, VS-34 |
+| ADR-FL1 | [[ADR-FL1-sistema-fluidos-conservadores|Sistema de fluidos conservadores 3D e hidrografia procedural]] | `aceita` | conservative-fluids |
 
 ## Resumo
 
-- 42 decisões registradas: 40 aceitas e 2 pendentes.
-- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29, ADR-RG1 em 2026-12-01, ADR-A2 em 2026-12-02 e ADR-MB1 em 2026-12-03.
+- 43 decisões registradas: 41 aceitas e 2 pendentes.
+- ADR-T5 e ADR-PT1 aguardam ratificação do mantenedor; ADR-PT2 foi aceita em 2026-11-26, ADR-LOD1 em 2026-11-26, ADR-T6, ADR-HIZ1 e ADR-L2 em 2026-11-29, ADR-RG1 em 2026-12-01, ADR-A2 em 2026-12-02, ADR-MB1 em 2026-12-03 e ADR-FL1 em 2026-12-25.
 - Nenhuma decisão representa, por si só, implementação concluída ou validação verificada.
 
 ## Bloqueios

@@ -60,6 +60,10 @@ pub struct VoxelGpu {
     pub biome_definitions: GpuBuffer,
     pub biome_noise_layers: GpuBuffer,
     pub biome_globals: GpuBuffer,
+    pub hydrology_table_header: GpuBuffer,
+    pub hydrology_table_slots: GpuBuffer,
+    pub hydrology_tiles_pool: GpuBuffer,
+    pub prewarmed_hydro_tiles: Vec<std::sync::Arc<crate::voxel_hydrology::HydroTile>>,
     pub biome_custom_params: GpuBuffer,
     pub noise_graph_headers: GpuBuffer,
     pub noise_graph_ops: GpuBuffer,
@@ -113,6 +117,18 @@ pub struct VoxelGpu {
     pub mob_indirect_draw: GpuBuffer,
     pub mob_pose_capacity: usize,
     pub mob_render_instance_capacity: usize,
+    pub fluid_gpu: Option<crate::voxel_fluid_gpu::VoxelFluidGpu>,
+    pub fluid_render_shader_module: vk::ShaderModule,
+    pub fluid_particles_shader_module: vk::ShaderModule,
+    pub fluid_build_wq_pipeline: vk::Pipeline,
+    pub fluid_finalize_wq_pipeline: vk::Pipeline,
+    pub fluid_meso_mesh_pipeline: vk::Pipeline,
+    pub fluid_macro_mesh_pipeline: vk::Pipeline,
+    pub fluid_coarse_build_wq_pipeline: vk::Pipeline,
+    pub fluid_coarse_finalize_wq_pipeline: vk::Pipeline,
+    pub fluid_coarse_mesh_pipeline: vk::Pipeline,
+    pub fluid_micro_step_pipeline: vk::Pipeline,
+    pub fluid_micro_mesh_pipeline: vk::Pipeline,
     pub albedo_palette: GpuImage,
     pub albedo_mip_levels: u32,
     pub pbr_dummy: GpuImage,
@@ -585,6 +601,28 @@ impl VoxelGpu {
             size_of::<BiomeGlobals>() as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         )?;
+        let hydrology_table_header = GpuBuffer::create(
+            gpu,
+            size_of::<crate::voxel_hydrology::HydrologyTableHeader>() as u64,
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let hydrology_table_slots = GpuBuffer::create(
+            gpu,
+            32 * (size_of::<crate::voxel_hydrology::HydrologyTableSlot>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
+        let hydrology_tiles_pool = GpuBuffer::create(
+            gpu,
+            16 * (crate::voxel_hydrology::HYDRO_TILE_TEXELS as u64)
+                * (size_of::<crate::voxel_hydrology::HydroTileSample>() as u64),
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
         let biome_custom_params = GpuBuffer::create(
             gpu,
             (assets.biome_custom_params.len() as u64).max(16),
@@ -873,6 +911,10 @@ impl VoxelGpu {
             biome_definitions,
             biome_noise_layers,
             biome_globals,
+            hydrology_table_header,
+            hydrology_table_slots,
+            hydrology_tiles_pool,
+            prewarmed_hydro_tiles: Vec::new(),
             biome_custom_params,
             noise_graph_headers,
             noise_graph_ops,
@@ -926,6 +968,26 @@ impl VoxelGpu {
             mob_indirect_draw,
             mob_pose_capacity: MAX_MOB_POSE_BONES,
             mob_render_instance_capacity: MAX_MOB_PROXY_INSTANCES,
+            fluid_gpu: if config.fluids_enabled {
+                Some(crate::voxel_fluid_gpu::VoxelFluidGpu::create(
+                    gpu,
+                    config,
+                    &assets.fluid_definitions,
+                )?)
+            } else {
+                None
+            },
+            fluid_render_shader_module: vk::ShaderModule::null(),
+            fluid_particles_shader_module: vk::ShaderModule::null(),
+            fluid_build_wq_pipeline: vk::Pipeline::null(),
+            fluid_finalize_wq_pipeline: vk::Pipeline::null(),
+            fluid_meso_mesh_pipeline: vk::Pipeline::null(),
+            fluid_macro_mesh_pipeline: vk::Pipeline::null(),
+            fluid_coarse_build_wq_pipeline: vk::Pipeline::null(),
+            fluid_coarse_finalize_wq_pipeline: vk::Pipeline::null(),
+            fluid_coarse_mesh_pipeline: vk::Pipeline::null(),
+            fluid_micro_step_pipeline: vk::Pipeline::null(),
+            fluid_micro_mesh_pipeline: vk::Pipeline::null(),
             albedo_palette: GpuImage::default(),
             albedo_mip_levels: 1,
             pbr_dummy: GpuImage::default(),
@@ -1074,6 +1136,15 @@ impl VoxelGpu {
                 }
             }
             for pipeline in [
+                &mut self.fluid_micro_mesh_pipeline,
+                &mut self.fluid_micro_step_pipeline,
+                &mut self.fluid_coarse_mesh_pipeline,
+                &mut self.fluid_coarse_finalize_wq_pipeline,
+                &mut self.fluid_coarse_build_wq_pipeline,
+                &mut self.fluid_macro_mesh_pipeline,
+                &mut self.fluid_meso_mesh_pipeline,
+                &mut self.fluid_finalize_wq_pipeline,
+                &mut self.fluid_build_wq_pipeline,
                 &mut self.mob_mesh_pipeline,
                 &mut self.mob_cull_pipeline,
                 &mut self.mob_proxy_pipeline,
@@ -1117,6 +1188,8 @@ impl VoxelGpu {
                 }
             }
             for module in [
+                &mut self.fluid_particles_shader_module,
+                &mut self.fluid_render_shader_module,
                 &mut self.mob_render_shader_module,
                 &mut self.mob_proxy_shader_module,
                 &mut self.light_shader_module,
@@ -1173,6 +1246,9 @@ impl VoxelGpu {
         self.pbr_dummy.destroy(gpu);
         self.albedo_palette.destroy(gpu);
 
+        if let Some(mut fluid_gpu) = self.fluid_gpu.take() {
+            fluid_gpu.destroy(gpu);
+        }
         self.mob_indirect_draw.destroy(gpu);
         self.mob_visible_meshlets.destroy(gpu);
         self.mob_shadow_discs.destroy(gpu);
@@ -1217,6 +1293,9 @@ impl VoxelGpu {
         self.noise_graph_ops.destroy(gpu);
         self.noise_graph_headers.destroy(gpu);
         self.biome_custom_params.destroy(gpu);
+        self.hydrology_tiles_pool.destroy(gpu);
+        self.hydrology_table_slots.destroy(gpu);
+        self.hydrology_table_header.destroy(gpu);
         self.biome_globals.destroy(gpu);
         self.biome_noise_layers.destroy(gpu);
         self.biome_definitions.destroy(gpu);
