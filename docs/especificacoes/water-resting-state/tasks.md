@@ -9,7 +9,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Atualizado em**: 2026-12-25 17:50
 - **Próximo passo**: `WRS-06`, junto com `FVS-05` e `FLH-20`
 - **Bloqueios e achados**:
-  - Rios em encosta viram sequências de poças, porque a água gerada não tinha apoio (`BLK-60`).
+  - Rios em encosta viram sequências de poças, porque a água gerada não tinha apoio; resolvido em `river-terraces`.
   - Não existe água além de 1024 blocos da origem (`BLK-61`).
   - Corpos com mais de 32.768 células, como o lago de (-116, 140, -47), nivelam só pela simulação célula a célula (`BLK-62`).
   - Uma de várias execuções com `--full-teardown` terminou com `untracked_frees ram=1`; a causa provável é a corrida em `realloc` de `vox-tracy/src/memory.rs`, que já existia (`BLK-63`).

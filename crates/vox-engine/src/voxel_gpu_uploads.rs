@@ -3,7 +3,9 @@ use std::ptr;
 use ash::vk;
 use bytemuck::cast_slice;
 use tracing::{info, warn};
-use vox_vpack::{TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo};
+use vox_vpack::{
+    TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo, worldgen_column_topographic_cpu,
+};
 
 use crate::config::{Config, TextureFilterMode};
 use crate::texture_mips::{
@@ -11,6 +13,7 @@ use crate::texture_mips::{
 };
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_river_terraces::terrace_river_beds;
 use crate::vulkan::{
     GpuBuffer, GpuContext, GpuImage, submit_one_time_compute, upload_bytes_to_device_buffer,
 };
@@ -380,7 +383,6 @@ fn upload_biome_tables(
         32
     ];
     if config.fluids_enabled && assets.can_use_cpu_worldgen_parity {
-        voxel_gpu.prewarmed_hydro_tiles.clear();
         let mut hydro_cache = crate::voxel_hydrology::HydrologyCache::new(16);
         let tile_bytes = crate::voxel_hydrology::HYDRO_TILE_TEXELS
             * std::mem::size_of::<crate::voxel_hydrology::HydroTileSample>();
@@ -389,45 +391,63 @@ fn upload_biome_tables(
         let mut ocean_texels = 0usize;
         let mut lake_texels = 0usize;
         let mut river_texels = 0usize;
+        let mut generated_tiles = Vec::new();
         for region_x in -2..=1 {
             for region_z in -2..=1 {
-                let tile = hydro_cache.get_or_build_topographic(
+                generated_tiles.push(hydro_cache.get_or_build_topographic(
                     [region_x, region_z],
                     assets.biomes.globals,
                     &assets.biomes.biomes,
                     &assets.biomes.layers,
                     &assets.compiled_noise_graphs,
                     1,
-                );
-                voxel_gpu.prewarmed_hydro_tiles.push(tile.clone());
-                for sample in tile.samples.iter() {
-                    match sample.water_kind() {
-                        crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN => ocean_texels += 1,
-                        crate::voxel_hydrology::HYDRO_WATER_KIND_LAKE => lake_texels += 1,
-                        crate::voxel_hydrology::HYDRO_WATER_KIND_RIVER => river_texels += 1,
-                        _ => {}
-                    }
-                }
-                let start = tile_index as usize * tile_bytes;
-                let end = start + tile_bytes;
-                packed_tiles[start..end].copy_from_slice(cast_slice(tile.samples.as_ref()));
-                let mut slot_index =
-                    crate::voxel_hydrology::hydrology_slot_hash(region_x, region_z, 31);
-                for _ in 0..32 {
-                    if hydrology_slots[slot_index].tile_index == u32::MAX {
-                        hydrology_slots[slot_index] =
-                            crate::voxel_hydrology::HydrologyTableSlot {
-                                region_x,
-                                region_z,
-                                tile_index,
-                                reserved: 0,
-                            };
-                        break;
-                    }
-                    slot_index = (slot_index + 1) & 31;
-                }
-                tile_index += 1;
+                ));
             }
+        }
+        voxel_gpu.prewarmed_hydro_tiles = terrace_river_beds(
+            &generated_tiles,
+            assets.biomes.globals.sea_level.round() as i32,
+            |world_x, world_z| {
+                let (height, _, _) = worldgen_column_topographic_cpu(
+                    assets.biomes.globals,
+                    &assets.biomes.biomes,
+                    &assets.biomes.layers,
+                    &assets.compiled_noise_graphs,
+                    world_x,
+                    world_z,
+                );
+                height as i32
+            },
+        );
+        for tile in &voxel_gpu.prewarmed_hydro_tiles {
+            let [region_x, region_z] = tile.region_coord;
+            for sample in tile.samples.iter() {
+                match sample.water_kind() {
+                    crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN => ocean_texels += 1,
+                    crate::voxel_hydrology::HYDRO_WATER_KIND_LAKE => lake_texels += 1,
+                    crate::voxel_hydrology::HYDRO_WATER_KIND_RIVER => river_texels += 1,
+                    _ => {}
+                }
+            }
+            let start = tile_index as usize * tile_bytes;
+            let end = start + tile_bytes;
+            packed_tiles[start..end].copy_from_slice(cast_slice(tile.samples.as_ref()));
+            let mut slot_index =
+                crate::voxel_hydrology::hydrology_slot_hash(region_x, region_z, 31);
+            for _ in 0..32 {
+                if hydrology_slots[slot_index].tile_index == u32::MAX {
+                    hydrology_slots[slot_index] =
+                        crate::voxel_hydrology::HydrologyTableSlot {
+                            region_x,
+                            region_z,
+                            tile_index,
+                            reserved: 0,
+                        };
+                    break;
+                }
+                slot_index = (slot_index + 1) & 31;
+            }
+            tile_index += 1;
         }
         upload_bytes_to_device_buffer(
             gpu,
