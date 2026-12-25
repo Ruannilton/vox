@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
 - **Atualizado em**: 2026-12-25 19:00
-- **Próximo passo**: `WFC-01`; o tamanho máximo da área aguarda a escolha do Ruan e só afeta `WFC-07`
+- **Próximo passo**: `WFC-04`; o Ruan escolheu áreas de até `128 × 64 × 128`
 - **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan.
 
 ## Regras de Execução
@@ -19,17 +19,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Solver
 
-- [ ] **WFC-01 — Resolver uma grade 3D com regras de encaixe**
+- [x] **WFC-01 — Resolver uma grade 3D com regras de encaixe**
   - **Depende de**: —
   - **Escopo**: `crates/vox-vpack/src/wfc.rs`: `WfcRules`, validação, variantes por rotação, propagação e novas tentativas com semente derivada.
   - **Validação**: `cargo test -p vox-vpack --lib wfc` (encaixes sempre válidos, mesma semente = mesmo resultado, regras impossíveis = erro que nomeia a causa).
 
-- [ ] **WFC-02 — Borda e quantidade mínima e máxima por peça**
+- [x] **WFC-02 — Borda e quantidade mínima e máxima por peça**
   - **Depende de**: `WFC-01`
   - **Escopo**: `wfc.rs`.
   - **Validação**: `cargo test -p vox-vpack --lib wfc`.
 
-- [ ] **WFC-03 — Descartar áreas isoladas pelas passagens**
+- [x] **WFC-03 — Descartar áreas isoladas pelas passagens**
   - **Depende de**: `WFC-01`
   - **Escopo**: `wfc.rs`: só a maior área conectada permanece.
   - **Validação**: `cargo test -p vox-vpack --lib wfc`.

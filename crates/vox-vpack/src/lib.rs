@@ -5,6 +5,7 @@ pub mod types;
 pub mod vmesh;
 pub mod vmod;
 pub mod wasm_reflect;
+pub mod wfc;
 pub mod worldgen;
 
 pub use format::{

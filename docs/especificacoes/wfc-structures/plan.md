@@ -11,7 +11,7 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
 - Encaixe por rótulo em cada uma das 6 faces da peça: duas peças ficam lado a lado quando os rótulos das faces que se tocam são iguais.
 - Peso, rotação permitida e quantidade mínima e máxima por peça; rótulo exigido na borda externa; rótulos de passagem, que descartam as áreas isoladas da maior área conectada.
 - Escavação opcional: o espaço vazio das peças vira ar, para masmorras dentro do terreno.
-- Áreas de até `128 × 64 × 128` voxels, com grade de posicionamento própria (depende da decisão do Ruan sobre o tamanho máximo).
+- Áreas de até `128 × 64 × 128` voxels, com grade de posicionamento própria.
 - No Studio: criar o conjunto, editar encaixes, gerar com outra semente, ver o motivo de uma falha e salvar um resultado como estrutura estática.
 
 ### Não escopo
@@ -34,12 +34,12 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
   | `piece_size` | `[x, y, z]` em voxels; `x = z` quando alguma peça permite rotação |
   | `grid` | `[x, y, z]` em peças |
   | `pieces[]` | `structure`, `weight`, `allow_rotation`, `min_count`, `max_count` e `faces` (`east`, `west`, `up`, `down`, `south`, `north`) |
-  | `border` | rótulo exigido nas faces externas; ausente = livre |
+  | `border` | rótulo exigido em cada lado externo (mesmos nomes de `faces`); lado ausente = livre |
   | `passages` | rótulos que contam como passagem; vazio = não filtra |
   | `carve_air` | `true` = vazio da peça vira ar |
   | `max_attempts` | tentativas antes de desistir |
 
-- **Interfaces** (`vox_vpack::wfc`): `WfcRules` (entrada já resolvida), `WfcSolver::new(&WfcRules) -> Result<WfcSolver, WfcRulesError>`, `WfcSolver::solve(seed) -> Result<WfcSolution, WfcSolveError>` e `WfcSolution { cells: Vec<Option<WfcPlacement>> }`, com `WfcPlacement { piece_index, rotation_steps }`.
+- **Interfaces** (`vox_vpack::wfc`): `WfcRules` (lida direto do JSON), `WfcSolver::new(&WfcRules) -> Result<WfcSolver, WfcRulesError>`, `WfcSolver::solve(seed) -> Result<WfcSolution, WfcSolveError>` e `WfcSolution { cells: Vec<Option<WfcPlacement>> }`, com `WfcPlacement { piece_index, rotation_steps }`.
 - **`.vpack` v12**: `STRUCTURE_KIND_WFC = 2` e uma seção com as regras por estrutura; leitura de v2 a v11 preservada.
 - **Invariantes e limites**:
   - Só aritmética inteira no solver: nenhum `f32` decide o resultado. A ordem de visita não depende de `HashMap`.
