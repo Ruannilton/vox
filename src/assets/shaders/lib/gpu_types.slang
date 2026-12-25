@@ -400,7 +400,7 @@ struct FluidGlobals {
     uint64_t coarse_fluid_occupancy_pool_address;
     uint64_t coarse_fluid_id_pool_address;
     uint64_t coarse_fluid_work_queue_address;
-    uint64_t padding_address;
+    uint64_t settled_surfaces_address;
     float4   camera_fluid_state;
     uint4    counts;
     uint4    reserved;

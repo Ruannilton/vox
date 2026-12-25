@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::voxel_engine::floor_div_i32;
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
+use crate::voxel_water_settlement::GeneratedWater;
 
 pub const FLUID_MASS_UNIT: u16 = 1024;
 pub const FLUID_MAX_COMPRESSION_PER_LAYER: u16 = 16;
@@ -20,7 +21,7 @@ const DRAIN_ENTRY_DIVISOR: i32 = 4;
 const CURRENT_PULL_DIVISOR: i32 = 8;
 const FALLING_RETENTION_DIVISOR: i32 = 3;
 const FALLING_SPLIT_MIN_MASS: i32 = 32;
-const FLUID_MIN_LATERAL_SPREAD_MASS: i32 = 64;
+pub(crate) const FLUID_MIN_LATERAL_SPREAD_MASS: i32 = 64;
 const FILM_DRAIN_DISTANCE: u8 = 4;
 pub(crate) const FLUID_LATERAL_EQUILIBRIUM_THRESHOLD: i32 = 24;
 const FLUID_VERTICAL_COMPRESSION_THRESHOLD: i32 = 8;
@@ -29,6 +30,7 @@ const FLUID_DRAIN_MAX_DIST: u8 = 24;
 const FLUID_CURRENT_PULL_RANGE: u8 = 16;
 const FLUID_BELOW_OPEN_MAX_MASS: u16 = FLUID_MASS_UNIT / 2;
 pub(crate) const FLUID_DRAIN_NONE: u8 = 255;
+pub(crate) const GENERATED_WATER_FLUID_ID: u8 = 1;
 
 const CARDINAL_NEIGHBORS_6: [[i32; 3]; 6] = [
     [1, 0, 0],
@@ -76,6 +78,10 @@ pub struct FluidDensePage {
 }
 
 impl FluidDensePage {
+    pub(crate) fn has_active_bricks(&self) -> bool {
+        self.active_bricks.iter().any(|&word| word != 0)
+    }
+
     fn new_empty() -> Self {
         Self {
             coord: [0, 0, 0],
@@ -261,6 +267,7 @@ pub struct FluidManager {
     pub dormant_store: DormantFluidStore,
     pub dirty_chunks: HashSet<ChunkCoordinate>,
     pub active_brick_budget: u32,
+    settled_bricks: HashSet<(ChunkCoordinate, usize)>,
     revision_counter: u64,
     brick_cursor: usize,
     audit_cursor: usize,
@@ -291,6 +298,7 @@ impl FluidManager {
             dormant_store: DormantFluidStore::default(),
             dirty_chunks: HashSet::new(),
             active_brick_budget,
+            settled_bricks: HashSet::new(),
             revision_counter: 1,
             brick_cursor: 0,
             audit_cursor: 0,
@@ -318,10 +326,59 @@ impl FluidManager {
     pub fn has_active_dense_pages(&self) -> bool {
         self.chunks.values().any(|storage| match storage {
             FluidChunkStorage::Dense(idx) => {
-                self.pages[*idx].active_bricks.iter().any(|&word| word != 0)
+                self.pages[*idx].has_active_bricks()
             }
             _ => false,
         })
+    }
+
+    pub(crate) fn is_brick_active(&self, world_voxel: [i32; 3]) -> bool {
+        let (coord, local) = fluid_chunk_and_local(world_voxel);
+        let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord) else {
+            return false;
+        };
+        let brick = fluid_brick_index(local[0], local[1], local[2]);
+        (self.pages[*page_index].active_bricks[brick >> 5] >> (brick & 31)) & 1 != 0
+    }
+
+    pub(crate) fn take_settled_water_cells(&mut self) -> Vec<[i32; 3]> {
+        let mut cells = Vec::new();
+        for (coord, brick) in std::mem::take(&mut self.settled_bricks) {
+            let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord) else {
+                continue;
+            };
+            let page = &self.pages[*page_index];
+            let base = [(brick & 7) * 4, (brick >> 6) * 2, ((brick >> 3) & 7) * 4];
+            for offset in 0..32usize {
+                let local = [
+                    base[0] + (offset & 3),
+                    base[1] + (offset >> 4),
+                    base[2] + ((offset >> 2) & 3),
+                ];
+                if page.mass[fluid_local_index(local[0], local[1], local[2])] > 0 {
+                    cells.push([
+                        coord[0] * CHUNK_SIZE + local[0] as i32,
+                        coord[1] * CHUNK_SIZE + local[1] as i32,
+                        coord[2] * CHUNK_SIZE + local[2] as i32,
+                    ]);
+                }
+            }
+        }
+        cells
+    }
+
+    pub(crate) fn set_resting_mass(&mut self, world_voxel: [i32; 3], fluid_id: u8, mass: i32) {
+        let (coord, local) = fluid_chunk_and_local(world_voxel);
+        let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord).copied() else {
+            return;
+        };
+        let index = fluid_local_index(local[0], local[1], local[2]);
+        let page = &mut self.pages[page_index];
+        page.mass[index] = mass.clamp(0, FLUID_MASS_HARD_CAP as i32) as u16;
+        page.fluid_id[index] = if mass > 0 { fluid_id } else { 0 };
+        page.flow_xz[index] = [0, 0];
+        page.drain_dist[index] = FLUID_DRAIN_NONE;
+        self.mark_dirty(coord, page_index);
     }
 
     pub fn take_dirty_chunks(&mut self, max_count: usize) -> Vec<ChunkCoordinate> {
@@ -352,15 +409,14 @@ impl FluidManager {
         }
     }
 
-    pub fn hydrate_chunk_from_hydrology<S, F>(
+    pub(crate) fn hydrate_chunk_from_generation<F>(
         &mut self,
         coord: ChunkCoordinate,
-        sample_water: &mut S,
+        generated_water: &GeneratedWater,
         is_solid: &F,
         bodies: &mut crate::voxel_fluid_bodies::WaterBodyRegistry,
     ) -> bool
     where
-        S: FnMut(i32, i32) -> Option<(i32, i32, u8, u8, bool)>,
         F: Fn([i32; 3]) -> bool,
     {
         if matches!(
@@ -376,71 +432,39 @@ impl FluidManager {
         let origin_y = coord[1] * CHUNK_SIZE;
         let origin_z = coord[2] * CHUNK_SIZE;
 
-        let mut columns = [(0i32, 0u8, 0u8, false); 1024];
-        let mut any_exact_wet = false;
-        let mut any_ocean = false;
-        for lx in 0..CHUNK_SIZE as usize {
-            for lz in 0..CHUNK_SIZE as usize {
-                if let Some((surface_y, _bed_y, water_kind, fluid_id, is_exact)) =
-                    sample_water(origin_x + lx as i32, origin_z + lz as i32)
-                    && surface_y > origin_y
-                {
-                    columns[lx | (lz << 5)] = (surface_y, water_kind, fluid_id, is_exact);
-                    if is_exact {
-                        any_exact_wet = true;
-                        if water_kind == crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN {
-                            any_ocean = true;
-                        }
-                    }
-                }
-            }
-        }
-        if !any_exact_wet {
-            return false;
-        }
-
-        let mut visited = vec![false; CHUNK_VOXEL_COUNT];
-        let mut queue: VecDeque<(usize, usize, usize, i32, u8, u8)> = VecDeque::new();
-        for lx in 0..CHUNK_SIZE as usize {
-            for lz in 0..CHUNK_SIZE as usize {
-                let (surface_y, water_kind, fluid_id, is_exact) = columns[lx | (lz << 5)];
-                if !is_exact || water_kind == 0 {
+        let mut wet_cells = Vec::new();
+        let mut has_ocean = false;
+        for local_x in 0..CHUNK_SIZE {
+            for local_z in 0..CHUNK_SIZE {
+                let Some(column) =
+                    generated_water.column_at(origin_x + local_x, origin_z + local_z)
+                else {
                     continue;
-                }
-                let max_ly = (surface_y - 1 - origin_y).min(CHUNK_SIZE - 1);
-                if max_ly < 0 {
-                    continue;
-                }
-                for ly in 0..=max_ly as usize {
-                    let world = [
-                        origin_x + lx as i32,
-                        origin_y + ly as i32,
-                        origin_z + lz as i32,
-                    ];
-                    if is_solid(world) {
+                };
+                for local_y in 0..CHUNK_SIZE {
+                    let mass = column.mass_at(origin_y + local_y);
+                    let world = [origin_x + local_x, origin_y + local_y, origin_z + local_z];
+                    if mass == 0 || is_solid(world) {
                         continue;
                     }
-                    let idx = fluid_local_index(lx, ly, lz);
-                    if !visited[idx] {
-                        visited[idx] = true;
-                        queue.push_back((lx, ly, lz, surface_y, water_kind, fluid_id));
-                    }
+                    has_ocean |= column.is_ocean;
+                    wet_cells.push(([local_x, local_y, local_z], mass, column.is_ocean));
                 }
             }
         }
-        if queue.is_empty() {
+        if wet_cells.is_empty() {
             return false;
         }
 
         let Some(page_index) = self.ensure_dense_page(coord) else {
             return false;
         };
-        let ocean_body_id = if any_ocean {
+        let ocean_body_id = if has_ocean {
             bodies
                 .bodies
                 .iter()
-                .find_map(|(&id, b)| b.is_open_ocean.then_some(id))
-                .unwrap_or_else(|| bodies.allocate_body(1, true))
+                .find_map(|(&id, body)| body.is_open_ocean.then_some(id))
+                .unwrap_or_else(|| bodies.allocate_body(GENERATED_WATER_FLUID_ID, true))
         } else {
             0
         };
@@ -450,48 +474,20 @@ impl FluidManager {
         } else {
             0
         };
-
-        while let Some((lx, ly, lz, surface_y, water_kind, fluid_id)) = queue.pop_front() {
-            let idx = fluid_local_index(lx, ly, lz);
-            let world_y = origin_y + ly as i32;
-            let head_mass = (surface_y - 1 - world_y).max(0) * FLUID_MASS_UNIT as i32;
-            page.fluid_id[idx] = fluid_id;
-            page.mass[idx] = hydrostatic_mass(head_mass) as u16;
-            page.drain_dist[idx] = FLUID_DRAIN_NONE;
-            if water_kind == crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN {
-                page.local_body_id[idx] = local_ocean_body;
-                if lx == 0
-                    || lz == 0
-                    || lx == (CHUNK_SIZE - 1) as usize
-                    || lz == (CHUNK_SIZE - 1) as usize
-                {
-                    page.boundary_flags[idx] |= FLUID_BOUNDARY_OCEAN;
+        for (local, mass, is_ocean) in wet_cells {
+            let index =
+                fluid_local_index(local[0] as usize, local[1] as usize, local[2] as usize);
+            page.fluid_id[index] = GENERATED_WATER_FLUID_ID;
+            page.mass[index] = mass;
+            page.drain_dist[index] = FLUID_DRAIN_NONE;
+            if is_ocean {
+                page.local_body_id[index] = local_ocean_body;
+                let is_chunk_side = [local[0], local[2]]
+                    .iter()
+                    .any(|&axis| axis == 0 || axis == CHUNK_SIZE - 1);
+                if is_chunk_side {
+                    page.boundary_flags[index] |= FLUID_BOUNDARY_OCEAN;
                 }
-            }
-            for offset in CARDINAL_NEIGHBORS_6 {
-                let nx = lx as i32 + offset[0];
-                let ny = ly as i32 + offset[1];
-                let nz = lz as i32 + offset[2];
-                if nx < 0 || ny < 0 || nz < 0 || nx >= CHUNK_SIZE || ny >= CHUNK_SIZE || nz >= CHUNK_SIZE {
-                    continue;
-                }
-                let nux = nx as usize;
-                let nuy = ny as usize;
-                let nuz = nz as usize;
-                let nidx = fluid_local_index(nux, nuy, nuz);
-                if visited[nidx] {
-                    continue;
-                }
-                let (nsurf, nkind, _, _) = columns[nux | (nuz << 5)];
-                if nkind == 0 || origin_y + ny >= surface_y.min(nsurf) {
-                    continue;
-                }
-                let nworld = [origin_x + nx, origin_y + ny, origin_z + nz];
-                if is_solid(nworld) {
-                    continue;
-                }
-                visited[nidx] = true;
-                queue.push_back((nux, nuy, nuz, surface_y, water_kind, fluid_id));
             }
         }
         self.mark_dirty(coord, page_index);
@@ -1695,6 +1691,7 @@ impl FluidManager {
                 page_mut.sleep_counter[brick] = count;
                 if count >= FLUID_SLEEP_TICKS {
                     page_mut.active_bricks[brick >> 5] &= !(1u32 << (brick & 31));
+                    self.settled_bricks.insert((page_mut.coord, brick));
                 }
             }
         }
@@ -2247,9 +2244,10 @@ mod tests {
             manager.step_simulation(|p| p[1] < 4);
         }
         assert_eq!(manager.chunks.get(&[0, 0, 0]), Some(&FluidChunkStorage::Drained));
-        let hydrated = manager.hydrate_chunk_from_hydrology(
+        let generated_water = GeneratedWater::uniform([0, 0], 0, 8);
+        let hydrated = manager.hydrate_chunk_from_generation(
             [0, 0, 0],
-            &mut |_, _| Some((8, 1, crate::voxel_hydrology::HYDRO_WATER_KIND_LAKE, 1, true)),
+            &generated_water,
             &|p| p[1] < 1,
             &mut bodies,
         );
@@ -2427,7 +2425,9 @@ impl FluidManager {
             .chunks
             .iter()
             .filter_map(|(&coord, storage)| match storage {
-                FluidChunkStorage::Dense(_) => Some(coord),
+                FluidChunkStorage::Dense(index) if self.pages[*index].has_active_bricks() => {
+                    Some(coord)
+                }
                 _ => None,
             })
             .collect();

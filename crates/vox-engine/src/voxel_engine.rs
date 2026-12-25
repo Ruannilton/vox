@@ -7,12 +7,15 @@ use std::time::Instant;
 use ash::vk;
 use parking_lot::{Condvar, Mutex, RwLock};
 use tracing::info;
+use vox_vpack::worldgen_column_topographic_cpu;
 
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
+use crate::voxel_fluid_worker::GeneratedWaterSource;
 use crate::voxel_gpu::VoxelGpu;
+use crate::voxel_hydrology::HydroTile;
 use crate::voxel_lod::CoarseLodManager;
 use crate::voxel_mirror::{MirrorManager, VoxelSample};
 use crate::voxel_multiblock::{MultiblockAssetsView, MultiblockRegistry};
@@ -591,11 +594,10 @@ impl VoxelEngine {
             Some(crate::voxel_fluid_worker::spawn_fluid_worker(
                 Arc::clone(&shared.fluid_bridge),
                 Arc::clone(&shared.mirror),
-                voxel_gpu.prewarmed_hydro_tiles.clone(),
+                generated_water_source(assets, &voxel_gpu.prewarmed_hydro_tiles),
                 config.fluid_max_dense_pages as usize,
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
-                assets.biomes.globals.sea_level.round() as i32,
             ))
         } else {
             None
@@ -1005,6 +1007,29 @@ pub(crate) fn full_unlink_slot_neighbors(
         }
     }
     state.slot_neighbors[slot_index as usize] = [NEIGHBOR_SLOT_INVALID; 6];
+}
+
+fn generated_water_source(
+    assets: &VoxelAssets,
+    hydrology_tiles: &[Arc<HydroTile>],
+) -> GeneratedWaterSource {
+    let biomes = assets.biomes.clone();
+    let compiled_noise_graphs = assets.compiled_noise_graphs.clone();
+    GeneratedWaterSource {
+        hydrology_tiles: hydrology_tiles.to_vec(),
+        sea_level: biomes.globals.sea_level.round() as i32,
+        sample_height: Box::new(move |world_x, world_z| {
+            let (height, _, _) = worldgen_column_topographic_cpu(
+                biomes.globals,
+                &biomes.biomes,
+                &biomes.layers,
+                &compiled_noise_graphs,
+                world_x,
+                world_z,
+            );
+            height as i32
+        }),
+    }
 }
 
 pub(crate) fn light_grid_publish(

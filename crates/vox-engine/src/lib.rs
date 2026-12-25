@@ -54,6 +54,7 @@ pub mod voxel_multiblock;
 pub mod voxel_rt;
 pub mod voxel_surface_cache;
 pub mod voxel_types;
+pub(crate) mod voxel_water_settlement;
 pub mod voxel_worker;
 pub mod vulkan;
 pub mod wasm_aot_cache;

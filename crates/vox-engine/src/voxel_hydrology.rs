@@ -208,63 +208,6 @@ impl HydrologyCache {
         self.insert(tile.region_coord, tile);
     }
 
-    pub fn sample_water_for_hydration(
-        &mut self,
-        world_x: i32,
-        world_z: i32,
-    ) -> Option<(i32, i32, u8, u8, bool)> {
-        if let Some(exact) = self.sample_world(world_x, world_z) {
-            let kind = exact.water_kind();
-            if kind != HYDRO_WATER_KIND_DRY {
-                return Some((
-                    exact.water_surface_y as i32,
-                    exact.river_bed_y as i32,
-                    kind,
-                    exact.fluid_id.max(1),
-                    true,
-                ));
-            }
-        }
-        let fx = (world_x as f32 + 0.5) * 0.25 - 0.5;
-        let fz = (world_z as f32 + 0.5) * 0.25 - 0.5;
-        let bx = fx.floor() as i32;
-        let bz = fz.floor() as i32;
-        let tx = fx - bx as f32;
-        let tz = fz - bz as f32;
-        let mut wet_weight = 0.0f32;
-        let mut best_weight = 0.0f32;
-        let mut best_sample = None;
-        for dz in 0..=1 {
-            for dx in 0..=1 {
-                let sx = (bx + dx) * 4 + 2;
-                let sz = (bz + dz) * 4 + 2;
-                if let Some(sample) = self.sample_world(sx, sz) {
-                    let kind = sample.water_kind();
-                    if kind != HYDRO_WATER_KIND_DRY {
-                        let w = if dx == 0 { 1.0 - tx } else { tx }
-                            * if dz == 0 { 1.0 - tz } else { tz };
-                        wet_weight += w;
-                        if w > best_weight {
-                            best_weight = w;
-                            best_sample = Some((
-                                sample.water_surface_y as i32,
-                                sample.river_bed_y as i32,
-                                kind,
-                                sample.fluid_id.max(1),
-                                false,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        if wet_weight >= 0.55 {
-            best_sample
-        } else {
-            None
-        }
-    }
-
     fn insert(&mut self, region_coord: [i32; 2], tile: Arc<HydroTile>) {
         if self.entries.contains_key(&region_coord) {
             self.entries.insert(region_coord, tile);
@@ -288,6 +231,83 @@ impl HydrologyCache {
         }
         self.lru_order.push_back(region_coord);
     }
+}
+
+pub(crate) fn sample_generated_water(
+    world_x: i32,
+    world_z: i32,
+    mut sample_tile: impl FnMut(i32, i32) -> Option<HydroTileSample>,
+) -> Option<(i32, i32, u8, u8, bool)> {
+    if let Some(exact) = sample_tile(world_x, world_z) {
+        let kind = exact.water_kind();
+        if kind != HYDRO_WATER_KIND_DRY {
+            return Some((
+                exact.water_surface_y as i32,
+                exact.river_bed_y as i32,
+                kind,
+                exact.fluid_id.max(1),
+                true,
+            ));
+        }
+    }
+    let mut wet_weight = 0.0f32;
+    let mut best_weight = 0.0f32;
+    let mut best_sample = None;
+    for (sample_x, sample_z, weight) in bilinear_tile_samples(world_x, world_z) {
+        let Some(sample) = sample_tile(sample_x, sample_z) else {
+            continue;
+        };
+        let kind = sample.water_kind();
+        if kind == HYDRO_WATER_KIND_DRY {
+            continue;
+        }
+        wet_weight += weight;
+        if weight > best_weight {
+            best_weight = weight;
+            best_sample = Some((
+                sample.water_surface_y as i32,
+                sample.river_bed_y as i32,
+                kind,
+                sample.fluid_id.max(1),
+                false,
+            ));
+        }
+    }
+    if wet_weight >= 0.55 {
+        best_sample
+    } else {
+        None
+    }
+}
+
+pub(crate) fn carve_generated_height(
+    world_x: i32,
+    world_z: i32,
+    column_height: i32,
+    mut sample_tile: impl FnMut(i32, i32) -> Option<HydroTileSample>,
+) -> i32 {
+    let mut carve_weight = 0.0f32;
+    let mut weighted_bed = 0.0f32;
+    for (sample_x, sample_z, weight) in bilinear_tile_samples(world_x, world_z) {
+        if let Some(sample) = sample_tile(sample_x, sample_z)
+            && matches!(
+                sample.water_kind(),
+                HYDRO_WATER_KIND_LAKE | HYDRO_WATER_KIND_RIVER
+            )
+        {
+            carve_weight += weight;
+            weighted_bed += weight * sample.river_bed_y as f32;
+        }
+    }
+    if carve_weight <= 0.05 {
+        return column_height;
+    }
+    let average_bed = weighted_bed / carve_weight;
+    let ramp = ((carve_weight - 0.05) / 0.75).clamp(0.0, 1.0);
+    let blend = ramp * ramp * (3.0 - 2.0 * ramp);
+    let original = column_height as f32;
+    let carved = original + (original.min(average_bed) - original) * blend;
+    (carved.round_ties_even() as i32).max(1)
 }
 
 pub fn hydrology_region_coord(world_x: i32, world_z: i32) -> [i32; 2] {
@@ -454,6 +474,23 @@ where
         springs,
         revision,
     }
+}
+
+fn bilinear_tile_samples(world_x: i32, world_z: i32) -> [(i32, i32, f32); 4] {
+    let tile_x = (world_x as f32 + 0.5) * 0.25 - 0.5;
+    let tile_z = (world_z as f32 + 0.5) * 0.25 - 0.5;
+    let base_x = tile_x.floor();
+    let base_z = tile_z.floor();
+    let blend_x = tile_x - base_x;
+    let blend_z = tile_z - base_z;
+    let sample_x = base_x as i32 * 4 + 2;
+    let sample_z = base_z as i32 * 4 + 2;
+    [
+        (sample_x, sample_z, (1.0 - blend_x) * (1.0 - blend_z)),
+        (sample_x + 4, sample_z, blend_x * (1.0 - blend_z)),
+        (sample_x, sample_z + 4, (1.0 - blend_x) * blend_z),
+        (sample_x + 4, sample_z + 4, blend_x * blend_z),
+    ]
 }
 
 fn seed_inland_lake_bowls(region_coord: [i32; 2], heights: &mut [i32], sea_level: i32) {

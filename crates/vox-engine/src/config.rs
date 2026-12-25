@@ -1236,7 +1236,12 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
             * 4;
         let micro_ring_bytes = (configuration.fluid_micro_particle_capacity as u64) * 32;
         let hydrology_tiles_bytes = 16 * 128 * 128 * 8;
-        meso_pool_bytes + meso_wq_bytes + micro_ring_bytes + hydrology_tiles_bytes
+        let settled_surfaces_bytes = crate::voxel_fluid_gpu::SETTLED_SURFACES_BYTES;
+        meso_pool_bytes
+            + meso_wq_bytes
+            + micro_ring_bytes
+            + hydrology_tiles_bytes
+            + settled_surfaces_bytes
     } else {
         0
     };

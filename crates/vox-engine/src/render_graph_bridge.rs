@@ -42,6 +42,8 @@ use crate::voxel_types::{
 use crate::vulkan::{GpuContext, GpuImage, submit_one_time_graphics};
 
 const HIZ_REJECTED_INDIRECT_X_WORD: usize = 1;
+const FLUID_MACRO_FINE_GRID_SIDE: u32 = 13;
+const FLUID_MACRO_GROUPS_PER_CHUNK: u32 = 16;
 
 pub const TELEMETRY_TAG_NONE: u32 = 0;
 pub const TELEMETRY_TAG_APPLY_EDITS: u32 = 1;
@@ -5295,8 +5297,15 @@ fn record_fluid_pass(
                 vk::PipelineBindPoint::GRAPHICS,
                 voxel_gpu.fluid_macro_mesh_pipeline,
             );
-            gpu.mesh_shader_loader
-                .cmd_draw_mesh_tasks(command_buffer, macro_tile_count, 1, 1);
+            let fine_group_count = FLUID_MACRO_FINE_GRID_SIDE
+                * FLUID_MACRO_FINE_GRID_SIDE
+                * FLUID_MACRO_GROUPS_PER_CHUNK;
+            gpu.mesh_shader_loader.cmd_draw_mesh_tasks(
+                command_buffer,
+                macro_tile_count + fine_group_count,
+                1,
+                1,
+            );
         }
         if active_meso_slots > 0 && voxel_gpu.fluid_meso_mesh_pipeline != vk::Pipeline::null() {
             device.cmd_bind_pipeline(

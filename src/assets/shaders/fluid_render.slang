@@ -22,6 +22,16 @@ static const float FLUID_SKY_REFLECTION_SCALE = 0.35;
 static const float FLUID_DEEP_TINT_SCALE = 0.6;
 static const float3 FLUID_FOAM_COLOR = float3(0.45, 0.88, 0.96);
 
+static const float FLUID_FULL_CELL_HEIGHT = 0.88;
+static const float MACRO_FINE_DISTANCE = 192.0;
+static const uint  MACRO_CELLS_PER_SIDE = 8u;
+static const uint  MACRO_CELL_COUNT = 64u;
+static const uint  MACRO_GROUPS_PER_SIDE = 4u;
+static const int   MACRO_FINE_CHUNK_RADIUS = 6;
+static const uint  GENERATED_WATER_FLUID_ID = 1u;
+static const uint  SETTLED_LEVELS_PER_VOXEL = 64u;
+static const uint  SETTLED_LEVEL_MASK = 0x7FFFu; // bits 0..14 = nivel em 1/64 de voxel | bit 15 = oceano
+
 static const float BAYER_4X4[16] = {
     0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
    12.0 / 16.0,  4.0 / 16.0, 14.0 / 16.0,  6.0 / 16.0,
@@ -29,57 +39,57 @@ static const float BAYER_4X4[16] = {
    15.0 / 16.0,  7.0 / 16.0, 13.0 / 16.0,  5.0 / 16.0
 };
 
-bool fluid_sample_hydrology_tile(int world_x, int world_z, out HydroTileSample out_sample) {
-    out_sample.packed_heights = 0u;
-    out_sample.packed_flow_meta = 0u;
-    uint64_t header_addr = biome_globals[0].hydrology_table_address;
-    if (header_addr == 0ull) return false;
-    HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
-    if (header.region_size == 0u || header.tile_res == 0u) return false;
-    int rsize = int(header.region_size);
-    int rx = (world_x >= 0) ? (world_x / rsize) : ((world_x - rsize + 1) / rsize);
-    int rz = (world_z >= 0) ? (world_z / rsize) : ((world_z - rsize + 1) / rsize);
+int fluid_region_of(int world_axis, int region_size) {
+    return (world_axis >= 0) ? (world_axis / region_size) : ((world_axis - region_size + 1) / region_size);
+}
+
+uint fluid_lookup_region_tile(HydrologyTableHeader* header, int rx, int rz) {
     uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
     HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
     for (uint probe = 0u; probe < 32u; probe++) {
         HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
-        if (s.tile_index == 0xFFFFFFFFu) return false;
-        if (s.region_x == rx && s.region_z == rz) {
-            int lx = clamp(world_x - rx * rsize, 0, rsize - 1);
-            int lz = clamp(world_z - rz * rsize, 0, rsize - 1);
-            uint tx = uint(lx * int(header.tile_res) / rsize);
-            uint tz = uint(lz * int(header.tile_res) / rsize);
-            HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
-            uint tile_offset = s.tile_index * header.tile_res * header.tile_res;
-            out_sample = tiles[tile_offset + tx + tz * header.tile_res];
-            return true;
-        }
+        if (s.tile_index == 0xFFFFFFFFu) return 0xFFFFFFFFu;
+        if (s.region_x == rx && s.region_z == rz) return s.tile_index;
     }
-    return false;
+    return 0xFFFFFFFFu;
+}
+
+uint settled_surface_in_tile(uint tile_index, int region_size, int world_x, int world_z) {
+    uint16_t* surfaces = (uint16_t*)fluid_globals_ptr().settled_surfaces_address;
+    uint side = uint(region_size);
+    uint local_x = uint(world_x - fluid_region_of(world_x, region_size) * region_size);
+    uint local_z = uint(world_z - fluid_region_of(world_z, region_size) * region_size);
+    return uint(surfaces[tile_index * side * side + local_x + local_z * side]);
+}
+
+uint settled_surface_level(int world_x, int world_z) {
+    uint64_t header_addr = biome_globals[0].hydrology_table_address;
+    if (header_addr == 0ull || fluid_globals_ptr().settled_surfaces_address == 0ull) return 0u;
+    HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
+    int region_size = int(header.region_size);
+    if (region_size == 0) return 0u;
+    uint tile_index = fluid_lookup_region_tile(
+        header,
+        fluid_region_of(world_x, region_size),
+        fluid_region_of(world_z, region_size)
+    );
+    if (tile_index == 0xFFFFFFFFu) return 0u;
+    return settled_surface_in_tile(tile_index, region_size, world_x, world_z) & SETTLED_LEVEL_MASK;
+}
+
+float settled_surface_height(uint level) {
+    uint cell_y = (level - 1u) / SETTLED_LEVELS_PER_VOXEL;
+    float fill = float(level - cell_y * SETTLED_LEVELS_PER_VOXEL) / float(SETTLED_LEVELS_PER_VOXEL);
+    return float(cell_y) + fill * FLUID_FULL_CELL_HEIGHT;
 }
 
 bool eval_macro_water_column(int world_x, int world_z, out float surface_y, out float2 flow_xz, out uint fluid_id) {
-    HydroTileSample s;
-    if (fluid_sample_hydrology_tile(world_x, world_z, s)) {
-        uint kind = (s.packed_flow_meta >> 16u) & 3u;
-        if (kind == 0u) {
-            surface_y = 0.0;
-            flow_xz = float2(0.0);
-            fluid_id = 0u;
-            return false;
-        }
-        int surf_i = int(s.packed_heights) >> 16;
-        surface_y = float(surf_i) - 0.12;
-        int fx = (int(s.packed_flow_meta << 24u)) >> 24;
-        int fz = (int(s.packed_flow_meta << 16u)) >> 24;
-        flow_xz = float2(float(fx) / 100.0, float(fz) / 100.0);
-        fluid_id = max((s.packed_flow_meta >> 24u) & 0xFFu, 1u);
-        return true;
-    }
-    surface_y = 0.0;
+    uint level = settled_surface_level(world_x, world_z);
+    bool has_water = level != 0u;
+    surface_y = has_water ? settled_surface_height(level) : 0.0;
     flow_xz = float2(0.0);
-    fluid_id = 0u;
-    return false;
+    fluid_id = has_water ? GENERATED_WATER_FLUID_ID : 0u;
+    return has_water;
 }
 
 float fluid_wboit_weight(float view_distance, float alpha) {
@@ -172,14 +182,11 @@ uint meso_sample_packed(uint* cell_pool, MacroWaterChunkDesc desc, int3 p) {
         return cell_pool[slot * 32768u + gpu_idx];
     }
     int3 world_nb = desc.chunk_world_origin + p;
-    float macro_surf_y = 0.0;
-    float2 macro_flow = float2(0.0);
-    uint macro_fid = 0u;
-    if (eval_macro_water_column(world_nb.x, world_nb.z, macro_surf_y, macro_flow, macro_fid)
-        && float(world_nb.y) < macro_surf_y) {
-        return macro_fid | (255u << 8u);
-    }
-    return 0u;
+    int level_above_floor = int(settled_surface_level(world_nb.x, world_nb.z))
+        - world_nb.y * int(SETTLED_LEVELS_PER_VOXEL);
+    if (level_above_floor <= 0) return 0u;
+    uint visual_level = min(uint(level_above_floor), SETTLED_LEVELS_PER_VOXEL) * 255u / SETTLED_LEVELS_PER_VOXEL;
+    return GENERATED_WATER_FLUID_ID | (visual_level << 8u);
 }
 
 bool meso_has_fluid_neighbor(uint* cell_pool, MacroWaterChunkDesc desc, int3 p) {
@@ -208,7 +215,7 @@ float meso_corner_top_height(uint* cell_pool, MacroWaterChunkDesc desc, int3 p, 
             }
         }
     }
-    return (count > 0.0 ? (sum / count) : meso_cell_level(cell_pool, desc, p)) * 0.88;
+    return (count > 0.0 ? (sum / count) : meso_cell_level(cell_pool, desc, p)) * FLUID_FULL_CELL_HEIGHT;
 }
 
 void emit_meso_face(
@@ -396,81 +403,42 @@ void build_fluid_mesh(
     }
 }
 
-groupshared uint  shared_region_tile[4];
-groupshared int   shared_rx0;
-groupshared int   shared_rz0;
-groupshared int   shared_rx1;
-groupshared int   shared_rz1;
-groupshared bool  shared_macro_has_water[81];
-groupshared bool  shared_macro_is_ocean[81];
-groupshared float shared_macro_surface_y[81];
-groupshared float shared_macro_flow_x[81];
-groupshared float shared_macro_flow_z[81];
-groupshared uint  shared_macro_fluid_id[81];
-groupshared uint  shared_any_water;
-groupshared uint  shared_all_ocean;
-groupshared float shared_min_y;
-groupshared float shared_max_y;
-groupshared uint  shared_quad_list[64];
-groupshared uint  shared_quad_count;
+groupshared uint shared_tile_index;
+groupshared uint shared_simulated_layers;
+groupshared uint shared_ocean_cells;
+groupshared uint shared_cell_levels[MACRO_CELL_COUNT];
+groupshared uint shared_quad_cells[MACRO_CELL_COUNT];
+groupshared uint shared_quad_count;
+groupshared uint shared_cells_per_quad;
 
-uint fluid_lookup_region_tile(HydrologyTableHeader* header, int rx, int rz) {
-    uint slot_idx = ((uint(rx) * 0x9E3779B9u) ^ (uint(rz) * 0x85EBCA6Bu)) & header.slot_mask;
-    HydrologyTableSlot* slots = (HydrologyTableSlot*)header.slots_address;
-    for (uint probe = 0u; probe < 32u; probe++) {
-        HydrologyTableSlot s = slots[(slot_idx + probe) & header.slot_mask];
-        if (s.tile_index == 0xFFFFFFFFu) return 0xFFFFFFFFu;
-        if (s.region_x == rx && s.region_z == rz) return s.tile_index;
-    }
-    return 0xFFFFFFFFu;
+uint chunk_layer_bit(int chunk_y) {
+    return 1u << uint(clamp(chunk_y, 0, 31)); // bit n = camada vertical de chunk n
 }
 
-void fluid_sample_macro_vertex(
-    HydrologyTableHeader* header,
-    int wx,
-    int wz,
-    out bool has_water,
-    out bool is_ocean,
-    out float surface_y,
-    out float2 flow_xz,
-    out uint fluid_id
+void emit_macro_quad(
+    uint quad_index,
+    float2 quad_min,
+    float quad_size,
+    float surface_y,
+    OutputVertices<FluidVertex, 256> verts,
+    OutputIndices<uint3, 128> tris
 ) {
-    int rsize = int(header.region_size);
-    int rx = (wx >= 0) ? (wx / rsize) : ((wx - rsize + 1) / rsize);
-    int rz = (wz >= 0) ? (wz / rsize) : ((wz - rsize + 1) / rsize);
-    uint corner = ((rx != shared_rx0) ? 1u : 0u) + ((rz != shared_rz0) ? 2u : 0u);
-    uint tile_idx = shared_region_tile[corner];
-    if (tile_idx == 0xFFFFFFFFu) {
-        has_water = false;
-        is_ocean = false;
-        surface_y = 0.0;
-        flow_xz = float2(0.0);
-        fluid_id = 0u;
-        return;
+    uint v_base = quad_index * 4u;
+    [unroll]
+    for (uint corner = 0u; corner < 4u; corner++) {
+        float2 offset = float2(float(corner & 1u), float(corner >> 1u)) * quad_size;
+        FluidVertex v;
+        v.world_position = float3(quad_min.x + offset.x, surface_y, quad_min.y + offset.y);
+        v.clip_position = mul(push_constants.view_projection_matrix, float4(v.world_position, 1.0));
+        v.normal = float3(0.0, 1.0, 0.0);
+        v.flow_xz = float2(0.0);
+        v.fluid_id = GENERATED_WATER_FLUID_ID;
+        v.transition_flags = 0u;
+        v.transition_param = 1.0;
+        verts[v_base + corner] = v;
     }
-    int lx = clamp(wx - rx * rsize, 0, rsize - 1);
-    int lz = clamp(wz - rz * rsize, 0, rsize - 1);
-    uint tx = uint(lx * int(header.tile_res) / rsize);
-    uint tz = uint(lz * int(header.tile_res) / rsize);
-    HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
-    HydroTileSample s = tiles[tile_idx * header.tile_res * header.tile_res + tx + tz * header.tile_res];
-    uint kind = (s.packed_flow_meta >> 16u) & 3u;
-    if (kind == 0u) {
-        has_water = false;
-        is_ocean = false;
-        surface_y = 0.0;
-        flow_xz = float2(0.0);
-        fluid_id = 1u;
-        return;
-    }
-    has_water = true;
-    is_ocean = (kind == 1u);
-    int surf_i = int(s.packed_heights) >> 16;
-    surface_y = float(surf_i) - 0.12;
-    int fx = (int(s.packed_flow_meta << 24u)) >> 24;
-    int fz = (int(s.packed_flow_meta << 16u)) >> 24;
-    flow_xz = float2(float(fx) / 100.0, float(fz) / 100.0);
-    fluid_id = max((s.packed_flow_meta >> 24u) & 0xFFu, 1u);
+    tris[quad_index * 2u + 0u] = uint3(v_base, v_base + 3u, v_base + 1u);
+    tris[quad_index * 2u + 1u] = uint3(v_base, v_base + 2u, v_base + 3u);
 }
 
 [shader("mesh")]
@@ -479,282 +447,150 @@ void fluid_sample_macro_vertex(
 void build_macro_fluid_mesh(
     uint3 group_id : SV_GroupID,
     uint3 local_id : SV_GroupThreadID,
-    OutputVertices<FluidVertex, 81> verts,
+    OutputVertices<FluidVertex, 256> verts,
     OutputIndices<uint3, 128> tris
 ) {
-    if (rt_globals.fluid_globals_address == 0ull) {
+    uint64_t header_addr = biome_globals[0].hydrology_table_address;
+    if (rt_globals.fluid_globals_address == 0ull || header_addr == 0ull) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
     FluidGlobals* fg = fluid_globals_ptr();
-    uint grid_side = fg.reserved.z;
-    if (grid_side == 0u) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
-    }
-    int grid_origin_cx = int(fg.reserved.x);
-    int grid_origin_cz = int(fg.reserved.y);
-    int tile_cx = grid_origin_cx + int(group_id.x % grid_side);
-    int tile_cz = grid_origin_cz + int(group_id.x / grid_side);
-    int tile_origin_x = tile_cx * CHUNK_SIZE;
-    int tile_origin_z = tile_cz * CHUNK_SIZE;
-
-    uint active_meso_count = fg.counts.x;
-    if (active_meso_count > 0u) {
-        MacroWaterChunkDesc* active_meso = (MacroWaterChunkDesc*)fg.macro_water_chunks_address;
-        for (uint m = 0u; m < active_meso_count; m++) {
-            MacroWaterChunkDesc mdesc = active_meso[m];
-            int mcx = (mdesc.chunk_world_origin.x >= 0)
-                ? (mdesc.chunk_world_origin.x / CHUNK_SIZE)
-                : ((mdesc.chunk_world_origin.x - CHUNK_SIZE + 1) / CHUNK_SIZE);
-            int mcz = (mdesc.chunk_world_origin.z >= 0)
-                ? (mdesc.chunk_world_origin.z / CHUNK_SIZE)
-                : ((mdesc.chunk_world_origin.z - CHUNK_SIZE + 1) / CHUNK_SIZE);
-            if (mcx == tile_cx && mcz == tile_cz) {
-                SetMeshOutputCounts(0u, 0u);
-                return;
-            }
-        }
-    }
-
-    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
-    uint64_t header_addr = biome_globals[0].hydrology_table_address;
-    float sea_y = biome_globals[0].sea_level - 0.12;
-
-    if (local_id.x == 0u) {
-        shared_region_tile[0] = 0xFFFFFFFFu;
-        shared_region_tile[1] = 0xFFFFFFFFu;
-        shared_region_tile[2] = 0xFFFFFFFFu;
-        shared_region_tile[3] = 0xFFFFFFFFu;
-        shared_rx0 = 0;
-        shared_rz0 = 0;
-        shared_rx1 = 0;
-        shared_rz1 = 0;
-        if (header_addr != 0ull) {
-            HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
-            if (header.region_size > 0u && header.tile_res > 0u) {
-                int rsize = int(header.region_size);
-                int rx0 = (tile_origin_x >= 0) ? (tile_origin_x / rsize) : ((tile_origin_x - rsize + 1) / rsize);
-                int rz0 = (tile_origin_z >= 0) ? (tile_origin_z / rsize) : ((tile_origin_z - rsize + 1) / rsize);
-                int max_x = tile_origin_x + CHUNK_SIZE;
-                int max_z = tile_origin_z + CHUNK_SIZE;
-                int rx1 = (max_x >= 0) ? (max_x / rsize) : ((max_x - rsize + 1) / rsize);
-                int rz1 = (max_z >= 0) ? (max_z / rsize) : ((max_z - rsize + 1) / rsize);
-                shared_rx0 = rx0;
-                shared_rz0 = rz0;
-                shared_rx1 = rx1;
-                shared_rz1 = rz1;
-                uint t00 = fluid_lookup_region_tile(header, rx0, rz0);
-                shared_region_tile[0] = t00;
-                shared_region_tile[1] = (rx1 != rx0) ? fluid_lookup_region_tile(header, rx1, rz0) : t00;
-                shared_region_tile[2] = (rz1 != rz0) ? fluid_lookup_region_tile(header, rx0, rz1) : t00;
-                shared_region_tile[3] = (rx1 != rx0 && rz1 != rz0)
-                    ? fluid_lookup_region_tile(header, rx1, rz1)
-                    : ((rx1 != rx0) ? shared_region_tile[1] : shared_region_tile[2]);
-            }
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (header_addr == 0ull
-        || (shared_region_tile[0] == 0xFFFFFFFFu
-            && shared_region_tile[1] == 0xFFFFFFFFu
-            && shared_region_tile[2] == 0xFFFFFFFFu
-            && shared_region_tile[3] == 0xFFFFFFFFu)) {
-        SetMeshOutputCounts(0u, 0u);
-        return;
-    }
-
     HydrologyTableHeader* header = (HydrologyTableHeader*)header_addr;
-    for (uint vi = local_id.x; vi < 81u; vi += 32u) {
-        uint gx = vi % 9u;
-        uint gz = vi / 9u;
-        int wx_i = tile_origin_x + int(gx * 4u);
-        int wz_i = tile_origin_z + int(gz * 4u);
-        bool has_water = false;
-        bool is_ocean = false;
-        float surface_y = 0.0;
-        float2 flow_xz = float2(0.0);
-        uint fluid_id = 1u;
-        fluid_sample_macro_vertex(header, wx_i, wz_i, has_water, is_ocean, surface_y, flow_xz, fluid_id);
-        shared_macro_has_water[vi] = has_water;
-        shared_macro_is_ocean[vi] = is_ocean;
-        shared_macro_surface_y[vi] = surface_y;
-        shared_macro_flow_x[vi] = flow_xz.x;
-        shared_macro_flow_z[vi] = flow_xz.y;
-        shared_macro_fluid_id[vi] = fluid_id;
+    uint grid_side = fg.reserved.z;
+    int region_size = int(header.region_size);
+    if (grid_side == 0u || region_size == 0 || fg.settled_surfaces_address == 0ull) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
     }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (local_id.x == 0u) {
-        uint any_w = 0u;
-        uint all_o = 1u;
-        float min_y = 1e9;
-        float max_y = -1e9;
-        for (uint i = 0u; i < 81u; i++) {
-            if (shared_macro_has_water[i]) {
-                any_w = 1u;
-                min_y = min(min_y, shared_macro_surface_y[i]);
-                max_y = max(max_y, shared_macro_surface_y[i]);
-                if (!shared_macro_is_ocean[i]) all_o = 0u;
-            } else {
-                all_o = 0u;
-            }
-        }
-        shared_any_water = any_w;
-        shared_all_ocean = all_o;
-        shared_min_y = min_y;
-        shared_max_y = max_y;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (shared_any_water == 0u) {
+    uint coarse_group_count = grid_side * grid_side;
+    bool is_fine_group = group_id.x >= coarse_group_count;
+    uint fine_index = group_id.x - coarse_group_count;
+    uint fine_part = fine_index % (MACRO_GROUPS_PER_SIDE * MACRO_GROUPS_PER_SIDE);
+    int fine_chunk = int(fine_index / (MACRO_GROUPS_PER_SIDE * MACRO_GROUPS_PER_SIDE));
+    int fine_grid_side = MACRO_FINE_CHUNK_RADIUS * 2 + 1;
+    int2 grid_min = int2(int(fg.reserved.x), int(fg.reserved.y));
+    int2 camera_chunk = int2(floor(push_constants.camera_position.xz / float(CHUNK_SIZE)));
+    int2 chunk_xz = is_fine_group
+        ? camera_chunk - MACRO_FINE_CHUNK_RADIUS + int2(fine_chunk % fine_grid_side, fine_chunk / fine_grid_side)
+        : grid_min + int2(int(group_id.x % grid_side), int(group_id.x / grid_side));
+    int2 chunk_origin = chunk_xz * CHUNK_SIZE;
+    float2 chunk_center = float2(chunk_origin) + float(CHUNK_SIZE) * 0.5;
+    bool is_fine_chunk = all(chunk_xz >= grid_min)
+        && all(chunk_xz < grid_min + int(grid_side))
+        && length(chunk_center - push_constants.camera_position.xz) < MACRO_FINE_DISTANCE;
+    float4 frustum_planes[6] = frustum_planes_from_vp(push_constants.view_projection_matrix);
+    float3 column_min = float3(float(chunk_origin.x), 0.0, float(chunk_origin.y));
+    float3 column_max = column_min + float3(float(CHUNK_SIZE), 512.0, float(CHUNK_SIZE));
+    if ((is_fine_group && !is_fine_chunk) || aabb_outside_frustum(column_min, column_max, frustum_planes)) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
 
-    float3 bmin = float3(float(tile_origin_x), shared_min_y - 0.5, float(tile_origin_z));
-    float3 bmax = float3(float(tile_origin_x + CHUNK_SIZE), shared_max_y + 0.5, float(tile_origin_z + CHUNK_SIZE));
-    if (aabb_outside_frustum(bmin, bmax, frustum_planes)) {
+    if (local_id.x == 0u) {
+        shared_tile_index = fluid_lookup_region_tile(
+            header,
+            fluid_region_of(chunk_origin.x, region_size),
+            fluid_region_of(chunk_origin.y, region_size)
+        );
+        shared_simulated_layers = 0u;
+        shared_ocean_cells = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (shared_tile_index == 0xFFFFFFFFu) {
         SetMeshOutputCounts(0u, 0u);
         return;
     }
 
-    float time_sec = fg.camera_fluid_state.z;
-    if (shared_all_ocean != 0u) {
-        float2 tile_center = float2(float(tile_origin_x + 16), float(tile_origin_z + 16));
-        float dist = length(tile_center - push_constants.camera_position.xz);
-        if (dist > 192.0) {
-            SetMeshOutputCounts(4u, 2u);
-            if (local_id.x < 4u) {
-                float wx = float(tile_origin_x + int(local_id.x & 1u) * CHUNK_SIZE);
-                float wz = float(tile_origin_z + int(local_id.x >> 1u) * CHUNK_SIZE);
-                float3 wp = float3(wx, sea_y, wz);
-                FluidVertex v;
-                v.world_position = wp;
-                v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
-                v.normal = float3(0.0, 1.0, 0.0);
-                v.flow_xz = float2(0.0);
-                v.fluid_id = 1u;
-                v.transition_flags = 0u;
-                v.transition_param = 0.0;
-                verts[local_id.x] = v;
-            }
-            if (local_id.x == 0u) {
-                tris[0] = uint3(0u, 3u, 1u);
-                tris[1] = uint3(0u, 2u, 3u);
-            }
-            return;
+    MacroWaterChunkDesc* simulated_chunks = (MacroWaterChunkDesc*)fg.macro_water_chunks_address;
+    for (uint index = local_id.x; index < fg.reserved.w; index += 32u) {
+        int3 origin = simulated_chunks[index].chunk_world_origin;
+        if (origin.x == chunk_origin.x && origin.z == chunk_origin.y) {
+            InterlockedOr(shared_simulated_layers, chunk_layer_bit(origin.y / CHUNK_SIZE));
         }
-        SetMeshOutputCounts(25u, 32u);
-        if (local_id.x < 25u) {
-            uint gx = local_id.x % 5u;
-            uint gz = local_id.x / 5u;
-            float wx = float(tile_origin_x + int(gx * 8u));
-            float wz = float(tile_origin_z + int(gz * 8u));
-            float wave = 0.06 * sin(wx * 0.17 + time_sec * 1.4) * cos(wz * 0.13 - time_sec * 1.1);
-            float3 wp = float3(wx, sea_y + wave, wz);
-            FluidVertex v;
-            v.world_position = wp;
-            v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
-            v.normal = normalize(float3(
-                -0.06 * 0.17 * cos(wx * 0.17 + time_sec * 1.4),
-                1.0,
-                0.06 * 0.13 * sin(wz * 0.13 - time_sec * 1.1)
-            ));
-            v.flow_xz = float2(0.0);
-            v.fluid_id = 1u;
-            v.transition_flags = 0u;
-            v.transition_param = 0.0;
-            verts[local_id.x] = v;
+    }
+    HydroTileSample* tiles = (HydroTileSample*)header.tiles_address;
+    int texel_size = region_size / int(header.tile_res);
+    for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {
+        int2 texel = int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE));
+        int2 region = int2(
+            fluid_region_of(chunk_origin.x, region_size),
+            fluid_region_of(chunk_origin.y, region_size)
+        );
+        uint2 tile_texel = uint2((chunk_origin - region * region_size) / texel_size + texel);
+        uint sample_index = tile_texel.x + tile_texel.y * header.tile_res;
+        HydroTileSample generated = tiles[shared_tile_index * header.tile_res * header.tile_res + sample_index];
+        if (((generated.packed_flow_meta >> 16u) & 3u) == 1u) {
+            InterlockedAdd(shared_ocean_cells, 1u);
         }
-        if (local_id.x < 16u) {
-            uint qx = local_id.x % 4u;
-            uint qz = local_id.x / 4u;
-            uint i0 = qz * 5u + qx;
-            uint i1 = i0 + 1u;
-            uint i2 = i0 + 5u;
-            uint i3 = i2 + 1u;
-            tris[local_id.x * 2u + 0u] = uint3(i0, i3, i1);
-            tris[local_id.x * 2u + 1u] = uint3(i0, i2, i3);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    int sea_level = int(round(biome_globals[0].sea_level));
+    bool is_open_ocean = shared_ocean_cells == MACRO_CELL_COUNT
+        && (shared_simulated_layers & chunk_layer_bit((sea_level - 1) / CHUNK_SIZE)) == 0u;
+    if (is_open_ocean) {
+        uint quad_count = is_fine_group ? 0u : 1u;
+        SetMeshOutputCounts(quad_count * 4u, quad_count * 2u);
+        if (quad_count != 0u && local_id.x == 0u) {
+            float sea_y = settled_surface_height(uint(sea_level) * SETTLED_LEVELS_PER_VOXEL);
+            emit_macro_quad(0u, float2(chunk_origin), float(CHUNK_SIZE), sea_y, verts, tris);
         }
         return;
     }
 
-    if (local_id.x == 0u) {
-        for (uint vi = 0u; vi < 81u; vi++) {
-            if (shared_macro_has_water[vi]) continue;
-            int gx = int(vi % 9u);
-            int gz = int(vi / 9u);
-            for (int dz = -1; dz <= 1; dz++) {
-                int nz = gz + dz;
-                if (nz < 0 || nz > 8) continue;
-                bool found = false;
-                for (int dx = -1; dx <= 1; dx++) {
-                    int nx = gx + dx;
-                    if (nx < 0 || nx > 8) continue;
-                    uint ni = uint(nz * 9 + nx);
-                    if (shared_macro_has_water[ni]) {
-                        shared_macro_surface_y[vi] = shared_macro_surface_y[ni];
-                        shared_macro_flow_x[vi] = shared_macro_flow_x[ni];
-                        shared_macro_flow_z[vi] = shared_macro_flow_z[ni];
-                        shared_macro_fluid_id[vi] = shared_macro_fluid_id[ni];
-                        found = true;
-                        break;
-                    }
-                }
-                if (found) break;
-            }
+    if (is_fine_chunk != is_fine_group) {
+        SetMeshOutputCounts(0u, 0u);
+        return;
+    }
+
+    int cell_size = is_fine_group ? 1 : CHUNK_SIZE / int(MACRO_CELLS_PER_SIDE);
+    int2 group_origin = chunk_origin + (is_fine_group
+        ? int2(int(fine_part % MACRO_GROUPS_PER_SIDE), int(fine_part / MACRO_GROUPS_PER_SIDE))
+            * int(MACRO_CELLS_PER_SIDE)
+        : int2(0));
+    for (uint cell = local_id.x; cell < MACRO_CELL_COUNT; cell += 32u) {
+        int2 cell_origin = group_origin
+            + int2(int(cell % MACRO_CELLS_PER_SIDE), int(cell / MACRO_CELLS_PER_SIDE)) * cell_size;
+        uint level = 0u;
+        for (uint corner = 0u; corner < (is_fine_group ? 1u : 4u); corner++) {
+            int2 column = cell_origin + int2(int(corner & 1u), int(corner >> 1u)) * (cell_size - 1);
+            uint surface = settled_surface_in_tile(shared_tile_index, region_size, column.x, column.y);
+            level = max(level, surface & SETTLED_LEVEL_MASK);
         }
-        uint qcount = 0u;
-        for (uint qi = 0u; qi < 64u; qi++) {
-            uint qx = qi % 8u;
-            uint qz = qi / 8u;
-            uint i0 = qz * 9u + qx;
-            if (shared_macro_has_water[i0]
-                || shared_macro_has_water[i0 + 1u]
-                || shared_macro_has_water[i0 + 9u]
-                || shared_macro_has_water[i0 + 10u]) {
-                shared_quad_list[qcount++] = qi;
-            }
+        if (level != 0u) {
+            int chunk_y = int((level - 1u) / SETTLED_LEVELS_PER_VOXEL) / CHUNK_SIZE;
+            if ((shared_simulated_layers & chunk_layer_bit(chunk_y)) != 0u) level = 0u;
         }
-        shared_quad_count = qcount;
+        shared_cell_levels[cell] = level;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    SetMeshOutputCounts(81u, shared_quad_count * 2u);
-    for (uint vi = local_id.x; vi < 81u; vi += 32u) {
-        uint gx = vi % 9u;
-        uint gz = vi / 9u;
-        float wx = float(tile_origin_x + int(gx * 4u));
-        float wz = float(tile_origin_z + int(gz * 4u));
-        float surface_y = shared_macro_surface_y[vi];
-        float wave = 0.05 * sin(wx * 0.17 + time_sec * 1.4) * cos(wz * 0.13 - time_sec * 1.1);
-        float3 wp = float3(wx, surface_y + wave, wz);
-        FluidVertex v;
-        v.world_position = wp;
-        v.clip_position = mul(push_constants.view_projection_matrix, float4(wp, 1.0));
-        v.normal = normalize(float3(
-            -0.05 * 0.17 * cos(wx * 0.17 + time_sec * 1.4),
-            1.0,
-            0.05 * 0.13 * sin(wz * 0.13 - time_sec * 1.1)
-        ));
-        v.flow_xz = float2(shared_macro_flow_x[vi], shared_macro_flow_z[vi]);
-        v.fluid_id = shared_macro_fluid_id[vi];
-        v.transition_flags = 0u;
-        v.transition_param = 1.0;
-        verts[vi] = v;
+    if (local_id.x == 0u) {
+        uint quad_count = 0u;
+        bool is_uniform = shared_cell_levels[0] != 0u;
+        for (uint cell = 0u; cell < MACRO_CELL_COUNT; cell++) {
+            is_uniform = is_uniform && shared_cell_levels[cell] == shared_cell_levels[0];
+            if (shared_cell_levels[cell] != 0u) shared_quad_cells[quad_count++] = cell;
+        }
+        shared_quad_count = is_uniform ? 1u : quad_count;
+        shared_cells_per_quad = is_uniform ? MACRO_CELLS_PER_SIDE : 1u;
     }
-    for (uint idx = local_id.x; idx < shared_quad_count; idx += 32u) {
-        uint qi = shared_quad_list[idx];
-        uint qx = qi % 8u;
-        uint qz = qi / 8u;
-        uint i0 = qz * 9u + qx;
-        uint i1 = i0 + 1u;
-        uint i2 = i0 + 9u;
-        uint i3 = i2 + 1u;
-        tris[idx * 2u + 0u] = uint3(i0, i3, i1);
-        tris[idx * 2u + 1u] = uint3(i0, i2, i3);
+    GroupMemoryBarrierWithGroupSync();
+
+    SetMeshOutputCounts(shared_quad_count * 4u, shared_quad_count * 2u);
+    float quad_size = float(cell_size * int(shared_cells_per_quad));
+    for (uint quad = local_id.x; quad < shared_quad_count; quad += 32u) {
+        uint cell = shared_quad_cells[quad];
+        float2 cell_offset = float2(float(cell % MACRO_CELLS_PER_SIDE), float(cell / MACRO_CELLS_PER_SIDE));
+        emit_macro_quad(
+            quad,
+            float2(group_origin) + cell_offset * float(cell_size),
+            quad_size,
+            settled_surface_height(shared_cell_levels[cell]),
+            verts,
+            tris
+        );
     }
 }
 

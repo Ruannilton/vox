@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-74q2li`
 - **Atualizado em**: 2026-12-25 17:00
 - **Próximo passo**: `FVS-05`, na `main`
-- **Bloqueios e achados**: a água se espalha mais devagar que antes (ver medidas em `FVS-01`), velocidade aprovada pelo Ruan; `EquilibriumPlanRunner::enqueue_seed` não é chamado por ninguém, então vasos comunicantes não nivelam em jogo.
+- **Bloqueios e achados**: a água se espalha mais devagar que antes (ver medidas em `FVS-01`), velocidade aprovada pelo Ruan; vasos comunicantes foram ligados ao jogo em `water-resting-state` (`WRS-01`).
 
 ---
 

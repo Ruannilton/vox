@@ -47,6 +47,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-22 | **Save/serialização persistente de mundo, estruturas e entidades** | Persistir edições E1, estruturas (`pending_chunk_mutations`), voxels dormentes (`DormantVoxelStore`) e mobs/entidades (`DormantEntityStore`) |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
+| BLK-60 | **Leito de rio em degraus** | Escavar o leito em patamares que segurem água, para rios em encosta não virarem poças separadas |
+| BLK-61 | **Água além de 1024 blocos da origem** | Gerar, assentar e enviar à GPU novas regiões hidrológicas conforme o jogador se afasta |
+| BLK-62 | **Nivelamento de lagos com mais de 32.768 células** | Plano de equilíbrio por coluna para corpos grandes, hoje recusados por tamanho |
+| BLK-63 | **Corrida em `realloc` no rastreio de RAM** | `TracingGlobalAllocator::realloc` registra a troca depois de liberar o ponteiro antigo, o que pode gerar `untracked_frees = 1` |
 
 *As Etapas 1 (`mob-ai-core`), 2 (`mob-visual-pipeline`) e 3 (`mob-hybrid-animation` — animação híbrida TRS + stop-motion 3D, ponte IA→Animação, listagem e reprodução de animações + texturas Blockbench 5.0 no `Vox Mod Studio` e ABI WASM) de mobs foram concluídas e validadas em `docs/obsidian/especificacoes/mob-ai-core/`, `docs/obsidian/especificacoes/mob-visual-pipeline/` e `docs/obsidian/especificacoes/mob-hybrid-animation/`.*
 
@@ -56,6 +60,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
 - `dynamic-ecs-authoring` (`DEA-01`..`DEA-18` — implementada e validada nos testes; captura Tracy headless pendente).
+- `water-resting-state` (`WRS-06` — documentação consolidada do sistema de fluidos pendente).
 - `conservative-fluids` (`FLU-01`..`FLU-17` implementadas e validadas em build/testes/SPIR-V; `FLU-18` replay `--full-teardown` + captura Tracy pendente; `ADR-FL1`).
 
 *`modding-standard-suite` (`MSS-01`..`MSS-24` — `.vpack` v10, regras stateless, guards síncronos, `ChunkTicker` de 5 domínios, mobs modulares/aéreos, explosões multi-tick ray-marched, `FuelBurner`/`LightAnimator`, 13 tickers padrão e migração de `mods/core`) foi concluída e validada em `docs/especificacoes/modding-standard-suite/`.*

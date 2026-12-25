@@ -671,7 +671,7 @@ pub struct FluidGlobals {
     pub coarse_fluid_occupancy_pool_address: u64,
     pub coarse_fluid_id_pool_address: u64,
     pub coarse_fluid_work_queue_address: u64,
-    pub padding_address: u64,
+    pub settled_surfaces_address: u64,
     pub camera_fluid_state: [f32; 4],
     pub counts: [u32; 4],
     pub reserved: [u32; 4],

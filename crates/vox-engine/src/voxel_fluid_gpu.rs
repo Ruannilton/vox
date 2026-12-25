@@ -1,15 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
+use std::sync::Arc;
 
 use ash::vk;
 use vox_vpack::{FluidDefinition, default_water_fluid_definition};
 
 use crate::config::Config;
 use crate::voxel_fluid::{FluidDensePage, fluid_brick_index, fluid_local_index};
+use crate::voxel_hydrology::HYDRO_REGION_SIZE;
 use crate::voxel_types::{
     CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate, FLUID_WORK_QUEUE_STATE_WORDS, FluidGlobals,
     FluidMicroParticle, MacroWaterChunkDesc,
 };
+use crate::voxel_water_settlement::SettledWaterTile;
 use crate::vulkan::{GpuBuffer, GpuContext};
 
 pub const FLUID_SLOT_INVALID: u32 = u32::MAX;
@@ -17,6 +20,11 @@ pub const FLUID_OCCUPANCY_WORDS_PER_SLOT: usize = 1024;
 pub const FLUID_COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
 pub const FLUID_COARSE_CELL_COUNT: usize = 512;
 const FLUID_VISUAL_MIN_MASS: u16 = 24;
+const CHUNK_DESCRIPTORS_PER_SLOT: u32 = 2;
+const SETTLED_TILE_CAPACITY: usize = 16;
+const SETTLED_TILE_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
+pub(crate) const SETTLED_SURFACES_BYTES: u64 =
+    (SETTLED_TILE_CAPACITY * SETTLED_TILE_COLUMNS * size_of::<u16>()) as u64;
 
 #[derive(Clone, Copy, Debug)]
 struct FluidSlotEntry {
@@ -44,6 +52,8 @@ pub struct VoxelFluidGpu {
     pub coarse_fluid_work_queue: GpuBuffer,
     pub fluid_globals_buffer: GpuBuffer,
     pub staging_ring: GpuBuffer,
+    settled_surfaces: GpuBuffer,
+    has_settled_surfaces: bool,
     pub max_slots: u32,
     pub frames_in_flight: u32,
     pub upload_chunks_per_frame: u32,
@@ -123,7 +133,7 @@ impl VoxelFluidGpu {
         let macro_water_chunks = GpuBuffer::create_host_sequential(
             gpu,
             (frames_in_flight as u64)
-                * (max_slots as u64)
+                * ((max_slots * CHUNK_DESCRIPTORS_PER_SLOT) as u64)
                 * (size_of::<MacroWaterChunkDesc>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
@@ -164,6 +174,15 @@ impl VoxelFluidGpu {
             (frames_in_flight as u64) * (upload_chunks_per_frame as u64) * staging_chunk_bytes,
             vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
+        let settled_surfaces = GpuBuffer::create_host_sequential(
+            gpu,
+            if config.fluids_enabled {
+                SETTLED_SURFACES_BYTES
+            } else {
+                size_of::<u64>() as u64
+            },
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        )?;
 
         let mut free_slots = Vec::with_capacity(max_slots as usize);
         for slot in (0..max_slots).rev() {
@@ -184,6 +203,8 @@ impl VoxelFluidGpu {
             coarse_fluid_work_queue,
             fluid_globals_buffer,
             staging_ring,
+            settled_surfaces,
+            has_settled_surfaces: false,
             max_slots,
             frames_in_flight,
             upload_chunks_per_frame,
@@ -261,6 +282,7 @@ impl VoxelFluidGpu {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        self.settled_surfaces.destroy(gpu);
         self.staging_ring.destroy(gpu);
         self.fluid_globals_buffer.destroy(gpu);
         self.coarse_fluid_work_queue.destroy(gpu);
@@ -407,13 +429,19 @@ impl VoxelFluidGpu {
                 + slot * (visible_cap as u64) * 4,
             fluid_work_queue_address: addr(&self.fluid_work_queue) + slot * wq_slot_bytes,
             macro_water_chunks_address: addr(&self.macro_water_chunks)
-                + slot * (self.max_slots as u64) * (size_of::<MacroWaterChunkDesc>() as u64),
+                + slot
+                    * (self.chunk_descriptor_capacity() as u64)
+                    * (size_of::<MacroWaterChunkDesc>() as u64),
             micro_particles_address: addr(&self.micro_particles),
             micro_particle_state_address: addr(&self.micro_particle_state),
             coarse_fluid_occupancy_pool_address: addr(&self.coarse_fluid_occupancy_pool),
             coarse_fluid_id_pool_address: addr(&self.coarse_fluid_id_pool),
             coarse_fluid_work_queue_address: addr(&self.coarse_fluid_work_queue),
-            padding_address: 0,
+            settled_surfaces_address: if self.has_settled_surfaces {
+                addr(&self.settled_surfaces)
+            } else {
+                0
+            },
             camera_fluid_state,
             counts: [
                 self.active_slots.len() as u32,
@@ -425,7 +453,7 @@ impl VoxelFluidGpu {
                 macro_grid_origin_chunk[0] as u32,
                 macro_grid_origin_chunk[1] as u32,
                 macro_grid_side,
-                self.active_slots.len() as u32,
+                self.described_chunk_count(),
             ],
         };
         let byte_offset = (slot * (size_of::<FluidGlobals>() as u64)) as usize;
@@ -447,6 +475,7 @@ impl VoxelFluidGpu {
     ) -> u32 {
         let _zone = vox_tracy::zone_span("fluid_gpu_sync");
         self.collect_retired_slots(completed_graphics_timeline);
+        self.store_settled_surfaces(&fluid_bridge.take_settled_water());
         let deltas = fluid_bridge.try_take_gpu_deltas(self.upload_chunks_per_frame as usize);
         let slot_in_ring = (frame_slot % self.frames_in_flight) as usize;
         let staging_chunk_bytes =
@@ -549,7 +578,7 @@ impl VoxelFluidGpu {
             }
         }
 
-        let desc_base_index = slot_in_ring * self.max_slots as usize;
+        let desc_base_index = slot_in_ring * self.chunk_descriptor_capacity() as usize;
         let desc_byte_offset = desc_base_index * size_of::<MacroWaterChunkDesc>();
         unsafe {
             let dst = self.macro_water_chunks.mapped_ptr.add(desc_byte_offset)
@@ -582,8 +611,44 @@ impl VoxelFluidGpu {
                 };
                 idx += 1;
             }
+            let drained_count = self.described_chunk_count() as usize - idx;
+            for (offset, &coord) in self.suppressed_coords.iter().take(drained_count).enumerate() {
+                *dst.add(idx + offset) = MacroWaterChunkDesc {
+                    chunk_world_origin: coord.map(|axis| axis * CHUNK_SIZE),
+                    fluid_id: FLUID_SLOT_INVALID,
+                    neighbor_slots: [FLUID_SLOT_INVALID; 6],
+                    ..MacroWaterChunkDesc::default()
+                };
+            }
         }
 
         self.active_slots.len() as u32
+    }
+
+    fn described_chunk_count(&self) -> u32 {
+        ((self.active_slots.len() + self.suppressed_coords.len()) as u32)
+            .min(self.chunk_descriptor_capacity())
+    }
+
+    fn chunk_descriptor_capacity(&self) -> u32 {
+        self.max_slots * CHUNK_DESCRIPTORS_PER_SLOT
+    }
+
+    fn store_settled_surfaces(&mut self, tiles: &[Arc<SettledWaterTile>]) {
+        if tiles.is_empty() || self.settled_surfaces.size < SETTLED_SURFACES_BYTES {
+            return;
+        }
+        let _zone = vox_tracy::zone_span("settled_water_upload");
+        for (tile_index, tile) in tiles.iter().take(SETTLED_TILE_CAPACITY).enumerate() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    tile.surfaces.as_ptr(),
+                    (self.settled_surfaces.mapped_ptr as *mut u16)
+                        .add(tile_index * SETTLED_TILE_COLUMNS),
+                    SETTLED_TILE_COLUMNS,
+                );
+            }
+        }
+        self.has_settled_surfaces = true;
     }
 }
