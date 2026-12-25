@@ -98,12 +98,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Solver de Equilíbrio para Lagos e Vasos Comunicantes
 
-- [ ] **FLH-16 — Implementar `voxel_fluid_equilibrium.rs` fatiado com compressão por camada**
+- [x] **FLH-16 — Implementar `voxel_fluid_equilibrium.rs` fatiado com compressão por camada**
   - **Depende de**: `FLH-08`, `FLH-14`
   - **Escopo**: criar `crates/vox-engine/src/voxel_fluid_equilibrium.rs` implementando plano de repouso disparado quando um corpo dorme fora do nível: (1) coletar água conexa somando volume; (2) recusar apenas ar embaixo, mistura de fluidos, transbordo ou limite de células (aceitar água alta conexa e apoiada); (3) hidratar bacia incompleta antes de decidir; (4) buscar por binária a massa da camada superior usando `hydrostatic_mass` nas camadas abaixo e distribuindo resto inteiro exato; (5) aplicar com orçamento de `128` unidades/célula de superfície (mínimo `256`) fatiando o cálculo entre ticks; (6) cancelar se a massa total mudar. Para oceano aberto, usar alvo fixo em `sea_level` via `boundary_flags`.
   - **Validação**: testes unitários do tubo em U (`20` blocos → `~7,27 / 7,27`), lago `32×32` e lago `64×64` (desnível `0`, massa exata, reacordar dorme em `8` substeps sem mover).
 
-- [ ] **FLH-17 — Atualizar `tools/sim/fluid_sim.py` para exigir equilíbrio real no tubo em U**
+- [x] **FLH-17 — Atualizar `tools/sim/fluid_sim.py` para exigir equilíbrio real no tubo em U**
   - **Depende de**: `FLH-16`
   - **Escopo**: ajustar o simulador Python `tools/sim/fluid_sim.py` para usar a mesma curva de pressão e exigir os dois lados do tubo em U nivelados dentro da tolerância.
   - **Validação**: `python tools/sim/fluid_sim.py` sai com código 0.

@@ -11,6 +11,7 @@ use crate::voxel_fluid::{
     fluid_chunk_and_local, fluid_local_index,
 };
 use crate::voxel_fluid_bodies::WaterBodyRegistry;
+use crate::voxel_fluid_equilibrium::EquilibriumPlanRunner;
 use crate::voxel_fluid_gpu::{FLUID_OCCUPANCY_WORDS_PER_SLOT, pack_fluid_page_y_to_x};
 use crate::voxel_hydrology::{
     HYDRO_CACHE_DEFAULT_CAPACITY, HYDRO_WATER_KIND_DRY, HydroTile, HydrologyCache,
@@ -220,6 +221,7 @@ pub(crate) fn spawn_fluid_worker(
         .spawn(move || {
             let mut fluid = FluidManager::new(max_dense_pages, active_brick_budget);
             let mut bodies = WaterBodyRegistry::new();
+            let mut equilibrium_runner = EquilibriumPlanRunner::new();
             let mut hydrology = HydrologyCache::new(HYDRO_CACHE_DEFAULT_CAPACITY);
             let mut snapshot_state = FluidReadSnapshot::default();
             for tile in prewarmed_tiles {
@@ -412,6 +414,19 @@ pub(crate) fn spawn_fluid_worker(
                         });
                     }
                     bodies.process_topology_events(&mut fluid, &is_solid);
+                } else if equilibrium_runner.is_busy() && last_step.elapsed() >= step_interval {
+                    last_step = Instant::now();
+                    let dense_coords: Vec<ChunkCoordinate> = fluid
+                        .chunks
+                        .iter()
+                        .filter_map(|(&coord, storage)| match storage {
+                            FluidChunkStorage::Dense(_) => Some(coord),
+                            _ => None,
+                        })
+                        .collect();
+                    snapshot_solid_bits(&mirror, &dense_coords, &mut solid_cache);
+                    let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
+                    equilibrium_runner.step(&mut fluid, sea_level, &is_solid);
                 }
 
                 let dirty = fluid.take_dirty_chunks(fluid.pages.len().max(64));

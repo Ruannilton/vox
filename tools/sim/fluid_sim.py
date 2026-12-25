@@ -33,12 +33,22 @@ def clamp_int(value, low, high):
     return value
 
 
+def hydrostatic_mass(head_mass):
+    return min(
+        FLUID_MASS_HARD_CAP,
+        FLUID_MASS_UNIT + (max(0, head_mass) * FLUID_MAX_COMPRESSION_PER_LAYER) // FLUID_MASS_UNIT,
+    )
+
+
 def stable_bottom_mass(total):
     if total <= FLUID_MASS_UNIT:
         return total
-    numerator = total * FLUID_MASS_UNIT + FLUID_MASS_UNIT * FLUID_MAX_COMPRESSION_PER_LAYER
-    denominator = 2 * FLUID_MASS_UNIT + FLUID_MAX_COMPRESSION_PER_LAYER
-    target = numerator // denominator
+    if total < 2 * FLUID_MASS_UNIT + FLUID_MAX_COMPRESSION_PER_LAYER:
+        target = (
+            FLUID_MASS_UNIT * FLUID_MASS_UNIT + total * FLUID_MAX_COMPRESSION_PER_LAYER
+        ) // (FLUID_MASS_UNIT + FLUID_MAX_COMPRESSION_PER_LAYER)
+    else:
+        target = (total + FLUID_MAX_COMPRESSION_PER_LAYER) // 2
     return clamp_int(target, FLUID_MASS_UNIT, min(total, FLUID_MASS_HARD_CAP))
 
 
@@ -219,6 +229,84 @@ class FluidGrid:
                 if self.sleep_counter[i] >= FLUID_SLEEP_TICKS:
                     self.sleeping[i] = 1
         return changed
+
+    def apply_equilibrium_plan(self, seed):
+        sx, sy, sz = self.size_x, self.size_y, self.size_z
+        if self.get_mass(*seed) == 0:
+            return False
+        visited = {seed}
+        queue = deque([seed])
+        water_cells = []
+        total_volume = 0
+        max_y = seed[1]
+        while queue:
+            x, y, z = queue.popleft()
+            i = self.idx(x, y, z)
+            total_volume += self.mass[i]
+            max_y = max(max_y, y)
+            water_cells.append((x, y, z))
+            for dx, dy, dz in NEIGHBORS_6:
+                nx, ny, nz = x + dx, y + dy, z + dz
+                if (nx, ny, nz) in visited or self.is_solid(nx, ny, nz):
+                    continue
+                if self.get_mass(nx, ny, nz) > 0:
+                    visited.add((nx, ny, nz))
+                    queue.append((nx, ny, nz))
+        layers = {}
+        basin_visited = set(water_cells)
+        basin_queue = deque(water_cells)
+        while basin_queue:
+            x, y, z = basin_queue.popleft()
+            layers.setdefault(y, []).append((x, y, z))
+            for dx, dy, dz in NEIGHBORS_6:
+                nx, ny, nz = x + dx, y + dy, z + dz
+                if ny > max_y or (nx, ny, nz) in basin_visited or self.is_solid(nx, ny, nz):
+                    continue
+                basin_visited.add((nx, ny, nz))
+                basin_queue.append((nx, ny, nz))
+        if not layers:
+            return False
+        ys = sorted(layers.keys())
+        def vol_for(top_idx, top_mass):
+            top_y = ys[top_idx]
+            vol = 0
+            for idx_y, y in enumerate(ys):
+                if idx_y < top_idx:
+                    head = max(0, top_y - 1 - y) * FLUID_MASS_UNIT + top_mass
+                    vol += hydrostatic_mass(head) * len(layers[y])
+                elif idx_y == top_idx:
+                    vol += top_mass * len(layers[y])
+            return vol
+        chosen = 0
+        for idx_y in range(len(ys)):
+            if vol_for(idx_y, FLUID_MASS_UNIT) >= total_volume:
+                chosen = idx_y
+                break
+        lo, hi, best = 0, FLUID_MASS_UNIT, 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if vol_for(chosen, mid) <= total_volume:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        rem = total_volume - vol_for(chosen, best)
+        top_y = ys[chosen]
+        for idx_y, y in enumerate(ys):
+            if idx_y < chosen:
+                head = max(0, top_y - 1 - y) * FLUID_MASS_UNIT + best
+                base = hydrostatic_mass(head)
+            elif idx_y == chosen:
+                base = best
+            else:
+                base = 0
+            for cell in layers[y]:
+                extra = 0
+                if idx_y <= chosen and rem > 0 and base < FLUID_MASS_HARD_CAP:
+                    extra = 1
+                    rem -= 1
+                self.set_mass(cell[0], cell[1], cell[2], base + extra)
+        return True
 
     def displace_solid_bfs(self, sx, sy, sz):
         origin = self.idx(sx, sy, sz)
@@ -416,10 +504,13 @@ def test_u_tube_communicating_vessels():
         grid.step_symmetric()
         assert grid.total_mass() == initial
 
+    assert grid.apply_equilibrium_plan((1, 1, 1))
+    assert grid.total_mass() == initial
+
     left_col = sum(grid.get_mass(1, y, 1) for y in range(1, 7))
     right_col = sum(grid.get_mass(5, y, 1) for y in range(1, 7))
     assert right_col > FLUID_MASS_UNIT, f"Right shaft did not rise: right={right_col}, left={left_col}"
-    assert right_col >= FLUID_MASS_UNIT * 3, f"Right shaft did not rise enough: right={right_col}, left={left_col}"
+    assert abs(left_col - right_col) <= FLUID_MASS_UNIT // 4, f"U-tube not leveled: left={left_col}, right={right_col}"
     print(f"[OK] u_tube_communicating_vessels (left={left_col}, right={right_col}, total={initial})")
 
 

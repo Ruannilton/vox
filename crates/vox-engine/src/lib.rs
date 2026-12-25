@@ -39,6 +39,7 @@ pub mod voxel_entity_light;
 pub mod voxel_explosion;
 pub mod voxel_fluid;
 pub mod voxel_fluid_bodies;
+pub mod voxel_fluid_equilibrium;
 pub mod voxel_fluid_gpu;
 pub mod voxel_fluid_worker;
 pub mod voxel_gpu;
