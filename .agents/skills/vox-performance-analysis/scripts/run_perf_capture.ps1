@@ -19,34 +19,18 @@ $agentsDirectory = Split-Path -Parent $skillsDirectory
 $workspaceRoot = Split-Path -Parent $agentsDirectory
 
 $binDirectory = Join-Path $workspaceRoot "bin"
-$shadersInputDirectory = Join-Path $workspaceRoot "src\assets\shaders"
-$assetsInputDirectory = Join-Path $workspaceRoot "assets"
-$assetsOutputDirectory = Join-Path $binDirectory "assets"
 $tracyCaptureExecutable = Join-Path $workspaceRoot "tools\tracy\tracy-capture.exe"
 $eventsCheckScript = Join-Path $workspaceRoot "tools\sim\events_check.py"
-$cargoManifestPath = Join-Path $workspaceRoot "Cargo.toml"
+$cargoManifestPath = Join-Path $workspaceRoot "crates\vox-app\Cargo.toml"
 $voxTracyExecutable = Join-Path $binDirectory "vox_tracy.exe"
-
-$cargoCommand = Get-Command cargo -ErrorAction SilentlyContinue
-if ($null -ne $cargoCommand) {
-    $cargoExecutable = $cargoCommand.Source
-} else {
-    $cargoFallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
-    if (Test-Path $cargoFallback) {
-        $cargoExecutable = $cargoFallback
-    } else {
-        Write-Error "cargo nao encontrado no PATH nem em $cargoFallback."
-        exit 1
-    }
-}
 
 if (-not (Test-Path $tracyCaptureExecutable)) {
     Write-Error "Binario obrigatorio ausente: $tracyCaptureExecutable."
     exit 1
 }
 
-if (-not (Test-Path $cargoManifestPath) -and -not (Test-Path $legacyVersionFilePath)) {
-    Write-Error "Arquivo de versao ausente: $cargoManifestPath (ou fallback $legacyVersionFilePath)."
+if (-not (Test-Path $cargoManifestPath)) {
+    Write-Error "Arquivo de versao ausente: $cargoManifestPath."
     exit 1
 }
 
@@ -120,121 +104,18 @@ if (-not (Test-Path $binDirectory)) {
 }
 
 if (-not $SkipBuild) {
-    [string[]]$shaderOptFlags = if ($ShaderDebug) { @("-g2", "-O0") } else { @("-O3") }
-    Write-Output "[PERF] Sincronizando shaders base -> bin\shaders..."
-    $binShadersDir = Join-Path $binDirectory "shaders"
-    $binShadersLibDir = Join-Path $binShadersDir "lib"
-    if (-not (Test-Path $binShadersLibDir)) {
-        New-Item -ItemType Directory -Path $binShadersLibDir -Force | Out-Null
+    $buildArguments = @((Join-Path $workspaceRoot "tools\vox_cli"), "build", "--tracy", "--output", "vox_tracy")
+    if ($BuildProfile -eq "release") {
+        $buildArguments += "--release"
     }
-    foreach ($baseShader in @("common.slang", "worldgen_api.slang", "worldgen_chunk.slang", "worldgen_lod.slang", "worldgen_probe.slang")) {
-        $srcBase = Join-Path $shadersInputDirectory $baseShader
-        if (Test-Path $srcBase) {
-            Copy-Item -Path $srcBase -Destination $binShadersDir -Force
-        }
+    if ($ShaderDebug) {
+        $buildArguments += "--shader-debug"
     }
-    Copy-Item -Path (Join-Path $shadersInputDirectory "lib\*.slang") -Destination $binShadersLibDir -Force
-
-    Write-Output "[PERF] Compilando shaders Slang ($($shaderOptFlags -join ' ')) -> bin\*.spv..."
-    $skippedShaderLibraries = @(
-        "common.slang",
-        "lighting.slang",
-        "rt.slang",
-        "worldgen.slang",
-        "worldgen_api.slang",
-        "worldgen_chunk.slang",
-        "worldgen_lod.slang",
-        "worldgen_probe.slang"
-    )
-    $shaderFiles = Get-ChildItem -Path $shadersInputDirectory -Filter "*.slang" -File
-    foreach ($shaderFile in $shaderFiles) {
-        if ($skippedShaderLibraries -contains $shaderFile.Name) {
-            continue
-        }
-        $outputSpirvPath = Join-Path $binDirectory ($shaderFile.BaseName + ".spv")
-        Write-Output "[BUILD] $($shaderFile.Name)"
-        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic -capability spvGroupNonUniformVote $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha ao compilar shader: $($shaderFile.Name)."
-            exit $LASTEXITCODE
-        }
-    }
-
-    $rayTracingShaderPath = Join-Path $shadersInputDirectory "rt.slang"
-    $rayTracingOutputPath = Join-Path $binDirectory "rt.spv"
-    Write-Output "[BUILD] rt.slang"
-    & slangc $rayTracingShaderPath -target spirv -profile spirv_1_6 $shaderOptFlags -emit-spirv-directly -o $rayTracingOutputPath `
-        -entry rt_denoise_0 `
-        -entry rt_denoise_1 `
-        -entry rt_denoise_2
+    & python @buildArguments
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "Falha ao compilar shader rt.slang."
+        Write-Error "Falha no build com Tracy."
         exit $LASTEXITCODE
     }
-
-    if (Test-Path $assetsInputDirectory) {
-        if (-not (Test-Path $assetsOutputDirectory)) {
-            New-Item -ItemType Directory -Path $assetsOutputDirectory | Out-Null
-        }
-        Write-Output "[PERF] Copiando assets -> bin\assets..."
-        Copy-Item -Path (Join-Path $assetsInputDirectory "*") -Destination $assetsOutputDirectory -Recurse -Force
-    }
-
-    $voxModDir = Join-Path $workspaceRoot "tools\vox_mod"
-    $voxPackDir = Join-Path $workspaceRoot "tools\vox_pack"
-    if ((Test-Path $voxModDir) -and (Test-Path $voxPackDir)) {
-        $modsOutputDirectory = Join-Path $binDirectory "mods"
-        if (-not (Test-Path $modsOutputDirectory)) {
-            New-Item -ItemType Directory -Path $modsOutputDirectory | Out-Null
-        }
-        Write-Output "[PERF] Compilando ferramentas de mods e .vpack (Odin)..."
-        & odin build $voxModDir ("-out:" + (Join-Path $binDirectory "vox-mod.exe"))
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha na compilacao Odin de vox-mod.exe."
-            exit $LASTEXITCODE
-        }
-        & odin build $voxPackDir ("-out:" + (Join-Path $binDirectory "vox-pack.exe"))
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha na compilacao Odin de vox-pack.exe."
-            exit $LASTEXITCODE
-        }
-        & (Join-Path $binDirectory "vox-mod.exe") (Join-Path $workspaceRoot "mods\core") -o (Join-Path $modsOutputDirectory "core.vmod")
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha ao empacotar core.vmod."
-            exit $LASTEXITCODE
-        }
-        & (Join-Path $binDirectory "vox-pack.exe") (Join-Path $modsOutputDirectory "core.vmod") -o (Join-Path $binDirectory "game.vpack") --idmap-out (Join-Path $binDirectory "game.idmap.json")
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha ao compilar game.vpack."
-            exit $LASTEXITCODE
-        }
-    }
-
-    $cargoArguments = @("build", "--bin", "vox", "--features", "tracy")
-    $targetSubdir = "debug"
-    if ($BuildProfile -eq "release") {
-        $cargoArguments += "--release"
-        $targetSubdir = "release"
-    }
-
-    Write-Output "[PERF] Compilando $voxTracyExecutable via Cargo (features=tracy, profile=$BuildProfile)..."
-    Push-Location $workspaceRoot
-    try {
-        & $cargoExecutable @cargoArguments
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Falha na compilacao Cargo do binario vox (features=tracy)."
-            exit $LASTEXITCODE
-        }
-    } finally {
-        Pop-Location
-    }
-
-    $builtExecutablePath = Join-Path $workspaceRoot "target\$targetSubdir\vox.exe"
-    if (-not (Test-Path $builtExecutablePath)) {
-        Write-Error "Binario Cargo nao encontrado apos compilacao: $builtExecutablePath."
-        exit 1
-    }
-    Copy-Item -Path $builtExecutablePath -Destination $voxTracyExecutable -Force
 }
 
 if (-not (Test-Path $voxTracyExecutable)) {

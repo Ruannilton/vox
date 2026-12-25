@@ -35,7 +35,7 @@ Os shaders vivem em `src/assets/shaders/`:
 - `edit.slang` — aplicação de edições do jogador (E1);
 - `lib/FastNoiseLite.slang` — biblioteca de ruído da worldgen.
 
-A compilação é Slang → `bin/*.spv` via `run.bat`. Do lado Odin, os contratos são espelhados byte a byte: structs e asserts em [[ref-voxel-types]], buffers, descriptor set e pipelines em [[ref-voxel-gpu]].
+A compilação é Slang → `bin/*.spv` via `vox run`. Do lado Odin, os contratos são espelhados byte a byte: structs e asserts em [[ref-voxel-types]], buffers, descriptor set e pipelines em [[ref-voxel-gpu]].
 
 Contexto para a leitura: [[visao-geral]], [[sistema-renderizacao]], [[sistema-streaming-mundo]], [[sistema-edicao-eventos]].
 
@@ -295,7 +295,7 @@ Usa a specialization constant `[[vk::constant_id(0)]] const uint MESH_PASS_PHASE
 ## `hiz.slang` — construção da pirâmide Hi-Z (`numthreads(8,8,1)`)
 
 - **`hiz_build_mip0`**: reduz `depth_buffer_sampled` (resolução total em `hiz_globals.full_dims.xy`) para o mip 0 de `hiz_mips[0]` (`hiz_globals.hiz_dims.xy`, `ceil(w/2) × ceil(h/2)`) tomando o `max` conservador (2×2 quando par; até 3×3 quando `source_size.x` ou `source_size.y` é ímpar).
-- **`hiz_downsample`**: reduz `source_mip` → `destination_mip` via `hiz_read_mip`/`hiz_write_mip` (índices e dimensões de origem passados em `push_constants`), aplicando a mesma extensão 3×3 em dimensões ímpares. Compilado para `bin/hiz.spv` em `run.bat` e `run_tracy.bat`.
+- **`hiz_downsample`**: reduz `source_mip` → `destination_mip` via `hiz_read_mip`/`hiz_write_mip` (índices e dimensões de origem passados em `push_constants`), aplicando a mesma extensão 3×3 em dimensões ímpares. Compilado para `bin/hiz.spv` em `vox run` e `vox tracy`.
 
 Aqui a malha nasce. Um workgroup recebe um item da fila e deve fabricar os vértices e triângulos de uma fração de brick.
 

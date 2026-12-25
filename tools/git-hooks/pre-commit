@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 
-file="Cargo.toml"
+file="crates/vox-app/Cargo.toml"
+lock_file="Cargo.lock"
+package_name="vulkan-engine"
 warn() {
     echo "pre-commit: versionamento nao atualizado: $1" >&2
     exit 0
 }
 
-[ -f "$file" ] || warn "arquivo Cargo.toml ausente"
+[ -f "$file" ] || warn "arquivo $file ausente"
 version_line=$(sed -n -E 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([0-9]+)\.([0-9]+)\.([0-9]+)".*/\1 \2 \3/p' "$file" | head -n 1)
 read -r major minor build <<< "$version_line"
 case "$build" in
-    ''|*[!0-9]*) warn "versao invalida em Cargo.toml" ;;
+    ''|*[!0-9]*) warn "versao invalida em $file" ;;
 esac
 next=$((build + 1)) || warn "falha ao calcular proximo build"
 temporary="$file.tmp"
 sed -E "0,/^[[:space:]]*version[[:space:]]*=[[:space:]]*\"[0-9]+\.[0-9]+\.[0-9]+\"/s//version = \"${major}.${minor}.${next}\"/" "$file" > "$temporary" || warn "falha ao gerar arquivo"
 mv "$temporary" "$file" || warn "falha ao substituir arquivo"
 git add -- "$file" || warn "falha no git add"
+
+if git diff --quiet -- "$lock_file"; then
+    sed -i -E "/^name = \"${package_name}\"\r?$/{n;s/\"[0-9]+\.[0-9]+\.[0-9]+\"/\"${major}.${minor}.${next}\"/}" "$lock_file" && git add -- "$lock_file"
+fi
 
 echo "pre-commit: verificando documentacao Rust (cargo doc --workspace --no-deps)..."
 cargo_exe="cargo"

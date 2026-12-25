@@ -31,7 +31,7 @@ O repositório é a única memória comum: o que ficar só no chat ou na memóri
 - **Trabalho alheio**: nunca executar `stash`, `reset`, `restore`, `clean`, troca de branch ou commit sobre mudanças não commitadas que você não fez.
 - **Ao parar ou passar adiante**: commitar o que compila, marcar as tasks validadas, atualizar `## Estado` (próximo passo, bloqueios e achados que a outra ferramenta precisaria redescobrir) e enviar a branch ao GitHub com `git push`. Sem o push, o Claude na nuvem não enxerga o trabalho.
 - **Onde registrar**: progresso em `tasks.md`; ideias e pendências em `docs/tracking/backlog.md`; decisões estruturais em ADR; regra permanente neste arquivo; procedimento reutilizável em `.agents/skills/`.
-- **Conflito de versão**: o hook incrementa `Cargo.toml` a cada commit; ao integrar branches, manter a maior versão em `Cargo.toml` e regenerar o `Cargo.lock` com `cargo check`.
+- **Conflito de versão**: o hook incrementa a versão em `crates/vox-app/Cargo.toml` a cada commit (os demais crates ficam em `0.1.0` para não recompilar); ao integrar branches, manter a maior versão nesse arquivo e regenerar o `Cargo.lock` com `cargo check`.
 
 ## Workflow
 Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo específico de cada ferramenta.
@@ -50,8 +50,8 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Instrumentação e performance (Tracy)**:
   - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
   - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/` e `log.txt` (`debug_paths.rs`).
-  - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `run_perf_capture.ps1` ou `run_tracy.bat` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
-- **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `Cargo.toml`.
+  - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `vox perf`, ou `vox tracy` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
+- **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/Cargo.toml`.
 
 ## Recursos, skills e documentação
 - **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_shader_object`, `EXT_memory_budget`, `KHR_compute_shader_derivatives`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
@@ -67,11 +67,17 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 
 ## Comandos
 - **Estado do trabalho entre ferramentas**: `python tools/agent_sync/status.py`.
-- **Build e execução**: `run.bat` (compila shaders Slang → `bin/*.spv`, incluindo `rt.slang`, compila/executa `vox-mod` e `vox-pack` em Odin gerando `bin/game.vpack`, compila a engine Rust via `cargo build --bin vox`, copia para `bin/vox.exe` e executa em `bin/`).
-- **Build e execução com Tracy**: `run_tracy.bat [args...]` (abre `tools\tracy\tracy-profiler.exe` se disponível, compila shaders + mods/pack, compila com `cargo build --bin vox --features tracy`, copia para `bin/vox.exe` e executa em `bin/`).
-- **Testes unitários Rust**: `cargo test --workspace` (e `cargo test --workspace --features tracy`).
+- **Comando único `vox`** (`vox.bat` → `tools/vox_cli/`, Python): no `cmd`, `vox <comando>`; no PowerShell, `.\vox <comando>`; em outros shells, `python tools/vox_cli <comando>`. Argumentos extras de `run`, `tracy`, `studio`, `perf` e `test` são repassados ao programa executado.
+  - `vox run [args do vox.exe]`: compila só o que mudou (shaders Slang em paralelo → `bin/*.spv`, `core.wasm`, ferramentas Odin, `bin/game.vpack`, engine Rust), atualiza `bin/vox.exe` e abre em `bin/`.
+  - `vox tracy [args do vox.exe]`: abre `tools/tracy/tracy-profiler.exe`, compila com a feature `tracy` e executa.
+  - `vox build [--tracy] [--output <nome>]`: só compila.
+  - `vox studio`: compila e abre o Vox Mod Studio.
+  - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
+  - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
+  - `vox clean [--days <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e caches incrementais sem uso há 7 dias) e pergunta antes de apagar. `--yes` só com autorização do Ruan.
+  - `run`, `tracy` e `build` aceitam `--release` e `--shader-debug` (ou `VOX_SHADER_DEBUG=1`).
+- **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
 - **Simulações e validadores Python**: `python tools/sim/<arquivo>.py` (ex.: `assets_check.py`, `events_check.py`, `entity_light_sim.py`, `hiz_sim.py`, `mipmap_sim.py`, `lod_coarse_sim.py`, `ui_sim.py`, `render_sim.py`, `pack_sim.py`, `edit_sim.py`, `mirror_sim.py`, `biomes_sim.py`, `physics_sim.py`, `light_sim.py`).
-- **Captura headless de performance**: `powershell -ExecutionPolicy Bypass -File .agents/skills/vox-performance-analysis/scripts/run_perf_capture.ps1 -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]` e `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
 - **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`.
 - **Conversor MagicaVoxel (`.vox` → `.vmesh`)**: `tools\vox2vmesh\vox2vmesh.exe` (build: `tools\vox2vmesh\build.bat`; inspeção: `vmesh_inspect.exe`).

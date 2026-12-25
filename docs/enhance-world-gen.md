@@ -251,7 +251,7 @@ A execução em 5 etapas incrementais permite validar cada camada com os simulad
 
 
 5. **Fase 5 — Perfilamento no Tracy e Otimização Opcional (Slang Codegen):**
-* Capturar métricas via `run_tracy.bat` / `run_perf_capture.ps1` comparando tempo de GPU de `worldgen_columns_2d` e latência fim-a-fim do streaming de chunks.
+* Capturar métricas via `vox tracy` / `vox perf` comparando tempo de GPU de `worldgen_columns_2d` e latência fim-a-fim do streaming de chunks.
 
 
 * Caso a VM bytecode represente fração relevante do frame time de compute, ativar a emissão de Slang AOT em `slang_linker.rs` mantendo os parâmetros escalares em buffer dinâmico.

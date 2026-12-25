@@ -88,7 +88,7 @@ O resto da telemetria: `telemetry_collect_vram` amostra por heap (`GetHeapBudget
 
 ## Tracy: o profiler opt-in
 
-Se a telemetria é o hodômetro, o Tracy é a telemetria completa: zonas nomeadas, call stacks, timeline por thread. Mas ele é **opt-in por define de compilação** — `TRACY_ENABLE`, default false no `run.bat`. Desligado, toda a API compila para no-op inline e nada é linkado; ligado (via `run_tracy.bat`, com `-define:TRACY_ENABLE=true -define:TRACY_CALLSTACK=10`), delega ao wrapper do odin-tracy, vendored em `vendor/tracy/`. Os dois convivem: a telemetria VS-05 continua existindo como base independente.
+Se a telemetria é o hodômetro, o Tracy é a telemetria completa: zonas nomeadas, call stacks, timeline por thread. Mas ele é **opt-in por define de compilação** — `TRACY_ENABLE`, default false no `vox run`. Desligado, toda a API compila para no-op inline e nada é linkado; ligado (via `vox tracy`, com `-define:TRACY_ENABLE=true -define:TRACY_CALLSTACK=10`), delega ao wrapper do odin-tracy, vendored em `vendor/tracy/`. Os dois convivem: a telemetria VS-05 continua existindo como base independente.
 
 ### Por que lifetime manual
 

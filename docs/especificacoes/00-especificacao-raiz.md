@@ -150,7 +150,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 11. Ferramentas de Autoria (`vox-mod-studio`)
 
-- **Vox Mod Studio (`tools/vox-mod-studio`, `run_mod_studio.bat`)**: ferramenta desktop em Rust (`gpui` + `gpui-kit 0.12`) com renderer 3D OpenGL 3.3 Core offscreen (`glow` + WGL FBO → `gpui::RenderImage`) para criação, edição, validação e exportação de `.vmod` (fechando `BLK-44` e `BLK-46`):
+- **Vox Mod Studio (`tools/vox-mod-studio`, `vox studio`)**: ferramenta desktop em Rust (`gpui` + `gpui-kit 0.12`) com renderer 3D OpenGL 3.3 Core offscreen (`glow` + WGL FBO → `gpui::RenderImage`) para criação, edição, validação e exportação de `.vmod` (fechando `BLK-44` e `BLK-46`):
   - **Blocos**: propriedades (`solid`, `transparent`, `cast_shadows`, `emission`, `physics`, `light`), texturas por face + importação `.png`, malhas builtin (`cube`, `cross`, `inset_cube`) e importação de `.vox` (MagicaVoxel → `.vmesh` via `tools/vox2vmesh/vox2vmesh.exe`) com preview 3D orbital.
   - **Biomas**: composição de camadas de ruído (`simplex`/`perlin`/`cellular`, `add`/`subtract`, `octaves` 1..8), visualização em tempo real do ruído resultante (mapa 2D topográfico/escala de cinza + corte 1D + modo multi-bioma via `vox_vpack::worldgen`), propriedades climáticas/altura, seleção de blocos e spawns de estruturas com frequência (`chance_per_mille`).
   - **Estruturas Estáticas**: editor 3D estilo MagicaVoxel com picking 3D DDA (`Attach`, `Paint`, `Erase`, `BoxFill`, `BoxErase`, `Eyedropper`), espelhamento X/Z, filtro de fatia `Y`, paleta de blocos, `Undo`/`Redo` e serialização `layers_y`/`voxels`.

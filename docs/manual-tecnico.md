@@ -351,14 +351,14 @@ Profiling de CPU **opt-in por define de compilação**, via bindings Odin do [os
 
 | Item | Valor |
 |---|---|
-| Define | `TRACY_ENABLE` (`#config`, default `false`); `run.bat` desligado, `run_tracy.bat` ligado |
+| Define | `TRACY_ENABLE` (`#config`, default `false`); `vox run` desligado, `vox tracy` ligado |
 | Wrapper | `src/engine/tracing.odin` (CPU/lifetime/locks) + `src/engine/tracing_gpu.odin` (GPU); desligado, toda a API é no-op inline e `TracingIsConnected()` é `false` |
 | Link | `bindings.odin` vendored faz `foreign import tracy "tracy.lib"` **só com `TRACY_ENABLE=true`** (desligado usa `system:kernel32`) — o build default não depende da lib |
 | Rebuild da lib | `tools\build_tracy_client.bat` (clone `--recurse-submodules` do odin-tracy, client C++ com `-MD` — o `-MT` do upstream colide com o CRT do VMA — e `-DTRACY_MANUAL_LIFETIME -DTRACY_DELAYED_INIT`: o startup do profiler é manual, depois do init Vulkan — ver BLK-37 no backlog) |
 | Zones (main) | `frame`, `events_drain`, `engine_update`, `frame_wait`, `render_record`, `present`; sub-zones `service_completions`, `streaming_slice`, `mirror_service`, `publish_visible`, `edit_flush`, `apply_edits_record`, `builder_record`, `finalize_record`, `mesh_draw_record`, `barriers_record`, `drain`, `replay_cursor` |
 | Zones (worker) | `worker_iteration`, `claim_batch`, `build_jobs`, `wait_batch_slot`, `submit_batch`; mundo `service_completions`, `streaming_slice`, `mirror_service`, `publish_world` e E1 |
 | GPU zones | Contexto 0 (`graphics`): `apply_edits`, `build_work_queue`, `finalize_work_queue`, `draw_mesh`; contexto 1 (`compute`): `generate`, `pack` |
-| Call stacks | `run_tracy.bat` passa `-define:TRACY_CALLSTACK=10`; cada zone CPU captura até 10 frames (custo adicional de stack walking e transmissão) |
+| Call stacks | `vox tracy` passa `-define:TRACY_CALLSTACK=10`; cada zone CPU captura até 10 frames (custo adicional de stack walking e transmissão) |
 | Locks | `queue_mutex` e `results_mutex`, anunciados no startup e instrumentados por `tracing_mutex_lock/unlock` |
 | Extras | `FrameMark` por frame; threads `main`/`voxel_worker`; `AppInfo` com a config efetiva; plots `visible_chunks`, `work_items`, `empty_chunks` (só quando conectado) |
 
@@ -390,7 +390,7 @@ O relight (seed + 15 passes de propagação) roda na fila gráfica. Causa raiz d
 ### Como rodar com a UI Tracy (AC-02, manual)
 
 1. O pacote da UI Tracy (**v0.14.1**) já fica em `tools\tracy\` (`tracy-profiler.exe` + utilitários; não versionado, `*.exe` ignorado pelo git). Se precisar reobter: release oficial em https://github.com/wolfpld/tracy/releases/tag/v0.14.1.
-2. Execute `run_tracy.bat` na raiz do repo (abre a UI + compila shaders + `odin build -define:TRACY_ENABLE=true -define:TRACY_CALLSTACK=10` + roda `vox.exe`). Se `vendor\tracy\tracy.lib` estiver ausente, o script aponta `tools\build_tracy_client.bat` e sai com erro.
+2. Execute `vox tracy` na raiz do repo (abre a UI, compila o que mudou com a feature `tracy` e roda `vox.exe`).
 3. Na UI Tracy, clique em **Connect** (ou aguarde o app aparecer no listen). O profiler sobe logo após o init Vulkan (`TRACY_MANUAL_LIFETIME`), então a janela do app pode aparecer alguns segundos antes da conexão ser possível.
 4. Confira: frames no marcador `FrameMark`; sub-zones CPU e call stacks; locks `queue_mutex`/`results_mutex`; timeline GPU com `generate`/`pack` no compute e as quatro passagens na gráfica; plots atualizando por frame.
 
@@ -601,7 +601,9 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 
 ## 12. Versionamento e saídas de debug
 
-`Cargo.toml` (`[workspace.package] version = "0.1.N"`) é a fonte única da versão do motor (lida em tempo de compilação via `env!("CARGO_PKG_VERSION")`). O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê a versão atual em `Cargo.toml`, incrementa `N`, executa `git add Cargo.toml` e valida a documentação via `cargo doc --workspace --no-deps`.
+**Build (`vox`, `tools/vox_cli/`):** cada etapa guarda em `bin/.build/state.json` o comando, a identidade da ferramenta e o hash das entradas e saídas; só recompila quando algo disso muda. As dependências dos shaders vêm do `-depfile` do `slangc`. Os crates de biblioteca ficam na versão fixa `0.1.0`, para que um commit recompile apenas o `vox-app`. Para forçar tudo exceto o Cargo, apague `bin/.build/`.
+
+`crates/vox-app/Cargo.toml` (`version = "0.1.N"`) é a fonte única da versão do motor (lida em tempo de compilação via `env!("CARGO_PKG_VERSION")`). O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê a versão atual nesse arquivo, incrementa `N`, atualiza a entrada `vulkan-engine` do `Cargo.lock` quando ele não tem mudanças pendentes, adiciona os dois ao commit e valida a documentação via `cargo doc --workspace --no-deps`.
 
 Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e suas subpastas (`log.txt`, `telemetry/`, `events/`, `tracy/`).
 

@@ -30,16 +30,17 @@ Workflow reproduzível para compilar, capturar via Tracy headless com a configur
 
 ## Passo 2 — Compilar, Capturar e Executar o Replay
 
-Execute [scripts/run_perf_capture.ps1](./scripts/run_perf_capture.ps1) a partir da raiz do repositório:
+Execute `vox perf` a partir da raiz do repositório; ele compila o que mudou e repassa os parâmetros a [scripts/run_perf_capture.ps1](./scripts/run_perf_capture.ps1):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .agents/skills/vox-performance-analysis/scripts/run_perf_capture.ps1
+.\vox perf
 ```
 
 Parâmetros úteis:
 - `-OutputName <nome>`: nome da captura (salva em `bin/debug/<VERSION_STRING>/tracy/<nome>.tracy`; padrão `perf_YYYYMMDD_HHMMSS.tracy`).
 - `-DisableValidation`: define `VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation` durante a captura para isolar custo real da GPU/CPU sem overhead da layer de validação.
-- `-OdinOptimization speed`: adiciona `-o:speed` ao `odin build` (padrão `none` para manter paridade com `run_tracy.bat`).
+- `-BuildProfile dev|release`: perfil do Cargo (padrão `dev`).
+- `-ShaderDebug`: compila os shaders com `-g2 -O0`.
 - `-SkipBuild`: reutiliza `bin/vox_tracy.exe` já compilado.
 - `-KillExisting`: encerra processo ouvindo na porta TCP `8086` antes da captura.
 - `-ReplayPath <caminho>` / `-ConfigPath <caminho>`: sobrescreve o replay ou o `.ini`.

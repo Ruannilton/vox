@@ -103,11 +103,11 @@ O solver não conhece o jogador; a main o dirige por handles:
 
 ## 2. `tracing.odin` — wrapper opt-in do Tracy (VS-15)
 
-Este é o único módulo que importa o package `tracy` (vendored em `vendor/tracy/`). `TRACY_ENABLE :: #config(TRACY_ENABLE, false)` — com `false` (padrão de `run.bat`) **nada do Tracy é importado** e toda a API compila para no-op inline; ligado via `-define:TRACY_ENABLE=true` (`run_tracy.bat`). O panorama de quando usar Tracy versus telemetria está em [[sistema-suporte]] — aqui é o contrato de cada proc.
+Este é o único módulo que importa o package `tracy` (vendored em `vendor/tracy/`). `TRACY_ENABLE :: #config(TRACY_ENABLE, false)` — com `false` (padrão de `vox run`) **nada do Tracy é importado** e toda a API compila para no-op inline; ligado via `-define:TRACY_ENABLE=true` (`vox tracy`). O panorama de quando usar Tracy versus telemetria está em [[sistema-suporte]] — aqui é o contrato de cada proc.
 
 Uma **zone** Tracy é um intervalo nomeado no timeline do profiler (um "começou/agora terminou" com nome e localização no código). É o bloco básico de instrumentação CPU; abaixo você verá que ela tem um dono único do `defer` de fechamento.
 
-- **`ZoneN(name, active := true)` / `Zone(name := "")`** (`tracing.odin:37-55`) — zonas CPU com par deferido único: chama `ZoneBegin` e é a única dona do `defer ZoneEnd` (`@(deferred_out=zone_end)`); delegar a `tracy.ZoneN/Zone` com defer próprio emitia dois `ZoneEnd` por zone ("zone ended twice"). Profundidade de callstack de `TRACY_CALLSTACK` (REQ-CPU-02, `run_tracy.bat` passa 10).
+- **`ZoneN(name, active := true)` / `Zone(name := "")`** (`tracing.odin:37-55`) — zonas CPU com par deferido único: chama `ZoneBegin` e é a única dona do `defer ZoneEnd` (`@(deferred_out=zone_end)`); delegar a `tracy.ZoneN/Zone` com defer próprio emitia dois `ZoneEnd` por zone ("zone ended twice"). Profundidade de callstack de `TRACY_CALLSTACK` (REQ-CPU-02, `vox tracy` passa 10).
 - `zone_end(ctx)` — `defer` interno; não chamar diretamente.
 - `FrameMark()` — marcação de frame na main.
 - `PlotInt(name: cstring, value: i64)` — séries temporais (steps/corpos/contatos/voxels da física).
