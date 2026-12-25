@@ -44,7 +44,7 @@ Parâmetros úteis:
 - `-SkipBuild`: reutiliza `bin/vox_tracy.exe` já compilado.
 - `-KillExisting`: encerra processo ouvindo na porta TCP `8086` antes da captura.
 - `-ReplayPath <caminho>` / `-ConfigPath <caminho>`: sobrescreve o replay ou o `.ini`.
-- `-TimeoutSeconds <n>`: tempo limite aguardando o app encerrar (padrão `90`).
+- `-TimeoutSeconds <n>`: tempo limite aguardando o app encerrar (padrão `90`; usar `180` na primeira captura de uma pasta nova, sem cache de pipelines do driver).
 
 ### Validação da Captura
 
