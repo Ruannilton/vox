@@ -1572,6 +1572,30 @@ impl FluidManager {
             }
         }
 
+        let mut flow_touched_pages: HashMap<usize, [bool; 1024]> = HashMap::new();
+        for &(_, page_index, brick) in &scheduled_list {
+            let bx = (brick & 7) * 4;
+            let bz = ((brick >> 3) & 7) * 4;
+            let by = (brick >> 6) * 2;
+            let page = &mut self.pages[page_index];
+            let mut brick_decayed = false;
+            for dy in 0..2usize {
+                for dz in 0..4usize {
+                    for dx in 0..4usize {
+                        let idx = fluid_local_index(bx + dx, by + dy, bz + dz);
+                        let [fx, fz] = page.flow_xz[idx];
+                        if fx != 0 || fz != 0 {
+                            page.flow_xz[idx] = [((fx as i32) * 3 / 4) as i8, ((fz as i32) * 3 / 4) as i8];
+                            brick_decayed = true;
+                        }
+                    }
+                }
+            }
+            if brick_decayed {
+                flow_touched_pages.entry(page_index).or_insert([false; 1024])[brick] = true;
+            }
+        }
+
         let mut touched_pages: HashMap<usize, [bool; 1024]> = HashMap::new();
         for &(src_page, src_idx, dst_page, dst_idx, f, fid, dir_x, dir_z) in &self.fluxes_scratch {
             let src_flat = src_page * CHUNK_VOXEL_COUNT + src_idx;
@@ -1587,7 +1611,14 @@ impl FluidManager {
                 let dst_mass = self.snapshot_mass_flat[dst_flat] as i32;
                 let in_vert = self.incoming_vert_flat[dst_flat];
                 let in_lat = self.incoming_lat_flat[dst_flat];
-                let cap = (self.max_lat_src_flat[dst_flat] - (dst_mass + in_vert)).max(0);
+                let dst_drain = self.pages[dst_page].drain_dist[dst_idx];
+                let max_src = self.max_lat_src_flat[dst_flat];
+                let target_cap = if dst_drain < FLUID_CURRENT_PULL_RANGE {
+                    max_src.max(FLUID_MASS_UNIT as i32)
+                } else {
+                    max_src
+                };
+                let cap = (target_cap - (dst_mass + in_vert)).max(0);
                 if in_lat > cap && in_lat > 0 {
                     (f_out * cap) / in_lat
                 } else {
@@ -1597,12 +1628,26 @@ impl FluidManager {
                 f_out
             };
             if scaled > 0 {
+                let mag = if dir_x != 0 || dir_z != 0 {
+                    ((scaled * 100) / FLUID_MASS_UNIT as i32).clamp(1, 100)
+                } else {
+                    0
+                };
+                let add_x = ((dir_x as i32) * mag) / 4;
+                let add_z = ((dir_z as i32) * mag) / 4;
                 let s_page = &mut self.pages[src_page];
                 s_page.mass[src_idx] = s_page.mass[src_idx].saturating_sub(scaled as u16);
                 if s_page.mass[src_idx] == 0 {
                     s_page.fluid_id[src_idx] = 0;
                     s_page.flow_xz[src_idx] = [0, 0];
                     s_page.drain_dist[src_idx] = FLUID_DRAIN_NONE;
+                } else if dir_x != 0 || dir_z != 0 {
+                    let old_fx = s_page.flow_xz[src_idx][0] as i32;
+                    let old_fz = s_page.flow_xz[src_idx][1] as i32;
+                    s_page.flow_xz[src_idx] = [
+                        (old_fx + add_x).clamp(-127, 127) as i8,
+                        (old_fz + add_z).clamp(-127, 127) as i8,
+                    ];
                 }
                 let d_page = &mut self.pages[dst_page];
                 d_page.mass[dst_idx] = d_page.mass[dst_idx].saturating_add(scaled as u16);
@@ -1610,12 +1655,12 @@ impl FluidManager {
                     d_page.fluid_id[dst_idx] = fid;
                 }
                 if dir_x != 0 || dir_z != 0 {
-                    let mag = ((scaled * 100) / FLUID_MASS_UNIT as i32).clamp(1, 100) as i32;
                     let old_fx = d_page.flow_xz[dst_idx][0] as i32;
                     let old_fz = d_page.flow_xz[dst_idx][1] as i32;
-                    let new_fx = ((old_fx * 3 + (dir_x as i32) * mag) / 4).clamp(-127, 127) as i8;
-                    let new_fz = ((old_fz * 3 + (dir_z as i32) * mag) / 4).clamp(-127, 127) as i8;
-                    d_page.flow_xz[dst_idx] = [new_fx, new_fz];
+                    d_page.flow_xz[dst_idx] = [
+                        (old_fx + add_x).clamp(-127, 127) as i8,
+                        (old_fz + add_z).clamp(-127, 127) as i8,
+                    ];
                 }
                 let (sx, sy, sz) = fluid_local_coord(src_idx);
                 let (dx, dy, dz) = fluid_local_coord(dst_idx);
@@ -1639,7 +1684,8 @@ impl FluidManager {
 
         let mut updated_pages: HashSet<usize> = HashSet::new();
         for &(_, page_index, brick) in &scheduled_list {
-            let touched = touched_pages.get(&page_index).is_some_and(|t| t[brick]);
+            let touched = touched_pages.get(&page_index).is_some_and(|t| t[brick])
+                || flow_touched_pages.get(&page_index).is_some_and(|t| t[brick]);
             let page_mut = &mut self.pages[page_index];
             if touched {
                 page_mut.sleep_counter[brick] = 0;
@@ -1742,6 +1788,9 @@ fn push_vertical_flux(
     outgoing_flat: &mut [i32],
     dirty_outgoing: &mut Vec<usize>,
 ) {
+    if bottom_fluid != 0 && top_fluid != 0 && bottom_fluid != top_fluid {
+        return;
+    }
     let flux_up = stable_bottom_mass(bottom_mass + top_mass) - bottom_mass;
     let submerged = bottom_mass >= FLUID_MASS_UNIT as i32 && top_mass > 0;
     if submerged && flux_up.abs() <= FLUID_VERTICAL_COMPRESSION_THRESHOLD {
@@ -1806,6 +1855,9 @@ fn push_lateral_flux(
     outgoing_flat: &mut [i32],
     dirty_outgoing: &mut Vec<usize>,
 ) {
+    if a_fluid != 0 && b_fluid != 0 && a_fluid != b_fluid {
+        return;
+    }
     let a_to_b = if a_fluid != 0 {
         directional_lateral_flux(a_mass, b_mass, a_drain, b_drain)
     } else {
@@ -2299,6 +2351,43 @@ mod tests {
         }
         assert_eq!(manager.dense_page_count(), 1);
         assert_eq!(manager.fluid_sample_at([16, 20, 16]).mass, 0);
+    }
+
+    #[test]
+    fn flow_xz_decays_to_zero_before_sleep() {
+        let mut manager = FluidManager::new(4, 64);
+        for x in 10..14 {
+            for z in 10..14 {
+                manager.add_mass([x, 4, z], 1, FLUID_MASS_UNIT as i32);
+            }
+        }
+        let is_solid = |p: [i32; 3]| p[1] < 4 || p[0] < 9 || p[0] > 16 || p[2] < 9 || p[2] > 16;
+        for _ in 0..120 {
+            manager.step_simulation(is_solid);
+        }
+        assert!(!manager.has_active_dense_pages());
+        for x in 9..=16 {
+            for z in 9..=16 {
+                assert_eq!(manager.fluid_sample_at([x, 4, z]).flow_xz, [0.0, 0.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_fluid_ids_never_mix_in_simulation() {
+        let mut manager = FluidManager::new(2, 64);
+        manager.add_mass([10, 4, 10], 1, FLUID_MASS_UNIT as i32);
+        manager.add_mass([11, 4, 10], 2, (FLUID_MASS_UNIT / 2) as i32);
+        let is_solid = |p: [i32; 3]| p[1] < 4 || p[0] < 10 || p[0] > 11 || p[2] != 10;
+        for _ in 0..20 {
+            manager.step_simulation(is_solid);
+        }
+        let a = manager.fluid_sample_at([10, 4, 10]);
+        let b = manager.fluid_sample_at([11, 4, 10]);
+        assert_eq!(a.fluid_id, 1);
+        assert_eq!(a.mass, FLUID_MASS_UNIT);
+        assert_eq!(b.fluid_id, 2);
+        assert_eq!(b.mass, FLUID_MASS_UNIT / 2);
     }
 }
 

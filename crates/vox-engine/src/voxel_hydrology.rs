@@ -328,9 +328,10 @@ where
 
     seed_inland_lake_bowls(region_coord, &mut heights, sea_level);
 
-    let filled = priority_flood(&heights, sea_level);
+    let (filled, drain_parent, visit_order) = priority_flood(&heights, sea_level);
     let lake_water_y = classify_lakes(&filled, &heights, sea_level);
-    let (flow_dir, accumulation) = compute_d8_and_accumulation(&filled, sea_level);
+    let (flow_dir, accumulation) =
+        compute_d8_and_accumulation(&filled, &drain_parent, &visit_order, sea_level);
 
     let mut is_river = vec![false; cell_count];
     let mut inflow_count = vec![0u32; cell_count];
@@ -621,10 +622,13 @@ fn grid_index(gx: usize, gz: usize) -> usize {
     gx * HYDRO_GRID_DIM + gz
 }
 
-fn priority_flood(heights: &[i32], sea_level: i32) -> Vec<i32> {
+fn priority_flood(heights: &[i32], sea_level: i32) -> (Vec<i32>, Vec<Option<usize>>, Vec<u32>) {
     let cell_count = HYDRO_GRID_DIM * HYDRO_GRID_DIM;
     let mut filled = heights.to_vec();
     let mut visited = vec![false; cell_count];
+    let mut drain_parent = vec![None; cell_count];
+    let mut visit_order = vec![0u32; cell_count];
+    let mut order_counter = 0u32;
     let mut heap = BinaryHeap::new();
 
     for gx in 0..HYDRO_GRID_DIM {
@@ -639,6 +643,9 @@ fn priority_flood(heights: &[i32], sea_level: i32) -> Vec<i32> {
     }
 
     while let Some(Reverse((current_height, gx, gz))) = heap.pop() {
+        let cidx = grid_index(gx, gz);
+        visit_order[cidx] = order_counter;
+        order_counter += 1;
         for (dx, dz) in D8_OFFSETS {
             let nx = gx as isize + dx;
             let nz = gz as isize + dz;
@@ -652,12 +659,13 @@ fn priority_flood(heights: &[i32], sea_level: i32) -> Vec<i32> {
                 continue;
             }
             visited[nidx] = true;
+            drain_parent[nidx] = Some(cidx);
             let neighbor_height = heights[nidx];
             filled[nidx] = neighbor_height.max(current_height);
             heap.push(Reverse((filled[nidx], nux, nuz)));
         }
     }
-    filled
+    (filled, drain_parent, visit_order)
 }
 
 fn classify_lakes(filled: &[i32], heights: &[i32], sea_level: i32) -> Vec<i32> {
@@ -681,7 +689,7 @@ fn classify_lakes(filled: &[i32], heights: &[i32], sea_level: i32) -> Vec<i32> {
             while let Some((cx, cz)) = stack.pop() {
                 let cidx = grid_index(cx, cz);
                 component.push(cidx);
-                for (dx, dz) in CARDINAL_OFFSETS {
+                for (dx, dz) in D8_OFFSETS {
                     let nx = cx as isize + dx;
                     let nz = cz as isize + dz;
                     if nx < 0
@@ -714,6 +722,8 @@ fn classify_lakes(filled: &[i32], heights: &[i32], sea_level: i32) -> Vec<i32> {
 
 fn compute_d8_and_accumulation(
     filled: &[i32],
+    drain_parent: &[Option<usize>],
+    visit_order: &[u32],
     sea_level: i32,
 ) -> (Vec<Option<usize>>, Vec<u32>) {
     let cell_count = HYDRO_GRID_DIM * HYDRO_GRID_DIM;
@@ -728,25 +738,24 @@ fn compute_d8_and_accumulation(
             if is_edge || filled[idx] < sea_level {
                 continue;
             }
-            let mut best_drop = -1;
-            let mut best_target = None;
+            let mut best_drop = 0;
+            let mut best_target = drain_parent[idx];
             for (dx, dz) in D8_OFFSETS {
                 let nx = (gx as isize + dx) as usize;
                 let nz = (gz as isize + dz) as usize;
                 let nidx = grid_index(nx, nz);
-                let drop = filled[idx] - filled[nidx];
+                let distance_weight = if dx == 0 || dz == 0 { 10 } else { 7 };
+                let drop = (filled[idx] - filled[nidx]) * distance_weight;
                 if drop > best_drop {
                     best_drop = drop;
                     best_target = Some(nidx);
                 }
             }
-            if best_drop >= 0 {
-                flow_dir[idx] = best_target;
-            }
+            flow_dir[idx] = best_target;
         }
     }
 
-    order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| visit_order[b.1].cmp(&visit_order[a.1])));
     let mut accumulation = vec![1u32; cell_count];
     for (_, idx) in order {
         if let Some(target_idx) = flow_dir[idx] {
@@ -823,5 +832,41 @@ mod tests {
         assert!(cache.get([0, 0]).is_some());
         assert!(cache.get([1, 0]).is_none());
         assert_eq!(hydrology_region_coord(-1, 512), [-1, 1]);
+    }
+
+    #[test]
+    fn d8_has_zero_cycles_across_all_four_mirrored_orientations() {
+        let cell_count = HYDRO_GRID_DIM * HYDRO_GRID_DIM;
+        for (sx, sz) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            let mut heights = vec![0i32; cell_count];
+            for gx in 0..HYDRO_GRID_DIM {
+                let wx = (gx as i32 - HYDRO_HALO_CELLS as i32) * HYDRO_MACRO_STEP * sx;
+                for gz in 0..HYDRO_GRID_DIM {
+                    let wz = (gz as i32 - HYDRO_HALO_CELLS as i32) * HYDRO_MACRO_STEP * sz;
+                    heights[grid_index(gx, gz)] = synthetic_terrain(wx, wz);
+                }
+            }
+            let (filled, drain_parent, visit_order) = priority_flood(&heights, 28);
+            let (flow_dir, _) =
+                compute_d8_and_accumulation(&filled, &drain_parent, &visit_order, 28);
+            let mut state = vec![0u8; cell_count];
+            for start in 0..cell_count {
+                let mut cur = start;
+                let mut path = Vec::new();
+                while state[cur] == 0 {
+                    state[cur] = 1;
+                    path.push(cur);
+                    if let Some(next) = flow_dir[cur] {
+                        assert_ne!(state[next], 1);
+                        cur = next;
+                    } else {
+                        break;
+                    }
+                }
+                for node in path {
+                    state[node] = 2;
+                }
+            }
+        }
     }
 }

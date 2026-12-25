@@ -59,17 +59,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Correnteza, Mistura de Fluidos e Hidrologia D8 Sem Ciclos
 
-- [ ] **FLH-09 — Ajustar teto do DMP perto de drenos e decaimento de `flow_xz`**
+- [x] **FLH-09 — Ajustar teto do DMP perto de drenos e decaimento de `flow_xz`**
   - **Depende de**: `FLH-08`
   - **Escopo**: em `step_simulation_with_seeder` (`crates/vox-engine/src/voxel_fluid.rs`), quando `dst_drain < FLUID_CURRENT_PULL_RANGE`, definir o teto do DMP como `max(max_lat_src, FLUID_MASS_UNIT)`. Antes de aplicar fluxos, decair `flow_xz` por `3/4` nas células dos bricks agendados marcando a página como suja quando houver alteração, e somar `1/4` do fluxo novo na origem e no destino.
   - **Validação**: teste unitário verificando `0` células dormindo com `flow_xz != [0, 0]` e tempo de drenagem de 90% reduzido.
 
-- [ ] **FLH-10 — Bloquear troca de massa entre `fluid_id` distintos**
+- [x] **FLH-10 — Bloquear troca de massa entre `fluid_id` distintos**
   - **Depende de**: `FLH-09`
   - **Escopo**: em `push_vertical_flux` e `push_lateral_flux` (`crates/vox-engine/src/voxel_fluid.rs`), retornar imediatamente quando ambas as células tiverem fluido (`!= 0`) e `fluid_a != fluid_b`.
   - **Validação**: teste unitário com dois fluidos adjacentes mantendo separação estrita e conservação de cada ID.
 
-- [ ] **FLH-11 — Eliminar ciclos no D8 e viés diagonal em `voxel_hydrology.rs`**
+- [x] **FLH-11 — Eliminar ciclos no D8 e viés diagonal em `voxel_hydrology.rs`**
   - **Depende de**: `FLH-01`
   - **Escopo**: em `crates/vox-engine/src/voxel_hydrology.rs`, alterar `priority_flood` para retornar `(filled, drain_parent, visit_order)`; em `compute_d8_and_accumulation`, usar `drain_parent[index]` em empates planos, ordenar acumulação por `(filled desc, visit_order asc)` e ponderar queda por distância (`10` cardinal / `7` diagonal); alterar `classify_lakes` para 8 vizinhos.
   - **Validação**: teste unitário nas 4 orientações espelhadas do terreno sintético comprovando `0` ciclos no D8 e todas as células alcançando saída; `python tools/sim/hydrology_sim.py` passa.
