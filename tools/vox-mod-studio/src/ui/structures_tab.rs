@@ -589,7 +589,10 @@ pub fn render_structures_tab(
                     |this, _, cx| {
                         this.list_context_menu = None;
                         this.active_popover = Some(ActivePopover::AddStructureMenu {
-                            pos: gpui_kit::point(px(180.0), px(80.0)),
+                            pos: gpui_kit::point(
+                                px(this.layout_prefs.nav_width.clamp(160.0, 280.0) - 20.0),
+                                px(80.0),
+                            ),
                         });
                         cx.notify();
                     },

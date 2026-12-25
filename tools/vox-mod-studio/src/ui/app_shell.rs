@@ -33,6 +33,11 @@ use crate::model::{
 use crate::noise_preview::{
     NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
 };
+use crate::presets::{
+    BLOCK_PRESETS, BlockPresetKind, MOB_PRESETS, MobPresetKind, PresetDescriptor,
+    STRUCTURE_PRESETS, StructurePresetKind, build_block_preset, build_mob_preset,
+    build_procedural_tree_preset, build_static_tree_preset, next_unique_name,
+};
 use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
@@ -153,6 +158,12 @@ pub enum ActivePopover {
     FileMenu,
     NumberFieldConfig {
         target: NumberFieldTarget,
+        pos: Point<Pixels>,
+    },
+    AddBlockMenu {
+        pos: Point<Pixels>,
+    },
+    AddMobMenu {
         pos: Point<Pixels>,
     },
     AddStructureMenu {
@@ -3284,6 +3295,122 @@ impl VoxModStudioApp {
         self.box_start = None;
         self.structure_preview_dirty = true;
         cx.notify();
+    }
+
+    pub(crate) fn add_block_from_preset(
+        &mut self,
+        kind: BlockPresetKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let block = build_block_preset(&self.project, kind, None);
+        let name = block.name.clone();
+        self.project.blocks.push(block);
+        self.selected_block_index = self.project.blocks.len() - 1;
+        self.active_texture_slot = 0;
+        self.mark_project_dirty();
+        self.block_preview_dirty = true;
+        self.thumbnails_dirty = true;
+        self.sync_block_controls(window, cx);
+        self.sync_active_tab_attachments(window, cx);
+        self.status_message = format!("Bloco '{}' criado a partir de preset", name);
+        cx.notify();
+    }
+
+    pub(crate) fn add_mob_from_preset(
+        &mut self,
+        kind: MobPresetKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (key, definition) = build_mob_preset(&self.project, kind);
+        self.project
+            .mob_definitions
+            .insert(key.clone(), definition);
+        let keys = sorted_mob_keys(&self.project);
+        self.selected_mob_index = keys.iter().position(|candidate| candidate == &key).unwrap_or(0);
+        self.mark_project_dirty();
+        self.mob_preview_dirty = true;
+        self.sync_mob_controls(window, cx);
+        self.sync_active_tab_attachments(window, cx);
+        self.mob_name_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        self.status_message = format!("Mob '{}' criado a partir de preset", key);
+        cx.notify();
+    }
+
+    pub(crate) fn add_structure_from_preset(
+        &mut self,
+        kind: StructurePresetKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            StructurePresetKind::StaticTree => {
+                let tree = build_static_tree_preset(&self.project);
+                let name = tree.name.clone();
+                self.project.static_structures.push(tree);
+                let index = self.project.static_structures.len() - 1;
+                self.mark_project_dirty();
+                self.thumbnails_dirty = true;
+                self.select_static_structure(index, window, cx);
+                self.status_message = format!("Árvore estática '{}' criada", name);
+                cx.notify();
+            }
+            StructurePresetKind::ProceduralTree => {
+                let tree = build_procedural_tree_preset(&self.project);
+                let name = tree.name.clone();
+                self.project.procedural_structures.push(tree);
+                let index = self.project.procedural_structures.len() - 1;
+                self.mark_project_dirty();
+                self.select_procedural_structure(index, window, cx);
+                self.status_message = format!("Árvore procedural '{}' criada", name);
+                cx.notify();
+            }
+            StructurePresetKind::TreeWithSaplingKit => {
+                let tree = build_static_tree_preset(&self.project);
+                let tree_name = tree.name.clone();
+                let qualified_tree = format!("{}:{}", self.project.manifest.id, tree_name);
+                self.project.static_structures.push(tree);
+                let index = self.project.static_structures.len() - 1;
+                let sapling = build_block_preset(
+                    &self.project,
+                    BlockPresetKind::TreeSapling,
+                    Some(&qualified_tree),
+                );
+                let sapling_name = sapling.name.clone();
+                self.project.blocks.push(sapling);
+                self.mark_project_dirty();
+                self.thumbnails_dirty = true;
+                self.select_static_structure(index, window, cx);
+                self.status_message = format!(
+                    "Kit criado: árvore '{}' + muda '{}' vinculada",
+                    tree_name, sapling_name
+                );
+                cx.notify();
+            }
+            StructurePresetKind::StaticEmpty => {
+                let name = next_unique_name("estrutura", |candidate| {
+                    self.project
+                        .static_structures
+                        .iter()
+                        .any(|structure| structure.name == candidate)
+                });
+                self.project
+                    .static_structures
+                    .push(StaticStructureAsset::default_new(name.clone(), [8, 8, 8]));
+                let index = self.project.static_structures.len() - 1;
+                self.mark_project_dirty();
+                self.select_static_structure(index, window, cx);
+                self.status_message = format!("Estrutura estática '{}' criada", name);
+                cx.notify();
+            }
+            StructurePresetKind::ProceduralEmpty => {
+                self.add_new_procedural_structure(window, cx);
+            }
+        }
     }
 
     pub fn add_new_procedural_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7530,49 +7657,41 @@ impl VoxModStudioApp {
                     .into_any_element()
             }
 
-            ActivePopover::AddStructureMenu { pos } => div()
-                .id("add-structure-popover")
-                .absolute()
-                .left(pos.x)
-                .top(pos.y)
-                .w(px(168.0))
-                .p(px(crate::ui::theme::SPACE_1))
-                .rounded(px(crate::ui::theme::RADIUS_PANEL))
-                .bg(crate::ui::theme::studio_surface())
-                .border_1()
-                .border_color(crate::ui::theme::studio_border())
-                .shadow_md()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Button::new("add-struct-static")
-                        .ghost()
-                        .label("+ Estática")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.active_popover = None;
-                            let name =
-                                format!("estrutura_{}", this.project.static_structures.len() + 1);
-                            this.project
-                                .static_structures
-                                .push(StaticStructureAsset::default_new(name, [8, 8, 8]));
-                            let idx = this.project.static_structures.len() - 1;
-                            this.select_static_structure(idx, window, cx);
-                            this.mark_project_dirty();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("add-struct-proc")
-                        .ghost()
-                        .label("+ Dinâmica")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.active_popover = None;
-                            this.add_new_procedural_structure(window, cx);
-                        })),
-                )
-                .into_any_element(),
+            ActivePopover::AddBlockMenu { pos } => render_preset_popover_menu(
+                "add-block-popover",
+                "Adicionar bloco por preset",
+                pos,
+                BLOCK_PRESETS,
+                |this, kind, window, cx| {
+                    this.active_popover = None;
+                    this.add_block_from_preset(kind, window, cx);
+                },
+                cx,
+            ),
+
+            ActivePopover::AddMobMenu { pos } => render_preset_popover_menu(
+                "add-mob-popover",
+                "Adicionar mob por preset",
+                pos,
+                MOB_PRESETS,
+                |this, kind, window, cx| {
+                    this.active_popover = None;
+                    this.add_mob_from_preset(kind, window, cx);
+                },
+                cx,
+            ),
+
+            ActivePopover::AddStructureMenu { pos } => render_preset_popover_menu(
+                "add-structure-popover",
+                "Adicionar estrutura por preset",
+                pos,
+                STRUCTURE_PRESETS,
+                |this, kind, window, cx| {
+                    this.active_popover = None;
+                    this.add_structure_from_preset(kind, window, cx);
+                },
+                cx,
+            ),
 
             ActivePopover::AddGraphMenu { pos } => div()
                 .id("add-graph-popover")
@@ -8323,4 +8442,69 @@ fn save_layout_prefs(prefs: &StudioLayoutPrefs) {
     if let Ok(json) = serde_json::to_string_pretty(prefs) {
         let _ = std::fs::write(path, json);
     }
+}
+
+fn render_preset_popover_menu<K: Copy + 'static>(
+    id: &'static str,
+    header: &'static str,
+    pos: Point<Pixels>,
+    items: &'static [PresetDescriptor<K>],
+    on_select: fn(&mut VoxModStudioApp, K, &mut Window, &mut Context<VoxModStudioApp>),
+    cx: &mut Context<VoxModStudioApp>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .absolute()
+        .left(pos.x)
+        .top(pos.y)
+        .w(px(288.0))
+        .p(px(crate::ui::theme::SPACE_1))
+        .rounded(px(crate::ui::theme::RADIUS_PANEL))
+        .bg(crate::ui::theme::studio_surface())
+        .border_1()
+        .border_color(crate::ui::theme::studio_border())
+        .shadow_md()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .px(px(crate::ui::theme::SPACE_2))
+                .py(px(crate::ui::theme::SPACE_1))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(crate::ui::theme::studio_muted())
+                .child(header),
+        )
+        .children(items.iter().enumerate().map(|(index, descriptor)| {
+            let kind = descriptor.kind;
+            div()
+                .id(SharedString::from(format!("{id}-item-{index}")))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .px(px(crate::ui::theme::SPACE_2))
+                .py(px(crate::ui::theme::SPACE_1))
+                .rounded(px(crate::ui::theme::RADIUS_CONTROL))
+                .cursor_pointer()
+                .hover(|style| style.bg(crate::ui::theme::studio_raised()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_select(this, kind, window, cx);
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(crate::ui::theme::studio_text())
+                        .child(descriptor.title),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(crate::ui::theme::studio_muted())
+                        .child(descriptor.description),
+                )
+        }))
+        .into_any_element()
 }

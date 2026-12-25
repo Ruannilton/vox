@@ -11,7 +11,9 @@ use vox_vpack::bbmodel::{
 use crate::gl_renderer::OrbitCamera;
 use crate::io::import_bbmodel_file;
 use crate::model::ModProject;
-use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
+use crate::ui::app_shell::{
+    ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
+};
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
@@ -344,49 +346,14 @@ pub fn render_mobs_tab(
                     "Nenhum mob corresponde.",
                     mob_rows,
                     !filter.is_empty(),
-                    |this, window, cx| {
-                        let mut index = this.project.mob_definitions.len() + 1;
-                        let mut key = format!("mob_{index}");
-                        while this.project.mob_definitions.contains_key(&key) {
-                            index += 1;
-                            key = format!("mob_{index}");
-                        }
-                        let default_rig = this
-                            .project
-                            .blockbench_models
-                            .keys()
-                            .next()
-                            .or_else(|| this.project.mob_rigs.keys().next())
-                            .cloned()
-                            .unwrap_or_default();
-                        let json = serde_json::json!({
-                            "name": key,
-                            "rig": default_rig,
-                            "components": {
-                                "vox:mob_movement_config": {
-                                    "walk_speed": 2.8,
-                                    "flee_speed": 5.2,
-                                    "half_extents": [0.45, 0.55, 0.45],
-                                    "max_step_up": 1,
-                                    "max_safe_drop": 3
-                                }
-                            }
+                    |this, _, cx| {
+                        this.list_context_menu = None;
+                        this.active_popover = Some(ActivePopover::AddMobMenu {
+                            pos: gpui_kit::point(
+                                px(this.layout_prefs.nav_width.clamp(160.0, 280.0) - 20.0),
+                                px(80.0),
+                            ),
                         });
-                        this.project.mob_definitions.insert(
-                            key.clone(),
-                            serde_json::to_string_pretty(&json).unwrap_or_default(),
-                        );
-                        let keys = sorted_mob_keys(&this.project);
-                        this.selected_mob_index =
-                            keys.iter().position(|k| k == &key).unwrap_or(0);
-                        this.mark_project_dirty();
-                        this.mob_preview_dirty = true;
-                        this.sync_mob_controls(window, cx);
-                        this.sync_active_tab_attachments(window, cx);
-                        this.mob_name_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .focus(window, cx);
                         cx.notify();
                     },
                     |this, idx, window, cx| {

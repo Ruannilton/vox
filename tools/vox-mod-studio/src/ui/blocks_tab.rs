@@ -13,7 +13,9 @@ use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
     BlockRandomTickerSpec, BlockTextureSpec, LightKind, format_mtth_preview,
 };
-use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
+use crate::ui::app_shell::{
+    ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
+};
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
@@ -284,24 +286,14 @@ pub fn render_blocks_tab(
                     "Nenhum bloco corresponde.",
                     block_rows,
                     !block_filter.is_empty(),
-                    |this, window, cx| {
-                        let default_tex = this
-                            .project
-                            .textures
-                            .keys()
-                            .next()
-                            .cloned()
-                            .unwrap_or_else(|| "stone".to_string());
-                        let name = format!("bloco_{}", this.project.blocks.len() + 1);
-                        this.project
-                            .blocks
-                            .push(BlockAsset::default_new(name, default_tex));
-                        this.selected_block_index = this.project.blocks.len() - 1;
-                        this.active_texture_slot = 0;
-                        this.mark_project_dirty();
-                        this.block_preview_dirty = true;
-                        this.thumbnails_dirty = true;
-                        this.sync_block_controls(window, cx);
+                    |this, _, cx| {
+                        this.list_context_menu = None;
+                        this.active_popover = Some(ActivePopover::AddBlockMenu {
+                            pos: gpui_kit::point(
+                                px(this.layout_prefs.nav_width.clamp(160.0, 280.0) - 20.0),
+                                px(80.0),
+                            ),
+                        });
                         cx.notify();
                     },
                     |this, idx, window, cx| {
@@ -1100,6 +1092,7 @@ fn render_block_inspector(
                 .gap(px(SPACE_2))
                 .children(block.random_tickers.iter().enumerate().map(|(ticker_idx, entry)| {
                     let preview = format_mtth_preview(entry.mean_interval_seconds);
+                    let extra_summary = format_ticker_extra_summary(&entry.extra);
                     div()
                         .flex()
                         .flex_row()
@@ -1115,6 +1108,8 @@ fn render_block_inspector(
                             div()
                                 .flex()
                                 .flex_col()
+                                .flex_1()
+                                .min_w_0()
                                 .gap(px(SPACE_1))
                                 .child(
                                     div()
@@ -1129,7 +1124,16 @@ fn render_block_inspector(
                                         .font_family(mono_font.clone())
                                         .text_color(studio_muted())
                                         .child(preview),
-                                ),
+                                )
+                                .when(!extra_summary.is_empty(), |element| {
+                                    element.child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(mono_font.clone())
+                                            .text_color(studio_muted())
+                                            .child(extra_summary),
+                                    )
+                                }),
                         )
                         .child(
                             Button::new(("blk-ticker-rm", ticker_idx))
@@ -1221,6 +1225,20 @@ fn blast_preset_button(
                 cx.notify();
             }
         }))
+}
+
+fn format_ticker_extra_summary(extra: &serde_json::Map<String, serde_json::Value>) -> String {
+    extra
+        .iter()
+        .map(|(key, value)| {
+            let formatted = match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            format!("{key}={formatted}")
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn add_ticker_preset_button(

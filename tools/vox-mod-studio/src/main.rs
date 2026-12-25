@@ -7,6 +7,7 @@ mod ide_project;
 mod io;
 mod model;
 mod noise_preview;
+mod presets;
 mod slang_validator;
 mod ui;
 mod voxel_picker;
