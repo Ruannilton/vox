@@ -8907,7 +8907,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.105"
+version = "0.1.106"
 dependencies = [
  "ash",
  "egui",

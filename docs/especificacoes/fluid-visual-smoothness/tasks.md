@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: Claude
+- **Responsável**: livre
 - **Branch**: `claude/project-thread-74q2li`
 - **Atualizado em**: 2026-12-25 17:00
-- **Próximo passo**: Ruan avaliar a velocidade da água; depois `FVS-05`
-- **Bloqueios e achados**: a água se espalha mais devagar que antes (ver medidas em `FVS-01`); `EquilibriumPlanRunner::enqueue_seed` não é chamado por ninguém, então vasos comunicantes não nivelam em jogo.
+- **Próximo passo**: `FVS-05`, na `main`
+- **Bloqueios e achados**: a água se espalha mais devagar que antes (ver medidas em `FVS-01`), velocidade aprovada pelo Ruan; `EquilibriumPlanRunner::enqueue_seed` não é chamado por ninguém, então vasos comunicantes não nivelam em jogo.
 
 ---
 
