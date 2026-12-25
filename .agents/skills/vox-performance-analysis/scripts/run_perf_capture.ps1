@@ -153,7 +153,7 @@ if (-not $SkipBuild) {
         }
         $outputSpirvPath = Join-Path $binDirectory ($shaderFile.BaseName + ".spv")
         Write-Output "[BUILD] $($shaderFile.Name)"
-        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
+        & slangc $shaderFile.FullName -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic -capability spvGroupNonUniformVote $shaderOptFlags -emit-spirv-directly -o $outputSpirvPath
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Falha ao compilar shader: $($shaderFile.Name)."
             exit $LASTEXITCODE

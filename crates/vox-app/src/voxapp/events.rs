@@ -492,21 +492,18 @@ impl VoxApp {
                 );
             }
             if actions.toggle_gi {
-                let next_gi = if self.config.render_features.gi_active() {
-                    vox_engine::config::GiMode::Off
-                } else {
-                    vox_engine::config::GiMode::WavefrontPtRestirGi
+                let next_gi = match self.config.render_features.gi_mode {
+                    vox_engine::config::GiMode::Off => vox_engine::config::GiMode::SurfaceCacheGi,
+                    vox_engine::config::GiMode::SurfaceCacheGi => {
+                        vox_engine::config::GiMode::WavefrontPtRestirGi
+                    }
+                    vox_engine::config::GiMode::WavefrontPtRestirGi => {
+                        vox_engine::config::GiMode::Off
+                    }
                 };
                 self.config.render_features.gi_mode = next_gi;
                 rt.invalidate_history();
-                info!(
-                    "CONFIG: GI {}",
-                    if self.config.render_features.gi_active() {
-                        "ON"
-                    } else {
-                        "OFF"
-                    }
-                );
+                info!("CONFIG: GI {:?}", self.config.render_features.gi_mode);
             }
             if actions.cycle_gi_debug_view {
                 rt.gi_debug_view = (rt.gi_debug_view + 1) % 3;

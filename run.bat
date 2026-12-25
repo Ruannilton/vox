@@ -38,7 +38,7 @@ for %%I in ("%IN_DIR%\*.slang") do (
                         if /I not "%%~nxI"=="worldgen_lod.slang" (
                             if /I not "%%~nxI"=="worldgen_probe.slang" (
                                 echo [BUILD] %%~nxI
-                                slangc "%%I" -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
+                                slangc "%%I" -target spirv -profile spirv_1_6 -capability spvGroupNonUniform -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic -capability spvGroupNonUniformVote %SHADER_OPT_FLAGS% -emit-spirv-directly -o "%OUT_DIR%\%%~nI.spv" || exit /b 1
                             )
                         )
                     )

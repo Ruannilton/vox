@@ -2,7 +2,7 @@ use tracing::info;
 
 use crate::config::{
     AoMode, DirectLightMode, GiMode, LightingMode, RenderFeatureSettings, RenderQualityPreset,
-    ShadowMode,
+    ShadowMode, SurfaceCacheFilterMode,
 };
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
@@ -466,6 +466,7 @@ impl UiHudState {
         &self,
         egui_ctx: &egui::Context,
         settings: &mut RenderFeatureSettings,
+        surface_cache_ray_budget: &mut u32,
     ) -> UiMenuActions {
         let mut actions = UiMenuActions::default();
         if !self.mode_active {
@@ -585,6 +586,7 @@ impl UiHudState {
                     let gi_label = match settings.gi_mode {
                         GiMode::Off => "Desativado",
                         GiMode::WavefrontPtRestirGi => "Wavefront PT",
+                        GiMode::SurfaceCacheGi => "Surface Cache (World)",
                     };
                     egui::ComboBox::from_label("Path Tracing / GI")
                         .selected_text(gi_label)
@@ -595,7 +597,45 @@ impl UiHudState {
                                 GiMode::WavefrontPtRestirGi,
                                 "Wavefront PT",
                             );
+                            ui.selectable_value(
+                                &mut settings.gi_mode,
+                                GiMode::SurfaceCacheGi,
+                                "Surface Cache (World)",
+                            );
                         });
+
+                    if settings.gi_surface_cache_active() {
+                        let filter_label = match settings.surface_cache_filter {
+                            SurfaceCacheFilterMode::Bilinear => "Bilinear",
+                            SurfaceCacheFilterMode::Nearest => "Nearest",
+                        };
+                        egui::ComboBox::from_label("Filtro Surface Cache")
+                            .selected_text(filter_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut settings.surface_cache_filter,
+                                    SurfaceCacheFilterMode::Bilinear,
+                                    "Bilinear",
+                                );
+                                ui.selectable_value(
+                                    &mut settings.surface_cache_filter,
+                                    SurfaceCacheFilterMode::Nearest,
+                                    "Nearest",
+                                );
+                            });
+
+                        egui::ComboBox::from_label("Orcamento de Raios (GI)")
+                            .selected_text(format!("{}", *surface_cache_ray_budget))
+                            .show_ui(ui, |ui| {
+                                for budget in [65_536u32, 131_072, 200_000, 262_144, 393_216, 524_288] {
+                                    ui.selectable_value(
+                                        surface_cache_ray_budget,
+                                        budget,
+                                        format!("{budget}"),
+                                    );
+                                }
+                            });
+                    }
 
                     ui.add_enabled(
                         settings.gi_active(),

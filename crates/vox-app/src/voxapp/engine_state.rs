@@ -14,6 +14,7 @@ use vox_engine::voxel_entity_light::VoxelEntityLight;
 use vox_engine::voxel_gpu::VoxelGpu;
 use vox_engine::voxel_hiz::VoxelHiZ;
 use vox_engine::voxel_rt::VoxelRt;
+use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
 use vox_framegraph::{TransientPoolConfig, TransientResourcePool};
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
@@ -34,6 +35,7 @@ pub(crate) struct EngineState {
     pub(crate) voxel_hiz: VoxelHiZ,
     pub(crate) voxel_entity_light: VoxelEntityLight,
     pub(crate) voxel_rt: VoxelRt,
+    pub(crate) voxel_surface_cache: VoxelSurfaceCache,
     pub(crate) telemetry: Telemetry,
     pub(crate) gpu_crash_dump: GpuCrashDump,
     pub(crate) voxel_engine: VoxelEngine,
@@ -88,7 +90,15 @@ impl EngineState {
             &gpu,
             &vox_app.shader_dir,
             swapchain.extent,
-            vox_app.config.render_features.gi_active(),
+            vox_app.config.render_features.gi_wavefront_restir_active(),
+            event_loop,
+        )?;
+
+        let voxel_surface_cache = Self::init_voxel_surface_cache(
+            &gpu,
+            &vox_app.shader_dir,
+            vox_app.config.frames_in_flight,
+            vox_app.config.render_features.gi_surface_cache_active(),
             event_loop,
         )?;
 
@@ -132,6 +142,7 @@ impl EngineState {
             voxel_hiz,
             voxel_entity_light,
             voxel_rt,
+            voxel_surface_cache,
             telemetry,
             gpu_crash_dump,
             voxel_engine,
@@ -294,6 +305,30 @@ impl EngineState {
             }
         };
         Ok(voxel_rt)
+    }
+
+    fn init_voxel_surface_cache(
+        gpu: &GpuContext,
+        shader_dir: &PathBuf,
+        frames_in_flight: u32,
+        allocate_buffers: bool,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelSurfaceCache, Box<dyn std::error::Error>> {
+        let surface_cache = match VoxelSurfaceCache::create(
+            gpu,
+            shader_dir,
+            gpu.frames[0].command_buffer,
+            frames_in_flight,
+            allocate_buffers,
+        ) {
+            Ok(cache) => cache,
+            Err(err) => {
+                error!("Falha ao inicializar VoxelSurfaceCache: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
+        Ok(surface_cache)
     }
 
     fn init_telemetry(

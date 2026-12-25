@@ -312,8 +312,7 @@ struct RtGlobals {
     float4   previous_camera_position;
     uint     albedo_mip_level;
     uint     mob_shadow_disc_count;
-    uint     padding_1;
-    uint     padding_2;
+    uint64_t surface_cache_globals_address;
     uint64_t light_state_address;
     uint64_t light_instances_address;
     uint64_t dynamic_entity_lights_address;
@@ -374,6 +373,50 @@ struct GiReservoir {
     uint  hit_normal_flags; // bits 0..10 = oct_x | bits 10..20 = oct_y | bit 30 = valid | bit 31 = sky_miss
     uint  radiance_rgb9e5;
     uint  weight_and_meta; // bits 0..16 = f16 weight_y | bits 16..24 = M | bits 24..32 = age
+};
+
+struct SurfaceCacheHashEntry {
+    uint key_lo;
+    uint key_hi;
+    uint tile_index;
+    uint last_used_frame;
+};
+
+struct SurfaceCacheTileHeader {
+    int  voxel_x;
+    int  voxel_y;
+    int  voxel_z;
+    uint meta; // bits 0..3 = face_id | bit 3 = lod_1x1 | bit 4 = non_cubic | bit 5 = offscreen | bits 6..14 = dirty_boost | bits 14..32 = block_id
+    uint last_used_frame;
+    uint pool_slot_and_priority; // bits 0..20 = pool_slot | bits 20..32 = priority
+};
+
+struct SurfaceCacheLuxel {
+    uint radiance_rgb9e5;
+    uint stats_meta; // bits 0..16 = luma_variance_u16 | bits 16..24 = sample_count_m | bits 24..32 = age_and_flags
+};
+
+struct SurfaceCacheDirtySphere {
+    float4 center_and_radius;
+    uint4  max_m_and_flags;
+};
+
+struct SurfaceCacheGlobals {
+    uint64_t hash_table_address;
+    uint64_t tile_headers_address;
+    uint64_t luxel_pool_4x4_address;
+    uint64_t filtered_4x4_address;
+    uint64_t luxel_pool_1x1_address;
+    uint64_t filtered_1x1_address;
+    uint64_t freelist_4x4_address;
+    uint64_t freelist_1x1_address;
+    uint64_t active_tiles_address;
+    uint64_t counters_address;
+    uint64_t ray_target_address;
+    uint64_t ray_radiance_address;
+    uint4    params_0;
+    float4   params_1;
+    SurfaceCacheDirtySphere dirty_spheres[SURFACE_CACHE_MAX_DIRTY_SPHERES];
 };
 
 struct TargetHighlight {

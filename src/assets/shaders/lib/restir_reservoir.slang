@@ -92,6 +92,7 @@ void emit_individual_voxel_light(
 
     if (light_type == LIGHT_TYPE_POINT) {
         param_scalar = emitter_def.shape_params.y;
+        packed_extra = pack_light_animation_factor(animation_factor);
     } else if (light_type == LIGHT_TYPE_SPOT) {
         param_vec = rotate_local
             ? normalize(rotate_vector_yaw(emitter_def.direction, yaw))
@@ -117,6 +118,7 @@ void emit_individual_voxel_light(
         }
         param_vec = extents;
         param_scalar = emitter_def.shape_params.w;
+        packed_extra = pack_light_animation_factor(animation_factor);
     }
 
     uint stable_id = 2048u + (voxel_hash % 1046527u);

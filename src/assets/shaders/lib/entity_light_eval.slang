@@ -201,3 +201,21 @@ int lookup_light_instance_by_stable_id(uint stable_id) {
     }
     return -1;
 }
+
+// bits 0..16 = animation_factor Q2.14 (0..4.0) para POINT/AURA com flicker; 0 = 1.0
+uint pack_light_animation_factor(float animation_factor) {
+    return clamp(uint(round(saturate(animation_factor * 0.25) * 65535.0)), 1u, 65535u);
+}
+
+float entity_light_mean_radiance_scale(LightInstance instance) {
+    uint light_type = instance.packed_meta & 0xFu;
+    if (light_type != LIGHT_TYPE_POINT && light_type != LIGHT_TYPE_AURA) {
+        return 1.0;
+    }
+    uint encoded = instance.packed_extra & 0xFFFFu;
+    if (encoded == 0u) {
+        return 1.0;
+    }
+    float animation_factor = max(float(encoded) * (4.0 / 65535.0), 0.05);
+    return clamp(1.0 / animation_factor, 0.25, 4.0);
+}

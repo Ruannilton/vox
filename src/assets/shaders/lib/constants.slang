@@ -107,7 +107,7 @@ static const uint MAX_LIGHTS_PER_GRID_CELL                  = 256;
 static const uint LIGHT_ID_TABLE_CAPACITY                   = 65536;
 static const uint MAX_DYNAMIC_ENTITY_LIGHTS                 = 1024;
 static const uint LIGHT_STATE_WORDS_PER_FRAME               = 16;
-// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..10 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows)
+// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..12 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows, gi_surface_cache, sc_filter_nearest)
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_ENABLED            = 1u << 0u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR      = 1u << 1u;
 static const uint ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT = 1u << 2u;
@@ -119,7 +119,20 @@ static const uint RENDER_FLAG_ENTITY_SHADOWS                  = 1u << 7u;
 static const uint RENDER_FLAG_VOXEL_AO                        = 1u << 8u;
 static const uint RENDER_FLAG_DIRECT_GRID                     = 1u << 9u;
 static const uint RENDER_FLAG_GI_BOUNCE_SHADOWS               = 1u << 10u;
+static const uint RENDER_FLAG_GI_SURFACE_CACHE                = 1u << 11u;
+static const uint RENDER_FLAG_SC_FILTER_NEAREST               = 1u << 12u;
 static const uint GRID_DIRECT_MAX_LIGHTS_PER_CELL             = 16u;
+
+static const uint SURFACE_CACHE_BUCKET_COUNT      = 32768u;
+static const uint SURFACE_CACHE_BUCKET_WAYS       = 8u;
+static const uint SURFACE_CACHE_HASH_CAPACITY     = 262144u;
+static const uint SURFACE_CACHE_TILE_CAPACITY     = 262144u;
+static const uint SURFACE_CACHE_POOL_4X4_CAPACITY = 65536u;
+static const uint SURFACE_CACHE_POOL_1X1_CAPACITY = 196608u;
+static const uint SURFACE_CACHE_LUXELS_PER_4X4    = 16u;
+static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
+static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
+static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;

@@ -451,7 +451,7 @@ void light_collect_chunks(
             coalesced_instance.param_vec = coalesced_extents;
             coalesced_instance.param_scalar = aura_def.shape_params.w;
             coalesced_instance.emitter_voxel = int3(-2147483648, -2147483648, -2147483648);
-            coalesced_instance.packed_extra = 0u;
+            coalesced_instance.packed_extra = pack_light_animation_factor(animation_factor);
             push_light_instance(coalesced_instance);
         }
     }

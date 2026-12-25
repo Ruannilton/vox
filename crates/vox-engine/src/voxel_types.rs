@@ -300,8 +300,7 @@ pub struct RtGlobals {
     pub previous_camera_position: [f32; 4],
     pub albedo_mip_level: u32,
     pub mob_shadow_disc_count: u32,
-    pub padding_1: u32,
-    pub padding_2: u32,
+    pub surface_cache_globals_address: u64,
     pub light_state_address: u64,
     pub light_instances_address: u64,
     pub dynamic_entity_lights_address: u64,
@@ -326,6 +325,23 @@ pub const WF_COUNTERS_BYTES: u64 = 64;
 pub const WF_RAY_DISPATCH_OFFSET: u64 = 16;
 pub const WF_HIT_DISPATCH_OFFSET: u64 = 32;
 pub const WF_SHADOW_DISPATCH_OFFSET: u64 = 48;
+
+pub const SC_COUNTERS_BYTES: u64 = 128;
+pub const SC_ACTIVE_DISPATCH_OFFSET: u64 = 32;
+pub const SC_RAY_DISPATCH_OFFSET: u64 = 48;
+pub const SC_HIT_DISPATCH_OFFSET: u64 = 64;
+pub const SC_SHADOW_DISPATCH_OFFSET: u64 = 80;
+
+pub const SURFACE_CACHE_BUCKET_COUNT: usize = 32_768;
+pub const SURFACE_CACHE_BUCKET_WAYS: usize = 8;
+pub const SURFACE_CACHE_HASH_CAPACITY: usize = SURFACE_CACHE_BUCKET_COUNT * SURFACE_CACHE_BUCKET_WAYS;
+pub const SURFACE_CACHE_TILE_CAPACITY: usize = 262_144;
+pub const SURFACE_CACHE_POOL_4X4_CAPACITY: usize = 65_536;
+pub const SURFACE_CACHE_POOL_1X1_CAPACITY: usize = 196_608;
+pub const SURFACE_CACHE_LUXELS_PER_4X4: usize = 16;
+pub const SURFACE_CACHE_MAX_DIRTY_SPHERES: usize = 32;
+pub const SURFACE_CACHE_TILE_INVALID: u32 = u32::MAX;
+pub const SURFACE_CACHE_COUNTERS_WORDS: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -376,6 +392,69 @@ pub struct GiReservoir {
     pub hit_normal_flags: u32,
     pub radiance_rgb9e5: u32,
     pub weight_and_meta: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SurfaceCacheHashEntry {
+    pub key_lo: u32,
+    pub key_hi: u32,
+    pub tile_index: u32,
+    pub last_used_frame: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SurfaceCacheTileHeader {
+    pub voxel_x: i32,
+    pub voxel_y: i32,
+    pub voxel_z: i32,
+    // bits 0..3 = face_id | bit 3 = lod_1x1 | bit 4 = non_cubic | bit 5 = offscreen | bits 6..14 = dirty_boost | bits 14..32 = block_id
+    pub meta: u32,
+    pub last_used_frame: u32,
+    // bits 0..20 = pool_slot | bits 20..32 = priority
+    pub pool_slot_and_priority: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SurfaceCacheLuxel {
+    pub radiance_rgb9e5: u32,
+    // bits 0..16 = luma_variance_u16 | bits 16..24 = sample_count_m | bits 24..32 = age_and_flags
+    pub stats_meta: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SurfaceCacheDirtySphere {
+    pub center_and_radius: [f32; 4],
+    pub max_m_and_flags: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SurfaceCacheGlobals {
+    pub hash_table_address: u64,
+    pub tile_headers_address: u64,
+    pub luxel_pool_4x4_address: u64,
+    pub filtered_4x4_address: u64,
+    pub luxel_pool_1x1_address: u64,
+    pub filtered_1x1_address: u64,
+    pub freelist_4x4_address: u64,
+    pub freelist_1x1_address: u64,
+    pub active_tiles_address: u64,
+    pub counters_address: u64,
+    pub ray_target_address: u64,
+    pub ray_radiance_address: u64,
+    pub params_0: [u32; 4],
+    pub params_1: [f32; 4],
+    pub dirty_spheres: [SurfaceCacheDirtySphere; SURFACE_CACHE_MAX_DIRTY_SPHERES],
+}
+
+impl Default for SurfaceCacheGlobals {
+    fn default() -> Self {
+        Self::zeroed()
+    }
 }
 
 #[repr(C)]
@@ -686,6 +765,7 @@ mod tests {
         assert_eq!(size_of::<LightGlobals>(), 176);
         assert_eq!(size_of::<RtGlobals>(), 384);
         assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
+        assert_eq!(offset_of!(RtGlobals, surface_cache_globals_address), 120);
         assert_eq!(offset_of!(RtGlobals, light_state_address), 128);
         assert_eq!(offset_of!(RtGlobals, inv_view_projection_matrix), 192);
         assert_eq!(offset_of!(RtGlobals, prev_inv_view_projection_matrix), 256);
@@ -696,6 +776,12 @@ mod tests {
         assert_eq!(size_of::<WfShadowRayItem>(), 28);
         assert_eq!(size_of::<WfQueueCounters>(), 64);
         assert_eq!(size_of::<GiReservoir>(), 24);
+        assert_eq!(size_of::<SurfaceCacheHashEntry>(), 16);
+        assert_eq!(size_of::<SurfaceCacheTileHeader>(), 24);
+        assert_eq!(size_of::<SurfaceCacheLuxel>(), 8);
+        assert_eq!(size_of::<SurfaceCacheDirtySphere>(), 32);
+        assert_eq!(size_of::<SurfaceCacheGlobals>(), 1152);
+        assert_eq!(offset_of!(SurfaceCacheGlobals, dirty_spheres), 128);
         assert_eq!(size_of::<HiZGlobals>(), 160);
         assert_eq!(offset_of!(HiZGlobals, hiz_dims), 64);
         assert_eq!(offset_of!(HiZGlobals, full_dims), 80);

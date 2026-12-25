@@ -21,6 +21,7 @@ use crate::voxel_light::update_light_globals;
 use crate::voxel_rt::{
     RT_CAMERA_CUT_DISTANCE_SQUARED, VoxelRt, select_compact_hdr_format,
 };
+use crate::voxel_surface_cache::VoxelSurfaceCache;
 use crate::voxel_types::{
     COARSE_WORK_QUEUE_STATE_WORDS, ENTITY_LIGHT_GRID_CELL_COUNT,
     FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
@@ -32,9 +33,11 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RADIANCE,
     FRAME_PUSH_BINDING_RT_GLOBALS, GiReservoir, HIZ_P2_INDIRECT_X_WORD, HIZ_REJECTED_STATE_WORDS,
     HiZGlobals, LIGHT_ID_TABLE_CAPACITY, LIGHT_STATE_WORDS_PER_FRAME, MAX_EDIT_JOBS_PER_FLUSH,
-    RtGlobals, VoxelPushConstants, WF_COUNTERS_BYTES, WF_HIT_DISPATCH_OFFSET,
-    WF_RAY_DISPATCH_OFFSET, WF_SHADOW_DISPATCH_OFFSET, WORK_QUEUE_INDIRECT_X_WORD,
-    WORK_QUEUE_STATE_WORDS, WfHitItem, WfRayItem, WfShadowRayItem,
+    RtGlobals, SC_ACTIVE_DISPATCH_OFFSET, SC_COUNTERS_BYTES, SC_HIT_DISPATCH_OFFSET,
+    SC_RAY_DISPATCH_OFFSET, SC_SHADOW_DISPATCH_OFFSET, SURFACE_CACHE_TILE_CAPACITY,
+    VoxelPushConstants, WF_COUNTERS_BYTES, WF_HIT_DISPATCH_OFFSET, WF_RAY_DISPATCH_OFFSET,
+    WF_SHADOW_DISPATCH_OFFSET, WORK_QUEUE_INDIRECT_X_WORD, WORK_QUEUE_STATE_WORDS, WfHitItem,
+    WfRayItem, WfShadowRayItem,
 };
 use crate::vulkan::{GpuContext, GpuImage, submit_one_time_graphics};
 
@@ -75,6 +78,14 @@ pub const TELEMETRY_TAG_MOB_PROXY_DRAW: u32 = 32;
 pub const TELEMETRY_TAG_MOB_CULL: u32 = 33;
 pub const TELEMETRY_TAG_MOB_DRAW: u32 = 34;
 pub const TELEMETRY_TAG_DRAW_TRANSLUCENT: u32 = 35;
+pub const TELEMETRY_TAG_SC_MARK: u32 = 36;
+pub const TELEMETRY_TAG_SC_SCHEDULE: u32 = 37;
+pub const TELEMETRY_TAG_SC_RAYGEN: u32 = 38;
+pub const TELEMETRY_TAG_SC_INTERSECT: u32 = 39;
+pub const TELEMETRY_TAG_SC_HIT_SHADE: u32 = 40;
+pub const TELEMETRY_TAG_SC_SHADOW: u32 = 41;
+pub const TELEMETRY_TAG_SC_INTEGRATE: u32 = 42;
+pub const TELEMETRY_TAG_SC_DENOISE: u32 = 43;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -95,6 +106,7 @@ pub struct WorldFrameInput<'a> {
     pub voxel_hiz: &'a mut VoxelHiZ,
     pub entity_light: &'a mut VoxelEntityLight,
     pub voxel_rt: &'a mut VoxelRt,
+    pub surface_cache: &'a mut VoxelSurfaceCache,
     pub render_targets: &'a RenderTargets,
     pub transient_pool: &'a mut TransientResourcePool,
     pub config: &'a Config,
@@ -366,13 +378,15 @@ where
     let direct_grid_active = features.direct_grid_active();
     let direct_restir_active = features.direct_restir_active();
     let gi_active = features.gi_active();
+    let gi_wavefront_active = features.gi_wavefront_restir_active();
+    let gi_surface_cache_active = features.gi_surface_cache_active();
     let gi_bounce_shadows_active = features.gi_bounce_shadows_active();
     let composite_variant = features.composite_variant();
 
     if has_world {
         input.voxel_rt.check_camera_cut(input.camera_position);
     }
-    if input.edit_job_count > 0 {
+    if input.edit_job_count > 0 && gi_wavefront_active {
         input.voxel_rt.invalidate_history();
     }
 
@@ -747,7 +761,7 @@ where
         0,
     );
     let (prev_gi_reservoirs, curr_gi_reservoirs) =
-        if gi_active
+        if gi_wavefront_active
             && let (Some(res_a), Some(res_b)) = (
                 input.voxel_rt.gi_reservoirs_a.as_ref(),
                 input.voxel_rt.gi_reservoirs_b.as_ref(),
@@ -773,10 +787,15 @@ where
         } else {
             (None, None)
         };
+    let wf_queue_capacity = if gi_surface_cache_active {
+        input.config.surface_cache_ray_budget as u64
+    } else {
+        half_pixels
+    };
     let mut wf_ray_queue = graph.create_buffer(
         "wf_ray_queue",
         BufferDesc {
-            size: (half_pixels * (size_of::<WfRayItem>() as u64)).max(64),
+            size: (wf_queue_capacity * (size_of::<WfRayItem>() as u64)).max(64),
             usage: vk::BufferUsageFlags::STORAGE_BUFFER,
         },
         0,
@@ -784,7 +803,7 @@ where
     let mut wf_hit_queue = graph.create_buffer(
         "wf_hit_queue",
         BufferDesc {
-            size: (half_pixels * (size_of::<WfHitItem>() as u64)).max(64),
+            size: (wf_queue_capacity * (size_of::<WfHitItem>() as u64)).max(64),
             usage: vk::BufferUsageFlags::STORAGE_BUFFER,
         },
         0,
@@ -792,7 +811,7 @@ where
     let mut wf_shadow_queue = graph.create_buffer(
         "wf_shadow_queue",
         BufferDesc {
-            size: (half_pixels * (size_of::<WfShadowRayItem>() as u64)).max(64),
+            size: (wf_queue_capacity * (size_of::<WfShadowRayItem>() as u64)).max(64),
             usage: vk::BufferUsageFlags::STORAGE_BUFFER,
         },
         0,
@@ -815,6 +834,72 @@ where
         },
         0,
     );
+    let mut sc_active_tiles = graph.create_buffer(
+        "sc_active_tiles",
+        BufferDesc {
+            size: (SURFACE_CACHE_TILE_CAPACITY as u64 * 4).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let mut sc_counters = graph.create_buffer(
+        "sc_counters",
+        BufferDesc {
+            size: SC_COUNTERS_BYTES,
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST,
+        },
+        0,
+    );
+    let mut sc_ray_targets = graph.create_buffer(
+        "sc_ray_targets",
+        BufferDesc {
+            size: (wf_queue_capacity * 4).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let mut sc_ray_radiance = graph.create_buffer(
+        "sc_ray_radiance",
+        BufferDesc {
+            size: (wf_queue_capacity * 4).max(64),
+            usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        },
+        0,
+    );
+    let sc_active_handle_bda = sc_active_tiles;
+    let sc_counters_handle_bda = sc_counters;
+    let sc_targets_handle_bda = sc_ray_targets;
+    let sc_radiance_handle_bda = sc_ray_radiance;
+    let sc_stage_ready = gi_surface_cache_active
+        && input.surface_cache.buffers.is_some()
+        && input.surface_cache.mark_visible_pipeline != vk::Pipeline::null();
+    let (
+        mut sc_hash_table,
+        mut sc_tile_headers,
+        sc_luxel_pool_4x4,
+        mut sc_filtered_4x4,
+        sc_luxel_pool_1x1,
+        mut sc_filtered_1x1,
+        sc_freelist_4x4,
+        sc_freelist_1x1,
+    ) = if sc_stage_ready && let Some(sc_bufs) = input.surface_cache.buffers.as_ref() {
+        let sc_stage =
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER;
+        (
+            Some(graph.import_buffer("sc_hash_table", sc_bufs.hash_table.handle, sc_bufs.hash_table.size, sc_stage)),
+            Some(graph.import_buffer("sc_tile_headers", sc_bufs.tile_headers.handle, sc_bufs.tile_headers.size, sc_stage)),
+            Some(graph.import_buffer("sc_luxel_pool_4x4", sc_bufs.luxel_pool_4x4.handle, sc_bufs.luxel_pool_4x4.size, sc_stage)),
+            Some(graph.import_buffer("sc_filtered_4x4", sc_bufs.filtered_4x4.handle, sc_bufs.filtered_4x4.size, sc_stage)),
+            Some(graph.import_buffer("sc_luxel_pool_1x1", sc_bufs.luxel_pool_1x1.handle, sc_bufs.luxel_pool_1x1.size, sc_stage)),
+            Some(graph.import_buffer("sc_filtered_1x1", sc_bufs.filtered_1x1.handle, sc_bufs.filtered_1x1.size, sc_stage)),
+            Some(graph.import_buffer("sc_freelist_4x4", sc_bufs.freelist_4x4.handle, sc_bufs.freelist_4x4.size, sc_stage)),
+            Some(graph.import_buffer("sc_freelist_1x1", sc_bufs.freelist_1x1.handle, sc_bufs.freelist_1x1.size, sc_stage)),
+        )
+    } else {
+        (None, None, None, None, None, None, None, None)
+    };
     let wf_ray_handle_bda = wf_ray_queue;
     let wf_hit_handle_bda = wf_hit_queue;
     let wf_shadow_handle_bda = wf_shadow_queue;
@@ -2843,7 +2928,7 @@ where
             direct_filtered = graph.write(atrous3, direct_filtered, ResourceUsage::ComputeWrite);
         }
 
-        if gi_active
+        if gi_wavefront_active
             && let (Some(prev_gi_reservoirs), Some(mut curr_gi_reservoirs)) =
                 (prev_gi_reservoirs, curr_gi_reservoirs)
         {
@@ -3356,6 +3441,417 @@ where
                 graph.write(rt_denoise2, rt_filtered_output, ResourceUsage::ComputeWrite);
         }
 
+        if sc_stage_ready
+            && let (
+                Some(mut ht),
+                Some(mut th),
+                Some(mut lp4),
+                Some(mut f4),
+                Some(mut lp1),
+                Some(mut f1),
+                Some(mut fl4),
+                Some(mut fl1),
+            ) = (
+                sc_hash_table,
+                sc_tile_headers,
+                sc_luxel_pool_4x4,
+                sc_filtered_4x4,
+                sc_luxel_pool_1x1,
+                sc_filtered_1x1,
+                sc_freelist_4x4,
+                sc_freelist_1x1,
+            )
+        {
+            if input.torch_enabled {
+                input.surface_cache.push_dirty_sphere(
+                    [
+                        input.camera_position[0],
+                        input.camera_position[1] - 0.25,
+                        input.camera_position[2],
+                    ],
+                    14.0,
+                    4,
+                    48,
+                );
+            }
+            let sc_ptr = input.surface_cache as *const VoxelSurfaceCache as usize;
+            let ray_budget = input.config.surface_cache_ray_budget;
+
+            let sc_cnt_clear = sc_counters;
+            let sc_clear = graph.add_pass(
+                "sc_clear_counters",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let buf = fg.get_vk_buffer(sc_cnt_clear);
+                    unsafe { device.cmd_fill_buffer(cmd, buf, 0, SC_COUNTERS_BYTES, 0) };
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            sc_counters = graph.write(sc_clear, sc_counters, ResourceUsage::TransferDst);
+
+            let sc_mark = graph.add_pass(
+                "sc_mark_visible",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
+                    dispatch_sc_mark(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        targets,
+                        gbuffer_current,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.mark_visible_pipeline,
+                        extent,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_MARK,
+            );
+            let _ = graph.read(sc_mark, depth_buffer, ResourceUsage::DepthSampledRead);
+            let _ = graph.read(sc_mark, guide_normal_block, ResourceUsage::ComputeRead);
+            ht = graph.read_write(sc_mark, ht, ResourceUsage::ComputeReadWrite);
+            th = graph.read_write(sc_mark, th, ResourceUsage::ComputeReadWrite);
+            lp4 = graph.read_write(sc_mark, lp4, ResourceUsage::ComputeReadWrite);
+            f4 = graph.read_write(sc_mark, f4, ResourceUsage::ComputeReadWrite);
+            lp1 = graph.read_write(sc_mark, lp1, ResourceUsage::ComputeReadWrite);
+            f1 = graph.read_write(sc_mark, f1, ResourceUsage::ComputeReadWrite);
+            fl4 = graph.read_write(sc_mark, fl4, ResourceUsage::ComputeReadWrite);
+            fl1 = graph.read_write(sc_mark, fl1, ResourceUsage::ComputeReadWrite);
+
+            let sc_sched = graph.add_pass(
+                "sc_build_schedule",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_compute(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.build_schedule_pipeline,
+                        (SURFACE_CACHE_TILE_CAPACITY as u32) / 64,
+                        1,
+                        1,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_SCHEDULE,
+            );
+            let _ = graph.read(sc_sched, ht, ResourceUsage::ComputeRead);
+            th = graph.read_write(sc_sched, th, ResourceUsage::ComputeReadWrite);
+            lp4 = graph.read_write(sc_sched, lp4, ResourceUsage::ComputeReadWrite);
+            lp1 = graph.read_write(sc_sched, lp1, ResourceUsage::ComputeReadWrite);
+            sc_counters = graph.read_write(sc_sched, sc_counters, ResourceUsage::ComputeReadWrite);
+            sc_active_tiles = graph.write(sc_sched, sc_active_tiles, ResourceUsage::ComputeWrite);
+
+            let sc_raygen = graph.add_pass(
+                "sc_wf_raygen",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_compute(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.wf_raygen_pipeline,
+                        ray_budget.div_ceil(64),
+                        1,
+                        1,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_RAYGEN,
+            );
+            let _ = graph.read(sc_raygen, sc_active_tiles, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_raygen, th, ResourceUsage::ComputeRead);
+            sc_counters = graph.read_write(sc_raygen, sc_counters, ResourceUsage::ComputeReadWrite);
+            wf_ray_queue = graph.write(sc_raygen, wf_ray_queue, ResourceUsage::ComputeWrite);
+            sc_ray_targets = graph.write(sc_raygen, sc_ray_targets, ResourceUsage::ComputeWrite);
+            sc_ray_radiance = graph.write(sc_raygen, sc_ray_radiance, ResourceUsage::ComputeWrite);
+
+            let sc_fin_ray = graph.add_pass(
+                "sc_wf_finalize_ray",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_rt_single(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.wf_finalize_ray_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            sc_counters = graph.read_write(sc_fin_ray, sc_counters, ResourceUsage::ComputeReadWrite);
+
+            let sc_cnt_is = sc_counters;
+            let sc_intersect = graph.add_pass(
+                "sc_wf_intersect",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.wf_intersect_pipeline,
+                        fg.get_vk_buffer(sc_cnt_is),
+                        SC_RAY_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_INTERSECT,
+            );
+            let _ = graph.read(sc_intersect, sc_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(sc_intersect, wf_ray_queue, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_intersect, sc_ray_targets, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_intersect, th, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_intersect, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_intersect, chunk_headers, ResourceUsage::ComputeRead);
+            sc_counters = graph.read_write(sc_intersect, sc_counters, ResourceUsage::ComputeReadWrite);
+            sc_ray_radiance = graph.read_write(sc_intersect, sc_ray_radiance, ResourceUsage::ComputeReadWrite);
+            wf_hit_queue = graph.write(sc_intersect, wf_hit_queue, ResourceUsage::ComputeWrite);
+
+            let sc_fin_hit = graph.add_pass(
+                "sc_wf_finalize_hit",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_rt_single(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.wf_finalize_hit_pipeline,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_NONE,
+            );
+            sc_counters = graph.read_write(sc_fin_hit, sc_counters, ResourceUsage::ComputeReadWrite);
+
+            let sc_cnt_hs = sc_counters;
+            let sc_hit_shade = graph.add_pass(
+                "sc_wf_hit_shade",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.wf_hit_shade_pipeline,
+                        fg.get_vk_buffer(sc_cnt_hs),
+                        SC_HIT_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_HIT_SHADE,
+            );
+            let _ = graph.read(sc_hit_shade, sc_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(sc_hit_shade, wf_hit_queue, ResourceUsage::ComputeRead);
+            if needs_light_grid
+                && let (
+                    Some(instances_handle),
+                    Some(grid_headers_handle),
+                    Some(grid_indices_handle),
+                ) = (
+                    entity_light_instances,
+                    entity_light_grid_headers,
+                    entity_light_grid_indices,
+                )
+            {
+                let _ = graph.read(sc_hit_shade, instances_handle, ResourceUsage::ComputeRead);
+                let _ = graph.read(sc_hit_shade, grid_headers_handle, ResourceUsage::ComputeRead);
+                let _ = graph.read(sc_hit_shade, grid_indices_handle, ResourceUsage::ComputeRead);
+            }
+            sc_counters = graph.read_write(sc_hit_shade, sc_counters, ResourceUsage::ComputeReadWrite);
+            sc_ray_radiance = graph.read_write(sc_hit_shade, sc_ray_radiance, ResourceUsage::ComputeReadWrite);
+            ht = graph.read_write(sc_hit_shade, ht, ResourceUsage::ComputeReadWrite);
+            th = graph.read_write(sc_hit_shade, th, ResourceUsage::ComputeReadWrite);
+            lp4 = graph.read_write(sc_hit_shade, lp4, ResourceUsage::ComputeReadWrite);
+            f4 = graph.read_write(sc_hit_shade, f4, ResourceUsage::ComputeReadWrite);
+            lp1 = graph.read_write(sc_hit_shade, lp1, ResourceUsage::ComputeReadWrite);
+            f1 = graph.read_write(sc_hit_shade, f1, ResourceUsage::ComputeReadWrite);
+            fl4 = graph.read_write(sc_hit_shade, fl4, ResourceUsage::ComputeReadWrite);
+            fl1 = graph.read_write(sc_hit_shade, fl1, ResourceUsage::ComputeReadWrite);
+            if gi_bounce_shadows_active {
+                wf_shadow_queue = graph.write(sc_hit_shade, wf_shadow_queue, ResourceUsage::ComputeWrite);
+            }
+
+            if gi_bounce_shadows_active {
+                let sc_fin_sh = graph.add_pass(
+                    "sc_wf_finalize_shadow",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, _fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                        dispatch_rt_single(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            sc.wf_finalize_shadow_pipeline,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_NONE,
+                );
+                sc_counters = graph.read_write(sc_fin_sh, sc_counters, ResourceUsage::ComputeReadWrite);
+
+                let sc_cnt_sh = sc_counters;
+                let sc_shadow = graph.add_pass(
+                    "sc_wf_shadow_traverse",
+                    QueueType::Graphics,
+                    Some(Box::new(move |device, cmd, fg| {
+                        let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                        let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                        let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                        dispatch_sc_indirect(
+                            device,
+                            cmd,
+                            gpu,
+                            voxel_gpu,
+                            dynamic_offsets,
+                            rt_globals_offset,
+                            &push_constants,
+                            sc.wf_shadow_traverse_pipeline,
+                            fg.get_vk_buffer(sc_cnt_sh),
+                            SC_SHADOW_DISPATCH_OFFSET,
+                        );
+                    })),
+                    false,
+                    TELEMETRY_TAG_SC_SHADOW,
+                );
+                let _ = graph.read(sc_shadow, sc_counters, ResourceUsage::IndirectRead);
+                let _ = graph.read(sc_shadow, wf_shadow_queue, ResourceUsage::ComputeRead);
+                let _ = graph.read(sc_shadow, occupancy_pool, ResourceUsage::ComputeRead);
+                let _ = graph.read(sc_shadow, chunk_headers, ResourceUsage::ComputeRead);
+                sc_ray_radiance = graph.read_write(sc_shadow, sc_ray_radiance, ResourceUsage::ComputeReadWrite);
+            }
+
+            let sc_cnt_int = sc_counters;
+            let sc_integrate = graph.add_pass(
+                "sc_luxel_integrate",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.luxel_integrate_pipeline,
+                        fg.get_vk_buffer(sc_cnt_int),
+                        SC_RAY_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_INTEGRATE,
+            );
+            let _ = graph.read(sc_integrate, sc_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(sc_integrate, sc_ray_targets, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_integrate, sc_ray_radiance, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_integrate, th, ResourceUsage::ComputeRead);
+            lp4 = graph.read_write(sc_integrate, lp4, ResourceUsage::ComputeReadWrite);
+            lp1 = graph.read_write(sc_integrate, lp1, ResourceUsage::ComputeReadWrite);
+
+            let sc_cnt_dn = sc_counters;
+            let sc_denoise = graph.add_pass(
+                "sc_denoise_coplanar",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    let sc = unsafe { &*(sc_ptr as *const VoxelSurfaceCache) };
+                    dispatch_sc_indirect(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &push_constants,
+                        sc.denoise_coplanar_pipeline,
+                        fg.get_vk_buffer(sc_cnt_dn),
+                        SC_ACTIVE_DISPATCH_OFFSET,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SC_DENOISE,
+            );
+            let _ = graph.read(sc_denoise, sc_counters, ResourceUsage::IndirectRead);
+            let _ = graph.read(sc_denoise, sc_active_tiles, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_denoise, ht, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_denoise, th, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_denoise, lp4, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_denoise, lp1, ResourceUsage::ComputeRead);
+            f4 = graph.write(sc_denoise, f4, ResourceUsage::ComputeWrite);
+            f1 = graph.write(sc_denoise, f1, ResourceUsage::ComputeWrite);
+
+            sc_hash_table = Some(ht);
+            sc_tile_headers = Some(th);
+            let _ = lp4;
+            sc_filtered_4x4 = Some(f4);
+            let _ = lp1;
+            sc_filtered_1x1 = Some(f1);
+            let _ = fl4;
+            let _ = fl1;
+        }
+
         let mut oit_accum = graph.create_image(
             "oit_accum",
             ImageDesc {
@@ -3525,7 +4021,7 @@ where
                 let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
                 let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
                 let targets = unsafe { &*(targets_ptr as *const RenderTargets) };
-                let rt_filtered_view = if gi_active {
+                let rt_filtered_view = if gi_wavefront_active {
                     fg.get_vk_image_view(comp_rt_filtered_handle)
                 } else {
                     targets.albedo_roughness.view
@@ -3592,8 +4088,25 @@ where
             let _ = graph.read(composite, grid_headers_handle, ResourceUsage::FragmentRead);
             let _ = graph.read(composite, grid_indices_handle, ResourceUsage::FragmentRead);
         }
-        if gi_active {
+        if gi_wavefront_active {
             let _ = graph.read(composite, rt_filtered_output, ResourceUsage::FragmentRead);
+        }
+        if sc_stage_ready
+            && let (Some(ht), Some(th), Some(f4), Some(f1)) = (
+                sc_hash_table,
+                sc_tile_headers,
+                sc_filtered_4x4,
+                sc_filtered_1x1,
+            )
+        {
+            let _ = graph.read(draw_translucent, ht, ResourceUsage::FragmentRead);
+            let _ = graph.read(draw_translucent, th, ResourceUsage::FragmentRead);
+            let _ = graph.read(draw_translucent, f4, ResourceUsage::FragmentRead);
+            let _ = graph.read(draw_translucent, f1, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, ht, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, th, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, f4, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, f1, ResourceUsage::FragmentRead);
         }
     } else {
         let clear_world =
@@ -3652,20 +4165,55 @@ where
         return false;
     }
 
-    let (wf_addresses, gi_reservoirs_temp_address) = if has_world && gi_active {
-        let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
-        let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
-        let shadow_addr = if gi_bounce_shadows_active {
-            get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
+    let (wf_addresses, gi_reservoirs_temp_address, sc_globals_addr) =
+        if has_world && gi_wavefront_active {
+            let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
+            let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
+            let shadow_addr = if gi_bounce_shadows_active {
+                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
+            } else {
+                0u64
+            };
+            let counters_addr =
+                get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
+            let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
+            (
+                [ray_addr, hit_addr, shadow_addr, counters_addr],
+                temp_addr,
+                0u64,
+            )
+        } else if has_world && sc_stage_ready {
+            let ray_addr = get_buffer_address(&input.gpu.device, &graph, wf_ray_handle_bda);
+            let hit_addr = get_buffer_address(&input.gpu.device, &graph, wf_hit_handle_bda);
+            let shadow_addr = if gi_bounce_shadows_active {
+                get_buffer_address(&input.gpu.device, &graph, wf_shadow_handle_bda)
+            } else {
+                0u64
+            };
+            let sc_active_addr =
+                get_buffer_address(&input.gpu.device, &graph, sc_active_handle_bda);
+            let sc_counters_addr =
+                get_buffer_address(&input.gpu.device, &graph, sc_counters_handle_bda);
+            let sc_targets_addr =
+                get_buffer_address(&input.gpu.device, &graph, sc_targets_handle_bda);
+            let sc_radiance_addr =
+                get_buffer_address(&input.gpu.device, &graph, sc_radiance_handle_bda);
+            let globals_addr = input.surface_cache.update_globals(
+                input.gpu,
+                frame_slot,
+                input.config,
+                [
+                    sc_active_addr,
+                    sc_counters_addr,
+                    sc_targets_addr,
+                    sc_radiance_addr,
+                ],
+            );
+            input.surface_cache.clear_frame_dirty_spheres();
+            ([ray_addr, hit_addr, shadow_addr, 0u64], 0u64, globals_addr)
         } else {
-            0u64
+            ([0u64; 4], 0u64, 0u64)
         };
-        let counters_addr = get_buffer_address(&input.gpu.device, &graph, wf_counters_handle_bda);
-        let temp_addr = get_buffer_address(&input.gpu.device, &graph, gi_temp_handle_bda);
-        ([ray_addr, hit_addr, shadow_addr, counters_addr], temp_addr)
-    } else {
-        ([0u64; 4], 0u64)
-    };
     input.voxel_rt.update_globals(
         input.gpu,
         input.voxel_gpu,
@@ -3677,6 +4225,7 @@ where
         light_addresses,
         wf_addresses,
         gi_reservoirs_temp_address,
+        sc_globals_addr,
     );
     if !input.mob_shadow_discs.is_empty() {
         let max_instances = input.voxel_gpu.mob_render_instance_capacity;
@@ -4604,5 +5153,138 @@ fn record_composite_pass(
             voxel_gpu.composite_pipelines[composite_variant.min(2)],
         );
         device.cmd_draw(command_buffer, 3, 1, 0, 0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_sc_mark(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    targets: &RenderTargets,
+    gbuffer_current: usize,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+    extent: vk::Extent2D,
+) {
+    unsafe {
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            0,
+            &[voxel_gpu.descriptor_set],
+            &dynamic_offsets,
+        );
+        device.cmd_push_constants(
+            command_buffer,
+            gpu.compute_pipeline_layout,
+            vk::ShaderStageFlags::COMPUTE,
+            0,
+            bytemuck::bytes_of(push_constants),
+        );
+    }
+    if let Some(push_loader) = gpu.push_descriptor_loader.as_ref() {
+        let depth_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.depth_buffer[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let guide_info = [vk::DescriptorImageInfo::default()
+            .image_view(targets.guide_normal_block[gbuffer_current].view)
+            .image_layout(vk::ImageLayout::GENERAL)];
+        let rtg = [vk::DescriptorBufferInfo::default()
+            .buffer(voxel_gpu.rt_globals_ubo.handle)
+            .offset(rt_globals_offset)
+            .range(size_of::<RtGlobals>() as vk::DeviceSize)];
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_DEPTH)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&depth_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&guide_info),
+            vk::WriteDescriptorSet::default()
+                .dst_binding(FRAME_PUSH_BINDING_RT_GLOBALS)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&rtg),
+        ];
+        push_descriptors(
+            push_loader,
+            command_buffer,
+            vk::PipelineBindPoint::COMPUTE,
+            gpu.compute_pipeline_layout,
+            1,
+            &writes,
+        );
+    }
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch(
+            command_buffer,
+            extent.width.max(1).div_ceil(2).div_ceil(8),
+            extent.height.max(1).div_ceil(2).div_ceil(8),
+            1,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_sc_compute(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+    group_x: u32,
+    group_y: u32,
+    group_z: u32,
+) {
+    bind_compute_and_push_rt_globals(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch(command_buffer, group_x, group_y, group_z);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_sc_indirect(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    gpu: &GpuContext,
+    voxel_gpu: &VoxelGpu,
+    dynamic_offsets: [u32; 2],
+    rt_globals_offset: vk::DeviceSize,
+    push_constants: &VoxelPushConstants,
+    pipeline: vk::Pipeline,
+    indirect_buffer: vk::Buffer,
+    indirect_offset: vk::DeviceSize,
+) {
+    bind_compute_and_push_rt_globals(
+        device,
+        command_buffer,
+        gpu,
+        voxel_gpu,
+        dynamic_offsets,
+        rt_globals_offset,
+        push_constants,
+    );
+    unsafe {
+        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, pipeline);
+        device.cmd_dispatch_indirect(command_buffer, indirect_buffer, indirect_offset);
     }
 }

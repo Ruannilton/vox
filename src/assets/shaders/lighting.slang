@@ -2,6 +2,7 @@ import common;
 __exported import lib.ray_intersection;
 __exported import lib.entity_light_eval;
 __exported import lib.pbr;
+import lib.surface_cache_common;
 
 static const float AO_CURVE_OPEN     = 1.0;
 static const float AO_CURVE_ONE_SIDE = 0.82;
@@ -388,13 +389,28 @@ void shade_translucent_surface(
         light_globals.sky_horizon.rgb,
         light_globals.sky_zenith.rgb,
         normal.y * 0.5 + 0.5);
+    float3 indirect_ambient = sky_ambient * 0.5;
+    if ((render_flags & RENDER_FLAG_GI_SURFACE_CACHE) != 0u
+        && rt_globals.surface_cache_globals_address != 0ull) {
+        float maximum_distance = rt_globals.gi_parameters.w;
+        float camera_distance = length(world_position - push_constants.camera_position);
+        if (maximum_distance > 0.0 && camera_distance < maximum_distance) {
+            float fade_width = min(16.0, maximum_distance * 0.25);
+            float rt_weight = saturate((maximum_distance - camera_distance) / max(fade_width, 1e-3));
+            float4 sc_sample = sc_sample_world_surface(
+                surface_cache_globals_ptr(), world_position, normal, block_id, false);
+            if (sc_sample.a > 0.0) {
+                indirect_ambient = lerp(indirect_ambient, sc_sample.rgb, rt_weight);
+            }
+        }
+    }
     float3 block_light = float3(0.0);
     if ((render_flags & ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT) != 0u) {
         block_light = sample_block_light(world_position, normal) * light_globals.params.z;
     }
     float3 fresnel_ibl = pbr_fresnel_schlick_roughness(ndotv, f0, safe_roughness);
     float3 kd_ibl = (1.0 - fresnel_ibl) * (1.0 - safe_metallic);
-    float3 ambient_diffuse = kd_ibl * albedo * (sky_ambient * 0.5 + block_light);
+    float3 ambient_diffuse = kd_ibl * albedo * (indirect_ambient + block_light);
     float3 reflect_dir = reflect(-view_dir, normal);
     float3 sky_environment = pbr_sky_environment_reflection(
         reflect_dir,

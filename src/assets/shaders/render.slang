@@ -1,6 +1,7 @@
 import common;
 import lighting;
 import rt;
+import lib.surface_cache_common;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
@@ -812,8 +813,27 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             COMPOSITE_SPEC_VARIANT == 2u);
 
         float3 indirect_radiance = float3(0.0);
+        bool sc_gi = gi_enabled
+            && (light_globals.counts.z & RENDER_FLAG_GI_SURFACE_CACHE) != 0u
+            && rt_globals.surface_cache_globals_address != 0ull;
         if (gi_enabled && (rt_weight > 0.0 || debug_view == 2u)) {
-            indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
+            if (sc_gi) {
+                bool use_nearest = (light_globals.counts.z & RENDER_FLAG_SC_FILTER_NEAREST) != 0u;
+                float4 sc_sample = is_dynamic_entity_guide(block_id)
+                    ? sc_sample_mob(surface_cache_globals_ptr(), world_position, normal)
+                    : sc_sample_world_surface(surface_cache_globals_ptr(), world_position, normal, block_id, use_nearest);
+                float3 sky_ambient = lerp(
+                    light_globals.sky_horizon.rgb,
+                    light_globals.sky_zenith.rgb,
+                    normal.y * 0.5 + 0.5) * 0.45;
+                float ao_sc = (!is_dynamic_entity_guide(block_id) && (light_globals.counts.z & RENDER_FLAG_VOXEL_AO) != 0u)
+                    ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
+                    : 1.0;
+                float3 chosen_gi = (sc_sample.a > 0.0) ? sc_sample.rgb : sky_ambient;
+                indirect_radiance = chosen_gi * (ao_sc * rt_weight);
+            } else {
+                indirect_radiance = filtered_output_image[pixel].rgb * rt_weight;
+            }
         }
         if (gi_enabled && debug_view != 1u) {
             float3 view_dir = normalize(push_constants.camera_position - world_position);

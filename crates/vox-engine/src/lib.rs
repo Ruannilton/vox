@@ -39,6 +39,7 @@ pub mod voxel_lod;
 pub mod voxel_mirror;
 pub mod voxel_multiblock;
 pub mod voxel_rt;
+pub mod voxel_surface_cache;
 pub mod voxel_types;
 pub mod voxel_worker;
 pub mod vulkan;

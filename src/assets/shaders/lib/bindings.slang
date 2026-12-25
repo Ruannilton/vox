@@ -98,3 +98,4 @@ uint*            wf_counters_ptr()             { return (uint*)rt_globals.wf_cou
 GiReservoir*     gi_reservoirs_a_ptr()         { return (GiReservoir*)rt_globals.gi_reservoirs_a_address; }
 GiReservoir*     gi_reservoirs_b_ptr()         { return (GiReservoir*)rt_globals.gi_reservoirs_b_address; }
 GiReservoir*     gi_reservoirs_temp_ptr()      { return (GiReservoir*)rt_globals.gi_reservoirs_temp_address; }
+SurfaceCacheGlobals* surface_cache_globals_ptr() { return (SurfaceCacheGlobals*)rt_globals.surface_cache_globals_address; }

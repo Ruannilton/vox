@@ -12,6 +12,11 @@ pub const BRICKS_PER_CHUNK: u64 = 1024;
 pub const WORK_QUEUE_STATE_WORDS: u32 = 8;
 pub const COARSE_REGIONS_PER_CHUNK: u64 = 64;
 pub const COARSE_WORK_QUEUE_STATE_WORDS: u32 = 8;
+pub const SURFACE_CACHE_RAY_BUDGET_DEFAULT: u32 = 200_000;
+pub const SURFACE_CACHE_RAY_BUDGET_MIN: u32 = 32_768;
+pub const SURFACE_CACHE_RAY_BUDGET_MAX: u32 = 524_288;
+
+const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
 const MIRROR_PAGE_FACTOR_NUMERATOR: u64 = 3;
 const MIRROR_PAGE_FACTOR_DENOMINATOR: u64 = 2;
@@ -61,6 +66,13 @@ pub enum DirectLightMode {
 pub enum GiMode {
     Off,
     WavefrontPtRestirGi,
+    SurfaceCacheGi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceCacheFilterMode {
+    Bilinear,
+    Nearest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +92,7 @@ pub struct RenderFeatureSettings {
     pub direct_light_mode: DirectLightMode,
     pub gi_mode: GiMode,
     pub gi_bounce_shadows: bool,
+    pub surface_cache_filter: SurfaceCacheFilterMode,
 }
 
 impl Default for RenderFeatureSettings {
@@ -91,6 +104,7 @@ impl Default for RenderFeatureSettings {
             direct_light_mode: DirectLightMode::RestirDi,
             gi_mode: GiMode::WavefrontPtRestirGi,
             gi_bounce_shadows: true,
+            surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
         }
     }
 }
@@ -105,6 +119,7 @@ impl RenderFeatureSettings {
                 direct_light_mode: DirectLightMode::Off,
                 gi_mode: GiMode::Off,
                 gi_bounce_shadows: false,
+                surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             },
             RenderQualityPreset::Low => Self {
                 lighting_mode: LightingMode::Lit,
@@ -113,6 +128,7 @@ impl RenderFeatureSettings {
                 direct_light_mode: DirectLightMode::GridDirect,
                 gi_mode: GiMode::Off,
                 gi_bounce_shadows: false,
+                surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             },
             RenderQualityPreset::Medium => Self {
                 lighting_mode: LightingMode::Lit,
@@ -121,6 +137,7 @@ impl RenderFeatureSettings {
                 direct_light_mode: DirectLightMode::GridDirect,
                 gi_mode: GiMode::Off,
                 gi_bounce_shadows: false,
+                surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             },
             RenderQualityPreset::High => Self {
                 lighting_mode: LightingMode::Lit,
@@ -129,6 +146,7 @@ impl RenderFeatureSettings {
                 direct_light_mode: DirectLightMode::RestirDi,
                 gi_mode: GiMode::Off,
                 gi_bounce_shadows: false,
+                surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             },
             RenderQualityPreset::Ultra => Self {
                 lighting_mode: LightingMode::Lit,
@@ -137,6 +155,7 @@ impl RenderFeatureSettings {
                 direct_light_mode: DirectLightMode::RestirDi,
                 gi_mode: GiMode::WavefrontPtRestirGi,
                 gi_bounce_shadows: true,
+                surface_cache_filter: SurfaceCacheFilterMode::Bilinear,
             },
         }
     }
@@ -181,8 +200,16 @@ impl RenderFeatureSettings {
         self.is_lit() && self.direct_light_mode == DirectLightMode::RestirDi
     }
 
-    pub fn gi_active(&self) -> bool {
+    pub fn gi_wavefront_restir_active(&self) -> bool {
         self.is_lit() && self.gi_mode == GiMode::WavefrontPtRestirGi
+    }
+
+    pub fn gi_surface_cache_active(&self) -> bool {
+        self.is_lit() && self.gi_mode == GiMode::SurfaceCacheGi
+    }
+
+    pub fn gi_active(&self) -> bool {
+        self.gi_wavefront_restir_active() || self.gi_surface_cache_active()
     }
 
     pub fn gi_bounce_shadows_active(&self) -> bool {
@@ -206,7 +233,7 @@ impl RenderFeatureSettings {
     }
 
     pub fn topology_signature(&self) -> u32 {
-        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi | 4 = gi_bounce_shadows
+        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache
         let mut signature = 0u32;
         if self.needs_light_grid() {
             signature |= 1 << 0;
@@ -217,11 +244,14 @@ impl RenderFeatureSettings {
         if self.direct_restir_active() {
             signature |= 1 << 2;
         }
-        if self.gi_active() {
+        if self.gi_wavefront_restir_active() {
             signature |= 1 << 3;
         }
         if self.gi_bounce_shadows_active() {
             signature |= 1 << 4;
+        }
+        if self.gi_surface_cache_active() {
+            signature |= 1 << 5;
         }
         signature
     }
@@ -265,6 +295,7 @@ pub struct Config {
     pub lighting_direct_restir: bool,
     pub legacy_block_light: bool,
     pub render_features: RenderFeatureSettings,
+    pub surface_cache_ray_budget: u32,
     pub max_light_instances: u32,
     pub full_radius_vision: u32,
     pub full_radius_generation: u32,
@@ -320,6 +351,7 @@ impl Default for Config {
             lighting_direct_restir: true,
             legacy_block_light: false,
             render_features: RenderFeatureSettings::default(),
+            surface_cache_ray_budget: SURFACE_CACHE_RAY_BUDGET_DEFAULT,
             max_light_instances: 16384,
             full_radius_vision: 0,
             full_radius_generation: 0,
@@ -440,13 +472,15 @@ impl Config {
             self.max_light_instances,
         );
         info!(
-            "Render features efetivas: mode={} shadows={} ao={} direct={} gi={} gi_bounce_shadows={} needs_light_grid={} composite_variant={}",
+            "Render features efetivas: mode={} shadows={} ao={} direct={} gi={} gi_bounce_shadows={} surface_cache_filter={} surface_cache_ray_budget={} needs_light_grid={} composite_variant={}",
             lighting_mode_name(self.render_features.lighting_mode),
             shadow_mode_name(self.render_features.shadow_mode),
             ao_mode_name(self.render_features.ao_mode),
             direct_light_mode_name(self.render_features.direct_light_mode),
             gi_mode_name(self.render_features.gi_mode),
             self.render_features.gi_bounce_shadows,
+            surface_cache_filter_name(self.render_features.surface_cache_filter),
+            self.surface_cache_ray_budget,
             self.render_features.needs_light_grid(),
             self.render_features.composite_variant(),
         );
@@ -459,6 +493,7 @@ impl Config {
         } else {
             "\n"
         };
+        let ray_budget_text = self.surface_cache_ray_budget.to_string();
         let desired_pairs = [
             ("mode", lighting_mode_name(self.render_features.lighting_mode)),
             ("shadows", shadow_mode_name(self.render_features.shadow_mode)),
@@ -476,6 +511,11 @@ impl Config {
                     "false"
                 },
             ),
+            (
+                "surface_cache_filter",
+                surface_cache_filter_name(self.render_features.surface_cache_filter),
+            ),
+            ("surface_cache_ray_budget", ray_budget_text.as_str()),
             (
                 "direct_restir",
                 if self.render_features.direct_restir_active() {
@@ -784,6 +824,11 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
                     )?;
                     continue;
                 }
+                "surface_cache_filter" => {
+                    configuration.render_features.surface_cache_filter =
+                        parse_surface_cache_filter_mode(value_raw, path, line_index)?;
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -802,6 +847,7 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
             "streaming.shadow_distance" => &mut configuration.shadow_distance,
             "lighting.max_jobs_per_frame" => &mut configuration.light_max_jobs_per_frame,
             "lighting.path_tracing_radius" => &mut configuration.path_tracing_radius,
+            "lighting.surface_cache_ray_budget" => &mut configuration.surface_cache_ray_budget,
             "lighting.max_light_instances" => &mut configuration.max_light_instances,
             "lod.radius_full" => &mut configuration.lod_radius_full,
             "lod.radius_coarse" => &mut configuration.lod_radius_coarse,
@@ -981,6 +1027,16 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
             configuration.max_light_instances
         )));
     }
+    if !(SURFACE_CACHE_RAY_BUDGET_MIN..=SURFACE_CACHE_RAY_BUDGET_MAX)
+        .contains(&configuration.surface_cache_ray_budget)
+    {
+        return Err(ConfigError::Invalid(format!(
+            "[lighting] surface_cache_ray_budget = {} fora do intervalo valido {}..{}",
+            configuration.surface_cache_ray_budget,
+            SURFACE_CACHE_RAY_BUDGET_MIN,
+            SURFACE_CACHE_RAY_BUDGET_MAX
+        )));
+    }
 
     let hysteresis_margin = configuration.lod_hysteresis_half_chunks.div_ceil(2) + 1;
     let desired_full_vision = (configuration.lod_radius_full + hysteresis_margin).max(
@@ -1093,6 +1149,11 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     } else {
         0
     };
+    let surface_cache_bytes = if configuration.render_features.gi_surface_cache_active() {
+        SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES
+    } else {
+        0
+    };
     configuration.provisioned_device_bytes = scratch_bytes
         + full_pool_bytes
         + work_queue_bytes
@@ -1100,7 +1161,8 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
         + coarse_pool_bytes
         + coarse_queue_bytes
         + legacy_light_bytes
-        + entity_light_bytes;
+        + entity_light_bytes
+        + surface_cache_bytes;
 
     Ok(())
 }
@@ -1190,6 +1252,14 @@ fn gi_mode_name(mode: GiMode) -> &'static str {
     match mode {
         GiMode::Off => "off",
         GiMode::WavefrontPtRestirGi => "wavefront_pt",
+        GiMode::SurfaceCacheGi => "surface_cache",
+    }
+}
+
+fn surface_cache_filter_name(mode: SurfaceCacheFilterMode) -> &'static str {
+    match mode {
+        SurfaceCacheFilterMode::Bilinear => "bilinear",
+        SurfaceCacheFilterMode::Nearest => "nearest",
     }
 }
 
@@ -1263,8 +1333,26 @@ fn parse_gi_mode(value_raw: &str, path: &str, line_index: usize) -> Result<GiMod
     match value_raw {
         "off" => Ok(GiMode::Off),
         "wavefront_pt" => Ok(GiMode::WavefrontPtRestirGi),
+        "surface_cache" => Ok(GiMode::SurfaceCacheGi),
         _ => Err(ConfigError::Invalid(format!(
             "{}:{}: valor malformado '{}' para '[lighting] gi_mode'",
+            path,
+            line_index + 1,
+            value_raw
+        ))),
+    }
+}
+
+fn parse_surface_cache_filter_mode(
+    value_raw: &str,
+    path: &str,
+    line_index: usize,
+) -> Result<SurfaceCacheFilterMode, ConfigError> {
+    match value_raw {
+        "bilinear" => Ok(SurfaceCacheFilterMode::Bilinear),
+        "nearest" => Ok(SurfaceCacheFilterMode::Nearest),
+        _ => Err(ConfigError::Invalid(format!(
+            "{}:{}: valor malformado '{}' para '[lighting] surface_cache_filter'",
             path,
             line_index + 1,
             value_raw
@@ -1472,6 +1560,63 @@ mod tests {
         assert_eq!(reloaded.render_features, cfg.render_features);
         assert_eq!(reloaded.light_max_jobs_per_frame, 64);
 
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    #[test]
+    fn surface_cache_gi_config_signature_budget_and_roundtrip() {
+        let cfg = Config::parse_from_str(
+            "[lighting]\ngi_mode=surface_cache\nsurface_cache_filter=nearest\nsurface_cache_ray_budget=163840\n",
+            "scgi",
+        )
+        .expect("surface cache config valido");
+        assert_eq!(cfg.render_features.gi_mode, GiMode::SurfaceCacheGi);
+        assert!(cfg.render_features.gi_active());
+        assert!(cfg.render_features.gi_surface_cache_active());
+        assert!(!cfg.render_features.gi_wavefront_restir_active());
+        assert_eq!(
+            cfg.render_features.surface_cache_filter,
+            SurfaceCacheFilterMode::Nearest
+        );
+        assert_eq!(cfg.surface_cache_ray_budget, 163_840);
+        assert!(cfg.render_features.needs_light_grid());
+
+        let wf_cfg = Config::parse_from_str("[lighting]\ngi_mode=wavefront_pt\n", "wf")
+            .expect("wavefront config valido");
+        let off_cfg = Config::parse_from_str("[lighting]\ngi_mode=off\n", "off")
+            .expect("off config valido");
+        assert_ne!(
+            cfg.render_features.topology_signature(),
+            wf_cfg.render_features.topology_signature()
+        );
+        assert!(cfg.provisioned_device_bytes > off_cfg.provisioned_device_bytes);
+
+        let low_budget =
+            "[lighting]\ngi_mode=surface_cache\nsurface_cache_ray_budget=1024\n";
+        assert!(Config::parse_from_str(low_budget, "low_budget").is_err());
+
+        let high_budget =
+            "[lighting]\ngi_mode=surface_cache\nsurface_cache_ray_budget=1000000\n";
+        assert!(Config::parse_from_str(high_budget, "high_budget").is_err());
+
+        let temp_path = std::env::temp_dir().join(format!(
+            "vox_scgi_roundtrip_{}.ini",
+            std::process::id()
+        ));
+        let initial = "; scgi header\n[streaming]\nvision=8\ngeneration=9\nunload=10\n\n[lighting]\n; keep me\ngi_mode=off\n";
+        fs::write(&temp_path, initial).expect("escrever ini temporario");
+        cfg.save_render_features(&temp_path)
+            .expect("salvar surface cache features");
+        let saved = fs::read_to_string(&temp_path).expect("ler ini salvo");
+        assert!(saved.contains("; scgi header"));
+        assert!(saved.contains("; keep me"));
+        let reloaded = Config::load(Some(&temp_path)).expect("recarregar ini salvo");
+        assert_eq!(reloaded.render_features.gi_mode, GiMode::SurfaceCacheGi);
+        assert_eq!(
+            reloaded.render_features.surface_cache_filter,
+            SurfaceCacheFilterMode::Nearest
+        );
+        assert_eq!(reloaded.surface_cache_ray_budget, 163_840);
         let _ = fs::remove_file(&temp_path);
     }
 }

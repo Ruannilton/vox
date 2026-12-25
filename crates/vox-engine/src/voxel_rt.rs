@@ -204,6 +204,7 @@ impl VoxelRt {
         light_addresses: [u64; 8],
         wf_addresses: [u64; 4],
         gi_reservoirs_temp_address: u64,
+        surface_cache_globals_address: u64,
     ) {
         let mut flags = 0u32;
         if config.render_features.gi_active() {
@@ -244,8 +245,7 @@ impl VoxelRt {
             ],
             albedo_mip_level,
             mob_shadow_disc_count: 0,
-            padding_1: 0,
-            padding_2: 0,
+            surface_cache_globals_address,
             light_state_address: light_addresses[0],
             light_instances_address: light_addresses[1],
             dynamic_entity_lights_address: light_addresses[2],
