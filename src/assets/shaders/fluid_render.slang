@@ -16,6 +16,12 @@ struct WboitOutput {
     float  reveal : SV_Target1;
 };
 
+static const float FLUID_MAX_SURFACE_ALPHA = 0.95;
+static const float FLUID_SHALLOW_TINT_SCALE = 1.3;
+static const float FLUID_SKY_REFLECTION_SCALE = 0.35;
+static const float FLUID_DEEP_TINT_SCALE = 0.6;
+static const float3 FLUID_FOAM_COLOR = float3(0.45, 0.88, 0.96);
+
 static const float BAYER_4X4[16] = {
     0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
    12.0 / 16.0,  4.0 / 16.0, 14.0 / 16.0,  6.0 / 16.0,
@@ -763,7 +769,7 @@ WboitOutput shade_fluid(FluidVertex input) {
     WboitOutput output;
     if (rt_globals.fluid_globals_address == 0ull) {
         output.accum = float4(0.0);
-        output.reveal = 1.0;
+        output.reveal = 0.0;
         return output;
     }
     int2 pixel = int2(input.clip_position.xy);
@@ -789,11 +795,13 @@ WboitOutput shade_fluid(FluidVertex input) {
     }
 
     float flow_mag = saturate(length(input.flow_xz) * 1.2);
-    float3 shallow_tint = lerp(float3(0.10, 0.62, 0.78), float3(0.45, 0.88, 0.96), flow_mag * 0.45);
-    float3 absorption = float3(0.45, 0.14, 0.08);
+    FluidDefinition* definitions = (FluidDefinition*)fg.fluid_definitions_address;
+    FluidDefinition definition = definitions[min(input.fluid_id, max(fg.counts.w, 1u) - 1u)];
+    float3 body_tint = definition.scattering_tint_and_alpha.rgb;
+    float3 shallow_tint = lerp(body_tint * FLUID_SHALLOW_TINT_SCALE, FLUID_FOAM_COLOR, flow_mag * 0.35);
     float optical_depth = clamp(view_dist * 0.08 + 0.6, 0.4, 8.0);
-    float3 transmittance = exp(-absorption * optical_depth);
-    float3 base_color = lerp(float3(0.02, 0.14, 0.28), shallow_tint, transmittance);
+    float3 transmittance = exp(-definition.absorption_rgb * optical_depth);
+    float3 base_color = lerp(body_tint * FLUID_DEEP_TINT_SCALE, shallow_tint, transmittance);
 
     float ndotv = saturate(dot(normal, view_dir));
     float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
@@ -806,13 +814,15 @@ WboitOutput shade_fluid(FluidVertex input) {
     float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
     float ggx = a2 / max(3.14159265 * denom * denom, 1e-5);
     float3 sky_reflect = float3(0.42, 0.68, 0.92);
-    float3 color = lerp(base_color * (0.40 + 0.60 * ndotl), sky_reflect, fresnel * 0.75)
-        + light_globals.sun_color.rgb * (ggx * fresnel * ndotl * 0.25);
+    float3 color = lerp(base_color * (0.40 + 0.60 * ndotl), sky_reflect, fresnel * FLUID_SKY_REFLECTION_SCALE)
+        + light_globals.sun_color.rgb * (ggx * fresnel * ndotl * 0.25)
+        + definition.emission_rgb;
 
-    float alpha = saturate(lerp(0.68, 0.95, fresnel + (1.0 - transmittance.b) * 0.35));
+    float base_alpha = saturate(definition.scattering_tint_and_alpha.a);
+    float alpha = lerp(base_alpha, max(base_alpha, FLUID_MAX_SURFACE_ALPHA), saturate(fresnel + (1.0 - transmittance.b) * 0.35));
     float weight = fluid_wboit_weight(view_dist, alpha);
     output.accum = float4(color * alpha * weight, alpha * weight);
-    output.reveal = 1.0 - alpha;
+    output.reveal = alpha;
     return output;
 }
 

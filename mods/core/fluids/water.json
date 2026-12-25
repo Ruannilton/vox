@@ -2,7 +2,7 @@
   "name": "water",
   "absorption_rgb": [0.42, 0.14, 0.06],
   "scattering_tint": [0.06, 0.24, 0.34],
-  "alpha": 0.78,
+  "alpha": 0.86,
   "viscosity": 0.05,
   "density": 1000.0,
   "flow_drag": 0.35,

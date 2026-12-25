@@ -24,6 +24,13 @@ const FLUID_FRONTIER_AUDIT_INTERVAL_MS: u64 = 250;
 const FLUID_FRONTIER_AUDIT_CHUNKS_PER_TICK: usize = 2;
 const FLUID_SUBSTEPS_PER_TICK: usize = 4;
 
+const FLUID_PACK_TIME_SHARE_DIVISOR: u32 = 4;
+
+struct FluidStepPacer {
+    substep_interval: Duration,
+    next_substep: Instant,
+}
+
 pub enum FluidCommand {
     VoxelEdited {
         chunk: ChunkCoordinate,
@@ -212,6 +219,10 @@ impl FluidBridge {
         snap.fluid_sample_at(world_voxel)
     }
 
+    fn has_pending_gpu_deltas(&self) -> bool {
+        !self.gpu_deltas.lock().is_empty()
+    }
+
     pub fn try_take_gpu_deltas(&self, max_count: usize) -> Vec<FluidGpuDelta> {
         let Some(mut guard) = self.gpu_deltas.try_lock() else {
             return Vec::new();
@@ -257,9 +268,12 @@ pub(crate) fn spawn_fluid_worker(
             }
             *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
             let mut solid_cache = FluidSolidChunkCache::new();
-            let step_interval = Duration::from_millis((1000 / sim_hz.max(1)) as u64);
+            let step_interval = Duration::from_secs(1) / sim_hz.max(1);
+            let mut pacer = FluidStepPacer::new(step_interval, Instant::now());
+            let mut last_publish = Instant::now();
+            let mut last_pack_duration = Duration::ZERO;
             let audit_interval = Duration::from_millis(FLUID_FRONTIER_AUDIT_INTERVAL_MS);
-            let mut last_step = Instant::now();
+            let mut last_equilibrium_step = Instant::now();
             let mut last_audit = Instant::now();
             let mut pending_commands = Vec::new();
 
@@ -452,9 +466,13 @@ pub(crate) fn spawn_fluid_worker(
                     }
                 }
 
-                let has_active = fluid.has_active_dense_pages();
-                if has_active && last_step.elapsed() >= step_interval {
-                    last_step = Instant::now();
+                let due_substeps = if fluid.has_active_dense_pages() {
+                    pacer.take_due_substeps(Instant::now())
+                } else {
+                    pacer.reset(Instant::now());
+                    0
+                };
+                if due_substeps > 0 {
                     let active_and_neighbors = collect_active_and_neighbors(&fluid);
                     snapshot_solid_bits(&mirror, &active_and_neighbors, &mut solid_cache);
                     let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
@@ -468,7 +486,7 @@ pub(crate) fn spawn_fluid_worker(
                             matches!(fluid.chunks.get(&sc), Some(FluidChunkStorage::Dense(_)))
                         })
                         .collect();
-                    for _ in 0..FLUID_SUBSTEPS_PER_TICK {
+                    for _ in 0..due_substeps {
                         fluid.apply_boundary_conditions(sea_level, &active_springs, &bodies);
                         fluid.step_simulation_with_seeder(is_solid, |fm, nb_coord| {
                             if fm.hydrate_chunk_from_hydrology(
@@ -484,8 +502,11 @@ pub(crate) fn spawn_fluid_worker(
                         });
                     }
                     bodies.process_topology_events(&mut fluid, &is_solid);
-                } else if equilibrium_runner.is_busy() && last_step.elapsed() >= step_interval {
-                    last_step = Instant::now();
+                } else if equilibrium_runner.is_busy()
+                    && !fluid.has_active_dense_pages()
+                    && last_equilibrium_step.elapsed() >= step_interval
+                {
+                    last_equilibrium_step = Instant::now();
                     let dense_coords: Vec<ChunkCoordinate> = fluid
                         .chunks
                         .iter()
@@ -499,9 +520,22 @@ pub(crate) fn spawn_fluid_worker(
                     equilibrium_runner.step(&mut fluid, sea_level, &is_solid);
                 }
 
-                let dirty = fluid.take_dirty_chunks(fluid.pages.len().max(64));
+                let publish_due = !fluid.has_active_dense_pages()
+                    || last_publish.elapsed()
+                        >= publish_interval(
+                            pacer.substep_interval,
+                            step_interval,
+                            last_pack_duration,
+                            bridge.has_pending_gpu_deltas(),
+                        );
+                let dirty = if publish_due {
+                    fluid.take_dirty_chunks(fluid.pages.len().max(64))
+                } else {
+                    Vec::new()
+                };
                 if !dirty.is_empty() {
                     let _zone = vox_tracy::zone_span("fluid_pack_delta");
+                    last_publish = Instant::now();
                     let mut deltas = bridge.gpu_deltas.lock();
                     for coord in dirty {
                         match fluid.chunks.get(&coord).copied() {
@@ -541,10 +575,11 @@ pub(crate) fn spawn_fluid_worker(
                     }
                     drop(deltas);
                     *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
+                    last_pack_duration = last_publish.elapsed();
                 }
 
                 let wait_dur = if fluid.has_active_dense_pages() {
-                    Duration::from_millis(16)
+                    pacer.time_until_next_substep(Instant::now())
                 } else if fluid.dense_page_count() > 0 {
                     audit_interval
                 } else {
@@ -557,6 +592,50 @@ pub(crate) fn spawn_fluid_worker(
             }
         })
         .expect("Failed to spawn vox-fluid-sim thread")
+}
+
+impl FluidStepPacer {
+    fn new(step_interval: Duration, now: Instant) -> Self {
+        Self {
+            substep_interval: step_interval / FLUID_SUBSTEPS_PER_TICK as u32,
+            next_substep: now,
+        }
+    }
+
+    fn reset(&mut self, now: Instant) {
+        self.next_substep = now;
+    }
+
+    fn take_due_substeps(&mut self, now: Instant) -> usize {
+        let mut due_substeps = 0;
+        while self.next_substep <= now {
+            if due_substeps == FLUID_SUBSTEPS_PER_TICK {
+                self.next_substep = now + self.substep_interval;
+                break;
+            }
+            self.next_substep += self.substep_interval;
+            due_substeps += 1;
+        }
+        due_substeps
+    }
+
+    fn time_until_next_substep(&self, now: Instant) -> Duration {
+        self.next_substep
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(1))
+    }
+}
+
+fn publish_interval(
+    substep_interval: Duration,
+    step_interval: Duration,
+    last_pack_duration: Duration,
+    has_pending_deltas: bool,
+) -> Duration {
+    if has_pending_deltas {
+        return step_interval;
+    }
+    (last_pack_duration * FLUID_PACK_TIME_SHARE_DIVISOR).clamp(substep_interval, step_interval)
 }
 
 fn candidate_chunks_for_edit(
@@ -622,5 +701,45 @@ fn snapshot_solid_bits(
                 solid_cache.insert_chunk(coord, *page.solid);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pacer_spreads_substeps_and_drops_backlog() {
+        let start = Instant::now();
+        let step_interval = Duration::from_millis(48);
+        let mut pacer = FluidStepPacer::new(step_interval, start);
+        let taken: Vec<usize> = (0..12)
+            .map(|tick| pacer.take_due_substeps(start + Duration::from_millis(tick * 12)))
+            .collect();
+        assert_eq!(taken, vec![1; 12]);
+        let after_stall = start + Duration::from_secs(5);
+        assert_eq!(pacer.take_due_substeps(after_stall), FLUID_SUBSTEPS_PER_TICK);
+        assert_eq!(pacer.take_due_substeps(after_stall), 0);
+        assert_eq!(
+            pacer.time_until_next_substep(after_stall),
+            Duration::from_millis(12)
+        );
+    }
+
+    #[test]
+    fn publish_rate_falls_back_to_tick_when_gpu_or_packing_lags() {
+        let substep = Duration::from_millis(12);
+        let step = Duration::from_millis(48);
+        let quick = Duration::from_micros(200);
+        assert_eq!(publish_interval(substep, step, quick, false), substep);
+        assert_eq!(publish_interval(substep, step, quick, true), step);
+        assert_eq!(
+            publish_interval(substep, step, Duration::from_millis(6), false),
+            Duration::from_millis(24)
+        );
+        assert_eq!(
+            publish_interval(substep, step, Duration::from_millis(40), false),
+            step
+        );
     }
 }

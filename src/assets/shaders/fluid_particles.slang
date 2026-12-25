@@ -104,7 +104,7 @@ WboitOutput fluid_micro_fragment(ParticleVertex input) {
     WboitOutput output;
     if (alpha < 0.01) {
         output.accum = float4(0.0);
-        output.reveal = 1.0;
+        output.reveal = 0.0;
         return output;
     }
     float w = clamp(alpha * 4.0, 1e-2, 16.0);

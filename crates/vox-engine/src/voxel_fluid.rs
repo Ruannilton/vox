@@ -15,14 +15,13 @@ pub const FLUID_BOUNDARY_RIVER_INFLOW: u8 = 1 << 1;
 pub const FLUID_BOUNDARY_SPRING_SOURCE: u8 = 1 << 2;
 pub const FLUID_BOUNDARY_SINK_OUTFLOW: u8 = 1 << 3;
 
-const LATERAL_SCALE_NUM: i32 = 1;
-const LATERAL_SCALE_DEN: i32 = 5;
-const CURRENT_DOWNSTREAM_NUM: i32 = 1;
-const CURRENT_DOWNSTREAM_DEN: i32 = 3;
-const CURRENT_UPSTREAM_NUM: i32 = 1;
-const CURRENT_UPSTREAM_DEN: i32 = 10;
-const CURRENT_PULL_MASS: i32 = 256;
+const LATERAL_DIFFUSION_DIVISOR: i32 = 5;
+const DRAIN_ENTRY_DIVISOR: i32 = 4;
+const CURRENT_PULL_DIVISOR: i32 = 8;
+const FALLING_RETENTION_DIVISOR: i32 = 3;
+const FALLING_SPLIT_MIN_MASS: i32 = 32;
 const FLUID_MIN_LATERAL_SPREAD_MASS: i32 = 64;
+const FILM_DRAIN_DISTANCE: u8 = 4;
 pub(crate) const FLUID_LATERAL_EQUILIBRIUM_THRESHOLD: i32 = 24;
 const FLUID_VERTICAL_COMPRESSION_THRESHOLD: i32 = 8;
 const FLUID_UPWARD_PRESSURE_THRESHOLD: i32 = 64;
@@ -1823,6 +1822,8 @@ fn push_vertical_flux(
         let raw = flux_up.min(top_mass);
         let f = if submerged && raw > 0 {
             (raw / 2).max(1)
+        } else if raw > FALLING_SPLIT_MIN_MASS {
+            raw - raw / FALLING_RETENTION_DIVISOR
         } else {
             raw
         };
@@ -1858,31 +1859,32 @@ fn push_lateral_flux(
     if a_fluid != 0 && b_fluid != 0 && a_fluid != b_fluid {
         return;
     }
-    let a_to_b = if a_fluid != 0 {
-        directional_lateral_flux(a_mass, b_mass, a_drain, b_drain)
-    } else {
-        0
-    };
-    let b_to_a = if b_fluid != 0 {
-        directional_lateral_flux(b_mass, a_mass, b_drain, a_drain)
-    } else {
-        0
-    };
-    if a_to_b > b_to_a {
-        fluxes.push((a_page, a_idx, b_page, b_idx, a_to_b, a_fluid, dir_x, dir_z));
-        let flat = a_page * CHUNK_VOXEL_COUNT + a_idx;
-        if outgoing_flat[flat] == 0 {
-            dirty_outgoing.push(flat);
-        }
-        outgoing_flat[flat] += a_to_b;
-    } else if b_to_a > a_to_b {
-        fluxes.push((b_page, b_idx, a_page, a_idx, b_to_a, b_fluid, -dir_x, -dir_z));
-        let flat = b_page * CHUNK_VOXEL_COUNT + b_idx;
-        if outgoing_flat[flat] == 0 {
-            dirty_outgoing.push(flat);
-        }
-        outgoing_flat[flat] += b_to_a;
+    let net_flux = net_lateral_flux(a_mass, b_mass, a_drain, b_drain);
+    let (source_page, source_index, destination_page, destination_index, fluid, sign) =
+        if net_flux > 0 {
+            (a_page, a_idx, b_page, b_idx, a_fluid, 1)
+        } else {
+            (b_page, b_idx, a_page, a_idx, b_fluid, -1)
+        };
+    if net_flux == 0 || fluid == 0 {
+        return;
     }
+    let amount = net_flux.abs();
+    fluxes.push((
+        source_page,
+        source_index,
+        destination_page,
+        destination_index,
+        amount,
+        fluid,
+        dir_x * sign,
+        dir_z * sign,
+    ));
+    let flat = source_page * CHUNK_VOXEL_COUNT + source_index;
+    if outgoing_flat[flat] == 0 {
+        dirty_outgoing.push(flat);
+    }
+    outgoing_flat[flat] += amount;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1928,68 +1930,45 @@ fn effective_drain(stored_drain: u8, below_open: bool) -> u8 {
     }
 }
 
-fn directional_lateral_flux(src_mass: i32, dst_mass: i32, src_drain: u8, dst_drain: u8) -> i32 {
-    let is_downstream = dst_drain < src_drain && dst_drain < FLUID_DRAIN_NONE;
-    let is_upstream = src_drain < dst_drain && src_drain < FLUID_DRAIN_NONE;
-    if is_downstream {
-        let pull_strength = if dst_drain < FLUID_CURRENT_PULL_RANGE {
-            (CURRENT_PULL_MASS * (FLUID_CURRENT_PULL_RANGE - dst_drain) as i32)
-                / (FLUID_CURRENT_PULL_RANGE as i32)
-        } else {
-            0
-        };
-        if dst_mass == 0 {
-            if dst_drain == 0 {
-                return ((src_mass * CURRENT_DOWNSTREAM_NUM) / CURRENT_DOWNSTREAM_DEN)
-                    .max(src_mass.min(pull_strength));
-            }
-            let floor_keep = if dst_drain <= 4 {
-                0
-            } else {
-                FLUID_MIN_LATERAL_SPREAD_MASS
-            };
-            let excess = (src_mass - floor_keep).max(0);
-            return ((excess * CURRENT_DOWNSTREAM_NUM) / CURRENT_DOWNSTREAM_DEN)
-                .max(excess.min(pull_strength));
-        }
-        let diff = src_mass - dst_mass;
-        let base_flow = if diff > FLUID_LATERAL_EQUILIBRIUM_THRESHOLD {
-            (diff * CURRENT_DOWNSTREAM_NUM) / CURRENT_DOWNSTREAM_DEN
-        } else {
-            0
-        };
-        let capacity = ((FLUID_MASS_UNIT as i32) - dst_mass).max(0);
-        let current_pull = if dst_drain == 0 {
-            pull_strength.min(capacity).min(src_mass)
-        } else if capacity > FLUID_LATERAL_EQUILIBRIUM_THRESHOLD {
-            let floor_keep = if dst_drain <= 4 {
-                0
-            } else {
-                FLUID_MIN_LATERAL_SPREAD_MASS
-            };
-            let available = (src_mass - floor_keep).max(0);
-            pull_strength.min(capacity).min(available)
-        } else {
-            0
-        };
-        return base_flow.max(current_pull);
-    }
-    if dst_mass == 0 {
-        if src_mass <= FLUID_MIN_LATERAL_SPREAD_MASS {
-            return 0;
-        }
-        let excess = src_mass - FLUID_MIN_LATERAL_SPREAD_MASS;
-        return (excess * LATERAL_SCALE_NUM) / LATERAL_SCALE_DEN;
-    }
-    let diff = src_mass - dst_mass;
-    if diff <= FLUID_LATERAL_EQUILIBRIUM_THRESHOLD {
+fn current_pull(source_mass: i32, destination_mass: i32, destination_drain: u8) -> i32 {
+    if destination_drain >= FLUID_CURRENT_PULL_RANGE {
         return 0;
     }
-    if is_upstream {
-        (diff * CURRENT_UPSTREAM_NUM) / CURRENT_UPSTREAM_DEN
+    let capacity = (FLUID_MASS_UNIT as i32 - destination_mass).max(0);
+    let range = FLUID_CURRENT_PULL_RANGE as i32;
+    let strength = range - destination_drain as i32;
+    let divisor = if destination_drain == 0 {
+        DRAIN_ENTRY_DIVISOR
     } else {
-        (diff * LATERAL_SCALE_NUM) / LATERAL_SCALE_DEN
+        CURRENT_PULL_DIVISOR
+    };
+    let demand = (source_mass.min(FLUID_MASS_UNIT as i32) * strength) / (range * divisor);
+    (demand * capacity) / FLUID_MASS_UNIT as i32
+}
+
+fn net_lateral_flux(first_mass: i32, second_mass: i32, first_drain: u8, second_drain: u8) -> i32 {
+    let pull = match second_drain.cmp(&first_drain) {
+        std::cmp::Ordering::Less => current_pull(first_mass, second_mass, second_drain),
+        std::cmp::Ordering::Greater => -current_pull(second_mass, first_mass, first_drain),
+        std::cmp::Ordering::Equal => 0,
+    };
+    let difference = first_mass - second_mass;
+    if pull == 0 && difference.abs() <= FLUID_LATERAL_EQUILIBRIUM_THRESHOLD {
+        return 0;
     }
+    let flux = difference / LATERAL_DIFFUSION_DIVISOR + pull;
+    let (source_mass, destination_mass, destination_drain) = if flux > 0 {
+        (first_mass, second_mass, second_drain)
+    } else {
+        (second_mass, first_mass, first_drain)
+    };
+    if destination_mass == 0
+        && destination_drain > FILM_DRAIN_DISTANCE
+        && source_mass <= FLUID_MIN_LATERAL_SPREAD_MASS
+    {
+        return 0;
+    }
+    flux.clamp(-second_mass, first_mass)
 }
 
 fn stable_bottom_mass(total: i32) -> i32 {
@@ -2132,6 +2111,52 @@ mod tests {
         manager.step_simulation(is_solid_opened);
         assert_eq!(manager.total_dense_mass(), initial);
         assert!(manager.fluid_sample_at([12, 4, 10]).mass > 0);
+    }
+
+    #[test]
+    fn dam_break_transfers_mass_without_large_jumps_or_flicker() {
+        let mut manager = FluidManager::new(4, 65536);
+        for x in 0..8 {
+            for y in 1..=3 {
+                for z in 0..8 {
+                    manager.add_mass([x, y, z], 1, FLUID_MASS_UNIT as i32);
+                }
+            }
+        }
+        let initial = manager.total_dense_mass();
+        let is_solid = |p: [i32; 3]| {
+            p[1] < 1 || p[0] < 0 || p[0] >= 24 || p[2] < 0 || p[2] >= 8
+        };
+        let cells: Vec<[i32; 3]> = (0..24)
+            .flat_map(|x| (1..=4).flat_map(move |y| (0..8).map(move |z| [x, y, z])))
+            .collect();
+        let mut previous_mass: Vec<i32> = cells
+            .iter()
+            .map(|&cell| manager.fluid_sample_at(cell).mass as i32)
+            .collect();
+        let mut previous_delta = vec![0i32; cells.len()];
+        let mut largest_jump = 0;
+        let mut direction_flips = 0;
+        for _ in 0..800 {
+            manager.step_simulation(is_solid);
+            for (index, &cell) in cells.iter().enumerate() {
+                let mass = manager.fluid_sample_at(cell).mass as i32;
+                let delta = mass - previous_mass[index];
+                largest_jump = largest_jump.max(delta.abs());
+                if delta * previous_delta[index] < 0
+                    && delta.abs() > 32
+                    && previous_delta[index].abs() > 32
+                {
+                    direction_flips += 1;
+                }
+                previous_mass[index] = mass;
+                previous_delta[index] = delta;
+            }
+        }
+        assert_eq!(manager.total_dense_mass(), initial);
+        assert!(!manager.has_active_dense_pages());
+        assert!(largest_jump <= FLUID_MASS_UNIT as i32 / 2);
+        assert!(direction_flips <= 400);
     }
 
     #[test]
