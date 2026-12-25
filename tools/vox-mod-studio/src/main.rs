@@ -13,6 +13,7 @@ mod ui;
 mod voxel_picker;
 mod wasm_compiler;
 mod wasm_simulator;
+mod wfc_structure;
 
 use std::path::PathBuf;
 
@@ -104,6 +105,7 @@ fn run_smoke_test() -> Result<(), String> {
         &project.static_structures[0],
         &project,
         &struct_cam,
+        None,
         None,
         None,
         None,

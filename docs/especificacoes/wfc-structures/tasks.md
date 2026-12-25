@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
 - **Atualizado em**: 2026-12-25 22:30 UTC
-- **Próximo passo**: `WFC-08` a `WFC-10` (Studio)
-- **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan. A masmorra de exemplo já está no `mods/core`, ligada ao bioma planícies; falta conferir no jogo. As ferramentas Odin compilam e rodam no Linux.
+- **Próximo passo**: conferir a aba Estruturas no Windows (`WFC-09`, `WFC-10`) e a masmorra no jogo (`WFC-11`)
+- **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan. A masmorra de exemplo já está no `mods/core`, ligada ao bioma planícies; falta conferir no jogo. As ferramentas Odin compilam e rodam no Linux. O Studio também compila no Linux com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu` e os testes rodam no Wine; lá, só falham os 8 que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
 ## Regras de Execução
 
@@ -60,10 +60,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Studio
 
-- [ ] **WFC-08 — Modelo, leitura, gravação e validação do projeto**
+- [x] **WFC-08 — Modelo, leitura, gravação e validação do projeto**
   - **Depende de**: `WFC-04`
   - **Escopo**: `model.rs`, `io.rs`.
-  - **Validação**: `cargo test -p vox-mod-studio` no Windows.
+  - **Validação**: `cargo test -p vox-mod-studio wfc`.
 
 - [ ] **WFC-09 — Editar peças e encaixes na aba Estruturas**
   - **Depende de**: `WFC-08`

@@ -957,7 +957,18 @@ let read_count = voxel::get_blocks_batch(&amp;coords, &amp;mut ids);</pre>
     <ul>
       <li><strong>Estrutura Estática (<code>"static"</code>)</strong>: você desenha os blocos fixos no editor 3D do Studio (ou via <code>layers_y</code>/<code>voxels</code> no JSON).</li>
       <li><strong>Estrutura Procedural (<code>"procedural"</code>)</strong>: um script WASM decide onde colocar cada bloco usando matemática e a <code>seed</code> do mundo.</li>
+      <li><strong>Área Modular (<code>"wfc"</code>)</strong>: masmorras, cidades e cenários de até <code>128 × 64 × 128</code> voxels montados com peças que você desenha, sem escrever código.</li>
     </ul>
+
+    <h3 id="est-wfc">Áreas modulares (Wave Function Collapse)</h3>
+    <ol>
+      <li>Na aba <strong>Estruturas</strong>, clique em <strong>+</strong> e escolha <strong>Área modular (WFC)</strong>. O Studio cria uma área pronta com cinco peças de exemplo.</li>
+      <li>Edite as peças como estruturas estáticas comuns. Todas devem ter o tamanho informado em <strong>Área e âncora</strong>.</li>
+      <li>Em <strong>Encaixes</strong>, dê um rótulo a cada lado da peça. Lados com o mesmo rótulo se conectam: use, por exemplo, <code>porta</code> para passagens e <code>parede</code> para lados fechados.</li>
+      <li>Use <strong>Outra seed</strong> para ver variações e <strong>Testar 20 seeds</strong> para saber com que frequência as peças se encaixam. Se uma seed falhar, o motivo aparece ao lado do botão e nos logs.</li>
+      <li>Vincule a área a um bioma na aba <strong>Biomas</strong>. Áreas com mais de 32 blocos de largura são sorteadas uma vez por região de 256 × 256 blocos.</li>
+    </ol>
+    <p>Os campos do JSON estão em <code>docs/sdk/estrutura-mod-vmod.md</code> e há uma masmorra completa em <code>mods/core/structures/masmorra.json</code>.</p>
 
     <h3 id="est-etapas">Aprenda Estruturas Passo a Passo (4 Etapas)</h3>
 

@@ -617,6 +617,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Pipelines:** `stamp_pipeline` (`voxel.spv:stamp_chunk_voxels`, entre `generate_voxels` e `pack_chunk`, inclusive em `export_only`) e `coarse_stamp_pipeline` (`lod.spv:lod_stamp_cells`, após `lod_generate` para chunks coarse-only).
 - **Framework CPU (`crates/vox-engine/src/voxel_multiblock.rs`):** `MultiblockRegistry`, `MultiblockHeader`, `StructureHandler` (exclusivamente geração via `on_generate`), `spawn`, `set_voxel`, `remove_voxel`, `find_disconnected_bfs6`, `pending_chunk_mutations`, emissão de `WorldLifecycleEvent::Structure*` para o `EcsWorld` (`DynamicMessageBus`) e plots Tracy `mb_active_instances`, `mb_tracked_voxels`, `mb_pending_chunk_mutations`.
 
+- **Áreas WFC (`.vpack` v12):** `STRUCTURE_KIND_WFC = 2`, `VpackWfcRules { structure_name, json_source }`, `WfcRules`, `WfcSolver::solve(seed)` e `assemble_wfc_voxels`. Limites: `4096` posições, `256` variantes (peça × rotação), `64` tentativas e `128 × 64 × 128` voxels. Uma semente sem solução descarta a instância com aviso no log.
 
 ## 21. Integração ECS (`bevy_ecs`) e Física Voxel (`rapier3d`)
 

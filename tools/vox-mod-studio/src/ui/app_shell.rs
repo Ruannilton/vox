@@ -23,7 +23,8 @@ use crate::io::{
     export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory,
     save_single_biome_file, save_single_block_file, save_single_ecs_component_file,
     save_single_ecs_system_file, save_single_mob_file, save_single_procedural_structure_file,
-    save_single_script_file, save_single_static_structure_file, save_single_worldgen_script_file,
+    save_single_script_file, save_single_static_structure_file, save_single_wfc_structure_file,
+    save_single_worldgen_script_file,
 };
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
@@ -41,6 +42,7 @@ use crate::presets::{
 use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
+use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
 use crate::ui::component_attachments::AttachmentTarget;
@@ -68,11 +70,13 @@ use crate::wasm_simulator::{
     SimEcsContext, SimRunContext, StudioWasmSimulator, apply_emitted_to_canvas,
     apply_mutations_to_canvas, build_block_table, build_structure_table,
 };
+use crate::wfc_structure::WfcStructureAsset;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectedStructureKind {
     Static(usize),
     Procedural(usize),
+    Wfc(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +143,7 @@ pub enum ListCollectionKind {
     Blocks,
     Biomes,
     Structures,
+    WfcPieces,
     Mobs,
     EcsComponents,
     EcsSystems,
@@ -256,6 +261,7 @@ pub struct VoxModStudioApp {
     pub saved_biomes: Vec<BiomeAsset>,
     pub saved_static_structures: Vec<StaticStructureAsset>,
     pub saved_procedural_structures: Vec<ProceduralStructureAsset>,
+    pub saved_wfc_structures: Vec<WfcStructureAsset>,
     pub saved_scripts: Vec<ScriptAsset>,
     pub saved_mob_definitions: BTreeMap<String, String>,
     pub saved_mob_rigs: BTreeMap<String, String>,
@@ -268,6 +274,7 @@ pub struct VoxModStudioApp {
     pub selected_biome_index: usize,
     pub selected_structure_index: usize,
     pub selected_structure: SelectedStructureKind,
+    pub(crate) wfc_editor: WfcEditorState,
     pub selected_script_index: usize,
     pub last_ide_work_root: Option<PathBuf>,
     pub last_ide_project_path: Option<PathBuf>,
@@ -508,6 +515,7 @@ impl VoxModStudioApp {
         let saved_biomes = project.biomes.clone();
         let saved_static_structures = project.static_structures.clone();
         let saved_procedural_structures = project.procedural_structures.clone();
+        let saved_wfc_structures = project.wfc_structures.clone();
         let saved_scripts = project.scripts.clone();
         let saved_mob_definitions = project.mob_definitions.clone();
         let saved_mob_rigs = project.mob_rigs.clone();
@@ -1074,13 +1082,24 @@ impl VoxModStudioApp {
                 |this, state, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         let val = state.read(cx).value().to_string();
-                        if let Some(s) = this
-                            .project
-                            .static_structures
-                            .get_mut(this.selected_structure_index)
-                            && s.name != val
+                        let project = &mut this.project;
+                        let current_name = match this.selected_structure {
+                            SelectedStructureKind::Static(idx) => project
+                                .static_structures
+                                .get_mut(idx)
+                                .map(|structure| &mut structure.name),
+                            SelectedStructureKind::Procedural(idx) => project
+                                .procedural_structures
+                                .get_mut(idx)
+                                .map(|structure| &mut structure.name),
+                            SelectedStructureKind::Wfc(idx) => {
+                                project.wfc_structures.get_mut(idx).map(|area| &mut area.name)
+                            }
+                        };
+                        if let Some(name) = current_name
+                            && *name != val
                         {
-                            s.name = val;
+                            *name = val;
                             this.mark_project_dirty();
                             this.thumbnails_dirty = true;
                             cx.notify();
@@ -1181,6 +1200,7 @@ impl VoxModStudioApp {
                                     p.tick_interval_ms = clamped;
                                 }
                             }
+                            SelectedStructureKind::Wfc(_) => {}
                         }
                         cx.notify();
                     }
@@ -2291,6 +2311,7 @@ impl VoxModStudioApp {
             saved_biomes,
             saved_static_structures,
             saved_procedural_structures,
+            saved_wfc_structures,
             saved_scripts,
             saved_mob_definitions,
             saved_mob_rigs,
@@ -2302,6 +2323,7 @@ impl VoxModStudioApp {
             selected_biome_index: 0,
             selected_structure_index: 0,
             selected_structure: SelectedStructureKind::Static(0),
+            wfc_editor: WfcEditorState::new(window, cx),
             selected_script_index: 0,
             last_ide_work_root: None,
             last_ide_project_path: None,
@@ -3171,7 +3193,7 @@ impl VoxModStudioApp {
         }
         match self.selected_structure {
             SelectedStructureKind::Static(idx) => self.project.static_structures.get(idx),
-            SelectedStructureKind::Procedural(_) => None,
+            SelectedStructureKind::Procedural(_) | SelectedStructureKind::Wfc(_) => None,
         }
     }
 
@@ -3194,6 +3216,7 @@ impl VoxModStudioApp {
                         canvas.handler = Some(proc_struct.handler.clone());
                         canvas
                     }),
+                SelectedStructureKind::Wfc(_) => None,
             };
         }
         self.sim_canvas.as_mut()
@@ -3410,6 +3433,7 @@ impl VoxModStudioApp {
             StructurePresetKind::ProceduralEmpty => {
                 self.add_new_procedural_structure(window, cx);
             }
+            StructurePresetKind::WfcArea => self.add_wfc_area_from_preset(window, cx),
         }
     }
 
@@ -3475,6 +3499,12 @@ impl VoxModStudioApp {
                         self.select_static_structure(0, window, cx);
                     }
                 }
+            }
+            SelectedStructureKind::Wfc(idx) => {
+                let index = self.project.static_structures.len()
+                    + self.project.procedural_structures.len()
+                    + idx;
+                self.delete_collection_item(ListCollectionKind::Structures, index, window, cx);
             }
         }
     }
@@ -3551,6 +3581,9 @@ impl VoxModStudioApp {
                     Some(structure.handler.clone())
                 };
                 (handler, ctx)
+            }
+            SelectedStructureKind::Wfc(_) => {
+                return Err("Áreas WFC não executam scripts na prévia".to_string());
             }
         };
 
@@ -3682,6 +3715,9 @@ impl VoxModStudioApp {
                         (structure.max_extents[2] as i32) / 2,
                     ],
                 )
+            }
+            SelectedStructureKind::Wfc(_) => {
+                return Err("Áreas WFC não executam scripts na prévia".to_string());
             }
         };
         let structure_id = structure_table.id_for_name(&structure_name);
@@ -3931,6 +3967,7 @@ impl VoxModStudioApp {
                     self.sim_canvas = None;
                     let _ = self.ensure_sim_canvas();
                 }
+                SelectedStructureKind::Wfc(_) => self.refresh_wfc_preview(cx),
             }
         }
         self.push_sim_log("Simulacao reiniciada");
@@ -3979,7 +4016,7 @@ impl VoxModStudioApp {
                     self.sim_canvas = None;
                 }
             }
-            SelectedStructureKind::Procedural(_) => {
+            SelectedStructureKind::Procedural(_) | SelectedStructureKind::Wfc(_) => {
                 self.sim_canvas = restored;
             }
         }
@@ -4246,6 +4283,7 @@ impl VoxModStudioApp {
                 .get(idx)
                 .map(|structure| structure.handler.clone())
                 .filter(|h| !h.trim().is_empty()),
+            SelectedStructureKind::Wfc(_) => None,
         };
         let Some(handler_name) = handler else {
             return;
@@ -4271,6 +4309,7 @@ impl VoxModStudioApp {
                     structure.handler.clear();
                 }
             }
+            SelectedStructureKind::Wfc(_) => return,
         }
         self.mark_project_dirty();
         self.status_message = "Script desassociado da estrutura".to_string();
@@ -4300,6 +4339,7 @@ impl VoxModStudioApp {
                     }
                 }
             }
+            SelectedStructureKind::Wfc(_) => {}
         }
         self.mark_project_dirty();
         self.status_message = format!("Script '{}' associado a estrutura", canonical);
@@ -4325,6 +4365,7 @@ impl VoxModStudioApp {
                 .get(idx)
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| "estrutura_ecs".to_string()),
+            SelectedStructureKind::Wfc(_) => return,
         };
         let sanitized: String = raw_name
             .to_lowercase()
@@ -4403,6 +4444,7 @@ impl VoxModStudioApp {
                     }
                 })
                 .unwrap_or_else(|| "dinamica_script".to_string()),
+            SelectedStructureKind::Wfc(_) => return,
         };
         let sanitized: String = raw_name
             .to_lowercase()
@@ -4461,6 +4503,7 @@ impl VoxModStudioApp {
                     }
                 }
             }
+            SelectedStructureKind::Wfc(_) => {}
         }
         self.selected_script_index = self.project.scripts.len().saturating_sub(1);
         self.active_tab = StudioTab::Scripts;
@@ -4569,6 +4612,7 @@ impl VoxModStudioApp {
     pub fn save_structures_edits(&mut self) {
         self.saved_static_structures = self.project.static_structures.clone();
         self.saved_procedural_structures = self.project.procedural_structures.clone();
+        self.saved_wfc_structures = self.project.wfc_structures.clone();
         self.thumbnails_dirty = true;
         self.persist_if_backed("Edicoes de estruturas salvas");
     }
@@ -4581,6 +4625,7 @@ impl VoxModStudioApp {
         self.sim_canvas = None;
         self.project.static_structures = self.saved_static_structures.clone();
         self.project.procedural_structures = self.saved_procedural_structures.clone();
+        self.project.wfc_structures = self.saved_wfc_structures.clone();
         self.selected_structure_index = self
             .selected_structure_index
             .min(self.project.static_structures.len().saturating_sub(1));
@@ -4653,6 +4698,7 @@ impl VoxModStudioApp {
                     self.structure_preview_dirty = true;
                 }
             }
+            SelectedStructureKind::Wfc(_) => {}
         }
     }
 
@@ -4676,6 +4722,7 @@ impl VoxModStudioApp {
                     self.revalidate();
                 }
             }
+            SelectedStructureKind::Wfc(_) => {}
         }
     }
 
@@ -5067,30 +5114,52 @@ impl VoxModStudioApp {
         self.noise_scale_input
             .update(cx, |s, cx| s.set_value(scale_str, window, cx));
 
-        if let Some(st) = self
-            .project
-            .static_structures
-            .get(self.selected_structure_index)
-            .cloned()
-        {
+        let structure_fields = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self
+                .project
+                .static_structures
+                .get(idx)
+                .map(|structure| (structure.name.clone(), structure.size, structure.anchor_offset)),
+            SelectedStructureKind::Procedural(idx) => {
+                self.project.procedural_structures.get(idx).map(|structure| {
+                    (
+                        structure.name.clone(),
+                        structure.max_extents,
+                        structure.anchor_offset,
+                    )
+                })
+            }
+            SelectedStructureKind::Wfc(idx) => self
+                .project
+                .wfc_structures
+                .get(idx)
+                .map(|area| (area.name.clone(), area.rules.extents(), area.anchor_offset)),
+        };
+        if let Some((name, size, anchor_offset)) = structure_fields {
             self.structure_name_input
-                .update(cx, |s, cx| s.set_value(st.name, window, cx));
-            self.struct_size_x_input
-                .update(cx, |s, cx| s.set_value(st.size[0].to_string(), window, cx));
-            self.struct_size_y_input
-                .update(cx, |s, cx| s.set_value(st.size[1].to_string(), window, cx));
-            self.struct_size_z_input
-                .update(cx, |s, cx| s.set_value(st.size[2].to_string(), window, cx));
-            self.struct_anchor_x_input.update(cx, |s, cx| {
-                s.set_value(st.anchor_offset[0].to_string(), window, cx)
-            });
-            self.struct_anchor_y_input.update(cx, |s, cx| {
-                s.set_value(st.anchor_offset[1].to_string(), window, cx)
-            });
-            self.struct_anchor_z_input.update(cx, |s, cx| {
-                s.set_value(st.anchor_offset[2].to_string(), window, cx)
-            });
+                .update(cx, |s, cx| s.set_value(name, window, cx));
+            for (input, extent) in [
+                &self.struct_size_x_input,
+                &self.struct_size_y_input,
+                &self.struct_size_z_input,
+            ]
+            .into_iter()
+            .zip(size)
+            {
+                input.update(cx, |s, cx| s.set_value(extent.to_string(), window, cx));
+            }
+            for (input, offset) in [
+                &self.struct_anchor_x_input,
+                &self.struct_anchor_y_input,
+                &self.struct_anchor_z_input,
+            ]
+            .into_iter()
+            .zip(anchor_offset)
+            {
+                input.update(cx, |s, cx| s.set_value(offset.to_string(), window, cx));
+            }
         }
+        self.sync_wfc_inputs(window, cx);
     }
 
     pub fn sync_biome_dynamic_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5318,6 +5387,7 @@ impl VoxModStudioApp {
         self.saved_biomes = project.biomes.clone();
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
+        self.saved_wfc_structures = project.wfc_structures.clone();
         self.saved_scripts = project.scripts.clone();
         self.saved_ecs_components = project.ecs_components.clone();
         self.saved_ecs_systems = project.ecs_systems.clone();
@@ -5339,6 +5409,9 @@ impl VoxModStudioApp {
         self.selected_block_index = 0;
         self.selected_biome_index = 0;
         self.selected_structure_index = 0;
+        self.selected_structure = SelectedStructureKind::Static(0);
+        self.sim_canvas = None;
+        self.sim_canvas = None;
         self.selected_script_index = 0;
         self.selected_worldgen_script_index = 0;
         self.script_compiling = false;
@@ -5419,6 +5492,7 @@ impl VoxModStudioApp {
                     structure,
                     &self.project,
                     &cam,
+                    None,
                     None,
                     None,
                     None,
@@ -5579,6 +5653,10 @@ impl VoxModStudioApp {
                     hover_voxel,
                     hover_place,
                     box_preview,
+                    match self.selected_structure {
+                        SelectedStructureKind::Wfc(_) => Some(self.wfc_editor.mesh_revision),
+                        _ => None,
+                    },
                     640,
                     500,
                 ) {
@@ -6392,6 +6470,7 @@ impl VoxModStudioApp {
             StudioTab::Structures => {
                 self.project.static_structures != self.saved_static_structures
                     || self.project.procedural_structures != self.saved_procedural_structures
+                    || self.project.wfc_structures != self.saved_wfc_structures
             }
             StudioTab::Mobs => {
                 self.project.mob_definitions != self.saved_mob_definitions
@@ -6574,6 +6653,7 @@ impl VoxModStudioApp {
         self.saved_biomes = self.project.biomes.clone();
         self.saved_static_structures = self.project.static_structures.clone();
         self.saved_procedural_structures = self.project.procedural_structures.clone();
+        self.saved_wfc_structures = self.project.wfc_structures.clone();
         self.saved_scripts = self.project.scripts.clone();
         self.saved_ecs_components = self.project.ecs_components.clone();
         self.saved_ecs_systems = self.project.ecs_systems.clone();
@@ -6745,9 +6825,32 @@ impl VoxModStudioApp {
                     Ok(format!("Bioma '{}' salvo", item.name))
                 }
             }
+            ListCollectionKind::WfcPieces => {
+                Ok("Salve a área pelo menu dela na lista de estruturas".to_string())
+            }
             ListCollectionKind::Structures => {
                 let static_len = self.project.static_structures.len();
-                if index < static_len {
+                if let SelectedStructureKind::Wfc(area_index) = self.structure_kind_at(index) {
+                    let Some(item) = self.project.wfc_structures.get(area_index).cloned() else {
+                        return;
+                    };
+                    if let Some(root) = dir.as_deref()
+                        && let Err(err) = save_single_wfc_structure_file(root, &item)
+                    {
+                        Err(err.to_string())
+                    } else {
+                        if let Some(slot) = self
+                            .saved_wfc_structures
+                            .iter_mut()
+                            .find(|saved| saved.name == item.name)
+                        {
+                            *slot = item.clone();
+                        } else {
+                            self.saved_wfc_structures.push(item.clone());
+                        }
+                        Ok(format!("Estrutura '{}' salva", item.name))
+                    }
+                } else if index < static_len {
                     let item = self.project.static_structures[index].clone();
                     if let Some(root) = dir.as_deref()
                         && let Err(err) = save_single_static_structure_file(root, &item)
@@ -7010,9 +7113,38 @@ impl VoxModStudioApp {
                 self.sync_ecs_system_inputs(window, cx);
                 self.sync_ecs_unified_editor(window, cx);
             }
+            ListCollectionKind::WfcPieces => {
+                self.status_message =
+                    "Desfaça as alterações pelo menu da área na lista de estruturas".to_string();
+                cx.notify();
+                return;
+            }
             ListCollectionKind::Structures => {
                 let static_len = self.project.static_structures.len();
-                if index < static_len {
+                if let SelectedStructureKind::Wfc(area_index) = self.structure_kind_at(index) {
+                    let Some(name) = self
+                        .project
+                        .wfc_structures
+                        .get(area_index)
+                        .map(|area| area.name.clone())
+                    else {
+                        return;
+                    };
+                    if let Some(saved) = self
+                        .saved_wfc_structures
+                        .iter()
+                        .find(|saved| saved.name == name)
+                        .cloned()
+                    {
+                        self.project.wfc_structures[area_index] = saved;
+                        self.select_wfc_structure(area_index, window, cx);
+                        self.status_message = format!("Alterações de '{name}' desfeitas");
+                    } else {
+                        self.project.wfc_structures.remove(area_index);
+                        self.select_static_structure(0, window, cx);
+                        self.status_message = format!("Estrutura não salva '{name}' removida");
+                    }
+                } else if index < static_len {
                     let name = self.project.static_structures[index].name.clone();
                     if let Some(saved) = self
                         .saved_static_structures
@@ -7055,6 +7187,7 @@ impl VoxModStudioApp {
                     } else {
                         self.project.procedural_structures.remove(proc_idx);
                         self.selected_structure = SelectedStructureKind::Static(0);
+                        self.sim_canvas = None;
                         self.status_message = format!("Estrutura não salva '{name}' removida");
                     }
                     self.structure_preview_dirty = true;
@@ -7855,9 +7988,21 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::WfcPieces => self.duplicate_wfc_piece(index, window, cx),
             ListCollectionKind::Structures => {
                 let static_len = self.project.static_structures.len();
-                if index < static_len {
+                if let SelectedStructureKind::Wfc(area_index) = self.structure_kind_at(index) {
+                    if let Some(mut copy) = self.project.wfc_structures.get(area_index).cloned() {
+                        copy.name = format!("{}_copia", copy.name);
+                        self.project.wfc_structures.push(copy);
+                        self.mark_project_dirty();
+                        self.select_wfc_structure(
+                            self.project.wfc_structures.len() - 1,
+                            window,
+                            cx,
+                        );
+                    }
+                } else if index < static_len {
                     if let Some(src) = self.project.static_structures.get(index).cloned() {
                         let mut copy = src;
                         copy.name = format!("{}_copia", copy.name);
@@ -7865,6 +8010,7 @@ impl VoxModStudioApp {
                         let new_idx = self.project.static_structures.len() - 1;
                         self.selected_structure_index = new_idx;
                         self.selected_structure = SelectedStructureKind::Static(new_idx);
+                        self.sim_canvas = None;
                         self.mark_project_dirty();
                         self.structure_preview_dirty = true;
                         self.thumbnails_dirty = true;
@@ -7879,6 +8025,7 @@ impl VoxModStudioApp {
                         self.project.procedural_structures.push(copy);
                         let new_idx = self.project.procedural_structures.len() - 1;
                         self.selected_structure = SelectedStructureKind::Procedural(new_idx);
+                        self.sim_canvas = None;
                         self.mark_project_dirty();
                         self.sync_inputs(window, cx);
                         cx.notify();
@@ -7987,14 +8134,28 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::WfcPieces => self.delete_wfc_piece(index, window, cx),
             ListCollectionKind::Structures => {
                 let static_len = self.project.static_structures.len();
-                if index < static_len {
+                if let SelectedStructureKind::Wfc(area_index) = self.structure_kind_at(index) {
+                    if area_index < self.project.wfc_structures.len() {
+                        self.project.wfc_structures.remove(area_index);
+                        self.mark_project_dirty();
+                        if self.project.wfc_structures.is_empty() {
+                            self.select_static_structure(0, window, cx);
+                        } else {
+                            let next_index =
+                                area_index.min(self.project.wfc_structures.len() - 1);
+                            self.select_wfc_structure(next_index, window, cx);
+                        }
+                    }
+                } else if index < static_len {
                     if static_len > 1 {
                         self.project.static_structures.remove(index);
                         let new_idx = index.min(self.project.static_structures.len() - 1);
                         self.selected_structure_index = new_idx;
                         self.selected_structure = SelectedStructureKind::Static(new_idx);
+                        self.sim_canvas = None;
                         self.mark_project_dirty();
                         self.structure_preview_dirty = true;
                         self.thumbnails_dirty = true;
@@ -8005,6 +8166,7 @@ impl VoxModStudioApp {
                     let proc_idx = index - static_len;
                     if proc_idx < self.project.procedural_structures.len() {
                         self.project.procedural_structures.remove(proc_idx);
+                        self.sim_canvas = None;
                         self.selected_structure = SelectedStructureKind::Static(
                             self.selected_structure_index
                                 .min(self.project.static_structures.len().saturating_sub(1)),
