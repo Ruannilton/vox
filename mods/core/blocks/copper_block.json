@@ -3,5 +3,12 @@
   "mesh": "builtin:cube",
   "texture": "copper_block",
   "roughness": 0.3199999928474426,
-  "metallic": 0.8999999761581421
+  "metallic": 0.8999999761581421,
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:exposed_copper",
+      "mean_interval_seconds": 300.0
+    }
+  ]
 }

@@ -47,12 +47,14 @@ use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::LightInstance;
 use crate::wasm_ecs_runtime::{
     BlockNameLookup, BlockTagLookup, ComponentRegistry, DynamicMessageBus, EventRouter,
-    MirrorHandle, StructureNameLookup, WasmEcsManager, WasmFrameContext, route_wasm_events_system,
+    MirrorHandle, MobTagLookup, StructureNameLookup, StructureTagLookup, WasmEcsManager,
+    WasmFrameContext, route_wasm_events_system,
 };
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
 pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
 pub const ECS_MAX_FIXED_STEPS_PER_FRAME: u32 = 5;
+pub const MAX_NEIGHBOR_CASCADE_DEPTH: u32 = 4;
 
 const GLFW_KEY_SPACE: i32 = 32;
 const GLFW_KEY_A: i32 = 65;
@@ -202,11 +204,65 @@ impl Default for GameplayState {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PendingRadialImpulse {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub impulse: f32,
+    pub damage: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PendingNavRequest {
+    pub entity_bits: u64,
+    pub goal: [i32; 3],
+    pub max_step_up: i32,
+    pub max_safe_drop: i32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PendingNavReservation {
+    pub entity_bits: u64,
+    pub voxel: [i32; 3],
+    pub ttl_ticks: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PendingStructureSpawn {
+    pub structure_id: u32,
+    pub anchor: [i32; 3],
+    pub rotation_yaw: u32,
+    pub instance_seed: u32,
+    pub replaceable_tag_hash: u64,
+    pub require_clearance: bool,
+    pub cause: u8,
+}
+
 #[derive(Resource, Default, Debug)]
 pub struct PendingWorldCommands {
     pub block_edit_requests: Vec<([i32; 3], u32)>,
+    pub block_edit_causes: HashMap<[i32; 3], u8>,
+    pub radial_impulses: Vec<PendingRadialImpulse>,
+    pub detonations: Vec<crate::voxel_explosion::ExplosionRequest>,
+    pub structure_spawns: Vec<PendingStructureSpawn>,
+    pub nav_requests: Vec<PendingNavRequest>,
+    pub nav_reservations: Vec<PendingNavReservation>,
+    pub nav_releases: Vec<u64>,
     pub mouse_press_requests: Vec<i32>,
     pub cycle_block_delta: i32,
+}
+
+impl PendingWorldCommands {
+    pub fn push_block_edit(&mut self, world_voxel: [i32; 3], block_id: u32, cause: u8) {
+        self.block_edit_requests.push((world_voxel, block_id));
+        self.block_edit_causes.insert(world_voxel, cause);
+    }
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct NeighborCascadeTracker {
+    pub depth_this_tick: u32,
+    pub deferred_changes: Vec<([i32; 3], u32, u32, u8)>,
 }
 
 #[derive(Resource, Clone, Copy, Debug)]
@@ -294,6 +350,7 @@ impl EcsWorld {
         world.insert_resource(SimulationClock::default());
         world.insert_resource(GameplayState::default());
         world.insert_resource(PendingWorldCommands::default());
+        world.insert_resource(NeighborCascadeTracker::default());
         world.insert_resource(InterpolatedRenderPose::default());
         world.insert_resource(Messages::<MouseDelta>::default());
         world.insert_resource(Messages::<GameCollisionEvent>::default());
@@ -311,6 +368,12 @@ impl EcsWorld {
         world.insert_resource(DormantEntityStore::default());
         world.insert_resource(MobRenderProxyBuffer::default());
         world.insert_resource(crate::mob_render::MobRenderFrameData::default());
+        world.insert_resource(crate::spatial_index::SpatialEntityGrid::default());
+        world.insert_resource(crate::world_conditions::WorldConditionCatalog::default());
+        world.insert_resource(crate::chunk_ticker::ChunkTickerRegistry::default());
+        world.insert_resource(crate::voxel_explosion::ExplosionWavefrontQueue::default());
+        world.insert_resource(crate::voxel_multiblock::BudgetedBfsQueue::default());
+        world.insert_resource(crate::flora_tickers::NativeTickerCatalog::default());
         world.insert_resource(MobSpawnerState {
             enabled: true,
             max_active: crate::mob::MOB_DEFAULT_MAX_ACTIVE,
@@ -344,13 +407,25 @@ impl EcsWorld {
                 step_physics_world_system,
                 sync_physics_to_ecs_system,
                 mob_locomotion_system,
+                crate::spatial_index::update_spatial_entity_grid_system,
                 crate::mob_anim::mob_animation_controller_system,
             )
                 .chain()
                 .in_set(FixedTickSet::EveryTick),
         );
         fixed_schedule.add_systems(
-            (mob_utility_ai_system, mob_astar_step_system, mob_steering_system)
+            (
+                crate::mob_perception::mob_perception_system,
+                mob_utility_ai_system,
+                mob_astar_step_system,
+                mob_steering_system,
+                crate::mob_aerial::mob_aerial_locomotion_system,
+                crate::voxel_explosion::explosion_wavefront_system,
+                crate::block_behaviors::fuel_burner_tick_system,
+                crate::block_behaviors::light_animator_system,
+                crate::chunk_ticker::chunk_ticker_step_system,
+                crate::flora_tickers::flora_ticker_apply_system,
+            )
                 .chain()
                 .in_set(FixedTickSet::Fast),
         );
@@ -583,14 +658,64 @@ impl EcsWorld {
             .insert_resource(BlockNameLookup(Arc::new(block_map)));
         self.world
             .insert_resource(BlockTagLookup(Arc::new(block_tags)));
+        let mut mob_tags: HashMap<u64, Vec<u32>> = HashMap::new();
+        for entry in &assets.mob_tags {
+            if let Some(species_id) = assets
+                .mob_species
+                .iter()
+                .position(|species| species.species_name == entry.species_name)
+                .map(|index| index as u32)
+            {
+                let hash = vox_mod_abi::fnv1a_64_hash(entry.tag_name.as_bytes());
+                let list = mob_tags.entry(hash).or_default();
+                if !list.contains(&species_id) {
+                    list.push(species_id);
+                    list.sort_unstable();
+                }
+            }
+        }
+        let mob_tags_arc = Arc::new(mob_tags);
+        self.world
+            .insert_resource(MobTagLookup(Arc::clone(&mob_tags_arc)));
+        let grid_mob_tags = mob_tags_arc
+            .iter()
+            .map(|(&hash, list)| (hash, list.iter().map(|&id| id as u16).collect()))
+            .collect();
+        self.world
+            .resource_mut::<crate::spatial_index::SpatialEntityGrid>()
+            .set_mob_tag_members(grid_mob_tags);
         let mut structure_map = HashMap::with_capacity(assets.structure_names.len());
         for (index, name) in assets.structure_names.iter().enumerate() {
             structure_map.insert(name.clone(), index as u32);
         }
+        let mut structure_tags: HashMap<u64, Vec<u32>> = HashMap::new();
+        for entry in &assets.structure_tags {
+            if let Some(&structure_id) = structure_map.get(&entry.structure_name) {
+                let hash = vox_mod_abi::fnv1a_64_hash(entry.tag_name.as_bytes());
+                let list = structure_tags.entry(hash).or_default();
+                if !list.contains(&structure_id) {
+                    list.push(structure_id);
+                    list.sort_unstable();
+                }
+            }
+        }
+        self.world
+            .insert_resource(StructureTagLookup(Arc::new(structure_tags)));
         self.world
             .insert_resource(StructureNameLookup(Arc::new(structure_map)));
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
+        let mut conditions = crate::world_conditions::WorldConditionCatalog::from_assets(assets);
+        let native_tickers =
+            crate::flora_tickers::NativeTickerCatalog::from_assets(assets, &mut conditions);
+        {
+            let mut ticker_registry = self
+                .world
+                .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>();
+            native_tickers.register_interest(&mut ticker_registry);
+        }
+        self.world.insert_resource(conditions);
+        self.world.insert_resource(native_tickers);
         self.world.resource_mut::<WasmFrameContext>().world_seed =
             assets.biomes.globals.semente as u64;
 
@@ -623,6 +748,8 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<MirrorHandle>();
         let _ = self.world.remove_resource::<BlockNameLookup>();
         let _ = self.world.remove_resource::<BlockTagLookup>();
+        let _ = self.world.remove_resource::<MobTagLookup>();
+        let _ = self.world.remove_resource::<StructureTagLookup>();
         let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
@@ -653,6 +780,20 @@ impl EcsWorld {
 
         {
             let _sync_zone = vox_tracy::zone_span("ecs_stateful_sync");
+            let deferred_neighbors = {
+                let mut tracker = self.world.resource_mut::<NeighborCascadeTracker>();
+                tracker.depth_this_tick = 0;
+                std::mem::take(&mut tracker.deferred_changes)
+            };
+            for (world_voxel, old_block_id, new_block_id, cause) in deferred_neighbors {
+                emit_neighbor_changed_for_edit(
+                    &mut self.world,
+                    world_voxel,
+                    old_block_id,
+                    new_block_id,
+                    cause,
+                );
+            }
             let mut lifecycle_events = Vec::new();
             voxel_engine.drain_lifecycle_events(&mut lifecycle_events);
             for event in lifecycle_events {
@@ -661,6 +802,7 @@ impl EcsWorld {
                         world_voxel,
                         old_block_id,
                         new_block_id,
+                        cause,
                     } => {
                         clear_voxel_entity_at(&mut self.world, world_voxel);
                         if new_block_id != 0
@@ -686,11 +828,49 @@ impl EcsWorld {
                             z: world_voxel[2],
                             old_block_id,
                             new_block_id,
+                            cause,
+                            flags: 0,
                             reserved: 0,
                         };
-                        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
-                        if let Some(handle) = bus.handle_by_name(msg_name) {
-                            bus.push_current(handle, bytemuck::bytes_of(&payload));
+                        {
+                            let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                            if let Some(handle) = bus.handle_by_name(msg_name) {
+                                bus.push_current(handle, bytemuck::bytes_of(&payload));
+                            }
+                        }
+                        emit_neighbor_changed_for_edit(
+                            &mut self.world,
+                            world_voxel,
+                            old_block_id,
+                            new_block_id,
+                            cause,
+                        );
+                        crate::block_behaviors::evaluate_neighbor_support_collapse(
+                            &mut self.world,
+                            world_voxel,
+                            cause,
+                        );
+                        if new_block_id == 0
+                            && old_block_id != 0
+                            && cause != vox_mod_abi::EDIT_CAUSE_EXPLOSION
+                            && let Some(explosive) = self
+                                .world
+                                .resource::<crate::world_conditions::WorldConditionCatalog>()
+                                .block_rules(old_block_id)
+                                .and_then(|rules| rules.explosive)
+                            && explosive.trigger_on_broken
+                        {
+                            self.world
+                                .resource_mut::<crate::voxel_explosion::ExplosionWavefrontQueue>()
+                                .enqueue_detonation(crate::voxel_explosion::ExplosionRequest {
+                                    center: world_voxel,
+                                    power: explosive.power,
+                                    radius: explosive.radius,
+                                    knockback_impulse: explosive.knockback_impulse,
+                                    entity_damage: explosive.entity_damage,
+                                    delay_ticks: explosive.fuse_ticks,
+                                    break_blocks: true,
+                                });
                         }
                     }
                     WorldLifecycleEvent::StructureSpawned { instance } => {
@@ -744,6 +924,10 @@ impl EcsWorld {
                         );
                     }
                     WorldLifecycleEvent::ChunkUnloaded { coordinate } => {
+                        let current_tick = self.world.resource::<SimulationClock>().tick;
+                        self.world
+                            .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>()
+                            .record_chunk_unloaded(coordinate, current_tick);
                         dehydrate_chunk(&mut self.world, coordinate);
                         dehydrate_mobs_in_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
@@ -760,6 +944,10 @@ impl EcsWorld {
                         }
                     }
                     WorldLifecycleEvent::ChunkLoaded { coordinate } => {
+                        let current_tick = self.world.resource::<SimulationClock>().tick;
+                        self.world
+                            .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>()
+                            .record_chunk_loaded(coordinate, current_tick);
                         hydrate_chunk(&mut self.world, coordinate);
                         scan_chunk_block_prefabs(&mut self.world, coordinate, assets);
                         hydrate_mobs_in_chunk(&mut self.world, coordinate);
@@ -833,15 +1021,74 @@ impl EcsWorld {
 
         let pending = std::mem::take(&mut *self.world.resource_mut::<PendingWorldCommands>());
         for (world_voxel, block_id) in pending.block_edit_requests {
-            voxel_engine.request_voxel_edit(world_voxel, block_id);
+            let cause = pending
+                .block_edit_causes
+                .get(&world_voxel)
+                .copied()
+                .unwrap_or(vox_mod_abi::EDIT_CAUSE_UNKNOWN);
+            voxel_engine.request_voxel_edit_with_cause(world_voxel, block_id, cause);
         }
+        apply_pending_radial_impulses(&mut self.world, &pending.radial_impulses);
+        if !pending.detonations.is_empty() {
+            let mut queue = self
+                .world
+                .resource_mut::<crate::voxel_explosion::ExplosionWavefrontQueue>();
+            for req in pending.detonations {
+                queue.enqueue_detonation(req);
+            }
+        }
+        apply_pending_nav_commands(
+            &mut self.world,
+            voxel_engine,
+            &pending.nav_requests,
+            &pending.nav_reservations,
+            &pending.nav_releases,
+        );
 
         let player_body_min = self
             .player_entity
             .and_then(|entity| self.world.get::<PlayerController>(entity))
             .map(|controller| controller.body_min.to_array())
             .unwrap_or([0.0; 3]);
+        let player_entity_bits = self.player_entity.map_or(0, Entity::to_bits);
+        let conditions_snapshot = self
+            .world
+            .get_resource::<crate::world_conditions::WorldConditionCatalog>()
+            .cloned()
+            .unwrap_or_default();
+        let block_tags_snapshot = self
+            .world
+            .get_resource::<BlockTagLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
+        for spawn_req in pending.structure_spawns {
+            let replaceable_ids = if spawn_req.replaceable_tag_hash != 0 {
+                block_tags_snapshot
+                    .get(&spawn_req.replaceable_tag_hash)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let allowed = !spawn_req.require_clearance
+                || voxel_engine.can_spawn_structure_with_clearance(
+                    spawn_req.structure_id,
+                    spawn_req.anchor,
+                    spawn_req.rotation_yaw,
+                    replaceable_ids,
+                );
+            if allowed {
+                let _ = voxel_engine.request_structure_spawn(
+                    spawn_req.structure_id,
+                    spawn_req.anchor,
+                    spawn_req.rotation_yaw,
+                    spawn_req.instance_seed,
+                    spawn_req.cause,
+                );
+            }
+        }
         {
+            let wasm_manager = self.world.remove_resource::<WasmEcsManager>();
             let mut gameplay_state = self.world.resource_mut::<GameplayState>();
             if pending.cycle_block_delta != 0 {
                 gameplay_state
@@ -849,13 +1096,31 @@ impl EcsWorld {
                     .cycle_selected_block(assets, pending.cycle_block_delta);
             }
             for button in pending.mouse_press_requests {
-                gameplay_state.manager.mouse_press_at_body(
+                gameplay_state.manager.mouse_press_at_body_with_rules(
                     voxel_engine,
                     assets,
                     button,
                     player_body_min,
                     PLAYER_SIZE,
+                    player_entity_bits,
+                    &conditions_snapshot,
+                    &block_tags_snapshot,
+                    |event| {
+                        wasm_manager
+                            .as_ref()
+                            .map(|mgr| mgr.eval_before_block_place(event))
+                            .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
+                    },
+                    |event| {
+                        wasm_manager
+                            .as_ref()
+                            .map(|mgr| mgr.eval_before_block_break(event))
+                            .unwrap_or_else(vox_mod_abi::EditGuardVerdict::allow)
+                    },
                 );
+            }
+            if let Some(mgr) = wasm_manager {
+                self.world.insert_resource(mgr);
             }
         }
 
@@ -884,13 +1149,25 @@ impl EcsWorld {
         frame_index: u32,
     ) {
         let pose = self.render_pose();
+        let conditions = self
+            .world
+            .get_resource::<crate::world_conditions::WorldConditionCatalog>()
+            .cloned()
+            .unwrap_or_default();
+        let block_tags = self
+            .world
+            .get_resource::<BlockTagLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
         let mut gameplay_state = self.world.resource_mut::<GameplayState>();
-        gameplay_state.manager.update_target(
+        gameplay_state.manager.update_target_with_conditions(
             voxel_engine,
             voxel_gpu,
             frame_index,
             pose.position.to_array(),
             pose.direction.to_array(),
+            &conditions,
+            &block_tags,
         );
     }
 
@@ -922,6 +1199,17 @@ impl EcsWorld {
         self.world.insert_resource(catalog);
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
+        let mut conditions = crate::world_conditions::WorldConditionCatalog::from_assets(assets);
+        let native_tickers =
+            crate::flora_tickers::NativeTickerCatalog::from_assets(assets, &mut conditions);
+        {
+            let mut ticker_registry = self
+                .world
+                .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>();
+            native_tickers.register_interest(&mut ticker_registry);
+        }
+        self.world.insert_resource(conditions);
+        self.world.insert_resource(native_tickers);
         self.world
             .resource_mut::<crate::mob_render::MobRenderFrameData>()
             .atlas = crate::mob_baker::BakedMobAtlas::build_from_assets(assets);
@@ -1288,9 +1576,199 @@ fn on_look_at_action(event: On<LookAtAction>, mut players: Query<&mut CameraRig,
 }
 
 fn on_voxel_edit_action(event: On<VoxelEditAction>, mut pending: ResMut<PendingWorldCommands>) {
-    pending
-        .block_edit_requests
-        .push((event.world_voxel, event.block_id));
+    pending.push_block_edit(
+        event.world_voxel,
+        event.block_id,
+        vox_mod_abi::EDIT_CAUSE_PLAYER,
+    );
+}
+
+fn apply_pending_radial_impulses(world: &mut World, impulses: &[PendingRadialImpulse]) {
+    if impulses.is_empty() {
+        return;
+    }
+    let _zone = vox_tracy::zone_span("apply_radial_impulses");
+    for impulse in impulses {
+        if impulse.radius <= 0.0 {
+            continue;
+        }
+        let center = Vec3::from_array(impulse.center);
+        let radius_sq = impulse.radius * impulse.radius;
+        let mut query = world.query::<(
+            &Transform,
+            Option<&mut Velocity>,
+            Option<&mut crate::mob::MobLocomotion>,
+            Option<&mut MobVitals>,
+        )>();
+        for (transform, velocity, locomotion, vitals) in query.iter_mut(world) {
+            let delta = transform.position - center;
+            let distance_sq = delta.length_squared();
+            if distance_sq > radius_sq {
+                continue;
+            }
+            let distance = distance_sq.sqrt();
+            let falloff = (1.0 - distance / impulse.radius).clamp(0.0, 1.0);
+            let direction = if distance > 1e-4 {
+                delta / distance
+            } else {
+                Vec3::Y
+            };
+            let push = direction * (impulse.impulse * falloff);
+            if let Some(mut vel) = velocity {
+                vel.linear += push;
+            }
+            if let Some(mut loco) = locomotion {
+                loco.velocity[0] += push.x;
+                loco.velocity[1] += push.y;
+                loco.velocity[2] += push.z;
+            }
+            if impulse.damage > 0.0
+                && let Some(mut mob_vitals) = vitals
+            {
+                mob_vitals.health = (mob_vitals.health - impulse.damage * falloff).max(0.0);
+            }
+        }
+    }
+}
+
+fn apply_pending_nav_commands(
+    world: &mut World,
+    voxel_engine: &VoxelEngine,
+    requests: &[PendingNavRequest],
+    reservations: &[PendingNavReservation],
+    releases: &[u64],
+) {
+    if requests.is_empty() && reservations.is_empty() && releases.is_empty() {
+        return;
+    }
+    let current_tick = world.resource::<SimulationClock>().tick;
+    if !releases.is_empty() {
+        let mut table = world.resource_mut::<VoxelReservationTable>();
+        for &bits in releases {
+            if let Some(entity) = Entity::try_from_bits(bits) {
+                table.release_owner(entity);
+            }
+        }
+    }
+    if !reservations.is_empty() {
+        let mut table = world.resource_mut::<VoxelReservationTable>();
+        for item in reservations {
+            if let Some(entity) = Entity::try_from_bits(item.entity_bits) {
+                let _ = table.try_reserve(item.voxel, entity, current_tick, item.ttl_ticks);
+            }
+        }
+    }
+    if !requests.is_empty() {
+        let mirror = voxel_engine.mirror().read();
+        for request in requests {
+            let Some(entity) = Entity::try_from_bits(request.entity_bits) else {
+                continue;
+            };
+            let Some(transform) = world.get::<Transform>(entity).copied() else {
+                continue;
+            };
+            let half_height = world
+                .get::<crate::mob::MobLocomotion>(entity)
+                .map_or(0.55, |loco| loco.half_extents[1]);
+            let feet_voxel = [
+                transform.position.x.floor() as i32,
+                (transform.position.y - half_height + 0.05).floor() as i32,
+                transform.position.z.floor() as i32,
+            ];
+            let clearance = crate::mob_nav::clearance_height_from_half_extents(half_height);
+            let window = crate::mob_nav::LocalNavWindow::capture(
+                &mirror,
+                feet_voxel,
+                crate::mob_nav::NAV_WINDOW_RADIUS_XZ,
+                crate::mob_nav::NAV_WINDOW_RADIUS_Y,
+            );
+            world.resource_mut::<MobPathfinderQueue>().enqueue(
+                entity,
+                feet_voxel,
+                request.goal,
+                request.max_step_up,
+                request.max_safe_drop,
+                clearance,
+                window,
+            );
+            if let Some(mut nav) = world.get_mut::<crate::mob::MobNavigation>(entity) {
+                nav.pending_goal = Some(request.goal);
+                nav.path_status = crate::mob::PathStatus::Pending;
+            }
+        }
+    }
+}
+
+pub fn emit_neighbor_changed_for_edit(
+    world: &mut World,
+    world_voxel: [i32; 3],
+    old_block_id: u32,
+    new_block_id: u32,
+    cause: u8,
+) {
+    let neighbor_handle = world
+        .get_resource::<DynamicMessageBus>()
+        .and_then(|bus| bus.handle_by_name(vox_mod_abi::MESSAGE_NEIGHBOR_CHANGED));
+    let Some(neighbor_handle) = neighbor_handle else {
+        return;
+    };
+    let has_routes = world
+        .get_resource::<EventRouter>()
+        .is_some_and(|router| router.has_routes_for_message(neighbor_handle));
+    if !has_routes {
+        return;
+    }
+    let Some(mirror_handle) = world.get_resource::<MirrorHandle>().cloned() else {
+        return;
+    };
+    if let Some(mut tracker) = world.get_resource_mut::<NeighborCascadeTracker>() {
+        if tracker.depth_this_tick >= MAX_NEIGHBOR_CASCADE_DEPTH {
+            tracker
+                .deferred_changes
+                .push((world_voxel, old_block_id, new_block_id, cause));
+            return;
+        }
+        tracker.depth_this_tick += 1;
+    }
+
+    let _zone = vox_tracy::zone_span("neighbor_changed_emit");
+    let mut payloads = Vec::with_capacity(6);
+    {
+        let mirror = mirror_handle.0.read();
+        for offset in crate::voxel_types::NEIGHBOR_OFFSETS {
+            let neighbor_coord = [
+                world_voxel[0] + offset[0],
+                world_voxel[1] + offset[1],
+                world_voxel[2] + offset[2],
+            ];
+            let Some(sample) = mirror.voxel_get(neighbor_coord) else {
+                continue;
+            };
+            if sample.block_id == 0 {
+                continue;
+            }
+            payloads.push(vox_mod_abi::NeighborChangedMessage {
+                x: neighbor_coord[0],
+                y: neighbor_coord[1],
+                z: neighbor_coord[2],
+                block_id: u32::from(sample.block_id),
+                source_dx: (-offset[0]) as i8,
+                source_dy: (-offset[1]) as i8,
+                source_dz: (-offset[2]) as i8,
+                cause,
+                source_old_block_id: old_block_id,
+                source_new_block_id: new_block_id,
+                reserved: 0,
+            });
+        }
+    }
+    if payloads.is_empty() {
+        return;
+    }
+    let mut bus = world.resource_mut::<DynamicMessageBus>();
+    for payload in payloads {
+        bus.push_current(neighbor_handle, bytemuck::bytes_of(&payload));
+    }
 }
 
 fn on_cycle_selected_block(
@@ -1778,8 +2256,82 @@ mod tests {
         ecs.set_selected_mob_species(99);
         assert_eq!(ecs.selected_mob_species(), 1);
         ecs.world.trigger(SpawnMobAction);
+        ecs.world.flush();
         let mut mob_query = ecs.world.query::<&MobSpeciesId>();
         let spawned: Vec<u16> = mob_query.iter(&ecs.world).map(|id| id.0).collect();
         assert_eq!(spawned, vec![1]);
+    }
+
+    #[test]
+    fn neighbor_changed_emits_directions_fast_paths_and_defers_past_cascade_limit() {
+        let mut ecs = EcsWorld::new();
+        let mirror = Arc::new(parking_lot::RwLock::new(crate::voxel_mirror::MirrorManager::new(4, 2)));
+        {
+            let mut guard = mirror.write();
+            let page_idx = guard.acquire_page([0, 0, 0]).unwrap();
+            guard.fill_empty(page_idx, &[false, true, true]);
+            guard.journal_apply([0, 0, 0], [5, 5, 5], 1, &[false, true, true]);
+            guard.journal_apply([0, 0, 0], [5, 6, 5], 2, &[false, true, true]);
+            guard.journal_apply([0, 0, 0], [6, 5, 5], 2, &[false, true, true]);
+        }
+        ecs.world.insert_resource(MirrorHandle(mirror));
+
+        emit_neighbor_changed_for_edit(&mut ecs.world, [5, 5, 5], 1, 0, vox_mod_abi::EDIT_CAUSE_PLAYER);
+        assert!(ecs.world.resource::<DynamicMessageBus>().is_current_empty());
+
+        let neighbor_global = ecs
+            .world
+            .resource::<DynamicMessageBus>()
+            .handle_by_name(vox_mod_abi::MESSAGE_NEIGHBOR_CHANGED)
+            .unwrap();
+        let mut local_to_global = HashMap::new();
+        local_to_global.insert(1, neighbor_global);
+        ecs.world.resource_scope(|world, mut router: Mut<EventRouter>| {
+            let bus = world.resource::<DynamicMessageBus>();
+            router.register_system_routes(
+                bus,
+                vec![(1, neighbor_global)],
+                &local_to_global,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                vox_mod_abi::EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+                Some(&[vox_mod_abi::EventRouteRule {
+                    message_handle: 1,
+                    match_kind: vox_mod_abi::EVENT_MATCH_FIELD_U32,
+                    field_offset: 12,
+                    match_value: 2,
+                }]),
+            );
+        });
+
+        for _ in 0..MAX_NEIGHBOR_CASCADE_DEPTH {
+            emit_neighbor_changed_for_edit(
+                &mut ecs.world,
+                [5, 5, 5],
+                1,
+                0,
+                vox_mod_abi::EDIT_CAUSE_PLAYER,
+            );
+        }
+        assert_eq!(
+            ecs.world.resource::<DynamicMessageBus>().current_len(),
+            (MAX_NEIGHBOR_CASCADE_DEPTH as usize) * 2
+        );
+        emit_neighbor_changed_for_edit(
+            &mut ecs.world,
+            [5, 5, 5],
+            1,
+            0,
+            vox_mod_abi::EDIT_CAUSE_PLAYER,
+        );
+        assert_eq!(
+            ecs.world
+                .resource::<NeighborCascadeTracker>()
+                .deferred_changes
+                .len(),
+            1
+        );
     }
 }

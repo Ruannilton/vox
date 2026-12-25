@@ -82,17 +82,23 @@ impl EditManager {
     }
 
     pub fn enqueue(&mut self, world_voxel: [i32; 3], block_id: u32) {
+        self.enqueue_with_cause(world_voxel, block_id, vox_mod_abi::EDIT_CAUSE_UNKNOWN);
+    }
+
+    pub fn enqueue_with_cause(&mut self, world_voxel: [i32; 3], block_id: u32, cause: u8) {
         if block_id > 65535 {
             return;
         }
         if let Some(&index) = self.lookup.get(&world_voxel) {
             self.queue[index].block_id = block_id;
+            self.queue[index].cause = cause;
             return;
         }
         let index = self.queue.len();
         self.queue.push(VoxelEditRequest {
             world_voxel,
             block_id,
+            cause,
         });
         self.lookup.insert(world_voxel, index);
     }
@@ -102,6 +108,7 @@ impl EditManager {
         for existing in list.iter_mut() {
             if existing.world_voxel == request.world_voxel {
                 existing.block_id = request.block_id;
+                existing.cause = request.cause;
                 return;
             }
         }
@@ -284,7 +291,7 @@ impl EditManager {
     ) -> HashSet<ChunkCoordinate>
     where
         F: FnMut(ChunkCoordinate) -> EditChunkTarget,
-        G: FnMut(ChunkCoordinate, [i32; 3], u32),
+        G: FnMut(ChunkCoordinate, [i32; 3], u32, u8),
     {
         self.staged_jobs.clear();
         self.staged_job_metas.clear();
@@ -299,7 +306,7 @@ impl EditManager {
         for coord in ready_coords {
             if let Some(list) = self.pending.remove(&coord) {
                 for request in list {
-                    self.enqueue(request.world_voxel, request.block_id);
+                    self.enqueue_with_cause(request.world_voxel, request.block_id, request.cause);
                 }
             }
         }
@@ -362,7 +369,7 @@ impl EditManager {
             bucket.push(pack_voxel_edit(voxel_index, request.block_id));
             total_staged += 1;
             dirty_chunks.insert(chunk);
-            on_staged_edit(chunk, request.world_voxel, request.block_id);
+            on_staged_edit(chunk, request.world_voxel, request.block_id, request.cause);
         }
 
         for (slot, (meta, bucket)) in buckets {
@@ -379,7 +386,7 @@ impl EditManager {
         }
 
         for request in kept {
-            self.enqueue(request.world_voxel, request.block_id);
+            self.enqueue_with_cause(request.world_voxel, request.block_id, request.cause);
         }
 
         if !self.staged_edits.is_empty() {
@@ -429,7 +436,7 @@ mod tests {
         manager.enqueue([1, 2, 3], 0);
         manager.enqueue([33, 2, 3], 5);
 
-        let dirty = manager.stage_flush(|_| EditChunkTarget::Empty, |_, _, _| {});
+        let dirty = manager.stage_flush(|_| EditChunkTarget::Empty, |_, _, _, _| {});
         assert!(dirty.is_empty());
         assert_eq!(manager.stats_noop, 1);
         assert!(!manager.pending.contains_key(&[0, 0, 0]));
@@ -491,5 +498,20 @@ mod tests {
         manager.enqueue([3 * CHUNK_SIZE + 1, 1, -2 * CHUNK_SIZE + 2], 4);
         assert!(manager.has_unresolved_edits_for(coord));
         assert!(!manager.has_unresolved_edits_for([0, 0, 0]));
+    }
+
+    #[test]
+    fn stage_flush_preserves_edit_cause() {
+        let mut manager = EditManager::new();
+        manager.enqueue_with_cause([4, 5, 6], 7, vox_mod_abi::EDIT_CAUSE_PLAYER);
+        let mut captured = Vec::new();
+        let _ = manager.stage_flush(
+            |_| EditChunkTarget::Ready {
+                storage_slot_index: 1,
+                generation: 2,
+            },
+            |_, voxel, block_id, cause| captured.push((voxel, block_id, cause)),
+        );
+        assert_eq!(captured, vec![([4, 5, 6], 7, vox_mod_abi::EDIT_CAUSE_PLAYER)]);
     }
 }

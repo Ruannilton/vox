@@ -1,6 +1,7 @@
 {
   "name": "herbivore_pilot",
   "rig": "core:herbivore_pilot",
+  "tags": ["herbivore", "prey"],
   "base_color_hex": "#77AA88",
   "animation_map": {
     "idle": "idle",

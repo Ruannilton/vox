@@ -1387,7 +1387,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             .unwrap_or(0)
     };
     let mut rejected_items: Vec<(ChunkCoordinate, VoxelEditRequest)> = Vec::new();
-    let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32)> = Vec::new();
+    let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32, u8)> = Vec::new();
     let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
     {
         let mut edit = shared.edit.lock();
@@ -1410,6 +1410,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                     VoxelEditRequest {
                         world_voxel,
                         block_id: packed_edit >> 16,
+                        cause: vox_mod_abi::EDIT_CAUSE_UNKNOWN,
                     },
                 ));
             },
@@ -1441,8 +1442,8 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                     Some(rec) if rec.state == ChunkState::Empty => EditChunkTarget::Empty,
                     _ => EditChunkTarget::Unavailable,
                 },
-                |chunk, world_voxel, block_id| {
-                    staged_mirror_updates.push((chunk, world_voxel, block_id));
+                |chunk, world_voxel, block_id, cause| {
+                    staged_mirror_updates.push((chunk, world_voxel, block_id, cause));
                 },
             );
             if !dirty.is_empty() {
@@ -1459,15 +1460,22 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
         let mut mirror = shared.mirror.write();
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
-        for (chunk, world_voxel, block_id) in staged_mirror_updates {
+        for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
             let old_block_id = mirror
                 .voxel_get(world_voxel)
                 .map_or(0, |sample| sample.block_id as u32);
-            mirror.journal_apply(chunk, world_voxel, block_id, &shared.solid_table);
+            mirror.journal_apply_with_cause(
+                chunk,
+                world_voxel,
+                block_id,
+                cause,
+                &shared.solid_table,
+            );
             edited_events.push(WorldLifecycleEvent::VoxelEdited {
                 world_voxel,
                 old_block_id,
                 new_block_id: block_id,
+                cause,
             });
         }
         if !edited_events.is_empty() {

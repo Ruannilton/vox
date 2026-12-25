@@ -4,5 +4,24 @@
   "texture": "oak_sapling",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "placement_rules": {
+    "block_at_offset": [0, -1, 0],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [0, -1, 0],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "core:bushy_oak",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 180.0
+    }
+  ]
 }

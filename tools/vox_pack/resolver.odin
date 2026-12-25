@@ -141,6 +141,10 @@ ResolvedPack :: struct {
 	blockbench_models:               [dynamic]vpack.VpackStringPair,
 	blockbench_model_index:          map[string]int,
 	block_tags:                      [dynamic]vpack.VpackStringPair,
+	mob_tags:                        [dynamic]vpack.VpackStringPair,
+	structure_tags:                  [dynamic]vpack.VpackStringPair,
+	block_rules:                     [dynamic]vpack.VpackStringPair,
+	world_tickers:                   [dynamic]vpack.VpackStringPair,
 	block_id_order:                  [dynamic]int,
 }
 
@@ -224,6 +228,10 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.blockbench_models = make([dynamic]vpack.VpackStringPair, 0, 8)
 	resolved.blockbench_model_index = make(map[string]int, 8)
 	resolved.block_tags = make([dynamic]vpack.VpackStringPair, 0, 16)
+	resolved.mob_tags = make([dynamic]vpack.VpackStringPair, 0, 8)
+	resolved.structure_tags = make([dynamic]vpack.VpackStringPair, 0, 8)
+	resolved.block_rules = make([dynamic]vpack.VpackStringPair, 0, 16)
+	resolved.world_tickers = make([dynamic]vpack.VpackStringPair, 0, 8)
 	resolved.block_id_order = make([dynamic]int, 0, 64)
 
 	resolved.worldgen = vpack.BiomeGlobals {
@@ -348,6 +356,26 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 		if pair.value != "" do delete(pair.value)
 	}
 	delete(resolved.block_tags)
+	for pair in resolved.mob_tags {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.mob_tags)
+	for pair in resolved.structure_tags {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.structure_tags)
+	for pair in resolved.block_rules {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.block_rules)
+	for pair in resolved.world_tickers {
+		if pair.key != "" do delete(pair.key)
+		if pair.value != "" do delete(pair.value)
+	}
+	delete(resolved.world_tickers)
 	delete(resolved.block_id_order)
 	resolved^ = {}
 }

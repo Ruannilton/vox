@@ -13,6 +13,7 @@ pub const MAX_QUERY_FILTERS: usize = 4;
 const BUILTIN_ECS_MESSAGES: &[(&str, &str)] = &[
     ("vox:block_placed", "BlockPlacedMessage"),
     ("vox:block_broken", "BlockBrokenMessage"),
+    ("vox:neighbor_changed", "NeighborChangedMessage"),
     ("vox:chunk_loaded", "ChunkLoadedMessage"),
     ("vox:chunk_unloaded", "ChunkUnloadedMessage"),
     ("vox:structure_spawned", "StructureSpawnedMessage"),
@@ -22,7 +23,28 @@ const BUILTIN_ECS_MESSAGES: &[(&str, &str)] = &[
         "vox:structure_voxel_replaced",
         "StructureVoxelReplacedMessage",
     ),
+    ("vox:random_voxel_tick", "RandomVoxelTickMessage"),
+    ("vox:random_surface_tick", "RandomSurfaceTickMessage"),
+    ("vox:random_mob_tick", "RandomMobTickMessage"),
+    ("vox:random_structure_tick", "RandomStructureTickMessage"),
+    ("vox:random_chunk_tick", "RandomChunkTickMessage"),
 ];
+
+pub fn generate_edit_guard_snippet(event_kind: &str, fn_name: &str) -> String {
+    let builder = if event_kind == "before_block_break" {
+        "on_before_block_break"
+    } else {
+        "on_before_block_place"
+    };
+    format!(
+        "fn {fn_name}(event: &{event_type}) -> EditGuardVerdict {{\n    let _ = event;\n    EditGuardVerdict::allow()\n}}\n\napp.{builder}().run({fn_name});\n",
+        event_type = if event_kind == "before_block_break" {
+            "BeforeBlockBreakEvent"
+        } else {
+            "BeforeBlockPlaceEvent"
+        }
+    )
+}
 
 pub struct RustEcsGenerator;
 
@@ -1290,6 +1312,24 @@ pub fn format_system_registration_stmt(
                         chain.push_str(&format!(".for_structures(&[{}])", quoted.join(", ")));
                     }
                 }
+                EventFilterKind::StructureTag => {
+                    if values.len() == 1 {
+                        chain.push_str(&format!(".for_structure_tag(\"{}\")", values[0]));
+                    } else {
+                        for value in &values {
+                            chain.push_str(&format!(".for_structure_tag(\"{value}\")"));
+                        }
+                    }
+                }
+                EventFilterKind::MobTag => {
+                    if values.len() == 1 {
+                        chain.push_str(&format!(".for_mob_tag(\"{}\")", values[0]));
+                    } else {
+                        for value in &values {
+                            chain.push_str(&format!(".for_mob_tag(\"{value}\")"));
+                        }
+                    }
+                }
                 EventFilterKind::EntityComponent => {
                     for value in values {
                         if let Some(schema) = catalog_by_id.get(value) {
@@ -1556,7 +1596,9 @@ fn format_field_default_expr(field: &ComponentFieldSpec) -> String {
         ComponentFieldKind::BlockRef
         | ComponentFieldKind::StructureRef
         | ComponentFieldKind::MobSpeciesRef => "0u32".to_string(),
-        ComponentFieldKind::BlockTagRef => {
+        ComponentFieldKind::BlockTagRef
+        | ComponentFieldKind::MobTagRef
+        | ComponentFieldKind::StructureTagRef => {
             let hash = field
                 .default
                 .as_str()
@@ -2108,5 +2150,24 @@ export_mod!(init);
         assert!(full_updated.contains("pub struct FlightAi {"));
         assert!(full_updated.contains("impl Default for FlightAi"));
         assert!(full_updated.contains("app.register_component::<FlightAi>();"));
+    }
+
+    #[test]
+    fn codegen_supports_new_events_mob_tag_and_edit_guards() {
+        let mut sys = SystemSchemaAsset::default_new("core", "on_mob_tick");
+        sys.message_read = Some("vox:random_mob_tick".to_string());
+        sys.event_filters.push(crate::ecs_model::EventFilterSpec {
+            kind: EventFilterKind::MobTag,
+            values: vec!["herbivore".to_string()],
+        });
+        let source = RustEcsGenerator
+            .generate_mod_source("core", &[], &[sys], &native_component_catalog())
+            .expect("generate mod source");
+        assert!(source.contains("RandomMobTickMessage"));
+        assert!(source.contains(".for_mob_tag(\"herbivore\")"));
+
+        let guard = generate_edit_guard_snippet("before_block_place", "guard_sapling");
+        assert!(guard.contains("on_before_block_place().run(guard_sapling)"));
+        assert!(guard.contains("BeforeBlockPlaceEvent"));
     }
 }

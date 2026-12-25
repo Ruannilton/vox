@@ -54,7 +54,7 @@ pub struct MobLocomotion {
     pub grounded: u8,
     pub frozen: u8,
     pub jump_requested: u8,
-    pub reserved: u8,
+    pub locomotion_mode: u8,
 }
 
 impl Default for MobLocomotion {
@@ -70,7 +70,7 @@ impl Default for MobLocomotion {
             grounded: 0,
             frozen: 0,
             jump_requested: 0,
-            reserved: 0,
+            locomotion_mode: vox_mod_abi::MOB_LOCOMOTION_MODE_GROUND,
         }
     }
 }
@@ -232,6 +232,179 @@ pub struct MobNavigation {
 }
 
 #[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobPerception {
+    pub vision_radius: f32,
+    pub hearing_radius: f32,
+    pub block_scan_radius: i32,
+    pub fov_cos: f32,
+    pub require_los: u8,
+    pub reserved: [u8; 3],
+    pub nearest_threat_pos: [f32; 3],
+    pub nearest_threat_dist: f32,
+    pub threat_kind: u8,
+    pub reserved2: [u8; 3],
+    pub nearest_threat_entity_bits: u64,
+}
+
+impl Default for MobPerception {
+    fn default() -> Self {
+        Self {
+            vision_radius: 12.0,
+            hearing_radius: 6.0,
+            block_scan_radius: 6,
+            fov_cos: -1.0,
+            require_los: 0,
+            reserved: [0; 3],
+            nearest_threat_pos: [0.0; 3],
+            nearest_threat_dist: f32::MAX,
+            threat_kind: vox_mod_abi::THREAT_KIND_NONE,
+            reserved2: [0; 3],
+            nearest_threat_entity_bits: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobDiet {
+    pub edible_block_tag_hashes: [u64; 4],
+    pub edible_block_tag_count: u32,
+    pub search_radius: i32,
+    pub hunger_decay_per_second: f32,
+    pub graze_duration_seconds: f32,
+    pub satiety_gain: f32,
+    pub grazed_replacement_block_id: u32,
+    pub hysteresis_bonus: f32,
+    pub reserved: [u32; 3],
+}
+
+impl Default for MobDiet {
+    fn default() -> Self {
+        Self {
+            edible_block_tag_hashes: [0; 4],
+            edible_block_tag_count: 0,
+            search_radius: 12,
+            hunger_decay_per_second: 0.03,
+            graze_duration_seconds: 2.0,
+            satiety_gain: 0.55,
+            grazed_replacement_block_id: 0,
+            hysteresis_bonus: 0.28,
+            reserved: [0; 3],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobFear {
+    pub fear_mob_tag_hashes: [u64; 4],
+    pub fear_block_tag_hashes: [u64; 4],
+    pub fear_mob_tag_count: u32,
+    pub fear_block_tag_count: u32,
+    pub trigger_distance: f32,
+    pub safe_distance: f32,
+    // bit 0 = player | bit 1 = mobs | bit 2 = blocks
+    pub fear_flags: u32,
+    pub reserved: u32,
+}
+
+impl Default for MobFear {
+    fn default() -> Self {
+        Self {
+            fear_mob_tag_hashes: [0; 4],
+            fear_block_tag_hashes: [0; 4],
+            fear_mob_tag_count: 0,
+            fear_block_tag_count: 0,
+            trigger_distance: 6.5,
+            safe_distance: 11.0,
+            fear_flags: vox_mod_abi::FEAR_FLAG_PLAYER,
+            reserved: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobGroundLocomotion {
+    pub avoid_block_tag_hashes: [u64; 4],
+    pub avoid_block_tag_count: u32,
+    pub walk_speed: f32,
+    pub flee_speed: f32,
+    pub half_extents: [f32; 3],
+    pub max_step_up: u8,
+    pub max_safe_drop: u8,
+    pub reserved: [u8; 6],
+}
+
+impl Default for MobGroundLocomotion {
+    fn default() -> Self {
+        Self {
+            avoid_block_tag_hashes: [0; 4],
+            avoid_block_tag_count: 0,
+            walk_speed: 2.8,
+            flee_speed: 5.2,
+            half_extents: [0.45, 0.55, 0.45],
+            max_step_up: 1,
+            max_safe_drop: 3,
+            reserved: [0; 6],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct MobAerialLocomotion {
+    pub perch_block_tag_hashes: [u64; 2],
+    pub perch_block_tag_count: u32,
+    pub cruise_speed: f32,
+    pub flee_speed: f32,
+    pub min_agl: f32,
+    pub max_agl: f32,
+    pub vertical_speed: f32,
+    pub obstacle_avoid_radius: f32,
+    pub perch_chance: f32,
+    pub perch_timer: f32,
+    // bit 0 = is_perched | bit 1 = hover_idle | bit 2 = allow_perch
+    pub aerial_flags: u32,
+    pub target_altitude: f32,
+    pub reserved: u32,
+}
+
+impl Default for MobAerialLocomotion {
+    fn default() -> Self {
+        Self {
+            perch_block_tag_hashes: [0; 2],
+            perch_block_tag_count: 0,
+            cruise_speed: 3.5,
+            flee_speed: 6.0,
+            min_agl: 3.0,
+            max_agl: 8.0,
+            vertical_speed: 2.5,
+            obstacle_avoid_radius: 2.5,
+            perch_chance: 0.15,
+            perch_timer: 0.0,
+            aerial_flags: vox_mod_abi::AERIAL_FLAG_HOVER_IDLE,
+            target_altitude: 5.0,
+            reserved: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct MobBrainOverride {
+    pub override_action: u8,
+    pub override_priority: u8,
+    pub active: u8,
+    pub reserved: u8,
+    pub ttl_ticks: u32,
+    pub target_pos: [f32; 3],
+    pub has_target_pos: u32,
+    pub target_entity_bits: u64,
+}
+
+#[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct MobAnimationIntent {
     pub action_id: u8,
@@ -289,6 +462,48 @@ const _: () = assert!(
 const _: () = assert!(
     std::mem::align_of::<MobHerbivoreAi>()
         == std::mem::align_of::<vox_mod_abi::AbiMobHerbivoreAi>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobPerception>() == std::mem::size_of::<vox_mod_abi::AbiMobPerception>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobPerception>() == std::mem::align_of::<vox_mod_abi::AbiMobPerception>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobDiet>() == std::mem::size_of::<vox_mod_abi::AbiMobDiet>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobDiet>() == std::mem::align_of::<vox_mod_abi::AbiMobDiet>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobFear>() == std::mem::size_of::<vox_mod_abi::AbiMobFear>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobFear>() == std::mem::align_of::<vox_mod_abi::AbiMobFear>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobGroundLocomotion>()
+        == std::mem::size_of::<vox_mod_abi::AbiMobGroundLocomotion>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobGroundLocomotion>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobGroundLocomotion>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobAerialLocomotion>()
+        == std::mem::size_of::<vox_mod_abi::AbiMobAerialLocomotion>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobAerialLocomotion>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobAerialLocomotion>()
+);
+const _: () = assert!(
+    std::mem::size_of::<MobBrainOverride>()
+        == std::mem::size_of::<vox_mod_abi::AbiMobBrainOverride>()
+);
+const _: () = assert!(
+    std::mem::align_of::<MobBrainOverride>()
+        == std::mem::align_of::<vox_mod_abi::AbiMobBrainOverride>()
 );
 
 #[derive(Clone, Debug)]
@@ -716,7 +931,7 @@ pub fn spawn_mob_entity(
                 grounded: 0,
                 frozen: 0,
                 jump_requested: 0,
-                reserved: 0,
+                locomotion_mode: vox_mod_abi::MOB_LOCOMOTION_MODE_GROUND,
                 max_step_up: spec.max_step_up as f32 + 0.05,
                 min_step_width: 0.25,
                 snap_to_ground: 0.5,
@@ -750,11 +965,78 @@ pub fn spawn_mob_entity(
 
 fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
     let config = world.get::<MobMovementConfig>(entity).copied();
-    if let Some(config) = config
-        && let Some(mut locomotion) = world.get_mut::<MobLocomotion>(entity)
-    {
-        locomotion.half_extents = config.half_extents;
-        locomotion.max_step_up = config.max_step_up as f32 + 0.05;
+    let ground = world.get::<MobGroundLocomotion>(entity).copied();
+    let has_aerial = world.get::<MobAerialLocomotion>(entity).is_some();
+    let herbivore = world.get::<MobHerbivoreAi>(entity).copied();
+    let has_perception = world.get::<MobPerception>(entity).is_some();
+    let has_diet = world.get::<MobDiet>(entity).is_some();
+    let has_fear = world.get::<MobFear>(entity).is_some();
+
+    if let Some(mut locomotion) = world.get_mut::<MobLocomotion>(entity) {
+        if has_aerial {
+            locomotion.locomotion_mode = vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
+        }
+        if let Some(ground_cfg) = ground {
+            locomotion.half_extents = ground_cfg.half_extents;
+            locomotion.max_step_up = ground_cfg.max_step_up as f32 + 0.05;
+        } else if let Some(config) = config {
+            locomotion.half_extents = config.half_extents;
+            locomotion.max_step_up = config.max_step_up as f32 + 0.05;
+        }
+    }
+
+    if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+        if let Some(config) = config
+            && ground.is_none()
+            && !has_aerial
+        {
+            entity_mut.insert(MobGroundLocomotion {
+                walk_speed: config.walk_speed,
+                flee_speed: config.flee_speed,
+                half_extents: config.half_extents,
+                max_step_up: config.max_step_up,
+                max_safe_drop: config.max_safe_drop,
+                ..Default::default()
+            });
+        }
+        if let Some(ai) = herbivore {
+            if !has_perception {
+                entity_mut.insert(MobPerception {
+                    vision_radius: ai.perception_radius.max(1) as f32,
+                    hearing_radius: (ai.perception_radius.max(1) as f32) * 0.5,
+                    block_scan_radius: ai.perception_radius.clamp(1, 8),
+                    ..Default::default()
+                });
+            }
+            if !has_diet {
+                let mut hashes = [0u64; 4];
+                let count = if ai.edible_tag_hash != 0 {
+                    hashes[0] = ai.edible_tag_hash;
+                    1
+                } else {
+                    0
+                };
+                entity_mut.insert(MobDiet {
+                    edible_block_tag_hashes: hashes,
+                    edible_block_tag_count: count,
+                    search_radius: ai.perception_radius,
+                    hunger_decay_per_second: ai.hunger_decay_per_second,
+                    graze_duration_seconds: ai.graze_duration_seconds,
+                    satiety_gain: ai.graze_satiety_gain,
+                    grazed_replacement_block_id: ai.grazed_replacement_block_id,
+                    hysteresis_bonus: ai.hysteresis_bonus,
+                    reserved: [0; 3],
+                });
+            }
+            if !has_fear {
+                entity_mut.insert(MobFear {
+                    trigger_distance: ai.flee_trigger_distance,
+                    safe_distance: ai.flee_safe_distance,
+                    fear_flags: vox_mod_abi::FEAR_FLAG_PLAYER,
+                    ..Default::default()
+                });
+            }
+        }
     }
 }
 
@@ -922,26 +1204,36 @@ pub(crate) fn mob_locomotion_system(
         locomotion.frozen = 0;
 
         let mut jumping_this_step = false;
-        if locomotion.jump_requested != 0 {
+        let is_aerial = locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
+        let config = if is_aerial {
             locomotion.jump_requested = 0;
-            if locomotion.grounded != 0 {
-                locomotion.velocity[1] = (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
-                locomotion.grounded = 0;
-                jumping_this_step = true;
+            CharacterControllerConfig {
+                max_step_up: 0.0,
+                min_step_width: 0.0,
+                snap_to_ground: 0.0,
             }
-        }
-
-        locomotion.velocity[0] = desired_x;
-        locomotion.velocity[2] = desired_z;
-        locomotion.velocity[1] =
-            (locomotion.velocity[1] + PHYSICS_GRAVITY_Y * dt).max(PHYSICS_TERMINAL_VELOCITY_Y);
+        } else {
+            if locomotion.jump_requested != 0 {
+                locomotion.jump_requested = 0;
+                if locomotion.grounded != 0 {
+                    locomotion.velocity[1] =
+                        (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
+                    locomotion.grounded = 0;
+                    jumping_this_step = true;
+                }
+            }
+            locomotion.velocity[0] = desired_x;
+            locomotion.velocity[2] = desired_z;
+            locomotion.velocity[1] = (locomotion.velocity[1] + PHYSICS_GRAVITY_Y * dt)
+                .max(PHYSICS_TERMINAL_VELOCITY_Y);
+            CharacterControllerConfig {
+                max_step_up: locomotion.max_step_up,
+                min_step_width: locomotion.min_step_width,
+                snap_to_ground: locomotion.snap_to_ground,
+            }
+        };
 
         let velocity_vec = Vec3::from_array(locomotion.velocity);
-        let config = CharacterControllerConfig {
-            max_step_up: locomotion.max_step_up,
-            min_step_width: locomotion.min_step_width,
-            snap_to_ground: locomotion.snap_to_ground,
-        };
         let move_result = physics_world.move_character_cuboid_with_config(
             dt,
             transform.position,
@@ -954,7 +1246,7 @@ pub(crate) fn mob_locomotion_system(
         transform.position += move_result.translation;
         transform.rotation.y = locomotion.yaw_radians;
         locomotion.grounded = u8::from(move_result.grounded);
-        if move_result.grounded && locomotion.velocity[1] < 0.0 {
+        if !is_aerial && move_result.grounded && locomotion.velocity[1] < 0.0 {
             locomotion.velocity[1] = 0.0;
         }
         velocity_comp.linear = Vec3::from_array(locomotion.velocity);

@@ -15,6 +15,57 @@ pub const EVENT_MATCH_FIELD_U32: u16 = 1;
 pub const EVENT_MATCH_FIELD_U64: u16 = 2;
 pub const EVENT_MATCH_BLOCK_TAG_AT_U32: u16 = 3;
 pub const EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64: u16 = 4;
+pub const EVENT_MATCH_MOB_TAG_AT_U32: u16 = 5;
+pub const EVENT_MATCH_STRUCTURE_TAG_AT_U32: u16 = 6;
+
+pub const EDIT_CAUSE_UNKNOWN: u8 = 0;
+pub const EDIT_CAUSE_PLAYER: u8 = 1;
+pub const EDIT_CAUSE_MOB: u8 = 2;
+pub const EDIT_CAUSE_EXPLOSION: u8 = 3;
+pub const EDIT_CAUSE_GROWTH: u8 = 4;
+pub const EDIT_CAUSE_SPREAD: u8 = 5;
+pub const EDIT_CAUSE_SUPPORT_COLLAPSE: u8 = 6;
+pub const EDIT_CAUSE_STRUCTURE: u8 = 7;
+pub const EDIT_CAUSE_SCRIPT: u8 = 8;
+pub const EDIT_CAUSE_TICKER: u8 = 9;
+
+pub const GUARD_EVENT_BEFORE_BLOCK_PLACE: u32 = 1;
+pub const GUARD_EVENT_BEFORE_BLOCK_BREAK: u32 = 2;
+
+pub const GUARD_ALLOW: u32 = 0;
+pub const GUARD_DENY: u32 = 1;
+pub const GUARD_REPLACE: u32 = 2;
+pub const GUARD_PLACE_AND_BREAK: u32 = 3;
+
+pub const SPATIAL_FILTER_ANY: u32 = 0;
+pub const SPATIAL_FILTER_PLAYER: u32 = 1;
+pub const SPATIAL_FILTER_MOB_SPECIES: u32 = 2;
+pub const SPATIAL_FILTER_MOB_TAG: u32 = 3;
+
+pub const BFS_FILTER_SAME_BLOCK: u32 = 0;
+pub const BFS_FILTER_BLOCK_ID: u32 = 1;
+pub const BFS_FILTER_BLOCK_TAG: u32 = 2;
+
+pub const TICKER_DOMAIN_VOXEL_3D: u8 = 0;
+pub const TICKER_DOMAIN_SURFACE: u8 = 1;
+pub const TICKER_DOMAIN_MOB: u8 = 2;
+pub const TICKER_DOMAIN_STRUCTURE: u8 = 3;
+pub const TICKER_DOMAIN_CHUNK: u8 = 4;
+
+pub const TICKER_DIST_UNIFORM: u8 = 0;
+pub const TICKER_DIST_DISTANCE_FALLOFF: u8 = 1;
+pub const TICKER_DIST_ROUND_ROBIN: u8 = 2;
+
+pub const TICKER_SCALE_PER_CHUNK: u8 = 0;
+pub const TICKER_SCALE_PER_ENTITY: u8 = 1;
+
+pub const TICKER_CATCHUP_REALTIME_ONLY: u8 = 0;
+pub const TICKER_CATCHUP_ANALYTICAL: u8 = 1;
+pub const TICKER_CATCHUP_BURST: u8 = 2;
+
+// bit 0 = is_surface | bit 1 = is_catchup
+pub const RANDOM_TICK_FLAG_IS_SURFACE: u32 = 1 << 0;
+pub const RANDOM_TICK_FLAG_IS_CATCHUP: u32 = 1 << 1;
 
 /// Bit 0: executar sistema apenas quando houver eventos roteados compatíveis no frame.
 pub const EVENT_ROUTE_FLAG_REACTIVE_ONLY: u32 = 1 << 0;
@@ -42,16 +93,64 @@ pub const COMPONENT_MOB_ANIMATION_INTENT: &str = "vox:mob_animation_intent";
 pub const COMPONENT_MOB_LOCOMOTION: &str = "vox:mob_locomotion";
 pub const COMPONENT_MOB_MOVEMENT_CONFIG: &str = "vox:mob_movement_config";
 pub const COMPONENT_MOB_HERBIVORE_AI: &str = "vox:mob_herbivore_ai";
+pub const COMPONENT_MOB_PERCEPTION: &str = "vox:mob_perception";
+pub const COMPONENT_MOB_DIET: &str = "vox:mob_diet";
+pub const COMPONENT_MOB_FEAR: &str = "vox:mob_fear";
+pub const COMPONENT_MOB_GROUND_LOCOMOTION: &str = "vox:mob_ground_locomotion";
+pub const COMPONENT_MOB_AERIAL_LOCOMOTION: &str = "vox:mob_aerial_locomotion";
+pub const COMPONENT_MOB_BRAIN_OVERRIDE: &str = "vox:mob_brain_override";
+pub const COMPONENT_EXPLOSIVE_FUSE: &str = "vox:explosive_fuse";
+pub const COMPONENT_FUEL_BURNER: &str = "vox:fuel_burner";
+pub const COMPONENT_LIGHT_ANIMATOR: &str = "vox:light_animator";
 pub const COMPONENT_STRUCTURE_INSTANCE: &str = "vox:structure_instance";
+
+pub const MOB_LOCOMOTION_MODE_GROUND: u8 = 0;
+pub const MOB_LOCOMOTION_MODE_AERIAL: u8 = 1;
+
+pub const THREAT_KIND_NONE: u8 = 0;
+pub const THREAT_KIND_PLAYER: u8 = 1;
+pub const THREAT_KIND_MOB: u8 = 2;
+pub const THREAT_KIND_BLOCK: u8 = 3;
+
+// bit 0 = player | bit 1 = mobs | bit 2 = blocks
+pub const FEAR_FLAG_PLAYER: u32 = 1 << 0;
+pub const FEAR_FLAG_MOBS: u32 = 1 << 1;
+pub const FEAR_FLAG_BLOCKS: u32 = 1 << 2;
+
+// bit 0 = is_perched | bit 1 = hover_idle | bit 2 = allow_perch
+pub const AERIAL_FLAG_IS_PERCHED: u32 = 1 << 0;
+pub const AERIAL_FLAG_HOVER_IDLE: u32 = 1 << 1;
+pub const AERIAL_FLAG_ALLOW_PERCH: u32 = 1 << 2;
+
+// bit 0 = armed | bit 1 = break_blocks
+pub const EXPLOSIVE_FUSE_FLAG_ARMED: u32 = 1 << 0;
+pub const EXPLOSIVE_FUSE_FLAG_BREAK_BLOCKS: u32 = 1 << 1;
+
+// bit 0 = active | bit 1 = despawn_on_empty | bit 2 = dim_light
+pub const FUEL_BURNER_FLAG_ACTIVE: u32 = 1 << 0;
+pub const FUEL_BURNER_FLAG_DESPAWN_ON_EMPTY: u32 = 1 << 1;
+pub const FUEL_BURNER_FLAG_DIM_LIGHT: u32 = 1 << 2;
+
+pub const LIGHT_ANIM_STEADY: u8 = 0;
+pub const LIGHT_ANIM_FLICKER: u8 = 1;
+pub const LIGHT_ANIM_PULSE: u8 = 2;
+pub const LIGHT_ANIM_STROBE: u8 = 3;
+pub const LIGHT_ANIM_DAY_NIGHT: u8 = 4;
 
 pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
 pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";
+pub const MESSAGE_NEIGHBOR_CHANGED: &str = "vox:neighbor_changed";
 pub const MESSAGE_CHUNK_LOADED: &str = "vox:chunk_loaded";
 pub const MESSAGE_CHUNK_UNLOADED: &str = "vox:chunk_unloaded";
 pub const MESSAGE_STRUCTURE_SPAWNED: &str = "vox:structure_spawned";
 pub const MESSAGE_STRUCTURE_UNLOADED: &str = "vox:structure_unloaded";
 pub const MESSAGE_STRUCTURE_VOXEL_BROKEN: &str = "vox:structure_voxel_broken";
 pub const MESSAGE_STRUCTURE_VOXEL_REPLACED: &str = "vox:structure_voxel_replaced";
+pub const MESSAGE_RANDOM_VOXEL_TICK: &str = "vox:random_voxel_tick";
+pub const MESSAGE_RANDOM_SURFACE_TICK: &str = "vox:random_surface_tick";
+pub const MESSAGE_RANDOM_MOB_TICK: &str = "vox:random_mob_tick";
+pub const MESSAGE_RANDOM_STRUCTURE_TICK: &str = "vox:random_structure_tick";
+pub const MESSAGE_RANDOM_CHUNK_TICK: &str = "vox:random_chunk_tick";
 
 pub const COLUMN_ACCESS_READ: u32 = 0;
 pub const COLUMN_ACCESS_WRITE: u32 = 1;
@@ -206,7 +305,210 @@ pub struct BlockChangedMessage {
     pub z: i32,
     pub old_block_id: u32,
     pub new_block_id: u32,
+    pub cause: u8,
+    pub flags: u8,
+    pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct NeighborChangedMessage {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u32,
+    pub source_dx: i8,
+    pub source_dy: i8,
+    pub source_dz: i8,
+    pub cause: u8,
+    pub source_old_block_id: u32,
+    pub source_new_block_id: u32,
     pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct BeforeBlockPlaceEvent {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub existing_block_id: u32,
+    pub placed_block_id: u32,
+    pub face_dx: i8,
+    pub face_dy: i8,
+    pub face_dz: i8,
+    pub cause: u8,
+    pub actor_entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct BeforeBlockBreakEvent {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub target_block_id: u32,
+    pub cause: u8,
+    pub flags: u8,
+    pub reserved: u16,
+    pub padding: u32,
+    pub actor_entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct EditGuardVerdict {
+    pub action: u32,
+    pub replacement_block_id: u32,
+}
+
+impl EditGuardVerdict {
+    pub const fn allow() -> Self {
+        Self {
+            action: GUARD_ALLOW,
+            replacement_block_id: 0,
+        }
+    }
+
+    pub const fn deny() -> Self {
+        Self {
+            action: GUARD_DENY,
+            replacement_block_id: 0,
+        }
+    }
+
+    pub const fn replace(replacement_block_id: u32) -> Self {
+        Self {
+            action: GUARD_REPLACE,
+            replacement_block_id,
+        }
+    }
+
+    pub const fn place_and_break() -> Self {
+        Self {
+            action: GUARD_PLACE_AND_BREAK,
+            replacement_block_id: 0,
+        }
+    }
+
+    pub const fn pack_u64(self) -> u64 {
+        (self.action as u64) | ((self.replacement_block_id as u64) << 32)
+    }
+
+    pub const fn unpack_u64(packed: u64) -> Self {
+        Self {
+            action: (packed & 0xFFFF_FFFF) as u32,
+            replacement_block_id: (packed >> 32) as u32,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct SpatialEntityHit {
+    pub entity_bits: u64,
+    pub position: [f32; 3],
+    pub distance_sq: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct VoxelRaycastHit {
+    pub hit: u32,
+    pub voxel: [i32; 3],
+    pub normal: [i32; 3],
+    pub block_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct ChunkTickerDesc {
+    pub ticker_id_hash: u64,
+    pub filter_hash: u64,
+    pub domain: u8,
+    pub distribution: u8,
+    pub scaling_mode: u8,
+    pub catchup_policy: u8,
+    pub radius_chunks: u16,
+    pub samples_per_chunk: u16,
+    pub period_ticks: u32,
+    pub mean_interval_seconds: f32,
+    pub raw_probability: f32,
+    pub max_events_per_tick: u32,
+    pub filter_kind: u16,
+    pub reserved: u16,
+    pub padding: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct RandomVoxelTickMessage {
+    pub ticker_id_hash: u64,
+    pub rng_seed: u64,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u32,
+    pub elapsed_ticks: u32,
+    // bit 0 = is_surface | bit 1 = is_catchup
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct RandomSurfaceTickMessage {
+    pub ticker_id_hash: u64,
+    pub rng_seed: u64,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u32,
+    pub elapsed_ticks: u32,
+    // bit 0 = is_surface | bit 1 = is_catchup
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct RandomMobTickMessage {
+    pub ticker_id_hash: u64,
+    pub rng_seed: u64,
+    pub entity_bits: u64,
+    pub chunk_x: i32,
+    pub chunk_y: i32,
+    pub chunk_z: i32,
+    pub species_id: u32,
+    pub mobs_in_chunk: u32,
+    pub elapsed_ticks: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct RandomStructureTickMessage {
+    pub ticker_id_hash: u64,
+    pub rng_seed: u64,
+    pub structure_id: u32,
+    pub instance_index: u32,
+    pub instance_generation: u32,
+    pub rotation_yaw: u32,
+    pub anchor_x: i32,
+    pub anchor_y: i32,
+    pub anchor_z: i32,
+    pub elapsed_ticks: u32,
+    pub entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct RandomChunkTickMessage {
+    pub ticker_id_hash: u64,
+    pub rng_seed: u64,
+    pub chunk_x: i32,
+    pub chunk_y: i32,
+    pub chunk_z: i32,
+    pub distance_chunks_sq: u32,
+    pub elapsed_ticks: u32,
+    pub flags: u32,
 }
 
 #[repr(C)]
@@ -348,7 +650,7 @@ pub struct AbiMobLocomotion {
     pub grounded: u8,
     pub frozen: u8,
     pub jump_requested: u8,
-    pub reserved: u8,
+    pub locomotion_mode: u8,
 }
 
 #[repr(C)]
@@ -377,6 +679,143 @@ pub struct AbiMobHerbivoreAi {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobPerception {
+    pub vision_radius: f32,
+    pub hearing_radius: f32,
+    pub block_scan_radius: i32,
+    pub fov_cos: f32,
+    pub require_los: u8,
+    pub reserved: [u8; 3],
+    pub nearest_threat_pos: [f32; 3],
+    pub nearest_threat_dist: f32,
+    pub threat_kind: u8,
+    pub reserved2: [u8; 3],
+    pub nearest_threat_entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobDiet {
+    pub edible_block_tag_hashes: [u64; 4],
+    pub edible_block_tag_count: u32,
+    pub search_radius: i32,
+    pub hunger_decay_per_second: f32,
+    pub graze_duration_seconds: f32,
+    pub satiety_gain: f32,
+    pub grazed_replacement_block_id: u32,
+    pub hysteresis_bonus: f32,
+    pub reserved: [u32; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobFear {
+    pub fear_mob_tag_hashes: [u64; 4],
+    pub fear_block_tag_hashes: [u64; 4],
+    pub fear_mob_tag_count: u32,
+    pub fear_block_tag_count: u32,
+    pub trigger_distance: f32,
+    pub safe_distance: f32,
+    // bit 0 = player | bit 1 = mobs | bit 2 = blocks
+    pub fear_flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobGroundLocomotion {
+    pub avoid_block_tag_hashes: [u64; 4],
+    pub avoid_block_tag_count: u32,
+    pub walk_speed: f32,
+    pub flee_speed: f32,
+    pub half_extents: [f32; 3],
+    pub max_step_up: u8,
+    pub max_safe_drop: u8,
+    pub reserved: [u8; 6],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobAerialLocomotion {
+    pub perch_block_tag_hashes: [u64; 2],
+    pub perch_block_tag_count: u32,
+    pub cruise_speed: f32,
+    pub flee_speed: f32,
+    pub min_agl: f32,
+    pub max_agl: f32,
+    pub vertical_speed: f32,
+    pub obstacle_avoid_radius: f32,
+    pub perch_chance: f32,
+    pub perch_timer: f32,
+    // bit 0 = is_perched | bit 1 = hover_idle | bit 2 = allow_perch
+    pub aerial_flags: u32,
+    pub target_altitude: f32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobBrainOverride {
+    pub override_action: u8,
+    pub override_priority: u8,
+    pub active: u8,
+    pub reserved: u8,
+    pub ttl_ticks: u32,
+    pub target_pos: [f32; 3],
+    pub has_target_pos: u32,
+    pub target_entity_bits: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiExplosiveFuse {
+    pub remaining_ticks: u32,
+    pub power: f32,
+    pub radius: f32,
+    pub knockback_impulse: f32,
+    pub entity_damage: f32,
+    pub fire_chance: f32,
+    pub chain_delay_ticks: u32,
+    // bit 0 = armed | bit 1 = break_blocks
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiExplosiveParams {
+    pub center: [i32; 3],
+    pub power: f32,
+    pub radius: f32,
+    pub knockback_impulse: f32,
+    pub entity_damage: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiFuelBurner {
+    pub remaining_seconds: f32,
+    pub max_seconds: f32,
+    pub low_fuel_threshold: f32,
+    pub depleted_block_id: u32,
+    pub burn_rate: f32,
+    // bit 0 = active | bit 1 = despawn_on_empty | bit 2 = dim_light
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiLightAnimator {
+    pub profile: u8,
+    pub reserved: [u8; 3],
+    pub base_intensity: f32,
+    pub base_range: f32,
+    pub amplitude: f32,
+    pub frequency_hz: f32,
+    pub phase_offset: f32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
 pub struct AbiStructureInstance {
     pub structure_id: u32,
@@ -400,6 +839,31 @@ const _: () = assert!(size_of::<EventRouteRule>() == 16);
 const _: () = assert!(align_of::<EventRouteRule>() == 8);
 const _: () = assert!(size_of::<VoxelCoordBatchEntry>() == 16);
 const _: () = assert!(size_of::<BlockChangedMessage>() == 24);
+const _: () = assert!(align_of::<BlockChangedMessage>() == 4);
+const _: () = assert!(size_of::<NeighborChangedMessage>() == 32);
+const _: () = assert!(align_of::<NeighborChangedMessage>() == 4);
+const _: () = assert!(size_of::<BeforeBlockPlaceEvent>() == 32);
+const _: () = assert!(align_of::<BeforeBlockPlaceEvent>() == 8);
+const _: () = assert!(size_of::<BeforeBlockBreakEvent>() == 32);
+const _: () = assert!(align_of::<BeforeBlockBreakEvent>() == 8);
+const _: () = assert!(size_of::<EditGuardVerdict>() == 8);
+const _: () = assert!(align_of::<EditGuardVerdict>() == 4);
+const _: () = assert!(size_of::<SpatialEntityHit>() == 24);
+const _: () = assert!(align_of::<SpatialEntityHit>() == 8);
+const _: () = assert!(size_of::<VoxelRaycastHit>() == 32);
+const _: () = assert!(align_of::<VoxelRaycastHit>() == 4);
+const _: () = assert!(size_of::<ChunkTickerDesc>() == 48);
+const _: () = assert!(align_of::<ChunkTickerDesc>() == 8);
+const _: () = assert!(size_of::<RandomVoxelTickMessage>() == 40);
+const _: () = assert!(align_of::<RandomVoxelTickMessage>() == 8);
+const _: () = assert!(size_of::<RandomSurfaceTickMessage>() == 40);
+const _: () = assert!(align_of::<RandomSurfaceTickMessage>() == 8);
+const _: () = assert!(size_of::<RandomMobTickMessage>() == 48);
+const _: () = assert!(align_of::<RandomMobTickMessage>() == 8);
+const _: () = assert!(size_of::<RandomStructureTickMessage>() == 56);
+const _: () = assert!(align_of::<RandomStructureTickMessage>() == 8);
+const _: () = assert!(size_of::<RandomChunkTickMessage>() == 40);
+const _: () = assert!(align_of::<RandomChunkTickMessage>() == 8);
 const _: () = assert!(size_of::<ChunkLifecycleMessage>() == 16);
 const _: () = assert!(size_of::<StructureLifecycleMessage>() == 32);
 const _: () = assert!(align_of::<StructureLifecycleMessage>() == 4);
@@ -427,6 +891,26 @@ const _: () = assert!(size_of::<AbiMobMovementConfig>() == 24);
 const _: () = assert!(align_of::<AbiMobMovementConfig>() == 4);
 const _: () = assert!(size_of::<AbiMobHerbivoreAi>() == 40);
 const _: () = assert!(align_of::<AbiMobHerbivoreAi>() == 8);
+const _: () = assert!(size_of::<AbiMobPerception>() == 48);
+const _: () = assert!(align_of::<AbiMobPerception>() == 8);
+const _: () = assert!(size_of::<AbiMobDiet>() == 72);
+const _: () = assert!(align_of::<AbiMobDiet>() == 8);
+const _: () = assert!(size_of::<AbiMobFear>() == 88);
+const _: () = assert!(align_of::<AbiMobFear>() == 8);
+const _: () = assert!(size_of::<AbiMobGroundLocomotion>() == 64);
+const _: () = assert!(align_of::<AbiMobGroundLocomotion>() == 8);
+const _: () = assert!(size_of::<AbiMobAerialLocomotion>() == 64);
+const _: () = assert!(align_of::<AbiMobAerialLocomotion>() == 8);
+const _: () = assert!(size_of::<AbiMobBrainOverride>() == 32);
+const _: () = assert!(align_of::<AbiMobBrainOverride>() == 8);
+const _: () = assert!(size_of::<AbiExplosiveFuse>() == 32);
+const _: () = assert!(align_of::<AbiExplosiveFuse>() == 4);
+const _: () = assert!(size_of::<AbiExplosiveParams>() == 28);
+const _: () = assert!(align_of::<AbiExplosiveParams>() == 4);
+const _: () = assert!(size_of::<AbiFuelBurner>() == 24);
+const _: () = assert!(align_of::<AbiFuelBurner>() == 4);
+const _: () = assert!(size_of::<AbiLightAnimator>() == 24);
+const _: () = assert!(align_of::<AbiLightAnimator>() == 4);
 const _: () = assert!(size_of::<AbiStructureInstance>() == 28);
 const _: () = assert!(align_of::<AbiStructureInstance>() == 4);
 
@@ -474,7 +958,20 @@ mod tests {
         assert_eq!(offset_of!(AbiMobLocomotion, velocity), 8);
         assert_eq!(offset_of!(AbiMobLocomotion, half_extents), 36);
         assert_eq!(offset_of!(AbiMobLocomotion, grounded), 48);
+        assert_eq!(offset_of!(AbiMobLocomotion, locomotion_mode), 51);
         assert_eq!(offset_of!(AbiMobMovementConfig, half_extents), 8);
+        assert_eq!(offset_of!(AbiMobPerception, nearest_threat_entity_bits), 40);
+        assert_eq!(offset_of!(AbiMobDiet, edible_block_tag_count), 32);
+        assert_eq!(offset_of!(AbiMobFear, fear_mob_tag_count), 64);
+        assert_eq!(offset_of!(AbiMobFear, fear_flags), 80);
+        assert_eq!(offset_of!(AbiMobGroundLocomotion, avoid_block_tag_count), 32);
+        assert_eq!(offset_of!(AbiMobGroundLocomotion, half_extents), 44);
+        assert_eq!(offset_of!(AbiMobAerialLocomotion, perch_block_tag_count), 16);
+        assert_eq!(offset_of!(AbiMobAerialLocomotion, aerial_flags), 52);
+        assert_eq!(offset_of!(AbiMobBrainOverride, target_entity_bits), 24);
+        assert_eq!(offset_of!(AbiExplosiveFuse, flags), 28);
+        assert_eq!(offset_of!(AbiFuelBurner, flags), 20);
+        assert_eq!(offset_of!(AbiLightAnimator, phase_offset), 20);
         assert_eq!(offset_of!(AbiMobMovementConfig, max_step_up), 20);
         assert_eq!(offset_of!(AbiMobHerbivoreAi, perception_radius), 8);
         assert_eq!(offset_of!(AbiMobHerbivoreAi, grazed_replacement_block_id), 36);
@@ -489,5 +986,25 @@ mod tests {
         assert_eq!(fnv1a_64_hash(b""), 0xcbf2_9ce4_8422_2325u64);
         assert_eq!(fnv1a_64_hash(b"cactus"), fnv1a_64_hash("cactus".as_bytes()));
         assert_ne!(fnv1a_64_hash(b"cactus"), fnv1a_64_hash(b"edible_grass"));
+
+        assert_eq!(offset_of!(BlockChangedMessage, cause), 20);
+        assert_eq!(offset_of!(BlockChangedMessage, flags), 21);
+        assert_eq!(offset_of!(BlockChangedMessage, reserved), 22);
+        assert_eq!(offset_of!(NeighborChangedMessage, block_id), 12);
+        assert_eq!(offset_of!(NeighborChangedMessage, cause), 19);
+        assert_eq!(offset_of!(NeighborChangedMessage, source_old_block_id), 20);
+        assert_eq!(offset_of!(BeforeBlockPlaceEvent, actor_entity_bits), 24);
+        assert_eq!(offset_of!(BeforeBlockBreakEvent, actor_entity_bits), 24);
+        assert_eq!(offset_of!(SpatialEntityHit, position), 8);
+        assert_eq!(offset_of!(SpatialEntityHit, distance_sq), 20);
+        assert_eq!(offset_of!(VoxelRaycastHit, normal), 16);
+        assert_eq!(offset_of!(VoxelRaycastHit, block_id), 28);
+
+        let verdict = EditGuardVerdict::replace(42);
+        assert_eq!(EditGuardVerdict::unpack_u64(verdict.pack_u64()), verdict);
+        assert_eq!(
+            EditGuardVerdict::unpack_u64(EditGuardVerdict::place_and_break().pack_u64()).action,
+            GUARD_PLACE_AND_BREAK
+        );
     }
 }

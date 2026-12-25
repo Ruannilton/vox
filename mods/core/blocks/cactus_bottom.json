@@ -13,5 +13,23 @@
   "solid": false,
   "physics": {
     "blocking": true
+  },
+  "tags": [
+    "cactus"
+  ],
+  "support_rules": {
+    "condition": {
+      "any": [
+        {
+          "block_at_offset": [0, -1, 0],
+          "tag": "sand"
+        },
+        {
+          "block_at_offset": [0, -1, 0],
+          "tag": "cactus"
+        }
+      ]
+    },
+    "on_lost": "break"
   }
 }

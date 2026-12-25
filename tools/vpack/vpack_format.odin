@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 40
+VPACK_SECTION_COUNT :: 44
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -49,6 +49,10 @@ VpackSectionId :: enum u32 {
 	MOB_RIGS                  = 37,
 	BLOCKBENCH_MODELS         = 38,
 	ENTITY_PREFABS            = 39,
+	MOB_TAGS                  = 40,
+	STRUCTURE_TAGS            = 41,
+	BLOCK_RULES               = 42,
+	WORLD_TICKERS             = 43,
 }
 
 VpackSection :: struct #packed {
@@ -90,6 +94,10 @@ VpackHeader :: struct #packed {
 	mob_rig_count:              u32,
 	blockbench_model_count:     u32,
 	entity_prefab_count:        u32,
+	mob_tag_count:              u32,
+	structure_tag_count:        u32,
+	block_rule_count:           u32,
+	world_ticker_count:         u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -150,10 +158,14 @@ VpackData :: struct {
 	mob_rigs:                  []VpackStringPair,
 	blockbench_models:         []VpackStringPair,
 	entity_prefabs:            []VpackEntityPrefab,
+	mob_tags:                  []VpackStringPair,
+	structure_tags:            []VpackStringPair,
+	block_rules:               []VpackStringPair,
+	world_tickers:             []VpackStringPair,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1016)
+#assert(size_of(VpackHeader) == 1096)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -249,6 +261,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.MOB_RIGS] = encode_string_pairs(data.mob_rigs, context.temp_allocator)
 	section_payloads[VpackSectionId.BLOCKBENCH_MODELS] = encode_string_pairs(data.blockbench_models, context.temp_allocator)
 	section_payloads[VpackSectionId.ENTITY_PREFABS] = encode_entity_prefabs(data.entity_prefabs, context.temp_allocator)
+	section_payloads[VpackSectionId.MOB_TAGS] = encode_string_pairs(data.mob_tags, context.temp_allocator)
+	section_payloads[VpackSectionId.STRUCTURE_TAGS] = encode_string_pairs(data.structure_tags, context.temp_allocator)
+	section_payloads[VpackSectionId.BLOCK_RULES] = encode_string_pairs(data.block_rules, context.temp_allocator)
+	section_payloads[VpackSectionId.WORLD_TICKERS] = encode_string_pairs(data.world_tickers, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -283,6 +299,10 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		mob_rig_count             = u32(len(data.mob_rigs)),
 		blockbench_model_count    = u32(len(data.blockbench_models)),
 		entity_prefab_count       = u32(len(data.entity_prefabs)),
+		mob_tag_count             = u32(len(data.mob_tags)),
+		structure_tag_count       = u32(len(data.structure_tags)),
+		block_rule_count          = u32(len(data.block_rules)),
+		world_ticker_count        = u32(len(data.world_tickers)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -504,6 +524,22 @@ vpack_decode :: proc(
 	if entity_prefabs_err != "" {
 		return {}, entity_prefabs_err
 	}
+	mob_tags, mob_tags_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .MOB_TAGS), int(header.mob_tag_count), allocator)
+	if mob_tags_err != "" {
+		return {}, mob_tags_err
+	}
+	structure_tags, structure_tags_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .STRUCTURE_TAGS), int(header.structure_tag_count), allocator)
+	if structure_tags_err != "" {
+		return {}, structure_tags_err
+	}
+	block_rules, block_rules_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .BLOCK_RULES), int(header.block_rule_count), allocator)
+	if block_rules_err != "" {
+		return {}, block_rules_err
+	}
+	world_tickers, world_tickers_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .WORLD_TICKERS), int(header.world_ticker_count), allocator)
+	if world_tickers_err != "" {
+		return {}, world_tickers_err
+	}
 
 	biome_globals: BiomeGlobals
 	biome_globals_bytes := section_bytes(raw_data_bytes, &header, .BIOME_GLOBALS)
@@ -551,6 +587,10 @@ vpack_decode :: proc(
 		mob_rigs                  = mob_rigs,
 		blockbench_models         = blockbench_models,
 		entity_prefabs            = entity_prefabs,
+		mob_tags                  = mob_tags,
+		structure_tags            = structure_tags,
+		block_rules               = block_rules,
+		world_tickers             = world_tickers,
 		texture_mip_chain         = Texture_Mip_Chain {
 			pixels      = texture_pixels,
 			levels      = header.texture_mip_levels_info,
@@ -578,6 +618,7 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	delete(data.block_names, allocator)
 	delete(data.block_registry, allocator)
 	delete(data.block_physics, allocator)
+	delete(data.block_behaviors, allocator)
 	delete(data.mesh_templates, allocator)
 	delete(data.heavy_templates, allocator)
 	delete(data.template_meshlets, allocator)
@@ -636,6 +677,10 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 		if prefab.raw_bytes != nil do delete(prefab.raw_bytes, allocator)
 	}
 	if data.entity_prefabs != nil do delete(data.entity_prefabs, allocator)
+	destroy_string_pairs(data.mob_tags, allocator)
+	destroy_string_pairs(data.structure_tags, allocator)
+	destroy_string_pairs(data.block_rules, allocator)
+	destroy_string_pairs(data.world_tickers, allocator)
 	texture_mip_chain_destroy(&data.texture_mip_chain, allocator)
 	data^ = {}
 }

@@ -541,7 +541,13 @@ pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
             let archetype = entity_ref.archetype();
             for &component_id in archetype.components() {
                 if let Some(reg) = registry.get_by_id(component_id)
-                    && !reg.is_native
+                    && (!reg.is_native
+                        || matches!(
+                            reg.name.as_str(),
+                            vox_mod_abi::COMPONENT_FUEL_BURNER
+                                | vox_mod_abi::COMPONENT_LIGHT_ANIMATOR
+                                | vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE
+                        ))
                     && let Ok(ptr) = entity_ref.get_by_id(component_id)
                 {
                     let bytes = if reg.is_zst || reg.layout.size() == 0 {

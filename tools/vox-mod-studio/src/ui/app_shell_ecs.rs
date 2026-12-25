@@ -819,6 +819,9 @@ impl VoxModStudioApp {
                             }));
                             items
                         }
+                        crate::ecs_model::EventFilterKind::StructureTag => {
+                            vec![SearchableOption::new("tree".to_string(), "#tree".to_string())]
+                        }
                         crate::ecs_model::EventFilterKind::MobSpecies => sorted_mob_keys(&self.project)
                             .into_iter()
                             .map(|key| {
@@ -826,6 +829,13 @@ impl VoxModStudioApp {
                                 SearchableOption::new(q.clone(), q)
                             })
                             .collect(),
+                        crate::ecs_model::EventFilterKind::MobTag => {
+                            vec![
+                                SearchableOption::new("herbivore".to_string(), "#herbivore".to_string()),
+                                SearchableOption::new("predator".to_string(), "#predator".to_string()),
+                                SearchableOption::new("aerial".to_string(), "#aerial".to_string()),
+                            ]
+                        }
                         crate::ecs_model::EventFilterKind::EntityComponent => self
                             .project
                             .all_component_catalog()
@@ -1562,7 +1572,9 @@ pub(crate) fn format_field_value_for_input(kind: ComponentFieldKind, value: &Val
         ComponentFieldKind::BlockRef
         | ComponentFieldKind::StructureRef
         | ComponentFieldKind::MobSpeciesRef
-        | ComponentFieldKind::BlockTagRef => value.as_str().unwrap_or_default().to_string(),
+        | ComponentFieldKind::BlockTagRef
+        | ComponentFieldKind::MobTagRef
+        | ComponentFieldKind::StructureTagRef => value.as_str().unwrap_or_default().to_string(),
         ComponentFieldKind::Enum => {
             if let Some(text) = value.as_str() {
                 text.to_string()
@@ -1611,7 +1623,9 @@ pub(crate) fn parse_field_value_from_input(kind: ComponentFieldKind, raw: &str) 
         ComponentFieldKind::BlockRef
         | ComponentFieldKind::StructureRef
         | ComponentFieldKind::MobSpeciesRef
-        | ComponentFieldKind::BlockTagRef => Some(json!(trimmed)),
+        | ComponentFieldKind::BlockTagRef
+        | ComponentFieldKind::MobTagRef
+        | ComponentFieldKind::StructureTagRef => Some(json!(trimmed)),
         ComponentFieldKind::Enum => {
             if let Ok(number) = trimmed.parse::<u64>() {
                 Some(json!(number))

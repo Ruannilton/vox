@@ -2,13 +2,15 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 use bevy_ecs::prelude::{Entity, Query, Res, ResMut, Resource};
+use glam::Vec3;
 
 use crate::ecs::Transform;
 use crate::mob::{
-    MobLocomotion, MobMovementConfig, MobNavigation, MobSpeciesCatalog, MobSpeciesId, PathStatus,
+    MobGroundLocomotion, MobLocomotion, MobMovementConfig, MobNavigation, MobSpeciesCatalog,
+    MobSpeciesId, PathStatus,
 };
 use crate::voxel_mirror::MirrorManager;
-use crate::wasm_ecs_runtime::MirrorHandle;
+use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
 
 pub const MAX_ASTAR_EXPANSIONS_PER_TICK: usize = 512;
 pub const NAV_WINDOW_RADIUS_XZ: i32 = 16;
@@ -16,6 +18,7 @@ pub const NAV_WINDOW_RADIUS_Y: i32 = 6;
 const NAV_CARDINAL_DIRS: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const STEERING_ARRIVAL_RADIUS_SQ: f32 = 0.25;
 const STEERING_EDGE_LOOKAHEAD: f32 = 0.65;
+const CONTEXT_DIRECTIONS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavCellState {
@@ -201,6 +204,7 @@ struct ActivePathJob {
     max_step_up: i32,
     max_safe_drop: i32,
     clearance_height: i32,
+    avoid_block_ids: Vec<u16>,
     window: LocalNavWindow,
     open: BinaryHeap<HeapEntry>,
     came_from: HashMap<[i32; 3], [i32; 3]>,
@@ -225,6 +229,30 @@ impl MobPathfinderQueue {
         clearance_height: i32,
         window: LocalNavWindow,
     ) {
+        self.enqueue_with_avoid(
+            entity,
+            start,
+            goal,
+            max_step_up,
+            max_safe_drop,
+            clearance_height,
+            Vec::new(),
+            window,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_with_avoid(
+        &mut self,
+        entity: Entity,
+        start: [i32; 3],
+        goal: [i32; 3],
+        max_step_up: i32,
+        max_safe_drop: i32,
+        clearance_height: i32,
+        avoid_block_ids: Vec<u16>,
+        window: LocalNavWindow,
+    ) {
         self.jobs.retain(|job| job.entity != entity);
         let mut open = BinaryHeap::new();
         let mut g_score = HashMap::new();
@@ -239,6 +267,7 @@ impl MobPathfinderQueue {
             max_step_up: max_step_up.max(0),
             max_safe_drop: max_safe_drop.max(0),
             clearance_height: clearance_height.max(1),
+            avoid_block_ids,
             window,
             open,
             came_from: HashMap::new(),
@@ -303,14 +332,123 @@ pub(crate) fn mob_astar_step_system(
     }
 }
 
+pub fn compute_context_flee_2d(
+    origin: Vec3,
+    threat_pos: Vec3,
+    mirror: &MirrorManager,
+    max_safe_drop: i32,
+    avoid_block_ids: &[u16],
+    half_height: f32,
+) -> [f32; 2] {
+    let away = Vec3::new(origin.x - threat_pos.x, 0.0, origin.z - threat_pos.z);
+    let preferred = away.normalize_or_zero();
+    if preferred.length_squared() < 1e-6 {
+        return [0.0, 0.0];
+    }
+
+    let feet_y = (origin.y - half_height + 0.05).floor() as i32;
+    let body_height = ((half_height * 2.0).ceil() as i32).max(1);
+    let mut best_score = f32::NEG_INFINITY;
+    let mut best_dir = [0.0f32, 0.0f32];
+
+    for index in 0..CONTEXT_DIRECTIONS {
+        let angle = (index as f32) * (std::f32::consts::TAU / CONTEXT_DIRECTIONS as f32);
+        let dir_x = angle.cos();
+        let dir_z = angle.sin();
+        let interest = (dir_x * preferred.x + dir_z * preferred.z).max(0.0);
+
+        let mut danger = 0.0f32;
+        for step in 1..=2 {
+            let probe_dist = STEERING_EDGE_LOOKAHEAD * step as f32;
+            let probe_x = (origin.x + dir_x * probe_dist).floor() as i32;
+            let probe_z = (origin.z + dir_z * probe_dist).floor() as i32;
+            let weight = if step == 1 { 1.0 } else { 0.55 };
+
+            for dy in 0..body_height {
+                if let Some(sample) = mirror.voxel_get([probe_x, feet_y + dy, probe_z]) {
+                    if sample.solid {
+                        danger = danger.max(1.0 * weight);
+                    } else if !avoid_block_ids.is_empty()
+                        && avoid_block_ids.contains(&sample.block_id)
+                    {
+                        danger = danger.max(0.95 * weight);
+                    }
+                } else {
+                    danger = danger.max(0.8 * weight);
+                }
+            }
+
+            if !is_edge_safe(mirror, probe_x, feet_y, probe_z, max_safe_drop) {
+                danger = danger.max(0.9 * weight);
+            } else if !avoid_block_ids.is_empty() {
+                for drop in 1..=(max_safe_drop + 1) {
+                    if let Some(floor_sample) =
+                        mirror.voxel_get([probe_x, feet_y - drop, probe_z])
+                        && floor_sample.solid
+                    {
+                        if avoid_block_ids.contains(&floor_sample.block_id) {
+                            danger = danger.max(0.9 * weight);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let score = interest - danger * 1.15;
+        if score > best_score {
+            best_score = score;
+            best_dir = [dir_x, dir_z];
+        }
+    }
+
+    if best_score <= 0.0 {
+        return [0.0, 0.0];
+    }
+    best_dir
+}
+
+pub(crate) fn collect_avoid_block_ids(
+    ground_locomotion: Option<&MobGroundLocomotion>,
+    block_tags: Option<&BlockTagLookup>,
+) -> Vec<u16> {
+    let (Some(ground), Some(tags)) = (ground_locomotion, block_tags) else {
+        return Vec::new();
+    };
+    let count = (ground.avoid_block_tag_count as usize).min(ground.avoid_block_tag_hashes.len());
+    let mut ids = Vec::new();
+    for &hash in &ground.avoid_block_tag_hashes[..count] {
+        if hash == 0 {
+            continue;
+        }
+        if let Some(list) = tags.0.get(&hash) {
+            for &block_id in list {
+                if block_id > 0 && block_id <= u16::MAX as u32 {
+                    let id_u16 = block_id as u16;
+                    if !ids.contains(&id_u16) {
+                        ids.push(id_u16);
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+pub(crate) fn clearance_height_from_half_extents(half_height: f32) -> i32 {
+    ((half_height * 2.0).ceil() as i32).max(1)
+}
+
 pub(crate) fn mob_steering_system(
     catalog: Res<MobSpeciesCatalog>,
     mirror_handle: Option<Res<MirrorHandle>>,
+    block_tags: Option<Res<BlockTagLookup>>,
     mut query: Query<(
         &MobSpeciesId,
         &Transform,
         &mut MobLocomotion,
         &mut MobNavigation,
+        Option<&MobGroundLocomotion>,
         Option<&MobMovementConfig>,
     )>,
 ) {
@@ -320,23 +458,34 @@ pub(crate) fn mob_steering_system(
     };
     let mirror = mirror_handle.0.read();
 
-    for (&MobSpeciesId(species_id), transform, mut locomotion, mut nav, movement_config) in
-        &mut query
+    for (
+        &MobSpeciesId(species_id),
+        transform,
+        mut locomotion,
+        mut nav,
+        ground_locomotion,
+        movement_config,
+    ) in &mut query
     {
         if nav.replan_cooldown_ticks > 0 {
             nav.replan_cooldown_ticks -= 1;
         }
-        if locomotion.frozen != 0 || nav.path_status != PathStatus::Ready {
+        if locomotion.frozen != 0
+            || locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL
+            || nav.path_status != PathStatus::Ready
+        {
             continue;
         }
         let Some(spec) = catalog.get(species_id) else {
             continue;
         };
-        let walk_speed = movement_config
+        let walk_speed = ground_locomotion
             .map(|cfg| cfg.walk_speed)
+            .or_else(|| movement_config.map(|cfg| cfg.walk_speed))
             .unwrap_or(spec.walk_speed);
-        let max_safe_drop = movement_config
+        let max_safe_drop = ground_locomotion
             .map(|cfg| cfg.max_safe_drop)
+            .or_else(|| movement_config.map(|cfg| cfg.max_safe_drop))
             .unwrap_or(spec.max_safe_drop);
         while nav.current_waypoint < nav.waypoints.len() {
             let wp = nav.waypoints[nav.current_waypoint];
@@ -367,7 +516,15 @@ pub(crate) fn mob_steering_system(
         let ahead_x = (transform.position.x + dir_x * STEERING_EDGE_LOOKAHEAD).floor() as i32;
         let ahead_z = (transform.position.z + dir_z * STEERING_EDGE_LOOKAHEAD).floor() as i32;
         let feet_y = (transform.position.y - locomotion.half_extents[1] + 0.05).floor() as i32;
-        if !is_edge_safe(&mirror, ahead_x, feet_y, ahead_z, max_safe_drop as i32) {
+        let avoid_ids = collect_avoid_block_ids(ground_locomotion, block_tags.as_deref());
+        let avoided_ahead = !avoid_ids.is_empty()
+            && (mirror
+                .voxel_get([ahead_x, feet_y, ahead_z])
+                .is_some_and(|sample| avoid_ids.contains(&sample.block_id))
+                || mirror
+                    .voxel_get([ahead_x, feet_y - 1, ahead_z])
+                    .is_some_and(|sample| avoid_ids.contains(&sample.block_id)));
+        if avoided_ahead || !is_edge_safe(&mirror, ahead_x, feet_y, ahead_z, max_safe_drop as i32) {
             locomotion.desired_velocity_xz = [0.0, 0.0];
             nav.waypoints.clear();
             nav.current_waypoint = 0;
@@ -428,6 +585,7 @@ fn advance_astar_job(
                 job.max_step_up,
                 job.max_safe_drop,
                 job.clearance_height,
+                &job.avoid_block_ids,
             ) else {
                 continue;
             };
@@ -458,12 +616,33 @@ fn resolve_step_neighbor(
     max_step_up: i32,
     max_safe_drop: i32,
     clearance_height: i32,
+    avoid_block_ids: &[u16],
 ) -> Option<[i32; 3]> {
     for dy in (-max_safe_drop..=max_step_up).rev() {
         let candidate = [x, y + dy, z];
-        if window.is_standable(candidate, clearance_height) {
-            return Some(candidate);
+        if !window.is_standable(candidate, clearance_height) {
+            continue;
         }
+        if !avoid_block_ids.is_empty() {
+            let floor_block = window.block_id([x, y + dy - 1, z]).unwrap_or(0);
+            if avoid_block_ids.contains(&floor_block) {
+                continue;
+            }
+            let mut blocked = false;
+            for h in 0..clearance_height {
+                if window
+                    .block_id([x, y + dy + h, z])
+                    .is_some_and(|id| avoid_block_ids.contains(&id))
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            if blocked {
+                continue;
+            }
+        }
+        return Some(candidate);
     }
     None
 }
@@ -531,5 +710,39 @@ mod tests {
         assert!(!is_edge_safe(&mirror, -1, 6, 4, 3));
         assert!(is_edge_safe(&mirror, 4, 6, 4, 3));
         assert!(!is_edge_safe(&mirror, 4, 12, 4, 3));
+    }
+
+    #[test]
+    fn context_flee_avoids_wall_and_astar_avoids_hazard_blocks() {
+        let mut mirror = flat_mirror();
+        let idx = *mirror.pages.get(&[0, 0, 0]).unwrap();
+        for z in 2..=6 {
+            set_solid(&mut mirror.pool[idx], 6, 6, z, 1);
+            set_solid(&mut mirror.pool[idx], 6, 7, z, 1);
+        }
+        let flee_dir = compute_context_flee_2d(
+            Vec3::new(5.5, 6.55, 4.5),
+            Vec3::new(3.5, 6.55, 4.5),
+            &mirror,
+            3,
+            &[],
+            0.55,
+        );
+        assert!(flee_dir[0] * flee_dir[0] + flee_dir[1] * flee_dir[1] > 0.5);
+        assert!(flee_dir[1].abs() > 0.35);
+
+        let mut hazard_mirror = flat_mirror();
+        let hidx = *hazard_mirror.pages.get(&[0, 0, 0]).unwrap();
+        set_solid(&mut hazard_mirror.pool[hidx], 4, 5, 4, 9);
+        let window = LocalNavWindow::capture(&hazard_mirror, [4, 6, 4], 6, 4);
+
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut queue = MobPathfinderQueue::default();
+        queue.enqueue_with_avoid(entity, [3, 6, 4], [5, 6, 4], 1, 3, 2, vec![9], window);
+        let done = queue.step_budget(128);
+        assert_eq!(done.len(), 1);
+        let path = done[0].1.as_ref().expect("rota desviando do bloco perigoso");
+        assert!(!path.contains(&[4, 6, 4]));
     }
 }

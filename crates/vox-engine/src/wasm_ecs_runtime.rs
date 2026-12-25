@@ -23,10 +23,13 @@ use vox_mod_abi::{
     COMPONENT_LAST_SIMULATED_TICK, COMPONENT_PLAYER_TAG, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
     COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, CommandHeader, ENTITY_TARGET_TEMP,
     EVENT_MATCH_ANY, EVENT_MATCH_BLOCK_TAG_AT_U32, EVENT_MATCH_ENTITY_HAS_COMPONENT_AT_U64,
-    EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64, EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId,
+    EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64, EVENT_MATCH_MOB_TAG_AT_U32,
+    EVENT_MATCH_STRUCTURE_TAG_AT_U32, EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId,
     EventRecordHeader, EventRouteRule, FrameHeader, INVALID_BLOCK_ID, INVALID_ENTITY_BITS,
     INVALID_STRUCTURE_ID, INVALID_SURFACE_Y, MAX_EVENT_ROUTE_RULES, MAX_QUERY_COLUMNS,
     MESSAGE_BLOCK_BROKEN, MESSAGE_BLOCK_PLACED, MESSAGE_CHUNK_LOADED, MESSAGE_CHUNK_UNLOADED,
+    MESSAGE_NEIGHBOR_CHANGED, MESSAGE_RANDOM_CHUNK_TICK, MESSAGE_RANDOM_MOB_TICK,
+    MESSAGE_RANDOM_STRUCTURE_TICK, MESSAGE_RANDOM_SURFACE_TICK, MESSAGE_RANDOM_VOXEL_TICK,
     MESSAGE_STRUCTURE_SPAWNED, MESSAGE_STRUCTURE_UNLOADED, MESSAGE_STRUCTURE_VOXEL_BROKEN,
     MESSAGE_STRUCTURE_VOXEL_REPLACED, SCRATCH_ALIGNMENT, STAGE_FIXED_CUSTOM_INTERVAL,
     STAGE_FIXED_EVERY_TICK, STAGE_FIXED_FAST, STAGE_FIXED_MEDIUM, STAGE_FIXED_SLOW,
@@ -52,6 +55,7 @@ pub const MAX_COMMANDS_PER_TICK: usize = 4_096;
 pub const MAX_VOXEL_MUTATIONS_PER_TICK: usize = 1_024;
 pub const MAX_BATCH_VOXEL_READS: usize = 1_024;
 pub const DEFAULT_BATCH_CAPACITY: usize = 256;
+pub const MAX_GUARD_FUEL_PER_CALL: u64 = 50_000;
 const DENSE_ROUTE_LIMIT: usize = 65_536;
 const MAX_WASM_KEY_BYTES: usize = 256;
 const MAX_WASM_LOG_BYTES: usize = 512;
@@ -157,6 +161,51 @@ impl ComponentRegistry {
         registry.register_native::<crate::mob::MobHerbivoreAi>(
             world,
             vox_mod_abi::COMPONENT_MOB_HERBIVORE_AI,
+            false,
+        );
+        registry.register_native::<crate::mob::MobPerception>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_PERCEPTION,
+            false,
+        );
+        registry.register_native::<crate::mob::MobDiet>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_DIET,
+            false,
+        );
+        registry.register_native::<crate::mob::MobFear>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_FEAR,
+            false,
+        );
+        registry.register_native::<crate::mob::MobGroundLocomotion>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_GROUND_LOCOMOTION,
+            false,
+        );
+        registry.register_native::<crate::mob::MobAerialLocomotion>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_AERIAL_LOCOMOTION,
+            false,
+        );
+        registry.register_native::<crate::mob::MobBrainOverride>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_BRAIN_OVERRIDE,
+            false,
+        );
+        registry.register_native::<crate::voxel_explosion::ExplosiveFuse>(
+            world,
+            vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE,
+            false,
+        );
+        registry.register_native::<crate::block_behaviors::FuelBurner>(
+            world,
+            vox_mod_abi::COMPONENT_FUEL_BURNER,
+            false,
+        );
+        registry.register_native::<crate::block_behaviors::LightAnimator>(
+            world,
+            vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             false,
         );
         registry.register_native::<StructureInstance>(
@@ -366,12 +415,18 @@ impl Default for DynamicMessageBus {
         };
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_PLACED, 24, 4);
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
+        let _ = bus.register_or_resolve(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_LOADED, 16, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_UNLOADED, 16, 4);
         let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_SPAWNED, 32, 4);
         let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_UNLOADED, 32, 4);
         let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_BROKEN, 48, 4);
         let _ = bus.register_or_resolve(MESSAGE_STRUCTURE_VOXEL_REPLACED, 48, 4);
+        let _ = bus.register_or_resolve(MESSAGE_RANDOM_VOXEL_TICK, 40, 8);
+        let _ = bus.register_or_resolve(MESSAGE_RANDOM_SURFACE_TICK, 40, 8);
+        let _ = bus.register_or_resolve(MESSAGE_RANDOM_MOB_TICK, 48, 8);
+        let _ = bus.register_or_resolve(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
+        let _ = bus.register_or_resolve(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
         bus
     }
 }
@@ -427,6 +482,18 @@ impl DynamicMessageBus {
 
     pub fn is_current_empty(&self) -> bool {
         self.current_frame_records.is_empty()
+    }
+
+    pub fn iter_current_for_handle<'a>(&'a self, wanted_handle: u32) -> Vec<&'a [u8]> {
+        let mut out = Vec::new();
+        for index in 0..self.current_frame_records.len() {
+            if let Some((handle, payload)) = self.current_frame_records.record(index)
+                && handle == wanted_handle
+            {
+                out.push(payload);
+            }
+        }
+        out
     }
 
     pub fn push_current(&mut self, handle: u32, payload: &[u8]) {
@@ -671,6 +738,46 @@ impl EventRouter {
         self.has_entity_rules
     }
 
+    pub fn has_routes_for_message(&self, global_handle: u32) -> bool {
+        let Some(table) = self.tables.get(&global_handle) else {
+            return false;
+        };
+        !table.wildcards.is_empty()
+            || !table.u32_indexes.is_empty()
+            || !table.u64_indexes.is_empty()
+            || !table.entity_component_rules.is_empty()
+    }
+
+    pub fn route_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn collected_u32_interest(&self, global_handle: u32, field_offset: u16) -> (bool, Vec<u32>) {
+        let Some(table) = self.tables.get(&global_handle) else {
+            return (false, Vec::new());
+        };
+        let has_wildcard = !table.wildcards.is_empty();
+        let mut ids = Vec::new();
+        for index in &table.u32_indexes {
+            if index.field_offset != field_offset {
+                continue;
+            }
+            for (value, routes) in index.dense.iter().enumerate() {
+                if !routes.is_empty() {
+                    ids.push(value as u32);
+                }
+            }
+            for (&value, routes) in &index.sparse {
+                if !routes.is_empty() {
+                    ids.push(value);
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        (has_wildcard, ids)
+    }
+
     pub fn register_system_routes(
         &mut self,
         bus: &DynamicMessageBus,
@@ -678,6 +785,8 @@ impl EventRouter {
         local_to_global_message: &HashMap<u32, u32>,
         local_to_global_component: &HashMap<u32, RegisteredComponent>,
         block_tags: &HashMap<u64, Vec<u32>>,
+        mob_tags: &HashMap<u64, Vec<u32>>,
+        structure_tags: &HashMap<u64, Vec<u32>>,
         flags: u32,
         explicit_rules: Option<&[EventRouteRule]>,
     ) -> usize {
@@ -718,6 +827,26 @@ impl EventRouter {
                             let index = table.u32_index_mut(rule.field_offset);
                             for &block_id in block_ids {
                                 index.insert(block_id, route_id_u32);
+                            }
+                        }
+                    }
+                    EVENT_MATCH_MOB_TAG_AT_U32 => {
+                        if (rule.field_offset as usize) + 4 <= msg_size
+                            && let Some(species_ids) = mob_tags.get(&rule.match_value)
+                        {
+                            let index = table.u32_index_mut(rule.field_offset);
+                            for &species_id in species_ids {
+                                index.insert(species_id, route_id_u32);
+                            }
+                        }
+                    }
+                    EVENT_MATCH_STRUCTURE_TAG_AT_U32 => {
+                        if (rule.field_offset as usize) + 4 <= msg_size
+                            && let Some(structure_ids) = structure_tags.get(&rule.match_value)
+                        {
+                            let index = table.u32_index_mut(rule.field_offset);
+                            for &structure_id in structure_ids {
+                                index.insert(structure_id, route_id_u32);
                             }
                         }
                     }
@@ -911,6 +1040,12 @@ pub struct BlockNameLookup(pub Arc<HashMap<String, u32>>);
 pub struct BlockTagLookup(pub Arc<HashMap<u64, Vec<u32>>>);
 
 #[derive(Resource, Clone, Default)]
+pub struct MobTagLookup(pub Arc<HashMap<u64, Vec<u32>>>);
+
+#[derive(Resource, Clone, Default)]
+pub struct StructureTagLookup(pub Arc<HashMap<u64, Vec<u32>>>);
+
+#[derive(Resource, Clone, Default)]
 pub struct StructureNameLookup(pub Arc<HashMap<String, u32>>);
 
 #[derive(Clone, Debug)]
@@ -958,6 +1093,21 @@ struct PendingEventRouteDecl {
     rules: Vec<EventRouteRule>,
 }
 
+#[derive(Clone, Debug)]
+struct PendingEditGuardDecl {
+    guard_id: u32,
+    event_kind: u32,
+    rules: Vec<EventRouteRule>,
+}
+
+struct RegisteredEditGuard {
+    mod_arc: Arc<Mutex<WasmModInstance>>,
+    guard_id: u32,
+    event_kind: u32,
+    wildcard: bool,
+    block_ids: HashSet<u32>,
+}
+
 struct WasmEcsHostState {
     module_label: Arc<str>,
     limits: StoreLimits,
@@ -966,16 +1116,28 @@ struct WasmEcsHostState {
     pending_messages: Vec<PendingMessageDecl>,
     pending_systems: Vec<PendingSystemDecl>,
     pending_event_routes: HashMap<u32, PendingEventRouteDecl>,
+    pending_edit_guards: Vec<PendingEditGuardDecl>,
+    pending_chunk_tickers: Vec<vox_mod_abi::ChunkTickerDesc>,
     local_to_global_component: HashMap<u32, RegisteredComponent>,
     local_to_global_message: HashMap<u32, u32>,
     flushed_cmd_bytes: Vec<u8>,
     queued_voxel_edits: Vec<([i32; 3], u32)>,
+    queued_radial_impulses: Vec<crate::ecs::PendingRadialImpulse>,
+    queued_detonations: Vec<crate::voxel_explosion::ExplosionRequest>,
+    queued_structure_spawns: Vec<crate::ecs::PendingStructureSpawn>,
+    queued_nav_requests: Vec<crate::ecs::PendingNavRequest>,
+    queued_nav_reservations: Vec<crate::ecs::PendingNavReservation>,
+    queued_nav_releases: Vec<u64>,
     mirror: Option<Arc<RwLock<MirrorManager>>>,
     block_names: Arc<HashMap<String, u32>>,
     block_tags: Arc<HashMap<u64, Vec<u32>>>,
+    mob_tags: Arc<HashMap<u64, Vec<u32>>>,
+    structure_tags: Arc<HashMap<u64, Vec<u32>>>,
     structure_names: Arc<HashMap<String, u32>>,
     voxel_entity_snapshot: Option<*const VoxelEntityIndex>,
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
+    spatial_grid_snapshot: Option<*const crate::spatial_index::SpatialEntityGrid>,
+    world_conditions_snapshot: Option<*const crate::world_conditions::WorldConditionCatalog>,
     init_error: Option<String>,
 }
 
@@ -989,6 +1151,7 @@ pub struct WasmModInstance {
     store: Store<WasmEcsHostState>,
     memory: Memory,
     run_system: TypedFunc<(u32, u32), u32>,
+    eval_guard: Option<TypedFunc<(u32, u32, u32), u64>>,
     scratch_ptr: u32,
     scratch_cap: u32,
     cmd_ptr: u32,
@@ -1002,11 +1165,102 @@ pub struct WasmModInstance {
 pub struct WasmEcsManager {
     pub config: WasmEcsConfig,
     mods: Vec<Arc<Mutex<WasmModInstance>>>,
+    edit_guards: Vec<RegisteredEditGuard>,
 }
 
 impl WasmEcsManager {
     pub fn mod_count(&self) -> usize {
         self.mods.len()
+    }
+
+    pub fn eval_before_block_place(
+        &self,
+        event: vox_mod_abi::BeforeBlockPlaceEvent,
+    ) -> vox_mod_abi::EditGuardVerdict {
+        if self.edit_guards.is_empty()
+            || event.cause == vox_mod_abi::EDIT_CAUSE_EXPLOSION
+            || event.cause == vox_mod_abi::EDIT_CAUSE_STRUCTURE
+        {
+            return vox_mod_abi::EditGuardVerdict::allow();
+        }
+        self.eval_guard_event(
+            vox_mod_abi::GUARD_EVENT_BEFORE_BLOCK_PLACE,
+            event.placed_block_id,
+            bytemuck::bytes_of(&event),
+        )
+    }
+
+    pub fn eval_before_block_break(
+        &self,
+        event: vox_mod_abi::BeforeBlockBreakEvent,
+    ) -> vox_mod_abi::EditGuardVerdict {
+        if self.edit_guards.is_empty()
+            || event.cause == vox_mod_abi::EDIT_CAUSE_EXPLOSION
+            || event.cause == vox_mod_abi::EDIT_CAUSE_STRUCTURE
+        {
+            return vox_mod_abi::EditGuardVerdict::allow();
+        }
+        self.eval_guard_event(
+            vox_mod_abi::GUARD_EVENT_BEFORE_BLOCK_BREAK,
+            event.target_block_id,
+            bytemuck::bytes_of(&event),
+        )
+    }
+
+    fn eval_guard_event(
+        &self,
+        event_kind: u32,
+        target_block_id: u32,
+        payload: &[u8],
+    ) -> vox_mod_abi::EditGuardVerdict {
+        let mut final_verdict = vox_mod_abi::EditGuardVerdict::allow();
+        for guard in &self.edit_guards {
+            if guard.event_kind != event_kind {
+                continue;
+            }
+            if !guard.wildcard && !guard.block_ids.contains(&target_block_id) {
+                continue;
+            }
+            let mut instance = guard.mod_arc.lock();
+            if instance.quarantined {
+                continue;
+            }
+            let Some(eval_fn) = instance.eval_guard.clone() else {
+                continue;
+            };
+            let ptr = instance.event_ptr as usize;
+            let cap = instance.event_cap as usize;
+            if payload.len() > cap {
+                continue;
+            }
+            {
+                let WasmModInstance { store, memory, .. } = &mut *instance;
+                let mem = memory.data_mut(&mut *store);
+                if ptr + payload.len() > mem.len() {
+                    continue;
+                }
+                mem[ptr..ptr + payload.len()].copy_from_slice(payload);
+            }
+            let _ = instance.store.set_fuel(MAX_GUARD_FUEL_PER_CALL);
+            let event_ptr = instance.event_ptr;
+            match eval_fn.call(&mut instance.store, (guard.guard_id, event_ptr, payload.len() as u32)) {
+                Ok(packed) => {
+                    let verdict = vox_mod_abi::EditGuardVerdict::unpack_u64(packed);
+                    if verdict.action != vox_mod_abi::GUARD_ALLOW {
+                        final_verdict = verdict;
+                        if verdict.action == vox_mod_abi::GUARD_DENY
+                            || verdict.action == vox_mod_abi::GUARD_PLACE_AND_BREAK
+                        {
+                            return final_verdict;
+                        }
+                    }
+                }
+                Err(error) => {
+                    quarantine_mod(&mut instance, guard.guard_id, &error.to_string());
+                }
+            }
+        }
+        final_verdict
     }
 
     pub fn is_quarantined(&self, index: usize) -> bool {
@@ -1065,6 +1319,14 @@ impl WasmEcsManager {
             .get_resource::<BlockTagLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
             .unwrap_or_default();
+        let mob_tags = world
+            .get_resource::<MobTagLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
+        let structure_tags = world
+            .get_resource::<StructureTagLookup>()
+            .map(|lookup| Arc::clone(&lookup.0))
+            .unwrap_or_default();
         let structure_names = world
             .get_resource::<StructureNameLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
@@ -1082,16 +1344,28 @@ impl WasmEcsManager {
             pending_messages: Vec::new(),
             pending_systems: Vec::new(),
             pending_event_routes: HashMap::new(),
+            pending_edit_guards: Vec::new(),
+            pending_chunk_tickers: Vec::new(),
             local_to_global_component: HashMap::new(),
             local_to_global_message: HashMap::new(),
             flushed_cmd_bytes: Vec::new(),
             queued_voxel_edits: Vec::new(),
+            queued_radial_impulses: Vec::new(),
+            queued_detonations: Vec::new(),
+            queued_structure_spawns: Vec::new(),
+            queued_nav_requests: Vec::new(),
+            queued_nav_reservations: Vec::new(),
+            queued_nav_releases: Vec::new(),
             mirror,
             block_names,
             block_tags,
+            mob_tags,
+            structure_tags,
             structure_names,
             voxel_entity_snapshot: None,
             structure_entity_snapshot: None,
+            spatial_grid_snapshot: None,
+            world_conditions_snapshot: None,
             init_error: None,
         };
 
@@ -1188,6 +1462,9 @@ impl WasmEcsManager {
                 export: "mod_run_system",
                 details: error.to_string(),
             })?;
+        let eval_guard = instance
+            .get_typed_func::<(u32, u32, u32), u64>(&mut store, "mod_eval_guard")
+            .ok();
 
         mod_init
             .call(&mut store, ())
@@ -1209,7 +1486,11 @@ impl WasmEcsManager {
         let pending_messages = store.data().pending_messages.clone();
         let pending_systems = store.data().pending_systems.clone();
         let pending_event_routes = store.data().pending_event_routes.clone();
+        let pending_edit_guards = store.data().pending_edit_guards.clone();
+        let pending_chunk_tickers = store.data().pending_chunk_tickers.clone();
         let block_tags_snapshot = Arc::clone(&store.data().block_tags);
+        let mob_tags_snapshot = Arc::clone(&store.data().mob_tags);
+        let structure_tags_snapshot = Arc::clone(&store.data().structure_tags);
 
         if world.get_resource::<ComponentRegistry>().is_none() {
             let registry = ComponentRegistry::with_native_components(world);
@@ -1265,6 +1546,7 @@ impl WasmEcsManager {
             store,
             memory,
             run_system,
+            eval_guard,
             scratch_ptr,
             scratch_cap,
             cmd_ptr,
@@ -1276,6 +1558,46 @@ impl WasmEcsManager {
 
         let mod_index = self.mods.len();
         self.mods.push(Arc::clone(&mod_arc));
+
+        for guard_decl in pending_edit_guards {
+            let mut block_ids = HashSet::new();
+            let mut wildcard = guard_decl.rules.is_empty();
+            for rule in &guard_decl.rules {
+                match rule.match_kind {
+                    EVENT_MATCH_ANY => wildcard = true,
+                    EVENT_MATCH_FIELD_U32 => {
+                        let id = rule.match_value as u32;
+                        if id != INVALID_BLOCK_ID {
+                            block_ids.insert(id);
+                        }
+                    }
+                    EVENT_MATCH_BLOCK_TAG_AT_U32 => {
+                        if let Some(list) = block_tags_snapshot.get(&rule.match_value) {
+                            for &id in list {
+                                block_ids.insert(id);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.edit_guards.push(RegisteredEditGuard {
+                mod_arc: Arc::clone(&mod_arc),
+                guard_id: guard_decl.guard_id,
+                event_kind: guard_decl.event_kind,
+                wildcard,
+                block_ids,
+            });
+        }
+
+        if !pending_chunk_tickers.is_empty()
+            && let Some(mut ticker_registry) =
+                world.get_resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>()
+        {
+            for desc in pending_chunk_tickers {
+                ticker_registry.register_ticker(desc);
+            }
+        }
 
         let system_count = pending_systems.len();
         let mut routed_count = 0usize;
@@ -1337,6 +1659,8 @@ impl WasmEcsManager {
                             &local_to_global_message,
                             &local_to_global_component,
                             &block_tags_snapshot,
+                            &mob_tags_snapshot,
+                            &structure_tags_snapshot,
                             flags,
                             rules,
                         )
@@ -1409,6 +1733,8 @@ fn schedule_dynamic_system(
             Res<'static, ComponentRegistry>,
             Option<Res<'static, VoxelEntityIndex>>,
             Option<Res<'static, StructureEntityIndex>>,
+            Option<Res<'static, crate::spatial_index::SpatialEntityGrid>>,
+            Option<Res<'static, crate::world_conditions::WorldConditionCatalog>>,
             Local<'static, HostBatchScratch>,
         );
         let state: SystemState<DynamicSystemParams> = (
@@ -1440,6 +1766,8 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -1452,6 +1780,8 @@ fn schedule_dynamic_system(
                   registry: Res<ComponentRegistry>,
                   voxel_index: Option<Res<VoxelEntityIndex>>,
                   structure_index: Option<Res<StructureEntityIndex>>,
+                  spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
+                  world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
                   mut scratch: Local<HostBatchScratch>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
@@ -1514,6 +1844,15 @@ fn schedule_dynamic_system(
                         let ptr: *const StructureEntityIndex = &**sidx;
                         instance.store.data_mut().structure_entity_snapshot = Some(ptr);
                     }
+                    if let Some(ref grid) = spatial_grid {
+                        let ptr: *const crate::spatial_index::SpatialEntityGrid = &**grid;
+                        instance.store.data_mut().spatial_grid_snapshot = Some(ptr);
+                    }
+                    if let Some(ref conditions) = world_conditions {
+                        let ptr: *const crate::world_conditions::WorldConditionCatalog =
+                            &**conditions;
+                        instance.store.data_mut().world_conditions_snapshot = Some(ptr);
+                    }
 
                     let _ = instance.store.set_fuel(fuel_per_tick);
                     let run_result = {
@@ -1525,6 +1864,8 @@ fn schedule_dynamic_system(
 
                     instance.store.data_mut().voxel_entity_snapshot = None;
                     instance.store.data_mut().structure_entity_snapshot = None;
+                    instance.store.data_mut().spatial_grid_snapshot = None;
+                    instance.store.data_mut().world_conditions_snapshot = None;
 
                     match run_result {
                         Ok(cmd_len) => {
@@ -1569,7 +1910,9 @@ fn schedule_dynamic_system(
                   mut pending_world: ResMut<PendingWorldCommands>,
                   registry: Res<ComponentRegistry>,
                   voxel_index: Option<Res<VoxelEntityIndex>>,
-                  structure_index: Option<Res<StructureEntityIndex>>| {
+                  structure_index: Option<Res<StructureEntityIndex>>,
+                  spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
+                  world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
                     if reactive_only && !event_router.has_pending(route_id) {
@@ -1614,6 +1957,14 @@ fn schedule_dynamic_system(
                     let ptr: *const StructureEntityIndex = &**sidx;
                     instance.store.data_mut().structure_entity_snapshot = Some(ptr);
                 }
+                if let Some(ref grid) = spatial_grid {
+                    let ptr: *const crate::spatial_index::SpatialEntityGrid = &**grid;
+                    instance.store.data_mut().spatial_grid_snapshot = Some(ptr);
+                }
+                if let Some(ref conditions) = world_conditions {
+                    let ptr: *const crate::world_conditions::WorldConditionCatalog = &**conditions;
+                    instance.store.data_mut().world_conditions_snapshot = Some(ptr);
+                }
 
                 let _ = instance.store.set_fuel(fuel_per_tick);
                 let run_result = {
@@ -1624,6 +1975,8 @@ fn schedule_dynamic_system(
                 };
                 instance.store.data_mut().voxel_entity_snapshot = None;
                 instance.store.data_mut().structure_entity_snapshot = None;
+                instance.store.data_mut().spatial_grid_snapshot = None;
+                instance.store.data_mut().world_conditions_snapshot = None;
 
                 match run_result {
                     Ok(cmd_len) => {
@@ -1876,7 +2229,33 @@ fn drain_guest_commands(
     let mut voxel_edits = std::mem::take(&mut instance.store.data_mut().queued_voxel_edits);
     if !voxel_edits.is_empty() {
         voxel_edits.truncate(MAX_VOXEL_MUTATIONS_PER_TICK);
-        pending_world.block_edit_requests.extend(voxel_edits);
+        for (coord, block_id) in voxel_edits {
+            pending_world.push_block_edit(coord, block_id, vox_mod_abi::EDIT_CAUSE_SCRIPT);
+        }
+    }
+    let radial_impulses = std::mem::take(&mut instance.store.data_mut().queued_radial_impulses);
+    if !radial_impulses.is_empty() {
+        pending_world.radial_impulses.extend(radial_impulses);
+    }
+    let detonations = std::mem::take(&mut instance.store.data_mut().queued_detonations);
+    if !detonations.is_empty() {
+        pending_world.detonations.extend(detonations);
+    }
+    let structure_spawns = std::mem::take(&mut instance.store.data_mut().queued_structure_spawns);
+    if !structure_spawns.is_empty() {
+        pending_world.structure_spawns.extend(structure_spawns);
+    }
+    let nav_requests = std::mem::take(&mut instance.store.data_mut().queued_nav_requests);
+    if !nav_requests.is_empty() {
+        pending_world.nav_requests.extend(nav_requests);
+    }
+    let nav_reservations = std::mem::take(&mut instance.store.data_mut().queued_nav_reservations);
+    if !nav_reservations.is_empty() {
+        pending_world.nav_reservations.extend(nav_reservations);
+    }
+    let nav_releases = std::mem::take(&mut instance.store.data_mut().queued_nav_releases);
+    if !nav_releases.is_empty() {
+        pending_world.nav_releases.extend(nav_releases);
     }
 
     let mut flushed = std::mem::take(&mut instance.store.data_mut().flushed_cmd_bytes);
@@ -1953,10 +2332,11 @@ fn drain_guest_commands(
                 if payload.len() == size_of::<VoxelCoordBatchEntry>() {
                     let entry: VoxelCoordBatchEntry = bytemuck::pod_read_unaligned(payload);
                     if pending_world.block_edit_requests.len() < MAX_VOXEL_MUTATIONS_PER_TICK {
-                        pending_world.block_edit_requests.push((
+                        pending_world.push_block_edit(
                             [entry.x, entry.y, entry.z],
                             header.component_or_message_handle,
-                        ));
+                            vox_mod_abi::EDIT_CAUSE_SCRIPT,
+                        );
                     }
                 }
             }
@@ -2548,6 +2928,852 @@ fn register_ecs_host_functions(
 
     linker.func_wrap(
         "engine",
+        "voxel_block_has_tag",
+        |caller: Caller<'_, WasmEcsHostState>, block_id: u32, tag_hash: u64| -> u32 {
+            let has_tag = caller
+                .data()
+                .block_tags
+                .get(&tag_hash)
+                .is_some_and(|list| list.binary_search(&block_id).is_ok());
+            u32::from(has_tag)
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_find_nearest_with_tag",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         x: i32,
+         y: i32,
+         z: i32,
+         radius_xz: i32,
+         radius_y: i32,
+         tag_hash: u64,
+         clearance_height: i32,
+         out_coord_ptr: u32|
+         -> u32 {
+            let rxz = radius_xz.clamp(0, 24);
+            let ry = radius_y.clamp(0, 12);
+            let clearance = clearance_height.clamp(0, 4);
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let Some(tag_blocks) = caller.data().block_tags.get(&tag_hash).cloned() else {
+                return 0;
+            };
+            if tag_blocks.is_empty() {
+                return 0;
+            }
+            let found = {
+                let guard = mirror.read();
+                let mut best: Option<(i32, [i32; 3])> = None;
+                for dx in -rxz..=rxz {
+                    for dz in -rxz..=rxz {
+                        for dy in -ry..=ry {
+                            let coord = [x + dx, y + dy, z + dz];
+                            let Some(sample) = guard.voxel_get(coord) else {
+                                continue;
+                            };
+                            if tag_blocks.binary_search(&u32::from(sample.block_id)).is_err() {
+                                continue;
+                            }
+                            let mut clear = true;
+                            for step in 1..=clearance {
+                                let above = [coord[0], coord[1] + step, coord[2]];
+                                if guard
+                                    .voxel_get(above)
+                                    .is_none_or(|sample| sample.solid)
+                                {
+                                    clear = false;
+                                    break;
+                                }
+                            }
+                            if !clear {
+                                continue;
+                            }
+                            let dist_sq = dx * dx + dy * dy + dz * dz;
+                            if best.is_none_or(|(best_sq, _)| dist_sq < best_sq) {
+                                best = Some((dist_sq, coord));
+                            }
+                        }
+                    }
+                }
+                best.map(|(_, coord)| coord)
+            };
+            let Some(coord) = found else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let start = out_coord_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + 12 > mem.len() {
+                return 0;
+            }
+            mem[start..start + 12].copy_from_slice(bytemuck::bytes_of(&coord));
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_count_with_tag_in_box",
+        |caller: Caller<'_, WasmEcsHostState>,
+         min_x: i32,
+         min_y: i32,
+         min_z: i32,
+         max_x: i32,
+         max_y: i32,
+         max_z: i32,
+         tag_hash: u64|
+         -> u32 {
+            let (lx, hx) = (min_x.min(max_x), min_x.max(max_x));
+            let (ly, hy) = (min_y.min(max_y), min_y.max(max_y));
+            let (lz, hz) = (min_z.min(max_z), min_z.max(max_z));
+            let volume = (hx - lx + 1).max(0) as u64
+                * (hy - ly + 1).max(0) as u64
+                * (hz - lz + 1).max(0) as u64;
+            if volume == 0 || volume > 4_096 {
+                return 0;
+            }
+            let Some(mirror) = caller.data().mirror.as_ref() else {
+                return 0;
+            };
+            let Some(tag_blocks) = caller.data().block_tags.get(&tag_hash) else {
+                return 0;
+            };
+            let guard = mirror.read();
+            let mut count = 0u32;
+            for x in lx..=hx {
+                for y in ly..=hy {
+                    for z in lz..=hz {
+                        if let Some(sample) = guard.voxel_get([x, y, z])
+                            && tag_blocks.binary_search(&u32::from(sample.block_id)).is_ok()
+                        {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            count
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_check_clearance",
+        |caller: Caller<'_, WasmEcsHostState>,
+         x: i32,
+         y: i32,
+         z: i32,
+         size_x: i32,
+         size_y: i32,
+         size_z: i32,
+         replaceable_tag_hash: u64|
+         -> u32 {
+            if size_x <= 0 || size_y <= 0 || size_z <= 0 {
+                return 0;
+            }
+            let volume = size_x as u64 * size_y as u64 * size_z as u64;
+            if volume > 4_096 {
+                return 0;
+            }
+            let Some(mirror) = caller.data().mirror.as_ref() else {
+                return 0;
+            };
+            let replaceable = if replaceable_tag_hash != 0 {
+                caller.data().block_tags.get(&replaceable_tag_hash)
+            } else {
+                None
+            };
+            let guard = mirror.read();
+            for dx in 0..size_x {
+                for dy in 0..size_y {
+                    for dz in 0..size_z {
+                        let Some(sample) = guard.voxel_get([x + dx, y + dy, z + dz]) else {
+                            return 0;
+                        };
+                        let block_id = u32::from(sample.block_id);
+                        if block_id == 0 {
+                            continue;
+                        }
+                        let is_replaceable = replaceable
+                            .is_some_and(|list| list.binary_search(&block_id).is_ok());
+                        if !is_replaceable {
+                            return 0;
+                        }
+                    }
+                }
+            }
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_raycast",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         origin_ptr: u32,
+         dir_ptr: u32,
+         max_distance: f32,
+         out_hit_ptr: u32|
+         -> u32 {
+            let clamped_dist = max_distance.clamp(0.0, 64.0);
+            if clamped_dist <= 0.0 {
+                return 0;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let (origin, dir) = {
+                let data = memory.data(&caller);
+                let Some(o_slice) = data.get(origin_ptr as usize..origin_ptr as usize + 12) else {
+                    return 0;
+                };
+                let Some(d_slice) = data.get(dir_ptr as usize..dir_ptr as usize + 12) else {
+                    return 0;
+                };
+                let origin: [f32; 3] = bytemuck::pod_read_unaligned(o_slice);
+                let dir: [f32; 3] = bytemuck::pod_read_unaligned(d_slice);
+                (origin, dir)
+            };
+            let hit = {
+                let guard = mirror.read();
+                raycast_mirror_dda(&guard, origin, dir, clamped_dist)
+            };
+            let Some(hit) = hit else {
+                return 0;
+            };
+            let start = out_hit_ptr as usize;
+            let bytes = bytemuck::bytes_of(&hit);
+            let mem = memory.data_mut(&mut caller);
+            if start + bytes.len() > mem.len() {
+                return 0;
+            }
+            mem[start..start + bytes.len()].copy_from_slice(bytes);
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_bfs_connected",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         x: i32,
+         y: i32,
+         z: i32,
+         max_nodes: u32,
+         filter_kind: u32,
+         filter_value: u64,
+         out_coords_ptr: u32,
+         out_capacity: u32|
+         -> u32 {
+            let cap = (max_nodes.min(out_capacity) as usize).min(256);
+            if cap == 0 {
+                return 0;
+            }
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let tag_blocks = if filter_kind == vox_mod_abi::BFS_FILTER_BLOCK_TAG {
+                caller.data().block_tags.get(&filter_value).cloned()
+            } else {
+                None
+            };
+            let visited = {
+                let guard = mirror.read();
+                let origin = [x, y, z];
+                let Some(origin_sample) = guard.voxel_get(origin) else {
+                    return 0;
+                };
+                let origin_block = u32::from(origin_sample.block_id);
+                let matches = |block_id: u32| match filter_kind {
+                    vox_mod_abi::BFS_FILTER_SAME_BLOCK => block_id != 0 && block_id == origin_block,
+                    vox_mod_abi::BFS_FILTER_BLOCK_ID => block_id == filter_value as u32,
+                    vox_mod_abi::BFS_FILTER_BLOCK_TAG => tag_blocks
+                        .as_ref()
+                        .is_some_and(|list| list.binary_search(&block_id).is_ok()),
+                    _ => false,
+                };
+                if !matches(origin_block) {
+                    Vec::new()
+                } else {
+                    let mut queue = std::collections::VecDeque::new();
+                    let mut seen = HashSet::new();
+                    let mut out = Vec::with_capacity(cap.min(64));
+                    queue.push_back(origin);
+                    seen.insert(origin);
+                    while let Some(coord) = queue.pop_front() {
+                        if out.len() >= cap {
+                            break;
+                        }
+                        out.push(VoxelCoordBatchEntry {
+                            x: coord[0],
+                            y: coord[1],
+                            z: coord[2],
+                            padding: 0,
+                        });
+                        for offset in crate::voxel_types::NEIGHBOR_OFFSETS {
+                            let next = [
+                                coord[0] + offset[0],
+                                coord[1] + offset[1],
+                                coord[2] + offset[2],
+                            ];
+                            if seen.contains(&next) {
+                                continue;
+                            }
+                            if let Some(sample) = guard.voxel_get(next)
+                                && matches(u32::from(sample.block_id))
+                            {
+                                seen.insert(next);
+                                queue.push_back(next);
+                            }
+                        }
+                    }
+                    out
+                }
+            };
+            if visited.is_empty() {
+                return 0;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let byte_len = visited.len() * size_of::<VoxelCoordBatchEntry>();
+            let start = out_coords_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + byte_len > mem.len() {
+                return 0;
+            }
+            for (index, entry) in visited.iter().enumerate() {
+                let offset = start + index * size_of::<VoxelCoordBatchEntry>();
+                mem[offset..offset + size_of::<VoxelCoordBatchEntry>()]
+                    .copy_from_slice(bytemuck::bytes_of(entry));
+            }
+            visited.len() as u32
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "spatial_query_entities_in_sphere",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         center_ptr: u32,
+         radius: f32,
+         filter_kind: u32,
+         filter_value: u64,
+         out_hits_ptr: u32,
+         out_capacity: u32|
+         -> u32 {
+            let max_out = (out_capacity as usize).min(64);
+            let clamped_radius = radius.clamp(0.0, 64.0);
+            if max_out == 0 || clamped_radius <= 0.0 {
+                return 0;
+            }
+            let Some(grid_ptr) = caller.data().spatial_grid_snapshot else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let center: [f32; 3] = {
+                let Some(slice) = memory
+                    .data(&caller)
+                    .get(center_ptr as usize..center_ptr as usize + 12)
+                else {
+                    return 0;
+                };
+                bytemuck::pod_read_unaligned(slice)
+            };
+            let hits = unsafe { &*grid_ptr }.query_sphere(
+                glam::Vec3::from_array(center),
+                clamped_radius,
+                crate::spatial_index::SpatialEntityFilter {
+                    kind: filter_kind,
+                    value: filter_value,
+                },
+                max_out,
+            );
+            if hits.is_empty() {
+                return 0;
+            }
+            let stride = size_of::<vox_mod_abi::SpatialEntityHit>();
+            let start = out_hits_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + hits.len() * stride > mem.len() {
+                return 0;
+            }
+            for (index, hit) in hits.iter().enumerate() {
+                let offset = start + index * stride;
+                mem[offset..offset + stride].copy_from_slice(bytemuck::bytes_of(hit));
+            }
+            hits.len() as u32
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "spatial_find_nearest_entity",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         center_ptr: u32,
+         radius: f32,
+         filter_kind: u32,
+         filter_value: u64,
+         out_hit_ptr: u32|
+         -> u32 {
+            let clamped_radius = radius.clamp(0.0, 64.0);
+            if clamped_radius <= 0.0 {
+                return 0;
+            }
+            let Some(grid_ptr) = caller.data().spatial_grid_snapshot else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let center: [f32; 3] = {
+                let Some(slice) = memory
+                    .data(&caller)
+                    .get(center_ptr as usize..center_ptr as usize + 12)
+                else {
+                    return 0;
+                };
+                bytemuck::pod_read_unaligned(slice)
+            };
+            let Some(hit) = unsafe { &*grid_ptr }.find_nearest(
+                glam::Vec3::from_array(center),
+                clamped_radius,
+                crate::spatial_index::SpatialEntityFilter {
+                    kind: filter_kind,
+                    value: filter_value,
+                },
+            ) else {
+                return 0;
+            };
+            let bytes = bytemuck::bytes_of(&hit);
+            let start = out_hit_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + bytes.len() > mem.len() {
+                return 0;
+            }
+            mem[start..start + bytes.len()].copy_from_slice(bytes);
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "spatial_apply_radial_impulse",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         center_ptr: u32,
+         radius: f32,
+         impulse: f32,
+         damage: f32|
+         -> u32 {
+            let clamped_radius = radius.clamp(0.0, 64.0);
+            if clamped_radius <= 0.0 {
+                return 0;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let center: [f32; 3] = {
+                let Some(slice) = memory
+                    .data(&caller)
+                    .get(center_ptr as usize..center_ptr as usize + 12)
+                else {
+                    return 0;
+                };
+                bytemuck::pod_read_unaligned(slice)
+            };
+            let queue = &mut caller.data_mut().queued_radial_impulses;
+            if queue.len() >= 64 {
+                return 0;
+            }
+            queue.push(crate::ecs::PendingRadialImpulse {
+                center,
+                radius: clamped_radius,
+                impulse,
+                damage: damage.max(0.0),
+            });
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "nav_request_path",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         entity_bits: u64,
+         goal_x: i32,
+         goal_y: i32,
+         goal_z: i32,
+         max_step_up: i32,
+         max_safe_drop: i32|
+         -> u32 {
+            let queue = &mut caller.data_mut().queued_nav_requests;
+            if queue.len() >= 64 {
+                return 0;
+            }
+            queue.push(crate::ecs::PendingNavRequest {
+                entity_bits,
+                goal: [goal_x, goal_y, goal_z],
+                max_step_up: max_step_up.clamp(0, 4),
+                max_safe_drop: max_safe_drop.clamp(0, 8),
+            });
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "nav_compute_context_flee",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         origin_ptr: u32,
+         threat_ptr: u32,
+         max_safe_drop: i32,
+         out_dir_ptr: u32|
+         -> u32 {
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let (origin, threat): ([f32; 3], [f32; 3]) = {
+                let data = memory.data(&caller);
+                let (Some(o_slice), Some(t_slice)) = (
+                    data.get(origin_ptr as usize..origin_ptr as usize + 12),
+                    data.get(threat_ptr as usize..threat_ptr as usize + 12),
+                ) else {
+                    return 0;
+                };
+                (
+                    bytemuck::pod_read_unaligned(o_slice),
+                    bytemuck::pod_read_unaligned(t_slice),
+                )
+            };
+            let dir = {
+                let guard = mirror.read();
+                crate::mob_nav::compute_context_flee_2d(
+                    glam::Vec3::from_array(origin),
+                    glam::Vec3::from_array(threat),
+                    &guard,
+                    max_safe_drop.clamp(0, 8),
+                    &[],
+                    0.55,
+                )
+            };
+            let Some(out_slice) = memory
+                .data_mut(&mut caller)
+                .get_mut(out_dir_ptr as usize..out_dir_ptr as usize + 8)
+            else {
+                return 0;
+            };
+            out_slice.copy_from_slice(bytemuck::bytes_of(&dir));
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "nav_reserve_voxel",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         entity_bits: u64,
+         x: i32,
+         y: i32,
+         z: i32,
+         ttl_ticks: u64|
+         -> u32 {
+            let queue = &mut caller.data_mut().queued_nav_reservations;
+            if queue.len() >= 128 {
+                return 0;
+            }
+            queue.push(crate::ecs::PendingNavReservation {
+                entity_bits,
+                voxel: [x, y, z],
+                ttl_ticks: ttl_ticks.clamp(1, 3600),
+            });
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "nav_release_reservations",
+        |mut caller: Caller<'_, WasmEcsHostState>, entity_bits: u64| {
+            let queue = &mut caller.data_mut().queued_nav_releases;
+            if queue.len() < 128 {
+                queue.push(entity_bits);
+            }
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_spawn_structure",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         structure_id: u32,
+         anchor_x: i32,
+         anchor_y: i32,
+         anchor_z: i32,
+         rotation_yaw: u32,
+         replaceable_tag_hash: u64|
+         -> u32 {
+            let queue = &mut caller.data_mut().queued_structure_spawns;
+            if queue.len() >= 16 {
+                return 0;
+            }
+            queue.push(crate::ecs::PendingStructureSpawn {
+                structure_id,
+                anchor: [anchor_x, anchor_y, anchor_z],
+                rotation_yaw: rotation_yaw & 3,
+                instance_seed: ((anchor_x as u32).wrapping_mul(73856093))
+                    ^ ((anchor_y as u32).wrapping_mul(19349663))
+                    ^ ((anchor_z as u32).wrapping_mul(83492791)),
+                replaceable_tag_hash,
+                require_clearance: true,
+                cause: vox_mod_abi::EDIT_CAUSE_STRUCTURE,
+            });
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_detonate",
+        |mut caller: Caller<'_, WasmEcsHostState>, params_ptr: u32| -> u32 {
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let params: vox_mod_abi::AbiExplosiveParams = {
+                let Some(slice) = memory
+                    .data(&caller)
+                    .get(params_ptr as usize..params_ptr as usize + size_of::<vox_mod_abi::AbiExplosiveParams>())
+                else {
+                    return 0;
+                };
+                bytemuck::pod_read_unaligned(slice)
+            };
+            let queue = &mut caller.data_mut().queued_detonations;
+            if queue.len() >= 16 {
+                return 0;
+            }
+            queue.push(crate::voxel_explosion::ExplosionRequest {
+                center: params.center,
+                power: params.power.clamp(0.0, 32.0),
+                radius: params.radius.clamp(0.0, 24.0),
+                knockback_impulse: params.knockback_impulse,
+                entity_damage: params.entity_damage.max(0.0),
+                delay_ticks: 0,
+                break_blocks: true,
+            });
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "world_eval_condition",
+        |caller: Caller<'_, WasmEcsHostState>, x: i32, y: i32, z: i32, condition_id: u32| -> u32 {
+            let Some(cond_ptr) = caller.data().world_conditions_snapshot else {
+                return 0;
+            };
+            let Some(mirror) = caller.data().mirror.as_ref() else {
+                return 0;
+            };
+            let catalog = unsafe { &*cond_ptr };
+            let guard = mirror.read();
+            u32::from(catalog.evaluate(condition_id, [x, y, z], &guard, &caller.data().block_tags))
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "register_edit_guard",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         guard_id: u32,
+         event_kind: u32,
+         rules_ptr: u32,
+         rules_len: u32| {
+            let mut rules = Vec::new();
+            if rules_len > 0 && (rules_len as usize) <= MAX_EVENT_ROUTE_RULES
+                && let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory())
+            {
+                let start = rules_ptr as usize;
+                let byte_len = (rules_len as usize) * size_of::<EventRouteRule>();
+                if let Some(slice) = memory.data(&caller).get(start..start + byte_len) {
+                    for chunk in slice.chunks_exact(size_of::<EventRouteRule>()) {
+                        rules.push(bytemuck::pod_read_unaligned(chunk));
+                    }
+                }
+            }
+            if !caller.data().init_phase {
+                return;
+            }
+            caller.data_mut().pending_edit_guards.push(PendingEditGuardDecl {
+                guard_id,
+                event_kind,
+                rules,
+            });
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "register_chunk_ticker",
+        |mut caller: Caller<'_, WasmEcsHostState>, desc_ptr: u32| {
+            if !caller.data().init_phase {
+                return;
+            }
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return;
+            };
+            let start = desc_ptr as usize;
+            let len = size_of::<vox_mod_abi::ChunkTickerDesc>();
+            let Some(slice) = memory.data(&caller).get(start..start + len) else {
+                return;
+            };
+            let desc: vox_mod_abi::ChunkTickerDesc = bytemuck::pod_read_unaligned(slice);
+            caller.data_mut().pending_chunk_tickers.push(desc);
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "sampler_pick_surface_in_chunk",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         chunk_x: i32,
+         chunk_y: i32,
+         chunk_z: i32,
+         seed: u64,
+         out_ptr: u32|
+         -> u32 {
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let lx = (seed & 31) as u32;
+            let lz = ((seed >> 5) & 31) as u32;
+            let picked = {
+                let guard = mirror.read();
+                guard
+                    .height_get([chunk_x, chunk_y, chunk_z], lx, lz)
+                    .filter(|&y| y != crate::voxel_mirror::MIRROR_HEIGHT_EMPTY)
+                    .and_then(|top_y| {
+                        let coord = [
+                            chunk_x * crate::voxel_types::CHUNK_SIZE + lx as i32,
+                            chunk_y * crate::voxel_types::CHUNK_SIZE + top_y as i32,
+                            chunk_z * crate::voxel_types::CHUNK_SIZE + lz as i32,
+                        ];
+                        guard
+                            .voxel_get(coord)
+                            .map(|sample| [coord[0], coord[1], coord[2], sample.block_id as i32])
+                    })
+            };
+            let Some(result) = picked else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let start = out_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + 16 > mem.len() {
+                return 0;
+            }
+            mem[start..start + 16].copy_from_slice(bytemuck::bytes_of(&result));
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "sampler_pick_entity_in_chunk",
+        |caller: Caller<'_, WasmEcsHostState>,
+         chunk_x: i32,
+         chunk_y: i32,
+         chunk_z: i32,
+         _filter_kind: u32,
+         _filter_value: u64,
+         seed: u64|
+         -> u64 {
+            let Some(grid_ptr) = caller.data().spatial_grid_snapshot else {
+                return INVALID_ENTITY_BITS;
+            };
+            let entries = unsafe { &*grid_ptr }.entities_in_chunk([chunk_x, chunk_y, chunk_z]);
+            if entries.is_empty() {
+                return INVALID_ENTITY_BITS;
+            }
+            entries[(seed as usize) % entries.len()].entity.to_bits()
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "sampler_pick_voxel_with_tag",
+        |mut caller: Caller<'_, WasmEcsHostState>,
+         chunk_x: i32,
+         chunk_y: i32,
+         chunk_z: i32,
+         tag_hash: u64,
+         max_tries: u32,
+         seed: u64,
+         out_coord_ptr: u32|
+         -> u32 {
+            let tries = max_tries.clamp(1, 64);
+            let Some(mirror) = caller.data().mirror.clone() else {
+                return 0;
+            };
+            let Some(tag_blocks) = caller.data().block_tags.get(&tag_hash).cloned() else {
+                return 0;
+            };
+            let found = {
+                let guard = mirror.read();
+                let mut state = seed.max(1);
+                let mut match_coord = None;
+                for _ in 0..tries {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    let lx = (state & 31) as i32;
+                    let ly = ((state >> 5) & 31) as i32;
+                    let lz = ((state >> 10) & 31) as i32;
+                    let coord = [
+                        chunk_x * crate::voxel_types::CHUNK_SIZE + lx,
+                        chunk_y * crate::voxel_types::CHUNK_SIZE + ly,
+                        chunk_z * crate::voxel_types::CHUNK_SIZE + lz,
+                    ];
+                    if let Some(sample) = guard.voxel_get(coord)
+                        && tag_blocks.binary_search(&u32::from(sample.block_id)).is_ok()
+                    {
+                        match_coord = Some(coord);
+                        break;
+                    }
+                }
+                match_coord
+            };
+            let Some(coord) = found else {
+                return 0;
+            };
+            let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                return 0;
+            };
+            let start = out_coord_ptr as usize;
+            let mem = memory.data_mut(&mut caller);
+            if start + 12 > mem.len() {
+                return 0;
+            }
+            mem[start..start + 12].copy_from_slice(bytemuck::bytes_of(&coord));
+            1
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
         "log_message",
         |mut caller: Caller<'_, WasmEcsHostState>, level: u32, msg_ptr: u32, msg_len: u32| {
             let Some(message) = read_guest_utf8(&mut caller, msg_ptr, msg_len, MAX_WASM_LOG_BYTES)
@@ -2564,6 +3790,101 @@ fn register_ecs_host_functions(
     )?;
 
     Ok(())
+}
+
+pub(crate) fn raycast_mirror_dda(
+    mirror: &MirrorManager,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    max_distance: f32,
+) -> Option<vox_mod_abi::VoxelRaycastHit> {
+    let dir_vec = glam::Vec3::from_array(direction);
+    let dir_len = dir_vec.length();
+    if dir_len <= 1e-6 {
+        return None;
+    }
+    let dir = (dir_vec / dir_len).to_array();
+    let mut voxel = [
+        origin[0].floor() as i32,
+        origin[1].floor() as i32,
+        origin[2].floor() as i32,
+    ];
+    let step = [
+        if dir[0] >= 0.0 { 1 } else { -1 },
+        if dir[1] >= 0.0 { 1 } else { -1 },
+        if dir[2] >= 0.0 { 1 } else { -1 },
+    ];
+    let t_delta = [
+        if dir[0].abs() > 1e-6 {
+            (1.0 / dir[0]).abs()
+        } else {
+            f32::INFINITY
+        },
+        if dir[1].abs() > 1e-6 {
+            (1.0 / dir[1]).abs()
+        } else {
+            f32::INFINITY
+        },
+        if dir[2].abs() > 1e-6 {
+            (1.0 / dir[2]).abs()
+        } else {
+            f32::INFINITY
+        },
+    ];
+    let mut t_max = [
+        if dir[0] > 1e-6 {
+            ((voxel[0] + 1) as f32 - origin[0]) / dir[0]
+        } else if dir[0] < -1e-6 {
+            (origin[0] - voxel[0] as f32) / -dir[0]
+        } else {
+            f32::INFINITY
+        },
+        if dir[1] > 1e-6 {
+            ((voxel[1] + 1) as f32 - origin[1]) / dir[1]
+        } else if dir[1] < -1e-6 {
+            (origin[1] - voxel[1] as f32) / -dir[1]
+        } else {
+            f32::INFINITY
+        },
+        if dir[2] > 1e-6 {
+            ((voxel[2] + 1) as f32 - origin[2]) / dir[2]
+        } else if dir[2] < -1e-6 {
+            (origin[2] - voxel[2] as f32) / -dir[2]
+        } else {
+            f32::INFINITY
+        },
+    ];
+    let mut normal = [0i32; 3];
+    let mut distance = 0.0f32;
+    while distance <= max_distance {
+        if let Some(sample) = mirror.voxel_get(voxel)
+            && sample.solid
+        {
+            return Some(vox_mod_abi::VoxelRaycastHit {
+                hit: 1,
+                voxel,
+                normal,
+                block_id: u32::from(sample.block_id),
+            });
+        }
+        if t_max[0] < t_max[1] && t_max[0] < t_max[2] {
+            distance = t_max[0];
+            t_max[0] += t_delta[0];
+            voxel[0] += step[0];
+            normal = [-step[0], 0, 0];
+        } else if t_max[1] < t_max[2] {
+            distance = t_max[1];
+            t_max[1] += t_delta[1];
+            voxel[1] += step[1];
+            normal = [0, -step[1], 0];
+        } else {
+            distance = t_max[2];
+            t_max[2] += t_delta[2];
+            voxel[2] += step[2];
+            normal = [0, 0, -step[2]];
+        }
+    }
+    None
 }
 
 fn read_guest_utf8(
@@ -3160,6 +4481,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             z: 10,
             old_block_id: 1,
             new_block_id: 0,
+            cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
+            flags: 0,
             reserved: 0,
         };
         world.resource_mut::<DynamicMessageBus>().push_current(
@@ -3211,6 +4534,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             &local_to_global_msg,
             &local_to_global_comp,
             &block_tags,
+            &HashMap::new(),
+            &HashMap::new(),
             EVENT_ROUTE_FLAG_REACTIVE_ONLY,
             Some(&rules),
         );
@@ -3226,6 +4551,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             &local_to_global_msg,
             &local_to_global_comp,
             &block_tags,
+            &HashMap::new(),
+            &HashMap::new(),
             EVENT_ROUTE_FLAG_REACTIVE_ONLY,
             Some(&unresolved_rules),
         );
@@ -3292,6 +4619,8 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
             &local_to_global_msg,
             &local_to_global_comp,
             &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
             EVENT_ROUTE_FLAG_REACTIVE_ONLY,
             Some(&rules),
         );
@@ -3300,5 +4629,257 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         bus.push_current(custom_msg, &target_entity.to_bits().to_le_bytes());
         router.route_entity_rules(&bus, &world);
         assert_eq!(router.inbox(route_id), &[1]);
+    }
+
+    #[test]
+    fn event_router_expands_mob_and_structure_tags() {
+        let mut bus = DynamicMessageBus::default();
+        let mob_msg = bus.register_or_resolve("test:mob_event", 8, 4).unwrap();
+        let struct_msg = bus.register_or_resolve("test:struct_event", 8, 4).unwrap();
+        let mut local_to_global_msg = HashMap::new();
+        local_to_global_msg.insert(1, mob_msg);
+        local_to_global_msg.insert(2, struct_msg);
+
+        let predator_hash = vox_mod_abi::fnv1a_64_hash(b"predator");
+        let tree_hash = vox_mod_abi::fnv1a_64_hash(b"tree");
+        let mut mob_tags = HashMap::new();
+        mob_tags.insert(predator_hash, vec![3]);
+        let mut structure_tags = HashMap::new();
+        structure_tags.insert(tree_hash, vec![5]);
+
+        let mut router = EventRouter::default();
+        let mob_route = router.register_system_routes(
+            &bus,
+            vec![(1, mob_msg)],
+            &local_to_global_msg,
+            &HashMap::new(),
+            &HashMap::new(),
+            &mob_tags,
+            &structure_tags,
+            EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            Some(&[EventRouteRule {
+                message_handle: 1,
+                match_kind: EVENT_MATCH_MOB_TAG_AT_U32,
+                field_offset: 0,
+                match_value: predator_hash,
+            }]),
+        );
+        let struct_route = router.register_system_routes(
+            &bus,
+            vec![(2, struct_msg)],
+            &local_to_global_msg,
+            &HashMap::new(),
+            &HashMap::new(),
+            &mob_tags,
+            &structure_tags,
+            EVENT_ROUTE_FLAG_REACTIVE_ONLY,
+            Some(&[EventRouteRule {
+                message_handle: 2,
+                match_kind: EVENT_MATCH_STRUCTURE_TAG_AT_U32,
+                field_offset: 0,
+                match_value: tree_hash,
+            }]),
+        );
+
+        assert!(router.has_routes_for_message(mob_msg));
+        assert!(router.has_routes_for_message(struct_msg));
+
+        bus.push_current(mob_msg, &2u32.to_le_bytes());
+        bus.push_current(mob_msg, &3u32.to_le_bytes());
+        bus.push_current(struct_msg, &5u32.to_le_bytes());
+        router.ensure_routed_from_bus(&bus);
+
+        assert_eq!(router.inbox(mob_route), &[1]);
+        assert_eq!(router.inbox(struct_route), &[2]);
+    }
+
+    #[test]
+    fn wasm_ecs_voxel_and_spatial_host_primitives_work() {
+        let soil_hash = vox_mod_abi::fnv1a_64_hash(b"soil") as i64;
+        let wat = format!(
+            r#"
+            (module
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (import "engine" "voxel_block_has_tag" (func $has_tag (param i32 i64) (result i32)))
+              (import "engine" "voxel_count_with_tag_in_box" (func $count_tag (param i32 i32 i32 i32 i32 i32 i64) (result i32)))
+              (import "engine" "voxel_check_clearance" (func $clearance (param i32 i32 i32 i32 i32 i32 i64) (result i32)))
+              (import "engine" "voxel_raycast" (func $raycast (param i32 i32 f32 i32) (result i32)))
+              (import "engine" "voxel_bfs_connected" (func $bfs (param i32 i32 i32 i32 i32 i64 i32 i32) (result i32)))
+              (import "engine" "spatial_query_entities_in_sphere" (func $query_sphere (param i32 f32 i32 i64 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                ;; origin (2.5, 2.5, 0.5) at 16384
+                (f32.store (i32.const 16384) (f32.const 2.5))
+                (f32.store (i32.const 16388) (f32.const 2.5))
+                (f32.store (i32.const 16392) (f32.const 0.5))
+                ;; dir (0.0, 0.0, 1.0) at 16400
+                (f32.store (i32.const 16400) (f32.const 0.0))
+                (f32.store (i32.const 16404) (f32.const 0.0))
+                (f32.store (i32.const 16408) (f32.const 1.0))
+
+                (i32.store (i32.const 16640) (call $has_tag (i32.const 2) (i64.const {soil_hash})))
+                (i32.store (i32.const 16644) (call $count_tag (i32.const 1) (i32.const 2) (i32.const 2) (i32.const 4) (i32.const 2) (i32.const 2) (i64.const {soil_hash})))
+                (i32.store (i32.const 16648) (call $clearance (i32.const 2) (i32.const 3) (i32.const 2) (i32.const 2) (i32.const 2) (i32.const 2) (i64.const 0)))
+                (i32.store (i32.const 16652) (call $raycast (i32.const 16384) (i32.const 16400) (f32.const 10.0) (i32.const 16416)))
+                (i32.store (i32.const 16656) (call $bfs (i32.const 2) (i32.const 2) (i32.const 2) (i32.const 16) (i32.const 0) (i64.const 0) (i32.const 16704) (i32.const 16)))
+                (i32.store (i32.const 16660) (call $query_sphere (i32.const 16384) (f32.const 8.0) (i32.const 0) (i64.const 0) (i32.const 17000) (i32.const 8)))
+                (i32.const 0)
+              )
+            )
+            "#
+        );
+        let bytes = wat::parse_str(&wat).unwrap();
+
+        let (mut world, mut fixed, mut post) = make_test_world();
+        let mirror = Arc::new(RwLock::new(MirrorManager::new(4, 2)));
+        let solid_table = [false, true, true];
+        {
+            let mut guard = mirror.write();
+            let idx = guard.acquire_page([0, 0, 0]).unwrap();
+            guard.fill_empty(idx, &solid_table);
+            guard.journal_apply([0, 0, 0], [2, 2, 2], 2, &solid_table);
+            guard.journal_apply([0, 0, 0], [3, 2, 2], 2, &solid_table);
+        }
+        let mut block_tags = HashMap::new();
+        block_tags.insert(vox_mod_abi::fnv1a_64_hash(b"soil"), vec![2]);
+        world.insert_resource(MirrorHandle(mirror));
+        world.insert_resource(BlockTagLookup(Arc::new(block_tags)));
+
+        let mut grid = crate::spatial_index::SpatialEntityGrid::default();
+        let mob = world.spawn_empty().id();
+        grid.insert(crate::spatial_index::SpatialEntityEntry {
+            entity: mob,
+            position: glam::Vec3::new(3.0, 2.5, 2.0),
+            species_id: Some(1),
+            is_player: false,
+        });
+        world.insert_resource(grid);
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "primitives", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let read_u32 = |offset: usize| u32::from_le_bytes(mem[offset..offset + 4].try_into().unwrap());
+
+        assert_eq!(read_u32(16640), 1);
+        assert_eq!(read_u32(16644), 2);
+        assert_eq!(read_u32(16648), 1);
+        assert_eq!(read_u32(16652), 1);
+        assert_eq!(read_u32(16656), 2);
+        assert_eq!(read_u32(16660), 1);
+        let hit: vox_mod_abi::VoxelRaycastHit =
+            bytemuck::pod_read_unaligned(&mem[16416..16448]);
+        assert_eq!(hit.voxel, [2, 2, 2]);
+        assert_eq!(hit.normal, [0, 0, -1]);
+        assert_eq!(hit.block_id, 2);
+    }
+
+    #[test]
+    fn wasm_ecs_edit_guards_and_chunk_ticker_registration_work() {
+        let wat = r#"
+            (module
+              (import "engine" "register_edit_guard" (func $reg_guard (param i32 i32 i32 i32)))
+              (import "engine" "register_chunk_ticker" (func $reg_ticker (param i32)))
+              (memory (export "memory") 1)
+              ;; EventRouteRule for block_id 10 at offset 16384
+              (data (i32.const 16384) "\01\00\00\00\01\00\00\00\0a\00\00\00\00\00\00\00")
+              ;; EventRouteRule for block_id 11 at offset 16400
+              (data (i32.const 16400) "\01\00\00\00\01\00\00\00\0b\00\00\00\00\00\00\00")
+              ;; EventRouteRule for block_id 12 at offset 16416
+              (data (i32.const 16416) "\01\00\00\00\01\00\00\00\0c\00\00\00\00\00\00\00")
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_guard (i32.const 0) (i32.const 1) (i32.const 16384) (i32.const 1))
+                (call $reg_guard (i32.const 1) (i32.const 1) (i32.const 16400) (i32.const 1))
+                (call $reg_guard (i32.const 2) (i32.const 1) (i32.const 16416) (i32.const 1))
+                (i64.store (i32.const 16512) (i64.const 777))
+                (i32.store8 (i32.const 16528) (i32.const 1))
+                (i32.store16 (i32.const 16532) (i32.const 5))
+                (i32.store16 (i32.const 16534) (i32.const 2))
+                (i32.store (i32.const 16536) (i32.const 15))
+                (call $reg_ticker (i32.const 16512))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32) (i32.const 0))
+              (func (export "mod_eval_guard") (param i32 i32 i32) (result i64)
+                (if (i32.eq (local.get 0) (i32.const 0))
+                  (then (return (i64.const 1))))
+                (if (i32.eq (local.get 0) (i32.const 1))
+                  (then (return (i64.or (i64.const 2) (i64.shl (i64.const 99) (i64.const 32))))))
+                (if (i32.eq (local.get 0) (i32.const 2))
+                  (then (return (i64.const 3))))
+                (i64.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        world.insert_resource(crate::chunk_ticker::ChunkTickerRegistry::default());
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "guards", &bytes)
+            .unwrap();
+
+        let place_base = vox_mod_abi::BeforeBlockPlaceEvent {
+            cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
+            ..Default::default()
+        };
+        assert_eq!(
+            manager.eval_before_block_place(vox_mod_abi::BeforeBlockPlaceEvent {
+                placed_block_id: 10,
+                ..place_base
+            }),
+            vox_mod_abi::EditGuardVerdict::deny()
+        );
+        assert_eq!(
+            manager.eval_before_block_place(vox_mod_abi::BeforeBlockPlaceEvent {
+                placed_block_id: 11,
+                ..place_base
+            }),
+            vox_mod_abi::EditGuardVerdict::replace(99)
+        );
+        assert_eq!(
+            manager.eval_before_block_place(vox_mod_abi::BeforeBlockPlaceEvent {
+                placed_block_id: 12,
+                ..place_base
+            }),
+            vox_mod_abi::EditGuardVerdict::place_and_break()
+        );
+        assert_eq!(
+            manager.eval_before_block_place(vox_mod_abi::BeforeBlockPlaceEvent {
+                placed_block_id: 10,
+                cause: vox_mod_abi::EDIT_CAUSE_EXPLOSION,
+                ..place_base
+            }),
+            vox_mod_abi::EditGuardVerdict::allow()
+        );
+
+        let tickers = world
+            .resource::<crate::chunk_ticker::ChunkTickerRegistry>()
+            .tickers();
+        assert!(tickers.iter().any(|desc| desc.ticker_id_hash == 777));
     }
 }

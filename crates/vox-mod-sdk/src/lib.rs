@@ -1,6 +1,9 @@
 use core::marker::PhantomData;
 use core::mem::{align_of, size_of};
 
+pub mod sampler;
+pub mod sim;
+
 pub use bytemuck::{Pod, Zeroable};
 pub use vox_mod_abi::*;
 pub use vox_mod_macros::{Component, ModMessage};
@@ -65,6 +68,7 @@ static FRAME_HEADER: SdkCell<FrameHeader> = SdkCell::new(FrameHeader {
 static CMD_CURSOR: SdkCell<usize> = SdkCell::new(0);
 static NEXT_TEMP_ENTITY_ID: SdkCell<u64> = SdkCell::new(1);
 static SYSTEMS: SdkCell<Vec<Box<dyn FnMut(&BatchHeader, *mut u8)>>> = SdkCell::new(Vec::new());
+static GUARDS: SdkCell<Vec<Box<dyn FnMut(&[u8]) -> EditGuardVerdict>>> = SdkCell::new(Vec::new());
 static REFLECT_BLOB: SdkCell<Vec<u8>> = SdkCell::new(Vec::new());
 
 #[cfg(target_arch = "wasm32")]
@@ -93,6 +97,108 @@ unsafe extern "C" {
     fn voxel_get_entity(x: i32, y: i32, z: i32) -> u64;
     fn structure_get_entity(instance_index: u32, instance_generation: u32) -> u64;
     fn voxel_queue_set_block(x: i32, y: i32, z: i32, block_id: u32) -> u32;
+    fn voxel_block_has_tag(block_id: u32, tag_hash: u64) -> u32;
+    fn voxel_find_nearest_with_tag(
+        x: i32,
+        y: i32,
+        z: i32,
+        radius_xz: i32,
+        radius_y: i32,
+        tag_hash: u64,
+        clearance_height: i32,
+        out_coord_ptr: u32,
+    ) -> u32;
+    fn voxel_count_with_tag_in_box(
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        max_x: i32,
+        max_y: i32,
+        max_z: i32,
+        tag_hash: u64,
+    ) -> u32;
+    fn voxel_check_clearance(
+        x: i32,
+        y: i32,
+        z: i32,
+        size_x: i32,
+        size_y: i32,
+        size_z: i32,
+        replaceable_tag_hash: u64,
+    ) -> u32;
+    fn voxel_raycast(
+        origin_ptr: u32,
+        dir_ptr: u32,
+        max_distance: f32,
+        out_hit_ptr: u32,
+    ) -> u32;
+    fn voxel_bfs_connected(
+        x: i32,
+        y: i32,
+        z: i32,
+        max_nodes: u32,
+        filter_kind: u32,
+        filter_value: u64,
+        out_coords_ptr: u32,
+        out_capacity: u32,
+    ) -> u32;
+    fn spatial_query_entities_in_sphere(
+        center_ptr: u32,
+        radius: f32,
+        filter_kind: u32,
+        filter_value: u64,
+        out_hits_ptr: u32,
+        out_capacity: u32,
+    ) -> u32;
+    fn spatial_find_nearest_entity(
+        center_ptr: u32,
+        radius: f32,
+        filter_kind: u32,
+        filter_value: u64,
+        out_hit_ptr: u32,
+    ) -> u32;
+    fn spatial_apply_radial_impulse(
+        center_ptr: u32,
+        radius: f32,
+        impulse: f32,
+        damage: f32,
+    ) -> u32;
+    pub fn world_detonate(
+        params_ptr: u32,
+    ) -> u32;
+    fn world_spawn_structure(
+        structure_id: u32,
+        anchor_x: i32,
+        anchor_y: i32,
+        anchor_z: i32,
+        rotation_yaw: u32,
+        replaceable_tag_hash: u64,
+    ) -> u32;
+    fn nav_request_path(
+        entity_bits: u64,
+        goal_x: i32,
+        goal_y: i32,
+        goal_z: i32,
+        max_step_up: i32,
+        max_safe_drop: i32,
+    ) -> u32;
+    fn nav_compute_context_flee(
+        origin_ptr: u32,
+        threat_ptr: u32,
+        max_safe_drop: i32,
+        out_dir_ptr: u32,
+    ) -> u32;
+    fn nav_reserve_voxel(
+        entity_bits: u64,
+        x: i32,
+        y: i32,
+        z: i32,
+        ttl_ticks: u64,
+    ) -> u32;
+    fn nav_release_reservations(entity_bits: u64);
+    fn world_eval_condition(x: i32, y: i32, z: i32, condition_id: u32) -> u32;
+    fn register_edit_guard(guard_id: u32, event_kind: u32, rules_ptr: u32, rules_len: u32);
+    fn register_chunk_ticker(desc_ptr: u32);
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
 }
 
@@ -155,6 +261,154 @@ unsafe fn structure_get_entity(_instance_index: u32, _instance_generation: u32) 
 unsafe fn voxel_queue_set_block(_x: i32, _y: i32, _z: i32, _block_id: u32) -> u32 {
     0
 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_block_has_tag(_block_id: u32, _tag_hash: u64) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_find_nearest_with_tag(
+    _x: i32,
+    _y: i32,
+    _z: i32,
+    _radius_xz: i32,
+    _radius_y: i32,
+    _tag_hash: u64,
+    _clearance_height: i32,
+    _out_coord_ptr: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_count_with_tag_in_box(
+    _min_x: i32,
+    _min_y: i32,
+    _min_z: i32,
+    _max_x: i32,
+    _max_y: i32,
+    _max_z: i32,
+    _tag_hash: u64,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_check_clearance(
+    _x: i32,
+    _y: i32,
+    _z: i32,
+    _size_x: i32,
+    _size_y: i32,
+    _size_z: i32,
+    _replaceable_tag_hash: u64,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_raycast(
+    _origin_ptr: u32,
+    _dir_ptr: u32,
+    _max_distance: f32,
+    _out_hit_ptr: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_bfs_connected(
+    _x: i32,
+    _y: i32,
+    _z: i32,
+    _max_nodes: u32,
+    _filter_kind: u32,
+    _filter_value: u64,
+    _out_coords_ptr: u32,
+    _out_capacity: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn spatial_query_entities_in_sphere(
+    _center_ptr: u32,
+    _radius: f32,
+    _filter_kind: u32,
+    _filter_value: u64,
+    _out_hits_ptr: u32,
+    _out_capacity: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn spatial_find_nearest_entity(
+    _center_ptr: u32,
+    _radius: f32,
+    _filter_kind: u32,
+    _filter_value: u64,
+    _out_hit_ptr: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn spatial_apply_radial_impulse(
+    _center_ptr: u32,
+    _radius: f32,
+    _impulse: f32,
+    _damage: f32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_detonate(_params_ptr: u32) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_spawn_structure(
+    _structure_id: u32,
+    _anchor_x: i32,
+    _anchor_y: i32,
+    _anchor_z: i32,
+    _rotation_yaw: u32,
+    _replaceable_tag_hash: u64,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn nav_request_path(
+    _entity_bits: u64,
+    _goal_x: i32,
+    _goal_y: i32,
+    _goal_z: i32,
+    _max_step_up: i32,
+    _max_safe_drop: i32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn nav_compute_context_flee(
+    _origin_ptr: u32,
+    _threat_ptr: u32,
+    _max_safe_drop: i32,
+    _out_dir_ptr: u32,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn nav_reserve_voxel(
+    _entity_bits: u64,
+    _x: i32,
+    _y: i32,
+    _z: i32,
+    _ttl_ticks: u64,
+) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn nav_release_reservations(_entity_bits: u64) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn world_eval_condition(_x: i32, _y: i32, _z: i32, _condition_id: u32) -> u32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn register_edit_guard(_guard_id: u32, _event_kind: u32, _rules_ptr: u32, _rules_len: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn register_chunk_ticker(_desc_ptr: u32) {}
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn log_message(_level: u32, _msg_ptr: u32, _msg_len: u32) {}
 
@@ -270,6 +524,33 @@ impl Component for AbiMobMovementConfig {
 impl Component for AbiMobHerbivoreAi {
     const NAME: &'static str = COMPONENT_MOB_HERBIVORE_AI;
 }
+impl Component for AbiMobPerception {
+    const NAME: &'static str = COMPONENT_MOB_PERCEPTION;
+}
+impl Component for AbiMobDiet {
+    const NAME: &'static str = COMPONENT_MOB_DIET;
+}
+impl Component for AbiMobFear {
+    const NAME: &'static str = COMPONENT_MOB_FEAR;
+}
+impl Component for AbiMobGroundLocomotion {
+    const NAME: &'static str = COMPONENT_MOB_GROUND_LOCOMOTION;
+}
+impl Component for AbiMobAerialLocomotion {
+    const NAME: &'static str = COMPONENT_MOB_AERIAL_LOCOMOTION;
+}
+impl Component for AbiMobBrainOverride {
+    const NAME: &'static str = COMPONENT_MOB_BRAIN_OVERRIDE;
+}
+impl Component for AbiExplosiveFuse {
+    const NAME: &'static str = COMPONENT_EXPLOSIVE_FUSE;
+}
+impl Component for AbiFuelBurner {
+    const NAME: &'static str = COMPONENT_FUEL_BURNER;
+}
+impl Component for AbiLightAnimator {
+    const NAME: &'static str = COMPONENT_LIGHT_ANIMATOR;
+}
 impl Component for AbiStructureInstance {
     const NAME: &'static str = COMPONENT_STRUCTURE_INSTANCE;
 }
@@ -288,7 +569,61 @@ pub type MobAnimationIntent = AbiMobAnimationIntent;
 pub type MobLocomotion = AbiMobLocomotion;
 pub type MobMovementConfig = AbiMobMovementConfig;
 pub type MobHerbivoreAi = AbiMobHerbivoreAi;
+pub type MobPerception = AbiMobPerception;
+pub type MobDiet = AbiMobDiet;
+pub type MobFear = AbiMobFear;
+pub type MobGroundLocomotion = AbiMobGroundLocomotion;
+pub type MobAerialLocomotion = AbiMobAerialLocomotion;
+pub type MobBrainOverride = AbiMobBrainOverride;
+pub type ExplosiveFuse = AbiExplosiveFuse;
+pub type FuelBurner = AbiFuelBurner;
+pub type LightAnimator = AbiLightAnimator;
 pub type StructureInstance = AbiStructureInstance;
+
+pub mod nav {
+    use super::*;
+
+    pub fn request_path(
+        entity: EntityId,
+        goal: [i32; 3],
+        max_step_up: i32,
+        max_safe_drop: i32,
+    ) -> bool {
+        unsafe {
+            nav_request_path(
+                entity.0,
+                goal[0],
+                goal[1],
+                goal[2],
+                max_step_up,
+                max_safe_drop,
+            ) != 0
+        }
+    }
+
+    pub fn compute_context_flee(origin: [f32; 3], threat: [f32; 3], max_safe_drop: i32) -> [f32; 2] {
+        let mut out_dir = [0.0f32; 2];
+        unsafe {
+            nav_compute_context_flee(
+                origin.as_ptr() as u32,
+                threat.as_ptr() as u32,
+                max_safe_drop,
+                out_dir.as_mut_ptr() as u32,
+            );
+        }
+        out_dir
+    }
+
+    pub fn reserve_voxel(entity: EntityId, voxel: [i32; 3], ttl_ticks: u64) -> bool {
+        unsafe { nav_reserve_voxel(entity.0, voxel[0], voxel[1], voxel[2], ttl_ticks) != 0 }
+    }
+
+    pub fn release_reservations(entity: EntityId) {
+        unsafe {
+            nav_release_reservations(entity.0);
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -340,6 +675,47 @@ impl ModMessage for BlockPlacedMessage {
 }
 impl ModMessage for BlockBrokenMessage {
     const NAME: &'static str = MESSAGE_BLOCK_BROKEN;
+}
+impl ModMessage for NeighborChangedMessage {
+    const NAME: &'static str = MESSAGE_NEIGHBOR_CHANGED;
+}
+impl HasBlockTarget for NeighborChangedMessage {
+    const BLOCK_ID_OFFSET: u16 = core::mem::offset_of!(NeighborChangedMessage, block_id) as u16;
+}
+impl ModMessage for RandomVoxelTickMessage {
+    const NAME: &'static str = MESSAGE_RANDOM_VOXEL_TICK;
+}
+impl HasBlockTarget for RandomVoxelTickMessage {
+    const BLOCK_ID_OFFSET: u16 = core::mem::offset_of!(RandomVoxelTickMessage, block_id) as u16;
+}
+impl ModMessage for RandomSurfaceTickMessage {
+    const NAME: &'static str = MESSAGE_RANDOM_SURFACE_TICK;
+}
+impl HasBlockTarget for RandomSurfaceTickMessage {
+    const BLOCK_ID_OFFSET: u16 = core::mem::offset_of!(RandomSurfaceTickMessage, block_id) as u16;
+}
+impl ModMessage for RandomMobTickMessage {
+    const NAME: &'static str = MESSAGE_RANDOM_MOB_TICK;
+}
+impl HasMobSpeciesTarget for RandomMobTickMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(RandomMobTickMessage, species_id) as u16;
+}
+impl HasEntityTarget for RandomMobTickMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(RandomMobTickMessage, entity_bits) as u16;
+}
+impl ModMessage for RandomStructureTickMessage {
+    const NAME: &'static str = MESSAGE_RANDOM_STRUCTURE_TICK;
+}
+impl HasStructureTarget for RandomStructureTickMessage {
+    const STRUCTURE_ID_OFFSET: u16 =
+        core::mem::offset_of!(RandomStructureTickMessage, structure_id) as u16;
+}
+impl HasEntityTarget for RandomStructureTickMessage {
+    const ENTITY_BITS_OFFSET: u16 =
+        core::mem::offset_of!(RandomStructureTickMessage, entity_bits) as u16;
+}
+impl ModMessage for RandomChunkTickMessage {
+    const NAME: &'static str = MESSAGE_RANDOM_CHUNK_TICK;
 }
 impl ModMessage for ChunkLoadedMessage {
     const NAME: &'static str = MESSAGE_CHUNK_LOADED;
@@ -992,6 +1368,204 @@ pub mod voxel {
     pub fn queue_set_block(x: i32, y: i32, z: i32, block_id: u32) -> bool {
         unsafe { voxel_queue_set_block(x, y, z, block_id) != 0 }
     }
+
+    pub fn block_has_tag(block_id: u32, tag: &str) -> bool {
+        unsafe { voxel_block_has_tag(block_id, fnv1a_64_hash(tag.as_bytes())) != 0 }
+    }
+
+    pub fn find_nearest_with_tag(
+        origin: [i32; 3],
+        radius_xz: i32,
+        radius_y: i32,
+        tag: &str,
+        clearance_height: i32,
+    ) -> Option<[i32; 3]> {
+        let mut out = [0i32; 3];
+        let found = unsafe {
+            voxel_find_nearest_with_tag(
+                origin[0],
+                origin[1],
+                origin[2],
+                radius_xz,
+                radius_y,
+                fnv1a_64_hash(tag.as_bytes()),
+                clearance_height,
+                out.as_mut_ptr() as u32,
+            )
+        };
+        if found != 0 { Some(out) } else { None }
+    }
+
+    pub fn count_with_tag_in_box(min_coord: [i32; 3], max_coord: [i32; 3], tag: &str) -> u32 {
+        unsafe {
+            voxel_count_with_tag_in_box(
+                min_coord[0],
+                min_coord[1],
+                min_coord[2],
+                max_coord[0],
+                max_coord[1],
+                max_coord[2],
+                fnv1a_64_hash(tag.as_bytes()),
+            )
+        }
+    }
+
+    pub fn check_clearance(
+        origin: [i32; 3],
+        size: [i32; 3],
+        replaceable_tag: Option<&str>,
+    ) -> bool {
+        let tag_hash = replaceable_tag
+            .map(|tag| fnv1a_64_hash(tag.as_bytes()))
+            .unwrap_or(0);
+        unsafe {
+            voxel_check_clearance(
+                origin[0], origin[1], origin[2], size[0], size[1], size[2], tag_hash,
+            ) != 0
+        }
+    }
+
+    pub fn raycast(
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+    ) -> Option<VoxelRaycastHit> {
+        let mut hit = VoxelRaycastHit::default();
+        let found = unsafe {
+            voxel_raycast(
+                origin.as_ptr() as u32,
+                direction.as_ptr() as u32,
+                max_distance,
+                (&mut hit as *mut VoxelRaycastHit) as u32,
+            )
+        };
+        if found != 0 && hit.hit != 0 {
+            Some(hit)
+        } else {
+            None
+        }
+    }
+
+    pub fn bfs_connected(
+        origin: [i32; 3],
+        max_nodes: u32,
+        filter_kind: u32,
+        filter_value: u64,
+        out_coords: &mut [VoxelCoordBatchEntry],
+    ) -> usize {
+        if out_coords.is_empty() {
+            return 0;
+        }
+        unsafe {
+            voxel_bfs_connected(
+                origin[0],
+                origin[1],
+                origin[2],
+                max_nodes,
+                filter_kind,
+                filter_value,
+                out_coords.as_mut_ptr() as u32,
+                out_coords.len() as u32,
+            ) as usize
+        }
+    }
+}
+
+pub mod spatial {
+    use super::*;
+
+    pub fn query_entities_in_sphere(
+        center: [f32; 3],
+        radius: f32,
+        filter_kind: u32,
+        filter_value: u64,
+        out_hits: &mut [SpatialEntityHit],
+    ) -> usize {
+        if out_hits.is_empty() {
+            return 0;
+        }
+        unsafe {
+            spatial_query_entities_in_sphere(
+                center.as_ptr() as u32,
+                radius,
+                filter_kind,
+                filter_value,
+                out_hits.as_mut_ptr() as u32,
+                out_hits.len() as u32,
+            ) as usize
+        }
+    }
+
+    pub fn find_nearest_entity(
+        center: [f32; 3],
+        radius: f32,
+        filter_kind: u32,
+        filter_value: u64,
+    ) -> Option<SpatialEntityHit> {
+        let mut hit = SpatialEntityHit::default();
+        let found = unsafe {
+            spatial_find_nearest_entity(
+                center.as_ptr() as u32,
+                radius,
+                filter_kind,
+                filter_value,
+                (&mut hit as *mut SpatialEntityHit) as u32,
+            )
+        };
+        if found != 0 { Some(hit) } else { None }
+    }
+
+    pub fn apply_radial_impulse(
+        center: [f32; 3],
+        radius: f32,
+        impulse: f32,
+        damage: f32,
+    ) -> u32 {
+        unsafe { spatial_apply_radial_impulse(center.as_ptr() as u32, radius, impulse, damage) }
+    }
+}
+
+pub mod world {
+    use super::*;
+
+    pub fn eval_condition(coord: [i32; 3], condition_id: u32) -> bool {
+        unsafe { world_eval_condition(coord[0], coord[1], coord[2], condition_id) != 0 }
+    }
+
+    pub fn detonate(
+        center: [i32; 3],
+        power: f32,
+        radius: f32,
+        knockback_impulse: f32,
+        entity_damage: f32,
+    ) -> bool {
+        let params = AbiExplosiveParams {
+            center,
+            power,
+            radius,
+            knockback_impulse,
+            entity_damage,
+        };
+        unsafe { world_detonate(&params as *const AbiExplosiveParams as u32) != 0 }
+    }
+
+    pub fn spawn_structure(
+        structure_id: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        replaceable_tag_hash: u64,
+    ) -> bool {
+        unsafe {
+            world_spawn_structure(
+                structure_id,
+                anchor[0],
+                anchor[1],
+                anchor[2],
+                rotation_yaw,
+                replaceable_tag_hash,
+            ) != 0
+        }
+    }
 }
 
 pub mod log {
@@ -1115,6 +1689,32 @@ impl<'a, M: ModMessage> EventSystemBuilder<'a, M> {
         self
     }
 
+    pub fn for_mob_tag(mut self, tag: &str) -> Self
+    where
+        M: HasMobSpeciesTarget,
+    {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_MOB_TAG_AT_U32,
+            field_offset: M::SPECIES_ID_OFFSET,
+            match_value: fnv1a_64_hash(tag.as_bytes()),
+        });
+        self
+    }
+
+    pub fn for_structure_tag(mut self, tag: &str) -> Self
+    where
+        M: HasStructureTarget,
+    {
+        self.rules.push(EventRouteRule {
+            message_handle: self.message_handle,
+            match_kind: EVENT_MATCH_STRUCTURE_TAG_AT_U32,
+            field_offset: M::STRUCTURE_ID_OFFSET,
+            match_value: fnv1a_64_hash(tag.as_bytes()),
+        });
+        self
+    }
+
     pub fn for_entity_with<C: Component>(mut self) -> Self
     where
         M: HasEntityTarget,
@@ -1202,6 +1802,63 @@ impl<'a, M: ModMessage> EventSystemBuilder<'a, M> {
     }
 }
 
+pub struct EditGuardBuilder<'a, E: Pod + 'static> {
+    app: &'a mut App,
+    event_kind: u32,
+    rules: Vec<EventRouteRule>,
+    _marker: PhantomData<E>,
+}
+
+impl<'a, E: Pod + 'static> EditGuardBuilder<'a, E> {
+    pub fn for_block(mut self, block_name: &str) -> Self {
+        let block_id = voxel::resolve_block(block_name).unwrap_or(INVALID_BLOCK_ID);
+        self.rules.push(EventRouteRule {
+            message_handle: self.event_kind,
+            match_kind: EVENT_MATCH_FIELD_U32,
+            field_offset: 0,
+            match_value: block_id as u64,
+        });
+        self
+    }
+
+    pub fn for_block_tag(mut self, tag: &str) -> Self {
+        self.rules.push(EventRouteRule {
+            message_handle: self.event_kind,
+            match_kind: EVENT_MATCH_BLOCK_TAG_AT_U32,
+            field_offset: 0,
+            match_value: fnv1a_64_hash(tag.as_bytes()),
+        });
+        self
+    }
+
+    pub fn run<Func>(self, mut handler: Func) -> &'a mut App
+    where
+        Func: FnMut(E) -> EditGuardVerdict + 'static,
+    {
+        let guard_id = unsafe {
+            let guards = GUARDS.get_mut();
+            let id = guards.len() as u32;
+            guards.push(Box::new(move |bytes: &[u8]| {
+                if bytes.len() < size_of::<E>() {
+                    return EditGuardVerdict::allow();
+                }
+                let event: E = bytemuck::pod_read_unaligned(&bytes[..size_of::<E>()]);
+                handler(event)
+            }));
+            id
+        };
+        unsafe {
+            register_edit_guard(
+                guard_id,
+                self.event_kind,
+                self.rules.as_ptr() as u32,
+                self.rules.len() as u32,
+            );
+        }
+        self.app
+    }
+}
+
 impl App {
     pub fn register_component<C: Component>(&mut self) -> &mut Self {
         let _ = component_handle::<C>();
@@ -1212,6 +1869,31 @@ impl App {
     pub fn register_message<M: ModMessage>(&mut self) -> &mut Self {
         let _ = message_handle::<M>();
         self
+    }
+
+    pub fn register_chunk_ticker(&mut self, desc: ChunkTickerDesc) -> &mut Self {
+        unsafe {
+            register_chunk_ticker((&desc as *const ChunkTickerDesc) as u32);
+        }
+        self
+    }
+
+    pub fn on_before_block_place(&mut self) -> EditGuardBuilder<'_, BeforeBlockPlaceEvent> {
+        EditGuardBuilder {
+            app: self,
+            event_kind: GUARD_EVENT_BEFORE_BLOCK_PLACE,
+            rules: Vec::new(),
+            _marker: PhantomData,
+        }
+    }
+
+    pub fn on_before_block_break(&mut self) -> EditGuardBuilder<'_, BeforeBlockBreakEvent> {
+        EditGuardBuilder {
+            app: self,
+            event_kind: GUARD_EVENT_BEFORE_BLOCK_BREAK,
+            rules: Vec::new(),
+            _marker: PhantomData,
+        }
     }
 
     pub fn on_event<M: ModMessage>(&mut self) -> EventSystemBuilder<'_, M> {
@@ -1411,6 +2093,17 @@ pub fn runtime_frame_ptr() -> u32 {
     FRAME_HEADER.0.get() as u32
 }
 
+#[doc(hidden)]
+pub fn runtime_eval_guard(guard_id: u32, event_ptr: u32, event_len: u32) -> u64 {
+    unsafe {
+        let slice = core::slice::from_raw_parts(event_ptr as *const u8, event_len as usize);
+        if let Some(guard) = GUARDS.get_mut().get_mut(guard_id as usize) {
+            return guard(slice).pack_u64();
+        }
+        EditGuardVerdict::allow().pack_u64()
+    }
+}
+
 fn push_command(header: CommandHeader, payload: &[u8]) {
     let header_bytes = bytemuck::bytes_of(&header);
     let total_len = align_up(header_bytes.len() + payload.len(), CMD_ALIGNMENT);
@@ -1551,6 +2244,11 @@ macro_rules! export_mod {
         #[unsafe(no_mangle)]
         pub extern "C" fn mod_run_system(system_id: u32, batch_ptr: u32) -> u32 {
             $crate::runtime_run_system(system_id, batch_ptr)
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn mod_eval_guard(guard_id: u32, event_ptr: u32, event_len: u32) -> u64 {
+            $crate::runtime_eval_guard(guard_id, event_ptr, event_len)
         }
     };
 }

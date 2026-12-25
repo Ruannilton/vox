@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-22
+ultima_atualizacao: 2026-12-25
 ---
 
 # Backlog consolidado
@@ -56,6 +56,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
 - `dynamic-ecs-authoring` (`DEA-01`..`DEA-18` — implementada e validada nos testes; captura Tracy headless pendente).
+
+*`modding-standard-suite` (`MSS-01`..`MSS-24` — `.vpack` v10, regras stateless, guards síncronos, `ChunkTicker` de 5 domínios, mobs modulares/aéreos, explosões multi-tick ray-marched, `FuelBurner`/`LightAnimator`, 13 tickers padrão e migração de `mods/core`) foi concluída e validada em `docs/especificacoes/modding-standard-suite/`.*
 
 ## Observabilidade e Qualidade
 

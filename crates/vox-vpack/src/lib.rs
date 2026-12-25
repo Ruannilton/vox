@@ -8,11 +8,12 @@ pub mod wasm_reflect;
 pub mod worldgen;
 
 pub use format::{
-    VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule, VpackEntityPrefab,
-    VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackModInfo, VpackSection,
-    VpackSectionId, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenGraph,
-    VpackWorldgenModule, decode_vpack, decode_vpack_header, fnv1a_64, structure_key_equals,
-    structure_palette_lookup, structure_param_lookup,
+    VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
+    VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackMobTag,
+    VpackModInfo, VpackSection, VpackSectionId, VpackStructureTag, VpackWasmModule,
+    VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph, VpackWorldgenModule, decode_vpack,
+    decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
+    structure_param_lookup,
 };
 pub use noise_graph::*;
 pub use types::*;

@@ -7,8 +7,9 @@ use tracing::info;
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
-    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackBlockTag,
-    VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig, VpackMobSpecies, decode_vpack,
+    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackBlockRule,
+    VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig,
+    VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
 };
 
 use crate::voxel_types::{
@@ -60,6 +61,10 @@ pub struct VoxelAssets {
     pub block_physics: Vec<PhysicsDefinition>,
     pub block_behaviors: Vec<BlockBehaviorDefinition>,
     pub block_tags: Vec<VpackBlockTag>,
+    pub mob_tags: Vec<VpackMobTag>,
+    pub structure_tags: Vec<VpackStructureTag>,
+    pub block_rules: Vec<VpackBlockRule>,
+    pub world_tickers: Vec<VpackWorldTicker>,
     pub mob_species: Vec<VpackMobSpecies>,
     pub mob_rigs: Vec<VpackMobRig>,
     pub blockbench_models: Vec<VpackBlockbenchModel>,
@@ -217,6 +222,10 @@ impl VoxelAssets {
             block_physics: decoded.block_physics,
             block_behaviors: decoded.block_behaviors,
             block_tags: decoded.block_tags,
+            mob_tags: decoded.mob_tags,
+            structure_tags: decoded.structure_tags,
+            block_rules: decoded.block_rules,
+            world_tickers: decoded.world_tickers,
             mob_species: decoded.mob_species,
             mob_rigs: decoded.mob_rigs,
             blockbench_models: decoded.blockbench_models,
@@ -328,6 +337,40 @@ impl VoxelAssets {
                 for (index, name) in self.block_names.iter().enumerate().skip(1) {
                     if name == &entry.block_name {
                         ids.push(index as u16);
+                        break;
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    pub fn mobs_with_tag(&self, tag: &str) -> Vec<u16> {
+        let mut ids = Vec::new();
+        for entry in &self.mob_tags {
+            if entry.tag_name == tag {
+                for (index, species) in self.mob_species.iter().enumerate() {
+                    if species.species_name == entry.species_name {
+                        ids.push(index as u16);
+                        break;
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    pub fn structures_with_tag(&self, tag: &str) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for entry in &self.structure_tags {
+            if entry.tag_name == tag {
+                for (index, name) in self.structure_names.iter().enumerate() {
+                    if name == &entry.structure_name {
+                        ids.push(index as u32);
                         break;
                     }
                 }
@@ -623,5 +666,111 @@ mod tests {
         assert!(!assets.block_is_solid(0));
         assert!(!assets.registry.is_empty());
         assert!(!assets.biomes.biomes.is_empty());
+    }
+
+    #[test]
+    fn test_real_game_vpack_v10_modding_standard_suite() {
+        let pack_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        let assets = VoxelAssets::load(&pack_path).expect("game.vpack v10 deve carregar");
+        let conditions = crate::world_conditions::WorldConditionCatalog::from_assets(&assets);
+
+        let block_id = |name: &str| {
+            assets
+                .block_names
+                .iter()
+                .position(|item| item == name)
+                .map(|idx| idx as u32)
+                .unwrap_or_else(|| panic!("bloco '{}' ausente no game.vpack", name))
+        };
+
+        let sapling_id = block_id("core:oak_sapling");
+        let grama_id = block_id("core:grama");
+        let pedra_id = block_id("core:pedra");
+        let copper_id = block_id("core:copper_block");
+        let tnt_id = block_id("core:tnt");
+        let bedrock_id = block_id("core:bedrock");
+        let tocha_id = block_id("core:tocha");
+
+        assert!(conditions.block_rules(sapling_id).is_some());
+        assert_eq!(
+            assets.registry[copper_id as usize].flags
+                & crate::voxel_types::BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY,
+            0
+        );
+        assert!(
+            conditions
+                .block_rules(copper_id)
+                .is_some_and(|r| !r.random_tickers.is_empty())
+        );
+        assert!(
+            conditions
+                .block_rules(tnt_id)
+                .is_some_and(|r| r.explosive.is_some())
+        );
+        assert!(conditions.blast_resistance(bedrock_id) > 1000.0);
+
+        let soil_hash = vox_mod_abi::fnv1a_64_hash(b"soil");
+        let mut block_tags: std::collections::HashMap<u64, Vec<u32>> =
+            std::collections::HashMap::new();
+        for entry in &assets.block_tags {
+            if let Some(id) = assets
+                .block_names
+                .iter()
+                .position(|name| name == &entry.block_name)
+                .map(|idx| idx as u32)
+            {
+                let hash = vox_mod_abi::fnv1a_64_hash(entry.tag_name.as_bytes());
+                let list = block_tags.entry(hash).or_default();
+                if !list.contains(&id) {
+                    list.push(id);
+                    list.sort_unstable();
+                }
+            }
+        }
+        assert!(
+            block_tags
+                .get(&soil_hash)
+                .is_some_and(|list| list.binary_search(&grama_id).is_ok())
+        );
+
+        let mut mirror = crate::voxel_mirror::MirrorManager::new(4, 2);
+        let page_idx = mirror.acquire_page([0, 0, 0]).unwrap();
+        mirror.pool[page_idx].state = crate::voxel_mirror::MirrorPageState::Materialized;
+        mirror.pool[page_idx].solid[5 | (5 << 5)] |= 1u32 << 4;
+        mirror.pool[page_idx].ids[4 | (5 << 5) | (5 << 10)] = grama_id as u16;
+        assert!(conditions.check_placement(sapling_id, [5, 5, 5], &mirror, &block_tags));
+        mirror.pool[page_idx].ids[4 | (5 << 5) | (5 << 10)] = pedra_id as u16;
+        assert!(!conditions.check_placement(sapling_id, [5, 5, 5], &mirror, &block_tags));
+
+        let morcego_id = assets
+            .mob_species
+            .iter()
+            .position(|sp| sp.species_name == "core:morcego")
+            .expect("core:morcego presente") as u32;
+        assert!(
+            assets
+                .mob_prefabs_by_id
+                .get(&morcego_id)
+                .is_some_and(|prefs| prefs
+                    .iter()
+                    .any(|p| p.component_name == vox_mod_abi::COMPONENT_MOB_AERIAL_LOCOMOTION))
+        );
+
+        let torch_prefs = assets.block_prefabs(tocha_id);
+        assert!(
+            torch_prefs
+                .iter()
+                .any(|p| p.component_name == vox_mod_abi::COMPONENT_FUEL_BURNER)
+        );
+        assert!(
+            torch_prefs
+                .iter()
+                .any(|p| p.component_name == vox_mod_abi::COMPONENT_LIGHT_ANIMATOR)
+        );
+        assert!(
+            torch_prefs
+                .iter()
+                .any(|p| p.component_name == vox_mod_abi::COMPONENT_DYNAMIC_VOXEL_LIGHT)
+        );
     }
 }

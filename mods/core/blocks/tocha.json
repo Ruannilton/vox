@@ -37,13 +37,21 @@
     "blocking": true
   },
   "components": {
-    "core:torch_fuel": {
-      "remaining": 3600.0,
-      "capacity": 3600.0,
-      "burn_rate_per_tick": 1.0,
-      "low_fuel_threshold": 0.25,
-      "min_light_scale": 0.2,
-      "depleted_block_id": "core:tocha_apagada"
+    "vox:fuel_burner": {
+      "remaining_seconds": 60.0,
+      "max_seconds": 60.0,
+      "low_fuel_threshold": 15.0,
+      "depleted_block_id": "core:tocha_apagada",
+      "burn_rate": 1.0,
+      "flags": 7
+    },
+    "vox:light_animator": {
+      "profile": 1,
+      "base_intensity": 1.0,
+      "base_range": 1.0,
+      "amplitude": 0.15,
+      "frequency_hz": 3.0,
+      "phase_offset": 0.0
     },
     "vox:dynamic_voxel_light": {
       "intensity_scale": 1.0,

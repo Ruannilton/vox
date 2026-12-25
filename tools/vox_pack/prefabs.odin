@@ -216,7 +216,7 @@ register_native_component_schemas :: proc(schemas: ^map[string]vpack.ReflectedCo
 		{"grounded", REFLECT_KIND_U8, 48, 1},
 		{"frozen", REFLECT_KIND_U8, 49, 1},
 		{"jump_requested", REFLECT_KIND_U8, 50, 1},
-		{"reserved", REFLECT_KIND_U8, 51, 1},
+		{"locomotion_mode", REFLECT_KIND_U8, 51, 1},
 	})
 	schemas^["vox:mob_movement_config"] = make_schema("vox:mob_movement_config", 24, 4, []vpack.ReflectedFieldSchema{
 		{"walk_speed", REFLECT_KIND_F32, 0, 4},
@@ -236,6 +236,94 @@ register_native_component_schemas :: proc(schemas: ^map[string]vpack.ReflectedCo
 		{"graze_duration_seconds", REFLECT_KIND_F32, 28, 4},
 		{"graze_satiety_gain", REFLECT_KIND_F32, 32, 4},
 		{"grazed_replacement_block_id", REFLECT_KIND_U32, 36, 4},
+	})
+	schemas^["vox:mob_perception"] = make_schema("vox:mob_perception", 48, 8, []vpack.ReflectedFieldSchema{
+		{"vision_radius", REFLECT_KIND_F32, 0, 4},
+		{"hearing_radius", REFLECT_KIND_F32, 4, 4},
+		{"block_scan_radius", REFLECT_KIND_I32, 8, 4},
+		{"fov_cos", REFLECT_KIND_F32, 12, 4},
+		{"require_los", REFLECT_KIND_U8, 16, 1},
+		{"nearest_threat_pos", REFLECT_KIND_VEC3_F32, 20, 12},
+		{"nearest_threat_dist", REFLECT_KIND_F32, 32, 4},
+		{"threat_kind", REFLECT_KIND_U8, 36, 1},
+		{"nearest_threat_entity_bits", REFLECT_KIND_U64, 40, 8},
+	})
+	schemas^["vox:mob_diet"] = make_schema("vox:mob_diet", 72, 8, []vpack.ReflectedFieldSchema{
+		{"edible_block_tag_hashes", REFLECT_KIND_U64, 0, 32},
+		{"edible_block_tag_count", REFLECT_KIND_U32, 32, 4},
+		{"search_radius", REFLECT_KIND_I32, 36, 4},
+		{"hunger_decay_per_second", REFLECT_KIND_F32, 40, 4},
+		{"graze_duration_seconds", REFLECT_KIND_F32, 44, 4},
+		{"satiety_gain", REFLECT_KIND_F32, 48, 4},
+		{"grazed_replacement_block_id", REFLECT_KIND_U32, 52, 4},
+		{"hysteresis_bonus", REFLECT_KIND_F32, 56, 4},
+	})
+	schemas^["vox:mob_fear"] = make_schema("vox:mob_fear", 88, 8, []vpack.ReflectedFieldSchema{
+		{"fear_mob_tag_hashes", REFLECT_KIND_U64, 0, 32},
+		{"fear_block_tag_hashes", REFLECT_KIND_U64, 32, 32},
+		{"fear_mob_tag_count", REFLECT_KIND_U32, 64, 4},
+		{"fear_block_tag_count", REFLECT_KIND_U32, 68, 4},
+		{"trigger_distance", REFLECT_KIND_F32, 72, 4},
+		{"safe_distance", REFLECT_KIND_F32, 76, 4},
+		{"fear_flags", REFLECT_KIND_U32, 80, 4},
+	})
+	schemas^["vox:mob_ground_locomotion"] = make_schema("vox:mob_ground_locomotion", 64, 8, []vpack.ReflectedFieldSchema{
+		{"avoid_block_tag_hashes", REFLECT_KIND_U64, 0, 32},
+		{"avoid_block_tag_count", REFLECT_KIND_U32, 32, 4},
+		{"walk_speed", REFLECT_KIND_F32, 36, 4},
+		{"flee_speed", REFLECT_KIND_F32, 40, 4},
+		{"half_extents", REFLECT_KIND_VEC3_F32, 44, 12},
+		{"max_step_up", REFLECT_KIND_U8, 56, 1},
+		{"max_safe_drop", REFLECT_KIND_U8, 57, 1},
+	})
+	schemas^["vox:mob_aerial_locomotion"] = make_schema("vox:mob_aerial_locomotion", 64, 8, []vpack.ReflectedFieldSchema{
+		{"perch_block_tag_hashes", REFLECT_KIND_U64, 0, 16},
+		{"perch_block_tag_count", REFLECT_KIND_U32, 16, 4},
+		{"cruise_speed", REFLECT_KIND_F32, 20, 4},
+		{"flee_speed", REFLECT_KIND_F32, 24, 4},
+		{"min_agl", REFLECT_KIND_F32, 28, 4},
+		{"max_agl", REFLECT_KIND_F32, 32, 4},
+		{"vertical_speed", REFLECT_KIND_F32, 36, 4},
+		{"obstacle_avoid_radius", REFLECT_KIND_F32, 40, 4},
+		{"perch_chance", REFLECT_KIND_F32, 44, 4},
+		{"perch_timer", REFLECT_KIND_F32, 48, 4},
+		{"aerial_flags", REFLECT_KIND_U32, 52, 4},
+		{"target_altitude", REFLECT_KIND_F32, 56, 4},
+	})
+	schemas^["vox:mob_brain_override"] = make_schema("vox:mob_brain_override", 32, 8, []vpack.ReflectedFieldSchema{
+		{"override_action", REFLECT_KIND_U8, 0, 1},
+		{"override_priority", REFLECT_KIND_U8, 1, 1},
+		{"active", REFLECT_KIND_U8, 2, 1},
+		{"ttl_ticks", REFLECT_KIND_U32, 4, 4},
+		{"target_pos", REFLECT_KIND_VEC3_F32, 8, 12},
+		{"has_target_pos", REFLECT_KIND_U32, 20, 4},
+		{"target_entity_bits", REFLECT_KIND_U64, 24, 8},
+	})
+	schemas^["vox:explosive_fuse"] = make_schema("vox:explosive_fuse", 32, 4, []vpack.ReflectedFieldSchema{
+		{"remaining_ticks", REFLECT_KIND_U32, 0, 4},
+		{"power", REFLECT_KIND_F32, 4, 4},
+		{"radius", REFLECT_KIND_F32, 8, 4},
+		{"knockback_impulse", REFLECT_KIND_F32, 12, 4},
+		{"entity_damage", REFLECT_KIND_F32, 16, 4},
+		{"fire_chance", REFLECT_KIND_F32, 20, 4},
+		{"chain_delay_ticks", REFLECT_KIND_U32, 24, 4},
+		{"flags", REFLECT_KIND_U32, 28, 4},
+	})
+	schemas^["vox:fuel_burner"] = make_schema("vox:fuel_burner", 24, 4, []vpack.ReflectedFieldSchema{
+		{"remaining_seconds", REFLECT_KIND_F32, 0, 4},
+		{"max_seconds", REFLECT_KIND_F32, 4, 4},
+		{"low_fuel_threshold", REFLECT_KIND_F32, 8, 4},
+		{"depleted_block_id", REFLECT_KIND_U32, 12, 4},
+		{"burn_rate", REFLECT_KIND_F32, 16, 4},
+		{"flags", REFLECT_KIND_U32, 20, 4},
+	})
+	schemas^["vox:light_animator"] = make_schema("vox:light_animator", 24, 4, []vpack.ReflectedFieldSchema{
+		{"profile", REFLECT_KIND_U8, 0, 1},
+		{"base_intensity", REFLECT_KIND_F32, 4, 4},
+		{"base_range", REFLECT_KIND_F32, 8, 4},
+		{"amplitude", REFLECT_KIND_F32, 12, 4},
+		{"frequency_hz", REFLECT_KIND_F32, 16, 4},
+		{"phase_offset", REFLECT_KIND_F32, 20, 4},
 	})
 	schemas^["vox:structure_instance"] = make_schema("vox:structure_instance", 28, 4, []vpack.ReflectedFieldSchema{
 		{"structure_id", REFLECT_KIND_U32, 0, 4},
@@ -355,6 +443,18 @@ serialize_entity_components :: proc(
 					resolved,
 					built_structures,
 				)
+				if arr, is_arr := fval.(json.Array); is_arr && field.kind == REFLECT_KIND_U64 && strings.has_suffix(field.name, "_hashes") {
+					count_name := fmt.tprintf("{}_count", field.name[:len(field.name) - len("_hashes")])
+					if _, has_explicit := comp_obj[count_name]; !has_explicit {
+						for count_field in schema.fields {
+							if count_field.name == count_name && count_field.kind == REFLECT_KIND_U32 && count_field.size >= 4 {
+								c := u32(min(len(arr), int(field.size) / 8))
+								mem.copy(raw_data(raw_bytes[count_field.offset:]), &c, 4)
+								break
+							}
+						}
+					}
+				}
 			}
 		}
 		append(out, vpack.VpackEntityPrefab {
@@ -458,7 +558,18 @@ write_prefab_field :: proc(
 			mem.copy(raw_data(dst), &v, 4)
 		}
 	case REFLECT_KIND_U64:
-		if n, ok := json_number(value); ok && len(dst) >= 8 {
+		if arr, is_arr := value.(json.Array); is_arr {
+			count := min(len(arr), len(dst) / 8)
+			for i in 0 ..< count {
+				h: u64 = 0
+				if s, is_str := arr[i].(string); is_str {
+					h = vpack.fnv1a_64(transmute([]u8)s)
+				} else if n, ok := json_number(arr[i]); ok {
+					h = u64(n)
+				}
+				mem.copy(raw_data(dst[i * 8:]), &h, 8)
+			}
+		} else if n, ok := json_number(value); ok && len(dst) >= 8 {
 			v := u64(n)
 			mem.copy(raw_data(dst), &v, 8)
 		}

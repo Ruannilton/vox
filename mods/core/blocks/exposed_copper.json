@@ -1,5 +1,12 @@
 {
   "name": "exposed_copper",
   "mesh": "builtin:cube",
-  "texture": "exposed_copper"
+  "texture": "exposed_copper",
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:weathered_copper",
+      "mean_interval_seconds": 300.0
+    }
+  ]
 }

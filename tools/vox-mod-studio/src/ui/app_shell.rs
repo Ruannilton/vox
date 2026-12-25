@@ -3920,6 +3920,8 @@ impl VoxModStudioApp {
                 z: coord[2],
                 old_block_id: u32::from(old_block_id),
                 new_block_id: 0,
+                cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
+                flags: 0,
                 reserved: 0,
             };
             let mut all_logs = Vec::new();
@@ -4063,6 +4065,8 @@ impl VoxModStudioApp {
                 z: coord[2],
                 old_block_id: u32::from(old_block_id),
                 new_block_id: u32::from(new_block_id),
+                cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
+                flags: 0,
                 reserved: 0,
             };
             let mut all_logs = Vec::new();

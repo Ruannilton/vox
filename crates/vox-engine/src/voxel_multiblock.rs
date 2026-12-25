@@ -22,6 +22,7 @@ use crate::wasm_runtime::{
     DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
 
+pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 pub const MULTIBLOCK_HANDLE_INVALID: MultiblockHandle = MultiblockHandle {
     index: u32::MAX,
     generation: 0,
@@ -212,6 +213,119 @@ struct CellBlueprint {
     coarse_stamps: HashMap<ChunkCoordinate, Vec<u32>>,
 }
 
+pub struct BudgetedBfsJob {
+    pub origin: [i32; 3],
+    pub max_nodes: usize,
+    pub match_block_ids: Vec<u16>,
+    pub target_block_ids: Vec<u16>,
+    pub queue: VecDeque<[i32; 3]>,
+    pub visited: HashSet<[i32; 3]>,
+    pub expanded: usize,
+    pub tag: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetedBfsResult {
+    pub origin: [i32; 3],
+    pub tag: u64,
+    pub found_target: bool,
+}
+
+#[derive(bevy_ecs::prelude::Resource, Default)]
+pub struct BudgetedBfsQueue {
+    jobs: VecDeque<BudgetedBfsJob>,
+}
+
+impl BudgetedBfsQueue {
+    pub fn enqueue(
+        &mut self,
+        origin: [i32; 3],
+        max_nodes: usize,
+        match_block_ids: Vec<u16>,
+        target_block_ids: Vec<u16>,
+        tag: u64,
+    ) {
+        let mut queue = VecDeque::new();
+        let mut visited = HashSet::new();
+        queue.push_back(origin);
+        visited.insert(origin);
+        self.jobs.push_back(BudgetedBfsJob {
+            origin,
+            max_nodes: max_nodes.max(1),
+            match_block_ids,
+            target_block_ids,
+            queue,
+            visited,
+            expanded: 0,
+            tag,
+        });
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.jobs.len()
+    }
+
+    pub fn step_budget(
+        &mut self,
+        mirror: &crate::voxel_mirror::MirrorManager,
+        budget: usize,
+    ) -> Vec<BudgetedBfsResult> {
+        let mut finished = Vec::new();
+        let mut remaining = budget;
+        while remaining > 0 && !self.jobs.is_empty() {
+            let Some(mut job) = self.jobs.pop_front() else {
+                break;
+            };
+            let mut completed: Option<bool> = None;
+            while remaining > 0 && job.expanded < job.max_nodes {
+                let Some(current) = job.queue.pop_front() else {
+                    completed = Some(false);
+                    break;
+                };
+                remaining -= 1;
+                job.expanded += 1;
+                for offset in NEIGHBOR_OFFSETS {
+                    let neighbor = [
+                        current[0] + offset[0],
+                        current[1] + offset[1],
+                        current[2] + offset[2],
+                    ];
+                    if job.visited.contains(&neighbor) {
+                        continue;
+                    }
+                    let Some(sample) = mirror.voxel_get(neighbor) else {
+                        continue;
+                    };
+                    if job.target_block_ids.contains(&sample.block_id) {
+                        completed = Some(true);
+                        break;
+                    }
+                    if job.match_block_ids.contains(&sample.block_id) {
+                        job.visited.insert(neighbor);
+                        job.queue.push_back(neighbor);
+                    }
+                }
+                if completed.is_some() {
+                    break;
+                }
+            }
+            if completed.is_none() && (job.expanded >= job.max_nodes || job.queue.is_empty()) {
+                completed = Some(false);
+            }
+            if let Some(found_target) = completed {
+                finished.push(BudgetedBfsResult {
+                    origin: job.origin,
+                    tag: job.tag,
+                    found_target,
+                });
+            } else {
+                self.jobs.push_back(job);
+            }
+        }
+        finished
+    }
+}
+
 pub struct MultiblockRegistry {
     pub assets: MultiblockAssetsView,
     pub instances: Vec<MultiblockHeader>,
@@ -327,6 +441,56 @@ impl MultiblockRegistry {
             self.register_handler(&handler_name, StructureHandler::Wasm(handler));
         }
         registered_count
+    }
+
+    pub fn validate_structure_clearance(
+        &self,
+        definition_index: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        mirror: &crate::voxel_mirror::MirrorManager,
+        replaceable_ids: &[u32],
+    ) -> bool {
+        let Some(definition) = self
+            .assets
+            .structure_definitions
+            .get(definition_index as usize)
+            .copied()
+        else {
+            return false;
+        };
+        if definition.kind == STRUCTURE_KIND_STATIC {
+            let mut emitted = Vec::new();
+            emit_static_voxels(&self.assets, definition, anchor, rotation_yaw, &mut emitted);
+            for entry in emitted {
+                if entry.world_voxel == anchor {
+                    continue;
+                }
+                let Some(sample) = mirror.voxel_get(entry.world_voxel) else {
+                    return false;
+                };
+                if sample.block_id != 0 && !replaceable_ids.contains(&u32::from(sample.block_id)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for dx in -1..=1 {
+            for dy in 1..=5 {
+                for dz in -1..=1 {
+                    let coord = [anchor[0] + dx, anchor[1] + dy, anchor[2] + dz];
+                    let Some(sample) = mirror.voxel_get(coord) else {
+                        return false;
+                    };
+                    if sample.block_id != 0
+                        && !replaceable_ids.contains(&u32::from(sample.block_id))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     pub fn spawn(
@@ -2172,5 +2336,48 @@ mod tests {
         ));
         assert_eq!(registry.get_voxel(handle, [10, 6, 10]), None);
         assert_eq!(registry.get_voxel(handle, [10, 7, 10]), Some(1));
+    }
+
+    #[test]
+    fn validate_structure_clearance_and_budgeted_bfs_work() {
+        let mut assets = empty_assets();
+        assets.structure_definitions.push(StructureDefinition {
+            kind: STRUCTURE_KIND_STATIC,
+            size: [1, 3, 1],
+            voxel_offset: 0,
+            anchor_offset: [0, 0, 0],
+            palette_offset: 0,
+            palette_count: 0,
+            param_offset: 0,
+            param_count: 0,
+            event_mask: STRUCTURE_EVENT_NONE,
+            flags: 0,
+            tick_interval_ms: 0,
+            reserved: 0,
+        });
+        assets.structure_voxels = vec![2, 2, 3];
+        let registry = MultiblockRegistry::new(assets);
+
+        let mut mirror = crate::voxel_mirror::MirrorManager::new(4, 2);
+        let page_idx = mirror.acquire_page([0, 0, 0]).unwrap();
+        mirror.pool[page_idx].state = crate::voxel_mirror::MirrorPageState::Materialized;
+
+        assert!(registry.validate_structure_clearance(0, [5, 5, 5], 0, &mirror, &[]));
+        mirror.pool[page_idx].solid[5 | (5 << 5)] |= 1u32 << 6;
+        mirror.pool[page_idx].ids[6 | (5 << 5) | (5 << 10)] = 9;
+        assert!(!registry.validate_structure_clearance(0, [5, 5, 5], 0, &mirror, &[]));
+        assert!(registry.validate_structure_clearance(0, [5, 5, 5], 0, &mirror, &[9]));
+
+        mirror.pool[page_idx].ids[5 | (5 << 5) | (6 << 10)] = 10;
+        mirror.pool[page_idx].ids[5 | (5 << 5) | (7 << 10)] = 10;
+        mirror.pool[page_idx].ids[5 | (5 << 5) | (8 << 10)] = 11;
+        let mut bfs = BudgetedBfsQueue::default();
+        bfs.enqueue([6, 5, 5], 16, vec![10], vec![11], 77);
+        let first = bfs.step_budget(&mirror, 1);
+        assert!(first.is_empty());
+        let done = bfs.step_budget(&mirror, 16);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].tag, 77);
+        assert!(done[0].found_target);
     }
 }

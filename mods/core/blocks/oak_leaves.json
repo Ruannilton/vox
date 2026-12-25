@@ -3,5 +3,8 @@
   "mesh": "builtin:cube",
   "texture": "oak_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "leaves"
+  ]
 }

@@ -10,7 +10,8 @@ use gpui_kit::*;
 use crate::gl_renderer::OrbitCamera;
 use crate::io::{import_magicavoxel_vox, import_texture_png};
 use crate::model::{
-    BlockAsset, BlockFuelSpec, BlockLightSpec, BlockMeshSpec, BlockTextureSpec, LightKind,
+    BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
+    BlockRandomTickerSpec, BlockTextureSpec, LightKind, format_mtth_preview,
 };
 use crate::ui::app_shell::{DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp};
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
@@ -21,9 +22,9 @@ use crate::ui::controls::{
     render_workspace_toolbar,
 };
 use crate::ui::theme::{
-    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, studio_accent, studio_border, studio_field,
-    studio_muted, studio_raised, studio_raised_hover, studio_selection_bg, studio_surface,
-    studio_text,
+    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, studio_accent, studio_border, studio_danger,
+    studio_field, studio_muted, studio_raised, studio_raised_hover, studio_selection_bg,
+    studio_surface, studio_text,
 };
 
 pub fn render_blocks_tab(
@@ -484,6 +485,33 @@ fn render_block_inspector(
     let physics_collapsed = app.is_section_collapsed("block-physics");
     let light_collapsed = app.is_section_collapsed("block-light");
     let fuel_collapsed = app.is_section_collapsed("block-fuel");
+    let rules_collapsed = app.is_section_collapsed("block-rules");
+    let tickers_collapsed = app.is_section_collapsed("block-tickers");
+    let mono_font = cx.theme().mono_font_family.clone();
+    let blast_resistance_value = block.blast_resistance.unwrap_or(1.0);
+    let requires_soil = block
+        .placement_rules
+        .as_ref()
+        .and_then(|val| val.get("tag").and_then(serde_json::Value::as_str))
+        == Some("soil")
+        || block
+            .placement_rules
+            .as_ref()
+            .and_then(|val| val.get("all").and_then(serde_json::Value::as_array))
+            .is_some_and(|arr| {
+                arr.iter()
+                    .any(|item| item.get("tag").and_then(serde_json::Value::as_str) == Some("soil"))
+            });
+    let requires_sky = block
+        .placement_rules
+        .as_ref()
+        .is_some_and(|val| val.get("has_sky_access").is_some())
+        || block
+            .placement_rules
+            .as_ref()
+            .and_then(|val| val.get("all").and_then(serde_json::Value::as_array))
+            .is_some_and(|arr| arr.iter().any(|item| item.get("has_sky_access").is_some()));
+    let has_support_collapse = block.support_rules.is_some();
 
     div()
         .flex()
@@ -889,6 +917,252 @@ fn render_block_inspector(
                 }),
             cx,
         ))
+        .child(render_inspector_section(
+            "block-rules",
+            "Regras e Comportamento",
+            rules_collapsed,
+            |this, _, cx| this.toggle_section("block-rules", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .child("Resistência à explosão"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(mono_font.clone())
+                                .text_color(studio_text())
+                                .child(format!("{blast_resistance_value:.1}")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(SPACE_1))
+                        .child(blast_preset_button("br-fragil", "Frágil", Some(0.5), cx))
+                        .child(blast_preset_button("br-padrao", "Padrão", None, cx))
+                        .child(blast_preset_button("br-pedra", "Pedra", Some(6.0), cx))
+                        .child(blast_preset_button("br-obsidiana", "Obsidiana", Some(100.0), cx))
+                        .child(blast_preset_button("br-indestr", "Máxima", Some(3_600_000.0), cx)),
+                )
+                .child(
+                    Checkbox::new("blk-rule-soil")
+                        .label("Exigir solo abaixo (colocação)")
+                        .checked(requires_soil)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.placement_rules = compose_placement_rules(*checked, requires_sky);
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Checkbox::new("blk-rule-sky")
+                        .label("Exigir acesso ao céu")
+                        .checked(requires_sky)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.placement_rules = compose_placement_rules(requires_soil, *checked);
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Checkbox::new("blk-rule-support")
+                        .label("Colapsar ao perder suporte")
+                        .checked(has_support_collapse)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.support_rules = if *checked {
+                                    Some(serde_json::json!({
+                                        "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+                                        "on_lost": "break"
+                                    }))
+                                } else {
+                                    None
+                                };
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Checkbox::new("blk-rule-explosive")
+                        .label("Bloco explosivo")
+                        .checked(block.explosive.is_some())
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let idx = this
+                                .selected_block_index
+                                .min(this.project.blocks.len().saturating_sub(1));
+                            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                                blk.explosive = if *checked {
+                                    Some(BlockExplosiveSpec::default())
+                                } else {
+                                    None
+                                };
+                                this.mark_project_dirty();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .when_some(block.explosive.as_ref(), |el, explosive| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(SPACE_1))
+                            .p(px(SPACE_2))
+                            .rounded(px(RADIUS_CONTROL))
+                            .bg(studio_field())
+                            .border_1()
+                            .border_color(studio_border())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(studio_muted()).child("Potência / Raio"))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(mono_font.clone())
+                                            .text_color(studio_text())
+                                            .child(format!("{:.1} / {:.1} vox", explosive.power, explosive.radius)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(studio_muted()).child("Pavio / Cadeia"))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(mono_font.clone())
+                                            .text_color(studio_text())
+                                            .child(format!("{} / {} ticks", explosive.fuse_ticks, explosive.chain_delay_ticks)),
+                                    ),
+                            )
+                            .child(
+                                Checkbox::new("blk-exp-on-broken")
+                                    .label("Detonar ao quebrar")
+                                    .checked(explosive.trigger_on_broken)
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        let idx = this
+                                            .selected_block_index
+                                            .min(this.project.blocks.len().saturating_sub(1));
+                                        if let Some(blk) = this.project.blocks.get_mut(idx)
+                                            && let Some(exp) = blk.explosive.as_mut()
+                                        {
+                                            exp.trigger_on_broken = *checked;
+                                            this.mark_project_dirty();
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    )
+                }),
+            cx,
+        ))
+        .child(render_inspector_section(
+            "block-tickers",
+            "Tickers Aleatórios",
+            tickers_collapsed,
+            |this, _, cx| this.toggle_section("block-tickers", cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_2))
+                .children(block.random_tickers.iter().enumerate().map(|(ticker_idx, entry)| {
+                    let preview = format_mtth_preview(entry.mean_interval_seconds);
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(SPACE_2))
+                        .p(px(SPACE_2))
+                        .rounded(px(RADIUS_CONTROL))
+                        .bg(studio_field())
+                        .border_1()
+                        .border_color(studio_border())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(SPACE_1))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(mono_font.clone())
+                                        .text_color(studio_text())
+                                        .child(entry.ticker.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(mono_font.clone())
+                                        .text_color(studio_muted())
+                                        .child(preview),
+                                ),
+                        )
+                        .child(
+                            Button::new(("blk-ticker-rm", ticker_idx))
+                                .label("Remover")
+                                .text_color(studio_danger())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let idx = this
+                                        .selected_block_index
+                                        .min(this.project.blocks.len().saturating_sub(1));
+                                    if let Some(blk) = this.project.blocks.get_mut(idx)
+                                        && ticker_idx < blk.random_tickers.len()
+                                    {
+                                        blk.random_tickers.remove(ticker_idx);
+                                        this.mark_project_dirty();
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(SPACE_1))
+                        .child(add_ticker_preset_button("tk-stage", "+ Estágio", "vox:stage_transform", 300.0, cx))
+                        .child(add_ticker_preset_button("tk-col", "+ Colunar", "vox:column_growth", 120.0, cx))
+                        .child(add_ticker_preset_button("tk-spr", "+ Espalhar", "vox:block_spread", 180.0, cx))
+                        .child(add_ticker_preset_button("tk-leaf", "+ Folhas", "vox:leaf_decay", 60.0, cx))
+                        .child(add_ticker_preset_button("tk-sap", "+ Muda", "vox:sapling_growth", 180.0, cx)),
+                ),
+            cx,
+        ))
         .child(render_component_attachments_section(
             app,
             AttachmentTarget::Block(
@@ -913,4 +1187,63 @@ fn active_slot_texture(spec: &BlockTextureSpec, slot: usize) -> &str {
         .get(slot % slots.len().max(1))
         .map(|(_, name)| *name)
         .unwrap_or("")
+}
+
+fn compose_placement_rules(require_soil: bool, require_sky: bool) -> Option<serde_json::Value> {
+    match (require_soil, require_sky) {
+        (false, false) => None,
+        (true, false) => Some(serde_json::json!({ "block_at_offset": [0, -1, 0], "tag": "soil" })),
+        (false, true) => Some(serde_json::json!({ "has_sky_access": 32 })),
+        (true, true) => Some(serde_json::json!({
+            "all": [
+                { "block_at_offset": [0, -1, 0], "tag": "soil" },
+                { "has_sky_access": 32 }
+            ]
+        })),
+    }
+}
+
+fn blast_preset_button(
+    id: &'static str,
+    label: &'static str,
+    value: Option<f32>,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    Button::new(id)
+        .label(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let idx = this
+                .selected_block_index
+                .min(this.project.blocks.len().saturating_sub(1));
+            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                blk.blast_resistance = value;
+                this.mark_project_dirty();
+                cx.notify();
+            }
+        }))
+}
+
+fn add_ticker_preset_button(
+    id: &'static str,
+    label: &'static str,
+    ticker_id: &'static str,
+    mean_interval_seconds: f32,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    Button::new(id)
+        .label(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let idx = this
+                .selected_block_index
+                .min(this.project.blocks.len().saturating_sub(1));
+            if let Some(blk) = this.project.blocks.get_mut(idx) {
+                blk.random_tickers.push(BlockRandomTickerSpec {
+                    ticker: ticker_id.to_string(),
+                    mean_interval_seconds,
+                    extra: serde_json::Map::new(),
+                });
+                this.mark_project_dirty();
+                cx.notify();
+            }
+        }))
 }

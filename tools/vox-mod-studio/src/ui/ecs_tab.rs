@@ -1108,7 +1108,9 @@ fn render_ecs_systems_overview(
                     crate::ecs_model::EventFilterKind::Block => ("blk", kind.short_label()),
                     crate::ecs_model::EventFilterKind::BlockTag => ("tag", kind.short_label()),
                     crate::ecs_model::EventFilterKind::Structure => ("str", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::StructureTag => ("stag", kind.short_label()),
                     crate::ecs_model::EventFilterKind::MobSpecies => ("mob", kind.short_label()),
+                    crate::ecs_model::EventFilterKind::MobTag => ("mtag", kind.short_label()),
                     crate::ecs_model::EventFilterKind::EntityComponent => ("cmp", kind.short_label()),
                 })
                 .collect();

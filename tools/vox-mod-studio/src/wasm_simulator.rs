@@ -9,7 +9,11 @@ use vox_mod_abi::{
     COMPONENT_MOB_HERBIVORE_AI, COMPONENT_MOB_LOCOMOTION, COMPONENT_MOB_MOVEMENT_CONFIG,
     COMPONENT_MOB_SPECIES_ID, COMPONENT_MOB_VITALS, COMPONENT_PLAYER_TAG,
     COMPONENT_STRUCTURE_INSTANCE, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
-    COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, ColumnAccess, CommandHeader,
+    COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION,
+    COMPONENT_EXPLOSIVE_FUSE, COMPONENT_FUEL_BURNER, COMPONENT_LIGHT_ANIMATOR,
+    COMPONENT_MOB_AERIAL_LOCOMOTION, COMPONENT_MOB_BRAIN_OVERRIDE, COMPONENT_MOB_DIET,
+    COMPONENT_MOB_FEAR, COMPONENT_MOB_GROUND_LOCOMOTION, COMPONENT_MOB_PERCEPTION,
+    ColumnAccess, CommandHeader,
     EVENT_MATCH_ANY, EVENT_MATCH_BLOCK_TAG_AT_U32, EVENT_MATCH_FIELD_U32, EVENT_MATCH_FIELD_U64,
     EVENT_ROUTE_FLAG_REACTIVE_ONLY, EntityId, EventRecordHeader, EventRouteRule, FrameHeader,
     INVALID_BLOCK_ID, INVALID_ENTITY_BITS, INVALID_STRUCTURE_ID, INVALID_SURFACE_Y,
@@ -1244,6 +1248,28 @@ fn register_sim_ecs_host_functions(
         },
     )?;
 
+    linker.func_wrap("engine", "voxel_block_has_tag", |_c: Caller<'_, SimEcsHostState>, _b: u32, _t: u64| -> u32 { 0 })?;
+    linker.func_wrap("engine", "voxel_find_nearest_with_tag", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _rx: i32, _ry: i32, _t: u64, _ch: i32, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "voxel_count_with_tag_in_box", |_c: Caller<'_, SimEcsHostState>, _ax: i32, _ay: i32, _az: i32, _bx: i32, _by: i32, _bz: i32, _t: u64| -> u32 { 0 })?;
+    linker.func_wrap("engine", "voxel_check_clearance", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _sx: i32, _sy: i32, _sz: i32, _t: u64| -> u32 { 1 })?;
+    linker.func_wrap("engine", "voxel_raycast", |_c: Caller<'_, SimEcsHostState>, _o: u32, _d: u32, _m: f32, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "voxel_bfs_connected", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _mn: u32, _fk: u32, _fv: u64, _out: u32, _cap: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "spatial_query_entities_in_sphere", |_c: Caller<'_, SimEcsHostState>, _cp: u32, _r: f32, _fk: u32, _fv: u64, _out: u32, _cap: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "spatial_find_nearest_entity", |_c: Caller<'_, SimEcsHostState>, _cp: u32, _r: f32, _fk: u32, _fv: u64, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "spatial_apply_radial_impulse", |_c: Caller<'_, SimEcsHostState>, _cp: u32, _r: f32, _imp: f32, _dmg: f32| -> u32 { 1 })?;
+    linker.func_wrap("engine", "world_eval_condition", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _cid: u32| -> u32 { 1 })?;
+    linker.func_wrap("engine", "world_detonate", |_c: Caller<'_, SimEcsHostState>, _p: u32| -> u32 { 1 })?;
+    linker.func_wrap("engine", "world_spawn_structure", |_c: Caller<'_, SimEcsHostState>, _sid: u32, _x: i32, _y: i32, _z: i32, _yaw: u32, _rt: u64| -> u32 { 1 })?;
+    linker.func_wrap("engine", "nav_request_path", |_c: Caller<'_, SimEcsHostState>, _e: u64, _x: i32, _y: i32, _z: i32, _su: i32, _sd: i32| -> u32 { 1 })?;
+    linker.func_wrap("engine", "nav_compute_context_flee", |_c: Caller<'_, SimEcsHostState>, _o: u32, _t: u32, _sd: i32, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "nav_reserve_voxel", |_c: Caller<'_, SimEcsHostState>, _e: u64, _x: i32, _y: i32, _z: i32, _ttl: u64| -> u32 { 1 })?;
+    linker.func_wrap("engine", "nav_release_reservations", |_c: Caller<'_, SimEcsHostState>, _e: u64| {})?;
+    linker.func_wrap("engine", "register_edit_guard", |_c: Caller<'_, SimEcsHostState>, _gid: u32, _ek: u32, _rp: u32, _rl: u32| {})?;
+    linker.func_wrap("engine", "register_chunk_ticker", |_c: Caller<'_, SimEcsHostState>, _dp: u32| {})?;
+    linker.func_wrap("engine", "sampler_pick_surface_in_chunk", |_c: Caller<'_, SimEcsHostState>, _cx: i32, _cy: i32, _cz: i32, _s: u64, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "sampler_pick_entity_in_chunk", |_c: Caller<'_, SimEcsHostState>, _cx: i32, _cy: i32, _cz: i32, _s: u64, _th: u64| -> u64 { 0 })?;
+    linker.func_wrap("engine", "sampler_pick_voxel_with_tag", |_c: Caller<'_, SimEcsHostState>, _cx: i32, _cy: i32, _cz: i32, _s: u64, _th: u64, _out: u32| -> u32 { 0 })?;
+
     let _ = (
         MESSAGE_BLOCK_BROKEN,
         MESSAGE_BLOCK_PLACED,
@@ -1461,7 +1487,9 @@ fn resolve_semantic_sim_value(
                 *value = serde_json::json!(structure_table.id_for_name(name));
             }
         }
-        crate::model::ComponentFieldKind::BlockTagRef => {
+        crate::model::ComponentFieldKind::BlockTagRef
+        | crate::model::ComponentFieldKind::MobTagRef
+        | crate::model::ComponentFieldKind::StructureTagRef => {
             if let Some(tag) = value.as_str() {
                 *value = serde_json::json!(fnv1a_64(tag.as_bytes()));
             }
@@ -1660,6 +1688,87 @@ fn native_sim_component_schemas() -> HashMap<String, ReflectedComponentSchema> {
                 f("graze_satiety_gain", ReflectFieldKind::F32, 32, 4),
                 f("grazed_replacement_block_id", ReflectFieldKind::U32, 36, 4),
             ],
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_PERCEPTION.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_PERCEPTION.to_string(),
+            size: 48,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_DIET.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_DIET.to_string(),
+            size: 72,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_FEAR.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_FEAR.to_string(),
+            size: 88,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_GROUND_LOCOMOTION.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_GROUND_LOCOMOTION.to_string(),
+            size: 64,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_AERIAL_LOCOMOTION.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_AERIAL_LOCOMOTION.to_string(),
+            size: 64,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_MOB_BRAIN_OVERRIDE.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_MOB_BRAIN_OVERRIDE.to_string(),
+            size: 32,
+            align: 8,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_EXPLOSIVE_FUSE.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_EXPLOSIVE_FUSE.to_string(),
+            size: 32,
+            align: 4,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_FUEL_BURNER.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_FUEL_BURNER.to_string(),
+            size: 24,
+            align: 4,
+            fields: Vec::new(),
+        },
+    );
+    map.insert(
+        COMPONENT_LIGHT_ANIMATOR.to_string(),
+        ReflectedComponentSchema {
+            name: COMPONENT_LIGHT_ANIMATOR.to_string(),
+            size: 24,
+            align: 4,
+            fields: Vec::new(),
         },
     );
     map

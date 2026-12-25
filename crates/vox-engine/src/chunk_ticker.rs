@@ -1,0 +1,807 @@
+use std::collections::HashMap;
+
+use bevy_ecs::prelude::{Query, Res, ResMut, Resource, With};
+use vox_mod_abi::{
+    ChunkTickerDesc, MESSAGE_RANDOM_CHUNK_TICK, MESSAGE_RANDOM_MOB_TICK,
+    MESSAGE_RANDOM_STRUCTURE_TICK, MESSAGE_RANDOM_SURFACE_TICK, MESSAGE_RANDOM_VOXEL_TICK,
+    RANDOM_TICK_FLAG_IS_CATCHUP, RANDOM_TICK_FLAG_IS_SURFACE, RandomChunkTickMessage,
+    RandomMobTickMessage, RandomStructureTickMessage, RandomSurfaceTickMessage,
+    RandomVoxelTickMessage, TICKER_CATCHUP_REALTIME_ONLY, TICKER_DIST_UNIFORM,
+    TICKER_DOMAIN_CHUNK, TICKER_DOMAIN_MOB, TICKER_DOMAIN_STRUCTURE, TICKER_DOMAIN_SURFACE,
+    TICKER_DOMAIN_VOXEL_3D, TICKER_SCALE_PER_ENTITY, fnv1a_64_hash,
+};
+
+use crate::ecs::{PlayerTag, Transform};
+use crate::spatial_index::SpatialEntityGrid;
+use crate::stateful_voxel::StructureInstance;
+use crate::tick_schedule::SimulationClock;
+use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorManager, MirrorPageState};
+use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
+use crate::wasm_ecs_runtime::{DynamicMessageBus, EventRouter, MirrorHandle, WasmFrameContext};
+
+pub const MAX_TICKER_CHUNKS_PER_TICK: usize = 32;
+pub const MAX_RANDOM_TICK_EVENTS_PER_TICK: usize = 256;
+pub const DEFAULT_TICKER_RADIUS_CHUNKS: u16 = 6;
+pub const DEFAULT_VOXEL_SAMPLES_PER_CHUNK: u16 = 3;
+pub const DEFAULT_SURFACE_SAMPLES_PER_CHUNK: u16 = 2;
+const SURFACE_DOMAIN_SIZE: u32 = (CHUNK_SIZE * CHUNK_SIZE) as u32;
+const TICKS_PER_SECOND: f32 = 60.0;
+
+#[derive(Resource, Debug)]
+pub struct ChunkTickerRegistry {
+    tickers: Vec<ChunkTickerDesc>,
+    block_interest_mask: Vec<bool>,
+    mob_interest_mask: Vec<bool>,
+    structure_interest_mask: Vec<bool>,
+    voxel_wildcard: bool,
+    surface_wildcard: bool,
+    mob_wildcard: bool,
+    structure_wildcard: bool,
+    chunk_wildcard: bool,
+    round_robin_cursor: usize,
+    last_chunk_tick: HashMap<ChunkCoordinate, u64>,
+    pending_catchup: Vec<(ChunkCoordinate, u32)>,
+    last_router_sync_len: usize,
+    extra_block_interest: Vec<u32>,
+    extra_mob_interest: Vec<u32>,
+    extra_structure_interest: Vec<u32>,
+}
+
+impl Default for ChunkTickerRegistry {
+    fn default() -> Self {
+        let mut registry = Self {
+            tickers: Vec::new(),
+            block_interest_mask: Vec::new(),
+            mob_interest_mask: Vec::new(),
+            structure_interest_mask: Vec::new(),
+            voxel_wildcard: false,
+            surface_wildcard: false,
+            mob_wildcard: false,
+            structure_wildcard: false,
+            chunk_wildcard: false,
+            round_robin_cursor: 0,
+            last_chunk_tick: HashMap::new(),
+            pending_catchup: Vec::new(),
+            last_router_sync_len: usize::MAX,
+            extra_block_interest: Vec::new(),
+            extra_mob_interest: Vec::new(),
+            extra_structure_interest: Vec::new(),
+        };
+        registry.register_default_tickers();
+        registry
+    }
+}
+
+impl ChunkTickerRegistry {
+    pub fn register_default_tickers(&mut self) {
+        self.register_ticker(ChunkTickerDesc {
+            ticker_id_hash: fnv1a_64_hash(b"vox:default_voxel_3d"),
+            filter_hash: 0,
+            domain: TICKER_DOMAIN_VOXEL_3D,
+            distribution: TICKER_DIST_UNIFORM,
+            scaling_mode: 0,
+            catchup_policy: 1,
+            radius_chunks: DEFAULT_TICKER_RADIUS_CHUNKS,
+            samples_per_chunk: DEFAULT_VOXEL_SAMPLES_PER_CHUNK,
+            period_ticks: 3,
+            mean_interval_seconds: 0.0,
+            raw_probability: 1.0,
+            max_events_per_tick: MAX_RANDOM_TICK_EVENTS_PER_TICK as u32,
+            filter_kind: 0,
+            reserved: 0,
+            padding: 0,
+        });
+        self.register_ticker(ChunkTickerDesc {
+            ticker_id_hash: fnv1a_64_hash(b"vox:default_surface"),
+            filter_hash: 0,
+            domain: TICKER_DOMAIN_SURFACE,
+            distribution: TICKER_DIST_UNIFORM,
+            scaling_mode: 0,
+            catchup_policy: 1,
+            radius_chunks: DEFAULT_TICKER_RADIUS_CHUNKS,
+            samples_per_chunk: DEFAULT_SURFACE_SAMPLES_PER_CHUNK,
+            period_ticks: 3,
+            mean_interval_seconds: 0.0,
+            raw_probability: 1.0,
+            max_events_per_tick: MAX_RANDOM_TICK_EVENTS_PER_TICK as u32,
+            filter_kind: 0,
+            reserved: 0,
+            padding: 0,
+        });
+        self.register_ticker(ChunkTickerDesc {
+            ticker_id_hash: fnv1a_64_hash(b"vox:default_mob"),
+            filter_hash: 0,
+            domain: TICKER_DOMAIN_MOB,
+            distribution: TICKER_DIST_UNIFORM,
+            scaling_mode: 0,
+            catchup_policy: TICKER_CATCHUP_REALTIME_ONLY,
+            radius_chunks: DEFAULT_TICKER_RADIUS_CHUNKS,
+            samples_per_chunk: 1,
+            period_ticks: 10,
+            mean_interval_seconds: 0.0,
+            raw_probability: 1.0,
+            max_events_per_tick: 64,
+            filter_kind: 0,
+            reserved: 0,
+            padding: 0,
+        });
+        self.register_ticker(ChunkTickerDesc {
+            ticker_id_hash: fnv1a_64_hash(b"vox:default_structure"),
+            filter_hash: 0,
+            domain: TICKER_DOMAIN_STRUCTURE,
+            distribution: TICKER_DIST_UNIFORM,
+            scaling_mode: 0,
+            catchup_policy: 1,
+            radius_chunks: DEFAULT_TICKER_RADIUS_CHUNKS,
+            samples_per_chunk: 1,
+            period_ticks: 30,
+            mean_interval_seconds: 0.0,
+            raw_probability: 1.0,
+            max_events_per_tick: 32,
+            filter_kind: 0,
+            reserved: 0,
+            padding: 0,
+        });
+        self.register_ticker(ChunkTickerDesc {
+            ticker_id_hash: fnv1a_64_hash(b"vox:default_chunk"),
+            filter_hash: 0,
+            domain: TICKER_DOMAIN_CHUNK,
+            distribution: TICKER_DIST_UNIFORM,
+            scaling_mode: 0,
+            catchup_policy: TICKER_CATCHUP_REALTIME_ONLY,
+            radius_chunks: DEFAULT_TICKER_RADIUS_CHUNKS,
+            samples_per_chunk: 1,
+            period_ticks: 30,
+            mean_interval_seconds: 0.0,
+            raw_probability: 1.0,
+            max_events_per_tick: 16,
+            filter_kind: 0,
+            reserved: 0,
+            padding: 0,
+        });
+    }
+
+    pub fn register_ticker(&mut self, mut desc: ChunkTickerDesc) {
+        desc.period_ticks = desc.period_ticks.max(1);
+        if let Some(existing) = self
+            .tickers
+            .iter_mut()
+            .find(|item| item.ticker_id_hash == desc.ticker_id_hash)
+        {
+            *existing = desc;
+            return;
+        }
+        self.tickers.push(desc);
+    }
+
+    pub fn tickers(&self) -> &[ChunkTickerDesc] {
+        &self.tickers
+    }
+
+    pub fn add_block_interest(&mut self, block_id: u32) {
+        if !self.extra_block_interest.contains(&block_id) {
+            self.extra_block_interest.push(block_id);
+        }
+        let idx = block_id as usize;
+        if idx >= self.block_interest_mask.len() {
+            self.block_interest_mask.resize(idx + 1, false);
+        }
+        self.block_interest_mask[idx] = true;
+    }
+
+    pub fn add_mob_interest(&mut self, species_id: u32) {
+        if !self.extra_mob_interest.contains(&species_id) {
+            self.extra_mob_interest.push(species_id);
+        }
+        let idx = species_id as usize;
+        if idx >= self.mob_interest_mask.len() {
+            self.mob_interest_mask.resize(idx + 1, false);
+        }
+        self.mob_interest_mask[idx] = true;
+    }
+
+    pub fn add_structure_interest(&mut self, structure_id: u32) {
+        if !self.extra_structure_interest.contains(&structure_id) {
+            self.extra_structure_interest.push(structure_id);
+        }
+        let idx = structure_id as usize;
+        if idx >= self.structure_interest_mask.len() {
+            self.structure_interest_mask.resize(idx + 1, false);
+        }
+        self.structure_interest_mask[idx] = true;
+    }
+
+    pub fn set_chunk_interest(&mut self, enabled: bool) {
+        self.chunk_wildcard = enabled;
+    }
+
+    pub fn rebuild_interest_from_router(
+        &mut self,
+        bus: &DynamicMessageBus,
+        router: &EventRouter,
+    ) {
+        self.block_interest_mask.fill(false);
+        self.mob_interest_mask.fill(false);
+        self.structure_interest_mask.fill(false);
+        self.voxel_wildcard = false;
+        self.surface_wildcard = false;
+        self.mob_wildcard = false;
+        self.structure_wildcard = false;
+        self.chunk_wildcard = false;
+
+        for &id in &self.extra_block_interest {
+            mark_mask(&mut self.block_interest_mask, id);
+        }
+        for &id in &self.extra_mob_interest {
+            mark_mask(&mut self.mob_interest_mask, id);
+        }
+        for &id in &self.extra_structure_interest {
+            mark_mask(&mut self.structure_interest_mask, id);
+        }
+
+        if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK) {
+            let (wild, ids) = router.collected_u32_interest(handle, 28);
+            self.voxel_wildcard |= wild;
+            for id in ids {
+                mark_mask(&mut self.block_interest_mask, id);
+            }
+        }
+        if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_SURFACE_TICK) {
+            let (wild, ids) = router.collected_u32_interest(handle, 28);
+            self.surface_wildcard |= wild;
+            for id in ids {
+                mark_mask(&mut self.block_interest_mask, id);
+            }
+        }
+        if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_MOB_TICK) {
+            let (wild, ids) = router.collected_u32_interest(handle, 36);
+            self.mob_wildcard |= wild;
+            for id in ids {
+                mark_mask(&mut self.mob_interest_mask, id);
+            }
+        }
+        if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_STRUCTURE_TICK) {
+            let (wild, ids) = router.collected_u32_interest(handle, 16);
+            self.structure_wildcard |= wild;
+            for id in ids {
+                mark_mask(&mut self.structure_interest_mask, id);
+            }
+        }
+        if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_CHUNK_TICK) {
+            self.chunk_wildcard |= router.has_routes_for_message(handle);
+        }
+        self.last_router_sync_len = router.route_count();
+    }
+
+    pub fn has_any_interest(&self) -> bool {
+        self.voxel_wildcard
+            || self.surface_wildcard
+            || self.mob_wildcard
+            || self.structure_wildcard
+            || self.chunk_wildcard
+            || self.block_interest_mask.iter().any(|&v| v)
+            || self.mob_interest_mask.iter().any(|&v| v)
+            || self.structure_interest_mask.iter().any(|&v| v)
+    }
+
+    pub fn is_block_interesting(&self, block_id: u32, is_surface: bool) -> bool {
+        if block_id == 0 {
+            return false;
+        }
+        if is_surface && self.surface_wildcard {
+            return true;
+        }
+        if !is_surface && self.voxel_wildcard {
+            return true;
+        }
+        self.block_interest_mask
+            .get(block_id as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn is_mob_interesting(&self, species_id: u32) -> bool {
+        self.mob_wildcard
+            || self
+                .mob_interest_mask
+                .get(species_id as usize)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    pub fn is_structure_interesting(&self, structure_id: u32) -> bool {
+        self.structure_wildcard
+            || self
+                .structure_interest_mask
+                .get(structure_id as usize)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    pub fn record_chunk_unloaded(&mut self, coord: ChunkCoordinate, tick: u64) {
+        self.last_chunk_tick.insert(coord, tick);
+    }
+
+    pub fn record_chunk_loaded(&mut self, coord: ChunkCoordinate, tick: u64) {
+        if let Some(prev_tick) = self.last_chunk_tick.remove(&coord)
+            && tick > prev_tick
+        {
+            let elapsed = (tick - prev_tick).min(u32::MAX as u64) as u32;
+            self.pending_catchup.push((coord, elapsed));
+        }
+    }
+
+    pub fn drain_pending_catchup(&mut self) -> Vec<(ChunkCoordinate, u32)> {
+        std::mem::take(&mut self.pending_catchup)
+    }
+}
+
+pub fn compute_sample_probability(
+    desc: &ChunkTickerDesc,
+    domain_size: u32,
+    entity_count: u32,
+) -> f32 {
+    if desc.mean_interval_seconds > 0.0 {
+        let effective_domain = match desc.domain {
+            TICKER_DOMAIN_MOB if desc.scaling_mode == TICKER_SCALE_PER_ENTITY => {
+                entity_count.max(1)
+            }
+            TICKER_DOMAIN_MOB | TICKER_DOMAIN_CHUNK => 1,
+            _ => domain_size.max(1),
+        };
+        let cycles =
+            (desc.mean_interval_seconds as f64 * TICKS_PER_SECOND as f64) / desc.period_ticks.max(1) as f64;
+        let expected_hits = cycles * (desc.samples_per_chunk.max(1) as f64 / effective_domain as f64);
+        if expected_hits <= 0.0 {
+            return 1.0;
+        }
+        return (1.0 - (-1.0 / expected_hits).exp()).clamp(0.0, 1.0) as f32;
+    }
+    desc.raw_probability.clamp(0.0, 1.0)
+}
+
+pub fn deterministic_sample_seed(
+    world_seed: u64,
+    tick: u64,
+    chunk: ChunkCoordinate,
+    ticker_hash: u64,
+    sample_index: u32,
+) -> u64 {
+    let mut state = world_seed ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    state ^= (chunk[0] as u32 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state ^= (chunk[1] as u32 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    state ^= (chunk[2] as u32 as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    state ^= ticker_hash ^ (sample_index as u64).wrapping_mul(0xA076_1D64_78BD_642F);
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94D0_49BB_1331_11EB);
+    state ^ (state >> 31)
+}
+
+pub(crate) fn chunk_ticker_step_system(
+    clock: Res<SimulationClock>,
+    frame_ctx: Res<WasmFrameContext>,
+    mirror_handle: Option<Res<MirrorHandle>>,
+    spatial_grid: Option<Res<SpatialEntityGrid>>,
+    router: Res<EventRouter>,
+    mut registry: ResMut<ChunkTickerRegistry>,
+    mut bus: ResMut<DynamicMessageBus>,
+    players: Query<&Transform, With<PlayerTag>>,
+    structures: Query<(bevy_ecs::prelude::Entity, &StructureInstance)>,
+) {
+    let _zone = vox_tracy::zone_span("chunk_ticker_step");
+    if registry.last_router_sync_len != router.route_count() {
+        registry.rebuild_interest_from_router(&bus, &router);
+    }
+    if !registry.has_any_interest() {
+        return;
+    }
+
+    let player_chunk = players
+        .iter()
+        .next()
+        .map(|transform| chunk_coordinate_from_world(transform.position.to_array()))
+        .unwrap_or([0, 0, 0]);
+
+    let voxel_handle = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK);
+    let surface_handle = bus.handle_by_name(MESSAGE_RANDOM_SURFACE_TICK);
+    let mob_handle = bus.handle_by_name(MESSAGE_RANDOM_MOB_TICK);
+    let structure_handle = bus.handle_by_name(MESSAGE_RANDOM_STRUCTURE_TICK);
+    let chunk_handle = bus.handle_by_name(MESSAGE_RANDOM_CHUNK_TICK);
+
+    let mut emitted_total = 0usize;
+    let tickers: Vec<ChunkTickerDesc> = registry.tickers.clone();
+    let world_seed = frame_ctx.world_seed;
+    let tick = clock.tick;
+
+    let catchup_chunks = registry.drain_pending_catchup();
+    if let Some(mirror_res) = &mirror_handle {
+        let mirror = mirror_res.0.read();
+        let mut candidate_chunks: Vec<ChunkCoordinate> = mirror
+            .pages
+            .iter()
+            .filter_map(|(&coord, &page_idx)| {
+                let page = &mirror.pool[page_idx];
+                (page.state == MirrorPageState::Materialized).then_some(coord)
+            })
+            .collect();
+        candidate_chunks.sort_unstable();
+
+        if !candidate_chunks.is_empty() {
+            let chunk_count = candidate_chunks.len();
+            let visit_count = chunk_count.min(MAX_TICKER_CHUNKS_PER_TICK);
+            let start_cursor = registry.round_robin_cursor % chunk_count;
+            registry.round_robin_cursor = (start_cursor + visit_count) % chunk_count;
+
+            let mut structures_by_chunk: HashMap<ChunkCoordinate, Vec<(bevy_ecs::prelude::Entity, StructureInstance)>> =
+                HashMap::new();
+            for (entity, &instance) in &structures {
+                let s_chunk = chunk_coordinate_from_world([
+                    instance.anchor[0] as f32,
+                    instance.anchor[1] as f32,
+                    instance.anchor[2] as f32,
+                ]);
+                structures_by_chunk
+                    .entry(s_chunk)
+                    .or_default()
+                    .push((entity, instance));
+            }
+
+            for offset in 0..visit_count {
+                if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
+                    break;
+                }
+                let coord = candidate_chunks[(start_cursor + offset) % chunk_count];
+                let dx = coord[0] - player_chunk[0];
+                let dy = coord[1] - player_chunk[1];
+                let dz = coord[2] - player_chunk[2];
+                let dist_sq = (dx * dx + dy * dy + dz * dz) as u32;
+                let elapsed = catchup_chunks
+                    .iter()
+                    .find(|(c, _)| *c == coord)
+                    .map_or(1u32, |(_, e)| *e);
+                let is_catchup = elapsed > 1;
+                let chunk_is_empty = is_chunk_all_air(&mirror, coord);
+
+                for desc in &tickers {
+                    if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
+                        break;
+                    }
+                    if tick == 0 || tick % (desc.period_ticks.max(1) as u64) != 0 {
+                        continue;
+                    }
+                    let radius = desc.radius_chunks as u32;
+                    if dist_sq > radius * radius {
+                        continue;
+                    }
+                    if is_catchup && desc.catchup_policy == TICKER_CATCHUP_REALTIME_ONLY {
+                        continue;
+                    }
+
+                    match desc.domain {
+                        TICKER_DOMAIN_VOXEL_3D if !chunk_is_empty => {
+                            let Some(handle) = voxel_handle else {
+                                continue;
+                            };
+                            let prob = compute_sample_probability(desc, CHUNK_VOXEL_COUNT as u32, 0);
+                            for sample_idx in 0..desc.samples_per_chunk {
+                                if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
+                                    break;
+                                }
+                                let seed = deterministic_sample_seed(
+                                    world_seed,
+                                    tick,
+                                    coord,
+                                    desc.ticker_id_hash,
+                                    u32::from(sample_idx),
+                                );
+                                if sample_unit(seed ^ 0x11) > prob {
+                                    continue;
+                                }
+                                let lx = (seed & 31) as i32;
+                                let ly = ((seed >> 5) & 31) as i32;
+                                let lz = ((seed >> 10) & 31) as i32;
+                                let world_voxel = [
+                                    coord[0] * CHUNK_SIZE + lx,
+                                    coord[1] * CHUNK_SIZE + ly,
+                                    coord[2] * CHUNK_SIZE + lz,
+                                ];
+                                let Some(sample) = mirror.voxel_get(world_voxel) else {
+                                    continue;
+                                };
+                                let block_id = u32::from(sample.block_id);
+                                if !registry.is_block_interesting(block_id, false) {
+                                    continue;
+                                }
+                                let mut flags = 0u32;
+                                if is_catchup {
+                                    flags |= RANDOM_TICK_FLAG_IS_CATCHUP;
+                                }
+                                let msg = RandomVoxelTickMessage {
+                                    ticker_id_hash: desc.ticker_id_hash,
+                                    rng_seed: seed,
+                                    x: world_voxel[0],
+                                    y: world_voxel[1],
+                                    z: world_voxel[2],
+                                    block_id,
+                                    elapsed_ticks: elapsed,
+                                    flags,
+                                };
+                                bus.push_current(handle, bytemuck::bytes_of(&msg));
+                                emitted_total += 1;
+                            }
+                        }
+                        TICKER_DOMAIN_SURFACE if !chunk_is_empty => {
+                            let Some(handle) = surface_handle else {
+                                continue;
+                            };
+                            let prob = compute_sample_probability(desc, SURFACE_DOMAIN_SIZE, 0);
+                            for sample_idx in 0..desc.samples_per_chunk {
+                                if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
+                                    break;
+                                }
+                                let seed = deterministic_sample_seed(
+                                    world_seed,
+                                    tick,
+                                    coord,
+                                    desc.ticker_id_hash,
+                                    u32::from(sample_idx),
+                                );
+                                if sample_unit(seed ^ 0x22) > prob {
+                                    continue;
+                                }
+                                let lx = (seed & 31) as u32;
+                                let lz = ((seed >> 5) & 31) as u32;
+                                let Some(top_y) = mirror.height_get(coord, lx, lz) else {
+                                    continue;
+                                };
+                                if top_y == MIRROR_HEIGHT_EMPTY {
+                                    continue;
+                                }
+                                let world_voxel = [
+                                    coord[0] * CHUNK_SIZE + lx as i32,
+                                    coord[1] * CHUNK_SIZE + top_y as i32,
+                                    coord[2] * CHUNK_SIZE + lz as i32,
+                                ];
+                                let Some(sample) = mirror.voxel_get(world_voxel) else {
+                                    continue;
+                                };
+                                let block_id = u32::from(sample.block_id);
+                                if !registry.is_block_interesting(block_id, true) {
+                                    continue;
+                                }
+                                let mut flags = RANDOM_TICK_FLAG_IS_SURFACE;
+                                if is_catchup {
+                                    flags |= RANDOM_TICK_FLAG_IS_CATCHUP;
+                                }
+                                let msg = RandomSurfaceTickMessage {
+                                    ticker_id_hash: desc.ticker_id_hash,
+                                    rng_seed: seed,
+                                    x: world_voxel[0],
+                                    y: world_voxel[1],
+                                    z: world_voxel[2],
+                                    block_id,
+                                    elapsed_ticks: elapsed,
+                                    flags,
+                                };
+                                bus.push_current(handle, bytemuck::bytes_of(&msg));
+                                emitted_total += 1;
+                            }
+                        }
+                        TICKER_DOMAIN_MOB => {
+                            let Some(handle) = mob_handle else {
+                                continue;
+                            };
+                            let Some(grid) = &spatial_grid else {
+                                continue;
+                            };
+                            let entries = grid.entities_in_chunk(coord);
+                            if entries.is_empty() {
+                                continue;
+                            }
+                            let prob = compute_sample_probability(desc, 1, entries.len() as u32);
+                            let seed = deterministic_sample_seed(
+                                world_seed,
+                                tick,
+                                coord,
+                                desc.ticker_id_hash,
+                                0,
+                            );
+                            if sample_unit(seed ^ 0x33) > prob {
+                                continue;
+                            }
+                            let picked = &entries[(seed as usize) % entries.len()];
+                            let species_id = picked.species_id.map_or(u32::MAX, u32::from);
+                            if !picked.is_player && !registry.is_mob_interesting(species_id) {
+                                continue;
+                            }
+                            let msg = RandomMobTickMessage {
+                                ticker_id_hash: desc.ticker_id_hash,
+                                rng_seed: seed,
+                                entity_bits: picked.entity.to_bits(),
+                                chunk_x: coord[0],
+                                chunk_y: coord[1],
+                                chunk_z: coord[2],
+                                species_id,
+                                mobs_in_chunk: entries.len() as u32,
+                                elapsed_ticks: elapsed,
+                            };
+                            bus.push_current(handle, bytemuck::bytes_of(&msg));
+                            emitted_total += 1;
+                        }
+                        TICKER_DOMAIN_STRUCTURE => {
+                            let Some(handle) = structure_handle else {
+                                continue;
+                            };
+                            let Some(list) = structures_by_chunk.get(&coord) else {
+                                continue;
+                            };
+                            let seed = deterministic_sample_seed(
+                                world_seed,
+                                tick,
+                                coord,
+                                desc.ticker_id_hash,
+                                0,
+                            );
+                            let (entity, instance) = list[(seed as usize) % list.len()];
+                            if !registry.is_structure_interesting(instance.structure_id) {
+                                continue;
+                            }
+                            let msg = RandomStructureTickMessage {
+                                ticker_id_hash: desc.ticker_id_hash,
+                                rng_seed: seed,
+                                structure_id: instance.structure_id,
+                                instance_index: instance.instance_index,
+                                instance_generation: instance.instance_generation,
+                                rotation_yaw: instance.rotation_yaw,
+                                anchor_x: instance.anchor[0],
+                                anchor_y: instance.anchor[1],
+                                anchor_z: instance.anchor[2],
+                                elapsed_ticks: elapsed,
+                                entity_bits: entity.to_bits(),
+                            };
+                            bus.push_current(handle, bytemuck::bytes_of(&msg));
+                            emitted_total += 1;
+                        }
+                        TICKER_DOMAIN_CHUNK if registry.chunk_wildcard => {
+                            let Some(handle) = chunk_handle else {
+                                continue;
+                            };
+                            let seed = deterministic_sample_seed(
+                                world_seed,
+                                tick,
+                                coord,
+                                desc.ticker_id_hash,
+                                0,
+                            );
+                            let prob = compute_sample_probability(desc, 1, 1);
+                            if sample_unit(seed ^ 0x44) > prob {
+                                continue;
+                            }
+                            let mut flags = 0u32;
+                            if is_catchup {
+                                flags |= RANDOM_TICK_FLAG_IS_CATCHUP;
+                            }
+                            let msg = RandomChunkTickMessage {
+                                ticker_id_hash: desc.ticker_id_hash,
+                                rng_seed: seed,
+                                chunk_x: coord[0],
+                                chunk_y: coord[1],
+                                chunk_z: coord[2],
+                                distance_chunks_sq: dist_sq,
+                                elapsed_ticks: elapsed,
+                                flags,
+                            };
+                            bus.push_current(handle, bytemuck::bytes_of(&msg));
+                            emitted_total += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn mark_mask(mask: &mut Vec<bool>, id: u32) {
+    let idx = id as usize;
+    if idx >= mask.len() {
+        mask.resize(idx + 1, false);
+    }
+    mask[idx] = true;
+}
+
+fn is_chunk_all_air(mirror: &MirrorManager, coord: ChunkCoordinate) -> bool {
+    let Some(&page_idx) = mirror.pages.get(&coord) else {
+        return true;
+    };
+    let page = &mirror.pool[page_idx];
+    page.solid.iter().all(|&word| word == 0)
+}
+
+fn sample_unit(seed: u64) -> f32 {
+    ((seed >> 40) as f32) * (1.0 / ((1u64 << 24) as f32))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bevy_ecs::prelude::{Schedule, World};
+    use glam::Vec3;
+    use parking_lot::RwLock;
+
+    use super::*;
+    use crate::spatial_index::SpatialEntityEntry;
+
+    #[test]
+    fn chunk_ticker_filters_early_and_emits_across_domains() {
+        let mut world = World::new();
+        world.insert_resource(SimulationClock {
+            tick: 30,
+            fixed_delta_seconds: 1.0 / 60.0,
+        });
+        world.insert_resource(WasmFrameContext {
+            world_seed: 1337,
+            tick: 30,
+            ..Default::default()
+        });
+        world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(EventRouter::default());
+
+        let solid_table = [false, true, true];
+        let mirror = Arc::new(RwLock::new(MirrorManager::new(4, 2)));
+        {
+            let mut guard = mirror.write();
+            let idx = guard.acquire_page([0, 0, 0]).unwrap();
+            guard.fill_empty(idx, &solid_table);
+            guard.journal_apply([0, 0, 0], [5, 10, 5], 2, &solid_table);
+        }
+        world.insert_resource(MirrorHandle(mirror));
+
+        let mut grid = SpatialEntityGrid::default();
+        let mob = world.spawn_empty().id();
+        grid.insert(SpatialEntityEntry {
+            entity: mob,
+            position: Vec3::new(5.0, 11.0, 5.0),
+            species_id: Some(3),
+            is_player: false,
+        });
+        world.insert_resource(grid);
+
+        let mut registry = ChunkTickerRegistry::default();
+        registry.add_block_interest(2);
+        registry.add_mob_interest(3);
+        registry.set_chunk_interest(true);
+        registry.last_router_sync_len = 0;
+        assert!(registry.is_block_interesting(2, false));
+        assert!(!registry.is_block_interesting(1, false));
+        assert!(registry.is_mob_interesting(3));
+        assert!(!registry.is_mob_interesting(7));
+        world.insert_resource(registry);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(chunk_ticker_step_system);
+        schedule.run(&mut world);
+
+        assert!(world.resource::<DynamicMessageBus>().current_len() >= 1);
+
+        let desc_entity = ChunkTickerDesc {
+            domain: TICKER_DOMAIN_MOB,
+            scaling_mode: TICKER_SCALE_PER_ENTITY,
+            period_ticks: 3,
+            samples_per_chunk: 1,
+            mean_interval_seconds: 10.0,
+            ..Default::default()
+        };
+        let p_one = compute_sample_probability(&desc_entity, 1, 1);
+        let p_ten = compute_sample_probability(&desc_entity, 1, 10);
+        assert!(p_ten > p_one);
+
+        let seed_a = deterministic_sample_seed(42, 30, [0, 0, 0], 99, 0);
+        let seed_b = deterministic_sample_seed(42, 30, [0, 0, 0], 99, 0);
+        assert_eq!(seed_a, seed_b);
+    }
+}

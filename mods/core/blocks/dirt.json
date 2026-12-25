@@ -1,5 +1,8 @@
 {
   "name": "dirt",
   "mesh": "builtin:cube",
-  "texture": "dirt"
+  "texture": "dirt",
+  "tags": [
+    "soil"
+  ]
 }

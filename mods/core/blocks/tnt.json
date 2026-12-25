@@ -5,5 +5,16 @@
     "top": "tnt_top",
     "sides": "tnt_side",
     "bottom": "tnt_bottom"
+  },
+  "blast_resistance": 0.5,
+  "explosive": {
+    "power": 4.0,
+    "radius": 4.0,
+    "fuse_ticks": 0,
+    "chain_delay_ticks": 15,
+    "knockback_impulse": 12.0,
+    "entity_damage": 20.0,
+    "fire_chance": 0.0,
+    "trigger_on_broken": true
   }
 }

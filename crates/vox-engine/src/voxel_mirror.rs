@@ -31,6 +31,7 @@ pub struct VoxelSample {
 pub struct VoxelEditRequest {
     pub world_voxel: [i32; 3],
     pub block_id: u32,
+    pub cause: u8,
 }
 
 pub struct MirrorChunkPage {
@@ -185,6 +186,23 @@ impl MirrorManager {
         block_id: u32,
         solid_table: &[bool],
     ) {
+        self.journal_apply_with_cause(
+            chunk,
+            world_voxel,
+            block_id,
+            vox_mod_abi::EDIT_CAUSE_UNKNOWN,
+            solid_table,
+        );
+    }
+
+    pub fn journal_apply_with_cause(
+        &mut self,
+        chunk: ChunkCoordinate,
+        world_voxel: [i32; 3],
+        block_id: u32,
+        cause: u8,
+        solid_table: &[bool],
+    ) {
         let Some(&page_index) = self.pages.get(&chunk) else {
             return;
         };
@@ -193,12 +211,14 @@ impl MirrorManager {
             for existing in &mut page.pending {
                 if existing.world_voxel == world_voxel {
                     existing.block_id = block_id;
+                    existing.cause = cause;
                     return;
                 }
             }
             page.pending.push(VoxelEditRequest {
                 world_voxel,
                 block_id,
+                cause,
             });
             return;
         }
@@ -206,6 +226,7 @@ impl MirrorManager {
         page.applied_log.push(VoxelEditRequest {
             world_voxel,
             block_id,
+            cause,
         });
         page.edit_seq = page.edit_seq.wrapping_add(1);
     }

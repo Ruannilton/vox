@@ -1,10 +1,17 @@
+use std::collections::HashMap;
+
 use tracing::info;
+use vox_mod_abi::{
+    BeforeBlockBreakEvent, BeforeBlockPlaceEvent, EDIT_CAUSE_PLAYER, EDIT_CAUSE_SUPPORT_COLLAPSE,
+    EditGuardVerdict, GUARD_ALLOW, GUARD_DENY, GUARD_PLACE_AND_BREAK, GUARD_REPLACE,
+};
 
 use crate::physics::{PhysicsRayHit, PhysicsRayResult};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::VoxelEngine;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::TargetHighlightUbo;
+use crate::world_conditions::WorldConditionCatalog;
 
 pub const TARGET_HIGHLIGHT_TINT: f32 = 1.4;
 pub const GAMEPLAY_REACH_DISTANCE: f32 = 12.0;
@@ -14,6 +21,7 @@ pub struct GameplayManager {
     pub target: PhysicsRayHit,
     pub selected_block: u32,
     pub selected_mob_species: u16,
+    pub last_placement_allowed: bool,
     pub stats_target_hit: u64,
     pub stats_target_miss: u64,
     pub stats_target_unknown: u64,
@@ -30,6 +38,7 @@ impl GameplayManager {
         Self {
             selected_block: 1,
             selected_mob_species: crate::mob::MOB_SPECIES_HERBIVORE_ID,
+            last_placement_allowed: true,
             ..Default::default()
         }
     }
@@ -55,11 +64,59 @@ impl GameplayManager {
     ) {
         let _zone = vox_tracy::zone_span("gameplay_target_update");
         self.target = voxel_engine.raycast(origin, direction, GAMEPLAY_REACH_DISTANCE);
+        self.last_placement_allowed = true;
         let mut highlight = TargetHighlightUbo::default();
         match self.target.result {
             PhysicsRayResult::Hit => {
                 highlight.target_voxel = self.target.voxel;
                 highlight.target_valid = 1;
+                self.stats_target_hit += 1;
+            }
+            PhysicsRayResult::Miss => {
+                self.stats_target_miss += 1;
+            }
+            PhysicsRayResult::Unknown => {
+                self.stats_target_unknown += 1;
+            }
+        }
+        unsafe {
+            let slot_ptr = voxel_gpu
+                .target_highlight_ubo
+                .mapped_ptr
+                .add((frame_index as usize) * (voxel_gpu.target_highlight_alignment as usize))
+                as *mut TargetHighlightUbo;
+            *slot_ptr = highlight;
+        }
+    }
+
+    pub fn update_target_with_conditions(
+        &mut self,
+        voxel_engine: &VoxelEngine,
+        voxel_gpu: &VoxelGpu,
+        frame_index: u32,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        conditions: &WorldConditionCatalog,
+        block_tags: &HashMap<u64, Vec<u32>>,
+    ) {
+        let _zone = vox_tracy::zone_span("gameplay_target_update");
+        self.target = voxel_engine.raycast(origin, direction, GAMEPLAY_REACH_DISTANCE);
+        self.last_placement_allowed = true;
+        let mut highlight = TargetHighlightUbo::default();
+        match self.target.result {
+            PhysicsRayResult::Hit => {
+                highlight.target_voxel = self.target.voxel;
+                let dest = [
+                    self.target.voxel[0] + self.target.normal[0],
+                    self.target.voxel[1] + self.target.normal[1],
+                    self.target.voxel[2] + self.target.normal[2],
+                ];
+                let allowed = {
+                    let mirror = voxel_engine.mirror().read();
+                    conditions.check_placement(self.selected_block, dest, &mirror, block_tags)
+                };
+                self.last_placement_allowed = allowed;
+                highlight.target_valid = if allowed { 1 } else { 2 };
                 self.stats_target_hit += 1;
             }
             PhysicsRayResult::Miss => {
@@ -106,6 +163,36 @@ impl GameplayManager {
         player_body_min: [f32; 3],
         player_body_size: [f32; 3],
     ) {
+        let empty_conditions = WorldConditionCatalog::default();
+        let empty_tags = HashMap::new();
+        self.mouse_press_at_body_with_rules(
+            voxel_engine,
+            assets,
+            button_index,
+            player_body_min,
+            player_body_size,
+            0,
+            &empty_conditions,
+            &empty_tags,
+            |_| EditGuardVerdict::allow(),
+            |_| EditGuardVerdict::allow(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse_press_at_body_with_rules(
+        &mut self,
+        voxel_engine: &VoxelEngine,
+        assets: &VoxelAssets,
+        button_index: i32,
+        player_body_min: [f32; 3],
+        player_body_size: [f32; 3],
+        actor_entity_bits: u64,
+        conditions: &WorldConditionCatalog,
+        block_tags: &HashMap<u64, Vec<u32>>,
+        mut guard_place: impl FnMut(BeforeBlockPlaceEvent) -> EditGuardVerdict,
+        mut guard_break: impl FnMut(BeforeBlockBreakEvent) -> EditGuardVerdict,
+    ) {
         if button_index == 0 {
             let _zone = vox_tracy::zone_span("gameplay_place_block");
             let hit = self.target;
@@ -138,12 +225,66 @@ impl GameplayManager {
                 self.stats_noop += 1;
                 return;
             }
-            info!(
-                "Place: voxel={:?} normal={:?} dest={:?} id={}",
-                hit.voxel, hit.normal, destination, self.selected_block
-            );
-            voxel_engine.request_voxel_edit(destination, self.selected_block);
-            self.stats_edits += 1;
+            let placement_ok = {
+                let mirror = voxel_engine.mirror().read();
+                conditions.check_placement(self.selected_block, destination, &mirror, block_tags)
+            };
+            if !placement_ok {
+                self.last_placement_allowed = false;
+                self.stats_noop += 1;
+                return;
+            }
+            let verdict = guard_place(BeforeBlockPlaceEvent {
+                x: destination[0],
+                y: destination[1],
+                z: destination[2],
+                existing_block_id: u32::from(sample.block_id),
+                placed_block_id: self.selected_block,
+                face_dx: hit.normal[0] as i8,
+                face_dy: hit.normal[1] as i8,
+                face_dz: hit.normal[2] as i8,
+                cause: EDIT_CAUSE_PLAYER,
+                actor_entity_bits,
+            });
+            match verdict.action {
+                GUARD_DENY => {
+                    self.last_placement_allowed = false;
+                    self.stats_noop += 1;
+                }
+                GUARD_REPLACE => {
+                    voxel_engine.request_voxel_edit_with_cause(
+                        destination,
+                        verdict.replacement_block_id,
+                        EDIT_CAUSE_PLAYER,
+                    );
+                    self.stats_edits += 1;
+                }
+                GUARD_PLACE_AND_BREAK => {
+                    voxel_engine.request_voxel_edit_with_cause(
+                        destination,
+                        self.selected_block,
+                        EDIT_CAUSE_PLAYER,
+                    );
+                    voxel_engine.request_voxel_edit_with_cause(
+                        destination,
+                        0,
+                        EDIT_CAUSE_SUPPORT_COLLAPSE,
+                    );
+                    self.stats_edits += 2;
+                }
+                GUARD_ALLOW | _ => {
+                    info!(
+                        "Place: voxel={:?} normal={:?} dest={:?} id={}",
+                        hit.voxel, hit.normal, destination, self.selected_block
+                    );
+                    voxel_engine.request_voxel_edit_with_cause(
+                        destination,
+                        self.selected_block,
+                        EDIT_CAUSE_PLAYER,
+                    );
+                    self.stats_edits += 1;
+                }
+            }
         } else if button_index == 1 {
             let _zone = vox_tracy::zone_span("gameplay_remove_block");
             let hit = self.target;
@@ -151,9 +292,38 @@ impl GameplayManager {
                 self.stats_noop += 1;
                 return;
             }
-            info!("Remove: voxel={:?}", hit.voxel);
-            voxel_engine.request_voxel_edit(hit.voxel, 0);
-            self.stats_edits += 1;
+            let target_block_id = voxel_engine
+                .voxel_get(hit.voxel)
+                .map_or(0, |sample| u32::from(sample.block_id));
+            let verdict = guard_break(BeforeBlockBreakEvent {
+                x: hit.voxel[0],
+                y: hit.voxel[1],
+                z: hit.voxel[2],
+                target_block_id,
+                cause: EDIT_CAUSE_PLAYER,
+                flags: 0,
+                reserved: 0,
+                padding: 0,
+                actor_entity_bits,
+            });
+            match verdict.action {
+                GUARD_DENY => {
+                    self.stats_noop += 1;
+                }
+                GUARD_REPLACE => {
+                    voxel_engine.request_voxel_edit_with_cause(
+                        hit.voxel,
+                        verdict.replacement_block_id,
+                        EDIT_CAUSE_PLAYER,
+                    );
+                    self.stats_edits += 1;
+                }
+                GUARD_ALLOW | _ => {
+                    info!("Remove: voxel={:?}", hit.voxel);
+                    voxel_engine.request_voxel_edit_with_cause(hit.voxel, 0, EDIT_CAUSE_PLAYER);
+                    self.stats_edits += 1;
+                }
+            }
         }
     }
 }

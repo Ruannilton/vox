@@ -151,8 +151,9 @@ test_vmod_structure_json_roundtrip :: proc(test_context: ^testing.T) {
 
 @(test)
 test_vpack_struct_layout_contracts :: proc(test_context: ^testing.T) {
-	testing.expect_value(test_context, int(VPCK_VERSION), 9)
-	testing.expect_value(test_context, VPACK_SECTION_COUNT, 40)
+	testing.expect_value(test_context, int(VPCK_VERSION), 10)
+	testing.expect_value(test_context, VPACK_SECTION_COUNT, 44)
+	testing.expect_value(test_context, size_of(VpackHeader), 1096)
 	testing.expect_value(test_context, size_of(BiomeDefinition), 80)
 	testing.expect_value(test_context, int(offset_of(BiomeDefinition, packed_structures)), 44)
 	testing.expect_value(test_context, size_of(StructureDefinition), 64)
@@ -413,4 +414,52 @@ test_structure_cell_candidate_and_rotation :: proc(test_context: ^testing.T) {
 	}
 	testing.expect_value(test_context, current_size, size)
 	testing.expect_value(test_context, current_point, point)
+}
+
+@(test)
+test_vpack_v10_tags_rules_and_tickers_roundtrip :: proc(test_context: ^testing.T) {
+	block_names := []string{"core:air", "core:stone"}
+	block_registry := []BlockDefinition{{}, {mesh_template_index = 1}}
+	block_physics := []PhysicsDefinition{{}, {flags = PHYSICS_FLAG_BLOCKING | PHYSICS_FLAG_HITTABLE}}
+
+	mip0 := make([]u8, 4 * 4 * 4)
+	defer delete(mip0)
+	for pixel_index in 0 ..< 16 {
+		mip0[pixel_index * 4 + 3] = 255
+	}
+	mip_chain := texture_mip_chain_generate(mip0, 4, 4, 1, 0, true)
+	defer texture_mip_chain_destroy(&mip_chain)
+
+	source := VpackData {
+		mods                = []VpackModInfo{{mod_id = "core", mod_version = "1.0.0"}},
+		block_names         = block_names,
+		block_registry      = block_registry,
+		block_physics       = block_physics,
+		mesh_templates      = []MeshTemplate{{}, {flags = TEMPLATE_FLAG_FULL_CUBE}},
+		sparse_descriptors  = []SparseTemplateDescriptor{{}, {}},
+		biome_globals       = BiomeGlobals{semente = 1337},
+		texture_mip_chain   = mip_chain,
+		mob_tags            = []VpackStringPair{{key = "predator", value = "core:wolf"}},
+		structure_tags      = []VpackStringPair{{key = "tree", value = "core:oak"}},
+		block_rules         = []VpackStringPair{{key = "core:stone", value = `{"blast_resistance":6.0}`}},
+		world_tickers       = []VpackStringPair{{key = "mob:core:wolf", value = `[]`}},
+	}
+
+	encoded, encode_error := vpack_encode(&source)
+	testing.expect_value(test_context, encode_error, "")
+	defer delete(encoded)
+
+	decoded, decode_error := vpack_decode(encoded)
+	testing.expect_value(test_context, decode_error, "")
+	defer vpack_data_destroy(&decoded)
+
+	testing.expect_value(test_context, len(decoded.mob_tags), 1)
+	testing.expect_value(test_context, decoded.mob_tags[0].key, "predator")
+	testing.expect_value(test_context, decoded.mob_tags[0].value, "core:wolf")
+	testing.expect_value(test_context, len(decoded.structure_tags), 1)
+	testing.expect_value(test_context, decoded.structure_tags[0].key, "tree")
+	testing.expect_value(test_context, len(decoded.block_rules), 1)
+	testing.expect_value(test_context, decoded.block_rules[0].key, "core:stone")
+	testing.expect_value(test_context, len(decoded.world_tickers), 1)
+	testing.expect_value(test_context, decoded.world_tickers[0].key, "mob:core:wolf")
 }

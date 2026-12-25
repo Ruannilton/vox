@@ -1,6 +1,7 @@
 {
   "name": "morcego",
   "rig": "core:morcego",
+  "tags": ["aerial", "ambient"],
   "animation_map": {
     "idle": "pairar",
     "wander": "voar",
@@ -19,15 +20,17 @@
       "max_step_up": 1,
       "max_safe_drop": 10
     },
-    "core:bat_flight_ai": {
-      "target_altitude": 148.0,
-      "heading_yaw": 0.0,
-      "retarget_timer": 0.0,
+    "vox:mob_aerial_locomotion": {
       "cruise_speed": 3.6,
-      "min_height": 3.0,
-      "max_height": 10.0,
-      "flap_phase": 0.0,
-      "mode": 1
+      "flee_speed": 6.2,
+      "min_agl": 3.0,
+      "max_agl": 10.0,
+      "vertical_speed": 2.5,
+      "obstacle_avoid_radius": 2.5,
+      "perch_chance": 0.1,
+      "perch_timer": 0.0,
+      "aerial_flags": 6,
+      "target_altitude": 6.0
     }
   }
 }

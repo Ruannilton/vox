@@ -127,6 +127,7 @@ pub enum WorldLifecycleEvent {
         world_voxel: [i32; 3],
         old_block_id: u32,
         new_block_id: u32,
+        cause: u8,
     },
     ChunkLoaded {
         coordinate: ChunkCoordinate,
@@ -591,12 +592,66 @@ impl VoxelEngine {
     }
 
     pub fn request_voxel_edit(&self, world_voxel: [i32; 3], block_id: u32) {
+        self.request_voxel_edit_with_cause(
+            world_voxel,
+            block_id,
+            vox_mod_abi::EDIT_CAUSE_UNKNOWN,
+        );
+    }
+
+    pub fn request_voxel_edit_with_cause(&self, world_voxel: [i32; 3], block_id: u32, cause: u8) {
         self.shared
             .multiblock
             .lock()
             .on_external_voxel_edit(world_voxel, block_id);
-        self.shared.edit.lock().enqueue(world_voxel, block_id);
+        self.shared
+            .edit
+            .lock()
+            .enqueue_with_cause(world_voxel, block_id, cause);
         worker_wake(&self.shared);
+    }
+
+    pub fn can_spawn_structure_with_clearance(
+        &self,
+        structure_id: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        replaceable_ids: &[u32],
+    ) -> bool {
+        let mirror = self.shared.mirror.read();
+        self.shared.multiblock.lock().validate_structure_clearance(
+            structure_id,
+            anchor,
+            rotation_yaw,
+            &mirror,
+            replaceable_ids,
+        )
+    }
+
+    pub fn request_structure_spawn(
+        &self,
+        structure_id: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        instance_seed: u32,
+        cause: u8,
+    ) -> crate::voxel_multiblock::MultiblockHandle {
+        let (handle, immediate_edits) = self.shared.multiblock.lock().spawn(
+            structure_id,
+            anchor,
+            rotation_yaw,
+            instance_seed,
+            crate::voxel_multiblock::STRUCTURE_HANDLER_INVALID,
+        );
+        if !immediate_edits.is_empty() {
+            let mut edit_guard = self.shared.edit.lock();
+            for edit in immediate_edits {
+                edit_guard.enqueue_with_cause(edit.world_voxel, u32::from(edit.block_id), cause);
+            }
+            drop(edit_guard);
+            worker_wake(&self.shared);
+        }
+        handle
     }
 
     pub fn drain_lifecycle_events(&self, destination: &mut Vec<WorldLifecycleEvent>) {

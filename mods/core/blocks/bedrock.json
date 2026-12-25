@@ -1,5 +1,6 @@
 {
   "name": "bedrock",
   "mesh": "builtin:cube",
-  "texture": "bedrock"
+  "texture": "bedrock",
+  "blast_resistance": 3600000.0
 }

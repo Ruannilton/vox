@@ -337,6 +337,54 @@ impl Default for BlockFuelSpec {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct BlockExplosiveSpec {
+    pub power: f32,
+    pub radius: f32,
+    pub fuse_ticks: u32,
+    pub chain_delay_ticks: u32,
+    pub knockback_impulse: f32,
+    pub entity_damage: f32,
+    pub fire_chance: f32,
+    pub trigger_on_broken: bool,
+}
+
+impl Default for BlockExplosiveSpec {
+    fn default() -> Self {
+        Self {
+            power: 4.0,
+            radius: 4.0,
+            fuse_ticks: 0,
+            chain_delay_ticks: 15,
+            knockback_impulse: 12.0,
+            entity_damage: 20.0,
+            fire_chance: 0.0,
+            trigger_on_broken: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockRandomTickerSpec {
+    pub ticker: String,
+    pub mean_interval_seconds: f32,
+    pub extra: Map<String, Value>,
+}
+
+pub fn format_mtth_preview(mean_interval_seconds: f32) -> String {
+    if mean_interval_seconds <= 0.0 {
+        return "imediato".to_string();
+    }
+    let probability_percent =
+        ((1.0 - (-1.0 / (mean_interval_seconds * 60.0)).exp()) * 100.0).clamp(0.0, 100.0);
+    if mean_interval_seconds >= 60.0 {
+        let minutes = mean_interval_seconds / 60.0;
+        format!("~{minutes:.1} min · p={probability_percent:.4}%/tick")
+    } else {
+        format!("~{mean_interval_seconds:.0} s · p={probability_percent:.4}%/tick")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlockAsset {
     pub name: String,
     pub mesh: BlockMeshSpec,
@@ -356,6 +404,11 @@ pub struct BlockAsset {
     pub light: Option<BlockLightSpec>,
     pub light_reference: Option<String>,
     pub fuel: Option<BlockFuelSpec>,
+    pub blast_resistance: Option<f32>,
+    pub placement_rules: Option<Value>,
+    pub support_rules: Option<Value>,
+    pub explosive: Option<BlockExplosiveSpec>,
+    pub random_tickers: Vec<BlockRandomTickerSpec>,
     pub tags: Vec<String>,
     pub custom_components: BTreeMap<String, Value>,
 }
@@ -381,6 +434,11 @@ impl BlockAsset {
             light: None,
             light_reference: None,
             fuel: None,
+            blast_resistance: None,
+            placement_rules: None,
+            support_rules: None,
+            explosive: None,
+            random_tickers: Vec::new(),
             tags: Vec::new(),
             custom_components: BTreeMap::new(),
         }
@@ -549,6 +607,53 @@ impl BlockAsset {
             fuel_obj.insert("min_light_scale".to_string(), json!(fuel.min_light_scale));
             fuel_obj.insert("tick_period".to_string(), json!(fuel.tick_period));
             object.insert("fuel".to_string(), Value::Object(fuel_obj));
+        }
+
+        if let Some(resistance) = self.blast_resistance {
+            object.insert("blast_resistance".to_string(), json!(resistance));
+        }
+        if let Some(placement) = &self.placement_rules {
+            object.insert("placement_rules".to_string(), placement.clone());
+        }
+        if let Some(support) = &self.support_rules {
+            object.insert("support_rules".to_string(), support.clone());
+        }
+        if let Some(explosive) = &self.explosive {
+            let mut exp_obj = Map::new();
+            exp_obj.insert("power".to_string(), json!(explosive.power));
+            exp_obj.insert("radius".to_string(), json!(explosive.radius));
+            exp_obj.insert("fuse_ticks".to_string(), json!(explosive.fuse_ticks));
+            exp_obj.insert(
+                "chain_delay_ticks".to_string(),
+                json!(explosive.chain_delay_ticks),
+            );
+            exp_obj.insert(
+                "knockback_impulse".to_string(),
+                json!(explosive.knockback_impulse),
+            );
+            exp_obj.insert("entity_damage".to_string(), json!(explosive.entity_damage));
+            exp_obj.insert("fire_chance".to_string(), json!(explosive.fire_chance));
+            exp_obj.insert(
+                "trigger_on_broken".to_string(),
+                json!(explosive.trigger_on_broken),
+            );
+            object.insert("explosive".to_string(), Value::Object(exp_obj));
+        }
+        if !self.random_tickers.is_empty() {
+            let arr: Vec<Value> = self
+                .random_tickers
+                .iter()
+                .map(|entry| {
+                    let mut map = entry.extra.clone();
+                    map.insert("ticker".to_string(), json!(entry.ticker));
+                    map.insert(
+                        "mean_interval_seconds".to_string(),
+                        json!(entry.mean_interval_seconds),
+                    );
+                    Value::Object(map)
+                })
+                .collect();
+            object.insert("random_tickers".to_string(), Value::Array(arr));
         }
 
         if !self.custom_components.is_empty() {
@@ -819,6 +924,84 @@ impl BlockAsset {
             }
         });
 
+        let blast_resistance = obj
+            .get("blast_resistance")
+            .and_then(Value::as_f64)
+            .map(|v| v as f32);
+        let placement_rules = obj.get("placement_rules").cloned();
+        let support_rules = obj.get("support_rules").cloned();
+        let explosive = obj
+            .get("explosive")
+            .and_then(Value::as_object)
+            .map(|exp_obj| {
+                let defaults = BlockExplosiveSpec::default();
+                BlockExplosiveSpec {
+                    power: exp_obj
+                        .get("power")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(defaults.power),
+                    radius: exp_obj
+                        .get("radius")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(defaults.radius),
+                    fuse_ticks: exp_obj
+                        .get("fuse_ticks")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as u32)
+                        .unwrap_or(defaults.fuse_ticks),
+                    chain_delay_ticks: exp_obj
+                        .get("chain_delay_ticks")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as u32)
+                        .unwrap_or(defaults.chain_delay_ticks),
+                    knockback_impulse: exp_obj
+                        .get("knockback_impulse")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(defaults.knockback_impulse),
+                    entity_damage: exp_obj
+                        .get("entity_damage")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(defaults.entity_damage),
+                    fire_chance: exp_obj
+                        .get("fire_chance")
+                        .and_then(Value::as_f64)
+                        .map(|v| v as f32)
+                        .unwrap_or(defaults.fire_chance),
+                    trigger_on_broken: exp_obj
+                        .get("trigger_on_broken")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(defaults.trigger_on_broken),
+                }
+            });
+        let random_tickers = obj
+            .get("random_tickers")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let map = item.as_object()?;
+                        let ticker = map.get("ticker").and_then(Value::as_str)?.to_string();
+                        let mean_interval_seconds = map
+                            .get("mean_interval_seconds")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(60.0) as f32;
+                        let mut extra = map.clone();
+                        extra.remove("ticker");
+                        extra.remove("mean_interval_seconds");
+                        Some(BlockRandomTickerSpec {
+                            ticker,
+                            mean_interval_seconds,
+                            extra,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let tags = obj
             .get("tags")
             .and_then(Value::as_array)
@@ -857,6 +1040,11 @@ impl BlockAsset {
             light,
             light_reference,
             fuel,
+            blast_resistance,
+            placement_rules,
+            support_rules,
+            explosive,
+            random_tickers,
             tags,
             custom_components,
         })
@@ -2703,5 +2891,43 @@ mod tests {
         assert_eq!(parsed.size, [5, 6, 5]);
         assert_eq!(parsed.get(1, 0, 1), Some("pedra"));
         assert_eq!(parsed.get(1, 3, 1), Some("cristal"));
+    }
+
+    #[test]
+    fn block_stateless_rules_and_tickers_json_roundtrip() {
+        let mut block = BlockAsset::default_new("tnt_teste".to_string(), "tnt_side".to_string());
+        block.blast_resistance = Some(0.5);
+        block.placement_rules = Some(json!({ "block_at_offset": [0, -1, 0], "tag": "soil" }));
+        block.support_rules = Some(json!({
+            "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+            "on_lost": "break"
+        }));
+        block.explosive = Some(BlockExplosiveSpec {
+            power: 5.0,
+            radius: 4.5,
+            fuse_ticks: 40,
+            chain_delay_ticks: 10,
+            knockback_impulse: 14.0,
+            entity_damage: 25.0,
+            fire_chance: 0.1,
+            trigger_on_broken: true,
+        });
+        let mut extra = Map::new();
+        extra.insert("next_block".to_string(), json!("core:exposed_copper"));
+        block.random_tickers.push(BlockRandomTickerSpec {
+            ticker: "vox:stage_transform".to_string(),
+            mean_interval_seconds: 300.0,
+            extra,
+        });
+
+        let json_val = block.to_json_value();
+        let parsed = BlockAsset::from_json_value(&json_val).expect("roundtrip block rules");
+        assert_eq!(parsed.blast_resistance, Some(0.5));
+        assert_eq!(parsed.placement_rules, block.placement_rules);
+        assert_eq!(parsed.support_rules, block.support_rules);
+        assert_eq!(parsed.explosive, block.explosive);
+        assert_eq!(parsed.random_tickers, block.random_tickers);
+        assert!(format_mtth_preview(300.0).contains("5.0 min"));
+        assert!(format_mtth_preview(30.0).contains("30 s"));
     }
 }

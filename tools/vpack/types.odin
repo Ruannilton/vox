@@ -91,7 +91,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(9)
+VPCK_VERSION :: u32(10)
 
 WASM_MAGIC :: [4]u8{0x00, 0x61, 0x73, 0x6D}
 

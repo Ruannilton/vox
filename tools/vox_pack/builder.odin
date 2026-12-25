@@ -347,6 +347,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			}
 		}
 
+		extract_block_rule_json(resolved, block_entry.canonical_name, fields)
+
 		default_physics_flags: u32 = vpack.PHYSICS_FLAG_HITTABLE
 		if solid_value {
 			default_physics_flags |= vpack.PHYSICS_FLAG_BLOCKING
@@ -467,6 +469,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 	}
 
 	entity_prefabs := build_entity_prefabs(resolved, block_registry, &built_structures)
+	collect_mob_and_structure_tags_and_tickers(resolved)
 
 	return vpack.VpackData {
 		mods                      = mods_copy,
@@ -512,6 +515,91 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		mob_rigs                  = clone_string_pairs(resolved.mob_rigs[:]),
 		blockbench_models         = clone_string_pairs(resolved.blockbench_models[:]),
 		entity_prefabs            = entity_prefabs,
+		mob_tags                  = clone_string_pairs(resolved.mob_tags[:]),
+		structure_tags            = clone_string_pairs(resolved.structure_tags[:]),
+		block_rules               = clone_string_pairs(resolved.block_rules[:]),
+		world_tickers             = clone_string_pairs(resolved.world_tickers[:]),
+	}
+}
+
+@(private="file")
+extract_block_rule_json :: proc(resolved: ^ResolvedPack, canonical_name: string, fields: json.Object) {
+	rule_keys := [5]string{"blast_resistance", "placement_rules", "support_rules", "explosive", "random_tickers"}
+	rule_obj := make(json.Object, 5, context.temp_allocator)
+	for key in rule_keys {
+		if value, exists := fields[key]; exists && value != nil {
+			rule_obj[key] = value
+		}
+	}
+	if len(rule_obj) == 0 {
+		return
+	}
+	encoded, err := json.marshal(rule_obj, allocator = context.temp_allocator)
+	if err != nil {
+		return
+	}
+	append(&resolved.block_rules, vpack.VpackStringPair {
+		key   = strings.clone(canonical_name),
+		value = strings.clone(string(encoded)),
+	})
+}
+
+@(private="file")
+collect_mob_and_structure_tags_and_tickers :: proc(resolved: ^ResolvedPack) {
+	for mob_entry in resolved.mob_species {
+		parsed, err := json.parse_string(mob_entry.value, allocator = context.temp_allocator)
+		if err != .None {
+			continue
+		}
+		root_obj, is_obj := parsed.(json.Object)
+		if !is_obj {
+			continue
+		}
+		if tags_val, has_tags := root_obj["tags"]; has_tags && tags_val != nil {
+			if tags_arr, ok := tags_val.(json.Array); ok {
+				for tag_item in tags_arr {
+					if tag_str, is_str := tag_item.(string); is_str && tag_str != "" {
+						append(&resolved.mob_tags, vpack.VpackStringPair {
+							key   = strings.clone(tag_str),
+							value = strings.clone(mob_entry.key),
+						})
+					}
+				}
+			}
+		}
+		if tickers_val, has_tickers := root_obj["random_tickers"]; has_tickers && tickers_val != nil {
+			encoded, marshal_err := json.marshal(tickers_val, allocator = context.temp_allocator)
+			if marshal_err == nil {
+				append(&resolved.world_tickers, vpack.VpackStringPair {
+					key   = fmt.aprintf("mob:{}", mob_entry.key),
+					value = strings.clone(string(encoded)),
+				})
+			}
+		}
+	}
+
+	for structure_entry in resolved.structures {
+		if tags_val, has_tags := structure_entry.fields["tags"]; has_tags && tags_val != nil {
+			if tags_arr, ok := tags_val.(json.Array); ok {
+				for tag_item in tags_arr {
+					if tag_str, is_str := tag_item.(string); is_str && tag_str != "" {
+						append(&resolved.structure_tags, vpack.VpackStringPair {
+							key   = strings.clone(tag_str),
+							value = strings.clone(structure_entry.canonical_name),
+						})
+					}
+				}
+			}
+		}
+		if tickers_val, has_tickers := structure_entry.fields["random_tickers"]; has_tickers && tickers_val != nil {
+			encoded, marshal_err := json.marshal(tickers_val, allocator = context.temp_allocator)
+			if marshal_err == nil {
+				append(&resolved.world_tickers, vpack.VpackStringPair {
+					key   = fmt.aprintf("structure:{}", structure_entry.canonical_name),
+					value = strings.clone(string(encoded)),
+				})
+			}
+		}
 	}
 }
 

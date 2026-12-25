@@ -29,6 +29,8 @@ pub enum ComponentFieldKind {
     StructureRef,
     MobSpeciesRef,
     BlockTagRef,
+    MobTagRef,
+    StructureTagRef,
     ColorRgb,
     Enum,
 }
@@ -55,6 +57,8 @@ impl ComponentFieldKind {
             Self::StructureRef,
             Self::MobSpeciesRef,
             Self::BlockTagRef,
+            Self::MobTagRef,
+            Self::StructureTagRef,
             Self::ColorRgb,
             Self::Enum,
         ]
@@ -81,6 +85,8 @@ impl ComponentFieldKind {
             Self::StructureRef => "Estrutura",
             Self::MobSpeciesRef => "Mob",
             Self::BlockTagRef => "Tag de Bloco",
+            Self::MobTagRef => "Tag de Mob",
+            Self::StructureTagRef => "Tag de Estrutura",
             Self::ColorRgb => "Cor RGB",
             Self::Enum => "Enum",
         }
@@ -107,6 +113,8 @@ impl ComponentFieldKind {
             Self::StructureRef => "structure_ref",
             Self::MobSpeciesRef => "mob_species_ref",
             Self::BlockTagRef => "block_tag_ref",
+            Self::MobTagRef => "mob_tag_ref",
+            Self::StructureTagRef => "structure_tag_ref",
             Self::ColorRgb => "color_rgb",
             Self::Enum => "enum",
         }
@@ -122,7 +130,12 @@ impl ComponentFieldKind {
             Self::Vec3F32 | Self::ColorRgb => json!([0.0, 0.0, 0.0]),
             Self::Vec4F32 => json!([0.0, 0.0, 0.0, 1.0]),
             Self::Vec3I32 => json!([0, 0, 0]),
-            Self::BlockRef | Self::StructureRef | Self::MobSpeciesRef | Self::BlockTagRef => {
+            Self::BlockRef
+            | Self::StructureRef
+            | Self::MobSpeciesRef
+            | Self::BlockTagRef
+            | Self::MobTagRef
+            | Self::StructureTagRef => {
                 json!("")
             }
         }
@@ -137,7 +150,7 @@ impl ComponentFieldKind {
                 "u32"
             }
             Self::I64 => "i64",
-            Self::U64 | Self::BlockTagRef => "u64",
+            Self::U64 | Self::BlockTagRef | Self::MobTagRef | Self::StructureTagRef => "u64",
             Self::I16 => "i16",
             Self::U16 => "u16",
             Self::I8 => "i8",
@@ -161,7 +174,12 @@ impl ComponentFieldKind {
             | Self::StructureRef
             | Self::MobSpeciesRef
             | Self::Enum => (4, 4),
-            Self::F64 | Self::I64 | Self::U64 | Self::BlockTagRef => (8, 8),
+            Self::F64
+            | Self::I64
+            | Self::U64
+            | Self::BlockTagRef
+            | Self::MobTagRef
+            | Self::StructureTagRef => (8, 8),
             Self::Vec2F32 => (8, 4),
             Self::Vec3F32 | Self::ColorRgb | Self::Vec3I32 => (12, 4),
             Self::Vec4F32 => (16, 4),
@@ -389,7 +407,9 @@ pub enum EventFilterKind {
     Block,
     BlockTag,
     Structure,
+    StructureTag,
     MobSpecies,
+    MobTag,
     EntityComponent,
 }
 
@@ -399,7 +419,9 @@ impl EventFilterKind {
             Self::Block => "Bloco",
             Self::BlockTag => "Tag de Bloco",
             Self::Structure => "Estrutura",
+            Self::StructureTag => "Tag de Estrutura",
             Self::MobSpecies => "Espécie de Mob",
+            Self::MobTag => "Tag de Mob",
             Self::EntityComponent => "Componente",
         }
     }
@@ -409,7 +431,9 @@ impl EventFilterKind {
             Self::Block => "Bloco",
             Self::BlockTag => "Tag",
             Self::Structure => "Estrutura",
+            Self::StructureTag => "STag",
             Self::MobSpecies => "Mob",
+            Self::MobTag => "MTag",
             Self::EntityComponent => "Comp",
         }
     }
@@ -486,6 +510,42 @@ pub fn native_event_catalog() -> &'static [EventSchemaAsset] {
             id: "vox:chunk_unloaded",
             rust_type: "ChunkUnloadedMessage",
             display_name: "Chunk descarregado",
+            supported_filters: &[],
+        },
+        EventSchemaAsset {
+            id: "vox:neighbor_changed",
+            rust_type: "NeighborChangedMessage",
+            display_name: "Vizinho alterado",
+            supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
+        },
+        EventSchemaAsset {
+            id: "vox:random_voxel_tick",
+            rust_type: "RandomVoxelTickMessage",
+            display_name: "Tick aleatório de voxel",
+            supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
+        },
+        EventSchemaAsset {
+            id: "vox:random_surface_tick",
+            rust_type: "RandomSurfaceTickMessage",
+            display_name: "Tick aleatório de superfície",
+            supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
+        },
+        EventSchemaAsset {
+            id: "vox:random_mob_tick",
+            rust_type: "RandomMobTickMessage",
+            display_name: "Tick aleatório de mob",
+            supported_filters: &[EventFilterKind::MobTag],
+        },
+        EventSchemaAsset {
+            id: "vox:random_structure_tick",
+            rust_type: "RandomStructureTickMessage",
+            display_name: "Tick aleatório de estrutura",
+            supported_filters: &[EventFilterKind::Structure, EventFilterKind::StructureTag],
+        },
+        EventSchemaAsset {
+            id: "vox:random_chunk_tick",
+            rust_type: "RandomChunkTickMessage",
+            display_name: "Tick aleatório de chunk",
             supported_filters: &[],
         },
     ]
@@ -728,7 +788,158 @@ pub fn native_component_catalog() -> Vec<ComponentSchemaAsset> {
                 native_field("grounded", ComponentFieldKind::U8, json!(0)),
                 native_field("frozen", ComponentFieldKind::U8, json!(0)),
                 native_field("jump_requested", ComponentFieldKind::U8, json!(0)),
-                native_field("reserved", ComponentFieldKind::U8, json!(0)),
+                native_field("locomotion_mode", ComponentFieldKind::U8, json!(0)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_perception",
+            "MobPerception",
+            "Percepção do Mob",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("vision_radius", ComponentFieldKind::F32, json!(12.0)),
+                native_field("hearing_radius", ComponentFieldKind::F32, json!(6.0)),
+                native_field("block_scan_radius", ComponentFieldKind::I32, json!(6)),
+                native_field("fov_cos", ComponentFieldKind::F32, json!(-1.0)),
+                native_field("require_los", ComponentFieldKind::U8, json!(0)),
+                native_field("nearest_threat_pos", ComponentFieldKind::Vec3F32, json!([0.0, 0.0, 0.0])),
+                native_field("nearest_threat_dist", ComponentFieldKind::F32, json!(0.0)),
+                native_field("threat_kind", ComponentFieldKind::U8, json!(0)),
+                native_field("nearest_threat_entity_bits", ComponentFieldKind::U64, json!(0)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_diet",
+            "MobDiet",
+            "Dieta do Mob",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("edible_block_tag_hashes", ComponentFieldKind::BlockTagRef, json!("edible_grass")),
+                native_field("edible_block_tag_count", ComponentFieldKind::U32, json!(1)),
+                native_field("search_radius", ComponentFieldKind::I32, json!(12)),
+                native_field("hunger_decay_per_second", ComponentFieldKind::F32, json!(0.03)),
+                native_field("graze_duration_seconds", ComponentFieldKind::F32, json!(2.0)),
+                native_field("satiety_gain", ComponentFieldKind::F32, json!(0.55)),
+                native_field("grazed_replacement_block_id", ComponentFieldKind::BlockRef, json!("core:terra")),
+                native_field("hysteresis_bonus", ComponentFieldKind::F32, json!(0.28)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_fear",
+            "MobFear",
+            "Medo do Mob",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("fear_mob_tag_hashes", ComponentFieldKind::MobTagRef, json!("predator")),
+                native_field("fear_block_tag_hashes", ComponentFieldKind::BlockTagRef, json!("hazard")),
+                native_field("fear_mob_tag_count", ComponentFieldKind::U32, json!(0)),
+                native_field("fear_block_tag_count", ComponentFieldKind::U32, json!(0)),
+                native_field("trigger_distance", ComponentFieldKind::F32, json!(6.5)),
+                native_field("safe_distance", ComponentFieldKind::F32, json!(11.0)),
+                native_field("fear_flags", ComponentFieldKind::U32, json!(1)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_ground_locomotion",
+            "MobGroundLocomotion",
+            "Locomoção Terrestre",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("avoid_block_tag_hashes", ComponentFieldKind::BlockTagRef, json!("")),
+                native_field("avoid_block_tag_count", ComponentFieldKind::U32, json!(0)),
+                native_field("walk_speed", ComponentFieldKind::F32, json!(2.8)),
+                native_field("flee_speed", ComponentFieldKind::F32, json!(5.2)),
+                native_field("half_extents", ComponentFieldKind::Vec3F32, json!([0.45, 0.55, 0.45])),
+                native_field("max_step_up", ComponentFieldKind::U8, json!(1)),
+                native_field("max_safe_drop", ComponentFieldKind::U8, json!(3)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_aerial_locomotion",
+            "MobAerialLocomotion",
+            "Locomoção Aérea",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("perch_block_tag_hashes", ComponentFieldKind::BlockTagRef, json!("")),
+                native_field("perch_block_tag_count", ComponentFieldKind::U32, json!(0)),
+                native_field("cruise_speed", ComponentFieldKind::F32, json!(3.6)),
+                native_field("flee_speed", ComponentFieldKind::F32, json!(6.2)),
+                native_field("min_agl", ComponentFieldKind::F32, json!(3.0)),
+                native_field("max_agl", ComponentFieldKind::F32, json!(10.0)),
+                native_field("vertical_speed", ComponentFieldKind::F32, json!(2.5)),
+                native_field("obstacle_avoid_radius", ComponentFieldKind::F32, json!(2.5)),
+                native_field("perch_chance", ComponentFieldKind::F32, json!(0.15)),
+                native_field("perch_timer", ComponentFieldKind::F32, json!(0.0)),
+                native_field("aerial_flags", ComponentFieldKind::U32, json!(2)),
+                native_field("target_altitude", ComponentFieldKind::F32, json!(5.0)),
+            ],
+        ),
+        native_schema(
+            "vox:mob_brain_override",
+            "MobBrainOverride",
+            "Override de IA",
+            "Mobs",
+            &["mob"],
+            vec![
+                native_field("override_action", ComponentFieldKind::U8, json!(0)),
+                native_field("override_priority", ComponentFieldKind::U8, json!(0)),
+                native_field("active", ComponentFieldKind::U8, json!(0)),
+                native_field("ttl_ticks", ComponentFieldKind::U32, json!(0)),
+                native_field("target_pos", ComponentFieldKind::Vec3F32, json!([0.0, 0.0, 0.0])),
+                native_field("has_target_pos", ComponentFieldKind::U32, json!(0)),
+                native_field("target_entity_bits", ComponentFieldKind::U64, json!(0)),
+            ],
+        ),
+        native_schema(
+            "vox:explosive_fuse",
+            "ExplosiveFuse",
+            "Pavio Explosivo",
+            "Blocos",
+            &["block"],
+            vec![
+                native_field("remaining_ticks", ComponentFieldKind::U32, json!(60)),
+                native_field("power", ComponentFieldKind::F32, json!(4.0)),
+                native_field("radius", ComponentFieldKind::F32, json!(4.0)),
+                native_field("knockback_impulse", ComponentFieldKind::F32, json!(12.0)),
+                native_field("entity_damage", ComponentFieldKind::F32, json!(20.0)),
+                native_field("fire_chance", ComponentFieldKind::F32, json!(0.0)),
+                native_field("chain_delay_ticks", ComponentFieldKind::U32, json!(15)),
+                native_field("flags", ComponentFieldKind::U32, json!(3)),
+            ],
+        ),
+        native_schema(
+            "vox:fuel_burner",
+            "FuelBurner",
+            "Queimador de Combustível",
+            "Iluminação",
+            &["block"],
+            vec![
+                native_field("remaining_seconds", ComponentFieldKind::F32, json!(60.0)),
+                native_field("max_seconds", ComponentFieldKind::F32, json!(60.0)),
+                native_field("low_fuel_threshold", ComponentFieldKind::F32, json!(15.0)),
+                native_field("depleted_block_id", ComponentFieldKind::BlockRef, json!("core:tocha_apagada")),
+                native_field("burn_rate", ComponentFieldKind::F32, json!(1.0)),
+                native_field("flags", ComponentFieldKind::U32, json!(7)),
+            ],
+        ),
+        native_schema(
+            "vox:light_animator",
+            "LightAnimator",
+            "Animador de Luz",
+            "Iluminação",
+            &["block"],
+            vec![
+                native_field("profile", ComponentFieldKind::U8, json!(1)),
+                native_field("base_intensity", ComponentFieldKind::F32, json!(1.0)),
+                native_field("base_range", ComponentFieldKind::F32, json!(1.0)),
+                native_field("amplitude", ComponentFieldKind::F32, json!(0.15)),
+                native_field("frequency_hz", ComponentFieldKind::F32, json!(3.0)),
+                native_field("phase_offset", ComponentFieldKind::F32, json!(0.0)),
             ],
         ),
         native_schema(
