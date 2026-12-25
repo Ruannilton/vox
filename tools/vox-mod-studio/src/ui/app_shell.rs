@@ -11,6 +11,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::{ActiveTheme, Icon, IndexPath};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
@@ -7528,25 +7529,28 @@ impl VoxModStudioApp {
                 .flex_col()
                 .gap(px(2.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Button::new("ctx-save-item")
-                        .ghost()
-                        .label("Salvar item")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.list_context_menu = None;
-                            this.save_collection_item(menu.kind, menu.index, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("ctx-revert-item")
-                        .ghost()
-                        .label("Desfazer alterações")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.list_context_menu = None;
-                            this.revert_collection_item(menu.kind, menu.index, window, cx);
-                        })),
-                )
-                .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
+                .when(menu.kind != ListCollectionKind::WfcPieces, |el| {
+                    el
+                        .child(
+                            Button::new("ctx-save-item")
+                                .ghost()
+                                .label("Salvar item")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.list_context_menu = None;
+                                    this.save_collection_item(menu.kind, menu.index, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("ctx-revert-item")
+                                .ghost()
+                                .label("Desfazer alterações")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.list_context_menu = None;
+                                    this.revert_collection_item(menu.kind, menu.index, window, cx);
+                                })),
+                        )
+                        .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
+                })
                 .child(
                     Button::new("ctx-dup")
                         .ghost()

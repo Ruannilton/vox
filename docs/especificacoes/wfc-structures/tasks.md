@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
 - **Atualizado em**: 2026-12-25 22:30 UTC
-- **Próximo passo**: conferir a aba Estruturas no Windows (`WFC-09`, `WFC-10`) e a masmorra no jogo (`WFC-11`)
-- **Bloqueios e achados**: o Studio e a engine só rodam no Windows; `WFC-09` a `WFC-12` precisam do computador do Ruan. A masmorra de exemplo já está no `mods/core`, ligada ao bioma planícies; falta conferir no jogo. As ferramentas Odin compilam e rodam no Linux. O Studio também compila no Linux com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu` e os testes rodam no Wine; lá, só falham os 8 que chamam `cargo`, `rustc`, `clang` ou `slangc`.
+- **Próximo passo**: conferir a masmorra no jogo (`WFC-11`) e capturar com o Tracy (`WFC-12`), no Windows
+- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
 ## Regras de Execução
 
@@ -65,12 +65,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `model.rs`, `io.rs`.
   - **Validação**: `cargo test -p vox-mod-studio wfc`.
 
-- [ ] **WFC-09 — Editar peças e encaixes na aba Estruturas**
+- [x] **WFC-09 — Editar peças e encaixes na aba Estruturas**
   - **Depende de**: `WFC-08`
   - **Escopo**: `structures_tab.rs` e componentes de `controls.rs`.
   - **Validação**: conferência na tela contra o checklist de `tools/vox-mod-studio/AGENTS.md`.
 
-- [ ] **WFC-10 — Gerar, trocar a semente e salvar como estrutura estática**
+- [x] **WFC-10 — Gerar, trocar a semente e salvar como estrutura estática**
   - **Depende de**: `WFC-09`
   - **Escopo**: preview no viewport; falha mostra qual encaixe ficou sem par.
   - **Validação**: a mesma semente dá o mesmo resultado no Studio e na engine.

@@ -79,7 +79,7 @@ const WFC_AREA_PIECES: &[WfcAreaPiece] = &[
         suffix: "sala",
         openings: [true, false, false, false],
         weight: 6,
-        minimum_count: 3,
+        minimum_count: 4,
     },
     WfcAreaPiece {
         suffix: "corredor",
@@ -96,14 +96,14 @@ const WFC_AREA_PIECES: &[WfcAreaPiece] = &[
     WfcAreaPiece {
         suffix: "bifurcacao",
         openings: [true, true, true, false],
-        weight: 6,
-        minimum_count: 0,
+        weight: 8,
+        minimum_count: 4,
     },
     WfcAreaPiece {
         suffix: "cruzamento",
         openings: [true, true, true, true],
-        weight: 3,
-        minimum_count: 0,
+        weight: 4,
+        minimum_count: 2,
     },
 ];
 
@@ -637,11 +637,11 @@ pub(crate) fn build_wfc_area_preset(
             .iter()
             .any(|existing| existing == candidate || existing.starts_with(&format!("{candidate}_")))
     });
-    let block = pick_project_block_ref(project, &["stone", "pedra", "brick", "tijolo"], "core:stone");
+    let block = pick_project_block_ref(project, &["stone_brick", "tijolo", "brick", "pedra", "stone"], "core:pedra");
     let mut structures = Vec::with_capacity(WFC_AREA_PIECES.len());
     let mut pieces = vec![WfcPiece {
         structure: None,
-        weight: 20,
+        weight: 2,
         allow_rotation: false,
         min_count: 0,
         max_count: None,
@@ -803,7 +803,7 @@ mod tests {
         assert_no_validation_errors(&project);
         assert!(connection_warnings(&area.rules).is_empty());
         let source = WfcPreviewSource::collect(&project, &area).unwrap();
-        assert!(source.generate(1).unwrap().placed_pieces >= 3);
+        assert!(source.generate(1).unwrap().placed_pieces >= 12);
         assert!(source.test_seeds(1, 50).unwrap().failures.is_empty());
         assert_ne!(build_wfc_area_preset(&project).0.name, area.name);
     }

@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
+use vox_vpack::WfcPiece;
 
 use crate::ui::app_shell::{ListCollectionKind, ListContextMenu, VoxModStudioApp};
 use crate::ui::app_shell_wfc::{WfcField, WfcStatus};
@@ -144,10 +147,11 @@ fn render_pieces_section(
         .pieces
         .iter()
         .enumerate()
-        .filter(|(_, piece)| piece.display_name().to_lowercase().contains(&filter))
-        .map(|(index, piece)| ListPanelRow {
+        .map(|(index, piece)| (index, piece, piece_label(piece)))
+        .filter(|(_, _, label)| label.to_lowercase().contains(&filter))
+        .map(|(index, piece, label)| ListPanelRow {
             index,
-            label: piece.display_name().to_string(),
+            label,
             badge: Some(format!("×{}", piece.weight)),
             thumbnail: None,
             swatch: None,
@@ -367,6 +371,20 @@ fn render_rules_section(
         content,
         cx,
     )
+}
+
+fn piece_label(piece: &WfcPiece) -> String {
+    if piece.structure.is_some() {
+        return piece.display_name().to_string();
+    }
+    let labels: BTreeSet<&str> = piece
+        .faces
+        .as_array()
+        .into_iter()
+        .map(String::as_str)
+        .collect();
+    let labels: Vec<&str> = labels.into_iter().collect();
+    format!("{} ({})", piece.display_name(), labels.join(", "))
 }
 
 fn render_face_grid(app: &VoxModStudioApp, field: fn(usize) -> WfcField) -> impl IntoElement {

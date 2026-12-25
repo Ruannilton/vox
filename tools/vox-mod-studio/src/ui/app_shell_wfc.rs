@@ -582,7 +582,7 @@ impl VoxModStudioApp {
 
     fn fail_wfc_request(&mut self, message: String) {
         self.push_sim_log(format!("WFC: {message}"));
-        self.wfc_editor.status = WfcStatus::Failed(message);
+        self.wfc_editor.status = WfcStatus::Failed(capitalize(&message));
     }
 
     fn finish_wfc_preview(
@@ -638,6 +638,13 @@ impl VoxModStudioApp {
         self.wfc_editor.mesh_revision += 1;
         self.structure_preview_dirty = true;
     }
+}
+
+fn capitalize(message: &str) -> String {
+    let mut characters = message.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
 }
 
 fn assign_parsed<Number: std::str::FromStr>(target: &mut Number, text: &str) {
