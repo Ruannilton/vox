@@ -1,0 +1,239 @@
+{
+  "name": "masmorra",
+  "kind": "wfc",
+  "random_yaw": false,
+  "events": [],
+  "anchor_offset": [
+    -48,
+    -24,
+    -48
+  ],
+  "piece_size": [
+    8,
+    6,
+    8
+  ],
+  "grid": [
+    12,
+    5,
+    12
+  ],
+  "carve_air": true,
+  "max_attempts": 24,
+  "border": {
+    "east": [
+      "rocha",
+      "ceu"
+    ],
+    "west": [
+      "rocha",
+      "ceu"
+    ],
+    "south": [
+      "rocha",
+      "ceu"
+    ],
+    "north": [
+      "rocha",
+      "ceu"
+    ],
+    "up": [
+      "ceu"
+    ],
+    "down": [
+      "rocha"
+    ]
+  },
+  "passages": [
+    "porta",
+    "salao",
+    "escada"
+  ],
+  "oriented": [
+    "escada"
+  ],
+  "pieces": [
+    {
+      "weight": 40,
+      "allow_rotation": false,
+      "faces": {
+        "east": "rocha",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "rocha",
+        "north": "rocha"
+      }
+    },
+    {
+      "weight": 40,
+      "allow_rotation": false,
+      "faces": {
+        "east": "ceu",
+        "west": "ceu",
+        "up": "ceu",
+        "down": "rocha",
+        "south": "ceu",
+        "north": "ceu"
+      }
+    },
+    {
+      "structure": "masmorra_corredor",
+      "weight": 24,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "rocha",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_curva",
+      "weight": 14,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "porta",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_bifurcacao",
+      "weight": 8,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "porta",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_cruzamento",
+      "weight": 3,
+      "allow_rotation": false,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "porta",
+        "north": "porta"
+      }
+    },
+    {
+      "structure": "masmorra_sala",
+      "weight": 10,
+      "allow_rotation": false,
+      "min_count": 3,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "porta",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "porta",
+        "north": "porta"
+      }
+    },
+    {
+      "structure": "masmorra_cela",
+      "weight": 8,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "rocha",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_salao_canto",
+      "weight": 4,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "salao",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "salao",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_salao_lado",
+      "weight": 4,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "salao",
+        "west": "salao",
+        "up": "rocha",
+        "down": "rocha",
+        "south": "salao",
+        "north": "porta"
+      }
+    },
+    {
+      "structure": "masmorra_escada_base",
+      "weight": 3,
+      "allow_rotation": true,
+      "min_count": 2,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "rocha",
+        "up": "escada",
+        "down": "rocha",
+        "south": "rocha",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_escada_topo",
+      "weight": 3,
+      "allow_rotation": true,
+      "terrain": "buried",
+      "faces": {
+        "east": "porta",
+        "west": "rocha",
+        "up": "rocha",
+        "down": "escada",
+        "south": "rocha",
+        "north": "rocha"
+      }
+    },
+    {
+      "structure": "masmorra_entrada",
+      "weight": 1,
+      "allow_rotation": true,
+      "min_count": 1,
+      "max_count": 1,
+      "terrain": "surface",
+      "faces": {
+        "east": "ceu",
+        "west": "ceu",
+        "up": "ceu",
+        "down": "escada",
+        "south": "ceu",
+        "north": "ceu"
+      }
+    }
+  ]
+}

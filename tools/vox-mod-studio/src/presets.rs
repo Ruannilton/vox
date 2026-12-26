@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
+use vox_vpack::{DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcPiece, WfcRules, WfcTerrain};
 
 use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
     BlockRandomTickerSpec, LightKind, ModProject, ProceduralStructureAsset, StaticStructureAsset,
 };
+use crate::wfc_structure::WfcStructureAsset;
 
 pub(crate) const MOB_PRESETS: &[PresetDescriptor<MobPresetKind>] = &[
     PresetDescriptor {
@@ -68,6 +70,43 @@ pub(crate) const BLOCK_PRESETS: &[PresetDescriptor<BlockPresetKind>] = &[
     },
 ];
 
+const WFC_AREA_PIECE_SIZE: [u32; 3] = [8, 5, 8];
+const WFC_AREA_PASSAGE: &str = "passagem";
+const WFC_AREA_WALL: &str = "parede";
+const WFC_AREA_OPEN_SKY: &str = "livre";
+const WFC_AREA_PIECES: &[WfcAreaPiece] = &[
+    WfcAreaPiece {
+        suffix: "sala",
+        openings: [true, false, false, false],
+        weight: 6,
+        minimum_count: 4,
+    },
+    WfcAreaPiece {
+        suffix: "corredor",
+        openings: [true, true, false, false],
+        weight: 12,
+        minimum_count: 0,
+    },
+    WfcAreaPiece {
+        suffix: "curva",
+        openings: [true, false, true, false],
+        weight: 10,
+        minimum_count: 0,
+    },
+    WfcAreaPiece {
+        suffix: "bifurcacao",
+        openings: [true, true, true, false],
+        weight: 8,
+        minimum_count: 4,
+    },
+    WfcAreaPiece {
+        suffix: "cruzamento",
+        openings: [true, true, true, true],
+        weight: 4,
+        minimum_count: 2,
+    },
+];
+
 pub(crate) const STRUCTURE_PRESETS: &[PresetDescriptor<StructurePresetKind>] = &[
     PresetDescriptor {
         kind: StructurePresetKind::StaticTree,
@@ -93,6 +132,11 @@ pub(crate) const STRUCTURE_PRESETS: &[PresetDescriptor<StructurePresetKind>] = &
         kind: StructurePresetKind::ProceduralEmpty,
         title: "Estrutura dinâmica vazia",
         description: "Estrutura procedural vazia para associar a um script.",
+    },
+    PresetDescriptor {
+        kind: StructurePresetKind::WfcArea,
+        title: "Área modular (WFC)",
+        description: "Masmorra, cidade ou cenário montado com peças que se encaixam.",
     },
 ];
 
@@ -129,6 +173,14 @@ pub(crate) enum StructurePresetKind {
     TreeWithSaplingKit,
     StaticEmpty,
     ProceduralEmpty,
+    WfcArea,
+}
+
+struct WfcAreaPiece {
+    suffix: &'static str,
+    openings: [bool; 4],
+    weight: u32,
+    minimum_count: u32,
 }
 
 pub(crate) fn build_mob_preset(project: &ModProject, kind: MobPresetKind) -> (String, String) {
@@ -576,6 +628,69 @@ pub(crate) fn build_procedural_tree_preset(project: &ModProject) -> ProceduralSt
     }
 }
 
+pub(crate) fn build_wfc_area_preset(
+    project: &ModProject,
+) -> (WfcStructureAsset, Vec<StaticStructureAsset>) {
+    let existing_names = project.all_structure_names();
+    let name = next_unique_name("area", |candidate| {
+        existing_names
+            .iter()
+            .any(|existing| existing == candidate || existing.starts_with(&format!("{candidate}_")))
+    });
+    let block = pick_project_block_ref(project, &["stone_brick", "tijolo", "brick", "pedra", "stone"], "core:pedra");
+    let mut structures = Vec::with_capacity(WFC_AREA_PIECES.len());
+    let mut pieces = vec![WfcPiece {
+        structure: None,
+        weight: 2,
+        allow_rotation: false,
+        min_count: 0,
+        max_count: None,
+        layers: None,
+        terrain: WfcTerrain::Free,
+        faces: wfc_area_faces([false; 4]),
+    }];
+    for piece in WFC_AREA_PIECES {
+        let structure = build_wfc_area_piece(format!("{name}_{}", piece.suffix), piece, &block);
+        pieces.push(WfcPiece {
+            structure: Some(structure.name.clone()),
+            weight: piece.weight,
+            allow_rotation: true,
+            min_count: piece.minimum_count,
+            max_count: None,
+            layers: None,
+            terrain: WfcTerrain::Free,
+            faces: wfc_area_faces(piece.openings),
+        });
+        structures.push(structure);
+    }
+    let closed_side = || vec![WFC_AREA_WALL.to_string()];
+    let mut area = WfcStructureAsset {
+        name,
+        random_yaw: true,
+        anchor_offset: [0, 0, 0],
+        rules: WfcRules {
+            piece_size: WFC_AREA_PIECE_SIZE,
+            grid: [6, 1, 6],
+            pieces,
+            border: WfcFaces {
+                east: closed_side(),
+                west: closed_side(),
+                south: closed_side(),
+                north: closed_side(),
+                up: Vec::new(),
+                down: Vec::new(),
+            },
+            oriented: Vec::new(),
+            passages: vec![WFC_AREA_PASSAGE.to_string()],
+            carve_air: true,
+            max_attempts: DEFAULT_WFC_ATTEMPTS,
+        },
+        other_fields: Map::new(),
+    };
+    area.center_anchor();
+    (area, structures)
+}
+
 pub(crate) fn next_unique_name(prefix: &str, exists: impl Fn(&str) -> bool) -> String {
     let mut index = 1usize;
     loop {
@@ -585,6 +700,46 @@ pub(crate) fn next_unique_name(prefix: &str, exists: impl Fn(&str) -> bool) -> S
         }
         index += 1;
     }
+}
+
+fn wfc_area_faces(openings: [bool; 4]) -> WfcFaces<String> {
+    let side = |is_open: bool| {
+        if is_open {
+            WFC_AREA_PASSAGE.to_string()
+        } else {
+            WFC_AREA_WALL.to_string()
+        }
+    };
+    WfcFaces {
+        east: side(openings[0]),
+        west: side(openings[1]),
+        south: side(openings[2]),
+        north: side(openings[3]),
+        up: WFC_AREA_OPEN_SKY.to_string(),
+        down: WFC_AREA_OPEN_SKY.to_string(),
+    }
+}
+
+fn build_wfc_area_piece(name: String, piece: &WfcAreaPiece, block: &str) -> StaticStructureAsset {
+    let mut structure = StaticStructureAsset::default_new(name, WFC_AREA_PIECE_SIZE);
+    let [width, height, depth] = WFC_AREA_PIECE_SIZE.map(|extent| extent as i32);
+    for z in 0..depth {
+        for x in 0..width {
+            structure.set(x, 0, z, Some(block.to_string()));
+            let is_door_x = (width / 2 - 1..=width / 2).contains(&x);
+            let is_door_z = (depth / 2 - 1..=depth / 2).contains(&z);
+            let is_wall = (x == width - 1 && !(piece.openings[0] && is_door_z))
+                || (x == 0 && !(piece.openings[1] && is_door_z))
+                || (z == depth - 1 && !(piece.openings[2] && is_door_x))
+                || (z == 0 && !(piece.openings[3] && is_door_x));
+            if is_wall {
+                for y in 1..height {
+                    structure.set(x, y, z, Some(block.to_string()));
+                }
+            }
+        }
+    }
+    structure
 }
 
 fn soil_condition() -> Value {
@@ -630,6 +785,7 @@ fn pick_project_block_ref(project: &ModProject, keywords: &[&str], fallback: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wfc_structure::{WfcPreviewSource, connection_warnings};
     use crate::model::{ValidationSeverity, validate_project};
 
     fn assert_no_validation_errors(project: &ModProject) {
@@ -638,6 +794,20 @@ mod tests {
             .filter(|issue| issue.severity == ValidationSeverity::Error)
             .collect();
         assert!(errors.is_empty(), "erros inesperados: {errors:?}");
+    }
+
+    #[test]
+    fn wfc_area_preset_is_valid_and_generates_without_editing() {
+        let mut project = ModProject::new_starter();
+        let (area, structures) = build_wfc_area_preset(&project);
+        project.static_structures.extend(structures);
+        project.wfc_structures.push(area.clone());
+        assert_no_validation_errors(&project);
+        assert!(connection_warnings(&area.rules).is_empty());
+        let source = WfcPreviewSource::collect(&project, &area).unwrap();
+        assert!(source.generate(1).unwrap().placed_pieces >= 12);
+        assert!(source.test_seeds(1, 50).unwrap().failures.is_empty());
+        assert_ne!(build_wfc_area_preset(&project).0.name, area.name);
     }
 
     #[test]
@@ -782,6 +952,7 @@ mod tests {
             textures: BTreeMap::new(),
             static_structures: Vec::new(),
             procedural_structures: Vec::new(),
+            wfc_structures: Vec::new(),
             ..ModProject::new_starter()
         };
         let block = build_block_preset(&project, BlockPresetKind::Plant, None);

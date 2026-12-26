@@ -464,6 +464,7 @@ impl VoxModStudioApp {
                         None
                     }
                 }
+                SelectedStructureKind::Wfc(_) => None,
             },
             StudioTab::Mobs => {
                 let keys = sorted_mob_keys(&self.project);
@@ -815,6 +816,10 @@ impl VoxModStudioApp {
                                 .collect();
                             items.extend(self.project.procedural_structures.iter().map(|st| {
                                 let q = format!("{mod_id}:{}", st.name);
+                                SearchableOption::new(q.clone(), q)
+                            }));
+                            items.extend(self.project.wfc_structures.iter().map(|area| {
+                                let q = format!("{mod_id}:{}", area.name);
                                 SearchableOption::new(q.clone(), q)
                             }));
                             items

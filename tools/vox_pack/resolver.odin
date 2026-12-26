@@ -1107,6 +1107,28 @@ qualify_structure_object :: proc(
 			} else {
 				result[key] = value
 			}
+		case "pieces":
+			if pieces_array, is_pieces_array := value.(json.Array); is_pieces_array {
+				qualified_pieces := make(json.Array, len(pieces_array), context.temp_allocator)
+				for piece_value, piece_index in pieces_array {
+					qualified_pieces[piece_index] = piece_value
+					if piece_object, is_piece_object := piece_value.(json.Object); is_piece_object {
+						qualified_piece := make(json.Object, len(piece_object), context.temp_allocator)
+						for piece_key, piece_field in piece_object {
+							structure_name, is_string := piece_field.(string)
+							if piece_key == "structure" && is_string && structure_name != "" {
+								qualified_piece[piece_key] = vpack.canonicalize_resource_id(mod_id, structure_name, context.temp_allocator)
+							} else {
+								qualified_piece[piece_key] = piece_field
+							}
+						}
+						qualified_pieces[piece_index] = qualified_piece
+					}
+				}
+				result[key] = qualified_pieces
+			} else {
+				result[key] = value
+			}
 		case "layers_y":
 			if layers_array, is_layers_array := value.(json.Array); is_layers_array {
 				qualified_layers := make(json.Array, len(layers_array), context.temp_allocator)

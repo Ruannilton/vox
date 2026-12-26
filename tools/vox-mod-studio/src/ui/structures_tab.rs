@@ -26,7 +26,10 @@ use crate::ui::theme::{
     studio_border, studio_danger, studio_field, studio_muted, studio_on_accent, studio_raised,
     studio_raised_hover, studio_selection_bg, studio_surface, studio_swatch_border, studio_text,
 };
+use crate::ui::wfc_inspector::{render_wfc_inspector, render_wfc_transport_bar};
 use crate::voxel_picker::{VoxelTool, apply_box, apply_tool_at, raycast_structure};
+
+const MAX_CAMERA_DISTANCE: f32 = 320.0;
 
 pub fn render_structures_tab(
     app: &mut VoxModStudioApp,
@@ -49,7 +52,8 @@ pub fn render_structures_tab(
         .to_lowercase();
 
     let static_len = app.project.static_structures.len();
-    let total_count = static_len + app.project.procedural_structures.len();
+    let wfc_start = static_len + app.project.procedural_structures.len();
+    let total_count = wfc_start + app.project.wfc_structures.len();
     let mut rows: Vec<ListPanelRow> = Vec::with_capacity(total_count);
     for (idx, st) in app.project.static_structures.iter().enumerate() {
         if struct_filter.is_empty() || st.name.to_lowercase().contains(&struct_filter) {
@@ -75,6 +79,18 @@ pub fn render_structures_tab(
             });
         }
     }
+    for (idx, area) in app.project.wfc_structures.iter().enumerate() {
+        if struct_filter.is_empty() || area.name.to_lowercase().contains(&struct_filter) {
+            rows.push(ListPanelRow {
+                index: wfc_start + idx,
+                label: area.name.clone(),
+                badge: Some("WFC".to_string()),
+                thumbnail: None,
+                swatch: None,
+                selected: selected_kind == SelectedStructureKind::Wfc(idx),
+            });
+        }
+    }
 
     let block_palette: Vec<(String, [f32; 4], Option<std::sync::Arc<RenderImage>>)> = app
         .project
@@ -92,14 +108,17 @@ pub fn render_structures_tab(
 
     let current_static = match selected_kind {
         SelectedStructureKind::Static(idx) => app.project.static_structures.get(idx).cloned(),
-        SelectedStructureKind::Procedural(_) => None,
+        SelectedStructureKind::Procedural(_) | SelectedStructureKind::Wfc(_) => None,
     };
     let current_procedural = match selected_kind {
         SelectedStructureKind::Procedural(idx) => {
             app.project.procedural_structures.get(idx).cloned()
         }
-        SelectedStructureKind::Static(_) => None,
+        SelectedStructureKind::Static(_) | SelectedStructureKind::Wfc(_) => None,
     };
+    let current_wfc = app.selected_wfc_structure().cloned();
+    let is_wfc = current_wfc.is_some();
+    let dock_shows_palette = !is_wfc && app.structures_dock_tab == 0;
     let preview_title = current_static
         .as_ref()
         .map(|s| format!("Preview: {}", s.name))
@@ -107,6 +126,11 @@ pub fn render_structures_tab(
             current_procedural
                 .as_ref()
                 .map(|p| format!("Preview: {}", p.name))
+        })
+        .or_else(|| {
+            current_wfc
+                .as_ref()
+                .map(|area| format!("Preview: {}", area.name))
         })
         .unwrap_or_else(|| "Preview".to_string());
 
@@ -196,6 +220,9 @@ pub fn render_structures_tab(
                                 .get(idx)
                                 .map(|p| p.max_extents[1])
                                 .unwrap_or(1),
+                            SelectedStructureKind::Wfc(_) => {
+                                this.sim_canvas.as_ref().map_or(1, |canvas| canvas.size[1])
+                            }
                         };
                         this.active_slice_y = match this.active_slice_y {
                             None => Some(0),
@@ -224,6 +251,10 @@ pub fn render_structures_tab(
                                 .get(idx)
                                 .map(|p| p.max_extents)
                                 .unwrap_or([8, 8, 8]),
+                            SelectedStructureKind::Wfc(_) => this
+                                .sim_canvas
+                                .as_ref()
+                                .map_or([8, 8, 8], |canvas| canvas.size),
                         };
                         this.structure_camera = OrbitCamera::for_structure(size);
                         this.structure_preview_dirty = true;
@@ -350,7 +381,7 @@ pub fn render_structures_tab(
                 })),
         );
 
-    let transport_bar = div()
+    let script_transport_bar = div()
         .flex()
         .flex_row()
         .items_center()
@@ -455,24 +486,32 @@ pub fn render_structures_tab(
             btn
         });
 
+    let transport_bar = if is_wfc {
+        render_wfc_transport_bar(app, mono.clone(), cx).into_any_element()
+    } else {
+        script_transport_bar.into_any_element()
+    };
+
     let dock_header_controls = div()
         .flex()
         .flex_row()
         .items_center()
         .flex_1()
         .gap(px(SPACE_2))
-        .child(render_segmented(
-            "struct-dock-tab",
-            &[("pal", "Paleta de Blocos"), ("log", "Logs de Simulação")],
-            app.structures_dock_tab,
-            |this, idx, _, cx| {
-                this.structures_dock_tab = idx;
-                cx.notify();
-            },
-            cx,
-        ))
+        .when(!is_wfc, |el| {
+            el.child(render_segmented(
+                "struct-dock-tab",
+                &[("pal", "Paleta de Blocos"), ("log", "Logs de Simulação")],
+                app.structures_dock_tab,
+                |this: &mut VoxModStudioApp, idx, _, cx| {
+                    this.structures_dock_tab = idx;
+                    cx.notify();
+                },
+                cx,
+            ))
+        })
         .child(div().flex_1())
-        .when(app.structures_dock_tab == 0, |el| {
+        .when(dock_shows_palette, |el| {
             el.child(
                 div()
                     .w(px(180.0))
@@ -485,7 +524,7 @@ pub fn render_structures_tab(
             )
         });
 
-    let dock_body = if app.structures_dock_tab == 0 {
+    let dock_body = if dock_shows_palette {
         div()
             .id("struct-palette-scroll")
             .flex()
@@ -596,26 +635,7 @@ pub fn render_structures_tab(
                         });
                         cx.notify();
                     },
-                    |this, idx, window, cx| {
-                        let static_count = this.project.static_structures.len();
-                        if idx < static_count {
-                            this.selected_structure_index = idx;
-                            this.selected_structure = SelectedStructureKind::Static(idx);
-                            if let Some(st) = this.project.static_structures.get(idx) {
-                                this.structure_camera = OrbitCamera::for_structure(st.size);
-                            }
-                        } else {
-                            let proc_idx = idx - static_count;
-                            this.selected_structure = SelectedStructureKind::Procedural(proc_idx);
-                            if let Some(p) = this.project.procedural_structures.get(proc_idx) {
-                                this.structure_camera = OrbitCamera::for_structure(p.max_extents);
-                            }
-                        }
-                        this.active_slice_y = None;
-                        this.structure_preview_dirty = true;
-                        this.sync_inputs(window, cx);
-                        cx.notify();
-                    },
+                    |this, idx, window, cx| this.select_structure_at(idx, window, cx),
                     |this, idx, pos, _, cx| {
                         this.active_popover = None;
                         this.list_context_menu = Some(ListContextMenu {
@@ -767,7 +787,7 @@ pub fn render_structures_tab(
                                 } else {
                                     this.structure_camera.distance =
                                         (this.structure_camera.distance - delta_y * 1.2)
-                                            .clamp(2.5, 96.0);
+                                            .clamp(2.5, MAX_CAMERA_DISTANCE);
                                     this.structure_preview_dirty = true;
                                 }
                                 cx.notify();
@@ -791,12 +811,12 @@ pub fn render_structures_tab(
                         .when_some(preview_img, |el, img_arc| {
                             el.child(img(img_arc).max_w_full().max_h_full())
                         })
-                        .child(tool_rail),
+                        .when(!is_wfc, |el| el.child(tool_rail)),
                 )
                 .child(transport_bar)
                 .child(render_bottom_dock(
                     "structures-dock",
-                    "Ferramentas & Logs",
+                    if is_wfc { "Logs" } else { "Ferramentas & Logs" },
                     dock_height,
                     dock_collapsed,
                     dock_header_controls,
@@ -812,6 +832,8 @@ pub fn render_structures_tab(
             render_static_inspector(app, &st, mono, cx).into_any_element()
         } else if let Some(proc_st) = current_procedural {
             render_procedural_inspector(app, &proc_st, mono, cx).into_any_element()
+        } else if let Some(area) = current_wfc {
+            render_wfc_inspector(app, &area, mono, cx).into_any_element()
         } else {
             div().into_any_element()
         };
@@ -1169,7 +1191,7 @@ fn render_procedural_inspector(
         .when_some(
             match app.selected_structure {
                 SelectedStructureKind::Procedural(idx) => Some(idx),
-                SelectedStructureKind::Static(_) => None,
+                SelectedStructureKind::Static(_) | SelectedStructureKind::Wfc(_) => None,
             },
             |el, idx| {
                 el.child(render_component_attachments_section(

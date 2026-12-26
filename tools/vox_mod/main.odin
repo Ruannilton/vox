@@ -315,8 +315,8 @@ validate_structure_json :: proc(logical_path: string, data: []u8) {
 
 	kind_value, has_kind := object["kind"]
 	kind_name, is_kind_string := kind_value.(string)
-	if !has_kind || !is_kind_string || (kind_name != "static" && kind_name != "procedural") {
-		fatal("{}: campo 'kind' deve ser 'static' ou 'procedural'", logical_path)
+	if !has_kind || !is_kind_string || (kind_name != "static" && kind_name != "procedural" && kind_name != "wfc") {
+		fatal("{}: campo 'kind' deve ser 'static', 'procedural' ou 'wfc'", logical_path)
 	}
 
 	if anchor_value, has_anchor := object["anchor_offset"]; has_anchor {
@@ -398,6 +398,14 @@ validate_structure_json :: proc(logical_path: string, data: []u8) {
 				fatal("{}: 'params[\"{}\"]' deve ser numérico", logical_path, param_key)
 			}
 		}
+	}
+
+	if kind_name == "wfc" {
+		_, wfc_error := vpack.wfc_validate(object)
+		if message, failed := wfc_error.?; failed {
+			fatal("{}: {}", logical_path, message)
+		}
+		return
 	}
 
 	if kind_name == "static" {

@@ -1,0 +1,85 @@
+{
+  "name": "masmorra_cela",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks",
+    "T": "tocha"
+  },
+  "layers_y": [
+    [
+      "MBBCBBBB",
+      "BKKKKKKB",
+      "MKKKKKKB",
+      "MKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKM",
+      "BKKKKKKM",
+      "MBBBBBBB"
+    ],
+    [
+      "BBBBBBMB",
+      "BT.....B",
+      "C......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "BK.....B",
+      "BBBBBBBB"
+    ],
+    [
+      "MCBMBBBB",
+      "M......M",
+      "B......B",
+      "B.......",
+      "M.......",
+      "B......M",
+      "B......C",
+      "BBBBBBBB"
+    ],
+    [
+      "MBBCBBBB",
+      "C......B",
+      "B......B",
+      "B.......",
+      "C.......",
+      "B......B",
+      "M......B",
+      "BBBBBBMM"
+    ],
+    [
+      "CBBMBBBM",
+      "B......B",
+      "M......B",
+      "M......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBBBBBBM"
+    ],
+    [
+      "BBCBBBBB",
+      "CBBBBMBB",
+      "BBBMCBMB",
+      "CBBBCBBB",
+      "BBBCBBBB",
+      "BBBCBBBB",
+      "BBBCBCBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

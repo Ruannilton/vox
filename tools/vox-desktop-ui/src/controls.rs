@@ -7,7 +7,6 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::{Icon, IndexPath};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::theme::{

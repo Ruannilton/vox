@@ -21,7 +21,7 @@ use crate::voxel_types::{
     LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
     LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
     MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES,
-    MAX_MOB_VISIBLE_MESHLETS, MAX_STAMP_EDITS_PER_BATCH, MeshTemplate, MobArchetypeGpu,
+    MAX_MOB_VISIBLE_MESHLETS, MeshTemplate, MobArchetypeGpu,
     MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
     MobShadowDisc, MobTextureDesc, MobVertex, MobVisibleMeshletItem, BoneTransform,
     NEIGHBOR_SLOT_INVALID, OCCUPANCY_WORDS_PER_CHUNK, RtGlobals, SPECIAL_RECORDS_PER_CHUNK,
@@ -258,7 +258,8 @@ impl VoxelGpu {
         let full_stamp_edits = GpuBuffer::create_host_sequential(
             gpu,
             (config.batches_in_flight as u64)
-                * (MAX_STAMP_EDITS_PER_BATCH as u64)
+                * (config.chunks_per_batch as u64)
+                * (CHUNK_VOXEL_COUNT as u64)
                 * (size_of::<u32>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;

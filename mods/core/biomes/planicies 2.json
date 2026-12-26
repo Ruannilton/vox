@@ -32,6 +32,12 @@
   ],
   "structures": [
     {
+      "structure": "masmorra",
+      "chance_per_mille": 350,
+      "min_terrain_y": 129,
+      "max_terrain_y": 230
+    },
+    {
       "structure": "procedural_tree",
       "chance_per_mille": 65,
       "min_terrain_y": 129,

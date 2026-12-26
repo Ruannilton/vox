@@ -1,0 +1,84 @@
+{
+  "name": "masmorra_salao_lado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks"
+  },
+  "layers_y": [
+    [
+      "BBBKKBBB",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "KKKKKKKK"
+    ],
+    [
+      "BMB..BBB",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "BMB..CCB",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "MBC..BBC",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "BBBCBBBB",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "BMBBBMBB",
+      "BMBMBMBB",
+      "CBBBBBCB",
+      "BMBCMBBB",
+      "BBBBCBMB",
+      "MBBBBCBM",
+      "MBBBBBBB",
+      "BBBMBBBC"
+    ]
+  ]
+}

@@ -151,9 +151,9 @@ test_vmod_structure_json_roundtrip :: proc(test_context: ^testing.T) {
 
 @(test)
 test_vpack_struct_layout_contracts :: proc(test_context: ^testing.T) {
-	testing.expect_value(test_context, int(VPCK_VERSION), 10)
-	testing.expect_value(test_context, VPACK_SECTION_COUNT, 44)
-	testing.expect_value(test_context, size_of(VpackHeader), 1096)
+	testing.expect_value(test_context, int(VPCK_VERSION), 12)
+	testing.expect_value(test_context, VPACK_SECTION_COUNT, 47)
+	testing.expect_value(test_context, size_of(VpackHeader), 1152)
 	testing.expect_value(test_context, size_of(BiomeDefinition), 80)
 	testing.expect_value(test_context, int(offset_of(BiomeDefinition, packed_structures)), 44)
 	testing.expect_value(test_context, size_of(StructureDefinition), 64)

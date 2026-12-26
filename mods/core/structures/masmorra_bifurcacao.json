@@ -1,0 +1,84 @@
+{
+  "name": "masmorra_bifurcacao",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "MCBMBBBM",
+      "BMBBCBMC",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "MMBKKBMC",
+      "MBMKKMBB",
+      "BBCKKBBB"
+    ],
+    [
+      "BBBBBCBB",
+      "BBBMBBBM",
+      "BBMBBBBM",
+      "........",
+      "........",
+      "MMB..CCB",
+      "CBB..MBC",
+      "BBB..BBB"
+    ],
+    [
+      "BBMMBBBB",
+      "BBBBCBBB",
+      "MBBBMBBB",
+      "........",
+      "........",
+      "BBB..BBB",
+      "BBB..BBB",
+      "BBB..BBB"
+    ],
+    [
+      "BBCBBMBB",
+      "BBCBBBBB",
+      "CBMBBBCB",
+      "........",
+      "........",
+      "MBB..BBB",
+      "BBB..BCB",
+      "BBB..BBB"
+    ],
+    [
+      "BBBBBCBB",
+      "BBMBCBBB",
+      "MCMBCBBC",
+      "MBBCBBBB",
+      "MBBMBBMB",
+      "BBBBBMBB",
+      "BMBBMBCB",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBCBC",
+      "BCBMBBBB",
+      "CBBMBBCM",
+      "BBCBMBBB",
+      "BBMBBBBB",
+      "MBBBCBBB",
+      "BBBBBMBB",
+      "BCBBBBMB"
+    ]
+  ]
+}

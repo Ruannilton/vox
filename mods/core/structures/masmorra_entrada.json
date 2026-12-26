@@ -1,0 +1,85 @@
+{
+  "name": "masmorra_entrada",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks",
+    "T": "tocha"
+  },
+  "layers_y": [
+    [
+      "BBBBBMMB",
+      "BK.....B",
+      "BK.....B",
+      "BKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKB",
+      "BKKKKKKB",
+      "BBBBMBBB"
+    ],
+    [
+      "BCBCBMBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......C",
+      "C.....TB",
+      "BMMBCBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......C",
+      "B......B",
+      "B.......",
+      "M.......",
+      "M......B",
+      "M......B",
+      "BBBMBCBM"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "M......C",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBMBBBM",
+      "B......B",
+      "B......M",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......B",
+      "BMBBBBBB"
+    ],
+    [
+      "B.C.C.M.",
+      ".......B",
+      "B.......",
+      ".......B",
+      "M......B",
+      ".......M",
+      "B.......",
+      ".B.C.B.B"
+    ]
+  ]
+}

@@ -13,6 +13,8 @@ use vox_vpack::{
     PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
+use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
+
 pub use crate::ecs_model::*;
 
 pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
@@ -1980,6 +1982,7 @@ pub struct ModProject {
     pub biomes: Vec<BiomeAsset>,
     pub static_structures: Vec<StaticStructureAsset>,
     pub procedural_structures: Vec<ProceduralStructureAsset>,
+    pub wfc_structures: Vec<WfcStructureAsset>,
     pub scripts: Vec<ScriptAsset>,
     pub ecs_scripts: Vec<ScriptAsset>,
     pub ecs_components: Vec<ComponentSchemaAsset>,
@@ -2148,6 +2151,7 @@ impl ModProject {
             biomes: vec![biome],
             static_structures: vec![structure],
             procedural_structures: Vec::new(),
+            wfc_structures: Vec::new(),
             scripts: Vec::new(),
             ecs_scripts: Vec::new(),
             ecs_components: Vec::new(),
@@ -2202,6 +2206,7 @@ impl ModProject {
         for procedural in &self.procedural_structures {
             names.push(procedural.name.clone());
         }
+        names.extend(self.wfc_structures.iter().map(|area| area.name.clone()));
         for raw in &self.raw_other_structures {
             if let Ok(val) = serde_json::from_str::<Value>(&raw.content)
                 && let Some(name) = val.get("name").and_then(Value::as_str)
@@ -2462,6 +2467,8 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
             });
         }
     }
+
+    issues.extend(validate_wfc_structures(project));
 
     let mut seen_wg_scripts = BTreeSet::new();
     for wg_script in &project.worldgen_scripts {
@@ -2815,7 +2822,7 @@ fn create_solid_texture(name: &str, rgba: [u8; 4]) -> TextureAsset {
     }
 }
 
-fn strip_mod_prefix<'a>(name: &'a str, mod_id: &str) -> &'a str {
+pub(crate) fn strip_mod_prefix<'a>(name: &'a str, mod_id: &str) -> &'a str {
     if let Some((prefix, rest)) = name.split_once(':')
         && prefix == mod_id
     {

@@ -14,7 +14,7 @@ Regras normativas de design system, estilização, componentes e composição de
   - Visibilidade mínima (`pub(crate)` ou privada) e nomes legíveis sem abreviações.
 - **Invariantes técnicas**:
   - Chamar `window.drop_image` sempre que substituir imagens do viewport OpenGL (`ViewportImageCache`) para evitar vazamento de atlas no GPUI.
-  - Preservar os limites da engine na UI e validação (texturas `<= 256×256`, `octaves` `1..=8`, `chance_per_mille` `0..=1000`, `climate` `[-1, 1]`, estruturas `1..=32 × 1..=64 × 1..=32`).
+  - Preservar os limites da engine na UI e validação (texturas `<= 256×256`, `octaves` `1..=8`, `chance_per_mille` `0..=1000`, `climate` `[-1, 1]`, estruturas `1..=32 × 1..=64 × 1..=32`, áreas WFC `128 × 64 × 128`).
 
 ---
 

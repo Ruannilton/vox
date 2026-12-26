@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use thiserror::Error;
@@ -7,11 +8,12 @@ use tracing::info;
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
-    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, VpackBlockRule,
+    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, VpackBlockRule,
     VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig,
     VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
 };
 
+use crate::structure_wfc::{WfcArea, build_wfc_areas};
 use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_NON_SOLID, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
     BiomeStructureEntry, BlockBehaviorDefinition, BlockDefinition, HeavyTemplate,
@@ -90,6 +92,7 @@ pub struct VoxelAssets {
     pub structure_voxels: Vec<u32>,
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
+    pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
@@ -140,6 +143,15 @@ impl VoxelAssets {
             );
         }
         validate_vpack_structure_bounds(&decoded, &target_path)?;
+        let wfc_areas = build_wfc_areas(
+            &decoded.structure_definitions,
+            &decoded.structure_names,
+            &decoded.wfc_rules,
+        )
+        .map_err(|message| AssetsError::Validation {
+            path: target_path.clone(),
+            message,
+        })?;
 
         if let Some(air_physics) = decoded.block_physics.first()
             && air_physics.flags != 0
@@ -264,6 +276,7 @@ impl VoxelAssets {
             structure_voxels: decoded.structure_voxels,
             structure_palette_entries: decoded.structure_palette_entries,
             structure_params: decoded.structure_params,
+            wfc_areas,
             biome_structures: decoded.biome_structures,
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
@@ -489,7 +502,7 @@ fn validate_vpack_structure_bounds(
 
     let block_count = decoded.block_registry.len() as u32;
     for (structure_index, definition) in decoded.structure_definitions.iter().enumerate() {
-        if definition.kind != STRUCTURE_KIND_STATIC && definition.kind != STRUCTURE_KIND_PROCEDURAL
+        if !matches!(definition.kind, STRUCTURE_KIND_STATIC | STRUCTURE_KIND_PROCEDURAL | STRUCTURE_KIND_WFC)
         {
             return Err(AssetsError::Validation {
                 path: target_path.to_owned(),
@@ -582,7 +595,7 @@ fn validate_vpack_structure_bounds(
                     });
                 }
             }
-        } else {
+        } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
             if decoded.structure_handlers[structure_index].is_empty() {
                 return Err(AssetsError::Validation {
                     path: target_path.to_owned(),
