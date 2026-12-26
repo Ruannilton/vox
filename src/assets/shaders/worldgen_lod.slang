@@ -4,6 +4,9 @@ import worldgen_api;
 static const uint LOD_THREADS = 128u;
 static const uint LOD_CANDIDATE_CAPACITY = 8u;
 static const uint LOD_COLUMN_COUNT = 1024u;
+static const uint LOD_COVERAGE_NONE = 0u;
+static const uint LOD_COVERAGE_OPAQUE = 1u;
+static const uint LOD_COVERAGE_CUTOUT = 2u;
 
 groupshared uint shared_occupied_count;
 groupshared uint16_t shared_lod_heights[LOD_COLUMN_COUNT];
@@ -16,9 +19,16 @@ struct CoarseCandidates {
     uint ids[LOD_CANDIDATE_CAPACITY];
     uint counts[LOD_CANDIDATE_CAPACITY];
     uint used;
+    uint opaque_voxels;
+    uint cutout_voxels;
 
     [mutating]
-    void add(uint block_id) {
+    void add(uint block_id, uint coverage) {
+        if (coverage == LOD_COVERAGE_OPAQUE) {
+            opaque_voxels += 1u;
+        } else {
+            cutout_voxels += 1u;
+        }
         for (uint index = 0u; index < used; index++) {
             if (ids[index] == block_id) {
                 counts[index] += 1u;
@@ -30,6 +40,10 @@ struct CoarseCandidates {
             counts[used] = 1u;
             used += 1u;
         }
+    }
+
+    bool fills_cell() {
+        return opaque_voxels > 0u || cutout_voxels >= COARSE_CUTOUT_MIN_VOXELS;
     }
 
     uint best() {
@@ -45,10 +59,13 @@ struct CoarseCandidates {
     }
 };
 
-bool lod_block_is_coarse_solid(uint block_id) {
-    if (block_id == 0u || !block_is_opaque(block_id)) return false;
-    uint template_index = global_block_registry[block_id].mesh_template_index;
-    return (mesh_templates[template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
+uint lod_block_coverage(uint block_id) {
+    if (block_id == 0u) return LOD_COVERAGE_NONE;
+    BlockDefinition definition = global_block_registry[block_id];
+    if ((definition.flags & BLOCK_DEFINITION_FLAG_NON_SOLID) != 0u) return LOD_COVERAGE_NONE;
+    if ((mesh_templates[definition.mesh_template_index].flags & TEMPLATE_FLAG_FULL_CUBE) == 0u) return LOD_COVERAGE_NONE;
+    if (block_occludes_light(definition)) return LOD_COVERAGE_OPAQUE;
+    return (definition.flags & BLOCK_DEFINITION_FLAG_TRANSLUCENT) != 0u ? LOD_COVERAGE_NONE : LOD_COVERAGE_CUTOUT;
 }
 
 [shader("compute")]
@@ -123,7 +140,8 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
 
         CoarseCandidates candidates;
         candidates.used = 0u;
-        uint occupied_samples = 0u;
+        candidates.opaque_voxels = 0u;
+        candidates.cutout_voxels = 0u;
 
         if (!clear_empty) {
             if (from_full_slot) {
@@ -132,9 +150,9 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
                         for (uint sz = 0u; sz < uint(COARSE_VOXEL_SCALE); sz++) {
                             int3 local = cell_coord * COARSE_VOXEL_SCALE + int3(int(sx), int(sy), int(sz));
                             uint block_id = read_block_identifier_fast(job.source_full_slot, local);
-                            if (!lod_block_is_coarse_solid(block_id)) continue;
-                            candidates.add(block_id);
-                            occupied_samples++;
+                            uint coverage = lod_block_coverage(block_id);
+                            if (coverage == LOD_COVERAGE_NONE) continue;
+                            candidates.add(block_id, coverage);
                         }
                     }
                 }
@@ -155,16 +173,16 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
                         for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
                             int3 world = column_world + int3(0, int(sy), 0);
                             uint block_id = worldgen_block_at(biome, column_sample, world);
-                            if (!lod_block_is_coarse_solid(block_id)) continue;
-                            candidates.add(block_id);
-                            occupied_samples++;
+                            uint coverage = lod_block_coverage(block_id);
+                            if (coverage == LOD_COVERAGE_NONE) continue;
+                            candidates.add(block_id, coverage);
                         }
                     }
                 }
             }
         }
 
-        if (occupied_samples == 0u) {
+        if (!candidates.fills_cell()) {
             coarse_material_pool[material_base + cell] = uint16_t(0);
             continue;
         }

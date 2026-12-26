@@ -24,6 +24,10 @@ void lod_stamp_cells(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThrea
         uint cell_index = cell_word & COARSE_STAMP_CELL_INDEX_MASK;
         uint block_id = cell_word >> 16u;
         if (block_id == 0u) continue;
+        if ((cell_word & COARSE_STAMP_ONLY_EMPTY_BIT) != 0u &&
+            ((coarse_occupancy_pool[occupancy_base + (cell_index >> 5u)] >> (cell_index & 31u)) & 1u) != 0u) {
+            continue;
+        }
 
         coarse_material_pool[material_base + cell_index] = uint16_t(block_id);
 
@@ -434,7 +438,7 @@ void build_coarse_region_mesh(
 
     uint vertex_cursor = shared_plane_vertex_count[plane];
     uint triangle_cursor = shared_plane_triangle_count[plane];
-    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
+    uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u) | TRANSITION_COARSE_MESH_BIT;
     int axis_u = (plane_axis + 1) % 3;
     int axis_v = (plane_axis + 2) % 3;
     float plane_world = float(chunk.chunk_world_origin[plane_axis]) +

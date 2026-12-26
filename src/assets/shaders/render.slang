@@ -104,8 +104,6 @@ float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, 
     return dot(normal, view_dir) < 0.0 ? -normal : normal;
 }
 
-static const uint TRANSITION_FACE_SHIFT = 16u;
-
 float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
     float3 abs_normal = abs(normal);
     uint face_index;
@@ -685,7 +683,8 @@ GBufferOutput shade_voxel(MeshVertex input) {
     BlockDefinition block_definition = global_block_registry[input.block_id];
     float4 albedo = resolve_albedo(input, block_definition, normal, gradients);
 
-    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
+    bool is_coarse_mesh = (input.transition & TRANSITION_COARSE_MESH_BIT) != 0u;
+    if (!is_coarse_mesh && (block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
         discard;
     }
 
