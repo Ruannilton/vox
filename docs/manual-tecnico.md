@@ -559,7 +559,7 @@ Bindings 34–39 do set 0 (jobs, occupancy, materiais u16, headers, ring de vis�
 
 ### 17.3 Transição, E1 e fallback
 
-Transição: máquina na worker (`coarse_lod_update_transitions` antes dos dois publishes); início só com full RENDERABLE + coarse CACHED; peso 0..255 recomputado por frame (republish forçado durante a janela) e gravado nos rings por `frame_index`; Bayer 4×4 complementar idêntico no pre-pass e no principal; reversão na banda reinicia o sentido oposto mantendo o progresso; teleporte/recenter (salto > `radius_full`) cancela todas. E1: feedback `applied>0` marca dirty por job; regen em **slot novo** agregando do slot full (edições materializadas), swap atômico + aposentadoria gráfica; se o full some durante a regen, fallback worldgen (edição pode se perder nessa janela — registrado); edição coarse-only fica pendente no E1 com contador/log stale, sem escrita direta nas células.
+Transição: máquina na worker (`coarse_lod_update_transitions` antes dos dois publishes); início só com full RENDERABLE + coarse CACHED; peso 0..255 recomputado por frame (republish forçado durante a janela) e gravado nos rings por `frame_index`; Bayer 4×4 complementar idêntico no pre-pass e no principal; reversão na banda reinicia o sentido oposto mantendo o progresso; teleporte/recenter (salto > `radius_full`) cancela todas. E1: feedback `applied>0` marca dirty por job; regen em **slot novo** agregando do slot full (edições materializadas), swap atômico + aposentadoria gráfica; a origem é escolhida no envio do lote: slot full, vazio ou, se o full já foi descarregado, worldgen com a máscara de alterações (`COARSE_EDIT_MASK_WORDS_PER_JOB = 1.024` palavras por job, no fim do binding `49`); o slot full lido só é liberado depois do lote (`RetiringSlot.release_coarse_value`); edição coarse-only fica pendente no E1 com contador/log stale, sem escrita direta nas células.
 
 ### 17.4 Instrumentação e debug
 
@@ -598,7 +598,7 @@ Para evitar enviar para os mesh shaders geometria oculta atrás de montanhas e p
 - **`BlockDefinition` (80 B):** `emitter_def_index` @40 (`0` = não emissor; `1..255` em `light_emitter_definitions` Set 0 binding 40).
 - **`LightEmitterDefinition` (80 B, `#assert`):** `color`, `intensity`, `local_offset`, `range`, `direction`, `type_and_flags`, `shape_params`, `anim_params`.
 - **`LightInstance` (64 B, `#assert`):** `position`, `range`, `color_intensity`, `packed_meta` (`bits 0..3` tipo | `bits 4..11` flags | `bits 12..31` `stable_id`), `param_vec`, `param_scalar`, `emitter_voxel`, `packed_extra`. API CPU: `voxel_light_submit_entity(LightInstance)` (usada pela tocha dinâmica `F6` e futuros mobs/NPCs).
-- **`LightGlobals` (176 B, `#assert`):** inclui `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell`, `entity_grid_dims` e `viewport_and_frame`.
+- **`LightGlobals` (192 B, `#assert`):** inclui `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell`, `entity_grid_dims`, `viewport_and_frame` e `distance_fog = {inicio, fim}` da neblina, em unidades do mundo.
 
 ### 19.2 Descoberta B1, World-Space Light Grid 3D e `light_id_table`
 

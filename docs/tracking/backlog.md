@@ -15,7 +15,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-47 | **Fog de distância no horizonte coarse LOD** | Suavizar transição e flicker distante na borda do anel coarse (`r = 24`) |
 
 ### Otimização
 
@@ -36,7 +35,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-71 | **Buracos vistos de longe** | O LOD coarse mostra o terreno original onde o jogador cavou; exige resumo coarse por chunk alterado e remoção de células no shader |
 
 ### Otimização
 
@@ -67,7 +65,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-80 | **`LookAt` do replay não vira o jogador** | `Camera::look_at` muda `direction`, mas não `transform.rotation` nem `camera.rotation`; depois de um `LookAt`, a tecla W anda na direção antiga. Achado com o journal de estado |
 | BLK-82 | **Renomear item no Mod Studio deixa o arquivo antigo** | Em mod aberto como pasta, `save_mod_directory` grava o nome novo sem apagar o `.json` antigo, e o item antigo volta ao reabrir. Componentes, sistemas ECS e mobs já apagam o antigo |
 | BLK-85 | **Árvores distantes sem copa** | `is_coarse_opaque_full_cube` recusa blocos transparentes, e as folhas somem do LOD coarse; sobra o tronco. Em implementação |
-| BLK-86 | **Frestas entre o terreno perto e o distante** | Ao chegar de outro lugar, colunas a 6–8 chunks ficam sem desenho nenhum (cor do céu) e não se corrigem com a câmera parada; o chunk da superfície está `cached`. Medido na 0.1.134 em (0, 260, 0) depois de 10 s no pântano. Hipótese: o LOD coarse não volta a cobrir esses chunks |
 
 ### Otimização
 
@@ -117,6 +114,7 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` sem marcação, mas presets, painel `Graficos`, gravação no `vox.ini`, variantes do composite e buffers sob demanda já estão no código; conferir task a task e fazer a validação final).
 - `conservative-fluids` (`tasks.md` ainda marca `FLU-08`, `FLU-09`, `FLU-12`..`FLU-15` e `FLU-18` como abertas, embora parte delas exista no código; conferir task a task, replay `--full-teardown` e captura Tracy).
+- `distant-terrain-fixes` (`DTF-05` — conferência no PC e captura Tracy).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
 - `debug-web-api` (`DWA-09` — diferença de tempo de quadro e memória).

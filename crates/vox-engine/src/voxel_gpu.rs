@@ -15,11 +15,12 @@ use crate::voxel_types::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition,
     CHUNK_EMITTER_MASK_WORDS_PER_SLOT, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT,
     COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH, COARSE_OCCUPANCY_WORDS_PER_SLOT,
-    ChunkGenerationJob, ChunkHeader, CoarseChunkHeader, CoarseGenerationJob, CoarseStampJob,
+    COARSE_STAMP_BUFFER_WORDS, ChunkGenerationJob, ChunkHeader, CoarseChunkHeader,
+    CoarseGenerationJob, CoarseStampJob,
     EditChunkJob, HEAVY_QUEUE_CAPACITY, HeavyTemplate, HeavyWorkItem, HiZGlobals,
     LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON,
     LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
-    LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
+    LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_EDIT_JOBS_PER_FLUSH,
     MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES,
     MAX_MOB_VISIBLE_MESHLETS, MeshTemplate, MobArchetypeGpu,
     MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
@@ -741,9 +742,7 @@ impl VoxelGpu {
         )?;
         let coarse_stamp_cells = GpuBuffer::create_host_sequential(
             gpu,
-            (COARSE_BATCHES_IN_FLIGHT as u64)
-                * (MAX_COARSE_STAMP_CELLS_PER_BATCH as u64)
-                * (size_of::<u32>() as u64),
+            (COARSE_STAMP_BUFFER_WORDS as u64) * (size_of::<u32>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
         let coarse_visible_chunks = GpuBuffer::create_host_sequential(

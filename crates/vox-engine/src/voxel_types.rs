@@ -129,6 +129,7 @@ pub const EDIT_RESULT_CODE_MASK: u32 = 0xFFFF;
 pub const EDIT_RESULT_FLAG_CHUNK_EMPTY: u32 = 1 << 16;
 pub const CHUNK_GEN_FLAG_CLEAR_EMPTY: u32 = 1;
 pub const COARSE_SOURCE_EMPTY_SLOT: u32 = 0xFFFF_FFFE;
+pub const COARSE_SOURCE_EDITED_WORLDGEN: u32 = 0xFFFF_FFFD;
 
 pub const LIGHT_GRID_DIM_X: i32 = 64;
 pub const LIGHT_GRID_DIM_Y: i32 = 16;
@@ -142,6 +143,9 @@ pub const LIGHT_SUN_COLOR: [f32; 4] = [1.0, 0.98, 0.92, 0.0];
 pub const LIGHT_SKY_ZENITH: [f32; 4] = [0.35, 0.5, 0.8, 0.0];
 pub const LIGHT_SKY_HORIZON: [f32; 4] = [0.22, 0.22, 0.24, 0.0];
 
+pub const DISTANCE_FOG_BORDER_CHUNKS: f32 = 2.0;
+pub const DISTANCE_FOG_START_FRACTION: f32 = 0.65;
+
 pub const COARSE_GRID_SIZE: usize = 8;
 pub const COARSE_CELL_COUNT: usize = 512;
 pub const COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
@@ -153,6 +157,11 @@ pub const COARSE_CHUNKS_PER_BATCH: usize = 64;
 pub const COARSE_BATCHES_IN_FLIGHT: usize = 4;
 pub const COARSE_SURFACE_BAND_Y: i32 = 4;
 pub const MAX_COARSE_STAMP_CELLS_PER_BATCH: usize = COARSE_CHUNKS_PER_BATCH * COARSE_CELL_COUNT;
+pub const COARSE_EDIT_MASK_WORDS_PER_JOB: usize = CHUNK_VOXEL_COUNT / 32;
+pub const COARSE_EDIT_MASK_WORD_BASE: usize =
+    COARSE_BATCHES_IN_FLIGHT * MAX_COARSE_STAMP_CELLS_PER_BATCH;
+pub const COARSE_STAMP_BUFFER_WORDS: usize = COARSE_EDIT_MASK_WORD_BASE
+    + COARSE_BATCHES_IN_FLIGHT * COARSE_CHUNKS_PER_BATCH * COARSE_EDIT_MASK_WORDS_PER_JOB;
 
 pub const HIZ_REJECTED_STATE_WORDS: usize = 8;
 pub const HIZ_P2_INDIRECT_X_WORD: usize = 5;
@@ -286,6 +295,7 @@ pub struct LightGlobals {
     pub entity_grid_origin_cell: [i32; 4],
     pub entity_grid_dims: [u32; 4],
     pub viewport_and_frame: [u32; 4],
+    pub distance_fog: [f32; 4],
 }
 
 #[repr(C)]
@@ -812,7 +822,7 @@ mod tests {
         assert_eq!(size_of::<TemplateMeshlet>(), 48);
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
-        assert_eq!(size_of::<LightGlobals>(), 176);
+        assert_eq!(size_of::<LightGlobals>(), 192);
         assert_eq!(size_of::<RtGlobals>(), 400);
         assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
         assert_eq!(offset_of!(RtGlobals, surface_cache_globals_address), 120);

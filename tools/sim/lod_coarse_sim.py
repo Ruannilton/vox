@@ -547,6 +547,97 @@ def test_coarse_world_edits():
     assert sorted(build_coarse_stamp_cells(full, [], registry)) == list(range(COARSE_CELL_COUNT))
 
 
+def build_edit_mask(edits):
+    mask = [0] * (CHUNK_SIZE ** 3 // 32)
+    for voxel_index in edits:
+        mask[voxel_index >> 5] |= 1 << (voxel_index & 31)
+    return mask
+
+
+def lod_generate_edited_slot(terrain, edits, registry):
+    mask = build_edit_mask(edits)
+    untouched = {
+        (x, y, z): block_id
+        for (x, y, z), block_id in terrain.items()
+        if (mask[z | (y << 5)] >> x) & 1 == 0
+    }
+    slot = lod_generate_slot(untouched, registry)
+    for cell, block_id in build_coarse_stamp_cells(edits, [], registry).items():
+        slot.materials[cell] = block_id
+        slot.occupancy_words[cell >> 5] |= 1 << (cell & 31)
+    return slot
+
+
+def test_coarse_edit_mask_matches_loaded_chunk():
+    registry = {
+        1: BlockRegistryEntry(opaque=True, full_cube=True),
+        2: BlockRegistryEntry(opaque=True, full_cube=True),
+        4: BlockRegistryEntry(opaque=False, full_cube=True),
+    }
+    generator = random.Random(71)
+    terrain = {
+        (x, y, z): 1
+        for x in range(CHUNK_SIZE)
+        for z in range(CHUNK_SIZE)
+        for y in range(10 + (x + z) % 7)
+    }
+    edits = {}
+    for x in range(8, 20):
+        for z in range(4, 17):
+            for y in range(CHUNK_SIZE):
+                edits[x | (z << 5) | (y << 10)] = 0
+    for _ in range(400):
+        voxel_index = generator.randrange(CHUNK_SIZE ** 3)
+        edits[voxel_index] = generator.choice((0, 2, 4))
+
+    loaded = dict(terrain)
+    for voxel_index, block_id in edits.items():
+        loaded[dense_voxel_position(voxel_index)] = block_id
+    expected = lod_generate_slot({voxel: block for voxel, block in loaded.items() if block != 0}, registry)
+    edited = lod_generate_edited_slot(terrain, edits, registry)
+    assert edited.occupancy_words == expected.occupancy_words
+    assert edited.occupancy_words != lod_generate_slot(terrain, registry).occupancy_words
+
+    everything = {voxel_index: 0 for voxel_index in range(CHUNK_SIZE ** 3)}
+    assert not any(lod_generate_edited_slot(terrain, everything, registry).occupancy_words)
+
+
+def count_border_cracks(pool, neighbor_slots, full_heights):
+    cracks = 0
+    for z in range(CHUNK_SIZE):
+        for y in range(full_heights[z], CHUNK_SIZE):
+            cell = (0, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE)
+            if not coarse_cell_occupied(pool, 1, cell, neighbor_slots):
+                continue
+            outside = (cell[0] - 1, cell[1], cell[2])
+            if coarse_cell_occupied(pool, 1, outside, neighbor_slots):
+                cracks += 1
+    return cracks
+
+
+def test_coarse_border_has_no_cracks():
+    registry = {1: BlockRegistryEntry(opaque=True, full_cube=True)}
+
+    def height(x, z):
+        return 9 + (x * 3 + z * 5) % 6
+
+    def terrain(origin_x):
+        return {
+            (x, y, z): 1
+            for x in range(CHUNK_SIZE)
+            for z in range(CHUNK_SIZE)
+            for y in range(height(origin_x + x, z))
+        }
+
+    pool = [lod_generate_slot(terrain(-CHUNK_SIZE), registry), lod_generate_slot(terrain(0), registry)]
+    full_heights = [height(-1, z) for z in range(CHUNK_SIZE)]
+    linked = [NEIGHBOR_SLOT_INVALID] * 6
+    linked[1] = 0
+    exposed = [NEIGHBOR_SLOT_INVALID] * 6
+    assert count_border_cracks(pool, linked, full_heights) > 0
+    assert count_border_cracks(pool, exposed, full_heights) == 0
+
+
 if __name__ == "__main__":
     test_full_cube_aggregation()
     test_buried_solid_and_neighbors()
@@ -555,3 +646,5 @@ if __name__ == "__main__":
     test_coarse_empty_flag_and_stamp_override()
     test_coarse_streaming_cap_and_sticky_starvation()
     test_coarse_world_edits()
+    test_coarse_edit_mask_matches_loaded_chunk()
+    test_coarse_border_has_no_cracks()

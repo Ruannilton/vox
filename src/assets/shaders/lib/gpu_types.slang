@@ -543,4 +543,5 @@ struct LightGlobals {
     int4   entity_grid_origin_cell;
     uint4  entity_grid_dims;
     uint4  viewport_and_frame;
+    float4 distance_fog;
 };

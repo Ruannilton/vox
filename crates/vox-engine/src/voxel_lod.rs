@@ -12,11 +12,12 @@ use crate::voxel_engine::{
 use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_SIZE, COARSE_BATCHES_IN_FLIGHT, COARSE_CHUNKS_PER_BATCH,
+    COARSE_EDIT_MASK_WORD_BASE, COARSE_EDIT_MASK_WORDS_PER_JOB, COARSE_SOURCE_EDITED_WORLDGEN,
     COARSE_SOURCE_EMPTY_SLOT, ChunkCoordinate, CoarseGenerationJob, NEIGHBOR_OFFSETS,
     NEIGHBOR_SLOT_INVALID, VisibleCoarseChunk, VoxelPushConstants,
 };
 use crate::voxel_vegetation::{VegetationManager, VegetationStructure};
-use crate::world_edits::WorldEditStore;
+use crate::world_edits::{ChunkEdits, WorldEditStore};
 
 const COARSE_STREAM_SLICE_BUDGET_MS: f64 = 2.0;
 const COARSE_STREAM_TICK_INTERVAL: usize = 64;
@@ -77,13 +78,6 @@ struct CoarseTransition {
     to_coarse: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct CoarseCachedEntry {
-    coordinate: ChunkCoordinate,
-    storage_slot_index: u32,
-    regenerating: bool,
-}
-
 pub(crate) struct CoarseLodManager {
     config: Config,
     records: HashMap<ChunkCoordinate, CoarseChunkRecord>,
@@ -115,7 +109,7 @@ pub(crate) struct CoarseLodManager {
     last_now_ms: u32,
     last_camera: ChunkCoordinate,
     last_camera_initialized: bool,
-    cached_entries: Vec<CoarseCachedEntry>,
+    cached_coordinates: Vec<ChunkCoordinate>,
     cached_index: HashMap<ChunkCoordinate, usize>,
     visible_cache: Vec<VisibleCoarseChunk>,
     visible_cache_coordinates: Vec<ChunkCoordinate>,
@@ -123,6 +117,7 @@ pub(crate) struct CoarseLodManager {
     visible_cache_dirty: HashSet<ChunkCoordinate>,
     visible_cache_camera: ChunkCoordinate,
     visible_cache_initialized: bool,
+    full_chunks_changed: bool,
     dirty_retry: Vec<ChunkCoordinate>,
     last_log_instant: Instant,
     logged_first_activity: bool,
@@ -168,7 +163,7 @@ impl CoarseLodManager {
             last_now_ms: 0,
             last_camera: [0, 0, 0],
             last_camera_initialized: false,
-            cached_entries: Vec::new(),
+            cached_coordinates: Vec::new(),
             cached_index: HashMap::new(),
             visible_cache: Vec::new(),
             visible_cache_coordinates: Vec::new(),
@@ -176,6 +171,7 @@ impl CoarseLodManager {
             visible_cache_dirty: HashSet::new(),
             visible_cache_camera: [0, 0, 0],
             visible_cache_initialized: false,
+            full_chunks_changed: false,
             dirty_retry: Vec::new(),
             last_log_instant: now,
             logged_first_activity: false,
@@ -195,18 +191,22 @@ impl CoarseLodManager {
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
-        self.drain_dirty_retry(active_chunks);
+        self.drain_dirty_retry();
         self.streaming_advance(handles, requested_frame, camera_chunk);
-        self.claim_and_submit(shared, handles, camera_chunk, world_edits, vegetation);
+        self.claim_and_submit(
+            shared,
+            handles,
+            active_chunks,
+            camera_chunk,
+            world_edits,
+            vegetation,
+        );
         self.update_transitions(active_chunks, camera_chunk);
+        self.full_chunks_changed = false;
         self.report();
     }
 
-    pub(crate) fn is_coarse_level(
-        &mut self,
-        coordinate: ChunkCoordinate,
-        distance_squared: i64,
-    ) -> bool {
+    fn is_coarse_level(&mut self, coordinate: ChunkCoordinate, distance_squared: i64) -> bool {
         let sticky_limit = (self.config.full_radius_vision as i64) + 2;
         if distance_squared > sticky_limit * sticky_limit {
             return true;
@@ -238,7 +238,7 @@ impl CoarseLodManager {
         is_coarse
     }
 
-    pub(crate) fn ready(&self, coordinate: ChunkCoordinate) -> bool {
+    fn ready(&self, coordinate: ChunkCoordinate) -> bool {
         self.records.get(&coordinate).is_some_and(|record| {
             matches!(
                 record.state,
@@ -256,54 +256,54 @@ impl CoarseLodManager {
         if should_push {
             record.dirty_pending = true;
         }
-        if self.transitions.remove(&coordinate).is_some() {
-            self.last_drawn.insert(coordinate, 0);
-            self.visible_mark_dirty(coordinate);
-        }
+        self.cancel_transition(coordinate);
         if should_push {
             self.dirty_retry.push(coordinate);
         }
+    }
+
+    pub(crate) fn full_chunk_changed(&mut self, coordinate: ChunkCoordinate) {
+        if self.records.contains_key(&coordinate) {
+            self.full_chunks_changed = true;
+            self.visible_mark_dirty(coordinate);
+        }
+    }
+
+    pub(crate) fn invalidate_visible_cache(&mut self) {
+        self.visible_cache_initialized = false;
     }
 
     pub(crate) fn has_active_transitions(&self) -> bool {
         !self.transitions.is_empty()
     }
 
-    pub(crate) fn references_full_slot(&self, slot: u32) -> bool {
-        if self.priority_tasks[self.priority_task_head..]
+    pub(crate) fn full_slot_release_value(&self, slot: u32) -> Option<u64> {
+        self.submitted_batches
             .iter()
-            .any(|task| task.source_full_slot == slot)
-        {
-            return true;
-        }
-        for (bucket_index, bucket) in self.task_buckets.iter().enumerate() {
-            let head = self.task_bucket_heads[bucket_index];
-            if bucket[head..]
-                .iter()
-                .any(|task| task.source_full_slot == slot)
-            {
-                return true;
-            }
-        }
-        for batch in &self.submitted_batches {
-            if batch
-                .tasks
-                .iter()
-                .any(|task| task.source_full_slot == slot)
-            {
-                return true;
-            }
-        }
-        false
+            .rev()
+            .find(|batch| batch.tasks.iter().any(|task| task.source_full_slot == slot))
+            .map(|batch| batch.compute_timeline_value)
     }
 
-    pub(crate) fn full_transition(&self, coordinate: ChunkCoordinate) -> Option<(u32, u32)> {
+    pub(crate) fn full_draw_transition(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        distance_squared: i64,
+    ) -> Option<(u32, u32)> {
+        self.full_transition(coordinate).or_else(|| {
+            let is_drawn_as_coarse =
+                self.is_coarse_level(coordinate, distance_squared) && self.ready(coordinate);
+            (!is_drawn_as_coarse).then_some((0, 0))
+        })
+    }
+
+    fn full_transition(&self, coordinate: ChunkCoordinate) -> Option<(u32, u32)> {
         let transition = self.transitions.get(&coordinate)?;
         let mode = if transition.to_coarse { 1 } else { 2 };
         Some((mode, self.transition_weight(*transition)))
     }
 
-    pub(crate) fn coarse_transition(&self, coordinate: ChunkCoordinate) -> Option<(u32, u32)> {
+    fn coarse_transition(&self, coordinate: ChunkCoordinate) -> Option<(u32, u32)> {
         let transition = self.transitions.get(&coordinate)?;
         let mode = if transition.to_coarse { 2 } else { 1 };
         Some((mode, self.transition_weight(*transition)))
@@ -312,6 +312,7 @@ impl CoarseLodManager {
     pub(crate) fn publish_visible(
         &mut self,
         destination: &mut [VisibleCoarseChunk],
+        active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
         camera_chunk: ChunkCoordinate,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("lod_publish");
@@ -324,42 +325,13 @@ impl CoarseLodManager {
             self.visible_cache_index.clear();
             self.visible_cache_dirty.clear();
 
-            let transitions_active = !self.transitions.is_empty();
-            let cached_snapshot = self.cached_entries.clone();
-            for cached in cached_snapshot {
-                if cached.regenerating {
-                    continue;
-                }
-                let distance_squared = calculate_squared_distance(camera_chunk, cached.coordinate);
-                if distance_squared > coarse_radius_squared {
-                    continue;
-                }
-                let transition = if transitions_active {
-                    self.coarse_transition(cached.coordinate)
-                } else {
-                    None
-                };
-                if transition.is_none()
-                    && !self.is_coarse_level(cached.coordinate, distance_squared)
-                {
-                    continue;
-                }
-                let (mode, weight) = transition.unwrap_or((0, 0));
-                let entry = VisibleCoarseChunk {
-                    chunk_world_origin: [
-                        cached.coordinate[0] * CHUNK_SIZE,
-                        cached.coordinate[1] * CHUNK_SIZE,
-                        cached.coordinate[2] * CHUNK_SIZE,
-                    ],
-                    storage_slot_index: cached.storage_slot_index,
-                    neighbor_slots: self.slot_neighbors[cached.storage_slot_index as usize],
-                    transition_flags: mode,
-                    transition_param: weight,
-                };
-                let index = self.visible_cache.len();
-                self.visible_cache_index.insert(cached.coordinate, index);
-                self.visible_cache.push(entry);
-                self.visible_cache_coordinates.push(cached.coordinate);
+            for coordinate in self.cached_coordinates.clone() {
+                self.visible_sync_entry(
+                    coordinate,
+                    active_chunks,
+                    camera_chunk,
+                    coarse_radius_squared,
+                );
             }
             self.visible_cache_camera = camera_chunk;
             self.visible_cache_initialized = true;
@@ -368,15 +340,26 @@ impl CoarseLodManager {
                 self.visible_cache_dirty.drain().collect();
             for coordinate in dirty_coordinates {
                 if !self.transitions.contains_key(&coordinate) {
-                    self.visible_sync_entry(coordinate, camera_chunk, coarse_radius_squared);
+                    self.visible_sync_entry(
+                        coordinate,
+                        active_chunks,
+                        camera_chunk,
+                        coarse_radius_squared,
+                    );
                 }
             }
             let transition_coordinates: Vec<ChunkCoordinate> =
                 self.transitions.keys().copied().collect();
             for coordinate in transition_coordinates {
-                self.visible_sync_entry(coordinate, camera_chunk, coarse_radius_squared);
+                self.visible_sync_entry(
+                    coordinate,
+                    active_chunks,
+                    camera_chunk,
+                    coarse_radius_squared,
+                );
             }
         }
+        self.expose_faces_toward_full_chunks(camera_chunk);
 
         let count = self.visible_cache.len().min(destination.len());
         if count > 0 {
@@ -451,7 +434,8 @@ impl CoarseLodManager {
         handles: &WorkerGpuHandles,
         camera_chunk: ChunkCoordinate,
     ) -> bool {
-        self.has_work(camera_chunk)
+        self.full_chunks_changed
+            || self.has_work(camera_chunk)
             || self.has_ready_completions(handles)
             || self.has_active_transitions()
     }
@@ -568,7 +552,7 @@ impl CoarseLodManager {
                                 record.pending_generation = 0;
                                 record.state = CoarseChunkState::Cached;
                                 self.records.insert(task.coordinate, record);
-                                self.cached_add(task.coordinate, task.storage_slot_index);
+                                self.cached_add(task.coordinate);
                                 self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
                                 self.visible_mark_dirty_with_neighbors(task.coordinate);
                                 self.world_revision += 1;
@@ -589,7 +573,7 @@ impl CoarseLodManager {
                                 record.state = CoarseChunkState::Cached;
                                 record.revision = task.revision;
                                 self.records.insert(task.coordinate, record);
-                                self.cached_add(task.coordinate, task.storage_slot_index);
+                                self.cached_add(task.coordinate);
                                 self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
                                 self.visible_mark_dirty_with_neighbors(task.coordinate);
                                 self.world_revision += 1;
@@ -635,7 +619,7 @@ impl CoarseLodManager {
         }
     }
 
-    fn drain_dirty_retry(&mut self, active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>) {
+    fn drain_dirty_retry(&mut self) {
         if self.dirty_retry.is_empty() {
             return;
         }
@@ -656,15 +640,6 @@ impl CoarseLodManager {
                 retry.push(coordinate);
                 continue;
             };
-            let source_full_slot = match active_chunks.get(&coordinate) {
-                Some(full_record) if full_record.state == ChunkState::Empty => {
-                    COARSE_SOURCE_EMPTY_SLOT
-                }
-                Some(full_record) if full_record.state != ChunkState::Generating => {
-                    full_record.storage_slot_index
-                }
-                _ => SLOT_INDEX_INVALID,
-            };
             self.slot_generations[slot as usize] =
                 self.slot_generations[slot as usize].wrapping_add(1);
             let generation = self.slot_generations[slot as usize];
@@ -674,15 +649,15 @@ impl CoarseLodManager {
             record.pending_generation = generation;
             self.records.insert(coordinate, record);
             if record.state == CoarseChunkState::Cached {
-                self.cached_set_slot(coordinate, record.storage_slot_index, true);
                 self.visible_mark_dirty(coordinate);
             }
+            self.cancel_transition(coordinate);
             self.priority_tasks.push(CoarseTask {
                 coordinate,
                 storage_slot_index: slot,
                 generation,
                 revision: record.revision,
-                source_full_slot,
+                source_full_slot: SLOT_INDEX_INVALID,
             });
         }
         self.dirty_retry = retry;
@@ -825,6 +800,13 @@ impl CoarseLodManager {
             CoarseChunkState::Generating => {
                 self.visible_mark_dirty(coordinate);
                 self.retire_or_free_slot(coordinate, record.storage_slot_index, record.generation);
+                if record.regenerating {
+                    self.retire_or_free_slot(
+                        coordinate,
+                        record.pending_slot,
+                        record.pending_generation,
+                    );
+                }
             }
             CoarseChunkState::Empty => {
                 self.empty_chunks_active = self.empty_chunks_active.saturating_sub(1);
@@ -869,6 +851,7 @@ impl CoarseLodManager {
         &mut self,
         shared: &VoxelEngineShared,
         handles: &WorkerGpuHandles,
+        active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
         mut vegetation: Option<&mut VegetationManager>,
@@ -908,7 +891,8 @@ impl CoarseLodManager {
             while tasks.len() < COARSE_CHUNKS_PER_BATCH
                 && self.priority_task_head < self.priority_tasks.len()
             {
-                let task = self.priority_tasks[self.priority_task_head];
+                let mut task = self.priority_tasks[self.priority_task_head];
+                task.source_full_slot = regeneration_source(active_chunks, task.coordinate);
                 self.priority_task_head += 1;
                 if self.task_is_valid(task) {
                     tasks.push(task);
@@ -952,6 +936,23 @@ impl CoarseLodManager {
             let ring_index = (self.submitted_batch_count as usize) % COARSE_BATCHES_IN_FLIGHT;
             let job_offset = ring_index * COARSE_CHUNKS_PER_BATCH;
             for (index, task) in tasks.iter().enumerate() {
+                let edits = world_edits
+                    .chunk(task.coordinate)
+                    .filter(|_| task.source_full_slot == SLOT_INDEX_INVALID);
+                if let Some(edits) = edits {
+                    let _mask_zone = vox_tracy::zone_span("lod_edit_mask");
+                    let edit_mask = build_edit_mask(edits);
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            edit_mask.as_ptr(),
+                            handles.coarse_stamp_cells_ptr.add(
+                                COARSE_EDIT_MASK_WORD_BASE
+                                    + (job_offset + index) * COARSE_EDIT_MASK_WORDS_PER_JOB,
+                            ),
+                            COARSE_EDIT_MASK_WORDS_PER_JOB,
+                        );
+                    }
+                }
                 unsafe {
                     *handles.coarse_generation_jobs_ptr.add(job_offset + index) =
                         CoarseGenerationJob {
@@ -963,7 +964,11 @@ impl CoarseLodManager {
                             storage_slot_index: task.storage_slot_index,
                             revision: task.revision,
                             generation: task.generation,
-                            source_full_slot: task.source_full_slot,
+                            source_full_slot: if edits.is_some() {
+                                COARSE_SOURCE_EDITED_WORLDGEN
+                            } else {
+                                task.source_full_slot
+                            },
                             reserved: 0,
                         };
                 }
@@ -1260,7 +1265,7 @@ impl CoarseLodManager {
     }
 
     fn report(&mut self) {
-        let cached = self.cached_entries.len();
+        let cached = self.cached_coordinates.len();
         let priority_pending = self
             .priority_tasks
             .len()
@@ -1365,41 +1370,22 @@ impl CoarseLodManager {
         }
     }
 
-    fn cached_add(&mut self, coordinate: ChunkCoordinate, slot_index: u32) {
-        if let Some(&existing_index) = self.cached_index.get(&coordinate) {
-            self.cached_entries[existing_index].storage_slot_index = slot_index;
-            self.cached_entries[existing_index].regenerating = false;
+    fn cached_add(&mut self, coordinate: ChunkCoordinate) {
+        if self.cached_index.contains_key(&coordinate) {
             return;
         }
-        let index = self.cached_entries.len();
-        self.cached_index.insert(coordinate, index);
-        self.cached_entries.push(CoarseCachedEntry {
-            coordinate,
-            storage_slot_index: slot_index,
-            regenerating: false,
-        });
-    }
-
-    fn cached_set_slot(
-        &mut self,
-        coordinate: ChunkCoordinate,
-        slot_index: u32,
-        regenerating: bool,
-    ) {
-        if let Some(&existing_index) = self.cached_index.get(&coordinate) {
-            self.cached_entries[existing_index].storage_slot_index = slot_index;
-            self.cached_entries[existing_index].regenerating = regenerating;
-        }
+        self.cached_index
+            .insert(coordinate, self.cached_coordinates.len());
+        self.cached_coordinates.push(coordinate);
     }
 
     fn cached_remove(&mut self, coordinate: ChunkCoordinate) {
         let Some(index) = self.cached_index.remove(&coordinate) else {
             return;
         };
-        let last_entry = self.cached_entries.pop().unwrap();
-        if index < self.cached_entries.len() {
-            self.cached_entries[index] = last_entry;
-            self.cached_index.insert(last_entry.coordinate, index);
+        self.cached_coordinates.swap_remove(index);
+        if let Some(&moved_coordinate) = self.cached_coordinates.get(index) {
+            self.cached_index.insert(moved_coordinate, index);
         }
     }
 
@@ -1444,6 +1430,7 @@ impl CoarseLodManager {
     fn visible_sync_entry(
         &mut self,
         coordinate: ChunkCoordinate,
+        active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
         camera_chunk: ChunkCoordinate,
         coarse_radius_squared: i64,
     ) {
@@ -1451,7 +1438,7 @@ impl CoarseLodManager {
             self.visible_remove(coordinate);
             return;
         };
-        if record.state != CoarseChunkState::Cached || record.regenerating {
+        if record.state != CoarseChunkState::Cached {
             self.visible_remove(coordinate);
             return;
         }
@@ -1460,16 +1447,12 @@ impl CoarseLodManager {
             self.visible_remove(coordinate);
             return;
         }
-        let transition = if !self.transitions.is_empty() {
-            self.coarse_transition(coordinate)
-        } else {
-            None
-        };
-        if transition.is_none() && !self.is_coarse_level(coordinate, distance_squared) {
+        let Some((mode, weight)) =
+            self.coarse_draw_transition(coordinate, &record, active_chunks, distance_squared)
+        else {
             self.visible_remove(coordinate);
             return;
-        }
-        let (mode, weight) = transition.unwrap_or((0, 0));
+        };
         let entry = VisibleCoarseChunk {
             chunk_world_origin: [
                 coordinate[0] * CHUNK_SIZE,
@@ -1488,6 +1471,77 @@ impl CoarseLodManager {
             self.visible_cache_index.insert(coordinate, index);
             self.visible_cache.push(entry);
             self.visible_cache_coordinates.push(coordinate);
+        }
+    }
+
+    fn coarse_draw_transition(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        record: &CoarseChunkRecord,
+        active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
+        distance_squared: i64,
+    ) -> Option<(u32, u32)> {
+        let is_coarse = self.is_coarse_level(coordinate, distance_squared);
+        if !full_chunk_covers(active_chunks, coordinate) {
+            self.hold_coarse_until_full_is_ready(coordinate, distance_squared);
+            return Some((0, 0));
+        }
+        if record.regenerating {
+            return None;
+        }
+        self.coarse_transition(coordinate)
+            .or_else(|| is_coarse.then_some((0, 0)))
+    }
+
+    fn hold_coarse_until_full_is_ready(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        distance_squared: i64,
+    ) {
+        self.transitions.remove(&coordinate);
+        let hysteresis = (self.config.lod_hysteresis_half_chunks as f64) * 0.5;
+        let high_radius = (self.config.lod_radius_full as f64) + hysteresis;
+        if (distance_squared as f64) > high_radius * high_radius {
+            return;
+        }
+        self.last_drawn.insert(coordinate, 1);
+        if let Some(level) = self.level_sticky.get_mut(&coordinate) {
+            *level = 1;
+        }
+    }
+
+    fn cancel_transition(&mut self, coordinate: ChunkCoordinate) {
+        if self.transitions.remove(&coordinate).is_some() {
+            self.last_drawn.insert(coordinate, 0);
+            self.visible_mark_dirty(coordinate);
+        }
+    }
+
+    fn expose_faces_toward_full_chunks(&mut self, camera_chunk: ChunkCoordinate) {
+        let border_radius = (self.config.full_radius_vision as i64) + 3;
+        for index in 0..self.visible_cache.len() {
+            let coordinate = self.visible_cache_coordinates[index];
+            if calculate_squared_distance(camera_chunk, coordinate) > border_radius * border_radius
+            {
+                continue;
+            }
+            let slot_index = self.visible_cache[index].storage_slot_index;
+            let mut neighbor_slots = self.slot_neighbors[slot_index as usize];
+            for (neighbor_slot, offset) in neighbor_slots.iter_mut().zip(NEIGHBOR_OFFSETS) {
+                let neighbor = [
+                    coordinate[0] + offset[0],
+                    coordinate[1] + offset[1],
+                    coordinate[2] + offset[2],
+                ];
+                let is_neighbor_only_coarse = self
+                    .visible_cache_index
+                    .get(&neighbor)
+                    .is_some_and(|&neighbor| self.visible_cache[neighbor].transition_flags == 0);
+                if !is_neighbor_only_coarse {
+                    *neighbor_slot = NEIGHBOR_SLOT_INVALID;
+                }
+            }
+            self.visible_cache[index].neighbor_slots = neighbor_slots;
         }
     }
 
@@ -1537,6 +1591,35 @@ impl CoarseLodManager {
     }
 }
 
+fn full_chunk_covers(
+    active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
+    coordinate: ChunkCoordinate,
+) -> bool {
+    active_chunks
+        .get(&coordinate)
+        .is_some_and(|record| matches!(record.state, ChunkState::Renderable | ChunkState::Empty))
+}
+
+fn regeneration_source(
+    active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
+    coordinate: ChunkCoordinate,
+) -> u32 {
+    match active_chunks.get(&coordinate) {
+        Some(record) if record.state == ChunkState::Empty => COARSE_SOURCE_EMPTY_SLOT,
+        Some(record) if record.state != ChunkState::Generating => record.storage_slot_index,
+        _ => SLOT_INDEX_INVALID,
+    }
+}
+
+fn build_edit_mask(edits: &ChunkEdits) -> [u32; COARSE_EDIT_MASK_WORDS_PER_JOB] {
+    let mut edit_mask = [0u32; COARSE_EDIT_MASK_WORDS_PER_JOB];
+    for (voxel_index, _) in edits.iter() {
+        // indice denso: x | (z << 5) | (y << 10); bit x da palavra z | (y << 5)
+        edit_mask[(voxel_index >> 5) as usize] |= 1 << (voxel_index & 31);
+    }
+    edit_mask
+}
+
 fn coarse_task_bucket_index(coordinate: ChunkCoordinate, center: ChunkCoordinate) -> usize {
     let distance_squared = calculate_squared_distance(coordinate, center);
     let radial_bucket = ((distance_squared >> COARSE_TASK_BUCKET_SHIFT) as usize)
@@ -1551,6 +1634,53 @@ fn coarse_task_bucket_index(coordinate: ChunkCoordinate, center: ChunkCoordinate
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voxel_engine::RetiringSlot;
+
+    fn derived_config() -> Config {
+        Config::parse_from_str("", "teste").unwrap()
+    }
+
+    fn full_record(state: ChunkState) -> ChunkRecord {
+        ChunkRecord {
+            state,
+            storage_slot_index: 42,
+            generation: 1,
+        }
+    }
+
+    fn insert_cached(
+        manager: &mut CoarseLodManager,
+        coordinate: ChunkCoordinate,
+        slot_index: u32,
+        regenerating: bool,
+    ) {
+        manager.records.insert(
+            coordinate,
+            CoarseChunkRecord {
+                state: CoarseChunkState::Cached,
+                storage_slot_index: slot_index,
+                generation: 1,
+                revision: 0,
+                regenerating,
+                dirty_pending: false,
+                pending_slot: 0,
+                pending_generation: 0,
+            },
+        );
+        manager.cached_add(coordinate);
+        manager.link_slot_neighbors(coordinate, slot_index);
+    }
+
+    fn published(
+        manager: &mut CoarseLodManager,
+        active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
+        camera: ChunkCoordinate,
+    ) -> Vec<ChunkCoordinate> {
+        manager.publish_visible(&mut [], active_chunks, camera);
+        let mut coordinates = manager.visible_cache_coordinates.clone();
+        coordinates.sort_unstable();
+        coordinates
+    }
 
     #[test]
     fn coarse_bucket_prioritizes_surface_band() {
@@ -1579,33 +1709,198 @@ mod tests {
     }
 
     #[test]
-    fn references_full_slot_detects_queued_and_submitted_coarse_tasks() {
-        let config = Config::default();
+    fn full_slot_waits_for_the_last_coarse_batch_that_reads_it() {
+        let mut manager = CoarseLodManager::new(&Config::default());
+        assert_eq!(manager.full_slot_release_value(100), None);
+        for compute_timeline_value in [3, 4] {
+            manager.submitted_batches.push_back(CoarseSubmittedBatch {
+                compute_timeline_value,
+                batch_ring_index: 0,
+                tasks: vec![CoarseTask {
+                    coordinate: [1, 0, 0],
+                    storage_slot_index: 5,
+                    generation: 1,
+                    revision: 0,
+                    source_full_slot: 100,
+                }],
+            });
+        }
+        assert_eq!(manager.full_slot_release_value(100), Some(4));
+        assert_eq!(manager.full_slot_release_value(101), None);
+
+        let retiring = RetiringSlot {
+            storage_slot_index: 100,
+            release_frame_value: 2,
+            release_coarse_value: manager.full_slot_release_value(100),
+        };
+        assert!(!retiring.is_released(9, 3));
+        assert!(!retiring.is_released(1, 4));
+        assert!(retiring.is_released(2, 4));
+    }
+
+    #[test]
+    fn regeneration_reads_the_full_chunk_only_while_it_is_loaded() {
+        let coordinate = [1, 2, 3];
+        let mut active_chunks = HashMap::new();
+        assert_eq!(
+            regeneration_source(&active_chunks, coordinate),
+            SLOT_INDEX_INVALID
+        );
+        for (state, expected_source) in [
+            (ChunkState::Generating, SLOT_INDEX_INVALID),
+            (ChunkState::Cached, 42),
+            (ChunkState::Renderable, 42),
+            (ChunkState::Empty, COARSE_SOURCE_EMPTY_SLOT),
+        ] {
+            active_chunks.insert(coordinate, full_record(state));
+            assert_eq!(
+                regeneration_source(&active_chunks, coordinate),
+                expected_source
+            );
+        }
+    }
+
+    #[test]
+    fn edit_mask_marks_the_dense_voxel_bits() {
+        let mut edits = ChunkEdits::default();
+        edits.set(0, 0);
+        edits.set(31 | (2 << 5) | (3 << 10), 0);
+        edits.set(32767, 7);
+        let edit_mask = build_edit_mask(&edits);
+        assert_eq!(edit_mask[0], 1);
+        assert_eq!(edit_mask[2 | (3 << 5)], 1 << 31);
+        assert_eq!(edit_mask[1023], 1 << 31);
+        assert_eq!(
+            edit_mask.iter().map(|word| word.count_ones()).sum::<u32>(),
+            3
+        );
+        assert_eq!(COARSE_EDIT_MASK_WORDS_PER_JOB, 1024);
+        assert_eq!(COARSE_EDIT_MASK_WORD_BASE, 131_072);
+    }
+
+    #[test]
+    fn coarse_covers_hysteresis_chunk_that_full_cannot_draw() {
+        let camera = [0, 0, 0];
+        let coordinate = [8, 1, 0];
+        let mut manager = CoarseLodManager::new(&derived_config());
+        insert_cached(&mut manager, coordinate, 0, false);
+        manager.level_sticky.insert(coordinate, 0);
+        let mut active_chunks = HashMap::from([(coordinate, full_record(ChunkState::Cached))]);
+        assert_eq!(
+            published(&mut manager, &active_chunks, camera),
+            vec![coordinate]
+        );
+
+        active_chunks.insert(coordinate, full_record(ChunkState::Renderable));
+        manager.full_chunk_changed(coordinate);
+        assert_eq!(
+            published(&mut manager, &active_chunks, camera),
+            vec![coordinate]
+        );
+        assert_eq!(manager.full_draw_transition(coordinate, 65), None);
+    }
+
+    #[test]
+    fn coarse_keeps_the_previous_mesh_while_regenerating_without_full_chunk() {
+        let camera = [0, 0, 0];
+        let coordinate = [12, 0, 0];
+        let mut manager = CoarseLodManager::new(&derived_config());
+        insert_cached(&mut manager, coordinate, 0, true);
+        assert_eq!(
+            published(&mut manager, &HashMap::new(), camera),
+            vec![coordinate]
+        );
+
+        let active_chunks = HashMap::from([(coordinate, full_record(ChunkState::Renderable))]);
+        manager.full_chunk_changed(coordinate);
+        assert!(published(&mut manager, &active_chunks, camera).is_empty());
+        assert_eq!(manager.full_draw_transition(coordinate, 144), Some((0, 0)));
+    }
+
+    #[test]
+    fn coarse_border_exposes_faces_toward_full_chunks_only() {
+        let camera = [0, 0, 0];
+        let mut manager = CoarseLodManager::new(&derived_config());
+        for (slot_index, chunk_x) in (7..=10).enumerate() {
+            insert_cached(&mut manager, [chunk_x, 0, 0], slot_index as u32, false);
+        }
+        let active_chunks = HashMap::from([([7, 0, 0], full_record(ChunkState::Renderable))]);
+        assert_eq!(
+            published(&mut manager, &active_chunks, camera),
+            vec![[8, 0, 0], [9, 0, 0], [10, 0, 0]]
+        );
+        let neighbors_of = |chunk_x: i32| {
+            manager.visible_cache[manager.visible_cache_index[&[chunk_x, 0, 0]]].neighbor_slots
+        };
+        assert_eq!(neighbors_of(8)[..2], [2, NEIGHBOR_SLOT_INVALID]);
+        assert_eq!(neighbors_of(9)[..2], [3, 1]);
+    }
+
+    #[test]
+    fn every_loaded_chunk_is_drawn_while_the_camera_moves() {
+        let config = derived_config();
+        let vision_squared = (config.full_radius_vision as i64).pow(2);
+        let coarse_squared = (config.lod_radius_coarse as i64).pow(2);
         let mut manager = CoarseLodManager::new(&config);
-        assert!(!manager.references_full_slot(7));
-        manager.priority_tasks.push(CoarseTask {
-            coordinate: [1, 0, 1],
-            storage_slot_index: 3,
-            generation: 1,
-            revision: 1,
-            source_full_slot: 7,
-        });
-        assert!(manager.references_full_slot(7));
-        assert!(!manager.references_full_slot(8));
-        manager.priority_task_head = 1;
-        assert!(!manager.references_full_slot(7));
-        manager.submitted_batches.push_back(CoarseSubmittedBatch {
-            compute_timeline_value: 1,
-            batch_ring_index: 0,
-            tasks: vec![CoarseTask {
-                coordinate: [2, 0, 2],
-                storage_slot_index: 4,
-                generation: 2,
-                revision: 2,
-                source_full_slot: 9,
-            }],
-        });
-        assert!(manager.references_full_slot(9));
+        let mut coordinates = Vec::new();
+        for chunk_x in -14..=30 {
+            for chunk_z in -14..=14 {
+                coordinates.push([chunk_x, 0, chunk_z]);
+            }
+        }
+        for (slot_index, &coordinate) in coordinates.iter().enumerate() {
+            insert_cached(
+                &mut manager,
+                coordinate,
+                slot_index as u32,
+                slot_index % 7 == 0,
+            );
+        }
+        for step in 0..60 {
+            let camera = [step % 17, step % 3, (step * 5) % 4];
+            let mut active_chunks = HashMap::new();
+            for (index, &coordinate) in coordinates.iter().enumerate() {
+                let distance_squared = calculate_squared_distance(camera, coordinate);
+                if distance_squared > vision_squared + 20 || (index as i32 + step) % 11 == 0 {
+                    continue;
+                }
+                let state = if distance_squared <= vision_squared {
+                    ChunkState::Renderable
+                } else {
+                    ChunkState::Cached
+                };
+                active_chunks.insert(coordinate, full_record(state));
+            }
+            for &coordinate in &coordinates {
+                manager.full_chunk_changed(coordinate);
+            }
+            manager.update_transitions(&active_chunks, camera);
+            let drawn_by_full: HashSet<ChunkCoordinate> = active_chunks
+                .iter()
+                .filter(|(_, record)| record.state == ChunkState::Renderable)
+                .filter(|&(&coordinate, _)| {
+                    let distance_squared = calculate_squared_distance(camera, coordinate);
+                    manager
+                        .full_draw_transition(coordinate, distance_squared)
+                        .is_some()
+                })
+                .map(|(&coordinate, _)| coordinate)
+                .collect();
+            let drawn_by_coarse: HashSet<ChunkCoordinate> =
+                published(&mut manager, &active_chunks, camera)
+                    .into_iter()
+                    .collect();
+            for &coordinate in &coordinates {
+                let distance_squared = calculate_squared_distance(camera, coordinate);
+                if distance_squared <= coarse_squared {
+                    assert!(
+                        drawn_by_full.contains(&coordinate)
+                            || drawn_by_coarse.contains(&coordinate),
+                        "{coordinate:?} sem desenho no passo {step}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1670,7 +1965,7 @@ mod tests {
         }));
 
         manager.mark_dirty(coordinate);
-        manager.drain_dirty_retry(&HashMap::new());
+        manager.drain_dirty_retry();
 
         assert!(manager.records[&coordinate].dirty_pending);
         assert_eq!(manager.dirty_retry, vec![coordinate]);

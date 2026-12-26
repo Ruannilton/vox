@@ -134,6 +134,8 @@ static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
 static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
 static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
+static const float3 SKY_BACKGROUND_COLOR = float3(0.0, 0.2, 0.8);
+
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;
 
@@ -163,6 +165,9 @@ static const uint EDIT_RESULT_CODE_MASK             = 0xFFFFu;
 static const uint EDIT_RESULT_FLAG_CHUNK_EMPTY      = 1u << 16u;
 static const uint CHUNK_GEN_FLAG_CLEAR_EMPTY        = 1u;
 static const uint COARSE_SOURCE_EMPTY_SLOT          = 0xFFFFFFFEu;
+static const uint COARSE_SOURCE_EDITED_WORLDGEN     = 0xFFFFFFFDu;
+static const uint COARSE_EDIT_MASK_WORDS_PER_JOB    = 1024u;
+static const uint COARSE_EDIT_MASK_WORD_BASE        = 131072u;
 
 static const uint HIZ_MAX_MIP_LEVELS           = 16u;
 static const uint HIZ_REJECTED_STATE_WORDS     = 8u;

@@ -51,15 +51,24 @@ bool lod_block_is_coarse_solid(uint block_id) {
     return (mesh_templates[template_index].flags & TEMPLATE_FLAG_FULL_CUBE) != 0u;
 }
 
+bool lod_voxel_was_edited(uint job_index, int3 local_voxel) {
+    // palavra: z | (y << 5); bit: x
+    uint word = uint(local_voxel.z) | (uint(local_voxel.y) << 5u);
+    uint mask = coarse_stamp_cells[COARSE_EDIT_MASK_WORD_BASE + job_index * COARSE_EDIT_MASK_WORDS_PER_JOB + word];
+    return ((mask >> uint(local_voxel.x)) & 1u) != 0u;
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID) {
-    CoarseGenerationJob job = coarse_generation_jobs[push_constants.batch_job_offset + group_id.x];
+    uint job_index = push_constants.batch_job_offset + group_id.x;
+    CoarseGenerationJob job = coarse_generation_jobs[job_index];
     uint slot = job.storage_slot_index;
     uint occupancy_base = slot * COARSE_OCCUPANCY_WORDS_PER_SLOT;
     uint material_base = slot * COARSE_CELL_COUNT;
     bool clear_empty = job.source_full_slot == COARSE_SOURCE_EMPTY_SLOT;
-    bool from_full_slot = job.source_full_slot != 0xFFFFFFFFu && !clear_empty;
+    bool skips_edited_voxels = job.source_full_slot == COARSE_SOURCE_EDITED_WORLDGEN;
+    bool from_full_slot = job.source_full_slot != 0xFFFFFFFFu && !clear_empty && !skips_edited_voxels;
 
     if (local_id.x < COARSE_OCCUPANCY_WORDS_PER_SLOT) {
         coarse_occupancy_pool[occupancy_base + local_id.x] = 0u;
@@ -153,6 +162,8 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
                         column_sample.slope = 0.0;
                         int3 column_world = job.chunk_world_origin + int3(base_local.x + int(sx), base_local.y, base_local.z + int(sz));
                         for (uint sy = 0u; sy < uint(COARSE_VOXEL_SCALE); sy++) {
+                            int3 local_voxel = base_local + int3(int(sx), int(sy), int(sz));
+                            if (skips_edited_voxels && lod_voxel_was_edited(job_index, local_voxel)) continue;
                             int3 world = column_world + int3(0, int(sy), 0);
                             uint block_id = worldgen_block_at(biome, column_sample, world);
                             if (!lod_block_is_coarse_solid(block_id)) continue;
@@ -182,6 +193,6 @@ void lod_generate(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID
         header.revision = job.revision;
         header.reserved = 0u;
         coarse_chunk_headers[slot] = header;
-        coarse_generation_jobs[push_constants.batch_job_offset + group_id.x].result_flags = header.flags;
+        coarse_generation_jobs[job_index].result_flags = header.flags;
     }
 }

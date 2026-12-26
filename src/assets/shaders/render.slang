@@ -2,6 +2,7 @@ import common;
 import lighting;
 import rt;
 import lib.surface_cache_common;
+import lib.distance_fog;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
@@ -757,7 +758,7 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
     if (block_id == 0u) {
-        float3 sky_color = float3(0.0, 0.2, 0.8);
+        float3 sky_color = SKY_BACKGROUND_COLOR;
         float revealage = oit_reveal_image.Load(int3(pixel, 0));
         if (revealage < 0.9995) {
             float4 accum = oit_accum_image.Load(int3(pixel, 0));
@@ -881,18 +882,20 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
             float3 average_color = accum.rgb / max(accum.a, 1e-4);
             final_color = lerp(average_color, final_color, saturate(revealage));
         }
+        float camera_distance = length(world_position - push_constants.camera_position);
+        float fog_amount = distance_fog_amount(camera_distance);
         if (rt_globals.fluid_globals_address != 0ull) {
             FluidGlobals* fg = fluid_globals_ptr();
             if (fg.camera_fluid_state.x > 0.5) {
                 FluidDefinition* defs = (FluidDefinition*)fg.fluid_definitions_address;
                 uint fid = min(uint(fg.camera_fluid_state.x), max(fg.counts.w, 1u) - 1u);
                 FluidDefinition def = defs[fid];
-                float cam_dist = length(world_position - push_constants.camera_position);
-                float3 underwater_t = exp(-def.absorption_rgb * (cam_dist * 0.25));
+                float3 underwater_t = exp(-def.absorption_rgb * (camera_distance * 0.25));
+                fog_amount = 0.0;
                 final_color = lerp(def.scattering_tint_and_alpha.rgb, final_color, underwater_t);
             }
         }
-        final_color = aces_tonemap(final_color);
+        final_color = lerp(aces_tonemap(final_color), SKY_BACKGROUND_COLOR, fog_amount);
     }
 
     return float4(final_color, 1.0);

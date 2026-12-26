@@ -168,6 +168,16 @@ pub struct SubmittedBatch {
 pub struct RetiringSlot {
     pub storage_slot_index: u32,
     pub release_frame_value: u64,
+    pub release_coarse_value: Option<u64>,
+}
+
+impl RetiringSlot {
+    pub(crate) fn is_released(&self, completed_graphics: u64, completed_coarse: u64) -> bool {
+        self.release_frame_value <= completed_graphics
+            && self
+                .release_coarse_value
+                .is_none_or(|value| value <= completed_coarse)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
