@@ -18,7 +18,7 @@ use crate::tick_schedule::{
     SimulationClock, TICK_PERIOD_FAST, TICKS_PER_SECOND, period_elapsed_since_last_run,
 };
 use crate::voxel_engine::chunk_coordinate_from_world;
-use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorManager, MirrorPageState};
+use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
 use crate::wasm_ecs_runtime::{DynamicMessageBus, EventRouter, MirrorHandle, WasmFrameContext};
 
@@ -528,7 +528,7 @@ pub(crate) fn chunk_ticker_step_system(
                     }
 
                     match desc.domain {
-                        TICKER_DOMAIN_VOXEL_3D if !is_chunk_all_air(&mirror, coord) => {
+                        TICKER_DOMAIN_VOXEL_3D => {
                             let Some(handle) = voxel_handle else {
                                 continue;
                             };
@@ -580,7 +580,7 @@ pub(crate) fn chunk_ticker_step_system(
                                 emitted_total += 1;
                             }
                         }
-                        TICKER_DOMAIN_SURFACE if !is_chunk_all_air(&mirror, coord) => {
+                        TICKER_DOMAIN_SURFACE => {
                             let Some(handle) = surface_handle else {
                                 continue;
                             };
@@ -760,14 +760,6 @@ fn mark_mask(mask: &mut Vec<bool>, id: u32) {
     mask[idx] = true;
 }
 
-fn is_chunk_all_air(mirror: &MirrorManager, coord: ChunkCoordinate) -> bool {
-    let Some(&page_idx) = mirror.pages.get(&coord) else {
-        return true;
-    };
-    let page = &mirror.pool[page_idx];
-    page.solid.iter().all(|&word| word == 0)
-}
-
 fn sample_unit(seed: u64) -> f32 {
     ((seed >> 40) as f32) * (1.0 / ((1u64 << 24) as f32))
 }
@@ -783,6 +775,7 @@ mod tests {
     use super::*;
     use crate::spatial_index::SpatialEntityEntry;
     use crate::tick_schedule::{FixedTickSet, configure_fixed_tick_sets};
+    use crate::voxel_mirror::MirrorManager;
 
     #[test]
     fn chunk_ticker_filters_early_and_emits_across_domains() {
@@ -869,6 +862,46 @@ mod tests {
         for (period, expected) in periods.into_iter().zip([1400u32, 1400, 600, 210, 70]) {
             assert_eq!(counts.tick_runs(&format!("test:period_{period}")), expected);
         }
+    }
+
+    #[test]
+    fn chunks_with_only_non_solid_plants_receive_voxel_ticks() {
+        const PLANT_BLOCK_ID: u32 = 2;
+        let mut world = World::new();
+        world.insert_resource(SimulationClock { tick: 30, ..Default::default() });
+        world.insert_resource(WasmFrameContext { world_seed: 1337, ..Default::default() });
+        world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(EventRouter::default());
+
+        let solid_table = [false, true, false];
+        let mut mirror = MirrorManager::new(2, 2);
+        for coord in [[0, 0, 0], [1, 0, 0]] {
+            let page = mirror.acquire_page(coord).unwrap();
+            mirror.fill_empty(page, &solid_table);
+        }
+        for index in 0..CHUNK_VOXEL_COUNT as i32 {
+            let voxel = [index & 31, index >> 5 & 31, index >> 10];
+            mirror.journal_apply([0, 0, 0], voxel, PLANT_BLOCK_ID, &solid_table);
+        }
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+
+        let mut registry = ChunkTickerRegistry::default();
+        registry.add_block_interest(PLANT_BLOCK_ID);
+        registry.last_router_sync_len = 0;
+        world.insert_resource(registry);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(chunk_ticker_step_system);
+        schedule.run(&mut world);
+
+        let bus = world.resource::<DynamicMessageBus>();
+        let ticks: Vec<RandomVoxelTickMessage> = payloads(bus, MESSAGE_RANDOM_VOXEL_TICK)
+            .into_iter()
+            .map(bytemuck::pod_read_unaligned)
+            .collect();
+        assert_eq!(ticks.len(), usize::from(DEFAULT_VOXEL_SAMPLES_PER_CHUNK));
+        assert!(ticks.iter().all(|tick| tick.block_id == PLANT_BLOCK_ID && tick.x < CHUNK_SIZE));
+        assert!(payloads(bus, MESSAGE_RANDOM_SURFACE_TICK).is_empty());
     }
 
     #[test]
