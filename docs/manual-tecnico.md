@@ -698,3 +698,14 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Configuração nova**: adicionar a chave em `crates/vox-config/src/config.rs` e um `SettingDescriptor` em `catalog.rs`, ou incluí-la na lista de chaves internas. A tela não precisa de código novo.
 - **Custo de uma opção**: medir com Tracy e registrar em `crates/vox-config/cost_table.json`. Sem registro, a tela mostra `Sem medição`. GPU e CPU são estimativas da máquina de referência; a memória de vídeo é calculada pela mesma função da engine e comparada com a placa do jogador.
 - **Conferência de conteúdo**: `vox.exe --check-content --config <vox.ini> --pack <arquivo.vpack>` preenche os caches de Slang e WASM usados na abertura do jogo.
+
+---
+
+## 26. Mundos salvos (`world-saves`)
+
+- **Uso**: na aba `Mundos` do perfil, criar um mundo com nome e semente opcional e apertar `Jogar`. Direto no jogo: `vox.exe --save <pasta do mundo>`.
+- **Quando grava**: ao sair, pelo botão `Salvar mundo` do menu e a cada `[save] autosave_minutes`. Se a gravação falhar na saída, o jogo termina com código diferente de `0`.
+- **Apagar**: mundos e perfis vão para a Lixeira do Windows. Um mundo aberto não pode ser apagado.
+- **Mods**: o launcher avisa quando um mod do mundo sumiu ou mudou. O conteúdo ausente fica guardado e volta com o mod.
+- **IDs de blocos**: `vox-pack --previous-idmap` mantém os IDs entre montagens e reserva os de blocos ausentes.
+- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, e os gráficos `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.

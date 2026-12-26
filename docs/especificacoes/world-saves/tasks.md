@@ -7,10 +7,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3ukqaq`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `WSV-11` a `WSV-15`; depois, conferir no PC (`WSV-16`) as tasks com código pronto: `WSV-05` a `WSV-10`
+- **Próximo passo**: `WSV-16`: conferir no jogo, no PC, as tasks com código pronto (`WSV-05` a `WSV-15`) e medir com Tracy
 - **Decidido pelo Ruan (2026-12-26)**: os mundos ficam dentro de cada perfil
 - **Bloqueios e achados**:
-  - `WSV-05` a `WSV-10` têm código e testes; continuam abertas até a conferência no jogo e na Lixeira do Windows.
+  - `WSV-05` a `WSV-15` têm código e testes; continuam abertas até a conferência no jogo e na Lixeira do Windows.
   - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
   - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
   - Hoje nenhuma alteração de bloco sobrevive ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Lido no código, ainda não reproduzido no jogo.

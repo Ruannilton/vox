@@ -50,6 +50,7 @@ As ADRs registram decisões arquiteturais estruturais do projeto. O estado atual
 | ADR-MB1 | [[ADR-MB1-sistema-multiblocos-estruturas|Arquitetura geral de multiblocos e estruturas via Stamp Buffer e framework Pub/Sub em CPU]] | `aceita` | VS-18, VS-22, VS-27, VS-31, VS-33, VS-34 |
 | ADR-FL1 | [[ADR-FL1-sistema-fluidos-conservadores|Sistema de fluidos conservadores 3D e hidrografia procedural]] | `aceita` | conservative-fluids |
 | ADR-GL1 | [[ADR-GL1-launcher-processo-separado|Launcher como processo separado da engine]] | `aceita` | game-launcher |
+| ADR-WS1 | [[ADR-WS1-saves-por-diferenca|Mundos salvos por diferença, em regiões com manifesto]] | `aceita` | world-saves |
 
 ## Resumo
 

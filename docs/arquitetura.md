@@ -310,6 +310,14 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Memória**: o pool transiente, os alvos, o Hi-Z e os reservatórios usam alocação dedicada com prioridade alta, para o driver não os mover para fora da placa.
 - **Espera pela GPU**: `GpuContext::wait_idle` trava as filas gráfica e de compute antes de `vkDeviceWaitIdle`, porque a worker envia trabalho em paralelo.
 
+## Mundos Salvos (`world-saves`, ADR-WS1)
+
+- **Alterações do mundo**: `WorldEditStore` pertence à worker e recebe cada edição quando a GPU a confirma. A geração carimba essas edições antes das estruturas, no chunk full e na grade coarse, e por isso elas sobrevivem ao descarregamento mesmo sem mundo aberto.
+- **Captura**: a main copia o estado do ECS, a worker responde com os blocos (incluindo edições na fila, preparadas e em voo) e a thread de líquidos responde com as páginas. A thread `world_save` junta as partes, codifica e grava, sem bloquear o quadro.
+- **Gravação segura**: regiões novas recebem nomes novos e são sincronizadas; depois o manifesto anterior vira `world.previous.json` e o novo o substitui por renomeação. Uma interrupção em qualquer ponto deixa um dos dois manifestos legível.
+- **Abertura**: o save é aberto e travado antes da GPU, e a semente substitui a dos biomas antes de `VoxelGpu`. Arquivo corrompido recua para a gravação anterior; versão futura, mundo já aberto ou falha de leitura recusam a abertura.
+- **Limite**: escavações não aparecem à distância em páginas coarse geradas pelo worldgen.
+
 ## Launcher, Perfis e Configurações (`game-launcher`, ADR-GL1)
 
 - **Processos**: `vox-launcher.exe` executa `vox-pack.exe` para montar, `vox.exe --check-content` para conferir, `vox.exe --config <perfil>/vox.ini --pack <perfil>/game.vpack` para jogar e `vox-mod-studio.exe --new --library bin/mods` para criar mods.
