@@ -25,7 +25,7 @@ python tools/vox_cli run --journal --replay <arquivo.jsonl> --exit-after-replay
 - `--journal-dir <pasta>`: grava nessa pasta (também liga o journal). Padrão: `bin/debug/<versão>/journal/<AAAAMMDD_HHMMSS>/`.
 - `--journal-vram-mib <n>`: VRAM copiada por quadro (padrão 64). Use `0` quando a dúvida não envolver a placa de vídeo: a gravação fica bem menor e mais rápida.
 - Caminhos relativos partem de `bin/`.
-- O jogo fica mais lento com o journal ligado. Não use gravações dele para medir desempenho.
+- O jogo fica cerca de 7 vezes mais lento e trava por segundos ao abrir e em teleportes. No replay, deixe alguns segundos de `Wait` depois de cada um. Não use gravações dele para medir desempenho.
 
 ## 2. Ler
 

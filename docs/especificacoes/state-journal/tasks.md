@@ -7,8 +7,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-bq2v0x`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `JRN-12` (medição com e sem `--journal` no PC) e integração à `main`
+- **Próximo passo**: nenhum; melhorias em `BLK-81`
 - **Bloqueios e achados**:
+  - Custo (replay padrão, dev, RTX 3050, capturas em `bin/debug/0.1.127/tracy/`): mediana de 3,4–3,6 ms sem o journal e 25,3 ms com ele, com travadas de até 8,5 s (`BLK-81`). Sem `--journal`, nenhuma zona `journal_*` aparece. Não houve captura da `main` anterior para comparar.
   - Conferido no PC (RTX 3050): 0 VUIDs com `--journal --validation --full-teardown`; a quebra na beira do lago aparece como entrada, pedido, bloco, água e VRAM.
   - `untracked_frees ram` saía de 1 a 3, também sem o journal: era a corrida em `TracingGlobalAllocator::realloc` (antigo `BLK-63`), corrigida aqui com teste que falhava antes. `vram` e `vram_blocks` já ficavam em 0.
   - O driver simulado do Linux (llvmpipe) não serve para abrir o jogo: a compilação dos shaders esgota 15 GB de RAM.
@@ -75,7 +76,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Depende de**: `JRN-04`, `JRN-06`, `JRN-07`, `JRN-08`, `JRN-10`
   - **Escopo**: replay que quebra um bloco ao lado de água; conferir a linha do tempo.
   - **Validação**: critério de aceite 1 do plano.
-- [ ] **JRN-12 — Documentar e medir**
+- [x] **JRN-12 — Documentar e medir**
   - **Depende de**: `JRN-11`
   - **Escopo**: `AGENTS.md` (flags e comando), `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`; captura Tracy com e sem `--journal`.
   - **Validação**: captura salva em `bin/debug/<version>/tracy/`.
