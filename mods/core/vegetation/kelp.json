@@ -1,0 +1,29 @@
+{
+  "name": "kelp",
+  "block": "kelp_plant",
+  "tags": [
+    "aquatica"
+  ],
+  "biomes": [
+    "oceano"
+  ],
+  "soil": [
+    "gravel",
+    "sand"
+  ],
+  "water_depth": {
+    "min": 4,
+    "max": 48
+  },
+  "density": 0.25,
+  "height": {
+    "min": 3,
+    "max": 8
+  },
+  "priority": 10,
+  "group": {
+    "radius": 18,
+    "distance": 44,
+    "outside": 0.01
+  }
+}

@@ -457,6 +457,7 @@ fn decode_columns(words: &[u32]) -> Box<[VegetationColumn]> {
         .map(|column| VegetationColumn {
             height: column[0] as u16,
             biome_index: (column[0] >> 16) as u16,
+            water_blocks: 0,
             candidates: u64::from(column[1]) | (u64::from(column[2]) << 32),
         })
         .collect()

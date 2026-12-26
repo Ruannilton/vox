@@ -14,6 +14,7 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
 use crate::arguments::{StudioArguments, export_file_name, new_mod_project};
+use crate::disk_index::{DiskCategory, save_single_item};
 use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::ide_project::{
@@ -22,10 +23,7 @@ use crate::ide_project::{
 };
 use crate::io::{
     export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory,
-    save_single_biome_file, save_single_block_file, save_single_ecs_component_file,
-    save_single_ecs_system_file, save_single_mob_file, save_single_procedural_structure_file,
-    save_single_script_file, save_single_static_structure_file, save_single_wfc_structure_file,
-    save_single_worldgen_script_file,
+    save_single_ecs_component_file, save_single_ecs_system_file,
 };
 use crate::item_folders::{FolderCollection, ProjectFolders, collection_item_names};
 use crate::model::{
@@ -1247,7 +1245,13 @@ impl VoxModStudioApp {
                             if let Some(script) = scripts.get_mut(this.selected_script_index)
                                 && script.name != val
                             {
-                                script.name = val;
+                                let old_name = std::mem::replace(&mut script.name, val.clone());
+                                this.project.disk_index.rename(
+                                    DiskCategory::Script,
+                                    this.selected_script_index,
+                                    &old_name,
+                                    &val,
+                                );
                                 this.mark_project_dirty();
                                 cx.notify();
                             }
@@ -1259,7 +1263,13 @@ impl VoxModStudioApp {
                                 .get_mut(this.selected_worldgen_script_index)
                                 && script.name != val
                             {
-                                script.name = val;
+                                let old_name = std::mem::replace(&mut script.name, val.clone());
+                                this.project.disk_index.rename(
+                                    DiskCategory::WorldgenScript,
+                                    this.selected_worldgen_script_index,
+                                    &old_name,
+                                    &val,
+                                );
                                 this.mark_project_dirty();
                                 cx.notify();
                             }
@@ -4070,7 +4080,7 @@ impl VoxModStudioApp {
         if let Some(path) = self.project.source_path.clone() {
             let conflicts = self.pull_external_ecs_edits();
             let result = if path.is_dir() {
-                save_mod_directory(&self.project, &path)
+                save_mod_directory(&mut self.project, &path)
             } else if path.extension().and_then(|s| s.to_str()) == Some("vmod") {
                 export_vmod_file(&self.project, &path)
             } else {
@@ -4960,7 +4970,12 @@ impl VoxModStudioApp {
             let _ = window.drop_image(old);
         }
 
-        for (name, tex) in &self.project.textures {
+        for (name, tex) in self
+            .project
+            .textures
+            .iter()
+            .chain(&self.project.dependency_assets.textures)
+        {
             if let Some(img) = rgba_to_render_image(tex.width, tex.height, &tex.rgba_pixels) {
                 self.texture_thumbnails.insert(name.clone(), img);
             }
@@ -4972,15 +4987,8 @@ impl VoxModStudioApp {
                 self.gl_renderer
                     .as_mut()
                     .and_then(|r| {
-                        r.render_block_preview(
-                            block,
-                            &self.project.textures,
-                            &self.project.vmeshes,
-                            &icon_cam,
-                            48,
-                            48,
-                        )
-                        .ok()
+                        r.render_block_preview(block, &self.project, &icon_cam, 48, 48)
+                            .ok()
                     })
                     .and_then(|bgra| bgra_to_render_image(48, 48, bgra))
             } else {
@@ -5075,14 +5083,9 @@ impl VoxModStudioApp {
             if let (Some(renderer), Some(block)) = (
                 self.gl_renderer.as_mut(),
                 self.project.blocks.get(self.selected_block_index),
-            ) && let Ok(pixels) = renderer.render_block_preview(
-                block,
-                &self.project.textures,
-                &self.project.vmeshes,
-                &self.block_camera,
-                480,
-                360,
-            ) {
+            ) && let Ok(pixels) =
+                renderer.render_block_preview(block, &self.project, &self.block_camera, 480, 360)
+            {
                 self.block_viewport_cache
                     .update_bgra(window, 480, 360, pixels);
             }
@@ -6347,7 +6350,9 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref() {
-                    if let Err(err) = save_single_block_file(root, &item) {
+                    if let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Block, &item.name)
+                    {
                         Err(err.to_string())
                     } else {
                         self.sync_saved_vec_item(&mut self.saved_blocks.clone(), index, item.clone());
@@ -6367,7 +6372,8 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref()
-                    && let Err(err) = save_single_biome_file(root, &item)
+                    && let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Biome, &item.name)
                 {
                     Err(err.to_string())
                 } else {
@@ -6389,7 +6395,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_wfc_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6407,7 +6418,12 @@ impl VoxModStudioApp {
                 } else if index < static_len {
                     let item = self.project.static_structures[index].clone();
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_static_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6428,7 +6444,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_procedural_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6454,7 +6475,8 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref()
-                    && let Err(err) = save_single_mob_file(root, &key, &json)
+                    && let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Mob, &key)
                 {
                     Err(err.to_string())
                 } else {
@@ -6523,7 +6545,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_worldgen_script_file(root, &script)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::WorldgenScript,
+                            &script.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6543,7 +6570,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_script_file(root, &script)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Script,
+                            &script.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6786,7 +6818,7 @@ impl VoxModStudioApp {
     pub(crate) fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.project.source_path.clone().filter(|p| p.is_dir()) {
             let conflicts = self.pull_external_ecs_edits();
-            match save_mod_directory(&self.project, &dir) {
+            match save_mod_directory(&mut self.project, &dir) {
                 Ok(()) => {
                     self.record_ecs_sources_written();
                     self.remove_replaced_ecs_schemas(&dir);
@@ -6813,7 +6845,7 @@ impl VoxModStudioApp {
             if let Some(handle) = rfd::AsyncFileDialog::new().pick_folder().await {
                 let dir = handle.path().to_path_buf();
                 let _ = this.update_in(cx, |this, _, cx| {
-                    match save_mod_directory(&this.project, &dir) {
+                    match save_mod_directory(&mut this.project, &dir) {
                         Ok(()) => {
                             this.project.source_path = Some(dir.clone());
                             this.record_ecs_sources_written();
@@ -6867,11 +6899,28 @@ impl VoxModStudioApp {
         .detach();
     }
 
+    fn active_disk_category(&self) -> Option<DiskCategory> {
+        match self.active_tab {
+            StudioTab::Blocks => Some(DiskCategory::Block),
+            StudioTab::Biomes => Some(DiskCategory::Biome),
+            StudioTab::Structures => Some(DiskCategory::Structure),
+            StudioTab::Mobs => Some(DiskCategory::Mob),
+            StudioTab::Scripts if self.script_editor_mode == ScriptEditorMode::WorldgenSlang => {
+                Some(DiskCategory::WorldgenScript)
+            }
+            StudioTab::Scripts => Some(DiskCategory::Script),
+            StudioTab::Ecs | StudioTab::WorldgenGraphs | StudioTab::Manifest => None,
+        }
+    }
+
     fn discard_active_tab_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.item_rename_origin = None;
         if let Some(collection) = folder_collection_of_tab(self.active_tab) {
             let saved = self.saved_folders.collection(collection).clone();
             *self.project.folders.collection_mut(collection) = saved;
+        }
+        if let Some(category) = self.active_disk_category() {
+            self.project.disk_index.discard_renames(category);
         }
         match self.active_tab {
             StudioTab::Blocks => self.discard_blocks_edits(window, cx),

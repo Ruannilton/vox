@@ -12,6 +12,7 @@ use vox_vpack::{
     worldgen_column_topographic_cpu,
 };
 
+use crate::flora_tickers::NativeTickerCatalog;
 use crate::structure_wfc::{GroundColumn, WfcArea};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::voxel_chunk_and_index;
@@ -32,6 +33,7 @@ use crate::voxel_vegetation::{ChunkVegetation, VegetationStructure};
 use crate::wasm_runtime::{
     DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
+use crate::world_conditions::WorldConditionCatalog;
 use crate::world_edits::{ChunkEdits, WorldEditStore};
 
 pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
@@ -130,8 +132,16 @@ impl MultiblockAssetsView {
     }
 
     pub fn from_voxel_assets(assets: &VoxelAssets) -> Self {
+        let ticker_catalog =
+            NativeTickerCatalog::from_assets(assets, &mut WorldConditionCatalog::default());
+        let mut structure_definitions = assets.structure_definitions.clone();
+        for (structure_id, definition) in (0u32..).zip(&mut structure_definitions) {
+            if ticker_catalog.tracks_structure(structure_id) {
+                definition.event_mask |= STRUCTURE_EVENT_ON_SPAWN;
+            }
+        }
         Self {
-            structure_definitions: assets.structure_definitions.clone(),
+            structure_definitions,
             structure_handlers: assets.structure_handlers.clone(),
             structure_palette_entries: assets.structure_palette_entries.clone(),
             structure_params: assets.structure_params.clone(),

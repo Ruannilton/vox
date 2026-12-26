@@ -27,6 +27,7 @@ use crate::voxel_types::{
 };
 use crate::voxel_vegetation::VegetationManager;
 use crate::voxel_vegetation_gpu::VegetationDispatcher;
+use crate::voxel_water_settlement::GeneratedWater;
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
@@ -445,6 +446,7 @@ impl VoxelEngine {
                 Arc::clone(&assets.vegetation_rules),
                 assets.biomes.globals.semente,
                 VegetationDispatcher::new(&gpu, vegetation_gpu, voxel_gpu.descriptor_set),
+                Arc::clone(&shared.fluid_bridge),
                 config.full_radius_unload,
                 config.lod_radius_coarse_unload,
             )
@@ -560,6 +562,9 @@ impl VoxelEngine {
                 fluid_restore,
             ))
         } else {
+            shared
+                .fluid_bridge
+                .publish_generated_water(GeneratedWater::default());
             None
         };
 

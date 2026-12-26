@@ -15,7 +15,7 @@ SEED = 13388
 
 
 class Species:
-    def __init__(self, name, density, priority=0, spacing=1, group=None, avoid=(), near=()):
+    def __init__(self, name, density, priority=0, spacing=1, group=None, avoid=(), near=(), water_depth=(0.0, 0.0)):
         self.name = name
         self.identity = fnv1a_64(name.encode()) & MASK
         self.density = density
@@ -24,6 +24,7 @@ class Species:
         self.group = group
         self.avoid = dict(avoid)
         self.near = dict(near)
+        self.water_depth = water_depth
 
 
 def fnv1a_64(data):
@@ -208,6 +209,34 @@ def check_group_shape():
     assert max(factors) == 1.0
 
 
+def lake_depth(x, z):
+    return max(0.0, 12.0 - math.hypot(x, z) * 0.75)
+
+
+def restrict_to_water(all_species, found):
+    return [
+        rank
+        for rank in found
+        if all_species[rank[2]].water_depth[0] <= lake_depth(rank[3], rank[4]) <= all_species[rank[2]].water_depth[1]
+    ]
+
+
+def check_water_depth_bands():
+    all_species = [
+        Species("flor", 0.6, spacing=2, avoid={"junco": 2}),
+        Species("junco", 0.5, priority=5, water_depth=(0.0, 2.0)),
+        Species("coral", 0.5, spacing=2, avoid={"alga": 2}, water_depth=(2.0, 8.0)),
+        Species("alga", 0.4, priority=10, water_depth=(4.0, math.inf)),
+    ]
+    found = restrict_to_water(all_species, candidates(all_species, -24, 24))
+    winners = greedy_winners(all_species, found)
+    choice = LocalChoice(all_species, found)
+    assert {rank for rank in found if choice.survives(rank)} == winners
+    assert {rank[2] for rank in winners} == {0, 1, 2, 3}
+    assert all(lake_depth(rank[3], rank[4]) == 0.0 for rank in winners if rank[2] == 0)
+    assert all(lake_depth(rank[3], rank[4]) >= 4.0 for rank in winners if rank[2] == 3)
+
+
 def check_water_window():
     wet_texels = [(random.Random(17).randrange(-40, 40), random.Random(29).randrange(-40, 40)) for _ in range(1)]
     wet_texels += [(3, -9), (15, 15), (-8, 4)]
@@ -224,6 +253,7 @@ def main():
     check_equal_priority_shares()
     check_group_shape()
     check_water_window()
+    check_water_depth_bands()
     print("vegetation_sim OK")
 
 
