@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `LLO-07` (validar no Windows com o jogo real; a documentação está pronta)
-- **Bloqueios e achados**: telas conferidas na nuvem com Wine e um `vox.exe` falso que registra os argumentos; o jogo real nas duas builds e a cópia entre discos de verdade ficam para o PC. `launcher_pack_keeps_block_ids_across_builds` falha quando `bin/vox-pack` é antigo (sem `--previous-idmap`); recompilado, passa. Fechar o launcher durante a mudança dos mundos pode deixá-los na pasta nova com o perfil ainda apontando para a antiga: basta escolher a pasta nova.
+- **Próximo passo**: nenhum obrigatório; falta clicar nas abas `Inicialização` e `Mundos` no Windows, incluindo os seletores de pasta
+- **Bloqueios e achados**: conferido no Windows (`acfb2d1`): `vox launcher --release` publica builds diferentes, jogo real nas duas, API de debug só na de debug, 0 VUIDs, mundo gravado na pasta escolhida e mudança D: → C: → D: com hashes idênticos, chamando `vox-launcher-core` por um programa de teste. `vox test`: 509 passam; `load_real_vox_ini_and_profiling_ini` só passa com `bin/vox.ini`, que fica fora do Git. Telas conferidas apenas no Wine. `launcher_pack_keeps_block_ids_across_builds` falha quando `bin/vox-pack` é antigo (sem `--previous-idmap`); recompilado, passa. Fechar o launcher durante a mudança dos mundos pode deixá-los na pasta nova com o perfil ainda apontando para a antiga: basta escolher a pasta nova.
 
 ## Regras de Execução
 
@@ -57,7 +57,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Integração
 
-- [ ] **LLO-07 — Validar no Windows e documentar**
+- [x] **LLO-07 — Validar no Windows e documentar**
   - **Depende de**: `LLO-04`, `LLO-05`, `LLO-06`
   - **Escopo**: `00-especificacao-raiz.md`, `manual-tecnico.md`, `arquitetura.md`, `AGENTS.md`; abrir o jogo real nas duas builds.
   - **Validação**: `vox test`; `vox launcher --release` publica builds diferentes; a API de debug responde só na build de debug.
