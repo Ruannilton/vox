@@ -2,6 +2,8 @@ use bevy_ecs::prelude::{IntoScheduleConfigs, Res, Resource, Schedule, SystemSet}
 
 use crate::ecs::ECS_FIXED_DELTA_TIME;
 
+pub(crate) const TICKS_PER_SECOND: f32 = 60.0;
+
 pub const TICK_PERIOD_EVERY_TICK: u64 = 1;
 pub const TICK_PERIOD_FAST: u64 = 3;
 pub const TICK_PERIOD_MEDIUM: u64 = 10;
@@ -49,6 +51,10 @@ pub fn on_tick_interval(period: u64, phase: u64) -> impl FnMut(Res<SimulationClo
     move |clock: Res<SimulationClock>| {
         clock.tick > 0 && (clock.tick % clamped_period) == normalized_phase
     }
+}
+
+pub(crate) fn period_elapsed_since_last_run(tick: u64, period: u64, run_interval: u64) -> bool {
+    tick > 0 && tick % period.max(1) < run_interval
 }
 
 pub fn configure_fixed_tick_sets(schedule: &mut Schedule) {
