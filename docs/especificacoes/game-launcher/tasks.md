@@ -12,6 +12,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - A cadeia inteira compila. Testes: `vox-launcher-core` 23/23, telas do launcher 4/4, `vox_cli` 12/12, `vox-config` 23/24, `vox-engine` 167/173, `vox-framegraph` 14/15, Mod Studio 53/61.
   - Falhas restantes por falta de ferramenta ou arquivo do Windows: `load_real_vox_ini_and_profiling_ini` (`bin/vox.ini`), 6 `slang_linker` e 2 do Mod Studio (`slangc`), `vox-framegraph` (`bin/ui.spv`), 6 do Mod Studio que chamam `cargo`, `rustc` ou `clang`. Conferir com `vox test` no PC.
   - Roteiros manuais de `GLN-11`, `GLN-13` e `GLN-14` executados na janela; pacote montado com o `vox-pack` real. `Jogar` só foi exercitado com um `vox.exe` falso.
+- **No PC do Ruan (2026-12-26)**: a aplicação compila e abre normalmente. Os 27 avisos do Mod Studio que apareceram nesse build foram corrigidos.
 - **Em aberto**:
   - `GLN-05`: `vox test config` com o `bin/vox.ini` real (`cargo tree` já sem `ash` e sem `vox-engine`).
   - `GLN-07`, `GLN-08`: `--check-content` e códigos de saída com o `vox.exe` real.

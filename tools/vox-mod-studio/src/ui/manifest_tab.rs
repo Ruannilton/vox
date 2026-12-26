@@ -84,6 +84,7 @@ pub fn render_manifest_tab(
                 .gap(px(SPACE_2))
                 .text_xs()
                 .child(div().text_color(color).font_weight(FontWeight::SEMIBOLD).child(badge))
+                .child(div().flex_none().text_color(studio_muted()).child(issue.scope))
                 .child(div().text_color(studio_text()).child(issue.message))
         }));
 

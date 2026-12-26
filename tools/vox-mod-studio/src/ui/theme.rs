@@ -18,13 +18,3 @@ pub(crate) fn graph_node_accent(kind: NoiseNodeKind) -> Hsla {
         | NoiseNodeKind::Terrace => studio_info(),
     }
 }
-
-pub(crate) fn graph_pin_color(is_vec2: bool, is_mask: bool) -> Hsla {
-    if is_vec2 {
-        studio_accent()
-    } else if is_mask {
-        studio_ok()
-    } else {
-        studio_info()
-    }
-}

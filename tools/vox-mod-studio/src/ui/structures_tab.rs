@@ -278,7 +278,7 @@ pub fn render_structures_tab(
         .border_color(studio_border())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_scroll(|_, _, cx| cx.stop_propagation())
         .child(render_icon_button(
             "tool-attach",
             IconName::Plus,
@@ -773,8 +773,8 @@ pub fn render_structures_tab(
                                 }
                             }),
                         )
-                        .on_scroll_wheel(cx.listener(
-                            |this, event: &ScrollWheelEvent, _, cx| {
+                        .on_scroll(cx.listener(
+                            |this, event: &ScrollEvent, _, cx| {
                                 let delta_y = match event.delta {
                                     ScrollDelta::Lines(p) => p.y,
                                     ScrollDelta::Pixels(p) => f32::from(p.y) / 24.0,

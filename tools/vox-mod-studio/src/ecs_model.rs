@@ -449,7 +449,6 @@ pub struct EventFilterSpec {
 #[derive(Clone, Copy, Debug)]
 pub struct EventSchemaAsset {
     pub id: &'static str,
-    pub rust_type: &'static str,
     pub display_name: &'static str,
     pub supported_filters: &'static [EventFilterKind],
 }
@@ -458,31 +457,26 @@ pub fn native_event_catalog() -> &'static [EventSchemaAsset] {
     &[
         EventSchemaAsset {
             id: "vox:block_broken",
-            rust_type: "BlockBrokenMessage",
             display_name: "Bloco quebrado",
             supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
         },
         EventSchemaAsset {
             id: "vox:block_placed",
-            rust_type: "BlockPlacedMessage",
             display_name: "Bloco colocado",
             supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
         },
         EventSchemaAsset {
             id: "vox:structure_spawned",
-            rust_type: "StructureSpawnedMessage",
             display_name: "Estrutura gerada",
             supported_filters: &[EventFilterKind::Structure],
         },
         EventSchemaAsset {
             id: "vox:structure_unloaded",
-            rust_type: "StructureUnloadedMessage",
             display_name: "Estrutura descarregada",
             supported_filters: &[EventFilterKind::Structure],
         },
         EventSchemaAsset {
             id: "vox:structure_voxel_broken",
-            rust_type: "StructureVoxelBrokenMessage",
             display_name: "Voxel de estrutura quebrado",
             supported_filters: &[
                 EventFilterKind::Structure,
@@ -492,7 +486,6 @@ pub fn native_event_catalog() -> &'static [EventSchemaAsset] {
         },
         EventSchemaAsset {
             id: "vox:structure_voxel_replaced",
-            rust_type: "StructureVoxelReplacedMessage",
             display_name: "Voxel de estrutura substituído",
             supported_filters: &[
                 EventFilterKind::Structure,
@@ -502,49 +495,41 @@ pub fn native_event_catalog() -> &'static [EventSchemaAsset] {
         },
         EventSchemaAsset {
             id: "vox:chunk_loaded",
-            rust_type: "ChunkLoadedMessage",
             display_name: "Chunk carregado",
             supported_filters: &[],
         },
         EventSchemaAsset {
             id: "vox:chunk_unloaded",
-            rust_type: "ChunkUnloadedMessage",
             display_name: "Chunk descarregado",
             supported_filters: &[],
         },
         EventSchemaAsset {
             id: "vox:neighbor_changed",
-            rust_type: "NeighborChangedMessage",
             display_name: "Vizinho alterado",
             supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
         },
         EventSchemaAsset {
             id: "vox:random_voxel_tick",
-            rust_type: "RandomVoxelTickMessage",
             display_name: "Tick aleatório de voxel",
             supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
         },
         EventSchemaAsset {
             id: "vox:random_surface_tick",
-            rust_type: "RandomSurfaceTickMessage",
             display_name: "Tick aleatório de superfície",
             supported_filters: &[EventFilterKind::Block, EventFilterKind::BlockTag],
         },
         EventSchemaAsset {
             id: "vox:random_mob_tick",
-            rust_type: "RandomMobTickMessage",
             display_name: "Tick aleatório de mob",
             supported_filters: &[EventFilterKind::MobTag],
         },
         EventSchemaAsset {
             id: "vox:random_structure_tick",
-            rust_type: "RandomStructureTickMessage",
             display_name: "Tick aleatório de estrutura",
             supported_filters: &[EventFilterKind::Structure, EventFilterKind::StructureTag],
         },
         EventSchemaAsset {
             id: "vox:random_chunk_tick",
-            rust_type: "RandomChunkTickMessage",
             display_name: "Tick aleatório de chunk",
             supported_filters: &[],
         },
