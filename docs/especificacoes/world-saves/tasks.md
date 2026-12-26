@@ -14,7 +14,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - Uma edição perto do mar ativa páginas de água em volta; a captura agora ignora as que são iguais às geradas (`is_generated_state`), que antes faziam o save crescer a cada abertura.
   - Medido com Tracy (build de desenvolvimento, 0.1.131 contra 0.1.130): quadro médio +0,7%, dentro da variação; captura na thread principal até 0,86 ms; mundo com 1 milhão de blocos alterados grava 2,39 MB em até 0,2 s e abre em 5,0 s, sem RAM extra mensurável. 0 VUIDs e `untracked_frees=0`.
   - `save_capture_fluids` ocupa a thread de líquidos por até 0,13 s quando há muitas páginas de mar ativas, sem afetar o quadro.
-  - `service_completions` subiu de 179 para 240 ms somados em 30 s de captura, sem efeito nos quadros. Depois da medição, a busca por estruturas criadas em jogo passou a ser indexada por chunk; a zona não foi medida de novo.
+  - `service_completions` pareceu subir 34% na primeira rodada, mas ficou 5% menor na segunda, em 7c1ffc5: é a variação entre execuções.
   - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
   - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
   - Antes, nenhuma alteração de bloco sobrevivia ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Corrigido em `WSV-05` e conferido no jogo.
