@@ -15,7 +15,7 @@ use crate::voxel_engine::{
 };
 use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
 use crate::voxel_mirror::{MirrorPageState, VoxelEditRequest};
-use crate::voxel_multiblock::StructureCell;
+use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
@@ -842,6 +842,7 @@ fn worker_try_submit_full_batch(
             .insert_probed_cell_columns(&probed_entries);
     }
 
+    prepare_large_areas(&shared.multiblock, &batch_chunk_coords);
     let stamp_job_count = shared.multiblock.lock().build_full_batch_stamps(
         ring_index,
         state.config.chunks_per_batch as usize,

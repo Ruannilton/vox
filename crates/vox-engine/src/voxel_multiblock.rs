@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use vox_vpack::{
     BiomeStructureEntry, CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_WFC_EXTENT_XZ,
     NOISE_GRAPH_INVALID_ID, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
@@ -97,7 +98,30 @@ pub struct MultiblockAssetsView {
     pub block_names: Vec<String>,
 }
 
+impl CellBlueprint {
+    fn empty() -> Self {
+        Self {
+            has_structure: false,
+            definition_index: 0,
+            anchor: [0; 3],
+            rotation_yaw: 0,
+            instance_seed: 0,
+            voxels: Vec::new(),
+            column_tops: HashMap::new(),
+            full_stamps: HashMap::new(),
+            coarse_stamps: HashMap::new(),
+        }
+    }
+}
+
 impl MultiblockAssetsView {
+    pub(crate) fn set_hydrology_tiles(&mut self, tiles: &[Arc<HydroTile>]) {
+        self.hydrology_tiles = tiles
+            .iter()
+            .map(|tile| (tile.region_coord, Arc::clone(tile)))
+            .collect();
+    }
+
     pub fn from_voxel_assets(assets: &VoxelAssets) -> Self {
         Self {
             structure_definitions: assets.structure_definitions.clone(),
@@ -263,6 +287,14 @@ struct CellBlueprint {
     coarse_stamps: HashMap<ChunkCoordinate, Vec<u32>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SelectedStructure {
+    definition_index: u32,
+    anchor: [i32; 3],
+    rotation_yaw: u32,
+    instance_seed: u32,
+}
+
 pub struct BudgetedBfsJob {
     pub origin: [i32; 3],
     pub max_nodes: usize,
@@ -378,7 +410,7 @@ impl BudgetedBfsQueue {
 
 pub struct MultiblockRegistry {
     active_tiers: Vec<StructureTier>,
-    pub assets: MultiblockAssetsView,
+    pub assets: Arc<MultiblockAssetsView>,
     pub instances: Vec<MultiblockHeader>,
     free_indices: Vec<u32>,
     pub voxel_to_mb: HashMap<[i32; 3], MultiblockHandle>,
@@ -418,11 +450,28 @@ pub fn multiblock_emit_voxel(
     }
 }
 
+pub(crate) fn prepare_large_areas(
+    registry: &Mutex<MultiblockRegistry>,
+    chunk_coords: &[ChunkCoordinate],
+) {
+    let (assets, missing_areas) = {
+        let registry = registry.lock();
+        (
+            Arc::clone(&registry.assets),
+            registry.missing_large_areas(chunk_coords),
+        )
+    };
+    for (cell, structure) in missing_areas {
+        let blueprint = build_large_area_blueprint(&assets, structure);
+        registry.lock().insert_large_area(cell, blueprint);
+    }
+}
+
 impl MultiblockRegistry {
     pub fn new(assets: MultiblockAssetsView) -> Self {
         Self {
             active_tiers: assets.active_tiers(),
-            assets,
+            assets: Arc::new(assets),
             instances: Vec::new(),
             free_indices: Vec::new(),
             voxel_to_mb: HashMap::new(),
@@ -441,13 +490,6 @@ impl MultiblockRegistry {
             active_instance_count: 0,
             pending_mutation_count: 0,
         }
-    }
-
-    pub(crate) fn set_hydrology_tiles(&mut self, tiles: &[Arc<HydroTile>]) {
-        self.assets.hydrology_tiles = tiles
-            .iter()
-            .map(|tile| (tile.region_coord, Arc::clone(tile)))
-            .collect();
     }
 
     pub fn register_handler(
@@ -916,6 +958,36 @@ impl MultiblockRegistry {
         missing
     }
 
+    fn missing_large_areas(
+        &self,
+        chunk_coords: &[ChunkCoordinate],
+    ) -> Vec<(StructureCell, SelectedStructure)> {
+        if !self.active_tiers.contains(&StructureTier::Large) {
+            return Vec::new();
+        }
+        let margin = MAX_STRUCTURE_EXTENT_XZ as i32 + STRUCTURE_CELL_SIZE;
+        let cells: HashSet<StructureCell> = chunk_coords
+            .iter()
+            .flat_map(|&coordinate| cells_reaching_chunk(coordinate, StructureTier::Large, margin))
+            .filter(|cell| !self.cell_blueprints.contains_key(cell))
+            .collect();
+        cells
+            .into_iter()
+            .filter_map(|cell| Some((cell, self.select_cell_structure(cell)?)))
+            .collect()
+    }
+
+    fn insert_large_area(&mut self, cell: StructureCell, blueprint: CellBlueprint) {
+        if self.cell_blueprints.contains_key(&cell) {
+            return;
+        }
+        let has_structure = blueprint.has_structure;
+        self.cell_blueprints.insert(cell, blueprint);
+        if has_structure {
+            self.discard_farthest_large_area(cell);
+        }
+    }
+
     pub fn insert_probed_cell_columns(&mut self, probed: &[(StructureCell, u32, u32)]) {
         for &(cell, height, biome_index) in probed {
             self.cell_column_cache.insert(cell, (height, biome_index));
@@ -1300,138 +1372,127 @@ impl MultiblockRegistry {
         }
     }
 
+    fn select_cell_structure(&self, cell: StructureCell) -> Option<SelectedStructure> {
+        let (candidate, [anchor_x, anchor_z]) =
+            cell_candidate(self.assets.biome_globals.semente, cell);
+        let (terrain_height, biome_index) = self
+            .cell_column_cache
+            .get(&cell)
+            .copied()
+            .unwrap_or_else(|| evaluate_column_cpu(&self.assets, anchor_x, anchor_z));
+        let terrain_y = terrain_height as i32;
+        let biome = self.assets.biomes.get(biome_index as usize)?;
+        let first_entry = (biome.packed_structures & 0xFFFF) as usize;
+        let entry_count = ((biome.packed_structures >> 16) & 0xFFFF) as usize;
+        let entries = self
+            .assets
+            .biome_structures
+            .get(first_entry..first_entry + entry_count)?;
+        let mut accumulated_chance = 0u32;
+        let definition_index = entries
+            .iter()
+            .filter(|entry| {
+                (entry.min_terrain_y..=entry.max_terrain_y).contains(&terrain_y)
+                    && self.assets.structure_tier(entry.structure_index) == cell.tier
+            })
+            .find(|entry| {
+                accumulated_chance += entry.spawn_chance_per_mille;
+                candidate.roll_per_mille < accumulated_chance
+            })?
+            .structure_index;
+        let definition = self
+            .assets
+            .structure_definitions
+            .get(definition_index as usize)?;
+        let rotation_yaw = if (definition.flags & STRUCTURE_FLAG_RANDOM_YAW) != 0 {
+            candidate.rotation_steps
+        } else {
+            0
+        };
+        Some(SelectedStructure {
+            definition_index,
+            anchor: [anchor_x, terrain_y, anchor_z],
+            rotation_yaw,
+            instance_seed: candidate.cell_hash,
+        })
+    }
+
     fn ensure_cell_blueprint(&mut self, cell: StructureCell) {
         if self.cell_blueprints.contains_key(&cell) {
             return;
         }
-        let (candidate, [anchor_x, anchor_z]) =
-            cell_candidate(self.assets.biome_globals.semente, cell);
-        let (terrain_y_u32, biome_index) = if let Some(&cached) = self.cell_column_cache.get(&cell)
-        {
-            cached
-        } else {
-            evaluate_column_cpu(&self.assets, anchor_x, anchor_z)
+        let selected = self.select_cell_structure(cell);
+        if cell.tier == StructureTier::Large {
+            let blueprint = selected.map_or_else(CellBlueprint::empty, |structure| {
+                build_large_area_blueprint(&self.assets, structure)
+            });
+            self.insert_large_area(cell, blueprint);
+            return;
+        }
+        let blueprint = match selected {
+            Some(structure) if !self.is_covered_by_large_area(structure.anchor) => {
+                self.build_standard_blueprint(structure)
+            }
+            _ => CellBlueprint::empty(),
         };
-        let terrain_y = terrain_y_u32 as i32;
-
-        let mut selected = false;
-        let mut selected_structure_index = 0u32;
-        if let Some(biome) = self.assets.biomes.get(biome_index as usize) {
-            let first_entry = biome.packed_structures & 0xFFFF;
-            let entry_count = (biome.packed_structures >> 16) & 0xFFFF;
-            if entry_count > 0
-                && ((first_entry + entry_count) as usize) <= self.assets.biome_structures.len()
-            {
-                let mut accumulated_chance = 0u32;
-                for offset in 0..entry_count {
-                    let entry = self.assets.biome_structures[(first_entry + offset) as usize];
-                    if terrain_y < entry.min_terrain_y
-                        || terrain_y > entry.max_terrain_y
-                        || self.assets.structure_tier(entry.structure_index) != cell.tier
-                    {
-                        continue;
-                    }
-                    accumulated_chance += entry.spawn_chance_per_mille;
-                    if candidate.roll_per_mille < accumulated_chance {
-                        selected = true;
-                        selected_structure_index = entry.structure_index;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if selected
-            && cell.tier == StructureTier::Standard
-            && self.is_covered_by_large_area([anchor_x, terrain_y, anchor_z])
-        {
-            selected = false;
-        }
-
-        let mut blueprint = CellBlueprint {
-            has_structure: false,
-            definition_index: 0,
-            anchor: [0; 3],
-            rotation_yaw: 0,
-            instance_seed: 0,
-            voxels: Vec::new(),
-            column_tops: HashMap::new(),
-            full_stamps: HashMap::new(),
-            coarse_stamps: HashMap::new(),
-        };
-
-        if selected
-            && let Some(&definition) = self
-                .assets
-                .structure_definitions
-                .get(selected_structure_index as usize)
-        {
-            let rotation_yaw = if (definition.flags & STRUCTURE_FLAG_RANDOM_YAW) != 0 {
-                candidate.rotation_steps
-            } else {
-                0
-            };
-            let anchor = [anchor_x, terrain_y, anchor_z];
-            let mut emitted_voxels = Vec::new();
-            if definition.kind == STRUCTURE_KIND_STATIC {
-                emit_static_voxels(
-                    &self.assets,
-                    definition,
-                    anchor,
-                    rotation_yaw,
-                    &mut emitted_voxels,
-                );
-            } else if definition.kind == STRUCTURE_KIND_WFC {
-                emit_wfc_voxels(
-                    &self.assets,
-                    selected_structure_index,
-                    anchor,
-                    rotation_yaw,
-                    candidate.cell_hash,
-                    &mut emitted_voxels,
-                );
-            } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
-                let resolved_handler = self
-                    .assets
-                    .structure_handlers
-                    .get(selected_structure_index as usize)
-                    .and_then(|name| self.resolve_handler_id(name))
-                    .and_then(|id| self.handlers.get(id.0 as usize))
-                    .cloned();
-                if let Some(handler) = resolved_handler {
-                    self.invoke_generate_handler(
-                        &handler,
-                        selected_structure_index,
-                        anchor,
-                        rotation_yaw,
-                        candidate.cell_hash,
-                        &mut emitted_voxels,
-                    );
-                }
-            }
-            if !emitted_voxels.is_empty() {
-                blueprint = build_cell_blueprint(
-                    &self.assets,
-                    selected_structure_index,
-                    anchor,
-                    rotation_yaw,
-                    candidate.cell_hash,
-                    emitted_voxels,
-                );
-                if cell.tier == StructureTier::Large {
-                    blueprint.column_tops = column_tops(&blueprint.voxels);
-                    if definition.event_mask == 0 {
-                        blueprint.voxels = Vec::new();
-                    }
-                }
-            }
-        }
-
-        let is_large_area = cell.tier == StructureTier::Large && blueprint.has_structure;
         self.cell_blueprints.insert(cell, blueprint);
-        if is_large_area {
-            self.discard_farthest_large_area(cell);
+    }
+
+    fn build_standard_blueprint(&self, structure: SelectedStructure) -> CellBlueprint {
+        let Some(&definition) = self
+            .assets
+            .structure_definitions
+            .get(structure.definition_index as usize)
+        else {
+            return CellBlueprint::empty();
+        };
+        let mut emitted_voxels = Vec::new();
+        if definition.kind == STRUCTURE_KIND_STATIC {
+            emit_static_voxels(
+                &self.assets,
+                definition,
+                structure.anchor,
+                structure.rotation_yaw,
+                &mut emitted_voxels,
+            );
+        } else if definition.kind == STRUCTURE_KIND_WFC {
+            emit_wfc_voxels(
+                &self.assets,
+                structure.definition_index,
+                structure.anchor,
+                structure.rotation_yaw,
+                structure.instance_seed,
+                &mut emitted_voxels,
+            );
+        } else if definition.kind == STRUCTURE_KIND_PROCEDURAL {
+            let resolved_handler = self
+                .assets
+                .structure_handlers
+                .get(structure.definition_index as usize)
+                .and_then(|name| self.resolve_handler_id(name))
+                .and_then(|id| self.handlers.get(id.0 as usize));
+            if let Some(handler) = resolved_handler {
+                self.invoke_generate_handler(
+                    handler,
+                    structure.definition_index,
+                    structure.anchor,
+                    structure.rotation_yaw,
+                    structure.instance_seed,
+                    &mut emitted_voxels,
+                );
+            }
         }
+        if emitted_voxels.is_empty() {
+            return CellBlueprint::empty();
+        }
+        build_cell_blueprint(
+            &self.assets,
+            structure.definition_index,
+            structure.anchor,
+            structure.rotation_yaw,
+            structure.instance_seed,
+            emitted_voxels,
+        )
     }
 
     fn ensure_cell_instance(&mut self, cell: StructureCell) {
@@ -1778,6 +1839,42 @@ fn emit_wfc_voxels(
             );
         }
     }
+}
+
+fn build_large_area_blueprint(
+    assets: &MultiblockAssetsView,
+    structure: SelectedStructure,
+) -> CellBlueprint {
+    let mut emitted_voxels = Vec::new();
+    emit_wfc_voxels(
+        assets,
+        structure.definition_index,
+        structure.anchor,
+        structure.rotation_yaw,
+        structure.instance_seed,
+        &mut emitted_voxels,
+    );
+    if emitted_voxels.is_empty() {
+        return CellBlueprint::empty();
+    }
+    let _zone = vox_tracy::zone_span("wfc_build_blueprint");
+    let mut blueprint = build_cell_blueprint(
+        assets,
+        structure.definition_index,
+        structure.anchor,
+        structure.rotation_yaw,
+        structure.instance_seed,
+        emitted_voxels,
+    );
+    blueprint.column_tops = column_tops(&blueprint.voxels);
+    let has_events = assets
+        .structure_definitions
+        .get(structure.definition_index as usize)
+        .is_some_and(|definition| definition.event_mask != 0);
+    if !has_events {
+        blueprint.voxels = Vec::new();
+    }
+    blueprint
 }
 
 fn generated_ground_column(
@@ -2205,6 +2302,23 @@ mod tests {
                 .voxel_to_mb
                 .values()
                 .all(|handle| { first.instances[handle.index as usize].definition_index == 2 })
+        );
+    }
+
+    #[test]
+    fn areas_prepared_outside_the_lock_match_areas_built_on_demand() {
+        let chunks: Vec<ChunkCoordinate> = (-6..6)
+            .flat_map(|x| (0..3).flat_map(move |y| (-6..6).map(move |z| [x, y, z])))
+            .collect();
+        let prepared = Mutex::new(MultiblockRegistry::new(large_area_assets(0)));
+        assert!(!prepared.lock().missing_large_areas(&chunks).is_empty());
+        prepare_large_areas(&prepared, &chunks);
+        assert!(prepared.lock().missing_large_areas(&chunks).is_empty());
+
+        let mut on_demand = MultiblockRegistry::new(large_area_assets(0));
+        assert_eq!(
+            stamp_chunks(&mut prepared.lock(), &chunks),
+            stamp_chunks(&mut on_demand, &chunks)
         );
     }
 

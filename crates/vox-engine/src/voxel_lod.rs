@@ -9,7 +9,7 @@ use crate::voxel_engine::{
     ChunkRecord, ChunkState, OPPOSITE_NEIGHBOR_INDEX, StreamingCursor, VoxelEngineShared,
     WorkerGpuHandles, build_streaming_cursor, calculate_squared_distance,
 };
-use crate::voxel_multiblock::StructureCell;
+use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_SIZE, COARSE_BATCHES_IN_FLIGHT, COARSE_CHUNKS_PER_BATCH,
     COARSE_SOURCE_EMPTY_SLOT, ChunkCoordinate, CoarseGenerationJob, NEIGHBOR_OFFSETS,
@@ -983,6 +983,7 @@ impl CoarseLodManager {
                     .lock()
                     .insert_probed_cell_columns(&probed_entries);
             }
+            prepare_large_areas(&shared.multiblock, &coarse_chunk_coords);
             let coarse_stamp_job_count = shared.multiblock.lock().build_coarse_batch_stamps(
                 ring_index,
                 &stamp_inputs,

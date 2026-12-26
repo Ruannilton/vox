@@ -68,6 +68,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `physics_world.rs`. Nas emendas do piso, o degrau de `1,05` não cabia sob o vão e o personagem parava; quando o movimento é bloqueado, o controlador tenta de novo com um degrau de `0,1`. Vale para jogador e mobs.
   - **Validação**: `cargo test -p vox-engine --lib low_doorways` (16 de 16 travessias; antes, 5 de 16).
 
+- [ ] **WFC-15 — Gerar áreas sem travar o quadro**
+  - **Depende de**: `WFC-07`
+  - **Escopo**: `voxel_multiblock.rs`, `voxel_worker.rs`, `voxel_lod.rs`. A geração segurava o mutex do registro, e a thread principal esperava por ele.
+  - **Validação**: `cargo test -p vox-engine --lib voxel_multiblock` e captura Tracy com masmorras surgindo no meio do jogo, sem aumento do pior quadro em relação à `main`.
+
 ## Fase 4 — Studio
 
 - [x] **WFC-08 — Modelo, leitura, gravação e validação do projeto**
