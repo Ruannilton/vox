@@ -1,4 +1,5 @@
 use std::ffi::{CStr, CString};
+use std::sync::Arc;
 
 use ash::vk;
 use parking_lot::Mutex;
@@ -15,6 +16,7 @@ use crate::voxel_types::{
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
     FRAME_PUSH_DESCRIPTOR_BINDING_COUNT, HiZPushConstants, PUSH_CONSTANTS_SIZE,
 };
+use crate::vulkan::pipeline_cache::PipelineCache;
 use crate::vulkan::queues::GpuQueues;
 
 const VALIDATION_LAYER_NAME: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -85,6 +87,7 @@ pub struct GpuContext {
     pub hiz_push_set_layout: vk::DescriptorSetLayout,
     pub graphics_pipeline_layout: vk::PipelineLayout,
     pub compute_pipeline_layout: vk::PipelineLayout,
+    pub(crate) pipeline_cache: Arc<PipelineCache>,
     pub hiz_pipeline_layout: vk::PipelineLayout,
     destroyed: bool,
 }
@@ -407,6 +410,8 @@ impl GpuContext {
             hiz_pipeline_layout,
         ) = create_voxel_layouts(&device)?;
 
+        let pipeline_cache = Arc::new(PipelineCache::load(&device)?);
+
         Ok(Self {
             entry,
             instance,
@@ -437,6 +442,7 @@ impl GpuContext {
             device_max_sampler_anisotropy,
             device_max_sampler_lod_bias,
             min_uniform_buffer_offset_alignment,
+            pipeline_cache,
             compute_timestamps_supported,
             timestamp_period_ns,
             depth_format,
@@ -562,6 +568,7 @@ impl GpuContext {
             }
             self.device
                 .destroy_semaphore(self.async_frame_timeline, None);
+            self.pipeline_cache.destroy(&self.device);
             self.device.destroy_semaphore(self.coarse_timeline, None);
             self.device.destroy_semaphore(self.compute_timeline, None);
             self.device.destroy_semaphore(self.graphics_timeline, None);

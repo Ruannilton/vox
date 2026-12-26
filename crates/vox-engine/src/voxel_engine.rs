@@ -543,6 +543,7 @@ impl VoxelEngine {
             })
             .expect("falha ao iniciar thread voxel_worker");
 
+        gpu.pipeline_cache.save(&gpu.device);
         info!(
             "Voxel engine inicializada: {} slots de chunk",
             config.resident_slots

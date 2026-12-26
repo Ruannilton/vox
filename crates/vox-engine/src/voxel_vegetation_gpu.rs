@@ -1,15 +1,14 @@
 use std::collections::VecDeque;
-use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Instant;
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use vox_vpack::vegetation::{VEGETATION_TILE_COLUMNS, VegetationColumn, VegetationRules};
 
+use crate::voxel_gpu_pipelines::create_device_compute_pipeline;
 use crate::voxel_types::VoxelPushConstants;
 use crate::vulkan::{GpuBuffer, GpuContext, create_timeline_semaphore};
 
@@ -152,21 +151,23 @@ impl VegetationGpu {
         })
     }
 
-    pub(crate) fn compile_pipeline(
-        &mut self,
-        gpu: &GpuContext,
-        shader_module: vk::ShaderModule,
-        cache_path: PathBuf,
-    ) {
+    pub(crate) fn compile_pipeline(&mut self, gpu: &GpuContext, shader_module: vk::ShaderModule) {
         let device = gpu.device.clone();
         let layout = gpu.compute_pipeline_layout;
+        let pipeline_cache = Arc::clone(&gpu.pipeline_cache);
         let shared_pipeline = Arc::clone(&self.pipeline);
         let spawned = thread::Builder::new()
             .name("vegetation_pipeline".to_owned())
             .spawn(move || {
                 let _zone = vox_tracy::zone_span("vegetation_pipeline_create");
                 let start = Instant::now();
-                let pipeline = create_cached_pipeline(&device, layout, shader_module, &cache_path);
+                let pipeline = create_device_compute_pipeline(
+                    &device,
+                    pipeline_cache.handle,
+                    layout,
+                    shader_module,
+                    c"vegetation_candidates",
+                );
                 match &pipeline {
                     Ok(_) => info!(
                         "pipeline de vegetacao criado em {:.1} ms",
@@ -177,6 +178,7 @@ impl VegetationGpu {
                     }
                 }
                 let _ = shared_pipeline.set(pipeline.ok());
+                pipeline_cache.save(&device);
             });
         match spawned {
             Ok(pipeline_thread) => self.pipeline_thread = Some(pipeline_thread),
@@ -408,43 +410,6 @@ pub(crate) fn create_vegetation_gpu(
         return Ok(None);
     }
     VegetationGpu::create(gpu, rules).map(Some)
-}
-
-fn create_cached_pipeline(
-    device: &ash::Device,
-    layout: vk::PipelineLayout,
-    shader_module: vk::ShaderModule,
-    cache_path: &Path,
-) -> ash::prelude::VkResult<vk::Pipeline> {
-    let stored_data = fs::read(cache_path).unwrap_or_default();
-    let cache_info = vk::PipelineCacheCreateInfo::default().initial_data(&stored_data);
-    let stage = vk::PipelineShaderStageCreateInfo::default()
-        .stage(vk::ShaderStageFlags::COMPUTE)
-        .module(shader_module)
-        .name(c"vegetation_candidates");
-    let create_info = vk::ComputePipelineCreateInfo::default()
-        .stage(stage)
-        .layout(layout);
-    unsafe {
-        let cache = device.create_pipeline_cache(&cache_info, None)?;
-        let created = device
-            .create_compute_pipelines(cache, &[create_info], None)
-            .map(|pipelines| pipelines[0])
-            .map_err(|(_, create_error)| create_error);
-        if created.is_ok()
-            && let Ok(data) = device.get_pipeline_cache_data(cache)
-            && data != stored_data
-        {
-            let temporary_path = cache_path.with_extension("pipeline.tmp");
-            let saved = fs::write(&temporary_path, &data)
-                .and_then(|()| fs::rename(&temporary_path, cache_path));
-            if let Err(save_error) = saved {
-                warn!("cache do pipeline de vegetacao nao gravado: {save_error}");
-            }
-        }
-        device.destroy_pipeline_cache(cache, None);
-        created
-    }
 }
 
 fn device_address(gpu: &GpuContext, buffer: &GpuBuffer) -> u64 {
