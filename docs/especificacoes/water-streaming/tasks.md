@@ -1,0 +1,51 @@
+# water-streaming — Tasks
+
+Checklist de execução derivado de [`plan.md`](plan.md).
+
+## Estado
+
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-fqgl2f`
+- **Atualizado em**: 2026-12-26
+- **Próximo passo**: `WST-07`, no PC com GPU
+- **Bloqueios e achados**:
+  - `spirv-val` do Ubuntu recusa todos os mesh shaders compilados como módulo único (`VUID-PrimitiveTriangleIndicesEXT-07054`), inclusive os que não mudaram; compilados por ponto de entrada, os de `fluid_render` passam.
+
+---
+
+## Fase 1 — Correções isoladas
+
+- [x] **WST-01 — Fixar o ID da água e preservar os IDs de fluidos** (`BLK-72`)
+  - **Depende de**: —
+  - **Escopo**: `tools/vox_pack` (`resolver.odin`, `builder.odin`, `main.odin`).
+  - **Validação**: `cargo test -p vox-launcher-core identifier`, com `bin/vox-pack` compilado.
+- [x] **WST-02 — Nivelar corpos grandes por colunas** (`BLK-62`)
+  - **Depende de**: —
+  - **Escopo**: `voxel_fluid_equilibrium.rs`.
+  - **Validação**: `cargo test -p vox-engine --lib voxel_fluid`.
+
+## Fase 2 — Água em todo o mundo (`BLK-61`)
+
+- [x] **WST-03 — Calcular a hidrologia por blocos independentes**
+  - **Depende de**: —
+  - **Escopo**: `voxel_hydrology_stream.rs`, `voxel_river_terraces.rs`, `voxel_water_settlement.rs`.
+  - **Validação**: `cargo test -p vox-engine --lib hydrology_`.
+- [x] **WST-04 — Janela de regiões na GPU**
+  - **Depende de**: `WST-03`
+  - **Escopo**: `voxel_hydrology_window.rs`, `voxel_fluid_gpu.rs`, `vox-config`, `lib/hydrology_table.slang`, `worldgen_api.slang`, `fluid_render.slang`.
+  - **Validação**: `cargo test -p vox-engine --lib hydrology_window` e `spirv-val --target-env vulkan1.4`.
+- [x] **WST-05 — Streaming e vegetação esperam o terreno**
+  - **Depende de**: `WST-04`
+  - **Escopo**: `voxel_worker.rs`, `voxel_lod.rs`, `voxel_vegetation.rs`, `voxel_multiblock.rs`.
+  - **Validação**: `cargo test -p vox-engine --lib`.
+- [x] **WST-06 — Simulação acompanha as regiões**
+  - **Depende de**: `WST-03`
+  - **Escopo**: `voxel_fluid_worker.rs`.
+  - **Validação**: `cargo test -p vox-engine --lib voxel_fluid_worker`.
+
+## Fase 3 — Validação no jogo
+
+- [ ] **WST-07 — Conferir no PC com GPU**
+  - **Depende de**: `WST-06`
+  - **Escopo**: água além de 1024 colunas, nas emendas, depois de teleporte e em lago grande; captura Tracy comparada com a `main`.
+  - **Validação**: `--validation` com `0 VUIDs`, `--full-teardown` com `untracked_frees=0` e captura em `bin/debug/<versão>/tracy/`.

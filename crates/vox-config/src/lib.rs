@@ -8,4 +8,32 @@ pub use config::*;
 pub use ini_writer::*;
 pub use resource_cost::*;
 
-pub const SETTLED_SURFACES_BYTES: u64 = 16 * 512 * 512 * 2;
+pub const HYDROLOGY_REGION_COLUMNS: u32 = 512;
+pub const HYDROLOGY_CHUNK_REACH: u32 = 576;
+const HYDROLOGY_TILE_BYTES: u64 = 128 * 128 * 8;
+const HYDROLOGY_ENTRY_BYTES: u64 = 16;
+const HYDROLOGY_MIN_RADIUS: u32 = 24;
+const HYDROLOGY_RADIUS_MARGIN: u32 = 2;
+const CHUNK_COLUMNS: u32 = 32;
+
+pub fn hydrology_window_reach(radius_in_chunks: u32) -> u32 {
+    (radius_in_chunks.max(HYDROLOGY_MIN_RADIUS) + HYDROLOGY_RADIUS_MARGIN) * CHUNK_COLUMNS
+        + HYDROLOGY_CHUNK_REACH
+}
+
+pub fn hydrology_window_side(reach: u32) -> u32 {
+    (2 * reach + CHUNK_COLUMNS).div_ceil(HYDROLOGY_REGION_COLUMNS) + 1
+}
+
+pub fn hydrology_tiles_bytes(side: u32) -> u64 {
+    u64::from(side * side) * HYDROLOGY_TILE_BYTES
+}
+
+pub fn hydrology_entries_bytes(side: u32) -> u64 {
+    u64::from(side * side) * HYDROLOGY_ENTRY_BYTES
+}
+
+pub fn settled_surfaces_bytes(side: u32) -> u64 {
+    let region_columns = u64::from(HYDROLOGY_REGION_COLUMNS * HYDROLOGY_REGION_COLUMNS);
+    hydrology_entries_bytes(side) + u64::from(side * side) * region_columns * 2
+}

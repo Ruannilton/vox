@@ -168,6 +168,21 @@ impl DormantFluidStore {
         self.chunks.insert(coord, runs);
     }
 
+    pub(crate) fn runs(&self, coord: ChunkCoordinate) -> Option<&[DormantFluidRun]> {
+        self.chunks.get(&coord).map(Vec::as_slice)
+    }
+
+    pub(crate) fn chunks_in(
+        &self,
+        is_selected: impl Fn(ChunkCoordinate) -> bool,
+    ) -> Vec<ChunkCoordinate> {
+        self.chunks
+            .keys()
+            .copied()
+            .filter(|&coord| is_selected(coord))
+            .collect()
+    }
+
     pub fn store_drained(&mut self, coord: ChunkCoordinate) {
         self.chunks.insert(coord, Vec::new());
     }

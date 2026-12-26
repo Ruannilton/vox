@@ -4,7 +4,7 @@ use ash::vk;
 use bytemuck::cast_slice;
 use tracing::{info, warn};
 use vox_vpack::{
-    TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo, worldgen_column_topographic_cpu,
+    TEXTURE_MIP_LEVELS_CAP, TextureMipChain, TextureMipLevelInfo,
 };
 
 use crate::config::{Config, TextureFilterMode};
@@ -13,7 +13,6 @@ use crate::texture_mips::{
 };
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu::VoxelGpu;
-use crate::voxel_river_terraces::terrace_river_beds;
 use crate::vulkan::{
     GpuBuffer, GpuContext, GpuImage, submit_one_time_compute, upload_bytes_to_device_buffer,
 };
@@ -373,104 +372,12 @@ fn upload_biome_tables(
             &vk::BufferDeviceAddressInfo::default().buffer(voxel_gpu.hydrology_table_header.handle),
         )
     };
-    let mut hydrology_slots = vec![
-        crate::voxel_hydrology::HydrologyTableSlot {
-            region_x: 0,
-            region_z: 0,
-            tile_index: u32::MAX,
-            reserved: 0,
-        };
-        32
-    ];
-    if config.fluids_enabled && assets.can_use_cpu_worldgen_parity {
-        let mut hydro_cache = crate::voxel_hydrology::HydrologyCache::new(16);
-        let tile_bytes = crate::voxel_hydrology::HYDRO_TILE_TEXELS
-            * std::mem::size_of::<crate::voxel_hydrology::HydroTileSample>();
-        let mut packed_tiles = vec![0u8; 16 * tile_bytes];
-        let mut tile_index = 0u32;
-        let mut ocean_texels = 0usize;
-        let mut lake_texels = 0usize;
-        let mut river_texels = 0usize;
-        let mut generated_tiles = Vec::new();
-        for region_x in -2..=1 {
-            for region_z in -2..=1 {
-                generated_tiles.push(hydro_cache.get_or_build_topographic(
-                    [region_x, region_z],
-                    assets.biomes.globals,
-                    &assets.biomes.biomes,
-                    &assets.biomes.layers,
-                    &assets.compiled_noise_graphs,
-                    1,
-                ));
-            }
-        }
-        voxel_gpu.prewarmed_hydro_tiles = terrace_river_beds(
-            &generated_tiles,
-            assets.biomes.globals.sea_level.round() as i32,
-            |world_x, world_z| {
-                let (height, _, _) = worldgen_column_topographic_cpu(
-                    assets.biomes.globals,
-                    &assets.biomes.biomes,
-                    &assets.biomes.layers,
-                    &assets.compiled_noise_graphs,
-                    world_x,
-                    world_z,
-                );
-                height as i32
-            },
-        );
-        for tile in &voxel_gpu.prewarmed_hydro_tiles {
-            let [region_x, region_z] = tile.region_coord;
-            for sample in tile.samples.iter() {
-                match sample.water_kind() {
-                    crate::voxel_hydrology::HYDRO_WATER_KIND_OCEAN => ocean_texels += 1,
-                    crate::voxel_hydrology::HYDRO_WATER_KIND_LAKE => lake_texels += 1,
-                    crate::voxel_hydrology::HYDRO_WATER_KIND_RIVER => river_texels += 1,
-                    _ => {}
-                }
-            }
-            let start = tile_index as usize * tile_bytes;
-            let end = start + tile_bytes;
-            packed_tiles[start..end].copy_from_slice(cast_slice(tile.samples.as_ref()));
-            let mut slot_index =
-                crate::voxel_hydrology::hydrology_slot_hash(region_x, region_z, 31);
-            for _ in 0..32 {
-                if hydrology_slots[slot_index].tile_index == u32::MAX {
-                    hydrology_slots[slot_index] =
-                        crate::voxel_hydrology::HydrologyTableSlot {
-                            region_x,
-                            region_z,
-                            tile_index,
-                            reserved: 0,
-                        };
-                    break;
-                }
-                slot_index = (slot_index + 1) & 31;
-            }
-            tile_index += 1;
-        }
-        upload_bytes_to_device_buffer(
-            gpu,
-            command_buffer,
-            &packed_tiles,
-            voxel_gpu.hydrology_tiles_pool.handle,
-        )?;
-        info!(
-            "Hidrologia pre-aquecida — {} regioes | oceano={} lago={} rio={}",
-            tile_index, ocean_texels, lake_texels, river_texels
-        );
-    }
-    upload_bytes_to_device_buffer(
-        gpu,
-        command_buffer,
-        cast_slice(&hydrology_slots),
-        voxel_gpu.hydrology_table_slots.handle,
-    )?;
+    let hydrology_side = config.hydrology_window_side();
     let hydrology_header = crate::voxel_hydrology::HydrologyTableHeader {
         slots_address: hydrology_slots_address,
         tiles_address: hydrology_tiles_address,
-        slot_mask: 31,
-        tile_capacity: 16,
+        window_side: hydrology_side,
+        tile_capacity: hydrology_side * hydrology_side,
         region_size: crate::voxel_hydrology::HYDRO_REGION_SIZE as u32,
         tile_res: crate::voxel_hydrology::HYDRO_TILE_RES as u32,
     };
@@ -492,7 +399,10 @@ fn upload_biome_tables(
     } else {
         0
     };
-    patched_globals.hydrology_table_meta = [32, crate::voxel_hydrology::HYDRO_TILE_RES as u32];
+    patched_globals.hydrology_table_meta = [
+        hydrology_side * hydrology_side,
+        crate::voxel_hydrology::HYDRO_TILE_RES as u32,
+    ];
     upload_bytes_to_device_buffer(
         gpu,
         command_buffer,

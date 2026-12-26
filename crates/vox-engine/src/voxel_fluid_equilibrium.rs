@@ -142,13 +142,23 @@ impl FluidEquilibriumPlan {
             .layers
             .iter()
             .rev()
-            .map(|layer| layer.clone().filter(|&i| masses[i] > target_of(i)).collect())
+            .map(|layer| {
+                layer
+                    .clone()
+                    .filter(|&i| masses[i] > target_of(i))
+                    .collect()
+            })
             .find(|cells: &Vec<usize>| !cells.is_empty())
             .unwrap_or_default();
         let deficit: Vec<usize> = self
             .layers
             .iter()
-            .map(|layer| layer.clone().filter(|&i| masses[i] < target_of(i)).collect())
+            .map(|layer| {
+                layer
+                    .clone()
+                    .filter(|&i| masses[i] < target_of(i))
+                    .collect()
+            })
             .find(|cells: &Vec<usize>| !cells.is_empty())
             .unwrap_or_default();
         if surplus.is_empty() || deficit.is_empty() {
@@ -157,11 +167,21 @@ impl FluidEquilibriumPlan {
 
         let drains: Vec<(i32, i32)> = surplus
             .iter()
-            .map(|&i| (-masses[i], (masses[i] - target_of(i)).min(EQUILIBRIUM_CELL_STEP_MASS)))
+            .map(|&i| {
+                (
+                    -masses[i],
+                    (masses[i] - target_of(i)).min(EQUILIBRIUM_CELL_STEP_MASS),
+                )
+            })
             .collect();
         let fills: Vec<(i32, i32)> = deficit
             .iter()
-            .map(|&i| (masses[i], (target_of(i) - masses[i]).min(EQUILIBRIUM_CELL_STEP_MASS)))
+            .map(|&i| {
+                (
+                    masses[i],
+                    (target_of(i) - masses[i]).min(EQUILIBRIUM_CELL_STEP_MASS),
+                )
+            })
             .collect();
         let removable: i64 = drains.iter().map(|cell| i64::from(cell.1)).sum();
         let addable: i64 = fills.iter().map(|cell| i64::from(cell.1)).sum();
@@ -379,7 +399,12 @@ impl CellSet {
 }
 
 impl ChunkSurvey {
-    fn new(manager: &FluidManager, coord: ChunkCoordinate, solid: &ChunkColumns, fluid_id: u8) -> Self {
+    fn new(
+        manager: &FluidManager,
+        coord: ChunkCoordinate,
+        solid: &ChunkColumns,
+        fluid_id: u8,
+    ) -> Self {
         let empty = || Box::new([0u32; CHUNK_COLUMNS]);
         let mut survey = Self {
             is_hydrated: matches!(
@@ -544,9 +569,8 @@ impl<'a, T: FluidTerrain> BodySurvey<'a, T> {
         };
         let column = touched.column;
         let touches_other_fluid = open & chunk.other_fluid[column] != 0;
-        let unvisited = chunk.open[column]
-            & chunk.wet[column]
-            & !water_cells.bits(touched.coord, column);
+        let unvisited =
+            chunk.open[column] & chunk.wet[column] & !water_cells.bits(touched.coord, column);
         let bits = grow_within(open & unvisited, unvisited);
         let is_active = bits & chunk.active[column] != 0;
         let is_ocean = bits & chunk.ocean[column] != 0;
@@ -846,7 +870,9 @@ fn grow_within(seeds: u32, allowed: u32) -> u32 {
 
 fn bits_up_to(chunk_y: i32, highest_y: i32) -> u32 {
     let height = (highest_y + 1 - chunk_y * CHUNK_SIZE).clamp(0, CHUNK_SIZE) as u32;
-    u32::MAX.checked_shr(CHUNK_SIZE as u32 - height).unwrap_or(0)
+    u32::MAX
+        .checked_shr(CHUNK_SIZE as u32 - height)
+        .unwrap_or(0)
 }
 
 fn set_bits(mut bits: u32) -> impl Iterator<Item = u32> {

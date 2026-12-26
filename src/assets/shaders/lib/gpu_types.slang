@@ -398,7 +398,7 @@ struct HydrologyTableSlot {
 struct HydrologyTableHeader {
     uint64_t slots_address;
     uint64_t tiles_address;
-    uint     slot_mask;
+    uint     window_side;
     uint     tile_capacity;
     uint     region_size;
     uint     tile_res;

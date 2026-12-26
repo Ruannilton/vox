@@ -756,6 +756,22 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **GPU**: `vegetation_candidates.slang` recebe o endereço dos pedidos, das regras e do resultado por `VegetationGlobals` (binding `51`, `64 B`); cada regra é um `VegetationSiteRule` de `80 B`. Saída de `12 KB` por área, `64` áreas por lote, `3` lotes em voo.
 - **Pipeline**: compilado na thread `vegetation_pipeline`, sem atrasar a abertura; as plantas aparecem quando ele fica pronto. O resultado vai para `cache/pipelines.vkcache`, o cache de todos os pipelines da engine, que evita recompilar na próxima abertura mesmo quando o cache do driver está cheio. Apagar o arquivo é seguro.
 - **Limites**: `64` espécies por bioma, raio e `spacing` até `32`, `group.distance` até `512`, altura do bloco até `8`.
-- **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32. Só há rios e lagos até `1024` blocos da origem (`BLK-61`).
+- **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32.
 - **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
 - **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`.
+
+---
+
+## Água gerada em todo o mundo (`water-streaming`)
+
+- **Blocos hidrológicos**: o mundo é dividido em blocos fixos de 4×4 regiões (2048×2048 colunas), calculados pela thread `vox-hydrology` (`voxel_hydrology_stream.rs`). O bloco `(0, 0)` cobre as regiões `-2..=1`. O resultado depende só da coordenada do bloco e da seed, nunca da ordem em que o jogador explora.
+- **Ordem do trabalho**: o bloco mais próximo da câmera vem primeiro; em cada bloco, o terreno (rios e lagos escavados) sai antes da água assentada. Medido no container de 4 núcleos: cerca de 0,6 s para o terreno e de 4 a 5 s para a água.
+- **Emenda entre blocos**: a borda de cada bloco (4 colunas de largura) não é escavada, então rios e lagos terminam em margem natural a cada 2048 colunas, em `x` ou `z` igual a `-1024 + 2048 × n`. Colunas da borda abaixo do nível do mar contam como oceano dos dois lados.
+- **Janela na GPU**: `RegionTileTable` (`voxel_hydrology_window.rs`) guarda as regiões ao redor da câmera em uma grade toroidal. `hydrology_window_side` (`vox-config`) calcula o lado a partir dos raios; com a configuração padrão são 7×7 regiões, 6,1 MiB de hidrologia e 24,5 MiB de água assentada, contados no orçamento de VRAM.
+- **Espera pelo terreno**: chunks full, coarse e vegetação só são gerados quando as regiões até 576 colunas em volta estão prontas. Uma posição da grade só muda de região depois que nenhum lote ou quadro em voo a lê.
+- **Simulação**: comandos de fluido em regiões ainda sem água assentada esperam na ordem em que chegaram. Regiões distantes saem da memória quando não têm mais chunks simulados; a água igual à gerada é descartada e só a alterada é guardada.
+- **Memória RAM**: cerca de 18 MB por bloco, com no máximo 9 blocos na configuração padrão.
+- **Mundos já salvos**: além de 1024 colunas da origem, o terreno passa a ter rios e lagos. As edições salvas continuam nas mesmas posições.
+- **Lagos grandes**: o nivelamento trabalha por colunas e aceita corpos de até 1.048.576 células, desde que ocupem no máximo metade das páginas de fluido.
+- **IDs de fluidos**: `core:water` é sempre o ID 1. Os demais ficam no `game.idmap.json` com o prefixo `fluid/`, e IDs de fluidos ausentes ficam reservados.
+- **Medição (Tracy)**: `hydrology_carve_block`, `water_settlement`, `hydrology_window_update`, `fluid_follow_hydrology` e `settled_water_upload`.

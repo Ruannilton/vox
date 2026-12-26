@@ -1,18 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
-use std::sync::Arc;
 
 use ash::vk;
 use vox_vpack::{FluidDefinition, default_water_fluid_definition};
 
 use crate::config::Config;
 use crate::voxel_fluid::{FluidDensePage, fluid_brick_index, fluid_local_index};
-use crate::voxel_hydrology::HYDRO_REGION_SIZE;
+use crate::voxel_hydrology::{HYDRO_REGION_SIZE, HydrologyTableSlot};
+use crate::voxel_hydrology_window::{RegionReleaseTimeline, RegionTileTable};
 use crate::voxel_types::{
     CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate, FLUID_WORK_QUEUE_STATE_WORDS, FluidGlobals,
     FluidMicroParticle, MacroWaterChunkDesc,
 };
-use crate::voxel_water_settlement::SettledWaterTile;
+use crate::voxel_water_settlement::GeneratedWater;
 use crate::vulkan::{GpuBuffer, GpuContext};
 
 pub const FLUID_SLOT_INVALID: u32 = u32::MAX;
@@ -21,11 +21,9 @@ pub const FLUID_COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
 pub const FLUID_COARSE_CELL_COUNT: usize = 512;
 const FLUID_VISUAL_MIN_MASS: u16 = 24;
 const CHUNK_DESCRIPTORS_PER_SLOT: u32 = 2;
-const SETTLED_TILE_CAPACITY: usize = 16;
-const SETTLED_TILE_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
-pub(crate) const SETTLED_SURFACES_BYTES: u64 =
-    (SETTLED_TILE_CAPACITY * SETTLED_TILE_COLUMNS * size_of::<u16>()) as u64;
-const _: () = assert!(SETTLED_SURFACES_BYTES == vox_config::SETTLED_SURFACES_BYTES);
+const SETTLED_TILE_BYTES: usize =
+    (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize * size_of::<u16>();
+const SETTLED_TILE_WRITES_PER_FRAME: usize = 2;
 
 #[derive(Clone, Copy, Debug)]
 struct FluidSlotEntry {
@@ -54,7 +52,7 @@ pub struct VoxelFluidGpu {
     pub fluid_globals_buffer: GpuBuffer,
     pub staging_ring: GpuBuffer,
     settled_surfaces: GpuBuffer,
-    has_settled_surfaces: bool,
+    settled_table: Option<RegionTileTable>,
     pub max_slots: u32,
     pub frames_in_flight: u32,
     pub upload_chunks_per_frame: u32,
@@ -175,15 +173,27 @@ impl VoxelFluidGpu {
             (frames_in_flight as u64) * (upload_chunks_per_frame as u64) * staging_chunk_bytes,
             vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
+        let hydrology_side = config.hydrology_window_side();
         let settled_surfaces = GpuBuffer::create_host_sequential(
             gpu,
             if config.fluids_enabled {
-                SETTLED_SURFACES_BYTES
+                vox_config::settled_surfaces_bytes(hydrology_side)
             } else {
                 size_of::<u64>() as u64
             },
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
+
+        let settled_table = config.fluids_enabled.then(|| unsafe {
+            let entries_bytes = vox_config::hydrology_entries_bytes(hydrology_side) as usize;
+            RegionTileTable::new(
+                hydrology_side,
+                config.hydrology_window_reach(),
+                settled_surfaces.mapped_ptr as *mut HydrologyTableSlot,
+                settled_surfaces.mapped_ptr.add(entries_bytes),
+                SETTLED_TILE_BYTES,
+            )
+        });
 
         let mut free_slots = Vec::with_capacity(max_slots as usize);
         for slot in (0..max_slots).rev() {
@@ -205,7 +215,7 @@ impl VoxelFluidGpu {
             fluid_globals_buffer,
             staging_ring,
             settled_surfaces,
-            has_settled_surfaces: false,
+            settled_table,
             max_slots,
             frames_in_flight,
             upload_chunks_per_frame,
@@ -456,7 +466,7 @@ impl VoxelFluidGpu {
             coarse_fluid_occupancy_pool_address: addr(&self.coarse_fluid_occupancy_pool),
             coarse_fluid_id_pool_address: addr(&self.coarse_fluid_id_pool),
             coarse_fluid_work_queue_address: addr(&self.coarse_fluid_work_queue),
-            settled_surfaces_address: if self.has_settled_surfaces {
+            settled_surfaces_address: if self.settled_table.is_some() {
                 addr(&self.settled_surfaces)
             } else {
                 0
@@ -490,11 +500,19 @@ impl VoxelFluidGpu {
         frame_slot: u32,
         completed_graphics_timeline: u64,
         next_release_timeline: u64,
+        camera_chunk: ChunkCoordinate,
         fluid_bridge: &crate::voxel_fluid_worker::FluidBridge,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("fluid_gpu_sync");
         self.collect_retired_slots(completed_graphics_timeline);
-        self.store_settled_surfaces(&fluid_bridge.take_settled_water());
+        self.store_settled_surfaces(
+            camera_chunk,
+            RegionReleaseTimeline {
+                completed_value: completed_graphics_timeline,
+                next_release_value: next_release_timeline,
+            },
+            &fluid_bridge.generated_water(),
+        );
         let deltas = fluid_bridge.try_take_gpu_deltas(self.upload_chunks_per_frame as usize);
         let slot_in_ring = (frame_slot % self.frames_in_flight) as usize;
         let staging_chunk_bytes =
@@ -653,21 +671,26 @@ impl VoxelFluidGpu {
         self.max_slots * CHUNK_DESCRIPTORS_PER_SLOT
     }
 
-    fn store_settled_surfaces(&mut self, tiles: &[Arc<SettledWaterTile>]) {
-        if tiles.is_empty() || self.settled_surfaces.size < SETTLED_SURFACES_BYTES {
+    fn store_settled_surfaces(
+        &mut self,
+        camera_chunk: ChunkCoordinate,
+        timeline: RegionReleaseTimeline,
+        water: &GeneratedWater,
+    ) {
+        let Some(table) = &mut self.settled_table else {
             return;
-        }
+        };
         let _zone = vox_tracy::zone_span("settled_water_upload");
-        for (tile_index, tile) in tiles.iter().take(SETTLED_TILE_CAPACITY).enumerate() {
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    tile.surfaces.as_ptr(),
-                    (self.settled_surfaces.mapped_ptr as *mut u16)
-                        .add(tile_index * SETTLED_TILE_COLUMNS),
-                    SETTLED_TILE_COLUMNS,
-                );
-            }
-        }
-        self.has_settled_surfaces = true;
+        table.update(
+            camera_chunk,
+            timeline,
+            SETTLED_TILE_WRITES_PER_FRAME,
+            |_| true,
+            |region| {
+                water
+                    .tile(region)
+                    .map(|tile| bytemuck::cast_slice(&tile.surfaces))
+            },
+        );
     }
 }
