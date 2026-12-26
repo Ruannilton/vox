@@ -1,5 +1,10 @@
 static const float PBR_PI = 3.14159265359;
 static const float PBR_MIN_ROUGHNESS = 0.04;
+static const float TRANSLUCENT_EXTINCTION_LOG = 5.5214609;
+static const float TRANSLUCENT_MAX_TRACE_DISTANCE = 16.0;
+static const float TRANSLUCENT_EXIT_FACE_ALPHA_SCALE = 0.35;
+static const float TRANSLUCENT_DEPTH_DARKEN_RATE = 0.22;
+static const float TRANSLUCENT_DEPTH_DARKEN_FLOOR = 0.80;
 
 float pbr_distribution_ggx(float ndoth, float roughness) {
     float clamped_roughness = clamp(roughness, PBR_MIN_ROUGHNESS, 1.0);
@@ -83,4 +88,39 @@ float wboit_weight(float view_distance, float alpha) {
     float z_sixth_pow = z_sixth * z_sixth * z_sixth * z_sixth * z_sixth * z_sixth;
     float weight = alpha_term * (10.0 / (1e-5 + z_norm_squared + z_sixth_pow));
     return clamp(weight, 1e-2, 128.0);
+}
+
+float translucent_absorption_coefficient(float surface_alpha, float volume_absorption) {
+    if (volume_absorption > 0.0) {
+        return volume_absorption;
+    }
+    float transmittance = max(1.0 - saturate(surface_alpha), 1e-4);
+    return -log(transmittance);
+}
+
+float translucent_extinction_distance(float absorption_coefficient) {
+    if (absorption_coefficient <= 1e-4) {
+        return TRANSLUCENT_MAX_TRACE_DISTANCE;
+    }
+    return clamp(
+        TRANSLUCENT_EXTINCTION_LOG / absorption_coefficient,
+        1.0,
+        TRANSLUCENT_MAX_TRACE_DISTANCE);
+}
+
+float translucent_volumetric_alpha(float surface_alpha, float thickness, float volume_absorption) {
+    float clamped_alpha = saturate(surface_alpha);
+    float extra_thickness = max(thickness - 1.0, 0.0);
+    if (extra_thickness <= 0.0) {
+        return clamped_alpha;
+    }
+    float sigma = translucent_absorption_coefficient(clamped_alpha, volume_absorption);
+    float transmittance = (1.0 - clamped_alpha) * exp(-sigma * extra_thickness);
+    return saturate(1.0 - transmittance);
+}
+
+float translucent_depth_body_factor(float thickness) {
+    float extra_thickness = max(thickness - 1.0, 0.0);
+    float factor = 1.0 - exp(-TRANSLUCENT_DEPTH_DARKEN_RATE * extra_thickness);
+    return lerp(1.0, TRANSLUCENT_DEPTH_DARKEN_FLOOR, factor);
 }

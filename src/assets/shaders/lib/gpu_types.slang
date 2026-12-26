@@ -56,7 +56,7 @@ struct BlockDefinition {
     float3 emission_color;
     float  base_roughness;
     float  base_metallic;
-    uint   padding_4;
+    float  volume_absorption;
     uint   padding_5;
     uint   padding_6;
 };
