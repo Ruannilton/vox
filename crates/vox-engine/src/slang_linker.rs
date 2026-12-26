@@ -148,7 +148,7 @@ pub fn link_worldgen_shaders(
     let mut missing_entry_points = Vec::new();
     for entry_point in WorldgenEntryPoint::ALL {
         match fs::read(&cache_paths[entry_point as usize]) {
-            Ok(cached_bytes) if validate_worldgen_spirv(&cached_bytes).is_ok() => {
+            Ok(cached_bytes) if validate_worldgen_spirv(&cached_bytes, entry_point).is_ok() => {
                 spirv_modules[entry_point as usize] = cached_bytes;
             }
             _ => missing_entry_points.push(entry_point),
@@ -201,7 +201,7 @@ pub fn link_worldgen_shaders(
     let _ = fs::remove_dir_all(&work_dir);
 
     for (entry_point, spirv_bytes) in compiled? {
-        validate_worldgen_spirv(&spirv_bytes).map_err(|error| {
+        validate_worldgen_spirv(&spirv_bytes, entry_point).map_err(|error| {
             SlangLinkError::ReflectionFailed(format!("{}: {}", entry_point.name(), error))
         })?;
         spirv_modules[entry_point as usize] = spirv_bytes;
@@ -390,6 +390,7 @@ fn compile_entry_point(
         .arg("spirv_1_6")
         .args(optimization_flags(shader_debug))
         .arg("-emit-spirv-directly")
+        .arg("-fvk-use-entrypoint-name")
         .arg("-entry")
         .arg(entry_point.name());
     for (conformance_id, struct_name) in conformances.iter().enumerate() {
@@ -521,9 +522,19 @@ fn compute_link_hash(
     Ok(fnv1a_64(&payload))
 }
 
-fn validate_worldgen_spirv(spirv_bytes: &[u8]) -> Result<(), SlangLinkError> {
+fn validate_worldgen_spirv(
+    spirv_bytes: &[u8],
+    entry_point: WorldgenEntryPoint,
+) -> Result<(), SlangLinkError> {
     let summary = reflect_spirv(spirv_bytes)
         .map_err(|err| SlangLinkError::ReflectionFailed(err.to_string()))?;
+    if summary.entry_point_names != [entry_point.name()] {
+        return Err(SlangLinkError::ReflectionFailed(format!(
+            "pontos de entrada {:?}, esperado '{}'",
+            summary.entry_point_names,
+            entry_point.name()
+        )));
+    }
     for binding in &summary.bindings {
         if binding.set != 0 || (binding.binding as usize) >= DESCRIPTOR_SET_BINDING_COUNT {
             return Err(SlangLinkError::ReflectionFailed(format!(
@@ -596,6 +607,16 @@ mod tests {
             "spirv-val falhou:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn module_with_unexpected_entry_point_name_is_rejected() {
+        let test_dir = isolated_shader_dir("entry_name");
+        let linked = link_worldgen_shaders(&test_dir, &core_worldgen_assets()).expect("link");
+        let columns = linked.spirv(WorldgenEntryPoint::Columns2d);
+        assert!(validate_worldgen_spirv(columns, WorldgenEntryPoint::Columns2d).is_ok());
+        assert!(validate_worldgen_spirv(columns, WorldgenEntryPoint::LodGenerate).is_err());
+        let _ = fs::remove_dir_all(&test_dir);
     }
 
     fn assert_every_module_valid(linked: &WorldgenLinkOutput) {
