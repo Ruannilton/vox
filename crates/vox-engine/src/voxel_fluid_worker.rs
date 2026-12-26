@@ -151,6 +151,7 @@ pub struct FluidBridge {
     gpu_deltas: Mutex<HashMap<ChunkCoordinate, FluidGpuDelta>>,
     read_snapshot: Mutex<Arc<FluidReadSnapshot>>,
     stop_requested: AtomicBool,
+    water_is_streamed: AtomicBool,
 }
 
 impl Default for FluidBridge {
@@ -167,11 +168,33 @@ impl FluidBridge {
             gpu_deltas: Mutex::new(HashMap::new()),
             read_snapshot: Mutex::new(Arc::new(FluidReadSnapshot::default())),
             stop_requested: AtomicBool::new(false),
+            water_is_streamed: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn generated_water(&self) -> GeneratedWater {
         self.read_snapshot.lock().generated_water.clone()
+    }
+
+    pub(crate) fn is_water_known(&self, world_voxel: [i32; 3]) -> bool {
+        !self.water_is_streamed.load(Ordering::Acquire)
+            || self
+                .read_snapshot
+                .lock()
+                .generated_water
+                .region_tile(world_voxel[0], world_voxel[2])
+                .is_some()
+    }
+
+    pub(crate) fn mark_water_streamed(&self) {
+        self.water_is_streamed.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_uniform_water(&self, surface_y: u16) {
+        let mut snapshot = FluidReadSnapshot::clone(&self.read_snapshot.lock());
+        snapshot.generated_water = GeneratedWater::uniform([0, 0], 0, surface_y);
+        *self.read_snapshot.lock() = Arc::new(snapshot);
     }
 
     pub fn enqueue_voxel_edit(
@@ -271,6 +294,9 @@ pub(crate) fn spawn_fluid_worker(
     sim_hz: u32,
     restore: FluidRestore,
 ) -> JoinHandle<()> {
+    if hydrology.is_some() {
+        bridge.mark_water_streamed();
+    }
     thread::Builder::new()
         .name("vox-fluid-sim".to_owned())
         .spawn(move || {
