@@ -47,6 +47,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-78 | **Chunk só com plantas é ignorado pelos sorteios de mods** | `is_chunk_all_air` olha a máscara de sólidos; plantas não sólidas sobre um chão que está no chunk de baixo nunca geram `RandomVoxelTickMessage`. As regras em JSON não são afetadas (`growth_clock.rs`) |
 | BLK-79 | **Tickers de estrutura exigem componente ECS** | `spawn_or_hydrate_structure_entity` não cria entidade sem prefab, então `random_tickers` em estrutura sem `components` é ignorado sem aviso |
 | BLK-80 | **`LookAt` do replay não vira o jogador** | `Camera::look_at` muda `direction`, mas não `transform.rotation` nem `camera.rotation`; depois de um `LookAt`, a tecla W anda na direção antiga. Achado com o journal de estado |
+| BLK-81 | **Travadas de segundos com `--journal`** | Ao abrir o mundo e em teleportes a fila de 256 MiB enche e as threads esperam até 8,5 s. Gravar os arquivos em 8 threads não reduziu (medido na 0.1.129). Próximo passo: zonas Tracy na thread do gravador para separar codificação, criação e escrita de arquivos |
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 

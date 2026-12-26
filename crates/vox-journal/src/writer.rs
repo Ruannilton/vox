@@ -3,7 +3,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -29,8 +28,6 @@ const HASH_SEEDS: [u64; 4] = [
 const MAXIMUM_FILE_STEM_BYTES: usize = 120;
 const MESSAGE_OVERHEAD_BYTES: usize = 128;
 const FIELD_OVERHEAD_BYTES: usize = 64;
-const FILE_THREADS: usize = 8;
-const FILES_PER_THREAD: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct JournalOptions {
@@ -96,12 +93,6 @@ struct Encoder {
     records: u64,
     bytes_written: u64,
     files: u64,
-}
-
-struct FileWrite {
-    path: PathBuf,
-    is_new: bool,
-    bytes: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -289,26 +280,29 @@ impl Encoder {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let writes: Vec<FileWrite> = self
-            .dirty
-            .drain(..)
-            .map(|index| {
-                let file = &mut self.subjects[index];
-                let is_new = !std::mem::replace(&mut file.created, true);
-                self.files += u64::from(is_new);
-                FileWrite {
-                    path: file.path.clone(),
-                    is_new,
-                    bytes: std::mem::take(&mut file.pending),
+        for index in self.dirty.drain(..) {
+            let file = &mut self.subjects[index];
+            let pending = std::mem::take(&mut file.pending);
+            let mut options = OpenOptions::new();
+            if file.created {
+                options.append(true);
+            } else {
+                if let Some(parent) = file.path.parent() {
+                    fs::create_dir_all(parent).map_err(|error| with_path(error, parent))?;
                 }
-            })
-            .collect();
+                options.write(true).create(true).truncate(true);
+            }
+            options
+                .open(&file.path)
+                .and_then(|mut handle| handle.write_all(&pending))
+                .map_err(|error| with_path(error, &file.path))?;
+            if !file.created {
+                file.created = true;
+                self.files += 1;
+            }
+            self.bytes_written += pending.len() as u64;
+        }
         self.pending_bytes = 0;
-        write_files(&writes)?;
-        self.bytes_written += writes
-            .iter()
-            .map(|write| write.bytes.len() as u64)
-            .sum::<u64>();
         Ok(())
     }
 
@@ -397,49 +391,6 @@ fn run_writer(shared: Arc<Shared>, mut encoder: Encoder, flush_interval: Duratio
             return;
         }
     }
-}
-
-fn write_files(writes: &[FileWrite]) -> io::Result<()> {
-    let thread_count = writes.len().div_ceil(FILES_PER_THREAD).min(FILE_THREADS);
-    if thread_count <= 1 {
-        return writes.iter().try_for_each(write_file);
-    }
-    let next = AtomicUsize::new(0);
-    let write_remaining = || {
-        while let Some(write) = writes.get(next.fetch_add(1, Ordering::Relaxed)) {
-            write_file(write)?;
-        }
-        Ok(())
-    };
-    thread::scope(|scope| {
-        let helpers: Vec<_> = (1..thread_count)
-            .map(|_| scope.spawn(write_remaining))
-            .collect();
-        let mut result = write_remaining();
-        for helper in helpers {
-            let helped = helper
-                .join()
-                .unwrap_or_else(|_| Err(io::Error::other("a gravação dos arquivos falhou")));
-            result = result.and(helped);
-        }
-        result
-    })
-}
-
-fn write_file(write: &FileWrite) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    if write.is_new {
-        if let Some(parent) = write.path.parent() {
-            fs::create_dir_all(parent).map_err(|error| with_path(error, parent))?;
-        }
-        options.write(true).create(true).truncate(true);
-    } else {
-        options.append(true);
-    }
-    options
-        .open(&write.path)
-        .and_then(|mut handle| handle.write_all(&write.bytes))
-        .map_err(|error| with_path(error, &write.path))
 }
 
 fn with_path(error: io::Error, path: &Path) -> io::Error {

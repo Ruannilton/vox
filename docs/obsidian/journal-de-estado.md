@@ -48,7 +48,14 @@ O journal não reproduz o jogo; quem reproduz é o `--replay`. O campo `replay` 
 
 ### Custo
 
-O jogo fica mais lento e a gravação cresce rápido, principalmente pela VRAM. Para diminuir:
+O jogo fica bem mais lento e a gravação cresce rápido. Medido em uma RTX 3050 Laptop, build de debug, com o replay padrão de 30 s:
+
+| | Quadro mediano | p95 | Maior travada | Gravação |
+| --- | --- | --- | --- | --- |
+| Sem `--journal` | 3,4 a 3,6 ms | 6,8 ms | 25 ms | — |
+| Com `--journal` | 25 ms | 142 ms | 8,5 s | 68 MiB, 12 mil arquivos |
+
+As travadas de segundos acontecem ao abrir o mundo e em teleportes, quando milhares de chunks entram de uma vez e a fila do gravador enche. O replay segue o relógio, então durante uma travada os eventos se acumulam e chegam juntos no quadro seguinte: deixe alguns segundos de `Wait` depois de abrir e de cada teleporte. Para diminuir o custo:
 
 - `--journal-vram-mib 0` quando a dúvida não envolver a placa de vídeo;
 - um replay curto;
