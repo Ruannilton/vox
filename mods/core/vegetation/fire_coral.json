@@ -1,0 +1,32 @@
+{
+  "name": "fire_coral",
+  "block": "fire_coral",
+  "tags": [
+    "aquatica",
+    "coral"
+  ],
+  "biomes": [
+    "oceano"
+  ],
+  "soil": [
+    "gravel",
+    "sand"
+  ],
+  "water_depth": {
+    "min": 2,
+    "max": 14
+  },
+  "density": 0.3,
+  "spacing": 2,
+  "avoid": [
+    {
+      "species": "kelp",
+      "radius": 2
+    }
+  ],
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.0
+  }
+}
