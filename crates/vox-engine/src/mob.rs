@@ -5,7 +5,7 @@ use bevy_ecs::prelude::{
 };
 use glam::Vec3;
 
-use crate::ecs::{FixedTimeAccumulator, PreviousTransform, Transform, Velocity};
+use crate::ecs::{FixedTimeAccumulator, FluidHandle, PreviousTransform, Transform, Velocity};
 use crate::physics::JUMP_HEIGHT_VOXELS;
 use crate::physics_world::{
     CharacterControllerConfig, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y, PhysicsWorld,
@@ -15,6 +15,7 @@ use crate::stateful_voxel::{capture_dynamic_components, insert_dynamic_component
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_mirror::MirrorPageState;
 use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
 use crate::wasm_ecs_runtime::MirrorHandle;
@@ -37,6 +38,12 @@ pub const MOB_COLOR_GRAZE: u32 = 0xFF33_CCEE;
 pub const MOB_COLOR_FLEE: u32 = 0xFF33_44EE;
 pub const MOB_COLOR_FROZEN: u32 = 0xFF88_8888;
 pub const MOB_HEADING_COLOR: u32 = 0xFF22_22FF;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobHabitat {
+    Land,
+    Water,
+}
 
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -510,6 +517,7 @@ const _: () = assert!(
 #[derive(Clone, Debug)]
 pub struct MobSpeciesSpec {
     pub id: u16,
+    pub habitat: MobHabitat,
     pub name: String,
     pub rig_name: String,
     pub half_extents: Vec3,
@@ -544,6 +552,7 @@ impl Default for MobSpeciesCatalog {
         Self {
             species: vec![MobSpeciesSpec {
                 id: MOB_SPECIES_HERBIVORE_ID,
+                habitat: MobHabitat::Land,
                 name: "core:herbivore_pilot".to_owned(),
                 rig_name: "core:herbivore_pilot".to_owned(),
                 half_extents: Vec3::new(0.45, 0.55, 0.45),
@@ -567,6 +576,29 @@ impl Default for MobSpeciesCatalog {
                 anim_flee: "flee".to_owned(),
             }],
             tag_blocks_by_hash: HashMap::new(),
+        }
+    }
+}
+
+impl MobSpeciesSpec {
+    pub(crate) fn can_spawn_at(&self, feet_voxel: [i32; 3], fluid: Option<&FluidBridge>) -> bool {
+        let Some(fluid) = fluid else {
+            return self.habitat == MobHabitat::Land;
+        };
+        let body_height = (self.half_extents.y * 2.0).ceil().max(1.0) as i32;
+        fluid.is_water_known()
+            && (0..body_height).all(|offset| {
+                let voxel = [feet_voxel[0], feet_voxel[1] + offset, feet_voxel[2]];
+                self.habitat.accepts_water(fluid.sample_at(voxel).mass > 0)
+            })
+    }
+}
+
+impl MobHabitat {
+    fn accepts_water(self, has_water: bool) -> bool {
+        match self {
+            Self::Land => !has_water,
+            Self::Water => has_water,
         }
     }
 }
@@ -697,6 +729,7 @@ impl MobSpeciesCatalog {
                         .unwrap_or("flee")
                         .to_owned();
                     parsed_species.push(MobSpeciesSpec {
+                        habitat: MobHabitat::Land,
                         id: index as u16,
                         name: entry.species_name.clone(),
                         rig_name,
@@ -1328,6 +1361,7 @@ pub(crate) fn mob_pilot_spawner_system(
     catalog: Res<MobSpeciesCatalog>,
     collider_cache: Res<VoxelColliderCache>,
     mirror_handle: Option<Res<MirrorHandle>>,
+    fluid_handle: Option<Res<FluidHandle>>,
     mut spawner: ResMut<MobSpawnerState>,
     player_query: Query<&Transform, With<crate::ecs::PlayerTag>>,
     mob_query: Query<Entity, With<MobSpeciesId>>,
@@ -1386,6 +1420,11 @@ pub(crate) fn mob_pilot_spawner_system(
             .map(|&idx| &mirror.pool[idx])
             .is_some_and(|page| page.state == MirrorPageState::Materialized);
         if !materialized || !collider_cache.contains_chunk(chunk) {
+            continue;
+        }
+        let feet_voxel = [world_x, ground_y + 1, world_z];
+        let fluid = fluid_handle.as_deref().map(|handle| handle.0.as_ref());
+        if !spec.can_spawn_at(feet_voxel, fluid) {
             continue;
         }
         let spawn_pos = Vec3::new(
@@ -1663,5 +1702,74 @@ mod tests {
         assert!(world.get_entity(late).is_err());
         assert!(world.get_entity(not_a_mob).is_ok());
         assert_eq!(dormant_count(&world, [0, 0, 0]), 1);
+    }
+
+    fn run_pilot_spawner_over_flat_floor(water_surface_y: Option<u16>) -> usize {
+        let mut world = World::new();
+        world.insert_resource(SimulationClock::default());
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(MobSpawnerState {
+            enabled: true,
+            max_active: MOB_DEFAULT_MAX_ACTIVE,
+            ..Default::default()
+        });
+        let mut mirror = MirrorManager::new(8, 2);
+        let mut collider_cache = VoxelColliderCache::default();
+        let page_index = mirror.acquire_page([0, 0, 0]).unwrap();
+        let page = &mut mirror.pool[page_index];
+        for x in 0..32 {
+            for z in 0..32 {
+                set_solid(page, x, 0, z);
+            }
+        }
+        page.state = MirrorPageState::Materialized;
+        collider_cache.insert_empty_chunk([0, 0, 0]);
+        world.insert_resource(collider_cache);
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+        let fluid = Arc::new(FluidBridge::new());
+        if let Some(surface_y) = water_surface_y {
+            fluid.publish_uniform_water(surface_y);
+        }
+        world.insert_resource(FluidHandle(fluid));
+        world.spawn((
+            crate::ecs::PlayerTag,
+            Transform {
+                position: Vec3::new(16.5, 3.0, 16.5),
+                rotation: Vec3::ZERO,
+            },
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_pilot_spawner_system);
+        schedule.run(&mut world);
+        world.query::<&MobSpeciesId>().iter(&world).count()
+    }
+
+    #[test]
+    fn pilot_spawner_places_land_mobs_on_dry_ground() {
+        assert_eq!(run_pilot_spawner_over_flat_floor(Some(0)), MOB_DEFAULT_MAX_ACTIVE);
+    }
+
+    #[test]
+    fn pilot_spawner_skips_submerged_ground() {
+        assert_eq!(run_pilot_spawner_over_flat_floor(Some(2)), 0);
+        assert_eq!(run_pilot_spawner_over_flat_floor(Some(10)), 0);
+    }
+
+    #[test]
+    fn pilot_spawner_waits_until_water_is_known() {
+        assert_eq!(run_pilot_spawner_over_flat_floor(None), 0);
+    }
+
+    #[test]
+    fn water_habitat_only_accepts_submerged_voxels() {
+        let fluid = FluidBridge::new();
+        fluid.publish_uniform_water(10);
+        let mut spec = MobSpeciesCatalog::default()
+            .get(MOB_SPECIES_HERBIVORE_ID)
+            .unwrap()
+            .clone();
+        spec.habitat = MobHabitat::Water;
+        assert!(spec.can_spawn_at([4, 1, 4], Some(&fluid)));
+        assert!(!spec.can_spawn_at([4, 20, 4], Some(&fluid)));
     }
 }

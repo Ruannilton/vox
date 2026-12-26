@@ -13,7 +13,9 @@ use vox_mod_abi::{
 };
 
 use crate::chunk_ticker::ChunkTickerRegistry;
-use crate::ecs::{PendingStructureSpawn, PendingWorldCommands, PlayerTag, Transform};
+use crate::ecs::{
+    FluidHandle, PendingStructureSpawn, PendingWorldCommands, PlayerTag, Transform,
+};
 use crate::growth_clock::{
     GrowthClock, GrowthFiring, GrowthMoment, GrowthRules, GrowthTarget, SurfaceGrowthRule,
     chunk_in_growth_radius, chunk_seed, hash_mix, should_fire,
@@ -27,6 +29,7 @@ use crate::tick_schedule::{
 };
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_mirror::{MirrorManager, MirrorPageState};
 use crate::voxel_multiblock::{BudgetedBfsQueue, MAX_BFS_EXPANSIONS_PER_TICK};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate, NEIGHBOR_OFFSETS};
@@ -661,6 +664,7 @@ pub(crate) fn flora_ticker_apply_system(
     mob_catalog: Res<MobSpeciesCatalog>,
     frame_ctx: Option<Res<WasmFrameContext>>,
     mirror_handle: Option<Res<MirrorHandle>>,
+    fluid_handle: Option<Res<FluidHandle>>,
     block_tags: Option<Res<BlockTagLookup>>,
     mob_tags: Option<Res<MobTagLookup>>,
     structure_tags: Option<Res<StructureTagLookup>>,
@@ -752,6 +756,7 @@ pub(crate) fn flora_ticker_apply_system(
                     &existing_structures,
                     active_mob_count,
                     &mob_catalog,
+                    fluid_handle.as_deref().map(|handle| handle.0.as_ref()),
                     &mut commands,
                     &mut pending_world,
                 );
@@ -838,6 +843,10 @@ pub(crate) fn flora_ticker_apply_system(
             let Some(ground) = pick_open_ground(&mirror, moment.player_chunk, spawn_seed) else {
                 continue;
             };
+            let fluid = fluid_handle.as_deref().map(|handle| handle.0.as_ref());
+            if !spec.can_spawn_at([ground[0], ground[1] + 1, ground[2]], fluid) {
+                continue;
+            }
             let position = Vec3::new(
                 ground[0] as f32 + 0.5,
                 ground[1] as f32 + 1.0 + spec.half_extents.y,
@@ -1052,6 +1061,7 @@ fn apply_structure_rule(
     existing_structures: &[StructureInstance],
     active_mob_count: usize,
     mob_catalog: &MobSpeciesCatalog,
+    fluid: Option<&FluidBridge>,
     commands: &mut Commands,
     pending_world: &mut PendingWorldCommands,
 ) {
@@ -1112,6 +1122,9 @@ fn apply_structure_rule(
             let Some(spec) = mob_catalog.get(mob_species_id) else {
                 return;
             };
+            if !spec.can_spawn_at([anchor[0] + 1, anchor[1] + 1, anchor[2] + 1], fluid) {
+                return;
+            }
             let pos = Vec3::new(
                 anchor[0] as f32 + 1.5,
                 anchor[1] as f32 + 1.0 + spec.half_extents.y,
