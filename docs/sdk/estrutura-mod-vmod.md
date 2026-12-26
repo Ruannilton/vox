@@ -17,6 +17,7 @@ meu_mod/
 ├── overrides/                   # Modificações explícitas em recursos de outros mods (*.json)
 ├── biomes/                      # Definições de biomas (*.json)
 ├── emitters/                    # Perfis reutilizáveis de luz (*.json)
+├── fluids/                      # Líquidos (*.json)
 ├── structures/                  # Estruturas estáticas ou procedurais (*.json)
 ├── meshes/                      # Malhas customizadas (*.json) e MagicaVoxel (*.vmesh)
 ├── textures/                    # Texturas dos blocos (*.png, 1..=256 px)
@@ -62,6 +63,7 @@ meu_mod/
 | `mobs/models/` | `.bbmodel` | `17` (`BlockbenchModel`) | `<mod_id>:<stem>` |
 | `ecs/components/` | `.component.json` | `18` (`EcsComponentJson`) | Schema visual de componente ECS |
 | `ecs/systems/` | `.system.json` | `19` (`EcsSystemJson`) | Schema visual de sistema ECS |
+| `fluids/` | `.json` | `20` (`FluidJson`) | `<mod_id>:<fluid.name>` |
 
 ---
 
@@ -183,7 +185,7 @@ Container sem compressão, **little-endian**, **alinhado a 16 bytes** na seção
 
 | Offset | Tamanho | Tipo | Campo | Descrição |
 | :--- | :--- | :--- | :--- | :--- |
-| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=19`) |
+| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=20`) |
 | `+0x04` | 4 B | `u32` | `reserved` | `0` |
 | `+0x08` | 8 B | `u64` | `path_offset` | Offset absoluto do caminho lógico UTF-8 |
 | `+0x10` | 8 B | `u64` | `path_length` | Tamanho em bytes do caminho lógico |
