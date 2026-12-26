@@ -1246,7 +1246,7 @@
       <div class="header-top">
         <div class="brand-block">
           <h1>Vox Engine — Portal de Arquitetura, SDK e Guia de Modding</h1>
-          <p>Como a engine funciona, como criar mods e o que copiar para começar. Atualizado para a versão 0.1.121.</p>
+          <p>Como a engine funciona, como criar mods e o que copiar para começar. Atualizado para a versão 0.1.124.</p>
         </div>
 
         <div class="header-controls">
@@ -3265,7 +3265,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
 
           <div class="callout is-amber">
             <span class="callout-title">Estas regras precisam de um relógio próprio</span>
-            <p>Na versão 0.1.121, os relógios padrão de bloco, superfície e estrutura não disparam (<code>BLK-75</code>). Copie o arquivo <code>relogio_da_natureza.rs</code>, que está em <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 Vegetação</button>, para que os tickers em JSON funcionem.</p>
+            <p>Na versão 0.1.124, os relógios padrão de bloco, superfície e estrutura não disparam (<code>BLK-76</code>). Copie o arquivo <code>relogio_da_natureza.rs</code>, que está em <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 Vegetação</button>, para que os tickers em JSON funcionem.</p>
           </div>
 
           <div class="callout is-amber">
@@ -5300,7 +5300,7 @@ fn param(key: &amp;str, default_value: f32) -&gt; f32 {
 
           <div class="callout is-amber">
             <span class="callout-title">Limitação atual da engine</span>
-            <p>O relógio padrão de blocos, superfície e estruturas não chega a disparar na versão 0.1.121 (<code>BLK-75</code>). Ele espera um tick múltiplo de 3, mas o sistema que o consulta só roda em ticks que não são. Por isso, nada que use <code>random_tickers</code> nesses três domínios cresce sozinho, nem no <code>core</code>.</p>
+            <p>O relógio padrão de blocos, superfície e estruturas não chega a disparar na versão 0.1.124 (<code>BLK-76</code>). Ele espera um tick múltiplo de 3, mas o sistema que o consulta só roda em ticks que não são. Por isso, nada que use <code>random_tickers</code> nesses três domínios cresce sozinho, nem no <code>core</code>.</p>
           </div>
 
           <p>A solução é registrar relógios próprios com <code>period_ticks: 1</code>. Este arquivo basta para fazer funcionar <strong>todas</strong> as regras em JSON desta página, inclusive as do <code>core</code> e de outros mods:</p>
@@ -5362,12 +5362,12 @@ export_mod!(init);</pre>
 
           <div class="callout is-amber">
             <span class="callout-title">O nome engana</span>
-            <p>Apesar de se chamar intervalo médio em segundos, hoje o valor é descontado a cada visita, e não pelo tempo que passou (<code>BLK-76</code>). Ajuste testando, e não pela conta em segundos.</p>
+            <p>Apesar de se chamar intervalo médio em segundos, hoje o valor é descontado a cada visita, e não pelo tempo que passou (<code>BLK-77</code>). Ajuste testando, e não pela conta em segundos.</p>
           </div>
 
           <div class="callout">
             <span class="callout-title">Planta que não cresce em um lugar específico</span>
-            <p>Se o chão termina exatamente no limite de um chunk (alturas múltiplas de 32), a planta fica sozinha no chunk de cima, que é tratado como vazio (<code>BLK-77</code>). Um bloco sólido qualquer nesse chunk resolve.</p>
+            <p>Se o chão termina exatamente no limite de um chunk (alturas múltiplas de 32), a planta fica sozinha no chunk de cima, que é tratado como vazio (<code>BLK-78</code>). Um bloco sólido qualquer nesse chunk resolve.</p>
           </div>
         </section>
 
@@ -7561,7 +7561,7 @@ export_mod!(init);</pre>
         pages: ['v4-terreno', 'v2-worldgen'] },
       { id: 'relogio-natureza', title: 'Relógio da Natureza', cat: 'Modding & ECS',
         what: 'Nome dado neste guia ao mod que faz os sorteios de crescimento acontecerem.',
-        vox: 'Registra ChunkTickers próprios com period_ticks 1. É necessário na versão 0.1.121, porque os relógios padrão de bloco, superfície e estrutura não disparam (BLK-75).',
+        vox: 'Registra ChunkTickers próprios com period_ticks 1. É necessário na versão 0.1.124, porque os relógios padrão de bloco, superfície e estrutura não disparam (BLK-76).',
         pages: ['v4-vegetacao', 'v2-suite'] }
     ];
 

@@ -165,6 +165,8 @@ pub(crate) fn worker_thread_process(
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
+        #[cfg(debug_assertions)]
+        crate::debug::api::world_queries::service_world_queries(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
         let submitted_full = worker_try_submit_full_batch(
             &shared,
@@ -264,7 +266,15 @@ fn worker_service_frame(
 
     {
         let _zone = vox_tracy::zone_span("mirror_service");
-        if camera_chunk != state.last_mirror_camera_chunk
+        #[cfg(debug_assertions)]
+        let pins_expired = shared
+            .debug_port
+            .mirror_pins
+            .remove_expired(std::time::Instant::now());
+        #[cfg(not(debug_assertions))]
+        let pins_expired = false;
+        if pins_expired
+            || camera_chunk != state.last_mirror_camera_chunk
             || state.world_revision != state.last_mirror_world_revision
         {
             mirror_update_bubble(shared, state, camera_chunk);
@@ -1256,6 +1266,10 @@ fn mirror_update_bubble(
         .copied()
         .filter(|&coord| calculate_squared_distance(camera_chunk, coord) > sim_radius_squared)
         .collect();
+    #[cfg(debug_assertions)]
+    let to_forget = to_forget
+        .into_iter()
+        .filter(|&coord| !shared.debug_port.mirror_pins.contains(coord));
     for coord in to_forget {
         mirror.release_page(coord);
         shared.fluid_bridge.enqueue_dehydrate(coord);
