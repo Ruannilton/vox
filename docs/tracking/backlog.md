@@ -67,7 +67,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-62 | **Nivelamento de lagos com mais de 32.768 células** | Plano de equilíbrio por coluna para corpos grandes, hoje recusados por tamanho |
 | BLK-64 | **Ambientes fechados claros nos níveis sem luz indireta** | Low, Medium e High aplicam a luz ambiente do céu em salas e cavernas sem abertura; reduzir com uma oclusão do céu por voxel ou chunk |
 | BLK-65 | **Granulação da luz indireta reduzida e manchas do Surface Cache** | Em sala fechada com luz indireta, `gi_quality = reduced` mostra granulação e `surface_cache` mostra manchas |
-| BLK-63 | **Corrida em `realloc` no rastreio de RAM** | `TracingGlobalAllocator::realloc` registra a troca depois de liberar o ponteiro antigo, o que pode gerar `untracked_frees = 1` |
 
 *As Etapas 1 (`mob-ai-core`), 2 (`mob-visual-pipeline`) e 3 (`mob-hybrid-animation` — animação híbrida TRS + stop-motion 3D, ponte IA→Animação, listagem e reprodução de animações + texturas Blockbench 5.0 no `Vox Mod Studio` e ABI WASM) de mobs foram concluídas e validadas em `docs/obsidian/especificacoes/mob-ai-core/`, `docs/obsidian/especificacoes/mob-visual-pipeline/` e `docs/obsidian/especificacoes/mob-hybrid-animation/`.*
 

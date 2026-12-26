@@ -10,7 +10,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Próximo passo**: `JRN-12` (medição com e sem `--journal` no PC) e integração à `main`
 - **Bloqueios e achados**:
   - Conferido no PC (RTX 3050): 0 VUIDs com `--journal --validation --full-teardown`; a quebra na beira do lago aparece como entrada, pedido, bloco, água e VRAM.
-  - `untracked_frees ram` sai 1 também sem o journal: é o `BLK-63` (corrida em `realloc`), anterior a esta feature. `vram` e `vram_blocks` ficam em 0.
+  - `untracked_frees ram` saía de 1 a 3, também sem o journal: era a corrida em `TracingGlobalAllocator::realloc` (antigo `BLK-63`), corrigida aqui com teste que falhava antes. `vram` e `vram_blocks` já ficavam em 0.
   - O driver simulado do Linux (llvmpipe) não serve para abrir o jogo: a compilação dos shaders esgota 15 GB de RAM.
 
 ## Regras de Execução
