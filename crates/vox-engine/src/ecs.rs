@@ -13,10 +13,10 @@ use crate::event_handlers::FrameEventActions;
 use crate::events::{EventBus, EventPayload, EventType};
 use crate::gameplay::GameplayManager;
 use crate::mob::{
-    DormantEntityStore, MOB_SPECIES_HERBIVORE_ID, MobRenderProxyBuffer, MobSpawnerState,
-    MobSpeciesCatalog, MobSpeciesId, MobVitals, VoxelReservationTable, dehydrate_mobs_in_chunk,
-    extract_mob_render_proxies_system, hydrate_mobs_in_chunk, mob_locomotion_system,
-    mob_pilot_spawner_system, spawn_mob_with_commands,
+    DormantEntityStore, MOB_SPECIES_HERBIVORE_ID, MobChunkIndex, MobRenderProxyBuffer,
+    MobSpawnerState, MobSpeciesCatalog, MobSpeciesId, MobVitals, VoxelReservationTable,
+    extract_mob_render_proxies_system, mob_locomotion_system, mob_pilot_spawner_system,
+    spawn_mob_with_commands,
 };
 use crate::mob_ai::mob_utility_ai_system;
 use crate::mob_nav::{MobPathfinderQueue, mob_astar_step_system, mob_steering_system};
@@ -806,6 +806,14 @@ impl EcsWorld {
             }
             let mut lifecycle_events = Vec::new();
             voxel_engine.drain_lifecycle_events(&mut lifecycle_events);
+            let has_chunk_unloads = lifecycle_events
+                .iter()
+                .any(|event| matches!(event, WorldLifecycleEvent::ChunkUnloaded { .. }));
+            let mut mob_chunk_index = if has_chunk_unloads {
+                MobChunkIndex::build(&mut self.world)
+            } else {
+                MobChunkIndex::default()
+            };
             for event in lifecycle_events {
                 match event {
                     WorldLifecycleEvent::VoxelEdited {
@@ -820,12 +828,13 @@ impl EcsWorld {
                             && (def.flags & crate::voxel_types::BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY)
                                 != 0
                         {
-                            spawn_block_prefab_entity(
+                            let entity = spawn_block_prefab_entity(
                                 &mut self.world,
                                 world_voxel,
                                 new_block_id,
                                 assets.block_prefabs(new_block_id),
                             );
+                            mob_chunk_index.track(&self.world, entity);
                         }
                         let msg_name = if new_block_id == 0 {
                             vox_mod_abi::MESSAGE_BLOCK_BROKEN
@@ -884,11 +893,13 @@ impl EcsWorld {
                         }
                     }
                     WorldLifecycleEvent::StructureSpawned { instance } => {
-                        spawn_or_hydrate_structure_entity(
+                        if let Some(entity) = spawn_or_hydrate_structure_entity(
                             &mut self.world,
                             instance,
                             assets.structure_prefabs(instance.structure_id),
-                        );
+                        ) {
+                            mob_chunk_index.track(&self.world, entity);
+                        }
                         publish_structure_lifecycle_message(
                             &mut self.world,
                             vox_mod_abi::MESSAGE_STRUCTURE_SPAWNED,
@@ -939,7 +950,7 @@ impl EcsWorld {
                             .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>()
                             .record_chunk_unloaded(coordinate, current_tick);
                         dehydrate_chunk(&mut self.world, coordinate);
-                        dehydrate_mobs_in_chunk(&mut self.world, coordinate);
+                        mob_chunk_index.dehydrate_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
                             chunk_x: coordinate[0],
                             chunk_y: coordinate[1],
@@ -959,8 +970,11 @@ impl EcsWorld {
                             .resource_mut::<crate::chunk_ticker::ChunkTickerRegistry>()
                             .record_chunk_loaded(coordinate, current_tick);
                         hydrate_chunk(&mut self.world, coordinate);
-                        scan_chunk_block_prefabs(&mut self.world, coordinate, assets);
-                        hydrate_mobs_in_chunk(&mut self.world, coordinate);
+                        for entity in scan_chunk_block_prefabs(&mut self.world, coordinate, assets)
+                        {
+                            mob_chunk_index.track(&self.world, entity);
+                        }
+                        mob_chunk_index.hydrate_chunk(&mut self.world, coordinate);
                         let payload = vox_mod_abi::ChunkLifecycleMessage {
                             chunk_x: coordinate[0],
                             chunk_y: coordinate[1],

@@ -95,6 +95,7 @@ impl GpuContext {
         window: &Window,
         frames_in_flight: u32,
         disable_async_compute: bool,
+        validation: bool,
     ) -> Result<Self, VulkanError> {
         let entry = unsafe { ash::Entry::load()? };
 
@@ -110,24 +111,29 @@ impl GpuContext {
             .unwrap_or(false);
 
         let available_layers = unsafe { entry.enumerate_instance_layer_properties()? };
-        let validation_available = !validation_disabled_env
+        let validation_enabled = validation
+            && !validation_disabled_env
             && available_layers.iter().any(|layer| {
                 let name = unsafe { CStr::from_ptr(layer.layer_name.as_ptr()) };
                 name == VALIDATION_LAYER_NAME
             });
 
         let mut enabled_layers: Vec<*const i8> = Vec::new();
-        if validation_available {
+        if validation_enabled {
             enabled_layers.push(VALIDATION_LAYER_NAME.as_ptr());
             info!("Validation layers ativas: [\"VK_LAYER_KHRONOS_validation\"]");
+        } else if validation {
+            warn!(
+                "--validation pedido, mas VK_LAYER_KHRONOS_validation esta ausente ou desabilitada por VK_LOADER_LAYERS_DISABLE"
+            );
         } else {
-            info!("Validation layers desabilitadas ou ausentes");
+            info!("Validation layers desligadas (use --validation para ativar)");
         }
 
         let mut instance_extensions =
             ash_window::enumerate_required_extensions(display_handle.as_raw())?.to_vec();
         instance_extensions.push(ash::ext::debug_utils::NAME.as_ptr());
-        if validation_available {
+        if validation_enabled {
             instance_extensions.push(ash::ext::validation_features::NAME.as_ptr());
         }
 
@@ -158,7 +164,7 @@ impl GpuContext {
             .application_info(&application_info)
             .enabled_layer_names(&enabled_layers)
             .enabled_extension_names(&instance_extensions);
-        if validation_available {
+        if validation_enabled {
             instance_create_info = instance_create_info
                 .push_next(&mut debug_messenger_info)
                 .push_next(&mut validation_features);
@@ -402,7 +408,7 @@ impl GpuContext {
             coarse_timeline,
             async_frame_timeline,
             frames,
-            validation_layers_enabled: validation_available,
+            validation_layers_enabled: validation_enabled,
             device_sampler_anisotropy_supported,
             device_sampler_filter_minmax_supported,
             device_buffer_device_address_supported,

@@ -11,6 +11,7 @@ pub struct CliOptions {
     pub full_teardown: bool,
     pub disable_async_compute: bool,
     pub validate_surface_readback: bool,
+    pub validation: bool,
     pub config_path: Option<PathBuf>,
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
@@ -26,6 +27,7 @@ impl Default for CliOptions {
             full_teardown: false,
             disable_async_compute: false,
             validate_surface_readback: false,
+            validation: false,
             config_path: None,
             pack_path_override: None,
             conflicting_record_flags: false,
@@ -79,6 +81,9 @@ impl CliOptions {
                 "--no-async-compute" | "--disable-async-compute" => {
                     options.disable_async_compute = true;
                 }
+                "--validation" => {
+                    options.validation = true;
+                }
                 "--validate-surface-readback" => {
                     options.validate_surface_readback = true;
                 }
@@ -127,6 +132,7 @@ mod tests {
             "--exit-after-replay",
             "--full-teardown",
             "--no-async-compute",
+            "--validation",
             "--config",
             "custom.ini",
             "--pack",
@@ -143,11 +149,19 @@ mod tests {
         assert!(parsed.exit_after_replay);
         assert!(parsed.full_teardown);
         assert!(parsed.disable_async_compute);
+        assert!(parsed.validation);
         assert_eq!(parsed.config_path, Some(PathBuf::from("custom.ini")));
         assert_eq!(
             parsed.pack_path_override,
             Some(PathBuf::from("custom.vpack"))
         );
+    }
+
+    #[test]
+    fn cli_keeps_validation_off_by_default() {
+        let parsed = CliOptions::parse_from_args(Vec::<String>::new()).expect("parse vazio");
+        assert!(!parsed.validation);
+        assert!(!parsed.validate_surface_readback);
     }
 
     #[test]

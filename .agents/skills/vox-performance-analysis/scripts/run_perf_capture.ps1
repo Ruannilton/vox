@@ -198,6 +198,9 @@ try {
         "--exit-after-replay",
         "--no-record"
     )
+    if (-not $DisableValidation) {
+        $applicationArguments += "--validation"
+    }
     Write-Output "[PERF] Executando vox_tracy.exe com --config $resolvedConfigPath --replay $resolvedReplayPath..."
     $applicationProcess = Start-Process -FilePath $voxTracyExecutable `
         -ArgumentList $applicationArguments `

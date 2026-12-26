@@ -3,6 +3,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 
 use thiserror::Error;
 use tracing::info;
@@ -27,13 +29,57 @@ const ENGINE_WORLDGEN_BASE_FILES: &[&str] = &[
     "lib/FastNoiseLite.slang",
 ];
 
+const WORLDGEN_ENTRY_POINT_COUNT: usize = WorldgenEntryPoint::ALL.len();
+
+static LINK_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorldgenEntryPoint {
+    Columns2d,
+    GenerateVoxels,
+    LodGenerate,
+    ProbeColumns,
+}
+
+impl WorldgenEntryPoint {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Columns2d,
+        Self::GenerateVoxels,
+        Self::LodGenerate,
+        Self::ProbeColumns,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Columns2d => "worldgen_columns_2d",
+            Self::GenerateVoxels => "generate_voxels",
+            Self::LodGenerate => "lod_generate",
+            Self::ProbeColumns => "probe_worldgen_columns",
+        }
+    }
+
+    fn source_file(self) -> &'static str {
+        match self {
+            Self::Columns2d | Self::GenerateVoxels => "worldgen_chunk.slang",
+            Self::LodGenerate => "worldgen_lod.slang",
+            Self::ProbeColumns => "worldgen_probe.slang",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldgenLinkOutput {
-    pub spirv_bytes: Vec<u8>,
+    spirv_modules: [Vec<u8>; WORLDGEN_ENTRY_POINT_COUNT],
     pub biome_generator_ids: Vec<u32>,
     pub cache_hit: bool,
     pub content_hash: u64,
     pub has_dynamic_dispatch: bool,
+}
+
+impl WorldgenLinkOutput {
+    pub(crate) fn spirv(&self, entry_point: WorldgenEntryPoint) -> &[u8] {
+        &self.spirv_modules[entry_point as usize]
+    }
 }
 
 #[derive(Debug, Error)]
@@ -91,18 +137,33 @@ pub fn link_worldgen_shaders(
     )?;
 
     let cache_dir = shader_dir.join("cache").join("worldgen");
-    let cache_path = cache_dir.join(format!("worldgen_{:016x}.spv", content_hash));
-    if let Ok(cached_bytes) = fs::read(&cache_path)
-        && validate_worldgen_spirv(&cached_bytes).is_ok()
-    {
+    let cache_paths = WorldgenEntryPoint::ALL.map(|entry_point| {
+        cache_dir.join(format!(
+            "worldgen_{:016x}_{}.spv",
+            content_hash,
+            entry_point.name()
+        ))
+    });
+    let mut spirv_modules: [Vec<u8>; WORLDGEN_ENTRY_POINT_COUNT] = Default::default();
+    let mut missing_entry_points = Vec::new();
+    for entry_point in WorldgenEntryPoint::ALL {
+        match fs::read(&cache_paths[entry_point as usize]) {
+            Ok(cached_bytes) if validate_worldgen_spirv(&cached_bytes, entry_point).is_ok() => {
+                spirv_modules[entry_point as usize] = cached_bytes;
+            }
+            _ => missing_entry_points.push(entry_point),
+        }
+    }
+    if missing_entry_points.is_empty() {
         info!(
-            "Slang worldgen cache HIT: '{}' ({} bytes, dynamic_dispatch={})",
-            cache_path.display(),
-            cached_bytes.len(),
+            "Slang worldgen cache HIT: '{}' (hash={:016x}, {} bytes, dynamic_dispatch={})",
+            cache_dir.display(),
+            content_hash,
+            spirv_modules.iter().map(Vec::len).sum::<usize>(),
             has_dynamic_dispatch
         );
         return Ok(WorldgenLinkOutput {
-            spirv_bytes: cached_bytes,
+            spirv_modules,
             biome_generator_ids,
             cache_hit: true,
             content_hash,
@@ -111,111 +172,63 @@ pub fn link_worldgen_shaders(
     }
 
     let work_dir = env::temp_dir().join(format!(
-        "vox_slang_link_{}_{:016x}",
+        "vox_slang_link_{}_{}_{:016x}",
         std::process::id(),
+        LINK_SEQUENCE.fetch_add(1, Ordering::Relaxed),
         content_hash
     ));
-    let _ = fs::remove_dir_all(&work_dir);
-    fs::create_dir_all(&work_dir)?;
-
-    let mut config_source = String::from("import worldgen_api;\n");
-    for module in &assets.worldgen_modules {
-        let mod_file = work_dir.join(format!("{}.slang", module.module_name));
-        fs::write(&mod_file, module.slang_source.as_bytes())?;
-        config_source.push_str(&format!("import {};\n", module.module_name));
-    }
-    config_source.push_str(&format!(
-        "\nexport struct ActiveWorldPipeline : IWorldPipeline = {};\n",
-        pipeline_struct
-    ));
-    config_source.push_str(&format!(
-        "export static const bool HAS_DYNAMIC_BIOME_DISPATCH = {};\n",
-        if has_dynamic_dispatch {
-            "true"
-        } else {
-            "false"
-        }
-    ));
-    config_source.push_str(&format!(
-        "export struct SingleBiomeGenerator : IBiomeGenerator = {};\n",
-        single_generator
-    ));
-
-    let config_file = work_dir.join("worldgen_link_config.slang");
-    fs::write(&config_file, config_source.as_bytes())?;
-    let output_spv = work_dir.join("worldgen_linked.spv");
-
-    let mut command = Command::new(&slangc_path);
-    command
-        .arg(base_shader_dir.join("worldgen_chunk.slang"))
-        .arg(base_shader_dir.join("worldgen_lod.slang"))
-        .arg(base_shader_dir.join("worldgen_probe.slang"))
-        .arg(&config_file)
-        .arg("-I")
-        .arg(&base_shader_dir)
-        .arg("-I")
-        .arg(&work_dir)
-        .arg("-target")
-        .arg("spirv")
-        .arg("-profile")
-        .arg("spirv_1_6");
-    if shader_debug {
-        command.arg("-g2").arg("-O0");
+    let conformances: &[String] = if has_dynamic_dispatch {
+        &unique_generators
     } else {
-        command.arg("-O3");
-    }
-    command
-        .arg("-emit-spirv-directly")
-        .arg("-entry")
-        .arg("worldgen_columns_2d")
-        .arg("-entry")
-        .arg("generate_voxels")
-        .arg("-entry")
-        .arg("lod_generate")
-        .arg("-entry")
-        .arg("probe_worldgen_columns");
-
-    if has_dynamic_dispatch {
-        for (conformance_id, struct_name) in unique_generators.iter().enumerate() {
-            command.arg("-conformance").arg(format!(
-                "{}:IBiomeGenerator={}",
-                struct_name, conformance_id
-            ));
-        }
-    }
-    command.arg("-o").arg(&output_spv);
-
-    let output = command.output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(SlangLinkError::CompileFailed(format!(
-            "{}{}",
-            stdout, stderr
-        )));
-    }
-
-    let spirv_bytes = fs::read(&output_spv)?;
+        &[]
+    };
+    let config_source = build_link_config(
+        assets,
+        pipeline_struct,
+        &single_generator,
+        has_dynamic_dispatch,
+    );
+    let compiled = compile_entry_points(
+        &slangc_path,
+        &base_shader_dir,
+        &work_dir,
+        assets,
+        &config_source,
+        shader_debug,
+        conformances,
+        &missing_entry_points,
+    );
     let _ = fs::remove_dir_all(&work_dir);
 
-    validate_worldgen_spirv(&spirv_bytes)?;
+    for (entry_point, spirv_bytes) in compiled? {
+        validate_worldgen_spirv(&spirv_bytes, entry_point).map_err(|error| {
+            SlangLinkError::ReflectionFailed(format!("{}: {}", entry_point.name(), error))
+        })?;
+        spirv_modules[entry_point as usize] = spirv_bytes;
+    }
 
     if fs::create_dir_all(&cache_dir).is_ok() {
-        let _ = fs::write(&cache_path, &spirv_bytes);
+        for &entry_point in &missing_entry_points {
+            write_cache_file(
+                &cache_paths[entry_point as usize],
+                &spirv_modules[entry_point as usize],
+            );
+        }
     }
 
     info!(
-        "Slang worldgen linkado: {} modulos, {} geradores (dynamic_dispatch={}), {} bytes -> '{}'",
+        "Slang worldgen linkado: {} modulos, {} geradores (dynamic_dispatch={}), {} de {} pontos de entrada compilados, {} bytes -> '{}'",
         assets.worldgen_modules.len(),
         unique_generators.len(),
         has_dynamic_dispatch,
-        spirv_bytes.len(),
-        cache_path.display()
+        missing_entry_points.len(),
+        WORLDGEN_ENTRY_POINT_COUNT,
+        spirv_modules.iter().map(Vec::len).sum::<usize>(),
+        cache_dir.display()
     );
 
     Ok(WorldgenLinkOutput {
-        spirv_bytes,
+        spirv_modules,
         biome_generator_ids,
         cache_hit: false,
         content_hash,
@@ -260,6 +273,156 @@ fn resolve_conformance_table(
         ids.push(id);
     }
     (unique, ids)
+}
+
+fn build_link_config(
+    assets: &VoxelAssets,
+    pipeline_struct: &str,
+    single_generator: &str,
+    has_dynamic_dispatch: bool,
+) -> String {
+    let mut config_source = String::from("import worldgen_api;\n");
+    for module in &assets.worldgen_modules {
+        config_source.push_str(&format!("import {};\n", module.module_name));
+    }
+    config_source.push_str(&format!(
+        "\nexport struct ActiveWorldPipeline : IWorldPipeline = {};\n",
+        pipeline_struct
+    ));
+    config_source.push_str(&format!(
+        "export static const bool HAS_DYNAMIC_BIOME_DISPATCH = {};\n",
+        has_dynamic_dispatch
+    ));
+    config_source.push_str(&format!(
+        "export struct SingleBiomeGenerator : IBiomeGenerator = {};\n",
+        single_generator
+    ));
+    config_source
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_entry_points(
+    slangc_path: &Path,
+    base_shader_dir: &Path,
+    work_dir: &Path,
+    assets: &VoxelAssets,
+    config_source: &str,
+    shader_debug: bool,
+    conformances: &[String],
+    entry_points: &[WorldgenEntryPoint],
+) -> Result<Vec<(WorldgenEntryPoint, Vec<u8>)>, SlangLinkError> {
+    let _ = fs::remove_dir_all(work_dir);
+    fs::create_dir_all(work_dir)?;
+    for module in &assets.worldgen_modules {
+        let module_file = work_dir.join(format!("{}.slang", module.module_name));
+        fs::write(&module_file, module.slang_source.as_bytes())?;
+    }
+    let config_file = work_dir.join("worldgen_link_config.slang");
+    fs::write(&config_file, config_source.as_bytes())?;
+
+    let results: Vec<Result<(WorldgenEntryPoint, Vec<u8>), String>> = thread::scope(|scope| {
+        let handles: Vec<_> = entry_points
+            .iter()
+            .map(|&entry_point| {
+                let config_file = &config_file;
+                scope.spawn(move || {
+                    compile_entry_point(
+                        slangc_path,
+                        base_shader_dir,
+                        work_dir,
+                        config_file,
+                        shader_debug,
+                        conformances,
+                        entry_point,
+                    )
+                    .map(|spirv_bytes| (entry_point, spirv_bytes))
+                    .map_err(|message| {
+                        format!("ponto de entrada '{}':\n{}", entry_point.name(), message)
+                    })
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+            })
+            .collect()
+    });
+
+    let mut compiled = Vec::with_capacity(results.len());
+    let mut failures = Vec::new();
+    for result in results {
+        match result {
+            Ok(module) => compiled.push(module),
+            Err(message) => failures.push(message),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(SlangLinkError::CompileFailed(failures.join("\n")));
+    }
+    Ok(compiled)
+}
+
+fn compile_entry_point(
+    slangc_path: &Path,
+    base_shader_dir: &Path,
+    work_dir: &Path,
+    config_file: &Path,
+    shader_debug: bool,
+    conformances: &[String],
+    entry_point: WorldgenEntryPoint,
+) -> Result<Vec<u8>, String> {
+    let output_spv = work_dir.join(format!("{}.spv", entry_point.name()));
+    let mut command = Command::new(slangc_path);
+    command
+        .arg(base_shader_dir.join(entry_point.source_file()))
+        .arg(config_file)
+        .arg("-I")
+        .arg(base_shader_dir)
+        .arg("-I")
+        .arg(work_dir)
+        .arg("-target")
+        .arg("spirv")
+        .arg("-profile")
+        .arg("spirv_1_6")
+        .args(optimization_flags(shader_debug))
+        .arg("-emit-spirv-directly")
+        .arg("-fvk-use-entrypoint-name")
+        .arg("-entry")
+        .arg(entry_point.name());
+    for (conformance_id, struct_name) in conformances.iter().enumerate() {
+        command.arg("-conformance").arg(format!(
+            "{}:IBiomeGenerator={}",
+            struct_name, conformance_id
+        ));
+    }
+    command.arg("-o").arg(&output_spv);
+
+    let output = command.output().map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    fs::read(&output_spv).map_err(|error| error.to_string())
+}
+
+fn write_cache_file(cache_path: &Path, spirv_bytes: &[u8]) {
+    let temporary_path = cache_path.with_extension(format!(
+        "tmp_{}_{}",
+        std::process::id(),
+        LINK_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    if fs::write(&temporary_path, spirv_bytes).is_err()
+        || fs::rename(&temporary_path, cache_path).is_err()
+    {
+        let _ = fs::remove_file(&temporary_path);
+    }
 }
 
 fn resolve_base_shader_dir(shader_dir: &Path) -> Result<PathBuf, SlangLinkError> {
@@ -317,6 +480,14 @@ fn shader_debug_enabled() -> bool {
         .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
+fn optimization_flags(shader_debug: bool) -> &'static [&'static str] {
+    if shader_debug {
+        &["-g2", "-O0"]
+    } else {
+        &["-O1"]
+    }
+}
+
 fn compute_link_hash(
     slangc_version: &str,
     shader_debug: bool,
@@ -328,11 +499,8 @@ fn compute_link_hash(
     let mut payload = Vec::with_capacity(64 * 1024);
     payload.extend_from_slice(slangc_version.as_bytes());
     payload.push(0);
-    payload.extend_from_slice(if shader_debug {
-        b"shader_opt:g2-O0"
-    } else {
-        b"shader_opt:O3"
-    });
+    payload.extend_from_slice(b"shader_opt:");
+    payload.extend_from_slice(optimization_flags(shader_debug).concat().as_bytes());
     payload.push(0);
     payload.extend_from_slice(pipeline_struct.as_bytes());
     payload.push(0);
@@ -354,9 +522,19 @@ fn compute_link_hash(
     Ok(fnv1a_64(&payload))
 }
 
-fn validate_worldgen_spirv(spirv_bytes: &[u8]) -> Result<(), SlangLinkError> {
+fn validate_worldgen_spirv(
+    spirv_bytes: &[u8],
+    entry_point: WorldgenEntryPoint,
+) -> Result<(), SlangLinkError> {
     let summary = reflect_spirv(spirv_bytes)
         .map_err(|err| SlangLinkError::ReflectionFailed(err.to_string()))?;
+    if summary.entry_point_names != [entry_point.name()] {
+        return Err(SlangLinkError::ReflectionFailed(format!(
+            "pontos de entrada {:?}, esperado '{}'",
+            summary.entry_point_names,
+            entry_point.name()
+        )));
+    }
     for binding in &summary.bindings {
         if binding.set != 0 || (binding.binding as usize) >= DESCRIPTOR_SET_BINDING_COUNT {
             return Err(SlangLinkError::ReflectionFailed(format!(
@@ -432,9 +610,25 @@ mod tests {
     }
 
     #[test]
-    fn link_core_worldgen_single_generator_and_cache_hit() {
+    fn module_with_unexpected_entry_point_name_is_rejected() {
+        let test_dir = isolated_shader_dir("entry_name");
+        let linked = link_worldgen_shaders(&test_dir, &core_worldgen_assets()).expect("link");
+        let columns = linked.spirv(WorldgenEntryPoint::Columns2d);
+        assert!(validate_worldgen_spirv(columns, WorldgenEntryPoint::Columns2d).is_ok());
+        assert!(validate_worldgen_spirv(columns, WorldgenEntryPoint::LodGenerate).is_err());
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    fn assert_every_module_valid(linked: &WorldgenLinkOutput) {
+        for entry_point in WorldgenEntryPoint::ALL {
+            assert_spirv_val(linked.spirv(entry_point));
+        }
+    }
+
+    fn isolated_shader_dir(label: &str) -> PathBuf {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let test_dir = env::temp_dir().join(format!("vox_wg_cache_test_{}", std::process::id()));
+        let test_dir =
+            env::temp_dir().join(format!("vox_wg_{}_test_{}", label, std::process::id()));
         let _ = fs::remove_dir_all(&test_dir);
         fs::create_dir_all(&test_dir).unwrap();
         let shaders_dst = test_dir.join("shaders");
@@ -443,18 +637,70 @@ mod tests {
         for rel in ENGINE_WORLDGEN_BASE_FILES {
             fs::copy(shaders_src.join(rel), shaders_dst.join(rel)).unwrap();
         }
+        test_dir
+    }
 
+    #[test]
+    fn link_core_worldgen_single_generator_and_cache_hit() {
+        let test_dir = isolated_shader_dir("cache");
         let assets = core_worldgen_assets();
         let first = link_worldgen_shaders(&test_dir, &assets).expect("link core worldgen");
         assert!(!first.cache_hit);
         assert!(!first.has_dynamic_dispatch);
         assert_eq!(first.biome_generator_ids, vec![0, 0]);
-        assert_spirv_val(&first.spirv_bytes);
+        assert_every_module_valid(&first);
 
         let second = link_worldgen_shaders(&test_dir, &assets).expect("cache hit");
         assert!(second.cache_hit);
         assert_eq!(first.content_hash, second.content_hash);
-        assert_eq!(first.spirv_bytes, second.spirv_bytes);
+        assert_eq!(first.spirv_modules, second.spirv_modules);
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn link_recompiles_only_the_missing_entry_point() {
+        let test_dir = isolated_shader_dir("partial_cache");
+        let assets = core_worldgen_assets();
+        let first = link_worldgen_shaders(&test_dir, &assets).expect("link core worldgen");
+
+        let cache_dir = test_dir.join("cache").join("worldgen");
+        let cache_path = |entry_point: WorldgenEntryPoint| {
+            cache_dir.join(format!(
+                "worldgen_{:016x}_{}.spv",
+                first.content_hash,
+                entry_point.name()
+            ))
+        };
+        let modified_at = |entry_point: WorldgenEntryPoint| {
+            fs::metadata(cache_path(entry_point))
+                .and_then(|metadata| metadata.modified())
+                .expect("arquivo de cache")
+        };
+        let untouched_before = modified_at(WorldgenEntryPoint::Columns2d);
+        fs::remove_file(cache_path(WorldgenEntryPoint::LodGenerate)).unwrap();
+
+        let second = link_worldgen_shaders(&test_dir, &assets).expect("relink parcial");
+        assert!(!second.cache_hit);
+        assert_eq!(first.spirv_modules, second.spirv_modules);
+        assert_eq!(untouched_before, modified_at(WorldgenEntryPoint::Columns2d));
+        assert!(cache_path(WorldgenEntryPoint::LodGenerate).is_file());
+        assert_eq!(fs::read_dir(&cache_dir).unwrap().count(), 4);
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn link_failure_names_the_entry_point() {
+        let test_dir = isolated_shader_dir("failure");
+        let mut assets = core_worldgen_assets();
+        assets.worldgen_config.pipeline_name = "test:MissingPipeline".to_owned();
+
+        let error = link_worldgen_shaders(&test_dir, &assets).expect_err("pipeline inexistente");
+        let message = error.to_string();
+        assert!(matches!(error, SlangLinkError::CompileFailed(_)));
+        assert!(message.contains("generate_voxels"), "{message}");
+        assert!(message.contains("MissingPipeline"), "{message}");
 
         let _ = fs::remove_dir_all(&test_dir);
     }
@@ -497,7 +743,7 @@ public struct TestPlateauBiomeGen : IBiomeGenerator {
             .expect("link custom biome generator");
         assert!(linked.has_dynamic_dispatch);
         assert_eq!(linked.biome_generator_ids, vec![0, 1]);
-        assert_spirv_val(&linked.spirv_bytes);
+        assert_every_module_valid(&linked);
     }
 
     #[test]
@@ -527,6 +773,6 @@ public struct TestFlatPipeline : IWorldPipeline {
         let linked = link_worldgen_shaders(&repo_root.join("src/assets/shaders"), &assets)
             .expect("link custom pipeline override");
         assert!(!linked.has_dynamic_dispatch);
-        assert_spirv_val(&linked.spirv_bytes);
+        assert_every_module_valid(&linked);
     }
 }

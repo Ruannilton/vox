@@ -1,3 +1,4 @@
+use rspirv_reflect::rspirv::dr::Operand;
 use rspirv_reflect::{DescriptorType, Reflection};
 use thiserror::Error;
 
@@ -16,6 +17,7 @@ pub struct ReflectedBinding {
 pub struct SpirvReflectionSummary {
     pub bindings: Vec<ReflectedBinding>,
     pub push_constant_size: u32,
+    pub entry_point_names: Vec<String>,
 }
 
 #[derive(Debug, Error)]
@@ -51,9 +53,21 @@ pub fn reflect_spirv(spirv_bytes: &[u8]) -> Result<SpirvReflectionSummary, Refle
         .map(|range| range.size)
         .unwrap_or(0);
 
+    let entry_point_names = reflection
+        .0
+        .entry_points
+        .iter()
+        .flat_map(|instruction| &instruction.operands)
+        .filter_map(|operand| match operand {
+            Operand::LiteralString(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+
     Ok(SpirvReflectionSummary {
         bindings,
         push_constant_size,
+        entry_point_names,
     })
 }
 
