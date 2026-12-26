@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `LLO-07` (validar no Windows com o jogo real e documentar)
-- **Bloqueios e achados**: telas conferidas na nuvem com Wine e um `vox.exe` falso que registra os argumentos; o jogo real nas duas builds e a cópia entre discos de verdade ficam para o PC. `launcher_pack_keeps_block_ids_across_builds` falha quando `bin/vox-pack` é antigo (sem `--previous-idmap`).
+- **Próximo passo**: `LLO-07` (validar no Windows com o jogo real; a documentação está pronta)
+- **Bloqueios e achados**: telas conferidas na nuvem com Wine e um `vox.exe` falso que registra os argumentos; o jogo real nas duas builds e a cópia entre discos de verdade ficam para o PC. `launcher_pack_keeps_block_ids_across_builds` falha quando `bin/vox-pack` é antigo (sem `--previous-idmap`); recompilado, passa. Fechar o launcher durante a mudança dos mundos pode deixá-los na pasta nova com o perfil ainda apontando para a antiga: basta escolher a pasta nova.
 
 ## Regras de Execução
 
