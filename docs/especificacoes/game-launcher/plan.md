@@ -8,8 +8,8 @@ Entregar o **Vox Launcher**: o jogador cria perfis, escolhe os mods e as configu
 
 - **Perfis**: criar, renomear, duplicar e excluir. Cada perfil guarda seus mods, a ordem deles, suas configurações e seu pacote.
 - **Montagem do `.vpack`**: automática ao jogar quando algo mudou, ou pelo botão `Montar pacote`, com erros visíveis na tela.
-- **Configurações do jogo por perfil**: presets de qualidade, opções básicas e avançadas, com a mesma validação do jogo.
-- **Mods**: listar, importar, remover e inspecionar arquivos `.vmod`.
+- **Configurações do jogo por perfil**: presets de qualidade, opções básicas e avançadas, com a mesma validação do jogo e indicação visual de quanto cada uma exige do computador.
+- **Mods**: listar, importar, remover e inspecionar arquivos `.vmod`. A biblioteca aceita várias versões do mesmo mod; cada perfil, e portanto cada `.vpack`, usa só uma.
 - **Criar mod**: abre o Vox Mod Studio com um mod novo e exportação direcionada à biblioteca do launcher.
 - **Comando `vox launcher`**: compila e abre tudo. `vox run` continua igual.
 
@@ -19,7 +19,7 @@ Vai para `docs/tracking/backlog.md` ao concluir:
 
 - Instalador e distribuição para jogadores, incluindo `slangc` e as ferramentas que o Mod Studio usa para compilar scripts.
 - Baixar ou atualizar mods pela internet.
-- Várias versões do mesmo mod instaladas ao mesmo tempo.
+- Ajustar a estimativa de GPU e CPU ao computador do jogador com medições feitas durante o jogo.
 - Seed do mundo por perfil (hoje a seed vem do pacote).
 - Mundos salvos (`BLK-22`). Quando existirem, a montagem deve usar `--previous-idmap` para não trocar os IDs dos blocos.
 - Recarregar mods com o jogo aberto (`BLK-17`).
@@ -45,7 +45,7 @@ O launcher é um processo separado. Ele executa `vox-pack.exe`, `vox.exe` e `vox
 
 ```
 bin/
-  mods/<id>.vmod             biblioteca, uma versão por id
+  mods/<id>-<versão>.vmod    biblioteca, várias versões por id
   profiles/<slug>/
     profile.json             nome e mods, em ordem
     vox.ini                  configurações do perfil
@@ -61,18 +61,22 @@ bin/
   "name": "Sobrevivência",
   "record_events": false,
   "mods": [
-    { "id": "core", "enabled": true },
-    { "id": "minecraft", "enabled": true }
+    { "id": "core", "version": "1.0.0", "enabled": true },
+    { "id": "minecraft", "version": "0.1.0", "enabled": true }
   ]
 }
 ```
 
+- O mod é identificado por id e versão lidos do cabeçalho do `.vmod`, não pelo nome do arquivo; `bin/mods/core.vmod`, gerado por `vox run`, continua válido.
 - Toda gravação usa arquivo temporário e `rename`.
 - `LauncherPaths` recebe a raiz por parâmetro, para os testes usarem uma pasta temporária.
 - Na primeira abertura, cria o perfil `Padrão` com `core` e uma cópia de `bin/vox.ini`, se existir.
 
 ### Mods do perfil
 
+- `profile.json` tem no máximo uma entrada por id; id repetido é erro de leitura. Escolher outra versão substitui a atual e mantém a posição na lista.
+- Uma versão nova na biblioteca não muda os perfis sozinha: a tela avisa e o jogador troca. Se a versão escolhida foi removida, o perfil mostra o problema e não monta até outra ser escolhida.
+- As dependências do `mod.json` não têm versão. Ao ativar uma dependência, o launcher mantém a versão já escolhida no perfil ou usa a mais recente instalada.
 - `core` fica sempre ativo e em primeiro lugar, sem opção de desativar.
 - Ativar um mod ativa as dependências instaladas e lista as que faltam. Desativar avisa quais mods dependem dele.
 - A ordem é a do jogador, ajustada para que cada dependência venha antes de quem a usa. Ciclo é erro. O `vox-pack` só confere se a dependência está presente, então a ordem é responsabilidade do launcher.
@@ -87,7 +91,7 @@ bin/
 | `Montando` | Montagem em andamento |
 | `Erro` | A última montagem falhou; a mensagem fica visível |
 
-1. Impressão digital: ids em ordem, `payload_crc32` e tamanho de cada `.vmod`, e hash do `vox-pack.exe`.
+1. Impressão digital: ids e versões em ordem, `payload_crc32` e tamanho de cada `.vmod`, e hash do `vox-pack.exe`.
 2. `vox-pack --mods <lista.json> -o <temporário> --idmap-out <temporário>`.
 3. `vox.exe --check-content --config <vox.ini> --pack <temporário>`: sem janela nem GPU, carrega configuração e pacote, compila a geração de mundo em Slang e os módulos WASM ECS para os caches que o jogo usa, e sai com `0` ou `1`.
 4. Com sucesso, os temporários substituem os arquivos do perfil e `build.json` é gravado. Com falha, o pacote anterior permanece e a saída de erro aparece na tela.
@@ -122,7 +126,31 @@ pub enum SettingKind {
 - A tela é gerada a partir do catálogo: uma configuração nova é um descritor novo.
 - Os presets vêm de `RenderQualityPreset`. Quando nenhum corresponde, a tela mostra `Personalizado`.
 - Regras entre campos (por exemplo, `vision <= generation < unload`) usam `Config::parse_from_str`. Valor inválido não é gravado.
-- O limite de memória da placa só é conhecido pelo jogo; a tela mostra a estimativa de `provisioned_device_bytes`.
+
+### Consumo das configurações
+
+```rust
+pub struct ResourceEstimate {
+    pub video_memory_bytes: u64,
+    pub graphics_milliseconds: Option<f32>,
+    pub processor_milliseconds: Option<f32>,
+}
+
+pub fn estimate_resources(configuration: &Config, costs: &CostTable) -> ResourceEstimate;
+```
+
+| Recurso | Origem | Comparação na tela |
+| --- | --- | --- |
+| Memória de vídeo | `provisioned_device_bytes`, calculado da configuração | Memória da placa do jogador, lida por DXGI, com a mesma margem de 10% do jogo |
+| GPU e CPU | `CostTable`: milissegundos medidos com Tracy para cada valor de cada opção | Tempo de um quadro a 60 FPS (16,7 ms) na máquina de referência |
+
+- `CostTable` é um arquivo de dados em `crates/vox-config/`, com placa, processador, resolução e versão da engine usados na medição. As medições de iluminação vêm da thread de otimização da engine; as demais opções são medidas na `GLN-17`.
+- **Por opção**: a linha mostra um medidor de 3 níveis (`Leve`, `Médio`, `Pesado`) e o recurso mais afetado. O custo é a diferença entre a configuração atual e a mesma configuração com o valor mais barato da opção, então uma opção sem efeito aparece como `Sem custo`.
+- **No total**: o inspetor mostra barras de memória de vídeo, GPU e CPU. Ao mudar um valor, a barra mostra a diferença em relação ao que está salvo no perfil.
+- **Níveis**: `Leve` abaixo de 5% do recurso, `Médio` de 5% a 15%, `Pesado` acima de 15%. Os limites ficam em `CostTable`. Vale o recurso mais afetado.
+- **Cor**: o nível sempre aparece escrito. Barra `ok` até 70%, `accent` até 90% e `danger` acima disso.
+- Opção sem medição mostra `Sem medição`, nunca um valor inventado.
+- GPU e CPU são estimativas da máquina de referência e a tela identifica essa máquina. A memória de vídeo é comparada com a placa do próprio jogador.
 
 ### Telas
 
@@ -133,12 +161,12 @@ Seguem `tools/vox-mod-studio/AGENTS.md`: mesmo tema, medidas, componentes e um b
 | `TopBar` | Abas, estado do pacote e botão primário `Jogar` | Abas e botão primário `Criar mod` |
 | Navegação | Lista de perfis; criar no `+`; renomear, duplicar e excluir no menu de contexto | Lista de mods com filtro, `Importar…` e atualizar |
 | Workspace | `Mods do perfil` ou `Configurações` (`Segmented`) | Conteúdo do mod, com busca |
-| Inspetor | Mods ativos, qualidade, estado do pacote, `Montar pacote` e problemas | Id, versão, dependências, perfis que o usam, `Adicionar a um perfil…`, `Abrir no Mod Studio` e `Remover` |
+| Inspetor | Mods ativos, qualidade, estado do pacote, `Montar pacote`, problemas e, em `Configurações`, o consumo total | Id, versão, dependências, perfis que o usam, `Adicionar a um perfil…`, `Abrir no Mod Studio` e `Remover` |
 
-- **Mods do perfil**: mostra todos os mods instalados, com checkbox e ordem. `Importar mod…` também instala por aqui.
+- **Mods do perfil**: mostra todos os mods instalados, uma linha por id, com checkbox, seletor de versão e ordem. `Importar mod…` também instala por aqui.
 - **Inspeção**: agrupa as entradas por `VmodEntryKind`, com contagem e nomes, sem código específico por formato. Um `.vmod` ilegível ou incompatível aparece com o motivo.
-- **Importar**: valida com `vmod_decode`. Com id repetido, mostra as duas versões e pede para substituir.
-- **Remover**: avisa quais perfis usam o mod antes de confirmar.
+- **Importar**: valida com `vmod_decode`. Versão nova de um mod instalado entra ao lado das outras. Mesmo id e mesma versão com conteúdo diferente pede confirmação para substituir.
+- **Remover**: remove uma versão e avisa antes quais perfis a usam.
 - **Criar mod**: `vox-mod-studio --new --library <bin/mods>`. A biblioteca é relida quando a janela volta ao foco e pelo botão de atualizar.
 
 ### Invariantes
@@ -153,7 +181,7 @@ Seguem `tools/vox-mod-studio/AGENTS.md`: mesmo tema, medidas, componentes e um b
 A Fase 1 pode começar já. As Fases 2 e 3 dependem de trabalhos em andamento em outras branches.
 
 - **Fase 1 — Núcleo (`GLN-01`..`GLN-04`)**: biblioteca, perfis, dependências e montagem, com testes no Linux.
-- **Fase 2 — Jogo (`GLN-05`..`GLN-08`)**: `vox-config`, catálogo, `--check-content` e código de saída. Depois que a branch de otimização da engine entrar na `main`, porque ela altera a iluminação e a compilação Slang.
+- **Fase 2 — Jogo (`GLN-05`..`GLN-08`, `GLN-17`)**: `vox-config`, catálogo, custo das opções, `--check-content` e código de saída. Depois que a branch de otimização da engine entrar na `main`, porque ela altera a iluminação e a compilação Slang.
 - **Fase 3 — Interface (`GLN-09`..`GLN-13`)**: componentes compartilhados e telas. Depois do PR 4 (Wave Function Collapse), que altera o Mod Studio e o `.vpack`.
 - **Fase 4 — Integração (`GLN-14`..`GLN-16`)**: argumentos do Mod Studio, comando `vox launcher`, validação no Windows e documentação.
 
@@ -161,8 +189,10 @@ A Fase 1 pode começar já. As Fases 2 e 3 dependem de trabalhos em andamento em
 
 1. `vox test` e `vox test --tracy` verdes, com 0 warnings.
 2. Dois perfis com mods e configurações diferentes abrem o jogo, cada um com o seu conteúdo.
-3. Mudar um mod, a seleção ou a ordem deixa o perfil `Desatualizado`; `Jogar` remonta sozinho.
+3. Mudar um mod, sua versão, a seleção ou a ordem deixa o perfil `Desatualizado`; `Jogar` remonta sozinho.
 4. Um mod com erro mostra a mensagem no launcher e não apaga o último pacote que funcionava.
 5. Uma configuração salva dentro do jogo aparece no perfil.
 6. Um mod criado no Mod Studio e exportado aparece na lista sem reiniciar o launcher.
-7. Engine com `0 VUIDs` e `untracked_frees = 0`, sem regressão de frame time na captura Tracy.
+7. Dois perfis usam versões diferentes do mesmo mod; nenhum perfil aceita duas versões do mesmo id.
+8. Mudar uma opção atualiza na hora o medidor da linha e as barras de consumo.
+9. Engine com `0 VUIDs` e `untracked_frees = 0`, sem regressão de frame time na captura Tracy.

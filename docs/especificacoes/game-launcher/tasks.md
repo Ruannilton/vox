@@ -6,10 +6,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: livre
 - **Branch**: `claude/project-thread-dend5h`
-- **Atualizado em**: 2026-12-25 21:00
+- **Atualizado em**: 2026-12-25 21:10
 - **Próximo passo**: Ruan revisar o `plan.md`; depois, `GLN-01`
 - **Bloqueios e achados**:
-  - `GLN-05`..`GLN-08` esperam a branch de otimização da engine; `GLN-09`..`GLN-14` esperam o PR 4.
+  - `GLN-05`..`GLN-08` e `GLN-17` esperam a branch de otimização da engine; `GLN-09`..`GLN-14` esperam o PR 4.
   - No Linux dá para validar `GLN-01`..`GLN-08` (exceto abrir o jogo) e os testes de `GLN-15`. As telas e o jogo exigem Windows.
   - `vox.exe` sai com `0` quando falha ao iniciar por `event_loop.exit()` (por exemplo, `.vpack` ausente).
   - Sem argumentos, ou com um caminho que não consegue abrir, o Mod Studio abre `mods/core` sem avisar (`load_initial_project`).
@@ -26,17 +26,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **GLN-01 — Criar `vox-launcher-core` com a biblioteca de mods**
   - **Depende de**: —
-  - **Escopo**: `crates/vox-launcher-core` no workspace; `LauncherPaths`; `ModLibrary` (listar, importar, substituir, remover) sobre `vox_vpack::vmod::vmod_decode`; `ModInspection` com manifesto, entradas agrupadas por `VmodEntryKind` e erro de leitura por arquivo.
-  - **Validação**: `vox test launcher_library`, cobrindo `.vmod` válido, corrompido, de versão não suportada e com id repetido.
+  - **Escopo**: `crates/vox-launcher-core` no workspace; `LauncherPaths`; `ModLibrary` (listar versões por id, importar, substituir, remover) sobre `vox_vpack::vmod::vmod_decode`; `ModInspection` com manifesto, entradas agrupadas por `VmodEntryKind` e erro de leitura por arquivo.
+  - **Validação**: `vox test launcher_library`, cobrindo `.vmod` válido, corrompido, de formato não suportado, duas versões do mesmo id e a mesma versão com conteúdo diferente.
 
 - [ ] **GLN-02 — Guardar perfis em disco**
   - **Depende de**: `GLN-01`
-  - **Escopo**: `Profile`, `ProfileStore` (criar, renomear, duplicar, excluir, primeira abertura) e `launcher.json`; slug único e seguro para nomes de pasta do Windows; gravação por temporário e `rename`; `format_version` desconhecida é erro, sem sobrescrever o arquivo.
+  - **Escopo**: `Profile`, `ProfileStore` (criar, renomear, duplicar, excluir, primeira abertura) e `launcher.json`; slug único e seguro para nomes de pasta do Windows; gravação por temporário e `rename`; no máximo uma versão por id; `format_version` desconhecida é erro, sem sobrescrever o arquivo.
   - **Validação**: `vox test launcher_profile`.
 
 - [ ] **GLN-03 — Resolver dependências e ordem**
   - **Depende de**: `GLN-02`
-  - **Escopo**: ativar com dependências, listar ausentes, listar dependentes ao desativar, ordenação topológica estável com `core` primeiro, erro em ciclo.
+  - **Escopo**: escolher e trocar a versão de um mod, versão ausente como problema, ativar com dependências, listar ausentes, listar dependentes ao desativar, ordenação topológica estável com `core` primeiro, erro em ciclo.
   - **Validação**: `vox test launcher_resolver`.
 
 - [ ] **GLN-04 — Montar o `.vpack` do perfil**
@@ -68,6 +68,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `vox-app` guarda a falha de inicialização e sai com código diferente de `0`; `GameLauncher` em `vox-launcher-core` monta os argumentos, impede dois jogos, acompanha o processo e lê o fim do `log.txt`.
   - **Validação**: `vox test launcher_game`; `vox.exe --pack inexistente.vpack` sai com código diferente de `0`; fechar o jogo normalmente sai com `0`.
 
+- [ ] **GLN-17 — Medir e estimar o consumo das configurações**
+  - **Depende de**: `GLN-06`; relatório de iluminação da thread de otimização
+  - **Escopo**: `ResourceEstimate`, `estimate_resources` e `CostTable` em `vox-config`; importar os custos de iluminação já medidos; medir com Tracy, no computador do Ruan, os demais valores do catálogo, um por vez a partir do mesmo perfil e com o computador livre; registrar máquina, resolução e versão; opção sem medição fica explícita.
+  - **Validação**: `vox test resource_estimate`, incluindo memória igual a `provisioned_device_bytes` e opções sem efeito com custo zero; a soma prevista para cada preset difere no máximo 20% do quadro medido.
+
 ---
 
 ## Fase 3 — Interface
@@ -84,13 +89,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **GLN-11 — Escolher e ordenar os mods do perfil**
   - **Depende de**: `GLN-10`
-  - **Escopo**: `Mods do perfil` com checkbox, versão, ordem, `core` fixo, dependências ativadas junto, avisos de dependência ausente e texto sobre quem prevalece.
-  - **Validação**: roteiro manual com `core`, `minecraft` e um mod dependente.
+  - **Escopo**: `Mods do perfil` com checkbox, seletor de versão, aviso de versão mais nova, ordem, `core` fixo, dependências ativadas junto, avisos de dependência ausente e texto sobre quem prevalece.
+  - **Validação**: roteiro manual com `core`, duas versões de `minecraft` e um mod dependente.
 
 - [ ] **GLN-12 — Editar as configurações do perfil**
-  - **Depende de**: `GLN-06`, `GLN-10`
-  - **Escopo**: tela gerada do catálogo, com preset, grupos, opções avançadas recolhidas, restaurar padrão, erro no campo e estimativa de memória; releitura do `vox.ini` ao fechar o jogo.
-  - **Validação**: mudar o preset no launcher aparece no jogo; mudar e salvar no jogo aparece no launcher.
+  - **Depende de**: `GLN-06`, `GLN-10`, `GLN-17`
+  - **Escopo**: tela gerada do catálogo, com preset, grupos, opções avançadas recolhidas, restaurar padrão, erro no campo; medidor de 3 níveis em cada opção e barras de memória de vídeo, GPU e CPU no inspetor, com a diferença ao mudar um valor; memória da placa por DXGI; releitura do `vox.ini` ao fechar o jogo.
+  - **Validação**: `vox test launcher_consumption` cobrindo níveis, opção sem custo e sem medição; mudar o preset no launcher aparece no jogo; mudar e salvar no jogo aparece no launcher.
 
 - [ ] **GLN-13 — Listar e inspecionar mods**
   - **Depende de**: `GLN-10`
@@ -103,7 +108,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **GLN-14 — Criar e abrir mods no Mod Studio**
   - **Depende de**: `GLN-13`
-  - **Escopo**: `--new` começa de `ModProject::new_starter`; `--library <pasta>` abre a exportação em `<pasta>/<id>.vmod`; caminho que não abre mostra o erro em vez de carregar o `core`; botões `Criar mod` e `Abrir no Mod Studio`.
+  - **Escopo**: `--new` começa de `ModProject::new_starter`; `--library <pasta>` abre a exportação em `<pasta>/<id>-<versão>.vmod`; caminho que não abre mostra o erro em vez de carregar o `core`; botões `Criar mod` e `Abrir no Mod Studio`.
   - **Validação**: `vox test studio_arguments`; criar um mod pelo launcher, exportar e vê-lo na lista sem reiniciar.
 
 - [ ] **GLN-15 — Adicionar o comando `vox launcher`**
