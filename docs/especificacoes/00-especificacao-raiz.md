@@ -155,6 +155,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - Crash dumps GPU (`gpu_crash_dump.rs`): breadcrumbs por passe via `VK_NV_device_diagnostic_checkpoints`, detecção dinâmica opcional de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
   - Guard completo de input live durante `--replay` (`EventBus::is_replay_active()`).
   - Validação opt-in de readback em chunk de superfície (`--validate-surface-readback`, exigindo sólidos + ar) e guarda de dimensão/mip-chain mínima segura (`MIN_SAFE_TEXTURE_DIMENSION = 16`).
+- **API de consulta em debug (`debug-web-api`)**: `http://127.0.0.1:8690/`, somente leitura e só na build de debug; estado de chunks, blocos, estruturas, jogador, mobs, configuração e quadro em JSON. Flags `--debug-api-port` e `--no-debug-api`. Rotas em `docs/manual-tecnico.md`, seção 26.
 - **Saídas de debug**: `./bin/debug/<version>/` (`tracy/`, `events/`, `telemetry/`, `journal/`, `log.txt`). Teardown fast-exit por padrão; `--full-teardown` executa destruição completa Vulkan para validação `0 VUIDs` + `untracked_frees = 0`.
 
 ---

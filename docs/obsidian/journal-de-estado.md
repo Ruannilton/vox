@@ -9,7 +9,7 @@ ultima_atualizacao: 2026-12-26
 
 O journal grava em disco toda mudança de estado do jogo, como um dump da memória a cada tick que guarda só o que mudou. Cada jogador, mob, entidade, estrutura, chunk e buffer da placa de vídeo tem o seu próprio arquivo. Depois, o comando `vox journal` transforma a gravação em texto: o que mudou, de qual valor para qual valor, em que tick e em que ordem.
 
-Use quando a pergunta for sobre o passado: *por que esta água vazou?*, *quem trocou este bloco?*, *como estava o jogador no tick 1204?* Para ver o jogo aberto agora, use a web API de debug; para tempo de quadro, use o Tracy.
+Use quando a pergunta for sobre o passado: *por que esta água vazou?*, *quem trocou este bloco?*, *como estava o jogador no tick 1204?* Para ver o jogo aberto agora, use a [[api-de-debug|API de debug]]; para tempo de quadro, use o Tracy.
 
 O journal existe só na build de debug. Em `--release`, a flag, o código e o custo não existem.
 
