@@ -7,9 +7,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: quando as outras tarefas liberarem o computador, integrar o PR 4 se já estiver na `main`, compilar, corrigir e executar as validações de `GLN-01` a `GLN-15`
+- **Próximo passo**: pausado pelo Ruan em 2026-12-26 01:14. Ao retomar, integrar a `main` 0.1.120 (PR 4, `.vpack` versão 12), compilar, corrigir e executar as validações de `GLN-01` a `GLN-15`
 - **Bloqueios e achados**:
   - Código de `GLN-01`..`GLN-15` escrito, sem compilar nem testar (pedido do Ruan). `GLN-17` tem o modelo e os custos de iluminação; faltam as demais medições. `GLN-16` não começou.
+  - No Linux: `cargo check` de `vox-config` e `vox-launcher-core` sem erros; 12 testes de `vox_cli` passaram; `vox-config` com 23 de 24 (falhou `load_real_vox_ini_and_profiling_ini`). Testes de `vox-launcher-core`, engine, Mod Studio e telas ainda não rodaram.
   - Primeira compilação: conferir os tipos das closures de `edit_profile` e `render_list_panel` e as chamadas DXGI de `video_memory.rs`.
   - `main` 0.1.113 (otimizações e níveis de iluminação) integrada sem compilar: `config.rs` em `vox-config`, chaves novas e `HighGi` no catálogo. As distâncias do catálogo leem `requested_distances`, não as efetivas.
   - `cost_table.json` recalibrado pelos níveis medidos em 1080p; a divisão entre sombras, `restir_di` e luz indireta é estimada a partir deles. `render_scale` multiplica o custo pela fração de pixels.
