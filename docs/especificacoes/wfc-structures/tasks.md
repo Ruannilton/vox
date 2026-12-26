@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
 - **Atualizado em**: 2026-12-26 04:15 UTC
-- **Próximo passo**: teste manual do Ruan na versão 0.1.120: entrar e sair pela porta de 4 voxels de uma masmorra (`WFC-13`), descer até o fundo (`WFC-11`) e uma captura Tracy final (`WFC-12`)
-- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. Os testes no jogo mostraram o teto exposto em encostas, rente à grama e em leitos de rio, onde a masmorra alagava; `WFC-13` corrige os três casos. Em uma amostra de 73 masmorras sorteadas com o terreno real, 44 nascem (uma com 2 colunas do teto rentes ao chão) e 29 são descartadas por falta de espaço. No jogo (0.1.117), uma masmorra perto de rio foi percorrida da porta ao andar mais fundo, seca e sem cortes entre chunks, com 0 VUIDs, 0 `SYNC-HAZARD` e `untracked_frees = 0`. A porta de 3 voxels ficava baixa com o chão 1 voxel acima do piso; passou a ter 4 na 0.1.120, ainda não conferida no jogo. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
+- **Próximo passo**: teste manual do Ruan e merge do PR 4
+- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. Os testes no jogo mostraram o teto exposto em encostas, rente à grama e em leitos de rio, onde a masmorra alagava; `WFC-13` corrige os três casos. Em uma amostra de 73 masmorras sorteadas com o terreno real, 44 nascem (uma com 2 colunas do teto rentes ao chão) e 29 são descartadas por falta de espaço. No jogo, duas masmorras foram percorridas até o andar mais fundo (0.1.117 e 0.1.119) e uma até o penúltimo andar (0.1.120), sem água nem cortes entre chunks. A porta de 3 voxels ficava baixa com o chão 1 voxel acima do piso; com 4 voxels (0.1.120), a física da engine passa nas 15 masmorras analisadas, e a entrada e a saída foram conferidas no jogo em uma. Tracy na 0.1.119 (release, 1 captura): quadro médio de 5,55 ms, p99 de 13,3 ms e pior quadro de 31 ms ao chegar a masmorras novas, contra 5,53 a 5,60, 13,0 a 13,3 e 28 a 32 ms na `main`; `wfc_generate_area` em média 17 ms; 0 VUIDs e `untracked_frees = 0`. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
 ## Regras de Execução
 
@@ -58,7 +58,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: grade própria para áreas grandes e lote de stamps sem perda de voxels.
   - **Validação**: teste que gera os chunks em ordens diferentes e compara voxel a voxel com a área inteira.
 
-- [ ] **WFC-13 — Peças que respeitam o relevo**
+- [x] **WFC-13 — Peças que respeitam o relevo**
   - **Depende de**: `WFC-07`
   - **Escopo**: campo `terrain` (`free`, `buried`, `surface`) no solver, na engine, nas ferramentas Odin, no Studio e na masmorra de exemplo; recusa imediata quando os mínimos não cabem.
   - **Validação**: `cargo test -p vox-vpack --lib wfc`, `cargo test -p vox-engine --lib wfc`, `odin test tools/vpack` e conferência no jogo sem teto exposto nem porta enterrada.
@@ -97,11 +97,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Conteúdo e fechamento
 
-- [ ] **WFC-11 — Masmorra de exemplo no `mods/core`**
+- [x] **WFC-11 — Masmorra de exemplo no `mods/core`**
   - **Depende de**: `WFC-07`
   - **Validação**: conferência no jogo.
 
-- [ ] **WFC-12 — Documentação, Tracy e fechamento**
+- [x] **WFC-12 — Documentação, Tracy e fechamento**
   - **Depende de**: `WFC-11`
   - **Escopo**: `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`.
   - **Validação**: captura Tracy com `0 VUIDs` e `untracked_frees = 0`.
