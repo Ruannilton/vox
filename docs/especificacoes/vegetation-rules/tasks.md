@@ -6,9 +6,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-aoo5sr`
-- **Atualizado em**: 2026-12-26 13:50
-- **Próximo passo**: `VEG-06` (comparar GPU e CPU) e `VEG-11`, em andamento no PC
+- **Atualizado em**: 2026-12-26 15:13
+- **Próximo passo**: entrega concluída; continua em `BLK-83` (editor no Mod Studio) e `BLK-87` (custo no teleporte)
 - **Bloqueios e achados**: na placa simulada do Linux, só criar os pipelines leva cerca de 8 minutos; as conferências no jogo são feitas no PC. No Vulkan, o resto `%` de inteiro negativo é indefinido (`OpSRem`): em coordenadas negativas a GPU deslocava os grupos. Usar divisão com correção, como em `vegetation_floor_div`.
+- **Medido no PC (RTX 3050, `ab2f009`)**: 0 VUIDs, `untracked_frees` 0 e saída 0 no `--full-teardown`. Quadro médio de 4,45 / 4,36 ms (`main`: 4,46 / 4,27), p99 de 10,85 / 9,90 (10,10 / 10,70), p95 do teleporte distante de 9,23 / 7,19 (5,17 / 4,97), RAM de 888 / 853 MiB (734 / 712), VRAM +2,2 MiB. Criar os pipelines: 17,8 s na primeira abertura, 1,6 s nas seguintes.
+- **GPU contra CPU**: em 2.689 áreas, nenhuma candidata da GPU faltou na CPU, nas 29 espécies. O cálculo da CPU supõe água, clima e solo favoráveis e ignora colunas submersas, então ele marca mais que a GPU; esse excesso não foi conferido coluna a coluna.
 
 ## Regras de Execução
 
@@ -48,7 +50,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `vegetation_candidates.slang`, `slang_linker.rs`, validador do Studio.
   - **Validação**: `spirv-val --target-env vulkan1.4` e reflexão.
 
-- [ ] **VEG-06 — Enviar e receber lotes de áreas**
+- [x] **VEG-06 — Enviar e receber lotes de áreas**
   - **Depende de**: `VEG-05`
   - **Escopo**: `voxel_vegetation_gpu.rs`, buffers e semáforo de timeline.
   - **Validação**: comparação com as candidatas calculadas na CPU.
@@ -77,7 +79,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`, guia do modder.
   - **Validação**: revisão.
 
-- [ ] **VEG-11 — Medir e validar no PC**
+- [x] **VEG-11 — Medir e validar no PC**
   - **Depende de**: `VEG-09`
   - **Escopo**: jogo aberto, VUIDs, `--full-teardown` e captura Tracy.
   - **Validação**: `0 VUIDs`, `untracked_frees = 0` e comparação com a versão anterior.
