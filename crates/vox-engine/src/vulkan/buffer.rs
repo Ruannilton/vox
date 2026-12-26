@@ -316,10 +316,7 @@ where
     context
         .queues
         .submit_graphics(&context.device, &submit_info, vk::Fence::null())?;
-    unsafe {
-        context.device.device_wait_idle()?;
-    }
-    Ok(())
+    context.wait_idle()
 }
 
 pub fn submit_one_time_compute<F>(
@@ -349,10 +346,7 @@ where
     context
         .queues
         .submit_compute(&context.device, &submit_info, vk::Fence::null())?;
-    unsafe {
-        context.device.device_wait_idle()?;
-    }
-    Ok(())
+    context.wait_idle()
 }
 
 fn create_buffer_internal(

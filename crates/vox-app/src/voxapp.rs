@@ -179,9 +179,7 @@ impl VoxApp {
         let _ = voxel_engine;
 
         if self.cli.full_teardown {
-            unsafe {
-                let _ = gpu.device.device_wait_idle();
-            }
+            let _ = gpu.wait_idle();
             telemetry.destroy(gpu);
             engine_state.voxel_surface_cache.destroy(gpu);
             voxel_rt.destroy(gpu);
@@ -547,9 +545,7 @@ impl VoxApp {
         }
 
         if swapchain.render_extent(self.config.render_scale_percent) != render_targets.extent {
-            unsafe {
-                let _ = gpu.device.device_wait_idle();
-            }
+            let _ = gpu.wait_idle();
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
@@ -569,9 +565,7 @@ impl VoxApp {
 
         let new_signature = self.config.render_features.topology_signature();
         if new_signature != self.active_feature_signature {
-            unsafe {
-                let _ = gpu.device.device_wait_idle();
-            }
+            let _ = gpu.wait_idle();
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {

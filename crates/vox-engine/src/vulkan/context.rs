@@ -535,13 +535,17 @@ impl GpuContext {
         device_budget
     }
 
+    pub fn wait_idle(&self) -> ash::prelude::VkResult<()> {
+        self.queues.wait_device_idle(&self.device)
+    }
+
     pub fn destroy_full(&mut self) {
         if self.destroyed {
             return;
         }
         self.destroyed = true;
         unsafe {
-            let _ = self.device.device_wait_idle();
+            let _ = self.queues.wait_device_idle(&self.device);
             for frame in self.frames.drain(..) {
                 self.device.destroy_fence(frame.in_flight_fence, None);
                 self.device

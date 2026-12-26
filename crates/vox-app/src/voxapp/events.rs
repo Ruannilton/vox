@@ -144,9 +144,7 @@ impl VoxApp {
             let rt = &mut engine_state.voxel_rt;
 
             {
-                unsafe {
-                    let _ = gpu.device.device_wait_idle();
-                }
+                let _ = gpu.wait_idle();
                 {
                     let allocator_guard = gpu.allocator.lock();
                     if let Some(allocator) = allocator_guard.as_ref() {
