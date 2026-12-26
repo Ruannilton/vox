@@ -16,6 +16,7 @@ use crate::model::{
     StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
     compute_average_rgba,
 };
+use crate::vegetation_model::VegetationAsset;
 use crate::wfc_structure::WfcStructureAsset;
 
 #[derive(Debug, Error)]
@@ -60,7 +61,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
         raw_fluids: Vec::new(),
-        raw_vegetation: Vec::new(),
+        vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -108,11 +109,16 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
 
     for (rel, bytes) in collect_files(root, "vegetation", ".json")? {
-        project.raw_vegetation.push(RawJsonFile {
-            relative_path: rel,
-            content: String::from_utf8(bytes)
-                .map_err(|error| StudioIoError::Message(error.to_string()))?,
-        });
+        let species = VegetationAsset::parse(
+            rel,
+            String::from_utf8(bytes).map_err(|error| StudioIoError::Message(error.to_string()))?,
+        );
+        project.disk_index.record(
+            DiskCategory::Vegetation,
+            species.relative_path(),
+            species.name(),
+        );
+        project.vegetation.push(species);
     }
 
     for (rel, bytes) in collect_files(root, "fluids", ".json")? {
@@ -503,15 +509,6 @@ pub fn save_mod_directory(project: &mut ModProject, root: &Path) -> Result<(), S
         write_category_dir(root, "emitters", &files)?;
     }
 
-    if !project.raw_vegetation.is_empty() {
-        let files: Vec<(String, Vec<u8>)> = project
-            .raw_vegetation
-            .iter()
-            .map(|r| (r.relative_path.clone(), r.content.as_bytes().to_vec()))
-            .collect();
-        write_category_dir(root, "vegetation", &files)?;
-    }
-
     if root.join("mobs").is_dir() {
         let files: Vec<(String, Vec<u8>)> = project
             .mob_definitions
@@ -637,7 +634,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
         raw_fluids: Vec::new(),
-        raw_vegetation: Vec::new(),
+        vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
         passthrough_files: Vec::new(),
         dependency_assets: Default::default(),
@@ -723,11 +720,11 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                 });
             }
             VmodEntryKind::VegetationJson => {
-                project.raw_vegetation.push(RawJsonFile {
-                    relative_path: entry.path,
-                    content: String::from_utf8(entry.data)
+                project.vegetation.push(VegetationAsset::parse(
+                    entry.path,
+                    String::from_utf8(entry.data)
                         .map_err(|error| StudioIoError::Message(error.to_string()))?,
-                });
+                ));
             }
             VmodEntryKind::BlockJson => {
                 let value: Value = serde_json::from_slice(&entry.data)?;
@@ -947,11 +944,11 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             raw.content.as_bytes().to_vec(),
         ));
     }
-    for raw in &project.raw_vegetation {
+    for species in &project.vegetation {
         owned_entries.push((
             VmodEntryKind::VegetationJson,
-            raw.relative_path.clone(),
-            raw.content.as_bytes().to_vec(),
+            species.relative_path().to_string(),
+            species.content().as_bytes().to_vec(),
         ));
     }
     for structure in &project.static_structures {

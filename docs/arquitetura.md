@@ -343,6 +343,7 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 - **Água**: a GPU não descarta colunas cobertas. A CPU aplica `water_depth` com `GeneratedWater`, entregue uma vez pela thread de fluidos por `FluidBridge`; é a mesma água que aparece na tela, sem cópia na GPU.
 - **Um chunk depende de 3×3 áreas**, porque uma árvore ancorada ao lado o alcança. Ele recebe a vegetação inteira de uma vez, no stamp da geração ou pela fila de edições.
 - **Mesmos blocos nos dois caminhos**: `MultiblockRegistry` compõe a vegetação com a mesma função no stamp e na aplicação tardia.
+- **Mapa no Mod Studio**: `vegetation_preview.rs` calcula terreno, água e clima na CPU, em segundo plano e com cache por área, e passa as candidatas ao mesmo `VegetationField`. `VegetationRules::unmet_condition` é usada tanto para aceitar uma coluna quanto para explicar a recusa.
 
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).

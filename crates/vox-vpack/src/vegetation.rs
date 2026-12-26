@@ -78,6 +78,18 @@ pub enum VegetationLayer {
     Blocks,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VegetationCondition {
+    Biome,
+    WaterDepth,
+    Soil,
+    Altitude,
+    Slope,
+    Temperature,
+    Humidity,
+    WaterDistance,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VegetationWaterDepth {
     pub minimum: f32,
@@ -384,6 +396,64 @@ impl VegetationRules {
             .fold(0, |mask, (bit, _)| mask | (1 << bit))
     }
 
+    pub fn unmet_condition(
+        &self,
+        species_index: usize,
+        site: &VegetationSite,
+    ) -> Option<VegetationCondition> {
+        let accepts_biome = self
+            .biome_species
+            .get(site.biome_index as usize)
+            .is_some_and(|members| members.contains(&(species_index as u16)));
+        let species = &self.species[species_index];
+        if !accepts_biome {
+            Some(VegetationCondition::Biome)
+        } else if !species.water_depth.contains(site.water_depth) {
+            Some(VegetationCondition::WaterDepth)
+        } else {
+            self.unmet_site_condition(&species.site, site)
+        }
+    }
+
+    fn unmet_site_condition(
+        &self,
+        rule: &VegetationSiteRule,
+        site: &VegetationSite,
+    ) -> Option<VegetationCondition> {
+        let soil_start = rule.soil_first as usize;
+        let soil = &self.soil_blocks[soil_start..soil_start + rule.soil_count as usize];
+        let checks = [
+            (
+                VegetationCondition::Soil,
+                soil.is_empty() || soil.contains(&site.surface_block),
+            ),
+            (
+                VegetationCondition::Altitude,
+                (rule.altitude_min..=rule.altitude_max).contains(&(site.height as i32)),
+            ),
+            (
+                VegetationCondition::Slope,
+                (rule.slope_min..=rule.slope_max).contains(&site.slope),
+            ),
+            (
+                VegetationCondition::Temperature,
+                (rule.temperature_min..=rule.temperature_max).contains(&site.temperature),
+            ),
+            (
+                VegetationCondition::Humidity,
+                (rule.humidity_min..=rule.humidity_max).contains(&site.humidity),
+            ),
+            (
+                VegetationCondition::WaterDistance,
+                (rule.water_distance_min..=rule.water_distance_max).contains(&site.water_distance),
+            ),
+        ];
+        checks
+            .into_iter()
+            .find(|&(_, is_met)| !is_met)
+            .map(|(condition, _)| condition)
+    }
+
     fn accepts_site(
         &self,
         rule: &VegetationSiteRule,
@@ -391,15 +461,7 @@ impl VegetationRules {
         position: [i32; 2],
         site: &VegetationSite,
     ) -> bool {
-        let soil_start = rule.soil_first as usize;
-        let soil = &self.soil_blocks[soil_start..soil_start + rule.soil_count as usize];
-        if (!soil.is_empty() && !soil.contains(&site.surface_block))
-            || !(rule.altitude_min..=rule.altitude_max).contains(&(site.height as i32))
-            || !(rule.slope_min..=rule.slope_max).contains(&site.slope)
-            || !(rule.temperature_min..=rule.temperature_max).contains(&site.temperature)
-            || !(rule.humidity_min..=rule.humidity_max).contains(&site.humidity)
-            || !(rule.water_distance_min..=rule.water_distance_max).contains(&site.water_distance)
-        {
+        if self.unmet_site_condition(rule, site).is_some() {
             return false;
         }
         let chance = rule.density * group_factor(rule, seed, position);
@@ -1229,6 +1291,42 @@ mod tests {
         for flower in of(2) {
             assert!(of(0).all(|tree| squared_distance(tree, flower) > 16));
         }
+    }
+
+    #[test]
+    fn unmet_condition_names_the_rule_that_rejects_a_site() {
+        let rules = compile(&[(
+            "flor",
+            r#""block":"flor","altitude":{"min":70},"water_distance":{"max":4}"#,
+        )])
+        .unwrap();
+        let accepted = VegetationSite {
+            height: 80,
+            water_distance: 2.0,
+            ..SITE
+        };
+        let rejected_by = |site| rules.unmet_condition(0, &site);
+        assert_eq!(rejected_by(accepted), None);
+        let low = VegetationSite {
+            height: 69,
+            ..accepted
+        };
+        assert_eq!(rejected_by(low), Some(VegetationCondition::Altitude));
+        let dry = VegetationSite {
+            water_distance: 5.0,
+            ..accepted
+        };
+        assert_eq!(rejected_by(dry), Some(VegetationCondition::WaterDistance));
+        let flooded = VegetationSite {
+            water_depth: 1.0,
+            ..accepted
+        };
+        assert_eq!(rejected_by(flooded), Some(VegetationCondition::WaterDepth));
+        let elsewhere = VegetationSite {
+            biome_index: 60,
+            ..accepted
+        };
+        assert_eq!(rejected_by(elsewhere), Some(VegetationCondition::Biome));
     }
 
     #[test]
