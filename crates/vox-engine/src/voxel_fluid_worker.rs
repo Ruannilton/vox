@@ -186,6 +186,19 @@ impl FluidBridge {
         self.generated_water.get()
     }
 
+    pub(crate) fn is_water_known(&self) -> bool {
+        self.generated_water.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_uniform_water(&self, surface_y: u16) {
+        let generated_water = GeneratedWater::uniform([0, 0], 0, surface_y);
+        let mut snapshot = FluidReadSnapshot::clone(&self.read_snapshot.lock());
+        snapshot.generated_water = GeneratedWater::uniform([0, 0], 0, surface_y);
+        *self.read_snapshot.lock() = Arc::new(snapshot);
+        self.publish_generated_water(generated_water);
+    }
+
     pub fn enqueue_voxel_edit(
         &self,
         chunk: ChunkCoordinate,
@@ -299,12 +312,12 @@ pub(crate) fn spawn_fluid_worker(
             };
             let generated_water = GeneratedWater::from_tiles(&settled_tiles);
             *bridge.settled_water.lock() = settled_tiles;
-            bridge.publish_generated_water(generated_water.clone());
             let mut snapshot_state = FluidReadSnapshot {
                 generated_water: generated_water.clone(),
                 ..FluidReadSnapshot::default()
             };
             *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
+            bridge.publish_generated_water(generated_water.clone());
             let mut solid_sources = FluidSolidSources {
                 mirror,
                 generated_water: generated_water.clone(),
