@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-82t20c`
 - **Atualizado em**: 2026-12-25 22:20
-- **Próximo passo**: revisar e integrar à `main`
+- **Próximo passo**: nenhum; integrada à `main`
 - **Bloqueios e achados**:
   - Ligação do worldgen sem cache: 29,5 s antes e 3,5 s depois (RTX 3050 Laptop, i5-11400H). O terreno `-O1` e `-O3` é idêntico nos 106 chunks comparados.
   - `ecs_stateful_sync` no teleporte, maior quadro de cada captura: 44 a 58 ms antes (4 capturas) e 5 a 34 ms depois (3 capturas).

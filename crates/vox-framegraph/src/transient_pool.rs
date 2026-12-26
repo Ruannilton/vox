@@ -10,6 +10,8 @@ use crate::types::{
     ResourceKind, TransientPoolConfig, TransientResourcePool,
 };
 
+const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
+
 struct ResourceSortEntry {
     physical_index: usize,
     estimated_size: vk::DeviceSize,
@@ -159,9 +161,18 @@ impl TransientResourcePool {
             );
 
             if chosen_block == INVALID_BLOCK {
+                let flags = match self.config.memory_priority {
+                    Some(_) => vk_mem::AllocationCreateFlags::DEDICATED_MEMORY,
+                    None => vk_mem::AllocationCreateFlags::empty(),
+                };
                 let alloc_info = vk_mem::AllocationCreateInfo {
                     usage: vk_mem::MemoryUsage::Unknown,
                     required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                    flags,
+                    priority: self
+                        .config
+                        .memory_priority
+                        .unwrap_or(DEFAULT_MEMORY_PRIORITY),
                     ..Default::default()
                 };
                 let allocation =

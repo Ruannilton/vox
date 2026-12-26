@@ -54,6 +54,12 @@ impl GpuQueues {
         unsafe { device.queue_submit2(*queue_guard, submits, fence) }
     }
 
+    pub(crate) fn wait_device_idle(&self, device: &ash::Device) -> ash::prelude::VkResult<()> {
+        let _graphics_guard = self.graphics.queue.lock();
+        let _compute_guard = self.compute.queue.lock();
+        unsafe { device.device_wait_idle() }
+    }
+
     pub fn submit_compute(
         &self,
         device: &ash::Device,

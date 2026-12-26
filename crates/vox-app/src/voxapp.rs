@@ -21,11 +21,10 @@ use vox_engine::logging::LogGuard;
 use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_APPLY_EDITS, TELEMETRY_TAG_BUILD_WORK_QUEUE, TELEMETRY_TAG_COMPOSITE,
     TELEMETRY_TAG_DIRECT_ATROUS_BEGIN, TELEMETRY_TAG_DIRECT_ATROUS_END,
-    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL,
-    TELEMETRY_TAG_DRAW_FLUID, TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2,
-    TELEMETRY_TAG_DRAW_TRANSLUCENT, TELEMETRY_TAG_ENTITY_LIGHT_CLEAR,
-    TELEMETRY_TAG_FINALIZE_WORK_QUEUE, TELEMETRY_TAG_FLUID_BUILD_WQ,
-    TELEMETRY_TAG_GI_RESTIR_SPATIAL,
+    TELEMETRY_TAG_DIRECT_INITIAL_TEMPORAL, TELEMETRY_TAG_DIRECT_SPATIAL, TELEMETRY_TAG_DRAW_FLUID,
+    TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_DRAW_TRANSLUCENT,
+    TELEMETRY_TAG_ENTITY_LIGHT_CLEAR, TELEMETRY_TAG_FINALIZE_WORK_QUEUE,
+    TELEMETRY_TAG_FLUID_BUILD_WQ, TELEMETRY_TAG_GI_RESTIR_SPATIAL,
     TELEMETRY_TAG_GI_RESTIR_TEMPORAL, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
     TELEMETRY_TAG_HIZ_BUILD_P1, TELEMETRY_TAG_HIZ_BUILD_P2, TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
     TELEMETRY_TAG_LIGHT_GRID_ALLOCATE, TELEMETRY_TAG_LIGHT_GRID_COUNT,
@@ -33,7 +32,7 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END, TELEMETRY_TAG_SC_DENOISE,
     TELEMETRY_TAG_SC_HIT_SHADE, TELEMETRY_TAG_SC_INTEGRATE, TELEMETRY_TAG_SC_INTERSECT,
     TELEMETRY_TAG_SC_MARK, TELEMETRY_TAG_SC_RAYGEN, TELEMETRY_TAG_SC_SCHEDULE,
-    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_UI_PASS,
+    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_UI_PASS, TELEMETRY_TAG_UPSCALE_SCENE,
     TELEMETRY_TAG_WF_HIT_SHADE, TELEMETRY_TAG_WF_INTERSECT, TELEMETRY_TAG_WF_RAYGEN,
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
@@ -48,7 +47,7 @@ use vox_engine::vulkan::GpuContext;
 use vox_framegraph::ExecutorHooks;
 use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id, make_icon_rect, make_solid_rect};
 
-use crate::voxapp::engine_state::EngineState;
+use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolve_render_extent};
 use crate::voxapp::vox_app_config::VoxAppConfig;
 
 pub struct VoxApp {
@@ -180,9 +179,7 @@ impl VoxApp {
         let _ = voxel_engine;
 
         if self.cli.full_teardown {
-            unsafe {
-                let _ = gpu.device.device_wait_idle();
-            }
+            let _ = gpu.wait_idle();
             telemetry.destroy(gpu);
             engine_state.voxel_surface_cache.destroy(gpu);
             voxel_rt.destroy(gpu);
@@ -192,7 +189,9 @@ impl VoxApp {
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
-                    engine_state.transient_pool.destroy_vulkan(&gpu.device, allocator);
+                    engine_state
+                        .transient_pool
+                        .destroy_vulkan(&gpu.device, allocator);
                     ui_system.destroy(allocator);
                 }
             }
@@ -237,7 +236,7 @@ impl VoxApp {
         let voxel_assets = &engine_state.voxel_assets;
         let gpu_crash_dump = &engine_state.gpu_crash_dump;
 
-        let render_targets = &engine_state.render_targets;
+        let render_targets = &mut engine_state.render_targets;
         let transient_pool = &mut engine_state.transient_pool;
 
         voxel_engine.pump_physics_chunk_requests();
@@ -403,7 +402,7 @@ impl VoxApp {
         let allocator_guard = gpu.allocator.lock();
         if let Some(allocator) = allocator_guard.as_ref() {
             let ui_hud = &mut self.ui_hud;
-            let render_features = &mut self.config.render_features;
+            let config = &mut self.config;
             let _ = ui_system.begin_and_build(window, allocator, self.cursor_captured, |ctx| {
                 ui_hud.build_window(ctx, &hud_metrics);
                 if !ui_hud.ui_blocking_input() {
@@ -414,11 +413,7 @@ impl VoxApp {
                         selected_mob_name,
                     );
                 }
-                menu_actions = ui_hud.build_menu_window(
-                    ctx,
-                    render_features,
-                    &mut self.config.surface_cache_ray_budget,
-                );
+                menu_actions = ui_hud.build_menu_window(ctx, config);
                 selector_actions = ui_hud.build_selector_modal(
                     ctx,
                     &selector_blocks,
@@ -525,7 +520,10 @@ impl VoxApp {
             match self.config.save_render_features(&self.config_path) {
                 Ok(()) => {
                     self.ui_hud.set_save_status("Salvo em vox.ini".to_owned());
-                    info!("Configuracoes graficas salvas em {}", self.config_path.display());
+                    info!(
+                        "Configuracoes graficas salvas em {}",
+                        self.config_path.display()
+                    );
                 }
                 Err(err) => {
                     self.ui_hud.set_save_status(format!("Erro: {err}"));
@@ -546,11 +544,28 @@ impl VoxApp {
             self.exit_requested = true;
         }
 
+        if swapchain.render_extent(self.config.render_scale_percent) != render_targets.extent {
+            let _ = gpu.wait_idle();
+            {
+                let allocator_guard = gpu.allocator.lock();
+                if let Some(allocator) = allocator_guard.as_ref() {
+                    transient_pool.destroy_vulkan(&gpu.device, allocator);
+                }
+            }
+            recreate_render_resources(
+                gpu,
+                resolve_render_extent(swapchain, self.config.render_scale_percent),
+                render_targets,
+                voxel_hiz,
+                entity_light,
+                voxel_rt,
+            );
+        }
+        let render_extent = render_targets.extent;
+
         let new_signature = self.config.render_features.topology_signature();
         if new_signature != self.active_feature_signature {
-            unsafe {
-                let _ = gpu.device.device_wait_idle();
-            }
+            let _ = gpu.wait_idle();
             {
                 let allocator_guard = gpu.allocator.lock();
                 if let Some(allocator) = allocator_guard.as_ref() {
@@ -561,12 +576,12 @@ impl VoxApp {
                 gpu,
                 &self.config,
                 gpu.frames[0].command_buffer,
-                swapchain.extent,
+                render_extent,
             );
             let _ = voxel_rt.ensure_gi_buffers(
                 gpu,
                 gpu.frames[0].command_buffer,
-                swapchain.extent,
+                render_extent,
                 self.config.render_features.gi_wavefront_restir_active(),
             );
             let _ = engine_state.voxel_surface_cache.ensure_buffers(
@@ -1021,6 +1036,17 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_UPSCALE_SCENE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            78,
+                            79,
+                            "UpscaleScene",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1152,6 +1178,9 @@ impl VoxApp {
                     TELEMETRY_TAG_COMPOSITE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 45)
                     }
+                    TELEMETRY_TAG_UPSCALE_SCENE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 79)
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)
                     }
@@ -1165,9 +1194,8 @@ impl VoxApp {
 
         let current_time_seconds = self.start_instant.elapsed().as_secs_f32();
         let mut dynamic_voxel_lights = Vec::new();
-        let max_dynamic_voxel_lights =
-            vox_engine::voxel_types::MAX_DYNAMIC_ENTITY_LIGHTS
-                .saturating_sub(usize::from(self.torch_enabled));
+        let max_dynamic_voxel_lights = vox_engine::voxel_types::MAX_DYNAMIC_ENTITY_LIGHTS
+            .saturating_sub(usize::from(self.torch_enabled));
         self.ecs.collect_dynamic_voxel_lights(
             camera_position,
             voxel_assets,
@@ -1209,7 +1237,8 @@ impl VoxApp {
             swapchain_image: swapchain.images[image_index as usize],
             swapchain_view: swapchain.image_views[image_index as usize],
             swapchain_format: swapchain.format,
-            extent,
+            swapchain_extent: extent,
+            render_extent,
             camera_position,
             view_projection: pose.view_projection,
             snapshot,
