@@ -9,7 +9,6 @@ crc32fast.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-vox-config.workspace = true
 vox-save.workspace = true
 vox-vpack.workspace = true
 

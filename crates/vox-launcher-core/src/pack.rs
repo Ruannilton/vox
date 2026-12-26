@@ -265,11 +265,6 @@ fn write_record(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::collections::{BTreeMap, HashSet};
-
-    use vox_vpack::format::decode_vpack;
-    use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
-
     use super::*;
     use crate::files::test_support::{TemporaryDirectory, install, write_script};
     use crate::library::ModLibrary;
@@ -349,6 +344,18 @@ mod tests {
         assert_eq!(kept, "anterior");
         assert_eq!(file_count(&paths.profile_directory("teste")), 2);
     }
+}
+
+#[cfg(test)]
+mod identifier_tests {
+    use std::collections::{BTreeMap, HashSet};
+
+    use vox_vpack::format::decode_vpack;
+    use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
+
+    use super::*;
+    use crate::files::test_support::TemporaryDirectory;
+    use crate::library::ModLibrary;
 
     fn install_block_mod(paths: &LauncherPaths, id: &str, blocks: &[&str]) {
         let texture = fs::read(

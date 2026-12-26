@@ -8868,7 +8868,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trash",
- "vox-config",
  "vox-save",
  "vox-vpack",
 ]
