@@ -8816,6 +8816,7 @@ dependencies = [
  "vox-config",
  "vox-framegraph",
  "vox-journal",
+ "vox-launcher-core",
  "vox-mod-abi",
  "vox-save",
  "vox-tracy",
@@ -8988,7 +8989,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.131"
+version = "0.1.132"
 dependencies = [
  "ash",
  "egui",

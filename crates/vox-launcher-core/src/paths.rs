@@ -1,6 +1,8 @@
 use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 
+use crate::launch::GameBuild;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherPaths {
     root: PathBuf,
@@ -52,10 +54,6 @@ impl LauncherPaths {
         self.profile_directory(slug).join("saves")
     }
 
-    pub fn world_directory(&self, slug: &str, world: &str) -> PathBuf {
-        self.profile_saves_directory(slug).join(world)
-    }
-
     pub fn preferences_file(&self) -> PathBuf {
         self.root.join("launcher.json")
     }
@@ -68,8 +66,11 @@ impl LauncherPaths {
         self.executable("vox-pack")
     }
 
-    pub fn game_executable(&self) -> PathBuf {
-        self.executable("vox")
+    pub fn game_executable(&self, build: GameBuild) -> PathBuf {
+        self.executable(match build {
+            GameBuild::Standard => "vox",
+            GameBuild::Debug => "vox-debug",
+        })
     }
 
     pub fn studio_executable(&self) -> PathBuf {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::LauncherError;
 use crate::files::{io_error, unique_suffix, write_atomic};
 use crate::game::ensure_profile_config;
+use crate::launch::GameBuild;
 use crate::library::InstalledMod;
 use crate::paths::LauncherPaths;
 
@@ -36,7 +37,9 @@ pub trait PackVerifier {
 pub struct SkipVerification;
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct GameContentVerifier;
+pub struct GameContentVerifier {
+    pub build: GameBuild,
+}
 
 #[derive(Serialize)]
 struct ModsList<'mods> {
@@ -63,16 +66,15 @@ impl PackVerifier for SkipVerification {
 impl PackVerifier for GameContentVerifier {
     fn verify(&self, paths: &LauncherPaths, slug: &str, pack: &Path) -> Result<(), LauncherError> {
         ensure_profile_config(paths, slug)?;
-        let mut command = console_command(paths, &paths.game_executable())?;
+        let executable = paths.game_executable(self.build);
+        let mut command = console_command(paths, &executable)?;
         command
             .arg("--check-content")
             .arg("--config")
             .arg(paths.profile_config(slug))
             .arg("--pack")
             .arg(pack);
-        let output = command
-            .output()
-            .map_err(io_error(&paths.game_executable()))?;
+        let output = command.output().map_err(io_error(&executable))?;
         if output.status.success() {
             Ok(())
         } else {

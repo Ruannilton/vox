@@ -22,6 +22,7 @@ from shaders import build_shaders
 
 DEFAULT_CLEAN_DAYS = 7.0
 LAUNCHER_COMPANIONS = ("vox-mod-studio", "vox-launcher")
+LAUNCHER_DEBUG_ENGINE = "vox-debug"
 DESCRIPTION = "Compila, executa e mantém o Vox. Argumentos extras são repassados ao programa executado."
 
 
@@ -102,7 +103,12 @@ def handle_build(options: argparse.Namespace, _: list[str]) -> int:
 
 
 def handle_launcher(options: argparse.Namespace, extra_arguments: list[str]) -> int:
-    build_all(options, EngineOptions(release=options.release, companions=LAUNCHER_COMPANIONS))
+    engine_options = EngineOptions(
+        release=options.release,
+        companions=LAUNCHER_COMPANIONS,
+        debug_output_name=LAUNCHER_DEBUG_ENGINE,
+    )
+    build_all(options, engine_options)
     return launch_launcher(extra_arguments)
 
 

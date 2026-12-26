@@ -74,7 +74,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox tracy [args do vox.exe]`: abre `tools/tracy/tracy-profiler.exe`, compila com a feature `tracy` e executa.
   - `vox build [--tracy] [--output <nome>]`: só compila.
   - `vox studio`: compila e abre o Vox Mod Studio.
-  - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods).
+  - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods). Publica também `bin/vox-debug.exe`, a build de debug que o perfil pode escolher; com `--release`, `vox.exe` sai otimizado e `vox-debug.exe` continua de debug.
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
   - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
   - `vox journal list|text|timeline|state <pasta> [filtros]`: converte para texto uma gravação feita com `vox run --journal` (guia: `docs/obsidian/journal-de-estado.md`).

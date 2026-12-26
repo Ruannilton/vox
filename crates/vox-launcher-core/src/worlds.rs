@@ -2,7 +2,7 @@ use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vox_save::{SaveDirectory, SavedMod, WorldManifest};
@@ -11,7 +11,7 @@ use crate::error::LauncherError;
 use crate::files::io_error;
 use crate::library::InstalledMod;
 use crate::paths::LauncherPaths;
-use crate::profile::{is_single_directory_name, slug_from_name};
+use crate::profile::{StoredProfile, is_single_directory_name, slug_from_name};
 
 const FALLBACK_FOLDER: &str = "mundo";
 const UNKNOWN_CHECKSUM: u32 = 0;
@@ -35,10 +35,16 @@ pub struct UnreadableWorld {
     pub reason: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldLocation {
+    slug: String,
+    directory: PathBuf,
+    custom: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldStore {
-    paths: LauncherPaths,
-    slug: String,
+    location: WorldLocation,
     worlds: Vec<StoredWorld>,
     unreadable: Vec<UnreadableWorld>,
 }
@@ -79,21 +85,61 @@ impl StoredWorld {
     }
 }
 
+impl WorldLocation {
+    pub fn new(paths: &LauncherPaths, stored: &StoredProfile) -> Self {
+        match &stored.profile.saves_directory {
+            Some(directory) => Self {
+                slug: stored.slug.clone(),
+                directory: directory.clone(),
+                custom: true,
+            },
+            None => Self::profile_default(paths, &stored.slug),
+        }
+    }
+
+    pub fn profile_default(paths: &LauncherPaths, slug: &str) -> Self {
+        Self {
+            slug: slug.to_string(),
+            directory: paths.profile_saves_directory(slug),
+            custom: false,
+        }
+    }
+
+    pub fn slug(&self) -> &str {
+        &self.slug
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn is_custom(&self) -> bool {
+        self.custom
+    }
+
+    pub fn is_missing(&self) -> bool {
+        self.custom && !self.directory.is_dir()
+    }
+
+    pub fn world_directory(&self, world: &str) -> PathBuf {
+        self.directory.join(world)
+    }
+}
+
 impl WorldStore {
-    pub fn load(paths: &LauncherPaths, slug: &str) -> Result<Self, LauncherError> {
-        if !is_single_directory_name(slug) {
+    pub fn load(location: &WorldLocation) -> Result<Self, LauncherError> {
+        if !is_single_directory_name(&location.slug) {
             return Err(LauncherError::ProfileNotFound {
-                slug: slug.to_string(),
+                slug: location.slug.clone(),
             });
         }
         let mut store = Self {
-            paths: paths.clone(),
-            slug: slug.to_string(),
+            location: location.clone(),
             worlds: Vec::new(),
             unreadable: Vec::new(),
         };
-        for folder in world_folders(paths, slug)? {
-            match SaveDirectory::read_manifest(&paths.world_directory(slug, &folder)) {
+        for folder in world_folders(location)? {
+            match SaveDirectory::read_manifest(&location.world_directory(&folder)) {
                 Ok(manifest) => store.worlds.push(StoredWorld { folder, manifest }),
                 Err(error) => store.unreadable.push(UnreadableWorld {
                     folder,
@@ -118,18 +164,23 @@ impl WorldStore {
         if name.is_empty() {
             return Err(LauncherError::InvalidWorldName);
         }
-        let saves = self.paths.profile_saves_directory(&self.slug);
-        fs::create_dir_all(&saves).map_err(io_error(&saves))?;
+        if self.location.is_missing() {
+            return Err(LauncherError::SavesDirectoryMissing {
+                path: self.location.directory.clone(),
+            });
+        }
+        let saves = &self.location.directory;
+        fs::create_dir_all(saves).map_err(io_error(saves))?;
         let base = slug_from_name(name, FALLBACK_FOLDER);
         let mut folder = base.clone();
         let mut number = 2u32;
-        while self.paths.world_directory(&self.slug, &folder).exists() {
+        while self.location.world_directory(&folder).exists() {
             folder = format!("{base}-{number}");
             number += 1;
         }
         let mut manifest = WorldManifest::new(name, parse_seed(seed_text), unix_seconds());
         manifest.mods = saved_mods(mods);
-        SaveDirectory::create(&self.paths.world_directory(&self.slug, &folder), &manifest)?;
+        SaveDirectory::create(&self.location.world_directory(&folder), &manifest)?;
         self.worlds.push(StoredWorld {
             folder: folder.clone(),
             manifest,
@@ -144,14 +195,17 @@ impl WorldStore {
                 folder: folder.to_string(),
             });
         }
-        let directory = self.paths.world_directory(&self.slug, folder);
+        let directory = self.location.world_directory(folder);
         SaveDirectory::record_mods(&directory, &saved_mods(mods))?;
         Ok(())
     }
 
     pub fn delete(&mut self, folder: &str, trash: &dyn TrashBin) -> Result<(), LauncherError> {
-        let directory = self.paths.world_directory(&self.slug, folder);
-        if !is_single_directory_name(folder) || !directory.is_dir() {
+        let directory = self.location.world_directory(folder);
+        if !is_single_directory_name(folder)
+            || !directory.is_dir()
+            || (self.location.custom && !is_world_directory(&directory))
+        {
             return Err(LauncherError::WorldNotFound {
                 folder: folder.to_string(),
             });
@@ -177,11 +231,11 @@ impl WorldStore {
 
     pub fn is_open(&self, folder: &str) -> bool {
         is_single_directory_name(folder)
-            && SaveDirectory::is_locked(&self.paths.world_directory(&self.slug, folder))
+            && SaveDirectory::is_locked(&self.location.world_directory(folder))
     }
 
     pub fn slug(&self) -> &str {
-        &self.slug
+        &self.location.slug
     }
 
     pub fn worlds(&self) -> &[StoredWorld] {
@@ -276,29 +330,37 @@ pub(crate) fn open_world_name(
     paths: &LauncherPaths,
     slug: &str,
 ) -> Result<Option<String>, LauncherError> {
-    Ok(world_folders(paths, slug)?.into_iter().find_map(|folder| {
-        let directory = paths.world_directory(slug, &folder);
+    let location = WorldLocation::profile_default(paths, slug);
+    Ok(world_folders(&location)?.into_iter().find_map(|folder| {
+        let directory = location.world_directory(&folder);
         SaveDirectory::is_locked(&directory).then(|| {
             SaveDirectory::read_manifest(&directory).map_or(folder, |manifest| manifest.name)
         })
     }))
 }
 
-fn world_folders(paths: &LauncherPaths, slug: &str) -> Result<Vec<String>, LauncherError> {
-    let directory = paths.profile_saves_directory(slug);
-    let entries = match fs::read_dir(&directory) {
+pub(crate) fn is_world_directory(path: &Path) -> bool {
+    SaveDirectory::manifest_paths(path)
+        .iter()
+        .any(|manifest| manifest.is_file())
+}
+
+pub(crate) fn world_folders(location: &WorldLocation) -> Result<Vec<String>, LauncherError> {
+    let directory = &location.directory;
+    let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(io_error(&directory)(error)),
+        Err(error) => return Err(io_error(directory)(error)),
     };
     let mut folders = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(io_error(&directory))?;
-        if !entry.file_type().map_err(io_error(&directory))?.is_dir() {
+        let entry = entry.map_err(io_error(directory))?;
+        if !entry.file_type().map_err(io_error(directory))?.is_dir() {
             continue;
         }
         if let Ok(folder) = entry.file_name().into_string()
             && is_single_directory_name(&folder)
+            && (!location.custom || is_world_directory(&entry.path()))
         {
             folders.push(folder);
         }
@@ -344,6 +406,10 @@ mod tests {
         ProfileStore::load(paths, &library).expect("carregar")
     }
 
+    fn location(paths: &LauncherPaths, slug: &str) -> WorldLocation {
+        WorldLocation::profile_default(paths, slug)
+    }
+
     fn installed(id: &str, version: &str, checksum: u32) -> InstalledMod {
         InstalledMod {
             key: crate::library::ModVersionKey {
@@ -381,7 +447,7 @@ mod tests {
         let paths = directory.paths();
         install(&paths, "core", "1.0.0", &[]);
         let mods = ModLibrary::scan(&paths).expect("varrer").mods;
-        let mut store = WorldStore::load(&paths, "teste").expect("listar");
+        let mut store = WorldStore::load(&location(&paths, "teste")).expect("listar");
         assert!(store.is_empty());
         assert!(matches!(
             store.create("  ", "", &mods),
@@ -402,14 +468,16 @@ mod tests {
         assert_eq!(manifest.mods[0].payload_crc32, mods[0].payload_checksum);
         assert!(manifest.player.is_none() && manifest.simulation.is_none());
         let mut older = WorldManifest::new("Antigo", 1, 10);
-        SaveDirectory::create(&paths.world_directory("teste", "antigo"), &older).expect("criar");
+        SaveDirectory::create(&location(&paths, "teste").world_directory("antigo"), &older)
+            .expect("criar");
         older.name = "Jogado".to_string();
         older.last_saved_at = Some(u64::MAX);
-        SaveDirectory::create(&paths.world_directory("teste", "jogado"), &older).expect("criar");
-        let broken = paths.world_directory("teste", "quebrado");
+        SaveDirectory::create(&location(&paths, "teste").world_directory("jogado"), &older)
+            .expect("criar");
+        let broken = location(&paths, "teste").world_directory("quebrado");
         fs::create_dir_all(&broken).expect("criar pasta");
         fs::write(broken.join("world.json"), "{").expect("gravar");
-        let listed = WorldStore::load(&paths, "teste").expect("listar");
+        let listed = WorldStore::load(&location(&paths, "teste")).expect("listar");
         assert_eq!(listed.worlds().first().expect("primeiro").folder, "jogado");
         assert_eq!(listed.worlds().last().expect("último").folder, "antigo");
         assert_eq!(listed.unreadable().len(), 1);
@@ -421,7 +489,7 @@ mod tests {
     fn launcher_world_delete_goes_to_trash_and_never_erases_on_failure() {
         let directory = TemporaryDirectory::new("world-delete");
         let paths = directory.paths();
-        let mut store = WorldStore::load(&paths, "teste").expect("listar");
+        let mut store = WorldStore::load(&location(&paths, "teste")).expect("listar");
         let folder = store.create("Ilha", "1", &[]).expect("criar");
         for invalid in ["..", ".", "", "a/b", "a\\b", "C:", "outro"] {
             assert!(
@@ -437,12 +505,12 @@ mod tests {
             Err(LauncherError::Trash { .. })
         ));
         assert!(
-            paths
-                .world_directory("teste", &folder)
+            location(&paths, "teste")
+                .world_directory(&folder)
                 .join("world.json")
                 .is_file()
         );
-        let opened = lock(&paths.world_directory("teste", &folder));
+        let opened = lock(&location(&paths, "teste").world_directory(&folder));
         assert!(store.is_open(&folder));
         assert!(matches!(
             store.delete(&folder, &FakeTrash::new(&directory)),
@@ -452,7 +520,7 @@ mod tests {
         let trash = FakeTrash::new(&directory);
         store.delete(&folder, &trash).expect("apagar");
         assert!(trash.contains(&folder));
-        assert!(!paths.world_directory("teste", &folder).exists());
+        assert!(!location(&paths, "teste").world_directory(&folder).exists());
         assert!(store.is_empty());
     }
 
@@ -462,11 +530,11 @@ mod tests {
         let paths = directory.paths();
         let mut store = profiles(&paths);
         let slug = store.create(&paths, "Um").expect("criar");
-        let mut worlds = WorldStore::load(&paths, &slug).expect("listar");
+        let mut worlds = WorldStore::load(&location(&paths, &slug)).expect("listar");
         let folder = worlds.create("Ilha", "", &[]).expect("criar mundo");
         let copy = store.duplicate(&paths, &slug, "Dois").expect("duplicar");
         assert!(!paths.profile_saves_directory(&copy).exists());
-        let opened = lock(&paths.world_directory(&slug, &folder));
+        let opened = lock(&location(&paths, &slug).world_directory(&folder));
         assert!(matches!(
             store.delete(&paths, &slug, &FakeTrash::new(&directory)),
             Err(LauncherError::WorldInUse { name }) if name == "Ilha"
@@ -477,7 +545,7 @@ mod tests {
             Err(LauncherError::Trash { .. })
         ));
         assert!(store.find(&slug).is_some());
-        assert!(paths.world_directory(&slug, &folder).is_dir());
+        assert!(location(&paths, &slug).world_directory(&folder).is_dir());
         let trash = FakeTrash::new(&directory);
         store.delete(&paths, &slug, &trash).expect("excluir");
         assert!(trash.contains(&slug));
@@ -557,5 +625,43 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn launcher_world_custom_folder_ignores_common_folders() {
+        let directory = TemporaryDirectory::new("world-custom");
+        let paths = directory.paths();
+        let chosen = directory.path().join("meus-mundos");
+        let mut store = profiles(&paths);
+        let slug = store.create(&paths, "Um").expect("criar");
+        let mut stored = store.find(&slug).expect("perfil").clone();
+        stored.profile.saves_directory = Some(chosen.clone());
+        let custom = WorldLocation::new(&paths, &stored);
+        assert!(custom.is_custom() && custom.is_missing());
+        let mut worlds = WorldStore::load(&custom).expect("listar");
+        assert!(matches!(
+            worlds.create("Ilha", "", &[]),
+            Err(LauncherError::SavesDirectoryMissing { .. })
+        ));
+        assert!(!chosen.exists());
+        fs::create_dir_all(chosen.join("fotos")).expect("criar pasta");
+        let folder = worlds.create("Fotos", "", &[]).expect("criar mundo");
+        assert_eq!(folder, "fotos-2");
+        let broken = chosen.join("antigo");
+        fs::create_dir_all(&broken).expect("criar pasta");
+        fs::write(broken.join("world.previous.json"), "{").expect("gravar");
+        let mut listed = WorldStore::load(&custom).expect("listar");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.unreadable()[0].folder, "antigo");
+        assert!(matches!(
+            listed.delete("fotos", &FakeTrash::new(&directory)),
+            Err(LauncherError::WorldNotFound { .. })
+        ));
+        assert!(chosen.join("fotos").is_dir());
+        store.save(&paths, &stored).expect("salvar");
+        store
+            .delete(&paths, &slug, &FakeTrash::new(&directory))
+            .expect("excluir");
+        assert!(chosen.join(&folder).is_dir());
     }
 }
