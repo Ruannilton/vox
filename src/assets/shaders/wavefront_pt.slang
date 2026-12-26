@@ -162,7 +162,9 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float depth = depth_image.Load(int3(pixel, 0));
             float3 world_position = reconstruct_world_position(
                 pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
-            if (rt_within_radius(world_position)) {
+            bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
+            bool traces_this_frame = !reduced || ((dispatch_thread_id.x ^ (frame_index >> 1u)) & 1u) == 0u;
+            if (rt_within_radius(world_position) && traces_this_frame) {
                 uint pixel_index = uint(pixel.x) + uint(pixel.y) * viewport_width;
                 uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
                 float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
@@ -593,6 +595,8 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint age = 0u;
     GiReservoir selected = curr_sample;
     float selected_p_hat = p_hat_curr;
+    bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
+    bool has_new_sample = (curr_sample.hit_normal_flags & GI_FLAG_VALID) != 0u;
 
     bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u
         && !is_dynamic_entity_guide(block_id);
@@ -658,19 +662,19 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         if ((prev_res.hit_normal_flags & GI_FLAG_VALID) != 0u
                             && prev_m > 0u
                             && prev_age < GI_RESTIR_MAX_AGE
-                            && prev_weight_y > 0.0) {
+                            && (prev_weight_y > 0.0 || reduced)) {
                             uint clamped_prev_m = min(prev_m, GI_RESTIR_MAX_M);
                             float p_hat_prev = evaluate_gi_target_pdf(
                                 prev_res, world_position, normal, dummy_dir, dummy_dist);
                             float jacobian = compute_gi_jacobian(prev_res, world_position, prev_world_pos);
                             float w_prev = p_hat_prev * prev_weight_y * float(clamped_prev_m) * jacobian;
-                            if (w_prev > 0.0) {
+                            if (w_prev > 0.0 || reduced) {
                                 w_sum += w_prev;
                                 total_m += clamped_prev_m;
                                 uint seed = (uint(pixel.x) + uint(pixel.y) * viewport_width)
                                     ^ (frame_index * 0x27D4EB2Du);
                                 float rand_val = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
-                                if (rand_val * w_sum <= w_prev) {
+                                if (!has_new_sample || (w_prev > 0.0 && rand_val * w_sum <= w_prev)) {
                                     selected = prev_res;
                                     selected_p_hat = p_hat_prev;
                                     age = min(prev_age + 1u, GI_RESTIR_MAX_AGE);
@@ -707,6 +711,10 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint half_index = dispatch_thread_id.x + dispatch_thread_id.y * half_width;
 
     GiReservoir center_res = gi_reservoirs_temp_ptr()[half_index];
+    if ((uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u) {
+        curr_gi_reservoirs_ptr()[half_index] = center_res;
+        return;
+    }
     if (uint(pixel.x) >= viewport_width) {
         curr_gi_reservoirs_ptr()[half_index] = center_res;
         return;

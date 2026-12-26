@@ -18,14 +18,10 @@ use crate::vulkan::queues::GpuQueues;
 
 const VALIDATION_LAYER_NAME: &CStr = c"VK_LAYER_KHRONOS_validation";
 
-const KHR_COMPUTE_SHADER_DERIVATIVES_NAME: &CStr = c"VK_KHR_compute_shader_derivatives";
-
 const REQUIRED_DEVICE_EXTENSIONS: &[&CStr] = &[
     ash::khr::swapchain::NAME,
     ash::ext::mesh_shader::NAME,
-    ash::ext::shader_object::NAME,
     ash::ext::memory_budget::NAME,
-    KHR_COMPUTE_SHADER_DERIVATIVES_NAME,
 ];
 
 #[derive(Debug, Error)]
@@ -59,7 +55,6 @@ pub struct GpuContext {
     pub device: ash::Device,
     pub swapchain_loader: ash::khr::swapchain::Device,
     pub mesh_shader_loader: ash::ext::mesh_shader::Device,
-    pub shader_object_loader: ash::ext::shader_object::Device,
     pub push_descriptor_loader: Option<ash::khr::push_descriptor::Device>,
     pub diagnostic_checkpoints_loader: Option<ash::nv::device_diagnostic_checkpoints::Device>,
     pub queues: GpuQueues,
@@ -247,10 +242,8 @@ impl GpuContext {
 
         let mut device_extensions: Vec<*const i8> = vec![
             ash::khr::swapchain::NAME.as_ptr(),
-            ash::ext::shader_object::NAME.as_ptr(),
             ash::ext::mesh_shader::NAME.as_ptr(),
             ash::ext::memory_budget::NAME.as_ptr(),
-            KHR_COMPUTE_SHADER_DERIVATIVES_NAME.as_ptr(),
         ];
         if push_descriptor_supported {
             device_extensions.push(ash::khr::push_descriptor::NAME.as_ptr());
@@ -281,11 +274,6 @@ impl GpuContext {
             .dynamic_rendering(true)
             .synchronization2(true)
             .shader_demote_to_helper_invocation(true);
-        let mut enabled_compute_derivatives =
-            vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default()
-                .compute_derivative_group_quads(true);
-        let mut enabled_shader_object =
-            vk::PhysicalDeviceShaderObjectFeaturesEXT::default().shader_object(true);
         let mut enabled_mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default()
             .mesh_shader(true)
             .task_shader(true);
@@ -299,8 +287,6 @@ impl GpuContext {
             .push_next(&mut enabled_v11)
             .push_next(&mut enabled_v12)
             .push_next(&mut enabled_v13)
-            .push_next(&mut enabled_compute_derivatives)
-            .push_next(&mut enabled_shader_object)
             .push_next(&mut enabled_mesh_shader);
         if device_performance_query_supported {
             device_create_info = device_create_info.push_next(&mut enabled_perf_query);
@@ -324,7 +310,6 @@ impl GpuContext {
 
         let swapchain_loader = ash::khr::swapchain::Device::new(&instance, &device);
         let mesh_shader_loader = ash::ext::mesh_shader::Device::new(&instance, &device);
-        let shader_object_loader = ash::ext::shader_object::Device::new(&instance, &device);
         let push_descriptor_loader = push_descriptor_supported
             .then(|| ash::khr::push_descriptor::Device::new(&instance, &device));
         let diagnostic_checkpoints_loader = diagnostic_checkpoints_supported
@@ -392,7 +377,6 @@ impl GpuContext {
             device,
             swapchain_loader,
             mesh_shader_loader,
-            shader_object_loader,
             push_descriptor_loader,
             diagnostic_checkpoints_loader,
             queues,
@@ -870,15 +854,11 @@ fn has_required_features(instance: &ash::Instance, physical_device: vk::Physical
     let mut v11 = vk::PhysicalDeviceVulkan11Features::default();
     let mut v12 = vk::PhysicalDeviceVulkan12Features::default();
     let mut v13 = vk::PhysicalDeviceVulkan13Features::default();
-    let mut compute_derivatives = vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default();
-    let mut shader_object = vk::PhysicalDeviceShaderObjectFeaturesEXT::default();
     let mut mesh_shader = vk::PhysicalDeviceMeshShaderFeaturesEXT::default();
     let mut features2 = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut v11)
         .push_next(&mut v12)
         .push_next(&mut v13)
-        .push_next(&mut compute_derivatives)
-        .push_next(&mut shader_object)
         .push_next(&mut mesh_shader);
     unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
 
@@ -894,8 +874,6 @@ fn has_required_features(instance: &ash::Instance, physical_device: vk::Physical
         && v13.dynamic_rendering == vk::TRUE
         && v13.synchronization2 == vk::TRUE
         && v13.shader_demote_to_helper_invocation == vk::TRUE
-        && compute_derivatives.compute_derivative_group_quads == vk::TRUE
-        && shader_object.shader_object == vk::TRUE
         && mesh_shader.mesh_shader == vk::TRUE
         && mesh_shader.task_shader == vk::TRUE
 }

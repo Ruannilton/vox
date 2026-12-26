@@ -183,3 +183,5 @@ static const uint ROTATED_FACE[24] = {
     1, 0, 2, 3, 5, 4,
     4, 5, 2, 3, 1, 0,
 };
+
+static const uint RT_FLAG_GI_REDUCED = 1u << 5u;

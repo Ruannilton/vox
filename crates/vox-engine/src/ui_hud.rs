@@ -1,8 +1,8 @@
 use tracing::info;
 
 use crate::config::{
-    AoMode, DirectLightMode, GiMode, LightingMode, RenderFeatureSettings, RenderQualityPreset,
-    ShadowMode, SurfaceCacheFilterMode,
+    AoMode, Config, DirectLightMode, GiMode, LightingMode, RenderQualityPreset, ShadowMode,
+    SurfaceCacheFilterMode,
 };
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
@@ -465,8 +465,7 @@ impl UiHudState {
     pub fn build_menu_window(
         &self,
         egui_ctx: &egui::Context,
-        settings: &mut RenderFeatureSettings,
-        surface_cache_ray_budget: &mut u32,
+        config: &mut Config,
     ) -> UiMenuActions {
         let mut actions = UiMenuActions::default();
         if !self.mode_active {
@@ -477,12 +476,13 @@ impl UiHudState {
             .resizable(false)
             .collapsible(false)
             .show(egui_ctx, |ui| {
-                let current_preset = settings.detect_preset();
+                let current_preset = config.detect_quality_preset();
                 let preset_label = match current_preset {
                     Some(RenderQualityPreset::Unlit) => "Unlit",
                     Some(RenderQualityPreset::Low) => "Baixo",
                     Some(RenderQualityPreset::Medium) => "Medio",
                     Some(RenderQualityPreset::High) => "Alto",
+                    Some(RenderQualityPreset::HighGi) => "Alto + GI leve",
                     Some(RenderQualityPreset::Ultra) => "Ultra",
                     None => "Customizado",
                 };
@@ -494,6 +494,7 @@ impl UiHudState {
                             (RenderQualityPreset::Low, "Baixo"),
                             (RenderQualityPreset::Medium, "Medio"),
                             (RenderQualityPreset::High, "Alto"),
+                            (RenderQualityPreset::HighGi, "Alto + GI leve"),
                             (RenderQualityPreset::Ultra, "Ultra"),
                         ];
                         for (preset, label) in options {
@@ -501,13 +502,15 @@ impl UiHudState {
                                 .selectable_label(current_preset == Some(preset), label)
                                 .clicked()
                             {
-                                *settings = RenderFeatureSettings::from_preset(preset);
+                                config.apply_quality_preset(preset);
                             }
                         }
                     });
 
                 ui.separator();
 
+                let settings = &mut config.render_features;
+                let surface_cache_ray_budget = &mut config.surface_cache_ray_budget;
                 let mut is_lit = settings.is_lit();
                 if ui.checkbox(&mut is_lit, "Iluminacao ativa").changed() {
                     settings.lighting_mode = if is_lit {

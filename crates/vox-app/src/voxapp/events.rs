@@ -17,7 +17,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::voxapp::VoxApp;
-use crate::voxapp::engine_state::EngineState;
+use crate::voxapp::engine_state::{EngineState, recreate_render_resources, resolve_render_extent};
 
 impl ApplicationHandler for VoxApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -158,23 +158,14 @@ impl VoxApp {
                 match SwapchainState::create(gpu, new_size.width, new_size.height) {
                     Ok(new_swapchain) => {
                         *swapchain = new_swapchain;
-                        let _ = render_targets.recreate(
+                        recreate_render_resources(
                             gpu,
-                            gpu.frames[0].command_buffer,
-                            swapchain.extent,
+                            resolve_render_extent(swapchain, self.config.render_scale_percent),
+                            render_targets,
+                            hiz,
+                            light,
+                            rt,
                         );
-
-                        let _ =
-                            hiz.recreate_pyramid(gpu, gpu.frames[0].command_buffer, swapchain.extent);
-
-                        let _ = light.recreate_screen_buffers(
-                            gpu,
-                            gpu.frames[0].command_buffer,
-                            swapchain.extent,
-                        );
-
-                        let _ =
-                            rt.recreate_history(gpu, gpu.frames[0].command_buffer, swapchain.extent);
 
                         self.ecs.resize_camera(
                             swapchain.extent.width,

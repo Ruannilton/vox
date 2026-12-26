@@ -10,6 +10,7 @@ pub struct SwapchainState {
     pub images: Vec<vk::Image>,
     pub image_views: Vec<vk::ImageView>,
     pub render_finished_semaphores: Vec<vk::Semaphore>,
+    pub scaled_output_supported: bool,
 }
 
 impl SwapchainState {
@@ -71,6 +72,29 @@ impl SwapchainState {
             image_count = capabilities.max_image_count;
         }
 
+        let transfer_destination_supported = capabilities
+            .supported_usage_flags
+            .contains(vk::ImageUsageFlags::TRANSFER_DST);
+        let mut image_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+        if transfer_destination_supported {
+            image_usage |= vk::ImageUsageFlags::TRANSFER_DST;
+        }
+        let format_features = unsafe {
+            context
+                .instance
+                .get_physical_device_format_properties(
+                    context.physical_device,
+                    surface_format.format,
+                )
+                .optimal_tiling_features
+        };
+        let scaled_output_supported = transfer_destination_supported
+            && format_features.contains(
+                vk::FormatFeatureFlags::BLIT_SRC
+                    | vk::FormatFeatureFlags::BLIT_DST
+                    | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
+            );
+
         let create_info = vk::SwapchainCreateInfoKHR::default()
             .surface(context.surface)
             .min_image_count(image_count)
@@ -78,7 +102,7 @@ impl SwapchainState {
             .image_color_space(surface_format.color_space)
             .image_extent(extent)
             .image_array_layers(1)
-            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .image_usage(image_usage)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(capabilities.current_transform)
             .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
@@ -129,7 +153,16 @@ impl SwapchainState {
             images,
             image_views,
             render_finished_semaphores,
+            scaled_output_supported,
         })
+    }
+
+    pub fn render_extent(&self, render_scale_percent: u32) -> vk::Extent2D {
+        compute_render_extent(
+            self.extent,
+            render_scale_percent,
+            self.scaled_output_supported,
+        )
     }
 
     pub fn render_clear_frame(
@@ -284,5 +317,44 @@ impl SwapchainState {
             }
         }
         self.images.clear();
+    }
+}
+
+fn compute_render_extent(
+    output_extent: vk::Extent2D,
+    render_scale_percent: u32,
+    scaled_output_supported: bool,
+) -> vk::Extent2D {
+    if render_scale_percent >= 100 || !scaled_output_supported {
+        return output_extent;
+    }
+    let scale_dimension = |dimension: u32| {
+        let scaled = (dimension as u64 * render_scale_percent as u64 + 50) / 100;
+        ((scaled as u32) & !1).max(2)
+    };
+    vk::Extent2D {
+        width: scale_dimension(output_extent.width),
+        height: scale_dimension(output_extent.height),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(width: u32, height: u32, percent: u32, supported: bool) -> (u32, u32) {
+        let extent = compute_render_extent(vk::Extent2D { width, height }, percent, supported);
+        (extent.width, extent.height)
+    }
+
+    #[test]
+    fn render_extent_follows_scale_and_support() {
+        assert_eq!(size(1281, 721, 100, true), (1281, 721));
+        assert_eq!(size(1280, 720, 75, true), (960, 540));
+        assert_eq!(size(1280, 720, 50, true), (640, 360));
+        assert_eq!(size(1920, 1080, 75, true), (1440, 810));
+        assert_eq!(size(1366, 767, 50, true), (682, 384));
+        assert_eq!(size(3, 1, 50, true), (2, 2));
+        assert_eq!(size(1280, 720, 50, false), (1280, 720));
     }
 }
