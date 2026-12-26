@@ -781,7 +781,7 @@ mod tests {
             .join("../../.agents/skills/vox-performance-analysis/resources/benchmark_replay.jsonl");
         bus.load_replay(&benchmark_path)
             .expect("benchmark_replay.jsonl deve carregar");
-        assert_eq!(bus.replay_event_count(), 141);
+        assert_eq!(bus.replay_event_count(), 142);
         assert_eq!(bus.replay_skipped_count(), 0);
     }
 
