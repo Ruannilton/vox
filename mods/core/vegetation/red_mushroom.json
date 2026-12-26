@@ -1,0 +1,28 @@
+{
+  "name": "red_mushroom",
+  "block": "red_mushroom",
+  "tags": [
+    "cogumelo"
+  ],
+  "biomes": [
+    "pantano"
+  ],
+  "density": 0.03,
+  "soil": [
+    "podzol"
+  ],
+  "spacing": 3,
+  "priority": 15,
+  "near": [
+    {
+      "tag": "arvore",
+      "radius": 5
+    }
+  ],
+  "avoid": [
+    {
+      "species": "brown_mushroom",
+      "radius": 3
+    }
+  ]
+}

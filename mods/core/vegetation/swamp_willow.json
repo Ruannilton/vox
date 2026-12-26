@@ -1,0 +1,30 @@
+{
+  "name": "swamp_willow",
+  "structure": "swamp_willow",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "pantano"
+  ],
+  "density": 0.005,
+  "spacing": 12,
+  "altitude": {
+    "min": 129,
+    "max": 230
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 60,
+    "distance": 120,
+    "outside": 0.15
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 8
+    }
+  ]
+}

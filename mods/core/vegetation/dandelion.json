@@ -1,0 +1,22 @@
+{
+  "name": "dandelion",
+  "block": "dandelion",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies",
+    "planicies 2"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 12,
+    "distance": 80,
+    "outside": 0.0
+  }
+}

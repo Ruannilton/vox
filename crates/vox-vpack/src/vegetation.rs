@@ -14,11 +14,10 @@ pub const MAX_VEGETATION_BLOCK_HEIGHT: u32 = 8;
 pub const MAX_VEGETATION_GROUP_DISTANCE: u32 = 512;
 pub const VEGETATION_WATER_DISTANCE_LIMIT: f32 = 32.0;
 
-// bit 0 = usa clima | bit 1 = usa distancia da agua | bit 2 = usa grupos | bit 3 = usa inclinacao
+// bit 0 = usa clima | bit 1 = usa distancia da agua | bit 2 = usa grupos
 pub const VEGETATION_FLAG_CLIMATE: u32 = 1;
 pub const VEGETATION_FLAG_WATER: u32 = 2;
 pub const VEGETATION_FLAG_GROUP: u32 = 4;
-pub const VEGETATION_FLAG_SLOPE: u32 = 8;
 
 const DEFAULT_DENSITY: f32 = 0.1;
 const DEFAULT_STRUCTURE_PRIORITY: i32 = 100;
@@ -731,9 +730,6 @@ fn compile_species(
     let mut flags = 0;
     if document.temperature.is_some() || document.humidity.is_some() {
         flags |= VEGETATION_FLAG_CLIMATE;
-    }
-    if document.slope.is_some() {
-        flags |= VEGETATION_FLAG_SLOPE;
     }
     if let Some(range) = document.water_distance {
         flags |= VEGETATION_FLAG_WATER;

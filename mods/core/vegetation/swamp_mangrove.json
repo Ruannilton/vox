@@ -1,0 +1,26 @@
+{
+  "name": "swamp_mangrove",
+  "structure": "swamp_mangrove",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "pantano"
+  ],
+  "density": 0.015,
+  "spacing": 9,
+  "altitude": {
+    "min": 128,
+    "max": 144
+  },
+  "water_distance": {
+    "max": 10
+  },
+  "priority": 120,
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 7
+    }
+  ]
+}

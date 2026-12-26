@@ -1,0 +1,21 @@
+{
+  "name": "poppy",
+  "block": "poppy",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 11,
+    "distance": 90,
+    "outside": 0.0
+  }
+}

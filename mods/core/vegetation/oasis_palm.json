@@ -1,0 +1,32 @@
+{
+  "name": "oasis_palm",
+  "structure": "oasis_palm",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "deserto"
+  ],
+  "density": 0.02,
+  "spacing": 8,
+  "soil": [
+    "sand"
+  ],
+  "altitude": {
+    "min": 128,
+    "max": 160
+  },
+  "slope": {
+    "max": 1.0
+  },
+  "water_distance": {
+    "max": 12
+  },
+  "priority": 120,
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 6
+    }
+  ]
+}

@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-aoo5sr`
-- **Atualizado em**: 2026-12-26 12:40
-- **Próximo passo**: `VEG-03`, `VEG-05`
+- **Atualizado em**: 2026-12-26 13:15
+- **Próximo passo**: `VEG-05`, `VEG-06`, `VEG-09`
 - **Bloqueios e achados**: `VEG-11` exige o PC com GPU. O teste de ida e volta do Studio (`VEG-02`) compila, falta rodar no Windows ou no Wine.
 
 ## Regras de Execução
@@ -31,7 +31,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Escolha
 
-- [ ] **VEG-03 — Simular as duas fases em Python**
+- [x] **VEG-03 — Simular as duas fases em Python**
   - **Depende de**: —
   - **Escopo**: `tools/sim/vegetation_sim.py`.
   - **Validação**: `python tools/sim/vegetation_sim.py`.
@@ -55,12 +55,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Mundo
 
-- [ ] **VEG-07 — Aplicar a vegetação nos chunks**
+- [x] **VEG-07 — Aplicar a vegetação nos chunks**
   - **Depende de**: `VEG-06`
   - **Escopo**: `voxel_vegetation.rs`, `voxel_worker.rs`, `voxel_edit.rs`, `voxel_multiblock.rs`.
   - **Validação**: testes de precedência, de recarga do chunk e de save sem edições de vegetação.
 
-- [ ] **VEG-08 — Levar as árvores ao LOD coarse**
+- [x] **VEG-08 — Levar as árvores ao LOD coarse**
   - **Depende de**: `VEG-07`
   - **Escopo**: `voxel_lod.rs`, `voxel_multiblock.rs`.
   - **Validação**: teste do carimbo coarse com as mesmas árvores do chunk completo.

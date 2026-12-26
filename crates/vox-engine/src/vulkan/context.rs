@@ -783,7 +783,7 @@ fn create_voxel_layouts(
     ))
 }
 
-fn create_timeline_semaphore(
+pub(crate) fn create_timeline_semaphore(
     device: &ash::Device,
     initial_value: u64,
 ) -> ash::prelude::VkResult<vk::Semaphore> {

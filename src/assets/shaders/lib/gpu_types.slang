@@ -177,6 +177,40 @@ struct WorldgenProbeGlobals {
     uint     padding[3];
 };
 
+struct VegetationSiteRule {
+    uint  flags;
+    uint  identity_hash;
+    uint  soil_first;
+    uint  soil_count;
+    int   altitude_min;
+    int   altitude_max;
+    float slope_min;
+    float slope_max;
+    float temperature_min;
+    float temperature_max;
+    float humidity_min;
+    float humidity_max;
+    float water_distance_min;
+    float water_distance_max;
+    float density;
+    float group_radius;
+    int   group_distance;
+    float group_outside;
+    uint  reserved[2];
+};
+
+struct VegetationGlobals {
+    uint64_t request_address;
+    uint64_t result_address;
+    uint64_t rules_address;
+    uint64_t biome_ranges_address;
+    uint64_t biome_members_address;
+    uint64_t soil_address;
+    uint     tile_count;
+    uint     flags;
+    uint     padding[2];
+};
+
 struct BiomeNoiseLayer {
     float amplitude;
     float frequencia;

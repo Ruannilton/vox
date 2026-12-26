@@ -1,0 +1,33 @@
+{
+  "name": "bushy_oak",
+  "structure": "bushy_oak",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies"
+  ],
+  "density": 0.006,
+  "spacing": 10,
+  "soil": [
+    "grama"
+  ],
+  "altitude": {
+    "min": 132,
+    "max": 200
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 34,
+    "distance": 150,
+    "outside": 0.04
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 8
+    }
+  ]
+}

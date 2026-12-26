@@ -1,0 +1,33 @@
+{
+  "name": "cacto",
+  "structure": "cacto",
+  "tags": [
+    "cacto"
+  ],
+  "biomes": [
+    "deserto"
+  ],
+  "density": 0.003,
+  "spacing": 7,
+  "soil": [
+    "sand"
+  ],
+  "slope": {
+    "max": 0.9
+  },
+  "water_distance": {
+    "min": 14
+  },
+  "priority": 80,
+  "group": {
+    "radius": 40,
+    "distance": 110,
+    "outside": 0.12
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 8
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "slender_birch",
+  "structure": "slender_birch",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies 2"
+  ],
+  "density": 0.012,
+  "spacing": 7,
+  "soil": [
+    "grama"
+  ],
+  "altitude": {
+    "min": 129,
+    "max": 210
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 36,
+    "distance": 130,
+    "outside": 0.03
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 6
+    }
+  ]
+}

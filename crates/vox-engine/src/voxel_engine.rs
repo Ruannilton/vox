@@ -25,6 +25,8 @@ use crate::voxel_types::{
     EditChunkJob, LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z,
     NEIGHBOR_OFFSETS, NEIGHBOR_SLOT_INVALID, StampChunkJob, VisibleChunk, VisibleCoarseChunk,
 };
+use crate::voxel_vegetation::VegetationManager;
+use crate::voxel_vegetation_gpu::VegetationDispatcher;
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
@@ -211,14 +213,8 @@ pub struct WorkerGpuHandles {
     pub chunk_grid_ptr: *mut u32,
     pub chunk_result_flags_size: usize,
     pub mirror_export_ring_ptr: *const u16,
-    pub mirror_export_ring_memory: vk::DeviceMemory,
-    pub mirror_export_ring_memory_offset: vk::DeviceSize,
-    pub mirror_export_ring_memory_size: vk::DeviceSize,
-    pub mirror_export_ring_needs_invalidate: bool,
-    pub coarse_generation_jobs_memory: vk::DeviceMemory,
-    pub coarse_generation_jobs_memory_offset: vk::DeviceSize,
-    pub coarse_generation_jobs_memory_size: vk::DeviceSize,
-    pub coarse_generation_jobs_needs_invalidate: bool,
+    pub mirror_export_ring_range: Option<vk::MappedMemoryRange<'static>>,
+    pub coarse_generation_jobs_range: Option<vk::MappedMemoryRange<'static>>,
     pub edit_results_ptr: *const u32,
     pub edit_jobs_ptr: *const EditChunkJob,
     pub voxel_edits_ptr: *const u32,
@@ -230,32 +226,14 @@ unsafe impl Sync for WorkerGpuHandles {}
 
 impl WorkerGpuHandles {
     pub fn invalidate_mirror_export_ring(&self) {
-        if !self.mirror_export_ring_needs_invalidate
-            || self.mirror_export_ring_memory == vk::DeviceMemory::null()
-        {
-            return;
-        }
-        let range = [vk::MappedMemoryRange::default()
-            .memory(self.mirror_export_ring_memory)
-            .offset(self.mirror_export_ring_memory_offset)
-            .size(self.mirror_export_ring_memory_size)];
-        unsafe {
-            let _ = self.gpu.device.invalidate_mapped_memory_ranges(&range);
+        if let Some(range) = self.mirror_export_ring_range {
+            let _ = unsafe { self.gpu.device.invalidate_mapped_memory_ranges(&[range]) };
         }
     }
 
     pub fn invalidate_coarse_generation_jobs(&self) {
-        if !self.coarse_generation_jobs_needs_invalidate
-            || self.coarse_generation_jobs_memory == vk::DeviceMemory::null()
-        {
-            return;
-        }
-        let range = [vk::MappedMemoryRange::default()
-            .memory(self.coarse_generation_jobs_memory)
-            .offset(self.coarse_generation_jobs_memory_offset)
-            .size(self.coarse_generation_jobs_memory_size)];
-        unsafe {
-            let _ = self.gpu.device.invalidate_mapped_memory_ranges(&range);
+        if let Some(range) = self.coarse_generation_jobs_range {
+            let _ = unsafe { self.gpu.device.invalidate_mapped_memory_ranges(&[range]) };
         }
     }
 
@@ -340,6 +318,7 @@ pub(crate) struct WorkerState {
     pub(crate) consumed_publish_bump: u64,
     pub(crate) coarse_lod: CoarseLodManager,
     pub(crate) world_edits: WorldEditStore,
+    pub(crate) vegetation: Option<VegetationManager>,
 }
 
 pub struct VoxelEngine {
@@ -459,74 +438,17 @@ impl VoxelEngine {
         } else {
             None
         };
-        let (
-            mirror_export_ring_memory,
-            mirror_export_ring_memory_offset,
-            mirror_export_ring_memory_size,
-            mirror_export_ring_needs_invalidate,
-        ) = {
-            let allocator_guard = gpu.allocator.lock();
-            if let (Some(allocator), Some(allocation)) = (
-                allocator_guard.as_ref(),
-                voxel_gpu.mirror_export_ring.allocation.as_ref(),
-            ) {
-                let info = allocator.get_allocation_info(allocation);
-                let memory_props = unsafe {
-                    gpu.instance
-                        .get_physical_device_memory_properties(gpu.physical_device)
-                };
-                let memory_flags =
-                    memory_props.memory_types[info.memory_type as usize].property_flags;
-                let coherent = memory_flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
-                let atom = unsafe {
-                    gpu.instance
-                        .get_physical_device_properties(gpu.physical_device)
-                        .limits
-                        .non_coherent_atom_size
-                }
-                .max(1);
-                let aligned_offset = (info.offset / atom) * atom;
-                let end = info.offset + info.size;
-                let aligned_size = ((end - aligned_offset).div_ceil(atom)) * atom;
-                (info.device_memory, aligned_offset, aligned_size, !coherent)
-            } else {
-                (vk::DeviceMemory::null(), 0, 0, false)
-            }
-        };
-        let (
-            coarse_generation_jobs_memory,
-            coarse_generation_jobs_memory_offset,
-            coarse_generation_jobs_memory_size,
-            coarse_generation_jobs_needs_invalidate,
-        ) = {
-            let allocator_guard = gpu.allocator.lock();
-            if let (Some(allocator), Some(allocation)) = (
-                allocator_guard.as_ref(),
-                voxel_gpu.coarse_generation_jobs.allocation.as_ref(),
-            ) {
-                let info = allocator.get_allocation_info(allocation);
-                let memory_props = unsafe {
-                    gpu.instance
-                        .get_physical_device_memory_properties(gpu.physical_device)
-                };
-                let memory_flags =
-                    memory_props.memory_types[info.memory_type as usize].property_flags;
-                let coherent = memory_flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
-                let atom = unsafe {
-                    gpu.instance
-                        .get_physical_device_properties(gpu.physical_device)
-                        .limits
-                        .non_coherent_atom_size
-                }
-                .max(1);
-                let aligned_offset = (info.offset / atom) * atom;
-                let end = info.offset + info.size;
-                let aligned_size = ((end - aligned_offset).div_ceil(atom)) * atom;
-                (info.device_memory, aligned_offset, aligned_size, !coherent)
-            } else {
-                (vk::DeviceMemory::null(), 0, 0, false)
-            }
-        };
+        let mirror_export_ring_range = voxel_gpu.mirror_export_ring.non_coherent_range(&gpu);
+        let coarse_generation_jobs_range = voxel_gpu.coarse_generation_jobs.non_coherent_range(&gpu);
+        let vegetation = voxel_gpu.vegetation.as_ref().map(|vegetation_gpu| {
+            VegetationManager::new(
+                Arc::clone(&assets.vegetation_rules),
+                assets.biomes.globals.semente,
+                VegetationDispatcher::new(&gpu, vegetation_gpu, voxel_gpu.descriptor_set),
+                config.full_radius_unload,
+                config.lod_radius_coarse_unload,
+            )
+        });
         let handles = WorkerGpuHandles {
             gpu,
             descriptor_set: voxel_gpu.descriptor_set,
@@ -557,14 +479,8 @@ impl VoxelEngine {
             chunk_grid_ptr: voxel_gpu.chunk_grid.mapped_ptr as *mut u32,
             chunk_result_flags_size: voxel_gpu.chunk_result_flags.size as usize,
             mirror_export_ring_ptr: voxel_gpu.mirror_export_ring.mapped_ptr as *const u16,
-            mirror_export_ring_memory,
-            mirror_export_ring_memory_offset,
-            mirror_export_ring_memory_size,
-            mirror_export_ring_needs_invalidate,
-            coarse_generation_jobs_memory,
-            coarse_generation_jobs_memory_offset,
-            coarse_generation_jobs_memory_size,
-            coarse_generation_jobs_needs_invalidate,
+            mirror_export_ring_range,
+            coarse_generation_jobs_range,
             edit_results_ptr: voxel_gpu.edit_results.mapped_ptr as *const u32,
             edit_jobs_ptr: voxel_gpu.edit_jobs.mapped_ptr as *const EditChunkJob,
             voxel_edits_ptr: voxel_gpu.voxel_edits.mapped_ptr as *const u32,
@@ -616,6 +532,7 @@ impl VoxelEngine {
             consumed_publish_bump: 0,
             coarse_lod: CoarseLodManager::new(config),
             world_edits: initial_edits.store,
+            vegetation,
         };
 
         let worker_shared = Arc::clone(&shared);

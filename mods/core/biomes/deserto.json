@@ -28,25 +28,5 @@
       "type": "perlin",
       "op": "add"
     }
-  ],
-  "structures": [
-    {
-      "structure": "cacto",
-      "chance_per_mille": 25,
-      "min_terrain_y": 129,
-      "max_terrain_y": 230
-    },
-    {
-      "structure": "desert_scrub_tree",
-      "chance_per_mille": 6,
-      "min_terrain_y": 138,
-      "max_terrain_y": 220
-    },
-    {
-      "structure": "oasis_palm",
-      "chance_per_mille": 12,
-      "min_terrain_y": 129,
-      "max_terrain_y": 141
-    }
   ]
 }

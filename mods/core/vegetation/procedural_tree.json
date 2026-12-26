@@ -1,0 +1,34 @@
+{
+  "name": "procedural_tree",
+  "structure": "procedural_tree",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies",
+    "planicies 2"
+  ],
+  "density": 0.004,
+  "spacing": 11,
+  "soil": [
+    "grama"
+  ],
+  "altitude": {
+    "min": 129,
+    "max": 230
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 60,
+    "distance": 150,
+    "outside": 0.08
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 8
+    }
+  ]
+}
