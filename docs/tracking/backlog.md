@@ -44,7 +44,14 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-73 | **Exportação do Mod Studio perde conteúdo** | `export_vmod_file` não grava `fluids/*.json` nem `random_tickers` de `structures/*.json`; o `vox-mod` grava os dois |
 | BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |
 | BLK-75 | **Páginas do mirror refeitas sem parar com mobs longe do jogador** | Após um teleporte, `materialized_total` sobe de 39 a 234 a cada 2 s com `live_pages` estável. Hipótese: a física dos mobs fora do raio de simulação pede páginas que `mirror_update_bubble` descarta. Não medido na versão anterior à API de debug |
+<<<<<<< HEAD
 | BLK-80 | **`LookAt` do replay não vira o jogador** | `Camera::look_at` muda `direction`, mas não `transform.rotation` nem `camera.rotation`; depois de um `LookAt`, a tecla W anda na direção antiga. Achado com o journal de estado |
+=======
+| BLK-76 | **Relógios padrão de bloco, superfície e estrutura nunca disparam** | `chunk_ticker_step_system` roda no conjunto `Fast` (`tick % 3 == 1`), mas exige `tick % period_ticks == 0` com períodos 3 e 30, e as duas condições nunca coincidem. Mudas, cana, cacto e cobre do `core` não evoluem. Mods contornam com ticker próprio de `period_ticks: 1`; a correção é comparar com a fase do conjunto |
+| BLK-77 | **`mean_interval_seconds` não é tempo médio nas regras em JSON** | `flora_tickers.rs::should_fire` usa `elapsed_ticks = 1` fora do catch-up, sem considerar a chance de o voxel ser sorteado; o intervalo real fica milhares de vezes maior. Passar o tempo esperado entre visitas (domínio, amostras, período e chunks carregados) |
+| BLK-78 | **Chunk só com plantas é ignorado pelos tickers** | `is_chunk_all_air` olha a máscara de sólidos; plantas não sólidas sobre um chão que está no chunk de baixo nunca são sorteadas |
+| BLK-79 | **Tickers de estrutura exigem componente ECS** | `spawn_or_hydrate_structure_entity` não cria entidade sem prefab, então `random_tickers` em estrutura sem `components` é ignorado sem aviso |
+>>>>>>> origin/main
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 
