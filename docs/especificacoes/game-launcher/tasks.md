@@ -12,6 +12,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - Código de `GLN-01`..`GLN-15` escrito, sem compilar nem testar (pedido do Ruan). `GLN-17` tem o modelo e os custos de iluminação; faltam as demais medições. `GLN-16` não começou.
   - Primeira compilação: conferir os tipos das closures de `edit_profile` e `render_list_panel` e as chamadas DXGI de `video_memory.rs`.
   - Ao integrar a branch de otimização, levar as mudanças de `crates/vox-engine/src/config.rs` para `crates/vox-config/src/config.rs` e catalogar as chaves novas em `catalog.rs`; ao integrar o PR 4, conferir `app_shell.rs`, `main.rs` e a versão do `.vpack`.
+  - Branch de iluminação: `claude/lighting-quality-levels` (ainda não enviada em 2026-12-26). Chaves novas a catalogar: `[lighting] render_scale` (50 a 100, padrão 100) e `gi_quality` (`full` ou `reduced`, padrão `full`); `[streaming] vision_limit` (0 = sem limite, ou 4 a 25) e `auto_fit_memory` (padrão `true`). Preset novo `HighGi` ("Alto + GI leve") em `quality_presets`, `preset_label` e `preset_values`; incluir os custos em `cost_table.json`.
   - A releitura de mods e perfis ao voltar o foco roda na thread da interface; medir com bibliotecas grandes.
   - No Linux dá para validar `GLN-01`..`GLN-08` (exceto abrir o jogo) e os testes de `GLN-15`. As telas e o jogo exigem Windows.
 
