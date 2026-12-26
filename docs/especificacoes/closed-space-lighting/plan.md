@@ -9,7 +9,7 @@ Salas e cavernas sem abertura ficam escuras em todos os níveis com luz (`BLK-64
 - Volume de exposição ao céu em volta da câmera, por voxel, calculado na GPU.
 - Luz ambiente, reflexo do céu e sol sem sombra traçada multiplicados pela exposição.
 - Raios de luz indireta que terminam sem acertar nada deixam de receber céu quando o fim do raio não vê o céu.
-- Bloco que já é uma luz da grade não soma a própria emissão de novo quando um raio o acerta.
+- Bloco com luz própria (`emitter_def_index` diferente de 0) não soma a própria emissão de novo quando um raio o acerta.
 - Direções dos raios em sequência de baixa discrepância no Surface Cache e no path tracing reduzido; histórico mais longo no reduzido.
 
 ### Não escopo
@@ -22,7 +22,7 @@ Salas e cavernas sem abertura ficam escuras em todos os níveis com luz (`BLK-64
 
 - **Módulos/arquivos afetados**: `crates/vox-engine/src/{voxel_sky_exposure.rs,voxel_light.rs,voxel_rt.rs,voxel_types.rs,render_graph_bridge.rs}`, `crates/vox-config/src/config.rs`, `crates/vox-app/src/voxapp.rs`, `crates/vox-app/src/voxapp/engine_state.rs`, `src/assets/shaders/{sky_exposure,lighting,render,surface_cache,wavefront_pt}.slang`, `src/assets/shaders/lib/{sky_exposure_common,constants,gpu_types}.slang`, `tools/sim/{sky_exposure_sim,closed_room_gi_sim}.py`.
 - **Volume**: 256×128×256 voxels, 4 bits por voxel (4 MiB), endereço toroidal, em blocos de 8³. Nível 15 desce sem perda por ar; para os lados e para baixo de coberturas perde 1 por voxel. Voxel opaco tem nível 0.
-- **Atualização**: cada bloco 8³ é recalculado a partir da borda dos vizinhos até estabilizar, então o resultado não depende do valor anterior e uma abertura fechada escurece sem lista de remoção. Uma camada de 8 voxels por quadro, de cima para baixo; volta completa em 16 quadros. Depois de quatro voltas sem mudança no mundo ou na janela, uma camada a cada 8 quadros.
+- **Atualização**: cada bloco 8³ é recalculado a partir da borda dos vizinhos até estabilizar, então o resultado não depende do valor anterior e uma abertura fechada escurece sem lista de remoção. Uma camada de 8 voxels por quadro, de cima para baixo; volta completa em 16 quadros. Depois de 16 voltas sem mudança no mundo ou na janela, uma camada a cada 8 quadros. No primeiro uso, ou quando a janela salta 4 blocos ou mais, a primeira volta ignora as bordas laterais, que ainda guardam o lugar anterior.
 - **Interfaces**: `RtGlobals.sky_exposure_address` (antes `fluid_reserved`), `RENDER_FLAG_SKY_EXPOSURE` (bit 13 de `LightGlobals.counts.z`), `RenderFeatureSettings::sky_exposure_active()` = com luz e `ao = voxel_corner`.
 - **Invariantes e limites**:
   - `RtGlobals` mantém tamanho e deslocamentos.

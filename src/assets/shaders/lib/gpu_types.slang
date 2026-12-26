@@ -368,7 +368,7 @@ struct RtGlobals {
     uint64_t gi_reservoirs_temp_address;
     uint64_t mob_shadow_discs_address;
     uint64_t fluid_globals_address;
-    uint64_t fluid_reserved;
+    uint64_t sky_exposure_address;
 };
 
 struct FluidDefinition {

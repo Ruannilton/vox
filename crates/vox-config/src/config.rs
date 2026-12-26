@@ -218,6 +218,10 @@ impl RenderFeatureSettings {
         self.is_lit() && self.ao_mode == AoMode::VoxelCorner
     }
 
+    pub fn sky_exposure_active(&self) -> bool {
+        self.voxel_ao_active()
+    }
+
     pub fn direct_grid_active(&self) -> bool {
         self.is_lit() && self.direct_light_mode == DirectLightMode::GridDirect
     }
@@ -259,7 +263,7 @@ impl RenderFeatureSettings {
     }
 
     pub fn topology_signature(&self) -> u32 {
-        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache
+        // bits 0 = needs_light_grid | 1 = direct_grid | 2 = direct_restir | 3 = gi_wavefront_restir | 4 = gi_bounce_shadows | 5 = gi_surface_cache | 6 = sky_exposure
         let mut signature = 0u32;
         if self.needs_light_grid() {
             signature |= 1 << 0;
@@ -278,6 +282,9 @@ impl RenderFeatureSettings {
         }
         if self.gi_surface_cache_active() {
             signature |= 1 << 5;
+        }
+        if self.sky_exposure_active() {
+            signature |= 1 << 6;
         }
         signature
     }
@@ -1569,6 +1576,11 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     } else {
         0
     };
+    let sky_exposure_bytes = if configuration.render_features.sky_exposure_active() {
+        crate::SKY_EXPOSURE_BYTES
+    } else {
+        0
+    };
     let fluid_bytes = if configuration.fluids_enabled {
         let meso_pool_bytes = (configuration.fluid_gpu_slots as u64) * (1024 * 4 + 32768 * 4);
         let meso_wq_bytes = (configuration.frames_in_flight as u64)
@@ -1594,6 +1606,7 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + legacy_light_bytes
         + entity_light_bytes
         + surface_cache_bytes
+        + sky_exposure_bytes
         + fluid_bytes;
 
     Ok(())

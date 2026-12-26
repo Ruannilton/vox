@@ -7,9 +7,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-ag597d`
 - **Atualizado em**: 2026-12-26 20:10
-- **Próximo passo**: `CSL-02`
+- **Próximo passo**: `CSL-07`, na fila do PC controlada pelo coordenador; depois números e backlog da `CSL-08`
 - **Bloqueios e achados**:
-  - A granulação e as manchas vinham de o raio somar a emissão do bloco da tocha, que já entra como luz da grade. Na simulação, tirar a soma e trocar o sorteio das direções reduz a granulação em 4 vezes nos dois modos, sem raio a mais.
+  - A granulação e as manchas vinham de o raio somar a emissão do bloco da tocha, que já entra como luz da grade. Na simulação, tirar a soma e trocar o sorteio das direções reduz a granulação em 4 vezes nos dois modos, sem raio a mais. Vale também para `gi_quality = full` e para blocos com luz não dinâmica, como o cristal.
+  - A propagação do shader real, executada em placa simulada, é igual ao preenchimento exato em sala fechada e em cavernas sorteadas.
+  - `spirv-val` do Ubuntu recusa todos os mesh shaders, também os da `main` (VUID-PrimitiveTriangleIndicesEXT-07054); os outros pontos de entrada foram validados em separado.
+  - Sem GPU no container: aparência, custo, VUIDs e `untracked_frees` só no PC.
 
 ## Regras de Execução
 
@@ -25,14 +28,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `tools/sim/closed_room_gi_sim.py`: Surface Cache e path tracing reduzido, antes e depois.
   - **Validação**: `python tools/sim/closed_room_gi_sim.py`.
 
-- [ ] **CSL-02 — Simular a propagação da exposição ao céu**
+- [x] **CSL-02 — Simular a propagação da exposição ao céu**
   - **Depende de**: —
   - **Escopo**: `tools/sim/sky_exposure_sim.py`: sala fechada, porta, abertura e fechamento do teto, janela que anda, comparação com o preenchimento exato e leitura nos cantos.
   - **Validação**: `python tools/sim/sky_exposure_sim.py`.
 
 ## Fase 2 — Exposição ao céu
 
-- [ ] **CSL-03 — Criar o shader do volume**
+- [x] **CSL-03 — Criar o shader do volume**
   - **Depende de**: `CSL-02`
   - **Escopo**: `sky_exposure.slang` e `lib/sky_exposure_common.slang`.
   - **Validação**: compilação e `spirv-val --target-env vulkan1.4`.
@@ -42,14 +45,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `voxel_sky_exposure.rs`, Frame Graph, `vox-config`, aplicação e telemetria `SkyExposure`.
   - **Validação**: `cargo test -p vox-engine -q` e `cargo test -p vox-config -q`, com e sem `tracy`.
 
-- [ ] **CSL-05 — Aplicar a exposição na iluminação**
+- [x] **CSL-05 — Aplicar a exposição na iluminação**
   - **Depende de**: `CSL-03`
   - **Escopo**: `lighting.slang`, `render.slang` e fim dos raios em `surface_cache.slang` e `wavefront_pt.slang`.
   - **Validação**: compilação e `spirv-val`.
 
 ## Fase 3 — Luz indireta
 
-- [ ] **CSL-06 — Reduzir granulação e manchas**
+- [x] **CSL-06 — Reduzir granulação e manchas**
   - **Depende de**: `CSL-01`
   - **Escopo**: `surface_cache.slang` e `wavefront_pt.slang`: emissão sem repetição, direções em baixa discrepância e histórico do reduzido.
   - **Validação**: simuladores `closed_room_gi_sim.py`, `gi_reduced_sim.py`, `surface_cache_sim.py` e `wavefront_pt_sim.py`, e `spirv-val`.

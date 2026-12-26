@@ -525,11 +525,21 @@ O **Set 1** (`framePushDescriptorSetLayout`, `VK_DESCRIPTOR_SET_LAYOUT_CREATE_PU
 Quando `gi_mode = surface_cache` (`GiMode::SurfaceCacheGi`), `LightGlobals.counts.z` ativa `RENDER_FLAG_GI_SURFACE_CACHE` (bit 11) e opcionalmente `RENDER_FLAG_SC_FILTER_NEAREST` (bit 12), enquanto `RtGlobals.surface_cache_globals_address` (offset 120) aponta via BDA para `SurfaceCacheGlobals` (`hash_table`, `tile_headers`, `luxel_pool_4x4`, `filtered_4x4`, `luxel_pool_1x1`, `filtered_1x1`, `freelist_4x4`, `freelist_1x1`, `active_tiles`, `counters`, `ray_target`, `ray_radiance` e até 32 `dirty_spheres`). Os passes `sc_clear_counters` → `sc_mark_visible` → `sc_build_schedule` → `sc_wf_raygen` → `sc_wf_finalize_ray` → `sc_wf_intersect` → `sc_wf_finalize_hit` → `sc_wf_hit_shade` → [`sc_wf_finalize_shadow` → `sc_wf_shadow_traverse`] → `sc_luxel_integrate` → `sc_denoise_coplanar` executam com orçamento fixo configurado em `[lighting]`: `gi_mode=surface_cache`, `surface_cache_filter=bilinear|nearest`, `surface_cache_ray_budget=32768..524288`.
 
 1. `wf_clear_counters` → `wf_raygen` (checkerboard 1/2 res, `WavePrefixCountBits` + `InterlockedAdd`) → `wf_finalize_ray_queue` → `wf_intersect` (`vkCmdDispatchIndirect`, DDA hierárquico cubos/sparse/heavy) → `wf_finalize_hit_queue` → `wf_hit_shade` (`vkCmdDispatchIndirect`, albedo mip reduzido + emissão + MIS estocástico Sol/NEE) → `wf_finalize_shadow_queue` → `wf_shadow_traverse` (`vkCmdDispatchIndirect`, visibilidade booleana somando em `radiance_image`).
-2. `gi_restir_temporal` (1/2 res: reprojeção via `prev_depth` + `prev_guide_normal_block`, Jacobian geométrico limitado a `2.0`, `M <= 12`, `age <= 24`, gravando em `gi_reservoirs_temp` aliased com `wf_hit_queue`) → `gi_restir_spatial` (1/2 res: 3 vizinhos espaciais com validação de visibilidade `trace_occluded`, gravando em `curr_gi_reservoirs`).
+2. `gi_restir_temporal` (1/2 res: reprojeção via `prev_depth` + `prev_guide_normal_block`, Jacobian geométrico limitado a `2.0`, `M <= 12` e `age <= 24` em `full`, `M <= 24` e `age <= 96` em `reduced`, gravando em `gi_reservoirs_temp` aliased com `wf_hit_queue`) → `gi_restir_spatial` (1/2 res: 3 vizinhos espaciais com validação de visibilidade `trace_occluded`, gravando em `curr_gi_reservoirs`).
 3. `rt_denoise_0/1/2` (`rt.slang`, full-res, 5 taps em cruz guiado por `depth` + `guide_normal_block`, passos 1/2/4; `rt_denoise_0` reconstrói o checkerboard diretamente de `curr_gi_reservoirs`).
 4. `composite` — triângulo fullscreen na swapchain: `shade_surface` reconstruindo `world_position` a partir de `depth` + `indirect_radiance × albedo`.
 
 Barreiras `vkCmdPipelineBarrier2` e aliasing de blocos VMA transientes gerenciados automaticamente pelo `vox-framegraph` (`compile_vulkan`, `0 VUIDs` incluindo `SYNCHRONIZATION_VALIDATION`, `untracked_frees = 0`).
+
+Um raio que acerta um bloco com `emitter_def_index != 0` não soma a emissão dele quando a grade de luzes está ativa, porque a mesma luz já entra pela amostragem direta. As direções dos raios do Surface Cache e do modo `reduced` seguem uma sequência R2 deslocada por luxel ou pixel.
+
+### 16.3.1 Exposição ao céu (`sky_exposure.slang`, `closed-space-lighting`)
+
+Ativa com luz e `ao = voxel_corner`, sinalizada por `RENDER_FLAG_SKY_EXPOSURE` (bit 13 de `LightGlobals.counts.z`) e lida por `RtGlobals.sky_exposure_address` (offset do antigo `fluid_reserved`).
+
+- **Volume**: 256×128×256 voxels em volta da câmera, 4 bits por voxel (4 MiB), endereço toroidal em blocos de 8³. O nível 15 desce pelo ar sem perda; nas outras direções perde 1 por voxel. Voxel opaco vale 0.
+- **Passe `sky_exposure_update` (zona `SkyExposure`)**: recalcula uma camada de 8 voxels por quadro, de cima para baixo, com volta completa em 16 quadros. Após 16 voltas sem mudança no mundo ou na janela, passa a uma camada a cada 8 quadros.
+- **Uso**: multiplica a luz ambiente, o reflexo do céu, o sol sem sombra traçada e o céu dos raios indiretos que terminam sem acertar nada. Os últimos 16 voxels da janela fazem a transição para exposição total.
 
 ### 16.4 Invalidações e controles
 

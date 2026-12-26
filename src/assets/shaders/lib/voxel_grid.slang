@@ -264,13 +264,16 @@ uint light_slot_at(int3 chunk_coordinate) {
     return slot == GRID_SLOT_INVALID ? NEIGHBOR_SLOT_INVALID : slot;
 }
 
-bool opaque_at_world(int3 world_voxel) {
-    uint slot = chunk_slot_at(world_voxel >> 5);
-    if (slot == NEIGHBOR_SLOT_INVALID) return false;
-    int3 local_voxel = world_voxel & 31;
+bool opaque_in_slot(uint slot, int3 local_voxel) {
     uint word = occupancy_pool[slot * OCCUPANCY_WORDS_PER_CHUNK + OPAQUE_WORD_BASE
                                + brick_index_from_coordinate(local_voxel / BRICK_SIZE)];
     return ((word >> bit_index_from_local_coordinate(local_voxel % BRICK_SIZE)) & 1u) != 0u;
+}
+
+bool opaque_at_world(int3 world_voxel) {
+    uint slot = chunk_slot_at(world_voxel >> 5);
+    if (slot == NEIGHBOR_SLOT_INVALID) return false;
+    return opaque_in_slot(slot, world_voxel & 31);
 }
 
 uint light_index(uint slot, int3 local_voxel) {

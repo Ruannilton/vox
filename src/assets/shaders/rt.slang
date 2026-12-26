@@ -200,6 +200,7 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
     return miss;
 }
 
+static const uint2 RT_LOW_DISCREPANCY_STEP       = uint2(3242174889u, 2447445414u);
 static const float RT_DENOISE_PLANE_SIGMA        = 4.0;
 static const float RT_DENOISE_NORMAL_POWER       = 32.0;
 static const uint  RT_DENOISE_FLAG_HISTORY_INDEX = 1u << 4u;
@@ -309,6 +310,17 @@ float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
     float3 tangent = normalize(cross(tangent_reference, normal));
     float3 bitangent = cross(normal, tangent);
     return tangent * local_direction.x + bitangent * local_direction.y + normal * local_direction.z;
+}
+
+float2 rt_low_discrepancy_sample(uint index, uint2 offset) {
+    uint2 value = offset + index * RT_LOW_DISCREPANCY_STEP;
+    return float2(value) * (1.0 / 4294967296.0);
+}
+
+float3 rt_hit_emission(BlockDefinition definition) {
+    bool sampled_as_light = definition.emitter_def_index != 0u
+        && (light_globals.counts.z & ENTITY_LIGHT_GLOBAL_FLAG_ENABLED) != 0u;
+    return sampled_as_light ? float3(0.0) : definition.emission_color;
 }
 
 uint rt_face_index_from_normal(float3 normal) {

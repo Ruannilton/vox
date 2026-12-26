@@ -17,6 +17,8 @@ static const uint  RT_FLAG_HISTORY_INDEX     = 1u << 4u;
 
 static const uint  GI_RESTIR_MAX_M           = 12u;
 static const uint  GI_RESTIR_MAX_AGE         = 24u;
+static const uint  GI_REDUCED_MAX_M          = 24u;
+static const uint  GI_REDUCED_MAX_AGE        = 96u;
 static const float GI_JACOBIAN_CLAMP         = 2.0;
 static const float GI_RADIANCE_CLAMP         = 16.0;
 static const float GI_REL_DEPTH_TOLERANCE    = 0.05;
@@ -169,7 +171,13 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 uint seed = pixel_index ^ (frame_index * 0x9E3779B9u);
                 float u1 = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
                 float u2 = float(pcg_hash(seed ^ 0x85EBCA6Bu)) * (1.0 / 4294967296.0);
-                float3 bounce_direction = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
+                uint2 reduced_offset = uint2(
+                    uint(pixel.x) * RT_LOW_DISCREPANCY_STEP.x + uint(pixel.y) * RT_LOW_DISCREPANCY_STEP.y,
+                    pcg_hash(pixel_index));
+                float2 direction_sample = reduced
+                    ? rt_low_discrepancy_sample(frame_index >> 2u, reduced_offset)
+                    : float2(u1, u2);
+                float3 bounce_direction = rt_cosine_hemisphere_sample(direction_sample, normal);
                 int3 unused_own_voxel;
                 float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, unused_own_voxel);
 
@@ -256,7 +264,8 @@ void wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float3 sky = lerp(
                 light_globals.sky_horizon.rgb,
                 light_globals.sky_zenith.rgb,
-                direction.y * 0.5 + 0.5);
+                direction.y * 0.5 + 0.5)
+                * sky_exposure_at_ray_end(origin + direction * secondary_t_max);
             radiance_image[half_pixel] = float4(sky, 1.0);
 
             GiReservoir sky_res;
@@ -372,7 +381,7 @@ void wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 float(rt_globals.albedo_mip_level));
         }
 
-        float3 immediate_radiance = hit_definition.emission_color;
+        float3 immediate_radiance = rt_hit_emission(hit_definition);
         float3 shadow_origin = hit_point + hit_normal * 0.01;
 
         float3 sun_direction = light_globals.sun_direction.xyz;
@@ -596,6 +605,8 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     GiReservoir selected = curr_sample;
     float selected_p_hat = p_hat_curr;
     bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
+    uint maximum_confidence = reduced ? GI_REDUCED_MAX_M : GI_RESTIR_MAX_M;
+    uint maximum_age = reduced ? GI_REDUCED_MAX_AGE : GI_RESTIR_MAX_AGE;
     bool has_new_sample = (curr_sample.hit_normal_flags & GI_FLAG_VALID) != 0u;
 
     bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u
@@ -661,9 +672,9 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         unpack_gi_weight_meta(prev_res.weight_and_meta, prev_weight_y, prev_m, prev_age);
                         if ((prev_res.hit_normal_flags & GI_FLAG_VALID) != 0u
                             && prev_m > 0u
-                            && prev_age < GI_RESTIR_MAX_AGE
+                            && prev_age < maximum_age
                             && (prev_weight_y > 0.0 || reduced)) {
-                            uint clamped_prev_m = min(prev_m, GI_RESTIR_MAX_M);
+                            uint clamped_prev_m = min(prev_m, maximum_confidence);
                             float p_hat_prev = evaluate_gi_target_pdf(
                                 prev_res, world_position, normal, dummy_dir, dummy_dist);
                             float jacobian = compute_gi_jacobian(prev_res, world_position, prev_world_pos);
@@ -677,7 +688,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                                 if (!has_new_sample || (w_prev > 0.0 && rand_val * w_sum <= w_prev)) {
                                     selected = prev_res;
                                     selected_p_hat = p_hat_prev;
-                                    age = min(prev_age + 1u, GI_RESTIR_MAX_AGE);
+                                    age = min(prev_age + 1u, maximum_age);
                                 }
                             }
                         }
@@ -690,7 +701,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     float final_weight = (total_m > 0u && selected_p_hat > 1e-6)
         ? clamp(w_sum / (float(total_m) * selected_p_hat), 0.0, GI_WEIGHT_CLAMP)
         : 0.0;
-    uint out_m = min(total_m, GI_RESTIR_MAX_M);
+    uint out_m = min(total_m, maximum_confidence);
     selected.weight_and_meta = pack_gi_weight_meta(final_weight, out_m, age);
     gi_reservoirs_temp_ptr()[half_index] = selected;
 }

@@ -326,15 +326,17 @@ void sc_wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             uint seed = pcg_hash(tile_index ^ (luxel_idx * 0x9E3779B9u) ^ (current_frame * 0x85EBCA6Bu));
             float jx = float(pcg_hash(seed)) * (1.0 / 4294967296.0);
             float jy = float(pcg_hash(seed ^ 0x27D4EB2Du)) * (1.0 / 4294967296.0);
-            float u1 = float(pcg_hash(seed ^ 0xC2B2AE35u)) * (1.0 / 4294967296.0);
-            float u2 = float(pcg_hash(seed ^ 0x517CC1B7u)) * (1.0 / 4294967296.0);
+            uint tile_hash = pcg_hash(tile_index);
+            float2 direction_sample = rt_low_discrepancy_sample(
+                current_frame * SURFACE_CACHE_LUXELS_PER_4X4 + luxel_idx,
+                uint2(tile_hash, pcg_hash(tile_hash ^ 0x27D4EB2Du)));
 
             float2 uv = is_1x1
                 ? float2(jx, jy)
                 : float2((float(luxel_idx & 3u) + jx) * 0.25, (float(luxel_idx >> 2u) + jy) * 0.25);
             float3 normal = float3(FACE_NORMALS[face_id]);
             float3 origin = sc_face_world_position(voxel, face_id, uv, non_cubic ? 0.03 : 0.015);
-            float3 bounce_dir = rt_cosine_hemisphere_sample(float2(u1, u2), normal);
+            float3 bounce_dir = rt_cosine_hemisphere_sample(direction_sample, normal);
 
             ray_item.origin_x = origin.x;
             ray_item.origin_y = origin.y;
@@ -415,7 +417,8 @@ void sc_wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float3 sky = lerp(
                 light_globals.sky_horizon.rgb,
                 light_globals.sky_zenith.rgb,
-                direction.y * 0.5 + 0.5);
+                direction.y * 0.5 + 0.5)
+                * sky_exposure_at_ray_end(origin + direction * secondary_t_max);
             sc_ray_radiance(sc)[ray_idx] = pack_rgb9e5(sky);
         } else {
             float3 hit_point = origin + direction * bounce_hit.t;
@@ -508,7 +511,7 @@ void sc_wf_hit_shade(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 float(rt_globals.albedo_mip_level));
         }
 
-        float3 immediate_radiance = hit_definition.emission_color;
+        float3 immediate_radiance = rt_hit_emission(hit_definition);
         float3 sun_direction = light_globals.sun_direction.xyz;
         float ndl = max(dot(hit_normal, sun_direction), 0.0);
         float3 sun_contrib = ndl > 0.0

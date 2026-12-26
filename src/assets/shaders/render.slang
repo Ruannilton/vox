@@ -825,7 +825,8 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                 float3 sky_ambient = lerp(
                     light_globals.sky_horizon.rgb,
                     light_globals.sky_zenith.rgb,
-                    normal.y * 0.5 + 0.5) * 0.45;
+                    normal.y * 0.5 + 0.5)
+                    * (0.45 * sky_exposure_ambient_factor(sky_exposure_at_surface(world_position, normal)));
                 float ao_sc = (!is_dynamic_entity_guide(block_id) && (light_globals.counts.z & RENDER_FLAG_VOXEL_AO) != 0u)
                     ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
                     : 1.0;

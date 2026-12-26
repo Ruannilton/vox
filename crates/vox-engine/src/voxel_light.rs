@@ -16,7 +16,7 @@ const LIGHT_TORCH_RADIUS: f32 = 14.0;
 const LIGHT_TORCH_COLOR: [f32; 3] = [1.0, 0.75, 0.45];
 const LIGHT_TYPE_POINT: u32 = 0;
 const LIGHT_FLAG_CAST_SHADOWS: u32 = 1 << 4;
-// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..12 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows, gi_surface_cache, sc_filter_nearest)
+// bits 0..4 = entity_light (enabled, direct_restir, legacy_block_light, di_history_valid, di_ping_pong) | bits 5..13 = render_features (lit, sun_shadows, entity_shadows, voxel_ao, direct_grid, gi_bounce_shadows, gi_surface_cache, sc_filter_nearest, sky_exposure)
 const ENTITY_LIGHT_GLOBAL_FLAG_ENABLED: u32 = 1 << 0;
 const ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR: u32 = 1 << 1;
 const ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT: u32 = 1 << 2;
@@ -30,6 +30,7 @@ const RENDER_FLAG_DIRECT_GRID: u32 = 1 << 9;
 const RENDER_FLAG_GI_BOUNCE_SHADOWS: u32 = 1 << 10;
 const RENDER_FLAG_GI_SURFACE_CACHE: u32 = 1 << 11;
 const RENDER_FLAG_SC_FILTER_NEAREST: u32 = 1 << 12;
+const RENDER_FLAG_SKY_EXPOSURE: u32 = 1 << 13;
 
 pub fn update_light_globals(
     voxel_gpu: &VoxelGpu,
@@ -125,6 +126,9 @@ pub fn update_light_globals(
     }
     if features.surface_cache_filter == SurfaceCacheFilterMode::Nearest {
         entity_light_flags |= RENDER_FLAG_SC_FILTER_NEAREST;
+    }
+    if features.sky_exposure_active() {
+        entity_light_flags |= RENDER_FLAG_SKY_EXPOSURE;
     }
 
     let origin_cell = [

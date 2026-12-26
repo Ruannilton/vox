@@ -319,7 +319,7 @@ pub struct RtGlobals {
     pub gi_reservoirs_temp_address: u64,
     pub mob_shadow_discs_address: u64,
     pub fluid_globals_address: u64,
-    pub fluid_reserved: u64,
+    pub sky_exposure_address: u64,
 }
 
 pub const WF_COUNTERS_BYTES: u64 = 64;
