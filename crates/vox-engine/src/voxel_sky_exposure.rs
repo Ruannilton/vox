@@ -42,7 +42,7 @@ impl VoxelSkyExposure {
     ) -> ash::prelude::VkResult<Self> {
         let shader_module =
             load_shader_module(&gpu.device, &shader_dir.join("sky_exposure.spv"))?;
-        let update_pipeline = create_compute_pipeline(gpu, shader_module, c"sky_exposure_update")?;
+        let update_pipeline = create_compute_pipeline(gpu, shader_module, c"main")?;
         let mut sky_exposure = Self {
             shader_module,
             update_pipeline,
