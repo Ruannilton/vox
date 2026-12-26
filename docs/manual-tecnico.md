@@ -484,6 +484,28 @@ Na VS-21, o sampler único (caminhos asset e built-in) operava com `magFilter`/`
 
 A saída do fragment deixou de ser a cor final: o pass principal escreve um **G-buffer MRT** de três targets e a iluminação é montada num **composite** fullscreen na swapchain. A GI de um rebatimento (céu, sol e emissivos) é calculada por **path tracing software em compute** sobre a hierarquia de ocupação da VS-23, com jitter temporal, acumulação temporal e denoise antes do composite. Spec: VS-24; ADR-PT1.
 
+### 16.0 Níveis gráficos (`lighting-quality-levels`)
+
+| Nível | Iluminação | `render_scale` | `shadow_distance` | `vision_limit` | 720p | 1080p |
+|---|---|---|---|---|---|---|
+| Unlit | sem luz | 75 | 4 | 10 | 0,7 ms | 0,9 ms |
+| Low | sem sombras, `grid_direct` | 100 | 4 | 10 | 1,1 ms | 1,6 ms |
+| Medium | sombra do sol, `grid_direct` | 100 | 4 | 12 | 1,7 ms | 2,8 ms |
+| High | sombras completas, `restir_di` | 100 | 6 | 0 | 3,1 ms | 5,8 ms |
+| HighGi | High + `surface_cache` | 100 | 6 | 0 | 4,0 ms | 7,7 ms |
+| Ultra | High + `wavefront_pt` | 100 | 6 | 0 | 6,0 ms | 12,2 ms |
+
+Tempo de GPU por quadro em RTX 3050 Laptop, visão 16, cena ao ar livre. Ultra com `render_scale = 75`: 3,8 e 7,4 ms. Ultra com `gi_quality = reduced`: 4,9 e 9,7 ms, com granulação visível em ambientes fechados.
+
+| Chave | Valores | Padrão | Efeito |
+|---|---|---|---|
+| `[lighting] render_scale` | 50 a 100 | 100 | Resolução interna do mundo, em % da janela; troca em jogo |
+| `[lighting] gi_quality` | `full`, `reduced` | `full` | Qualidade do path tracing; troca em jogo |
+| `[streaming] vision_limit` | 0 ou 4 a 25 | 0 | Teto das distâncias efetivas; vale na próxima abertura |
+| `[streaming] auto_fit_memory` | `true`, `false` | `true` | Reduz a distância quando a memória da placa não comporta a configuração |
+
+Primeira abertura, por memória device-local disponível: placa dedicada usa Unlit abaixo de 1,5 GiB, Low abaixo de 2,5, Medium abaixo de 3, High abaixo de 7, HighGi abaixo de 11 e Ultra a partir daí; placa integrada usa Unlit abaixo de 1,5 GiB e Low a partir daí.
+
 ### 16.1 G-buffer MRT e céu
 
 | Target | Formato | Conteúdo |
