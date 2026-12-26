@@ -349,8 +349,8 @@ fn create_reservoir_buffers(
     let pixel_count = (extent.width.max(1) as u64) * (extent.height.max(1) as u64);
     let byte_size = pixel_count * DIRECT_RESERVOIR_BYTES;
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
-    let reservoirs_a = GpuBuffer::create(gpu, byte_size, usage)?;
-    let reservoirs_b = GpuBuffer::create(gpu, byte_size, usage)?;
+    let reservoirs_a = GpuBuffer::create_screen(gpu, byte_size, usage)?;
+    let reservoirs_b = GpuBuffer::create_screen(gpu, byte_size, usage)?;
     submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| unsafe {
         device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
         device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);

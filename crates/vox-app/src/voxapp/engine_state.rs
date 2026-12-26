@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ash::vk::{self, Format};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
 use vox_engine::gpu_crash_dump::GpuCrashDump;
@@ -52,6 +52,14 @@ impl EngineState {
         let window = Self::init_window(event_loop)?;
 
         let gpu = Self::init_gpu(&window, &vox_app.config, &vox_app.cli, event_loop)?;
+
+        vox_app.config = Self::choose_first_launch_quality(
+            &gpu,
+            &vox_app.config,
+            &vox_app.config_path,
+            vox_app.cli.replay_path.is_some(),
+        );
+        vox_app.active_feature_signature = vox_app.config.render_features.topology_signature();
 
         vox_app.config = Self::fit_config_to_memory(&gpu, &vox_app.config, event_loop)?;
 
@@ -120,6 +128,7 @@ impl EngineState {
             compute_family: gpu.queues.compute.family_index,
             has_async_compute: gpu.queues.async_frame_graph_enabled,
             enable_buffer_device_address: gpu.device_buffer_device_address_supported,
+            memory_priority: gpu.screen_memory_priority(),
             on_vram_alloc: Some(|ptr, size| vox_tracy::vram_alloc(ptr, size as usize)),
             on_vram_free: Some(vox_tracy::vram_free),
         });
@@ -191,6 +200,37 @@ impl EngineState {
         vox_tracy::tracing_startup();
 
         Ok(gpu)
+    }
+
+    fn choose_first_launch_quality(
+        gpu: &GpuContext,
+        config: &Config,
+        config_path: &Path,
+        replaying: bool,
+    ) -> Config {
+        let device_kind = gpu.device_kind();
+        let budget_bytes = gpu.device_local_budget_bytes();
+        match config.choose_first_launch_quality(device_kind, budget_bytes, replaying) {
+            Ok(Some((chosen, preset))) => {
+                info!(
+                    "Nivel grafico escolhido na primeira abertura: {:?} (placa {:?}, {} bytes device-local)",
+                    preset, device_kind, budget_bytes
+                );
+                if let Err(err) = chosen.save_render_features(config_path) {
+                    warn!(
+                        "Falha ao gravar o nivel grafico em {}: {}",
+                        config_path.display(),
+                        err
+                    );
+                }
+                chosen
+            }
+            Ok(None) => config.clone(),
+            Err(err) => {
+                warn!("Falha ao aplicar o nivel grafico recomendado: {}", err);
+                config.clone()
+            }
+        }
     }
 
     fn fit_config_to_memory(

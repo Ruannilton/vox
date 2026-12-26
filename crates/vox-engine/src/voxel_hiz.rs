@@ -483,7 +483,7 @@ fn create_pyramid_resources(
 ) -> ash::prelude::VkResult<(GpuImage, Vec<vk::ImageView>, u32, u32, u32)> {
     let (pyramid_width, pyramid_height, pyramid_mip_levels) =
         compute_hiz_dimensions(extent.width, extent.height);
-    let pyramid_image = GpuImage::create_2d_mips(
+    let pyramid_image = GpuImage::create_screen_2d_mips(
         gpu,
         pyramid_width,
         pyramid_height,

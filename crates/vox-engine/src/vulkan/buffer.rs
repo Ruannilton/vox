@@ -5,11 +5,19 @@ use vk_mem::Alloc;
 
 use crate::vulkan::context::GpuContext;
 
+const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
+
 pub struct GpuBuffer {
     pub handle: vk::Buffer,
     pub allocation: Option<vk_mem::Allocation>,
     pub size: vk::DeviceSize,
     pub mapped_ptr: *mut u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoryResidency {
+    Standard,
+    Screen,
 }
 
 pub struct GpuImage {
@@ -53,7 +61,27 @@ impl GpuBuffer {
         size: vk::DeviceSize,
         usage: vk::BufferUsageFlags,
     ) -> ash::prelude::VkResult<Self> {
-        create_buffer_internal(context, size, usage, vk_mem::AllocationCreateFlags::empty())
+        create_buffer_internal(
+            context,
+            size,
+            usage,
+            vk_mem::AllocationCreateFlags::empty(),
+            MemoryResidency::Standard,
+        )
+    }
+
+    pub(crate) fn create_screen(
+        context: &GpuContext,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+    ) -> ash::prelude::VkResult<Self> {
+        create_buffer_internal(
+            context,
+            size,
+            usage,
+            vk_mem::AllocationCreateFlags::empty(),
+            MemoryResidency::Screen,
+        )
     }
 
     pub fn create_host_sequential(
@@ -67,6 +95,7 @@ impl GpuBuffer {
             usage,
             vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
                 | vk_mem::AllocationCreateFlags::MAPPED,
+            MemoryResidency::Standard,
         )
     }
 
@@ -81,6 +110,7 @@ impl GpuBuffer {
             usage,
             vk_mem::AllocationCreateFlags::HOST_ACCESS_RANDOM
                 | vk_mem::AllocationCreateFlags::MAPPED,
+            MemoryResidency::Standard,
         )
     }
 
@@ -129,7 +159,7 @@ impl GpuBuffer {
 }
 
 impl GpuImage {
-    pub fn create_2d(
+    pub(crate) fn create_screen_2d(
         context: &GpuContext,
         width: u32,
         height: u32,
@@ -147,10 +177,11 @@ impl GpuImage {
             usage,
             aspect,
             vk::ImageViewType::TYPE_2D,
+            MemoryResidency::Screen,
         )
     }
 
-    pub fn create_2d_mips(
+    pub(crate) fn create_screen_2d_mips(
         context: &GpuContext,
         width: u32,
         height: u32,
@@ -169,6 +200,7 @@ impl GpuImage {
             usage,
             aspect,
             vk::ImageViewType::TYPE_2D,
+            MemoryResidency::Screen,
         )
     }
 
@@ -192,6 +224,7 @@ impl GpuImage {
             usage,
             aspect,
             vk::ImageViewType::TYPE_2D_ARRAY,
+            MemoryResidency::Standard,
         )
     }
 
@@ -327,6 +360,7 @@ fn create_buffer_internal(
     size: vk::DeviceSize,
     usage: vk::BufferUsageFlags,
     allocation_flags: vk_mem::AllocationCreateFlags,
+    residency: MemoryResidency,
 ) -> ash::prelude::VkResult<GpuBuffer> {
     let mut resolved_usage = usage;
     if context.device_buffer_device_address_supported
@@ -349,9 +383,11 @@ fn create_buffer_internal(
             .queue_family_indices(&families);
     }
 
+    let (residency_flags, priority) = resolve_residency(context, residency);
     let allocation_create_info = vk_mem::AllocationCreateInfo {
         usage: vk_mem::MemoryUsage::Auto,
-        flags: allocation_flags,
+        flags: allocation_flags | residency_flags,
+        priority,
         ..Default::default()
     };
 
@@ -386,6 +422,7 @@ fn create_image_internal(
     usage: vk::ImageUsageFlags,
     aspect: vk::ImageAspectFlags,
     view_type: vk::ImageViewType,
+    residency: MemoryResidency,
 ) -> ash::prelude::VkResult<GpuImage> {
     let families = [
         context.queues.graphics.family_index,
@@ -412,8 +449,11 @@ fn create_image_internal(
             .queue_family_indices(&families);
     }
 
+    let (flags, priority) = resolve_residency(context, residency);
     let allocation_create_info = vk_mem::AllocationCreateInfo {
         usage: vk_mem::MemoryUsage::Auto,
+        flags,
+        priority,
         ..Default::default()
     };
 
@@ -455,6 +495,21 @@ fn create_image_internal(
         mip_levels: mip_levels.max(1),
         array_layers: layers.max(1),
     })
+}
+
+fn resolve_residency(
+    context: &GpuContext,
+    residency: MemoryResidency,
+) -> (vk_mem::AllocationCreateFlags, f32) {
+    match (residency, context.screen_memory_priority()) {
+        (MemoryResidency::Screen, Some(priority)) => {
+            (vk_mem::AllocationCreateFlags::DEDICATED_MEMORY, priority)
+        }
+        _ => (
+            vk_mem::AllocationCreateFlags::empty(),
+            DEFAULT_MEMORY_PRIORITY,
+        ),
+    }
 }
 
 fn allocation_tracking_key(allocation: &vk_mem::Allocation) -> usize {

@@ -154,7 +154,7 @@ impl RenderTargets {
             | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::TRANSFER_DST;
         let depth_buffer = [
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -162,7 +162,7 @@ impl RenderTargets {
                 depth_usage,
                 vk::ImageAspectFlags::DEPTH,
             )?,
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -175,7 +175,7 @@ impl RenderTargets {
             | vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::TRANSFER_DST;
         let guide_normal_block = [
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -183,7 +183,7 @@ impl RenderTargets {
                 gbuffer_usage,
                 vk::ImageAspectFlags::COLOR,
             )?,
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -192,7 +192,7 @@ impl RenderTargets {
                 vk::ImageAspectFlags::COLOR,
             )?,
         ];
-        let albedo_roughness = GpuImage::create_2d(
+        let albedo_roughness = GpuImage::create_screen_2d(
             gpu,
             width,
             height,

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use thiserror::Error;
@@ -44,6 +45,13 @@ const VISION_LIMIT_UNLOAD_MARGIN: u32 = 3;
 const VISION_LIMIT_FULL_DETAIL_MARGIN: u32 = 2;
 const VISION_LIMIT_COARSE_MARGIN: u32 = 6;
 const VISION_LIMIT_COARSE_UNLOAD_MARGIN: u32 = 8;
+const MEBIBYTE: u64 = 1024 * 1024;
+const DISCRETE_LOW_MINIMUM_BUDGET_BYTES: u64 = 1536 * MEBIBYTE;
+const DISCRETE_MEDIUM_MINIMUM_BUDGET_BYTES: u64 = 2560 * MEBIBYTE;
+const DISCRETE_HIGH_MINIMUM_BUDGET_BYTES: u64 = 3072 * MEBIBYTE;
+const DISCRETE_HIGH_GI_MINIMUM_BUDGET_BYTES: u64 = 7168 * MEBIBYTE;
+const DISCRETE_ULTRA_MINIMUM_BUDGET_BYTES: u64 = 11264 * MEBIBYTE;
+const SHARED_MEMORY_LOW_MINIMUM_BUDGET_BYTES: u64 = 1536 * MEBIBYTE;
 const RENDER_QUALITY_PRESETS: [RenderQualityPreset; 6] = [
     RenderQualityPreset::Unlit,
     RenderQualityPreset::Low,
@@ -113,6 +121,13 @@ pub enum RenderQualityPreset {
 pub enum GiQuality {
     Full,
     Reduced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphicsDeviceKind {
+    Discrete,
+    Integrated,
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,6 +379,8 @@ pub struct Config {
     pub render_scale_percent: u32,
     pub vision_limit: u32,
     pub auto_fit_memory: bool,
+    pub quality_selected_by_player: bool,
+    pub(crate) applied_vision_limit: u32,
     pub(crate) memory_fit_limit: u32,
     pub(crate) requested_distances: StreamingDistances,
     pub surface_cache_ray_budget: u32,
@@ -432,6 +449,8 @@ impl Default for Config {
             render_scale_percent: RENDER_SCALE_PERCENT_MAX,
             vision_limit: 0,
             auto_fit_memory: true,
+            quality_selected_by_player: false,
+            applied_vision_limit: 0,
             memory_fit_limit: 0,
             requested_distances: StreamingDistances {
                 radius_vision: 0,
@@ -490,7 +509,8 @@ impl Config {
                     &mut configuration,
                 )?;
             }
-            Err(_) => {
+            Err(err) => {
+                configuration.quality_selected_by_player = err.kind() != ErrorKind::NotFound;
                 warn!(
                     "Arquivo de configuracao {} nao encontrado; usando defaults",
                     target_path.display()
@@ -514,11 +534,7 @@ impl Config {
         self.render_features = profile.features;
         self.render_scale_percent = profile.render_scale_percent;
         self.vision_limit = profile.vision_limit;
-        let shadow_distance = profile
-            .shadow_distance
-            .min(self.requested_distances.radius_vision);
-        self.requested_distances.shadow_distance = shadow_distance;
-        self.shadow_distance = shadow_distance.min(self.radius_vision);
+        self.set_shadow_distance(profile.shadow_distance);
         self.lighting_direct_restir = profile.features.direct_restir_active();
     }
 
@@ -533,6 +549,42 @@ impl Config {
                         .shadow_distance
                         .min(self.requested_distances.radius_vision)
         })
+    }
+
+    pub fn choose_first_launch_quality(
+        &self,
+        device_kind: GraphicsDeviceKind,
+        budget_bytes: u64,
+        replaying: bool,
+    ) -> Result<Option<(Config, RenderQualityPreset)>, ConfigError> {
+        if self.quality_selected_by_player || replaying || budget_bytes == 0 {
+            return Ok(None);
+        }
+        let preset = recommend_quality_preset(device_kind, budget_bytes);
+        let mut chosen = self.clone();
+        chosen.apply_quality_preset(preset);
+        chosen.restore_requested_distances();
+        derive_and_validate(&mut chosen)?;
+        chosen.quality_selected_by_player = true;
+        Ok(Some((chosen, preset)))
+    }
+
+    pub(crate) fn shadow_distance_setting(&self) -> u32 {
+        self.requested_distances.shadow_distance
+    }
+
+    pub(crate) fn set_shadow_distance(&mut self, chunks: u32) {
+        let shadow_distance = chunks.min(self.requested_distances.radius_vision);
+        self.requested_distances.shadow_distance = shadow_distance;
+        self.shadow_distance = shadow_distance.min(self.radius_vision);
+    }
+
+    pub(crate) fn vision_limit_pending_restart(&self) -> bool {
+        self.vision_limit != self.applied_vision_limit
+    }
+
+    pub(crate) fn distance_reduced_by_memory(&self) -> bool {
+        self.memory_fit_limit > 0
     }
 
     pub fn fit_to_memory_budget(&self, budget_bytes: u64) -> Result<Config, ConfigError> {
@@ -818,6 +870,36 @@ impl Config {
     }
 }
 
+pub fn recommend_quality_preset(
+    device_kind: GraphicsDeviceKind,
+    budget_bytes: u64,
+) -> RenderQualityPreset {
+    match device_kind {
+        GraphicsDeviceKind::Discrete => {
+            if budget_bytes < DISCRETE_LOW_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::Unlit
+            } else if budget_bytes < DISCRETE_MEDIUM_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::Low
+            } else if budget_bytes < DISCRETE_HIGH_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::Medium
+            } else if budget_bytes < DISCRETE_HIGH_GI_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::High
+            } else if budget_bytes < DISCRETE_ULTRA_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::HighGi
+            } else {
+                RenderQualityPreset::Ultra
+            }
+        }
+        GraphicsDeviceKind::Integrated | GraphicsDeviceKind::Other => {
+            if budget_bytes < SHARED_MEMORY_LOW_MINIMUM_BUDGET_BYTES {
+                RenderQualityPreset::Unlit
+            } else {
+                RenderQualityPreset::Low
+            }
+        }
+    }
+}
+
 pub fn texture_mip_chain_level_count(
     width: u32,
     height: u32,
@@ -855,6 +937,26 @@ pub fn texture_mip_chain_total_bytes(width: u32, height: u32, layers: u32, mip_l
         total_bytes += level_width * level_height * (layers as u64) * 4;
     }
     total_bytes
+}
+
+fn is_quality_key(section: &str, key: &str) -> bool {
+    match section {
+        "lighting" => matches!(
+            key,
+            "mode"
+                | "shadows"
+                | "ao"
+                | "direct_mode"
+                | "direct_restir"
+                | "gi_mode"
+                | "gi_bounce_shadows"
+                | "surface_cache_filter"
+                | "render_scale"
+                | "gi_quality"
+        ),
+        "streaming" => matches!(key, "vision_limit" | "shadow_distance"),
+        _ => false,
+    }
 }
 
 fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), ConfigError> {
@@ -904,6 +1006,10 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
 
         if !is_valid_ini_section(&section) {
             continue;
+        }
+
+        if is_quality_key(&section, key) {
+            configuration.quality_selected_by_player = true;
         }
 
         if section == "occlusion" {
@@ -1144,6 +1250,7 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
     }
     if !explicit_gi_mode && configuration.path_tracing_radius == 0 {
         configuration.render_features.gi_mode = GiMode::Off;
+        configuration.quality_selected_by_player = true;
     }
     configuration.lighting_direct_restir = configuration.render_features.direct_restir_active();
     Ok(())
@@ -1359,6 +1466,7 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     }
 
     configuration.requested_distances = configuration.current_distances();
+    configuration.applied_vision_limit = configuration.vision_limit;
     configuration.apply_distance_limit();
 
     let hysteresis_margin = configuration.lod_hysteresis_half_chunks.div_ceil(2) + 1;
@@ -2130,5 +2238,150 @@ mod tests {
         let fixed = large_streaming_config("auto_fit_memory=false\n");
         assert!(fixed.fit_to_memory_budget(tight).is_err());
         assert!(cfg.fit_to_memory_budget(1024 * 1024).is_err());
+    }
+
+    #[test]
+    fn recommended_preset_follows_budget_thresholds() {
+        use GraphicsDeviceKind::{Discrete, Integrated, Other};
+        use RenderQualityPreset::{High, HighGi, Low, Medium, Ultra, Unlit};
+        for (threshold, below, at) in [
+            (DISCRETE_LOW_MINIMUM_BUDGET_BYTES, Unlit, Low),
+            (DISCRETE_MEDIUM_MINIMUM_BUDGET_BYTES, Low, Medium),
+            (DISCRETE_HIGH_MINIMUM_BUDGET_BYTES, Medium, High),
+            (DISCRETE_HIGH_GI_MINIMUM_BUDGET_BYTES, High, HighGi),
+            (DISCRETE_ULTRA_MINIMUM_BUDGET_BYTES, HighGi, Ultra),
+        ] {
+            assert_eq!(recommend_quality_preset(Discrete, threshold - 1), below);
+            assert_eq!(recommend_quality_preset(Discrete, threshold), at);
+        }
+        for kind in [Integrated, Other] {
+            let threshold = SHARED_MEMORY_LOW_MINIMUM_BUDGET_BYTES;
+            assert_eq!(recommend_quality_preset(kind, threshold - 1), Unlit);
+            assert_eq!(recommend_quality_preset(kind, threshold), Low);
+            assert_eq!(recommend_quality_preset(kind, 64 * 1024 * MEBIBYTE), Low);
+        }
+    }
+
+    #[test]
+    fn quality_keys_in_ini_count_as_player_choice() {
+        for text in [
+            "",
+            "[streaming]\nvision=16\ngeneration=22\nunload=23\n",
+            "[lighting]\nmax_jobs_per_frame=32\npath_tracing_radius=4\nmax_light_instances=16384\n",
+            "[lighting]\n; mode=lit\n",
+        ] {
+            let cfg = Config::parse_from_str(text, "untouched").unwrap();
+            assert!(!cfg.quality_selected_by_player, "{text}");
+        }
+        for text in [
+            "[lighting]\nmode=lit\n",
+            "[lighting]\nshadows=full\n",
+            "[lighting]\nao=off\n",
+            "[lighting]\ndirect_mode=off\n",
+            "[lighting]\ndirect_restir=true\n",
+            "[lighting]\ngi_mode=off\n",
+            "[lighting]\ngi_bounce_shadows=true\n",
+            "[lighting]\nsurface_cache_filter=nearest\n",
+            "[lighting]\nrender_scale=85\n",
+            "[lighting]\ngi_quality=full\n",
+            "[lighting]\npath_tracing_radius=0\n",
+            "[streaming]\nvision_limit=0\n",
+            "[streaming]\nshadow_distance=4\n",
+        ] {
+            let cfg = Config::parse_from_str(text, "chosen").unwrap();
+            assert!(cfg.quality_selected_by_player, "{text}");
+            assert_eq!(
+                cfg.choose_first_launch_quality(
+                    GraphicsDeviceKind::Discrete,
+                    4096 * MEBIBYTE,
+                    false
+                )
+                .unwrap(),
+                None,
+                "{text}"
+            );
+        }
+        let custom = Config::parse_from_str("[lighting]\nrender_scale=85\n", "custom").unwrap();
+        assert_eq!(custom.render_scale_percent, 85);
+    }
+
+    #[test]
+    fn replay_and_unknown_budget_keep_the_configuration() {
+        let cfg = Config::default();
+        let kind = GraphicsDeviceKind::Discrete;
+        assert_eq!(
+            cfg.choose_first_launch_quality(kind, 4096 * MEBIBYTE, true)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            cfg.choose_first_launch_quality(kind, 0, false).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn first_launch_applies_preset_and_derives_distances_again() {
+        let cfg = large_streaming_config("");
+        let untouched = Config::parse_from_str(
+            "[streaming]\nvision=16\ngeneration=22\nunload=23\n[lod]\nradius_full=14\nradius_coarse=24\nradius_coarse_unload=26\n",
+            "first_launch",
+        )
+        .unwrap();
+        let (chosen, preset) = untouched
+            .choose_first_launch_quality(GraphicsDeviceKind::Integrated, 4096 * MEBIBYTE, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(preset, RenderQualityPreset::Low);
+        assert_eq!(chosen.detect_quality_preset(), Some(preset));
+        assert_eq!(chosen.vision_limit, 10);
+        assert_eq!(chosen.radius_vision, 10);
+        assert_eq!(chosen.lod_radius_coarse, 16);
+        assert_eq!(chosen.requested_distances.radius_vision, 16);
+        assert!(chosen.provisioned_device_bytes < cfg.provisioned_device_bytes);
+        assert!(!chosen.vision_limit_pending_restart());
+        assert!(chosen.quality_selected_by_player);
+
+        let directory = std::env::temp_dir().join(format!("vox_first_{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("vox.ini");
+        chosen.save_render_features(&path).unwrap();
+        let reloaded = Config::load(Some(&path)).unwrap();
+        assert!(reloaded.quality_selected_by_player);
+        assert_eq!(reloaded.detect_quality_preset(), Some(preset));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn missing_file_allows_the_automatic_choice() {
+        let path = std::env::temp_dir().join(format!("vox_absent_{}.ini", std::process::id()));
+        assert!(
+            !Config::load(Some(&path))
+                .unwrap()
+                .quality_selected_by_player
+        );
+        fs::write(&path, [0xFF_u8, 0xFE, 0x00]).unwrap();
+        assert!(
+            Config::load(Some(&path))
+                .unwrap()
+                .quality_selected_by_player
+        );
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn changed_vision_limit_waits_for_restart() {
+        let mut cfg = large_streaming_config("vision_limit=10\n");
+        assert!(!cfg.vision_limit_pending_restart());
+        assert!(!cfg.distance_reduced_by_memory());
+        cfg.vision_limit = 12;
+        assert!(cfg.vision_limit_pending_restart());
+        assert_eq!(cfg.radius_vision, 10);
+        cfg.vision_limit = 10;
+        assert!(!cfg.vision_limit_pending_restart());
+        let tight = cfg.provisioned_device_bytes;
+        let fitted = cfg.fit_to_memory_budget(tight).unwrap();
+        assert!(fitted.distance_reduced_by_memory());
+        assert!(!fitted.vision_limit_pending_restart());
     }
 }

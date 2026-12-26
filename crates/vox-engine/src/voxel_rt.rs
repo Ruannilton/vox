@@ -346,8 +346,8 @@ fn create_gi_reservoir_buffers(
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
         | vk::BufferUsageFlags::TRANSFER_DST;
-    let reservoirs_a = GpuBuffer::create(gpu, byte_size, usage)?;
-    let reservoirs_b = GpuBuffer::create(gpu, byte_size, usage)?;
+    let reservoirs_a = GpuBuffer::create_screen(gpu, byte_size, usage)?;
+    let reservoirs_b = GpuBuffer::create_screen(gpu, byte_size, usage)?;
     submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| unsafe {
         device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
         device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);

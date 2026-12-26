@@ -1,8 +1,8 @@
 use tracing::info;
 
 use crate::config::{
-    AoMode, Config, DirectLightMode, GiMode, LightingMode, RenderQualityPreset, ShadowMode,
-    SurfaceCacheFilterMode,
+    AoMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, RenderQualityPreset,
+    ShadowMode, SurfaceCacheFilterMode,
 };
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
@@ -13,6 +13,9 @@ const SELECTOR_ROW_HEIGHT: f32 = SELECTOR_TILE_HEIGHT + SELECTOR_TILE_SPACING;
 const SELECTOR_ICON_SIZE: f32 = 52.0;
 const SELECTOR_MAX_WIDTH: f32 = 960.0;
 const SELECTOR_MAX_HEIGHT: f32 = 560.0;
+const RENDER_SCALE_STEPS_PERCENT: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
+const VISION_LIMIT_CHOICES: [u32; 7] = [0, 6, 8, 10, 12, 16, 20];
+const SHADOW_DISTANCE_CHOICE_MAX: u32 = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SelectorTab {
@@ -507,6 +510,8 @@ impl UiHudState {
                         }
                     });
 
+                draw_resolution_and_distance_settings(ui, config);
+
                 ui.separator();
 
                 let settings = &mut config.render_features;
@@ -640,6 +645,20 @@ impl UiHudState {
                             });
                     }
 
+                    ui.add_enabled_ui(settings.gi_mode == GiMode::WavefrontPtRestirGi, |ui| {
+                        egui::ComboBox::from_label("Luz Indireta")
+                            .selected_text(gi_quality_label(settings.gi_quality))
+                            .show_ui(ui, |ui| {
+                                for quality in [GiQuality::Full, GiQuality::Reduced] {
+                                    ui.selectable_value(
+                                        &mut settings.gi_quality,
+                                        quality,
+                                        gi_quality_label(quality),
+                                    );
+                                }
+                            });
+                    });
+
                     ui.add_enabled(
                         settings.gi_active(),
                         egui::Checkbox::new(
@@ -682,6 +701,67 @@ pub fn display_item_name(full_name: &str) -> &str {
     match full_name.split_once(':') {
         Some((_, suffix)) if !suffix.is_empty() => suffix,
         _ => full_name,
+    }
+}
+
+fn draw_resolution_and_distance_settings(ui: &mut egui::Ui, config: &mut Config) {
+    egui::ComboBox::from_label("Escala de Resolucao")
+        .selected_text(format!("{}%", config.render_scale_percent))
+        .show_ui(ui, |ui| {
+            for percent in RENDER_SCALE_STEPS_PERCENT {
+                ui.selectable_value(
+                    &mut config.render_scale_percent,
+                    percent,
+                    format!("{percent}%"),
+                );
+            }
+        });
+
+    let current_shadow_distance = config.shadow_distance_setting();
+    let largest_shadow_distance = config.radius_vision.min(SHADOW_DISTANCE_CHOICE_MAX);
+    let sun_shadows_active = config.render_features.sun_shadows_active();
+    ui.add_enabled_ui(sun_shadows_active, |ui| {
+        egui::ComboBox::from_label("Distancia de Sombra")
+            .selected_text(format!("{current_shadow_distance}"))
+            .show_ui(ui, |ui| {
+                for chunks in 1..=largest_shadow_distance {
+                    if ui
+                        .selectable_label(current_shadow_distance == chunks, format!("{chunks}"))
+                        .clicked()
+                    {
+                        config.set_shadow_distance(chunks);
+                    }
+                }
+            });
+    });
+
+    egui::ComboBox::from_label("Limite de Visao")
+        .selected_text(vision_limit_label(config.vision_limit))
+        .show_ui(ui, |ui| {
+            for limit in VISION_LIMIT_CHOICES {
+                ui.selectable_value(&mut config.vision_limit, limit, vision_limit_label(limit));
+            }
+        });
+    if config.vision_limit_pending_restart() {
+        ui.label("O limite de visao vale na proxima abertura do jogo.");
+    }
+    if config.distance_reduced_by_memory() {
+        ui.label("Distancia reduzida para caber na memoria da placa.");
+    }
+}
+
+fn vision_limit_label(limit: u32) -> String {
+    if limit == 0 {
+        "Sem limite".to_owned()
+    } else {
+        format!("{limit}")
+    }
+}
+
+fn gi_quality_label(quality: GiQuality) -> &'static str {
+    match quality {
+        GiQuality::Full => "Completa",
+        GiQuality::Reduced => "Reduzida",
     }
 }
 
@@ -879,6 +959,35 @@ mod tests {
         assert!(hud.toggle_selector_modal());
         assert!(hud.selector_open());
         assert!(!hud.mode_active());
+    }
+
+    #[test]
+    fn opening_the_menu_keeps_custom_values() {
+        let mut hud = UiHudState::new();
+        hud.toggle_mode();
+        let mut config = Config::parse_from_str(
+            "[streaming]\nvision=16\ngeneration=22\nunload=23\nshadow_distance=12\nvision_limit=14\n[lighting]\nrender_scale=85\n[lod]\nradius_coarse=24\nradius_coarse_unload=26\n",
+            "custom",
+        )
+        .unwrap();
+        let expected = config.clone();
+        let context = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let output = context.run(raw_input.clone(), |ctx| {
+                let _ = hud.build_menu_window(ctx, &mut config);
+            });
+            shapes = output.shapes;
+        }
+        assert!(!context.tessellate(shapes, 1.0).is_empty());
+        assert_eq!(config, expected);
     }
 
     #[test]

@@ -408,6 +408,7 @@ mod tests {
             graphics_family: 0,
             compute_family: 2,
             has_async_compute: false,
+            memory_priority: None,
             enable_buffer_device_address: true,
             on_vram_alloc: None,
             on_vram_free: None,
