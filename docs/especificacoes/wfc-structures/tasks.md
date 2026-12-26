@@ -63,6 +63,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: campo `terrain` (`free`, `buried`, `surface`) no solver, na engine, nas ferramentas Odin, no Studio e na masmorra de exemplo; recusa imediata quando os mínimos não cabem.
   - **Validação**: `cargo test -p vox-vpack --lib wfc`, `cargo test -p vox-engine --lib wfc`, `odin test tools/vpack` e conferência no jogo sem teto exposto nem porta enterrada.
 
+- [x] **WFC-14 — Jogador atravessa portas de 3 voxels de altura**
+  - **Depende de**: —
+  - **Escopo**: `physics_world.rs`. Nas emendas do piso, o degrau de `1,05` não cabia sob o vão e o personagem parava; quando o movimento é bloqueado, o controlador tenta de novo com um degrau de `0,1`. Vale para jogador e mobs.
+  - **Validação**: `cargo test -p vox-engine --lib low_doorways` (16 de 16 travessias; antes, 5 de 16).
+
 ## Fase 4 — Studio
 
 - [x] **WFC-08 — Modelo, leitura, gravação e validação do projeto**

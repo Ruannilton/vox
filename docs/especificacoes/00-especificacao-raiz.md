@@ -123,7 +123,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - `VoxelColliderCache`: extração bitwise de *surface voxels* de `MirrorChunkPage.solid` → `ColliderBuilder::voxels` por chunk (sem *ghost collisions*), rebuild por `edit_seq` sob orçamento de `4` chunks/frame, remoção no unload do mirror.
   - Guarda `FrozenInUnknownChunk`: corpos congelam e requisitam chunks à `voxel_worker` quando sua AABB intersecta chunks não materializados ou sem colisor pronto.
 - **Jogador e Gameplay**:
-  - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
+  - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, com nova tentativa a `0.1` quando bloqueado, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
   - Mira, seleção, colocação e remoção de blocos usam raycast 3D DDA tri-state (`physics_raycast_with_mirror`, `hittable` vs `blocking`, retorno `Hit`/`Miss`/`Unknown`).
 - **Mobs — Etapa 1 Comportamental (`mob-ai-core`, `mob.rs`, `mob_nav.rs`, `mob_ai.rs`)**:
   - `MirrorManager` compartilhado via `Arc<parking_lot::RwLock<MirrorManager>>` permitindo leituras concorrentes.
