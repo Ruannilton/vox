@@ -213,7 +213,7 @@ Exemplos de schemas JSON:
   - `MAX_EXPLOSION_EDITS_PER_TICK = 512` (wavefront multi-tick; respeitando `MAX_VOXEL_MUTATIONS_PER_TICK = 1024`).
   - `MAX_NEIGHBOR_CASCADE_DEPTH = 4` por tick (cascatas extras adiadas para o próximo tick, prevenindo loops infinitos).
   - `MAX_GUARD_FUEL_PER_CALL = 50_000` (guards síncronos `BeforeBlockPlace`/`BeforeBlockBreak` rodam apenas para `Player`, `Mob`, `Script`, nunca em explosões/worldgen).
-- **Filtro precoce O(1) antes do bus**: tabelas densas `block_interest_mask: Vec<u64>`, `mob_interest_mask: Vec<u64>`, `structure_interest_mask: Vec<u64>` descartam amostras sem listener antes de alocar/escrever no `DynamicMessageBus`; chunks vazios (`solid == 0`) são ignorados em O(1).
+- **Filtro precoce O(1) antes do bus**: tabelas densas `block_interest_mask: Vec<u64>`, `mob_interest_mask: Vec<u64>`, `structure_interest_mask: Vec<u64>` descartam amostras sem listener antes de alocar/escrever no `DynamicMessageBus`; amostras que caem em ar são descartadas pelo mesmo filtro, e chunks só com blocos não sólidos também são sorteados.
 - **Determinismo**: PRNG de todos os tickers deriva de `(world_seed, tick, chunk_coord, ticker_id_hash, sample_index)`.
 - **Observabilidade Tracy**: zonas `chunk_ticker_step`, `spatial_index_update`, `world_condition_eval`, `neighbor_support_check`, `mob_perception`, `mob_fear_flee`, `mob_aerial_locomotion`, `explosion_wavefront`, `flora_ticker_apply`; manter `0 VUIDs` e `untracked_frees = 0`.
 
