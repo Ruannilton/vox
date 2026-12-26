@@ -174,6 +174,7 @@ fn copy_contents(source: &Path, destination: &Path) -> Result<(), LauncherError>
         let origin = source.join(file);
         let target = destination.join(file);
         fs::copy(&origin, &target).map_err(io_error(&target))?;
+        flush_to_disk(&target).map_err(io_error(&target))?;
     }
     for file in &files {
         let origin = source.join(file);
@@ -187,6 +188,10 @@ fn copy_contents(source: &Path, destination: &Path) -> Result<(), LauncherError>
         }
     }
     Ok(())
+}
+
+fn flush_to_disk(file: &Path) -> io::Result<()> {
+    fs::OpenOptions::new().write(true).open(file)?.sync_all()
 }
 
 fn unused_folder(destination: &Path, folder: &str) -> String {
