@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
+- **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
-- **Atualizado em**: 2026-12-25 21:10
-- **Próximo passo**: Ruan revisar o `plan.md`; depois, `GLN-01`
+- **Atualizado em**: 2026-12-25 21:55
+- **Próximo passo**: escrever o código sem compilar; builds e testes só depois que as outras tarefas liberarem o computador (pedido do Ruan)
 - **Bloqueios e achados**:
   - `GLN-05`..`GLN-08` e `GLN-17` esperam a branch de otimização da engine; `GLN-09`..`GLN-14` esperam o PR 4.
   - No Linux dá para validar `GLN-01`..`GLN-08` (exceto abrir o jogo) e os testes de `GLN-15`. As telas e o jogo exigem Windows.
