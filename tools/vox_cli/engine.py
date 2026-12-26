@@ -19,6 +19,7 @@ class EngineOptions:
     release: bool = False
     output_name: str = "vox"
     companions: tuple[str, ...] = ()
+    debug_output_name: str | None = None
 
 
 def build_engine(options: EngineOptions) -> None:
@@ -33,6 +34,8 @@ def build_engine(options: EngineOptions) -> None:
     publish_executable("vox", options.output_name, options.release)
     for companion in options.companions:
         publish_executable(companion, companion, options.release)
+    if options.debug_output_name:
+        publish_debug_engine(options)
 
 
 def launch_engine(arguments: list[str], wait: bool) -> int:
@@ -84,6 +87,12 @@ def publish_executable(binary_name: str, published_name: str, release: bool) -> 
     except PermissionError as error:
         raise BuildError(f"{published_executable.name} está em uso; feche o programa e tente de novo") from error
     report(f"{published_executable.name} atualizado")
+
+
+def publish_debug_engine(options: EngineOptions) -> None:
+    if options.release:
+        run_checked([find_tool("cargo"), "build", "--workspace", "--bin", "vox"])
+    publish_executable("vox", options.debug_output_name, False)
 
 
 def launch_published(name: str, arguments: list[str], wait: bool) -> int:

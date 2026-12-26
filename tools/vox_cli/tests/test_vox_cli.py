@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cleanup import cargo_locks, old_incremental_caches, superseded_units
+import commands
 import engine
 from commands import create_parser
 from incremental import BuildState, BuildStep, parse_dependencies
@@ -169,6 +170,42 @@ class LauncherTests(unittest.TestCase):
         for name in names:
             published = self.bin_directory / f"{name}{engine.EXECUTABLE_SUFFIX}"
             self.assertEqual(published.read_text(encoding="utf-8"), name)
+
+    def test_dev_build_publishes_the_same_executable_as_debug(self) -> None:
+        debug_directory = self.build_directory.parent / "debug"
+        debug_directory.mkdir()
+        (debug_directory / f"vox{engine.EXECUTABLE_SUFFIX}").write_text("dev", encoding="utf-8")
+        with mock.patch.object(engine, "run_checked") as run_checked:
+            engine.build_engine(engine.EngineOptions(debug_output_name="vox-debug"))
+        run_checked.assert_called_once_with(["cargo", "build", "--workspace", "--bin", "vox"])
+        for name in ("vox", "vox-debug"):
+            published = self.bin_directory / f"{name}{engine.EXECUTABLE_SUFFIX}"
+            self.assertEqual(published.read_text(encoding="utf-8"), "dev")
+
+    def test_release_build_also_compiles_the_debug_engine(self) -> None:
+        debug_directory = self.build_directory.parent / "debug"
+        debug_directory.mkdir()
+        (debug_directory / f"vox{engine.EXECUTABLE_SUFFIX}").write_text("dev", encoding="utf-8")
+        (self.build_directory / f"vox{engine.EXECUTABLE_SUFFIX}").write_text("release", encoding="utf-8")
+        with mock.patch.object(engine, "run_checked") as run_checked:
+            engine.build_engine(engine.EngineOptions(release=True, debug_output_name="vox-debug"))
+        self.assertEqual(
+            run_checked.call_args_list,
+            [
+                mock.call(["cargo", "build", "--workspace", "--bin", "vox", "--release"]),
+                mock.call(["cargo", "build", "--workspace", "--bin", "vox"]),
+            ],
+        )
+        for name, content in (("vox", "release"), ("vox-debug", "dev")):
+            published = self.bin_directory / f"{name}{engine.EXECUTABLE_SUFFIX}"
+            self.assertEqual(published.read_text(encoding="utf-8"), content)
+
+    def test_launcher_command_publishes_the_debug_engine(self) -> None:
+        options, extra_arguments = create_parser().parse_known_args(["launcher"])
+        with mock.patch.object(commands, "build_all") as build_all:
+            with mock.patch.object(commands, "launch_launcher", return_value=0):
+                options.handler(options, extra_arguments)
+        self.assertEqual(build_all.call_args.args[1].debug_output_name, "vox-debug")
 
     def test_journal_builds_and_runs_from_bin(self) -> None:
         completed = mock.Mock(returncode=3)
