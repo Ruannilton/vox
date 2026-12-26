@@ -450,7 +450,7 @@ impl VoxelEngine {
             )
         });
         let handles = WorkerGpuHandles {
-            gpu,
+            gpu: Arc::clone(&gpu),
             descriptor_set: voxel_gpu.descriptor_set,
             worldgen_columns_pipeline: voxel_gpu.worldgen_columns_pipeline,
             generation_pipeline: voxel_gpu.generation_pipeline,
@@ -664,17 +664,18 @@ impl VoxelEngine {
 
     pub fn drain_lifecycle_events(&self, destination: &mut Vec<WorldLifecycleEvent>) {
         let mut structure_events = Vec::new();
-        self.shared
-            .multiblock
-            .lock()
-            .drain_lifecycle_outbox(&mut structure_events);
+        if let Some(mut multiblock) = self.shared.multiblock.try_lock() {
+            multiblock.drain_lifecycle_outbox(&mut structure_events);
+        }
         let mut queue = self.shared.lifecycle_events.lock();
         destination.extend(queue.drain(..));
         destination.append(&mut structure_events);
     }
 
     pub fn multiblock_gameplay_update(&self) {
-        self.shared.multiblock.lock().publish_telemetry();
+        if let Some(multiblock) = self.shared.multiblock.try_lock() {
+            multiblock.publish_telemetry();
+        }
     }
 
     pub fn edit_ring_write(
