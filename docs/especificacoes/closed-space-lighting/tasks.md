@@ -1,0 +1,67 @@
+# closed-space-lighting — Tasks
+
+Checklist de execução derivado de [`plan.md`](plan.md).
+
+## Estado
+
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-ag597d`
+- **Atualizado em**: 2026-12-26 20:10
+- **Próximo passo**: `CSL-02`
+- **Bloqueios e achados**:
+  - A granulação e as manchas vinham de o raio somar a emissão do bloco da tocha, que já entra como luz da grade. Na simulação, tirar a soma e trocar o sorteio das direções reduz a granulação em 4 vezes nos dois modos, sem raio a mais.
+
+## Regras de Execução
+
+- Marcar `[x]` apenas após a validação da task passar.
+- Respeitar as regras do `AGENTS.md`.
+
+---
+
+## Fase 1 — Simulação
+
+- [x] **CSL-01 — Medir o ruído em sala fechada**
+  - **Depende de**: —
+  - **Escopo**: `tools/sim/closed_room_gi_sim.py`: Surface Cache e path tracing reduzido, antes e depois.
+  - **Validação**: `python tools/sim/closed_room_gi_sim.py`.
+
+- [ ] **CSL-02 — Simular a propagação da exposição ao céu**
+  - **Depende de**: —
+  - **Escopo**: `tools/sim/sky_exposure_sim.py`: sala fechada, porta, abertura e fechamento do teto, janela que anda, comparação com o preenchimento exato e leitura nos cantos.
+  - **Validação**: `python tools/sim/sky_exposure_sim.py`.
+
+## Fase 2 — Exposição ao céu
+
+- [ ] **CSL-03 — Criar o shader do volume**
+  - **Depende de**: `CSL-02`
+  - **Escopo**: `sky_exposure.slang` e `lib/sky_exposure_common.slang`.
+  - **Validação**: compilação e `spirv-val --target-env vulkan1.4`.
+
+- [ ] **CSL-04 — Criar recursos, passe e zona Tracy**
+  - **Depende de**: `CSL-03`
+  - **Escopo**: `voxel_sky_exposure.rs`, Frame Graph, `vox-config`, aplicação e telemetria `SkyExposure`.
+  - **Validação**: `cargo test -p vox-engine -q` e `cargo test -p vox-config -q`, com e sem `tracy`.
+
+- [ ] **CSL-05 — Aplicar a exposição na iluminação**
+  - **Depende de**: `CSL-03`
+  - **Escopo**: `lighting.slang`, `render.slang` e fim dos raios em `surface_cache.slang` e `wavefront_pt.slang`.
+  - **Validação**: compilação e `spirv-val`.
+
+## Fase 3 — Luz indireta
+
+- [ ] **CSL-06 — Reduzir granulação e manchas**
+  - **Depende de**: `CSL-01`
+  - **Escopo**: `surface_cache.slang` e `wavefront_pt.slang`: emissão sem repetição, direções em baixa discrepância e histórico do reduzido.
+  - **Validação**: simuladores `closed_room_gi_sim.py`, `gi_reduced_sim.py`, `surface_cache_sim.py` e `wavefront_pt_sim.py`, e `spirv-val`.
+
+## Fase 4 — Validação
+
+- [ ] **CSL-07 — Conferir e medir no PC**
+  - **Depende de**: `CSL-04`..`CSL-06`
+  - **Escopo**: imagens em sala fechada e ao ar livre, custo por nível, VUIDs e memória, contra a `main`.
+  - **Validação**: critérios 2, 3 e 4 do plano.
+
+- [ ] **CSL-08 — Atualizar documentação**
+  - **Depende de**: `CSL-07`
+  - **Escopo**: `00-especificacao-raiz.md`, `docs/arquitetura.md`, `docs/manual-tecnico.md`, `docs/tracking/backlog.md`.
+  - **Validação**: documentos iguais ao código.
