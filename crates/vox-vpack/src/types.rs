@@ -202,7 +202,7 @@ pub struct BlockDefinition {
     pub emission_color: [f32; 3],
     pub base_roughness: f32,
     pub base_metallic: f32,
-    pub padding_4: u32,
+    pub volume_absorption: f32,
     pub padding_5: u32,
     pub padding_6: u32,
 }

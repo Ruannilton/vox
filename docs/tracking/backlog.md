@@ -78,8 +78,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
 | BLK-72 | **Mais ações para mundos salvos** | Renomear, duplicar, exportar e mostrar miniatura no launcher |
-| BLK-83 | **Editor de vegetação no Mod Studio** | Formulário das regras de `vegetation/*.json` e mapa visto de cima com o resultado; hoje o Studio só preserva os arquivos. Em implementação |
-| BLK-84 | **Plantas submersas** | `vegetation_candidates` descarta colunas cobertas por água; permitir algas e corais com faixa de profundidade. Em implementação |
 
 ## Gameplay, ECS e Física
 
@@ -91,6 +89,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-62 | **Nivelamento de lagos com mais de 32.768 células** | Plano de equilíbrio por coluna para corpos grandes, hoje recusados por tamanho |
 | BLK-64 | **Ambientes fechados claros nos níveis sem luz indireta** | Low, Medium e High aplicam a luz ambiente do céu em salas e cavernas sem abertura; reduzir com uma oclusão do céu por voxel ou chunk |
 | BLK-65 | **Granulação da luz indireta reduzida e manchas do Surface Cache** | Em sala fechada com luz indireta, `gi_quality = reduced` mostra granulação e `surface_cache` mostra manchas |
+| BLK-88 | **Ovelhas nascem no fundo do mar** | `mob_pilot_spawner_system` escolhe o chão perto do jogador sem conferir se há água em cima. Visto em (-624, -304) na 0.1.136 |
 
 ### Feature
 

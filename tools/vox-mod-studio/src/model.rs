@@ -15,6 +15,8 @@ use vox_vpack::{
 
 use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
+use crate::vegetation_model::VegetationAsset;
+use crate::vegetation_rules::validate_vegetation;
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
@@ -433,6 +435,7 @@ pub struct BlockAsset {
     pub roughness: f32,
     pub metallic: f32,
     pub opacity: f32,
+    pub absorption: f32,
     pub emission: [f32; 3],
     pub physics: BlockPhysicsSpec,
     pub light: Option<BlockLightSpec>,
@@ -463,6 +466,7 @@ impl BlockAsset {
             roughness: 0.85,
             metallic: 0.0,
             opacity: 1.0,
+            absorption: 0.0,
             emission: [0.0, 0.0, 0.0],
             physics: BlockPhysicsSpec::default(),
             light: None,
@@ -545,6 +549,9 @@ impl BlockAsset {
         }
         if (self.opacity - 1.0).abs() > 1e-4 {
             object.insert("opacity".to_string(), json!(self.opacity));
+        }
+        if self.absorption > 1e-4 {
+            object.insert("absorption".to_string(), json!(self.absorption));
         }
         if !self.tags.is_empty() {
             object.insert("tags".to_string(), json!(self.tags));
@@ -816,6 +823,11 @@ impl BlockAsset {
             .and_then(Value::as_f64)
             .map(|value| (value as f32).clamp(0.0, 1.0))
             .unwrap_or(1.0);
+        let absorption = obj
+            .get("absorption")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.0, 16.0))
+            .unwrap_or(0.0);
         let emission = parse_vec3_opt(obj.get("emission")).unwrap_or([0.0, 0.0, 0.0]);
 
         let mut physics = BlockPhysicsSpec {
@@ -1069,6 +1081,7 @@ impl BlockAsset {
             roughness,
             metallic,
             opacity,
+            absorption,
             emission,
             physics,
             light,
@@ -2047,7 +2060,7 @@ pub struct ModProject {
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
     pub raw_fluids: Vec<RawJsonFile>,
-    pub raw_vegetation: Vec<RawJsonFile>,
+    pub(crate) vegetation: Vec<VegetationAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
     pub passthrough_files: Vec<PassthroughFile>,
     pub dependency_assets: DependencyAssets,
@@ -2211,7 +2224,7 @@ impl ModProject {
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
             raw_fluids: Vec::new(),
-            raw_vegetation: Vec::new(),
+            vegetation: Vec::new(),
             raw_json_meshes: Vec::new(),
             passthrough_files: Vec::new(),
             dependency_assets: DependencyAssets::default(),
@@ -2803,6 +2816,7 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         }
     }
 
+    issues.extend(validate_vegetation(project));
     issues
 }
 
