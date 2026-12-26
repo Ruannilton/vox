@@ -2,6 +2,7 @@ mod fields;
 
 pub(crate) mod ecs_capture;
 pub(crate) mod fluid_capture;
+pub mod vram_capture;
 pub(crate) mod world_capture;
 
 use std::borrow::Cow;

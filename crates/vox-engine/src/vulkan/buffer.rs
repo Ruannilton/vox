@@ -56,6 +56,7 @@ impl Default for GpuImage {
 }
 
 impl GpuBuffer {
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn create(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -70,6 +71,7 @@ impl GpuBuffer {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn create_screen(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -84,6 +86,7 @@ impl GpuBuffer {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn create_host_sequential(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -99,6 +102,7 @@ impl GpuBuffer {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn create_host_random(
         context: &GpuContext,
         size: vk::DeviceSize,
@@ -137,6 +141,8 @@ impl GpuBuffer {
     }
 
     pub fn destroy(&mut self, context: &GpuContext) {
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::untrack_buffer(self.handle);
         if let Some(mut allocation) = self.allocation.take() {
             vox_tracy::vram_free(allocation_tracking_key(&allocation));
             let allocator_guard = context.allocator.lock();
@@ -349,6 +355,7 @@ where
     context.wait_idle()
 }
 
+#[cfg_attr(debug_assertions, track_caller)]
 fn create_buffer_internal(
     context: &GpuContext,
     size: vk::DeviceSize,
@@ -361,6 +368,10 @@ fn create_buffer_internal(
         && resolved_usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER)
     {
         resolved_usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+    }
+    #[cfg(debug_assertions)]
+    if residency == MemoryResidency::Standard {
+        resolved_usage |= crate::debug::journal::vram_capture::capture_usage(usage);
     }
 
     let families = [
@@ -396,6 +407,15 @@ fn create_buffer_internal(
         allocation_tracking_key(&allocation),
         allocation_info.size as usize,
     );
+    #[cfg(debug_assertions)]
+    if residency == MemoryResidency::Standard {
+        crate::debug::journal::vram_capture::track_buffer(
+            handle,
+            size,
+            usage,
+            std::panic::Location::caller(),
+        );
+    }
 
     Ok(GpuBuffer {
         handle,

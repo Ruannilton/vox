@@ -420,6 +420,10 @@ fn service_completions(
                         to_empty = true;
                     } else {
                         record.state = ChunkState::Cached;
+                        #[cfg(debug_assertions)]
+                        crate::debug::journal::vram_capture::mark_changed_slots([
+                            task.storage_slot_index,
+                        ]);
                         if task.keep_slot_if_empty {
                             shared.edit.lock().force_next_flush = true;
                         }

@@ -190,7 +190,7 @@ impl VoxelFluidGpu {
             free_slots.push(slot);
         }
 
-        Ok(Self {
+        let buffers = Self {
             fluid_definitions,
             fluid_occupancy_pool,
             fluid_cell_pool,
@@ -217,7 +217,25 @@ impl VoxelFluidGpu {
             slot_generations: vec![0; max_slots as usize],
             retiring_slots: Vec::new(),
             suppressed_coords: HashSet::new(),
-        })
+        };
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::name_buffers!(
+            buffers;
+            fluid_definitions,
+            fluid_occupancy_pool,
+            fluid_cell_pool,
+            fluid_chunk_slots,
+            fluid_work_queue,
+            macro_water_chunks,
+            micro_particles,
+            micro_particle_state,
+            coarse_fluid_occupancy_pool,
+            coarse_fluid_id_pool,
+            coarse_fluid_work_queue,
+            fluid_globals_buffer,
+            settled_surfaces,
+        );
+        Ok(buffers)
     }
 
     pub fn acquire_slot(&mut self, coord: ChunkCoordinate) -> Option<(u32, u32)> {
