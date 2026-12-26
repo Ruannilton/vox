@@ -114,6 +114,7 @@ Um arquivo por espécie. Diz onde a planta nasce e como ela convive com as outra
 | `soil` | blocos de chão aceitos, por nome ou `#tag` | todos |
 | `altitude`, `slope`, `temperature`, `humidity` | faixas `{min, max}`; cada lado é opcional | sem limite |
 | `water_distance` | faixa de distância até a água, de 0 a 32 blocos | sem limite |
+| `water_depth` | faixa `{min, max, emerge}` de blocos de água acima do chão; sem o campo, a planta só nasce em terra seca | terra seca |
 | `density` | chance por coluna, de 0 a 1 | 0.1 |
 | `spacing` | distância mínima entre plantas da mesma espécie, de 1 a 32 | 1 |
 | `group` | manchas: `radius` é o tamanho, `distance` o espaço entre centros, `outside` a fração da densidade fora delas | sem manchas |
@@ -148,6 +149,29 @@ Cogumelo que nasce perto de árvores e longe de outro cogumelo:
   "avoid": [{ "species": "cogumelo_marrom", "radius": 3 }]
 }
 ```
+
+Alga que nasce no fundo do mar, entre 4 e 48 blocos de profundidade:
+
+```json
+{
+  "name": "alga",
+  "block": "alga",
+  "height": { "min": 3, "max": 8 },
+  "biomes": ["core:oceano"],
+  "water_depth": { "min": 4, "max": 48 },
+  "density": 0.25,
+  "group": { "radius": 18, "distance": 44, "outside": 0.01 }
+}
+```
+
+Como `water_depth` funciona:
+
+- `min` vale 1 quando omitido, então `"water_depth": {}` aceita qualquer lugar submerso. `max` omitido não tem limite.
+- `min: 0` aceita também terra seca. Serve para plantas de margem, como juncos.
+- Por padrão a pilha de `height` para na superfície da água. Com `"emerge": true` ela pode sair da água; só vale com `block`.
+- Uma `structure` não é cortada: escolha um `min` maior que a altura dela.
+- Use blocos com `"solid": false`, para a água continuar ocupando o lugar da planta.
+- A profundidade é a da água gerada com o mundo. Água colocada ou retirada pelo jogador não muda onde as plantas nascem.
 
 Nomes de bloco, estrutura, bioma e espécie sem `:` são do próprio mod. Tags não têm dono: `arvore` vale para as árvores de todos os mods.
 

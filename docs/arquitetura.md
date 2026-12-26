@@ -340,6 +340,7 @@ A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo
 
 - **Decisão local e determinística**: uma candidata perde apenas para uma vencedora de ordem maior (`priority`, depois sorteio por hash) que esteja perto demais. A consulta é recursiva e guarda as respostas; quando falta a área vizinha, ela é pedida à GPU e a decisão continua depois.
 - **Dono**: `VegetationManager` vive na `voxel_worker`. A cada volta recolhe lotes prontos, resolve áreas da mais próxima para a mais distante em até 2 ms e envia novos pedidos, sem esperar a GPU.
+- **Água**: a GPU não descarta colunas cobertas. A CPU aplica `water_depth` com `GeneratedWater`, entregue uma vez pela thread de fluidos por `FluidBridge`; é a mesma água que aparece na tela, sem cópia na GPU.
 - **Um chunk depende de 3×3 áreas**, porque uma árvore ancorada ao lado o alcança. Ele recebe a vegetação inteira de uma vez, no stamp da geração ou pela fila de edições.
 - **Mesmos blocos nos dois caminhos**: `MultiblockRegistry` compõe a vegetação com a mesma função no stamp e na aplicação tardia.
 

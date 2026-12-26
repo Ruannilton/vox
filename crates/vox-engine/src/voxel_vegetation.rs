@@ -5,15 +5,18 @@ use std::time::Instant;
 use parking_lot::Mutex;
 use tracing::error;
 use vox_vpack::vegetation::{
-    VegetationContent, VegetationField, VegetationLayer, VegetationPlacement, VegetationRules,
+    VEGETATION_TILE_SIZE, VegetationColumn, VegetationContent, VegetationField, VegetationLayer,
+    VegetationPlacement, VegetationRules,
 };
 
 use crate::voxel_edit::voxel_chunk_and_index;
+use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_multiblock::{MultiblockRegistry, prepare_large_areas};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate, pack_voxel_edit};
 use crate::voxel_vegetation_gpu::{
     VEGETATION_BATCHES_IN_FLIGHT, VEGETATION_TILES_PER_BATCH, VegetationDispatcher,
 };
+use crate::voxel_water_settlement::GeneratedWater;
 
 const RESOLVE_BUDGET_MS: f64 = 2.0;
 const RADIUS_MARGIN: i32 = 2;
@@ -67,6 +70,7 @@ struct VegetationWorld {
 pub(crate) struct VegetationManager {
     world: VegetationWorld,
     dispatcher: VegetationDispatcher,
+    fluid_bridge: Arc<FluidBridge>,
     requested: HashSet<Tile>,
     offsets: Vec<(Tile, bool)>,
     cursor: usize,
@@ -79,12 +83,14 @@ impl VegetationManager {
         rules: Arc<VegetationRules>,
         seed: u32,
         dispatcher: VegetationDispatcher,
+        fluid_bridge: Arc<FluidBridge>,
         full_radius: u32,
         coarse_radius: u32,
     ) -> Self {
         Self {
             world: VegetationWorld::new(rules, seed),
             dispatcher,
+            fluid_bridge,
             requested: HashSet::new(),
             offsets: tile_offsets(full_radius as i32, coarse_radius as i32),
             cursor: 0,
@@ -99,8 +105,12 @@ impl VegetationManager {
         camera_chunk: ChunkCoordinate,
     ) {
         let _zone = vox_tracy::zone_span("vegetation_update");
+        let Some(generated_water) = self.fluid_bridge.generated_water() else {
+            return;
+        };
         let center = [camera_chunk[0], camera_chunk[2]];
-        self.dispatcher.collect(|tile, columns| {
+        self.dispatcher.collect(|tile, mut columns| {
+            restrict_to_water(&self.world.rules, generated_water, tile, &mut columns);
             self.requested.remove(&tile);
             self.world.field.insert(tile, columns);
             self.is_settled = false;
@@ -120,11 +130,14 @@ impl VegetationManager {
         self.dispatcher.has_ready_batch()
             || (!self.is_settled
                 && !self.dispatcher.has_in_flight()
-                && self.dispatcher.compiled_pipeline().is_some())
+                && self.dispatcher.compiled_pipeline().is_some()
+                && self.fluid_bridge.generated_water().is_some())
     }
 
     pub(crate) fn has_in_flight(&self) -> bool {
-        self.dispatcher.has_in_flight() || self.dispatcher.is_compiling()
+        self.dispatcher.has_in_flight()
+            || self.dispatcher.is_compiling()
+            || self.fluid_bridge.generated_water().is_none()
     }
 
     pub(crate) fn wait_all_in_flight(&self) {
@@ -437,10 +450,33 @@ impl VegetationWorld {
             VegetationContent::Block { block_id, .. } => Some(PlantedBlock {
                 ground: placement.ground,
                 block_id,
-                height: species.block_height(placement.instance_seed) as u16,
+                height: species.block_height(placement) as u16,
             }),
             VegetationContent::Structure { .. } => None,
         }
+    }
+}
+
+fn restrict_to_water(
+    rules: &VegetationRules,
+    generated_water: &GeneratedWater,
+    tile: Tile,
+    columns: &mut [VegetationColumn],
+) {
+    let origin = tile.map(|coordinate| coordinate * VEGETATION_TILE_SIZE);
+    let water_tile = generated_water.region_tile(origin[0], origin[1]);
+    for (column_index, column) in columns.iter_mut().enumerate() {
+        if column.candidates == 0 {
+            continue;
+        }
+        let world_x = origin[0] + (column_index as i32 & 31);
+        let world_z = origin[1] + (column_index as i32 >> 5);
+        let water_depth = water_tile.map_or(0.0, |water_tile| {
+            water_tile
+                .column_at(world_x, world_z)
+                .water_depth(i32::from(column.height))
+        });
+        column.restrict_to_water_depth(rules, water_depth);
     }
 }
 
@@ -480,8 +516,7 @@ mod tests {
     use std::path::Path;
 
     use vox_vpack::vegetation::{
-        VEGETATION_TILE_COLUMNS, VEGETATION_TILE_SIZE, VEGETATION_WATER_DISTANCE_LIMIT,
-        VegetationColumn, VegetationSite,
+        VEGETATION_TILE_COLUMNS, VEGETATION_WATER_DISTANCE_LIMIT, VegetationSite,
     };
 
     use super::*;
@@ -521,6 +556,17 @@ mod tests {
             }
         }
 
+        fn sea_columns(&self, tile: Tile) -> Box<[VegetationColumn]> {
+            let species_count = self.world.rules.biome_species[self.biome_index as usize].len();
+            let mut columns = self.columns(tile);
+            for (column_index, column) in columns.iter_mut().enumerate() {
+                if column_index % 7 == 0 {
+                    column.candidates = (1 << species_count) - 1;
+                }
+            }
+            columns
+        }
+
         fn columns(&self, tile: Tile) -> Box<[VegetationColumn]> {
             (0..VEGETATION_TILE_COLUMNS as i32)
                 .map(|column| {
@@ -536,11 +582,12 @@ mod tests {
                         temperature: 0.0,
                         humidity: 0.0,
                         water_distance: VEGETATION_WATER_DISTANCE_LIMIT,
-                        is_submerged: false,
+                        water_depth: 0.0,
                     };
                     VegetationColumn {
                         height: site.height as u16,
                         biome_index: site.biome_index as u16,
+                        water_blocks: 0,
                         candidates: self.world.rules.site_candidates(SEED, position, &site),
                     }
                 })
@@ -627,5 +674,56 @@ mod tests {
             assert_eq!(expected.structures, repeated.structures);
             assert_eq!(expected.blocks, repeated.blocks);
         }
+    }
+
+    #[test]
+    fn sea_plants_stay_between_the_seabed_and_the_surface() {
+        const WATER_REGION: [i32; 2] = [0, 0];
+        const GROUND_HEIGHT: i16 = 150;
+        let ocean = |test_world: &TestWorld| {
+            test_world
+                .world
+                .rules
+                .species
+                .iter()
+                .position(|species| species.name == "core:kelp")
+                .map(|kelp| {
+                    test_world
+                        .world
+                        .rules
+                        .biome_species
+                        .iter()
+                        .position(|members| members.contains(&(kelp as u16)))
+                        .unwrap()
+                })
+        };
+        let Some(biome_index) = TestWorld::core(0).as_ref().and_then(ocean) else {
+            return;
+        };
+        let mut planted_counts = Vec::new();
+        for water_blocks in [0, 5, 20] {
+            let mut test_world = TestWorld::core(biome_index as u32).unwrap();
+            let surface_y = GROUND_HEIGHT + 1 + water_blocks;
+            let water = GeneratedWater::uniform(WATER_REGION, GROUND_HEIGHT, surface_y as u16);
+            for tile in (0..10).flat_map(|x| (0..10).map(move |z| [x, z])) {
+                let mut columns = test_world.sea_columns(tile);
+                restrict_to_water(&test_world.world.rules, &water, tile, &mut columns);
+                test_world.world.field.insert(tile, columns);
+            }
+            let mut planted_count = 0;
+            for tile in (3..7).flat_map(|x| (3..7).map(move |z| [x, z])) {
+                test_world.resolve(tile, true);
+                for planted in test_world.world.tiles[&tile].blocks.iter().flatten() {
+                    assert!(planted.height <= water_blocks as u16);
+                    planted_count += 1;
+                }
+            }
+            planted_counts.push(planted_count);
+        }
+        assert_eq!(planted_counts[0], 0);
+        assert!(
+            planted_counts[1..].iter().all(|&count| count > 100),
+            "{planted_counts:?}"
+        );
     }
 }
