@@ -130,6 +130,9 @@ class CommandTests(unittest.TestCase):
             ("perf", "-OutputName", "base", "-DisableValidation"): ["-OutputName", "base", "-DisableValidation"],
             ("run", "--release", "--config", "a.ini"): ["--config", "a.ini"],
             ("launcher", "--release", "--shader-debug", "--smoke-test"): ["--smoke-test"],
+            ("journal", "state", "debug/a", "--tick", "5", "--subject", "chunk/"): [
+                "state", "debug/a", "--tick", "5", "--subject", "chunk/",
+            ],
         }
         for arguments, expected in cases.items():
             self.assertEqual(create_parser().parse_known_args(arguments)[1], expected)
@@ -166,6 +169,16 @@ class LauncherTests(unittest.TestCase):
         for name in names:
             published = self.bin_directory / f"{name}{engine.EXECUTABLE_SUFFIX}"
             self.assertEqual(published.read_text(encoding="utf-8"), name)
+
+    def test_journal_builds_and_runs_from_bin(self) -> None:
+        completed = mock.Mock(returncode=3)
+        with mock.patch.object(engine, "run_checked") as run_checked:
+            with mock.patch.object(engine.subprocess, "run", return_value=completed) as run:
+                self.assertEqual(engine.run_journal(["list", "debug"]), 3)
+        run_checked.assert_called_once_with(["cargo", "build", "--workspace", "--bin", "vox-journal"])
+        executable = self.build_directory.parent / "debug" / f"vox-journal{engine.EXECUTABLE_SUFFIX}"
+        self.assertEqual(run.call_args.args[0], [str(executable), "list", "debug"])
+        self.assertEqual(run.call_args.kwargs["cwd"], self.bin_directory)
 
     def test_launcher_opens_from_bin_without_waiting(self) -> None:
         with mock.patch.object(engine.subprocess, "Popen") as popen:

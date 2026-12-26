@@ -56,6 +56,12 @@ def run_studio(arguments: list[str]) -> int:
     return subprocess.run([str(executable), *arguments], cwd=REPOSITORY_ROOT).returncode
 
 
+def run_journal(arguments: list[str]) -> int:
+    run_checked([find_tool("cargo"), "build", "--workspace", "--bin", "vox-journal"])
+    executable = TARGET_DIRECTORY / profile_directory(False) / f"vox-journal{EXECUTABLE_SUFFIX}"
+    return subprocess.run([str(executable), *arguments], cwd=BIN_DIRECTORY).returncode
+
+
 def run_tests(tracy: bool, arguments: list[str]) -> int:
     command = [find_tool("cargo"), "test", "--workspace"]
     if tracy:

@@ -1,0 +1,9 @@
+[package]
+name = "vox-journal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+crc32fast.workspace = true
+parking_lot.workspace = true

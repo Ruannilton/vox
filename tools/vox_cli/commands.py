@@ -12,6 +12,7 @@ from engine import (
     launch_launcher,
     open_profiler,
     run_capture,
+    run_journal,
     run_studio,
     run_tests,
 )
@@ -61,6 +62,8 @@ def create_parser() -> argparse.ArgumentParser:
     add_command(commands, "studio", "compila e abre o Vox Mod Studio", handle_studio, True)
     add_command(commands, "perf", "captura headless; repassa os parâmetros de run_perf_capture.ps1", handle_perf, True)
 
+    add_command(commands, "journal", "converte gravações do journal; repassa os argumentos ao vox-journal", handle_journal, True)
+
     test_parser = add_command(commands, "test", "cargo test --workspace; aceita filtro e opções do cargo", handle_test, True)
     test_parser.add_argument("--tracy", action="store_true", help="ativa a feature tracy")
 
@@ -109,6 +112,10 @@ def handle_studio(_: argparse.Namespace, extra_arguments: list[str]) -> int:
 
 def handle_perf(_: argparse.Namespace, extra_arguments: list[str]) -> int:
     return run_capture(extra_arguments)
+
+
+def handle_journal(_: argparse.Namespace, extra_arguments: list[str]) -> int:
+    return run_journal(extra_arguments)
 
 
 def handle_test(options: argparse.Namespace, extra_arguments: list[str]) -> int:

@@ -79,27 +79,6 @@ impl MemoryShadowPool {
         }
     }
 
-    pub fn record_realloc(&self, old_pointer: usize, new_pointer: usize, new_size: usize) {
-        if new_pointer == 0 {
-            return;
-        }
-        let mut guard = self.state.lock();
-        if let Some(previous_size) = guard.allocations.remove(&old_pointer) {
-            guard.live_bytes = guard.live_bytes.saturating_sub(previous_size as u64);
-            guard.live_count = guard.live_count.saturating_sub(1);
-        } else if old_pointer != 0 {
-            guard.untracked_frees = guard.untracked_frees.saturating_add(1);
-        }
-        if new_size > 0 {
-            if let Some(existing_size) = guard.allocations.insert(new_pointer, new_size) {
-                guard.live_bytes = guard.live_bytes.saturating_sub(existing_size as u64);
-            } else {
-                guard.live_count = guard.live_count.saturating_add(1);
-            }
-            guard.live_bytes = guard.live_bytes.saturating_add(new_size as u64);
-        }
-    }
-
     pub fn snapshot(&self) -> PoolSnapshot {
         let guard = self.state.lock();
         PoolSnapshot {
@@ -220,24 +199,28 @@ unsafe impl GlobalAlloc for TracingGlobalAllocator {
         if !pointer.is_null() {
             with_reentrancy_guard(|| {
                 let current_registry = registry();
-                emit_tracy_ram_free(current_registry, pointer);
+                if current_registry
+                    .ram_pool
+                    .record_free(pointer as usize)
+                    .is_some()
+                {
+                    emit_tracy_ram_free(current_registry, pointer);
+                }
             });
         }
         let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
-        if !new_pointer.is_null() {
+        let (live_pointer, live_size) = if new_pointer.is_null() {
+            (pointer, layout.size())
+        } else {
+            (new_pointer, new_size)
+        };
+        if !live_pointer.is_null() {
             with_reentrancy_guard(|| {
                 let current_registry = registry();
-                current_registry.ram_pool.record_realloc(
-                    pointer as usize,
-                    new_pointer as usize,
-                    new_size,
-                );
-                emit_tracy_ram_alloc(current_registry, new_pointer, new_size);
-            });
-        } else if !pointer.is_null() {
-            with_reentrancy_guard(|| {
-                let current_registry = registry();
-                emit_tracy_ram_alloc(current_registry, pointer, layout.size());
+                current_registry
+                    .ram_pool
+                    .record_alloc(live_pointer as usize, live_size);
+                emit_tracy_ram_alloc(current_registry, live_pointer, live_size);
             });
         }
         new_pointer
@@ -532,7 +515,8 @@ mod tests {
         assert_eq!(pool.snapshot().live_bytes, 384);
         assert_eq!(pool.snapshot().live_count, 2);
 
-        pool.record_realloc(0x1000, 0x3000, 512);
+        assert_eq!(pool.record_free(0x1000), Some(128));
+        pool.record_alloc(0x3000, 512);
         assert_eq!(pool.snapshot().live_bytes, 768);
         assert_eq!(pool.snapshot().live_count, 2);
 
@@ -558,18 +542,34 @@ mod tests {
     }
 
     #[test]
-    fn test_tracing_memory_failed_resize_preserves_entry() {
-        let pool = MemoryShadowPool::new();
-        pool.record_alloc(0x4000, 64);
-        pool.record_realloc(0x4000, 0, 4096);
-        let snapshot = pool.snapshot();
-        assert_eq!(snapshot.live_bytes, 64);
-        assert_eq!(snapshot.live_count, 1);
-        assert_eq!(snapshot.untracked_frees, 0);
-
-        assert_eq!(pool.record_free(0x4000), Some(64));
-        assert_eq!(pool.snapshot().live_bytes, 0);
-        assert_eq!(pool.snapshot().untracked_frees, 0);
+    fn test_tracing_memory_concurrent_realloc_has_no_untracked_frees() {
+        let handles: Vec<_> = (0..STRESS_THREAD_COUNT * 2)
+            .map(|_| {
+                thread::spawn(|| {
+                    let allocator = TracingGlobalAllocator::new();
+                    for iteration in 0..STRESS_ITERATIONS_PER_THREAD * 50 {
+                        let mut size = 64 + iteration % 64;
+                        let alignment = 16;
+                        unsafe {
+                            let mut layout =
+                                Layout::from_size_align(size, alignment).expect("layout valido");
+                            let mut pointer = allocator.alloc(layout);
+                            for _ in 0..4 {
+                                size *= 2;
+                                pointer = allocator.realloc(pointer, layout, size);
+                                layout = Layout::from_size_align(size, alignment)
+                                    .expect("layout valido");
+                            }
+                            allocator.dealloc(pointer, layout);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("worker thread must finish cleanly");
+        }
+        assert_eq!(untracked_frees_counts().0, 0);
     }
 
     #[test]

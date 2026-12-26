@@ -160,6 +160,8 @@ pub(crate) fn worker_thread_process(
     let mut submitted_batch_count: u64 = 0;
     let mut compute_telemetry =
         ComputeGpuTelemetry::create(&handles, state.config.batches_in_flight as usize);
+    #[cfg(debug_assertions)]
+    let mut journal_capture = crate::debug::journal::world_capture::WorldCapture::default();
 
     loop {
         if shared.worker_stop_requested.load(Ordering::Acquire) {
@@ -175,6 +177,8 @@ pub(crate) fn worker_thread_process(
             &mut submitted_batch_count,
             &mut compute_telemetry,
         );
+        #[cfg(debug_assertions)]
+        journal_capture.capture_new_tick(&shared, &state);
 
         let camera_chunk =
             unpack_chunk_coordinate(shared.requested_camera_packed.load(Ordering::Acquire));
@@ -211,6 +215,8 @@ pub(crate) fn worker_thread_process(
                 .wait_semaphores(&wait_info, 5_000_000_000)
         };
     }
+    #[cfg(debug_assertions)]
+    journal_capture.capture_final(&shared, &state);
     state.coarse_lod.wait_all_in_flight(&handles);
     compute_telemetry.destroy(&handles.gpu.device);
 }
@@ -424,6 +430,10 @@ fn service_completions(
                         to_empty = true;
                     } else {
                         record.state = ChunkState::Cached;
+                        #[cfg(debug_assertions)]
+                        crate::debug::journal::vram_capture::mark_changed_slots([
+                            task.storage_slot_index,
+                        ]);
                         if task.keep_slot_if_empty {
                             shared.edit.lock().force_next_flush = true;
                         }
@@ -1498,6 +1508,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
         materialize_pending_empty_chunks(state, &mut edit);
         drain_pending_empty_transitions(shared, handles, state, &edit, completed_graphics);
     }
+
+    #[cfg(debug_assertions)]
+    crate::debug::journal::world_capture::record_rejected_edits(&rejected_items);
 
     if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
         let mut mirror = shared.mirror.write();

@@ -224,6 +224,11 @@ impl ComponentRegistry {
         self.by_id.get(&component_id)
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn non_native_components(&self) -> impl Iterator<Item = &RegisteredComponent> {
+        self.by_id.values().filter(|component| !component.is_native)
+    }
+
     pub fn register_or_resolve(
         &mut self,
         world: &mut World,

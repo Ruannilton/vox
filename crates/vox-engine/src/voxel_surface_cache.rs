@@ -124,7 +124,7 @@ impl SurfaceCacheBuffers {
             device.cmd_fill_buffer(cmd, freelist_1x1.handle, 0, freelist_1x1_bytes, 0);
         })?;
 
-        Ok(Self {
+        let buffers = Self {
             hash_table,
             tile_headers,
             luxel_pool_4x4,
@@ -135,7 +135,21 @@ impl SurfaceCacheBuffers {
             freelist_1x1,
             globals_ubo,
             globals_stride,
-        })
+        };
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::name_buffers!(
+            buffers;
+            hash_table,
+            tile_headers,
+            luxel_pool_4x4,
+            filtered_4x4,
+            luxel_pool_1x1,
+            filtered_1x1,
+            freelist_4x4,
+            freelist_1x1,
+            globals_ubo,
+        );
+        Ok(buffers)
     }
 
     fn destroy(&mut self, gpu: &GpuContext) {
