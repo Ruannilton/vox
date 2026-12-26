@@ -8,8 +8,9 @@ use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
 
+use crate::item_folders::{parse_manifest_document, serialize_manifest_document};
 use crate::model::{
-    BiomeAsset, BlockAsset, ComponentOrigin, ComponentSchemaAsset, MeshAsset, ModManifest,
+    BiomeAsset, BlockAsset, ComponentOrigin, ComponentSchemaAsset, MeshAsset,
     ModProject, ProceduralStructureAsset, RawJsonFile, ScriptAsset, ScriptLanguage,
     StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
     compute_average_rgba,
@@ -34,8 +35,7 @@ pub enum StudioIoError {
 
 pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     let manifest_path = root.join("mod.json");
-    let manifest_text = std::fs::read_to_string(&manifest_path)?;
-    let manifest: ModManifest = serde_json::from_str(&manifest_text)?;
+    let (manifest, folders) = parse_manifest_document(&std::fs::read(&manifest_path)?)?;
 
     let mut project = ModProject {
         manifest,
@@ -54,6 +54,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         mob_definitions: BTreeMap::new(),
         mob_rigs: BTreeMap::new(),
         blockbench_models: BTreeMap::new(),
+        folders,
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -339,7 +340,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
 
 pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), StudioIoError> {
     std::fs::create_dir_all(root)?;
-    let manifest_bytes = serde_json::to_vec_pretty(&project.manifest)?;
+    let manifest_bytes = serialize_manifest_document(project)?;
     std::fs::write(root.join("mod.json"), manifest_bytes)?;
 
     write_category_dir(
@@ -685,7 +686,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         .iter()
         .find(|e| e.kind == VmodEntryKind::Manifest)
         .ok_or_else(|| StudioIoError::Message("mod.json ausente no .vmod".to_string()))?;
-    let manifest: ModManifest = serde_json::from_slice(&manifest_entry.data)?;
+    let (manifest, folders) = parse_manifest_document(&manifest_entry.data)?;
 
     let mut project = ModProject {
         manifest,
@@ -704,6 +705,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         mob_definitions: BTreeMap::new(),
         mob_rigs: BTreeMap::new(),
         blockbench_models: BTreeMap::new(),
+        folders,
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
@@ -952,7 +954,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
 
 pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), StudioIoError> {
     let mut owned_entries: Vec<(VmodEntryKind, String, Vec<u8>)> = Vec::new();
-    let manifest_bytes = serde_json::to_vec_pretty(&project.manifest)?;
+    let manifest_bytes = serialize_manifest_document(project)?;
     owned_entries.push((
         VmodEntryKind::Manifest,
         "mod.json".to_string(),
@@ -1487,7 +1489,7 @@ mod tests {
         std::fs::create_dir_all(temp_dir.join("ecs")).expect("criar ecs/");
         std::fs::write(
             temp_dir.join("mod.json"),
-            serde_json::to_vec_pretty(&ModManifest::default()).unwrap(),
+            serde_json::to_vec_pretty(&crate::model::ModManifest::default()).unwrap(),
         )
         .expect("gravar mod.json");
         std::fs::write(temp_dir.join("ecs/torch.rs"), "pub fn marker() {}").expect("gravar torch.rs");

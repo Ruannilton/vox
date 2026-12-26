@@ -184,15 +184,15 @@ pub fn render_manifest_tab(
                                                             Button::new("wg-seed-dec")
                                                                 .label("-100")
                                                                 .h(px(24.0))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                .on_click(cx.listener(|this, _, window, cx| {
                                                                     let w = this
                                                                         .project
                                                                         .manifest
                                                                         .worldgen
                                                                         .get_or_insert_with(WorldgenConfig::default);
                                                                     w.seed = w.seed.saturating_sub(100);
-                                                                    this.noise_params.seed = w.seed;
-                                                                    this.noise_dirty = true;
+                                                                    let seed = w.seed;
+                                                                    this.set_preview_seed(seed, window, cx);
                                                                     this.mark_project_dirty();
                                                                     cx.notify();
                                                                 })),
@@ -201,15 +201,15 @@ pub fn render_manifest_tab(
                                                             Button::new("wg-seed-inc")
                                                                 .label("+100")
                                                                 .h(px(24.0))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                                .on_click(cx.listener(|this, _, window, cx| {
                                                                     let w = this
                                                                         .project
                                                                         .manifest
                                                                         .worldgen
                                                                         .get_or_insert_with(WorldgenConfig::default);
                                                                     w.seed = w.seed.saturating_add(100);
-                                                                    this.noise_params.seed = w.seed;
-                                                                    this.noise_dirty = true;
+                                                                    let seed = w.seed;
+                                                                    this.set_preview_seed(seed, window, cx);
                                                                     this.mark_project_dirty();
                                                                     cx.notify();
                                                                 })),

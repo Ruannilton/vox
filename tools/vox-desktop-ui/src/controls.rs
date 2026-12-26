@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -195,6 +196,60 @@ pub struct ListPanelRow {
     pub selected: bool,
 }
 
+#[derive(Clone)]
+pub struct ListPanelFolder {
+    pub name: String,
+    pub item_count: usize,
+    pub collapsed: bool,
+    pub contains_selection: bool,
+}
+
+#[derive(Clone)]
+pub enum ListPanelEntry {
+    Folder(ListPanelFolder),
+    Item {
+        row: ListPanelRow,
+        folder: Option<String>,
+    },
+}
+
+type PanelAction<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+type FolderAction<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
+type FolderMenuAction<V> = Rc<dyn Fn(&mut V, &str, Point<Pixels>, &mut Window, &mut Context<V>)>;
+type FolderMoveAction<V> =
+    Rc<dyn Fn(&mut V, usize, Option<&str>, &mut Window, &mut Context<V>)>;
+
+pub struct ListPanelFolderActions<V: 'static> {
+    pub on_create: PanelAction<V>,
+    pub on_toggle: FolderAction<V>,
+    pub on_context_menu: FolderMenuAction<V>,
+    pub on_move: FolderMoveAction<V>,
+}
+
+#[derive(Clone)]
+struct ListPanelDrag {
+    list_id: SharedString,
+    index: usize,
+    label: SharedString,
+}
+
+impl Render for ListPanelDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(LIST_ROW_HEIGHT))
+            .px(px(SPACE_2))
+            .flex()
+            .items_center()
+            .rounded(px(RADIUS_CONTROL))
+            .bg(studio_raised())
+            .border_1()
+            .border_color(studio_accent())
+            .text_sm()
+            .text_color(studio_text())
+            .child(self.label.clone())
+    }
+}
+
 pub fn create_searchable_select<V: 'static>(
     options: Vec<SearchableOption>,
     selected_value: Option<&str>,
@@ -373,196 +428,55 @@ pub fn render_list_panel<V: 'static>(
     on_context_menu: impl Fn(&mut V, usize, Point<Pixels>, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
-    let filter_for_clear = filter_input.clone();
-    let list_id = SharedString::from(format!("{}-uniform-list", id_prefix));
-    let add_btn_id = SharedString::from(format!("{}-add-btn", id_prefix));
-    let clear_btn_id = SharedString::from(format!("{}-clear-filter", id_prefix));
+    render_list_panel_entries(
+        id_prefix,
+        title,
+        count,
+        add_tooltip,
+        filter_input,
+        empty_message,
+        rows.into_iter()
+            .map(|row| ListPanelEntry::Item { row, folder: None })
+            .collect(),
+        has_filter,
+        on_add,
+        on_select,
+        on_context_menu,
+        None,
+        cx,
+    )
+}
 
-    let body: AnyElement = if rows.is_empty() {
-        let mut empty_box = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .p(px(SPACE_3))
-            .gap(px(SPACE_2))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(studio_muted())
-                    .child(empty_message.to_string()),
-            );
-        if has_filter {
-            empty_box = empty_box.child(
-                Button::new(clear_btn_id)
-                    .ghost()
-                    .label("Limpar filtro")
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        filter_for_clear.update(cx, |state, cx| {
-                            state.set_value(String::new(), window, cx);
-                        });
-                        cx.notify();
-                    })),
-            );
-        }
-        empty_box.into_any_element()
-    } else {
-        let rows_for_list = rows;
-        let select_cb = on_select;
-        let context_cb = on_context_menu;
-        let id_prefix_owned = id_prefix.to_string();
-        uniform_list(
-            list_id,
-            rows_for_list.len(),
-            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
-            let mut items = Vec::with_capacity(range.len());
-            for row_idx in range {
-                let row = &rows_for_list[row_idx];
-                let item_index = row.index;
-                let on_sel = select_cb.clone();
-                let on_ctx = context_cb.clone();
-                let row_id = SharedString::from(format!("{}-row-{}", id_prefix_owned, item_index));
-
-                let mut line = div()
-                    .id(row_id)
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .h(px(LIST_ROW_HEIGHT))
-                    .px(px(SPACE_2))
-                    .gap(px(SPACE_2))
-                    .rounded(px(RADIUS_CONTROL))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        on_sel(this, item_index, window, cx);
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            on_ctx(this, item_index, event.position, window, cx);
-                        }),
-                    );
-
-                if row.selected {
-                    line = line
-                        .bg(studio_selection_bg())
-                        .border_1()
-                        .border_color(studio_accent())
-                        .text_color(studio_text());
-                } else {
-                    line = line
-                        .text_color(studio_text())
-                        .hover(|s| s.bg(studio_raised()));
-                }
-
-                if let Some(thumb) = &row.thumbnail {
-                    line = line.child(
-                        img(thumb.clone())
-                            .w(px(LIST_THUMB_SIZE))
-                            .h(px(LIST_THUMB_SIZE))
-                            .rounded(px(2.0))
-                            .flex_shrink_0(),
-                    );
-                } else if let Some(swatch) = row.swatch {
-                    line = line.child(
-                        div()
-                            .w(px(LIST_THUMB_SIZE))
-                            .h(px(LIST_THUMB_SIZE))
-                            .rounded(px(2.0))
-                            .bg(swatch)
-                            .border_1()
-                            .border_color(studio_swatch_border())
-                            .flex_shrink_0(),
-                    );
-                }
-
-                if let Some(badge) = &row.badge {
-                    line = line.child(
-                        div()
-                            .text_xs()
-                            .text_color(studio_muted())
-                            .flex_shrink_0()
-                            .child(badge.clone()),
-                    );
-                }
-
-                line = line.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .truncate()
-                        .child(row.label.clone()),
-                );
-
-                items.push(line);
-            }
-            items
-        }))
-        .flex_1()
-        .size_full()
-        .into_any_element()
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .p(px(SPACE_2))
-        .gap(px(SPACE_1))
-        .bg(studio_surface())
-        .overflow_hidden()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .h(px(CONTROL_HEIGHT))
-                .gap(px(SPACE_2))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(SPACE_2))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(studio_text())
-                                .child(title.to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(studio_muted())
-                                .child(format!("{}", count)),
-                        ),
-                )
-                .child(
-                    Button::new(add_btn_id)
-                        .icon(Icon::new(IconName::Plus).size(px(ICON_SIZE)))
-                        .tooltip(add_tooltip.to_string())
-                        .h(px(CONTROL_HEIGHT))
-                        .w(px(CONTROL_HEIGHT))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            on_add(this, window, cx);
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .h(px(CONTROL_HEIGHT))
-                .my(px(SPACE_1))
-                .bg(studio_field())
-                .rounded(px(RADIUS_CONTROL))
-                .child(Input::new(filter_input)),
-        )
-        .child(body)
+pub fn render_foldered_list_panel<V: 'static>(
+    id_prefix: &str,
+    title: &str,
+    count: usize,
+    add_tooltip: &str,
+    filter_input: &Entity<InputState>,
+    empty_message: &str,
+    entries: Vec<ListPanelEntry>,
+    has_filter: bool,
+    on_add: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    on_select: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_context_menu: impl Fn(&mut V, usize, Point<Pixels>, &mut Window, &mut Context<V>) + Clone + 'static,
+    folder_actions: ListPanelFolderActions<V>,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
+    render_list_panel_entries(
+        id_prefix,
+        title,
+        count,
+        add_tooltip,
+        filter_input,
+        empty_message,
+        entries,
+        has_filter,
+        on_add,
+        on_select,
+        on_context_menu,
+        Some(folder_actions),
+        cx,
+    )
 }
 
 pub fn render_inspector_section<V: 'static>(
@@ -828,4 +742,365 @@ fn format_numeric_value(value: f32, is_integer: bool) -> String {
             .trim_end_matches('.')
             .to_string()
     }
+}
+
+fn render_list_panel_entries<V: 'static>(
+    id_prefix: &str,
+    title: &str,
+    count: usize,
+    add_tooltip: &str,
+    filter_input: &Entity<InputState>,
+    empty_message: &str,
+    entries: Vec<ListPanelEntry>,
+    has_filter: bool,
+    on_add: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    on_select: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
+    on_context_menu: impl Fn(&mut V, usize, Point<Pixels>, &mut Window, &mut Context<V>) + Clone + 'static,
+    folder_actions: Option<ListPanelFolderActions<V>>,
+    cx: &mut Context<V>,
+) -> impl IntoElement {
+    let filter_for_clear = filter_input.clone();
+    let list_id = SharedString::from(format!("{}-uniform-list", id_prefix));
+    let area_list_id = list_id.clone();
+    let add_btn_id = SharedString::from(format!("{}-add-btn", id_prefix));
+    let create_folder_btn_id = SharedString::from(format!("{}-create-folder-btn", id_prefix));
+    let create_folder = folder_actions.as_ref().map(|actions| actions.on_create.clone());
+    let clear_btn_id = SharedString::from(format!("{}-clear-filter", id_prefix));
+
+    let body: AnyElement = if entries.is_empty() {
+        let mut empty_box = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .p(px(SPACE_3))
+            .gap(px(SPACE_2))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(studio_muted())
+                    .child(empty_message.to_string()),
+            );
+        if has_filter {
+            empty_box = empty_box.child(
+                Button::new(clear_btn_id)
+                    .ghost()
+                    .label("Limpar filtro")
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        filter_for_clear.update(cx, |state, cx| {
+                            state.set_value(String::new(), window, cx);
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+        empty_box.into_any_element()
+    } else {
+        let select_cb = on_select;
+        let context_cb = on_context_menu;
+        let id_prefix_owned = id_prefix.to_string();
+        let move_callback = folder_actions.as_ref().map(|actions| actions.on_move.clone());
+        let folder_callbacks = folder_actions
+            .as_ref()
+            .map(|actions| (actions.on_toggle.clone(), actions.on_context_menu.clone()));
+        let drag_list_id = list_id.clone();
+        uniform_list(
+            list_id,
+            entries.len(),
+            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+            let mut items = Vec::with_capacity(range.len());
+            for row_idx in range {
+                let (row, folder) = match &entries[row_idx] {
+                    ListPanelEntry::Item { row, folder } => (row, folder.clone()),
+                    ListPanelEntry::Folder(folder) => {
+                        if let (Some((on_toggle, on_menu)), Some(on_move)) =
+                            (&folder_callbacks, &move_callback)
+                        {
+                            items.push(render_folder_row(
+                                &drag_list_id,
+                                row_idx,
+                                folder,
+                                on_toggle.clone(),
+                                on_menu.clone(),
+                                on_move.clone(),
+                                cx,
+                            ));
+                        }
+                        continue;
+                    }
+                };
+                let item_index = row.index;
+                let on_sel = select_cb.clone();
+                let on_ctx = context_cb.clone();
+                let row_id = SharedString::from(format!("{}-row-{}", id_prefix_owned, item_index));
+
+                let mut line = div()
+                    .id(row_id)
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h(px(LIST_ROW_HEIGHT))
+                    .px(px(SPACE_2))
+                    .gap(px(SPACE_2))
+                    .rounded(px(RADIUS_CONTROL))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        on_sel(this, item_index, window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            on_ctx(this, item_index, event.position, window, cx);
+                        }),
+                    );
+
+                if row.selected {
+                    line = line
+                        .bg(studio_selection_bg())
+                        .border_1()
+                        .border_color(studio_accent())
+                        .text_color(studio_text());
+                } else {
+                    line = line
+                        .text_color(studio_text())
+                        .hover(|s| s.bg(studio_raised()));
+                }
+
+                if let Some(thumb) = &row.thumbnail {
+                    line = line.child(
+                        img(thumb.clone())
+                            .w(px(LIST_THUMB_SIZE))
+                            .h(px(LIST_THUMB_SIZE))
+                            .rounded(px(2.0))
+                            .flex_shrink_0(),
+                    );
+                } else if let Some(swatch) = row.swatch {
+                    line = line.child(
+                        div()
+                            .w(px(LIST_THUMB_SIZE))
+                            .h(px(LIST_THUMB_SIZE))
+                            .rounded(px(2.0))
+                            .bg(swatch)
+                            .border_1()
+                            .border_color(studio_swatch_border())
+                            .flex_shrink_0(),
+                    );
+                }
+
+                if let Some(badge) = &row.badge {
+                    line = line.child(
+                        div()
+                            .text_xs()
+                            .text_color(studio_muted())
+                            .flex_shrink_0()
+                            .child(badge.clone()),
+                    );
+                }
+
+                line = line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .truncate()
+                        .child(row.label.clone()),
+                );
+
+                if let Some(on_move) = &move_callback {
+                    if folder.is_some() {
+                        line = line.pl(px(SPACE_3 + ICON_SIZE));
+                    }
+                    let drag = ListPanelDrag {
+                        list_id: drag_list_id.clone(),
+                        index: item_index,
+                        label: row.label.clone().into(),
+                    };
+                    line = accept_dropped_items(
+                        line.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+                        &drag_list_id,
+                        folder,
+                        on_move.clone(),
+                        cx,
+                    );
+                }
+
+                items.push(line);
+            }
+            items
+        }))
+        .flex_1()
+        .size_full()
+        .into_any_element()
+    };
+
+    let mut list_area = div()
+        .id(SharedString::from(format!("{}-list-area", id_prefix)))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(body);
+    if let Some(actions) = &folder_actions {
+        list_area =
+            accept_dropped_items(list_area, &area_list_id, None, actions.on_move.clone(), cx);
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .p(px(SPACE_2))
+        .gap(px(SPACE_1))
+        .bg(studio_surface())
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .h(px(CONTROL_HEIGHT))
+                .gap(px(SPACE_2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(SPACE_2))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(studio_text())
+                                .child(title.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(studio_muted())
+                                .child(format!("{}", count)),
+                        ),
+                )
+                .child(div().flex_1())
+                .children(create_folder.map(|on_create| {
+                    Button::new(create_folder_btn_id)
+                        .icon(Icon::new(IconName::FolderPlus).size(px(ICON_SIZE)))
+                        .tooltip("Nova pasta")
+                        .h(px(CONTROL_HEIGHT))
+                        .w(px(CONTROL_HEIGHT))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_create(this, window, cx);
+                        }))
+                }))
+                .child(
+                    Button::new(add_btn_id)
+                        .icon(Icon::new(IconName::Plus).size(px(ICON_SIZE)))
+                        .tooltip(add_tooltip.to_string())
+                        .h(px(CONTROL_HEIGHT))
+                        .w(px(CONTROL_HEIGHT))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_add(this, window, cx);
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .h(px(CONTROL_HEIGHT))
+                .my(px(SPACE_1))
+                .bg(studio_field())
+                .rounded(px(RADIUS_CONTROL))
+                .child(Input::new(filter_input)),
+        )
+        .child(list_area)
+}
+
+fn accept_dropped_items<V: 'static>(
+    element: Stateful<Div>,
+    list_id: &SharedString,
+    folder: Option<String>,
+    on_move: FolderMoveAction<V>,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    let accepted_list = list_id.clone();
+    let element = if folder.is_some() {
+        element.drag_over::<ListPanelDrag>(|style, _, _, _| style.bg(studio_raised_hover()))
+    } else {
+        element
+    };
+    element
+        .can_drop(move |value, _, _| {
+            value
+                .downcast_ref::<ListPanelDrag>()
+                .is_some_and(|drag| drag.list_id == accepted_list)
+        })
+        .on_drop(cx.listener(move |this, drag: &ListPanelDrag, window, cx| {
+            on_move(this, drag.index, folder.as_deref(), window, cx);
+        }))
+}
+
+fn render_folder_row<V: 'static>(
+    list_id: &SharedString,
+    position: usize,
+    folder: &ListPanelFolder,
+    on_toggle: FolderAction<V>,
+    on_context_menu: FolderMenuAction<V>,
+    on_move: FolderMoveAction<V>,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    let toggled_folder = folder.name.clone();
+    let menu_folder = folder.name.clone();
+    let (chevron, icon) = if folder.collapsed {
+        (IconName::ChevronRight, IconName::FolderClosed)
+    } else {
+        (IconName::ChevronDown, IconName::FolderOpen)
+    };
+    let label_color = if folder.collapsed && folder.contains_selection {
+        studio_accent()
+    } else {
+        studio_text()
+    };
+    let row = div()
+        .id(SharedString::from(format!("{list_id}-folder-{position}")))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(LIST_ROW_HEIGHT))
+        .px(px(SPACE_1))
+        .gap(px(SPACE_1))
+        .rounded(px(RADIUS_CONTROL))
+        .cursor_pointer()
+        .text_color(label_color)
+        .hover(|style| style.bg(studio_raised()))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            on_toggle(this, &toggled_folder, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                on_context_menu(this, &menu_folder, event.position, window, cx);
+            }),
+        )
+        .child(Icon::new(chevron).size(px(ICON_SIZE)))
+        .child(Icon::new(icon).size(px(ICON_SIZE)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(folder.name.clone()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(studio_muted())
+                .child(folder.item_count.to_string()),
+        );
+    accept_dropped_items(row, list_id, Some(folder.name.clone()), on_move, cx)
 }

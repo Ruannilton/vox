@@ -26,13 +26,14 @@ use crate::io::{
     save_single_script_file, save_single_static_structure_file, save_single_wfc_structure_file,
     save_single_worldgen_script_file,
 };
+use crate::item_folders::{FolderCollection, ProjectFolders, collection_item_names};
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
     WorldgenGraphAsset, WorldgenScriptAsset, validate_project,
 };
 use crate::noise_preview::{
-    NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
+    NoisePreviewMode, NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
 };
 use crate::presets::{
     BLOCK_PRESETS, BlockPresetKind, MOB_PRESETS, MobPresetKind, PresetDescriptor,
@@ -50,6 +51,9 @@ use crate::ui::controls::{
     sync_searchable_select,
 };
 use crate::ui::ecs_tab::render_ecs_tab;
+use crate::ui::folder_list::{
+    FolderNamePurpose, ItemRenameOrigin, folder_collection_of, folder_collection_of_tab,
+};
 use crate::ui::graphs_tab::{
     copy_nodes_to_clipboard, create_template_graph_document, default_node_for_kind,
     delete_nodes_from_document, filtered_quick_add_node_kinds, input_pins_for_kind,
@@ -70,6 +74,9 @@ use crate::wasm_simulator::{
     apply_mutations_to_canvas, build_block_table, build_structure_table,
 };
 use crate::wfc_structure::WfcStructureAsset;
+
+const BIOME_CHUNK_FALLBACK_RENDER_SIZE: [u32; 2] = [360, 280];
+const BIOME_CHUNK_MAX_RENDER_SIDE: f32 = 1280.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectedStructureKind {
@@ -161,6 +168,21 @@ pub enum ActivePopover {
     BiomeNoiseCamera {
         pos: Point<Pixels>,
     },
+    FolderMenu {
+        collection: FolderCollection,
+        folder: String,
+        pos: Point<Pixels>,
+    },
+    MoveToFolder {
+        collection: FolderCollection,
+        items: Vec<String>,
+        pos: Point<Pixels>,
+    },
+    FolderName {
+        collection: FolderCollection,
+        purpose: FolderNamePurpose,
+        pos: Point<Pixels>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -240,6 +262,10 @@ pub struct VoxModStudioApp {
     pub project: ModProject,
     pub saved_blocks: Vec<BlockAsset>,
     pub saved_biomes: Vec<BiomeAsset>,
+    saved_folders: ProjectFolders,
+    pub(crate) folder_name_input: Entity<InputState>,
+    pub(crate) folder_name_error: Option<String>,
+    pub(crate) item_rename_origin: Option<ItemRenameOrigin>,
     pub saved_static_structures: Vec<StaticStructureAsset>,
     pub saved_procedural_structures: Vec<ProceduralStructureAsset>,
     pub saved_wfc_structures: Vec<WfcStructureAsset>,
@@ -282,6 +308,8 @@ pub struct VoxModStudioApp {
     pub mob_camera: OrbitCamera,
     pub structure_camera: OrbitCamera,
     pub biome_chunk_camera: OrbitCamera,
+    pub(crate) biome_chunk_viewport_bounds: Bounds<Pixels>,
+    biome_chunk_framed_scene: Option<(usize, NoisePreviewMode)>,
 
     pub block_viewport_cache: ViewportImageCache,
     pub mob_viewport_cache: ViewportImageCache,
@@ -495,6 +523,8 @@ impl VoxModStudioApp {
         let (project, status_message) = load_initial_project(&arguments);
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
+        let saved_folders = project.folders.clone();
+        let folder_name_input = cx.new(|cx| InputState::new(window, cx));
         let saved_static_structures = project.static_structures.clone();
         let saved_procedural_structures = project.procedural_structures.clone();
         let saved_wfc_structures = project.wfc_structures.clone();
@@ -765,10 +795,12 @@ impl VoxModStudioApp {
             cx.subscribe(&block_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index)
+                    let index = this.selected_block_index;
+                    if let Some(blk) = this.project.blocks.get_mut(index)
                         && blk.name != val
                     {
-                        blk.name = val;
+                        let old_name = std::mem::replace(&mut blk.name, val.clone());
+                        this.follow_item_rename(FolderCollection::Blocks, index, &old_name, &val);
                         this.mark_project_dirty();
                         this.thumbnails_dirty = true;
                         cx.notify();
@@ -945,14 +977,24 @@ impl VoxModStudioApp {
             cx.subscribe(&biome_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index)
+                    let index = this.selected_biome_index;
+                    if let Some(bio) = this.project.biomes.get_mut(index)
                         && bio.name != val
                     {
-                        bio.name = val;
+                        let old_name = std::mem::replace(&mut bio.name, val.clone());
+                        this.follow_item_rename(FolderCollection::Biomes, index, &old_name, &val);
                         this.mark_project_dirty();
                         cx.notify();
                     }
                 }
+            }),
+            cx.subscribe(&folder_name_input, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => this.confirm_folder_name(cx),
+                InputEvent::Change => {
+                    this.folder_name_error = None;
+                    cx.notify();
+                }
+                _ => {}
             }),
             cx.subscribe(&biome_filter_input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1013,14 +1055,7 @@ impl VoxModStudioApp {
                 if matches!(event, InputEvent::Change)
                     && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
                 {
-                    this.noise_params.seed = v;
-                    let wg = this
-                        .project
-                        .manifest
-                        .worldgen
-                        .get_or_insert_with(WorldgenConfig::default);
-                    wg.seed = v;
-                    this.mark_biome_visuals_dirty();
+                    this.apply_preview_seed(v);
                     cx.notify();
                 }
             }),
@@ -1056,6 +1091,7 @@ impl VoxModStudioApp {
                 |this, state, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         let val = state.read(cx).value().to_string();
+                        let index = this.selected_structure_list_index();
                         let project = &mut this.project;
                         let current_name = match this.selected_structure {
                             SelectedStructureKind::Static(idx) => project
@@ -1073,7 +1109,13 @@ impl VoxModStudioApp {
                         if let Some(name) = current_name
                             && *name != val
                         {
-                            *name = val;
+                            let old_name = std::mem::replace(name, val.clone());
+                            this.follow_item_rename(
+                                FolderCollection::Structures,
+                                index,
+                                &old_name,
+                                &val,
+                            );
                             this.mark_project_dirty();
                             this.thumbnails_dirty = true;
                             cx.notify();
@@ -2283,6 +2325,10 @@ impl VoxModStudioApp {
             project,
             saved_blocks,
             saved_biomes,
+            saved_folders,
+            folder_name_input,
+            folder_name_error: None,
+            item_rename_origin: None,
             saved_static_structures,
             saved_procedural_structures,
             saved_wfc_structures,
@@ -2323,6 +2369,8 @@ impl VoxModStudioApp {
             mob_camera: OrbitCamera::for_mob(),
             structure_camera: OrbitCamera::for_structure(initial_struct_size),
             biome_chunk_camera: OrbitCamera::for_biome_chunk_128(),
+            biome_chunk_viewport_bounds: Bounds::default(),
+            biome_chunk_framed_scene: None,
             block_viewport_cache: ViewportImageCache::default(),
             mob_viewport_cache: ViewportImageCache::default(),
             structure_viewport_cache: ViewportImageCache::default(),
@@ -3904,6 +3952,43 @@ impl VoxModStudioApp {
         self.biome_chunk_render_dirty = true;
     }
 
+    pub(crate) fn set_preview_seed(
+        &mut self,
+        seed: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_preview_seed(seed);
+        self.noise_seed_input.update(cx, |state, cx| {
+            state.set_value(seed.to_string(), window, cx)
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn update_biome_chunk_viewport(&mut self, bounds: Bounds<Pixels>) -> bool {
+        let previous = std::mem::replace(&mut self.biome_chunk_viewport_bounds, bounds);
+        let resized = previous.size != bounds.size;
+        if resized {
+            self.biome_chunk_render_dirty = true;
+        }
+        if previous.size == Size::default() {
+            self.reset_biome_chunk_camera();
+        }
+        resized
+    }
+
+    pub(crate) fn reset_biome_chunk_camera(&mut self) {
+        let frame = self
+            .gl_renderer
+            .as_ref()
+            .map(GlSceneRenderer::biome_chunk_frame)
+            .unwrap_or_default();
+        let size = self.biome_chunk_viewport_bounds.size;
+        let aspect = f32::from(size.width).max(1.0) / f32::from(size.height).max(1.0);
+        self.biome_chunk_camera = OrbitCamera::for_biome_chunk(frame, aspect);
+        self.biome_chunk_render_dirty = true;
+    }
+
     pub fn revalidate(&mut self) {
         self.validation_issues = validate_project(&self.project);
     }
@@ -4267,6 +4352,14 @@ impl VoxModStudioApp {
         let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
             .unwrap_or(raw);
         self.project.mob_definitions.insert(new_key.clone(), serialized);
+        self.item_rename_origin = None;
+        self.follow_item_rename(
+            FolderCollection::Mobs,
+            self.selected_mob_index,
+            &old_key,
+            &new_key,
+        );
+        self.item_rename_origin = None;
         let updated_keys = sorted_mob_keys(&self.project);
         self.selected_mob_index = updated_keys
             .iter()
@@ -4342,6 +4435,7 @@ impl VoxModStudioApp {
                 self.active_texture_slot = 0;
             }
         }
+        self.sync_block_choice_selects(window, cx);
     }
 
     pub fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4483,7 +4577,69 @@ impl VoxModStudioApp {
         self.sync_wfc_inputs(window, cx);
     }
 
+    fn sync_block_choice_selects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let block_names: Vec<&str> = self
+            .project
+            .blocks
+            .iter()
+            .map(|block| block.name.as_str())
+            .collect();
+        let depleted_block = self
+            .project
+            .blocks
+            .get(self.selected_block_index)
+            .and_then(|block| block.fuel.as_ref())
+            .map(|fuel| fuel.depleted_block.as_str())
+            .unwrap_or_default();
+        sync_searchable_select(
+            &self.fuel_depleted_select,
+            Some(options_with_current(&block_names, depleted_block)),
+            Some(depleted_block),
+            window,
+            cx,
+        );
+        let Some(biome) = self.project.biomes.get(self.selected_biome_index) else {
+            return;
+        };
+        for (select, current) in [
+            (&self.biome_surface_select, &biome.surface_block),
+            (&self.biome_subsurface_select, &biome.subsurface_block),
+            (&self.biome_deep_select, &biome.deep_block),
+        ] {
+            sync_searchable_select(
+                select,
+                Some(options_with_current(&block_names, current)),
+                Some(current),
+                window,
+                cx,
+            );
+        }
+        let plant = biome.plant_block.as_deref().unwrap_or_default();
+        let mut plant_options = vec![SearchableOption::new("", "(nenhuma)")];
+        plant_options.extend(options_with_current(&block_names, plant));
+        sync_searchable_select(
+            &self.biome_plant_select,
+            Some(plant_options),
+            Some(plant),
+            window,
+            cx,
+        );
+        let generators = self.project.detected_biome_generators();
+        let generator_names: Vec<&str> = generators.iter().map(String::as_str).collect();
+        let generator = biome.generator.as_deref().unwrap_or_default();
+        let mut generator_options = vec![SearchableOption::new("", "(Padrão)")];
+        generator_options.extend(options_with_current(&generator_names, generator));
+        sync_searchable_select(
+            &self.biome_generator_select,
+            Some(generator_options),
+            Some(generator),
+            window,
+            cx,
+        );
+    }
+
     pub fn sync_biome_dynamic_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_block_choice_selects(window, cx);
         self.biome_layer_inputs.clear();
         self.biome_spawn_inputs.clear();
         self.biome_custom_param_inputs.clear();
@@ -4706,6 +4862,8 @@ impl VoxModStudioApp {
     ) {
         self.saved_blocks = project.blocks.clone();
         self.saved_biomes = project.biomes.clone();
+        self.saved_folders = project.folders.clone();
+        self.item_rename_origin = None;
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
         self.saved_wfc_structures = project.wfc_structures.clone();
@@ -4739,7 +4897,7 @@ impl VoxModStudioApp {
         self.worldgen_validating = false;
         self.block_camera = OrbitCamera::for_block();
         self.structure_camera = OrbitCamera::for_structure(struct_size);
-        self.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();
+        self.biome_chunk_framed_scene = None;
         self.structure_history.clear();
         self.active_slice_y = None;
         self.hover_hit = None;
@@ -4933,15 +5091,30 @@ impl VoxModStudioApp {
                         &self.noise_params,
                     );
                 }
+                let scene = (self.selected_biome_index, self.noise_params.mode);
+                if self.biome_chunk_framed_scene != Some(scene) {
+                    self.biome_chunk_framed_scene = Some(scene);
+                    self.reset_biome_chunk_camera();
+                }
                 self.biome_chunk_mesh_dirty = false;
                 self.biome_chunk_render_dirty = true;
             }
             if self.biome_chunk_render_dirty {
+                let [width, height] = self.biome_chunk_render_size(window.scale_factor());
+                let show_anchor = matches!(
+                    self.drag_mode,
+                    DragMode::OrbitBiomeChunk | DragMode::PanBiomeChunk
+                );
                 if let Some(renderer) = self.gl_renderer.as_mut()
-                    && let Ok(pixels) =
-                        renderer.render_biome_chunk_128_preview(&self.biome_chunk_camera, 360, 280)
+                    && let Ok(pixels) = renderer.render_biome_chunk_128_preview(
+                        &self.biome_chunk_camera,
+                        show_anchor,
+                        width,
+                        height,
+                    )
                 {
-                    self.biome_chunk_cache.update_bgra(window, 360, 280, pixels);
+                    self.biome_chunk_cache
+                        .update_bgra(window, width, height, pixels);
                 }
                 self.biome_chunk_render_dirty = false;
             }
@@ -5723,6 +5896,25 @@ impl VoxModStudioApp {
         self.suppress_graph_inspector_sync = false;
     }
 
+    fn apply_preview_seed(&mut self, seed: u32) {
+        if self.noise_params.seed != seed {
+            self.noise_params.seed = seed;
+            self.graph_preview_dirty = true;
+            self.mark_biome_visuals_dirty();
+        }
+    }
+
+    fn biome_chunk_render_size(&self, scale_factor: f32) -> [u32; 2] {
+        let size = self.biome_chunk_viewport_bounds.size;
+        let width = f32::from(size.width) * scale_factor;
+        let height = f32::from(size.height) * scale_factor;
+        if width < 1.0 || height < 1.0 {
+            return BIOME_CHUNK_FALLBACK_RENDER_SIZE;
+        }
+        let reduction = (BIOME_CHUNK_MAX_RENDER_SIDE / width.max(height)).min(1.0);
+        [width, height].map(|side| (side * reduction).round().max(1.0) as u32)
+    }
+
     fn refresh_graph_preview(&mut self, window: &mut Window) {
         self.graph_preview_dirty = false;
         self.graph_chunk_mesh_dirty = true;
@@ -5781,6 +5973,13 @@ impl VoxModStudioApp {
 
 impl VoxModStudioApp {
     pub(crate) fn is_tab_dirty(&self, tab: StudioTab) -> bool {
+        let folders_changed = folder_collection_of_tab(tab).is_some_and(|collection| {
+            self.project.folders.collection(collection) != self.saved_folders.collection(collection)
+        });
+        folders_changed || self.are_tab_items_dirty(tab)
+    }
+
+    fn are_tab_items_dirty(&self, tab: StudioTab) -> bool {
         match tab {
             StudioTab::Blocks => self.project.blocks != self.saved_blocks,
             StudioTab::Biomes => self.project.biomes != self.saved_biomes,
@@ -5819,6 +6018,12 @@ impl VoxModStudioApp {
         }
         save_layout_prefs(&self.layout_prefs);
         cx.notify();
+    }
+
+    pub(crate) fn set_section_expanded(&mut self, id: &str) {
+        if self.layout_prefs.collapsed_sections.remove(id) {
+            save_layout_prefs(&self.layout_prefs);
+        }
     }
 
     pub(crate) fn toggle_dock_collapsed(&mut self, cx: &mut Context<Self>) {
@@ -5968,6 +6173,7 @@ impl VoxModStudioApp {
         self.project.dirty = false;
         self.saved_blocks = self.project.blocks.clone();
         self.saved_biomes = self.project.biomes.clone();
+        self.saved_folders = self.project.folders.clone();
         self.saved_static_structures = self.project.static_structures.clone();
         self.saved_procedural_structures = self.project.procedural_structures.clone();
         self.saved_wfc_structures = self.project.wfc_structures.clone();
@@ -6596,6 +6802,11 @@ impl VoxModStudioApp {
     }
 
     fn discard_active_tab_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.item_rename_origin = None;
+        if let Some(collection) = folder_collection_of_tab(self.active_tab) {
+            let saved = self.saved_folders.collection(collection).clone();
+            *self.project.folders.collection_mut(collection) = saved;
+        }
         match self.active_tab {
             StudioTab::Blocks => self.discard_blocks_edits(window, cx),
             StudioTab::Biomes => self.discard_biomes_edits(window, cx),
@@ -6834,7 +7045,7 @@ impl VoxModStudioApp {
 
     fn render_active_overlays(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(menu) = self.list_context_menu.clone() {
@@ -6843,7 +7054,7 @@ impl VoxModStudioApp {
                 .absolute()
                 .left(menu.pos.x)
                 .top(menu.pos.y)
-                .w(px(160.0))
+                .w(px(200.0))
                 .p(px(crate::ui::theme::SPACE_1))
                 .rounded(px(crate::ui::theme::RADIUS_PANEL))
                 .bg(crate::ui::theme::studio_surface())
@@ -6876,6 +7087,7 @@ impl VoxModStudioApp {
                         )
                         .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
                 })
+                .children(self.render_move_menu_items(&menu, cx))
                 .child(
                     Button::new("ctx-dup")
                         .ghost()
@@ -7155,6 +7367,22 @@ impl VoxModStudioApp {
                 cx,
             ),
 
+            ActivePopover::FolderMenu {
+                collection,
+                folder,
+                pos,
+            } => self.render_folder_menu_popover(collection, folder, pos, window, cx),
+
+            ActivePopover::MoveToFolder {
+                collection,
+                items,
+                pos,
+            } => self.render_move_to_folder_popover(collection, items, pos, window, cx),
+
+            ActivePopover::FolderName { purpose, pos, .. } => {
+                self.render_folder_name_popover(&purpose, pos, window, cx)
+            }
+
             ActivePopover::BiomeNoiseCamera { pos } => div()
                 .id("biome-noise-cam-popover")
                 .absolute()
@@ -7185,17 +7413,7 @@ impl VoxModStudioApp {
                         .items_center()
                         .justify_between()
                         .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Seed"))
-                        .child(div().w(px(110.0)).child(Input::new(&self.noise_seed_input))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam X"))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Centro X"))
                         .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_x_input))),
                 )
                 .child(
@@ -7205,7 +7423,7 @@ impl VoxModStudioApp {
                         .items_center()
                         .justify_between()
                         .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam Z"))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Centro Z"))
                         .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_z_input))),
                 )
                 .child(
@@ -7239,6 +7457,28 @@ impl VoxModStudioApp {
     }
 
     pub(crate) fn duplicate_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.item_rename_origin = None;
+        let source = folder_collection_of(kind).and_then(|collection| {
+            collection_item_names(&self.project, collection)
+                .into_iter()
+                .nth(index)
+                .map(|name| (collection, name))
+        });
+        self.push_item_copy(kind, index, window, cx);
+        if let Some((collection, name)) = source {
+            let folders = self.project.folders.collection_mut(collection);
+            let folder = folders.folder_of(&name).map(str::to_string);
+            folders.assign(&format!("{name}_copia"), folder.as_deref());
+        }
+    }
+
+    fn push_item_copy(
         &mut self,
         kind: ListCollectionKind,
         index: usize,
@@ -7380,6 +7620,7 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.item_rename_origin = None;
         match kind {
             ListCollectionKind::Blocks => {
                 if self.project.blocks.len() > 1 && index < self.project.blocks.len() {
@@ -7635,6 +7876,7 @@ impl Render for VoxModStudioApp {
                                 } else {
                                     this.sync_active_tab_attachments(window, cx);
                                 }
+                                this.sync_block_choice_selects(window, cx);
                                 this.active_popover = None;
                                 this.list_context_menu = None;
                                 this.block_preview_dirty = true;
@@ -7849,6 +8091,15 @@ fn load_initial_project(arguments: &StudioArguments) -> (ModProject, String) {
         ModProject::new_starter(),
         "Novo mod inicial criado".to_string(),
     )
+}
+
+fn options_with_current(names: &[&str], current: &str) -> Vec<SearchableOption> {
+    let missing_current = (!current.is_empty() && !names.contains(&current)).then_some(current);
+    missing_current
+        .into_iter()
+        .chain(names.iter().copied())
+        .map(|name| SearchableOption::new(name, name.to_string()))
+        .collect()
 }
 
 fn layout_prefs_path() -> PathBuf {

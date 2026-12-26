@@ -11,6 +11,8 @@ use crate::model::{
     ProceduralStructureAsset, STRUCTURE_EVENTS, ScriptLanguage, StaticStructureAsset,
     StructureSerializationMode,
 };
+use crate::item_folders::FolderCollection;
+use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, SelectedStructureKind,
     VoxModStudioApp,
@@ -19,7 +21,7 @@ use crate::ui::component_attachments::{AttachmentTarget, render_component_attach
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
-    render_list_panel, render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
+    render_foldered_list_panel, render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
 };
 use crate::ui::theme::{
     RADIUS_CONTROL, RADIUS_PANEL, SPACE_1, SPACE_2, SPACE_3, TOOLBAR_HEIGHT, studio_accent,
@@ -616,14 +618,19 @@ pub fn render_structures_tab(
                 .w(px(nav_width))
                 .h_full()
                 .flex_none()
-                .child(render_list_panel(
+                .child(render_foldered_list_panel(
                     "structures",
                     "Estruturas",
                     total_count,
                     "Nova estrutura",
                     &app.structure_filter_input,
                     "Nenhuma estrutura corresponde.",
-                    rows,
+                    foldered_entries(
+                        app,
+                        FolderCollection::Structures,
+                        rows,
+                        !struct_filter.is_empty(),
+                    ),
                     !struct_filter.is_empty(),
                     |this, _, cx| {
                         this.list_context_menu = None;
@@ -645,6 +652,7 @@ pub fn render_structures_tab(
                         });
                         cx.notify();
                     },
+                    folder_actions(FolderCollection::Structures),
                     cx,
                 )),
         )

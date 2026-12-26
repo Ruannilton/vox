@@ -106,6 +106,7 @@ Obrigatório em **toda** coleção (blocos, biomas, estruturas, scripts, grafos)
 4. **Estados**: hover em `raised`; item selecionado com fundo `selection_bg` (`#43391F`) e contorno `1 px` `accent`.
 5. **Menu de contexto**: `Duplicar` e `Excluir` (em `danger`) ficam exclusivamente no menu de contexto (clique direito). Proibido barra de botões CRUD abaixo do filtro.
 6. **Estado vazio**: mensagem `"Nenhum <item> corresponde. Limpar filtro."` (ex.: `"Nenhum bloco corresponde. Limpar filtro."`) com ação para limpar o filtro.
+7. **Pastas**: `Blocos`, `Biomas`, `Estruturas` e `Mobs` usam `render_foldered_list_panel`, com botão secundário `Nova pasta` ao lado do `+`. Pastas em ordem alfabética, antes dos itens soltos; mover por arraste ou pelo menu de contexto.
 
 ### 3.4 `Segmented` e `Select` com busca
 

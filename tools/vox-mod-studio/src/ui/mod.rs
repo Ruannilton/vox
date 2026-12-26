@@ -7,6 +7,7 @@ pub mod component_attachments;
 pub mod controls;
 pub mod ecs_tab;
 pub mod event_bindings;
+mod folder_list;
 pub mod graphs_tab;
 pub mod manifest_tab;
 pub mod mobs_tab;
