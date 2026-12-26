@@ -66,3 +66,4 @@ pub mod wasm_ecs_runtime;
 pub mod wasm_runtime;
 pub mod world_conditions;
 pub(crate) mod world_edits;
+pub mod world_save;

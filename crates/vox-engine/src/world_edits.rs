@@ -7,6 +7,7 @@ use crate::voxel_types::ChunkCoordinate;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChunkEdits {
     voxels: HashMap<u16, u16>,
+    orphans: HashMap<u16, u32>,
 }
 
 #[derive(Debug, Default)]
@@ -21,12 +22,41 @@ impl ChunkEdits {
             .iter()
             .map(|(&voxel_index, &block_id)| (voxel_index, block_id))
     }
+
+    pub(crate) fn orphan(&self, voxel_index: u16) -> Option<u32> {
+        self.orphans.get(&voxel_index).copied()
+    }
+
+    pub(crate) fn set(&mut self, voxel_index: u16, block_id: u16) -> bool {
+        self.orphans.remove(&voxel_index);
+        self.voxels.insert(voxel_index, block_id).is_none()
+    }
+
+    pub(crate) fn set_orphan(&mut self, voxel_index: u16, palette_index: u32) {
+        self.voxels.insert(voxel_index, 0);
+        self.orphans.insert(voxel_index, palette_index);
+    }
 }
 
 impl WorldEditStore {
+    pub(crate) fn from_chunks(chunks: HashMap<ChunkCoordinate, ChunkEdits>) -> Self {
+        let voxel_count = chunks.values().map(|edits| edits.voxels.len()).sum();
+        Self {
+            chunks: chunks
+                .into_iter()
+                .map(|(coordinate, edits)| (coordinate, Arc::new(edits)))
+                .collect(),
+            voxel_count,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> HashMap<ChunkCoordinate, Arc<ChunkEdits>> {
+        self.chunks.clone()
+    }
+
     pub(crate) fn record(&mut self, chunk: ChunkCoordinate, voxel_index: u16, block_id: u16) {
         let edits = Arc::make_mut(self.chunks.entry(chunk).or_default());
-        if edits.voxels.insert(voxel_index, block_id).is_none() {
+        if edits.set(voxel_index, block_id) {
             self.voxel_count += 1;
         }
     }

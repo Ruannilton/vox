@@ -31,6 +31,13 @@ pub struct SubmittedEditJobMeta {
     pub generation: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UnconfirmedEdit {
+    pub(crate) coordinate: ChunkCoordinate,
+    pub(crate) voxel_index: u16,
+    pub(crate) block_id: u16,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EditRingCounts {
     pub job_count: u32,
@@ -53,6 +60,7 @@ pub struct EditManager {
     pub stats_noop: u64,
     pub stats_rejected: u64,
     pub stats_deferred: u64,
+    ring_unconfirmed: [Vec<UnconfirmedEdit>; MAX_FRAMES_IN_FLIGHT as usize],
 }
 
 impl Default for EditManager {
@@ -78,6 +86,7 @@ impl EditManager {
             stats_noop: 0,
             stats_rejected: 0,
             stats_deferred: 0,
+            ring_unconfirmed: std::array::from_fn(|_| Vec::new()),
         }
     }
 
@@ -161,6 +170,53 @@ impl EditManager {
         false
     }
 
+    pub(crate) fn unconfirmed_edits(&self) -> Vec<UnconfirmedEdit> {
+        let mut submitted_slots: Vec<usize> = (0..MAX_FRAMES_IN_FLIGHT as usize)
+            .filter(|&slot_index| self.ring_counts[slot_index].edit_count > 0)
+            .collect();
+        submitted_slots.sort_unstable_by_key(|&slot_index| {
+            self.ring_counts[slot_index].submitted_timeline_value
+        });
+        let mut edits: Vec<UnconfirmedEdit> = submitted_slots
+            .into_iter()
+            .flat_map(|slot_index| self.ring_unconfirmed[slot_index].iter().copied())
+            .collect();
+        edits.extend(self.staged_unconfirmed());
+        for (&coordinate, requests) in &self.pending {
+            edits.extend(requests.iter().map(|request| UnconfirmedEdit {
+                coordinate,
+                voxel_index: voxel_chunk_and_index(request.world_voxel).1 as u16,
+                block_id: request.block_id as u16,
+            }));
+        }
+        edits.extend(self.queue.iter().map(|request| {
+            let (coordinate, voxel_index) = voxel_chunk_and_index(request.world_voxel);
+            UnconfirmedEdit {
+                coordinate,
+                voxel_index: voxel_index as u16,
+                block_id: request.block_id as u16,
+            }
+        }));
+        edits
+    }
+
+    fn staged_unconfirmed(&self) -> Vec<UnconfirmedEdit> {
+        self.staged_jobs
+            .iter()
+            .zip(&self.staged_job_metas)
+            .flat_map(|(job, meta)| {
+                let first = job.first_edit as usize;
+                self.staged_edits[first..first + job.edit_count as usize]
+                    .iter()
+                    .map(|&packed_edit| UnconfirmedEdit {
+                        coordinate: meta.coordinate,
+                        voxel_index: (packed_edit & 0x7FFF) as u16,
+                        block_id: (packed_edit >> 16) as u16,
+                    })
+            })
+            .collect()
+    }
+
     pub fn write_ring(
         &mut self,
         frame_index: u32,
@@ -190,6 +246,7 @@ impl EditManager {
                 *voxel_edits_ptr.add(edit_base + index) = packed_edit;
             }
         }
+        self.ring_unconfirmed[frame_slot] = self.staged_unconfirmed();
         self.ring_counts[frame_slot] = EditRingCounts {
             job_count,
             edit_count,
@@ -278,6 +335,7 @@ impl EditManager {
             self.stats_noop += noop as u64;
             self.stats_rejected += rejected as u64;
             self.ring_counts[slot_index] = EditRingCounts::default();
+            self.ring_unconfirmed[slot_index].clear();
 
             for (meta, packed_edit) in rejected_items {
                 on_rejected(meta, packed_edit);

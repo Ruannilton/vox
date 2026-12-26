@@ -183,15 +183,21 @@ fn assemble_pack(
     fs::write(&temporaries.mods_list, bytes).map_err(io_error(&temporaries.mods_list))?;
 
     let tool = paths.pack_tool();
-    let output = console_command(paths, &tool)?
+    let mut command = console_command(paths, &tool)?;
+    command
         .arg("--mods")
         .arg(&temporaries.mods_list)
         .arg("-o")
         .arg(&temporaries.pack)
         .arg("--idmap-out")
-        .arg(&temporaries.identifier_map)
-        .output()
-        .map_err(io_error(&tool))?;
+        .arg(&temporaries.identifier_map);
+    let previous_identifier_map = paths.profile_idmap(slug);
+    if previous_identifier_map.is_file() {
+        command
+            .arg("--previous-idmap")
+            .arg(&previous_identifier_map);
+    }
+    let output = command.output().map_err(io_error(&tool))?;
     if !output.status.success() {
         return Err(LauncherError::PackFailed {
             message: failure_message(&output),
@@ -259,6 +265,11 @@ fn write_record(
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::collections::{BTreeMap, HashSet};
+
+    use vox_vpack::format::decode_vpack;
+    use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_encode};
+
     use super::*;
     use crate::files::test_support::{TemporaryDirectory, install, write_script};
     use crate::library::ModLibrary;
@@ -337,5 +348,131 @@ mod tests {
         let kept = fs::read_to_string(paths.profile_pack("teste")).expect("ler");
         assert_eq!(kept, "anterior");
         assert_eq!(file_count(&paths.profile_directory("teste")), 2);
+    }
+
+    fn install_block_mod(paths: &LauncherPaths, id: &str, blocks: &[&str]) {
+        let texture = fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/textures/andesite.png"),
+        )
+        .expect("ler textura");
+        let manifest = serde_json::json!({ "id": id, "version": "1.0.0", "name": id }).to_string();
+        let definitions: Vec<(String, String)> = blocks
+            .iter()
+            .map(|block| {
+                let definition = serde_json::json!({
+                    "name": block,
+                    "mesh": "builtin:cube",
+                    "texture": "andesite",
+                });
+                (format!("blocks/{block}.json"), definition.to_string())
+            })
+            .collect();
+        let mut entries = vec![
+            VmodInputEntry {
+                kind: VmodEntryKind::Manifest,
+                path: "mod.json",
+                data: manifest.as_bytes(),
+            },
+            VmodInputEntry {
+                kind: VmodEntryKind::TexturePng,
+                path: "textures/andesite.png",
+                data: &texture,
+            },
+        ];
+        let biome = serde_json::json!({
+            "name": "planicie",
+            "climate": { "temperature": 0.0, "humidity": 0.0 },
+            "base_height": 64.0,
+            "surface_block": "pedra",
+            "subsurface_block": "pedra",
+            "deep_block": "pedra",
+        })
+        .to_string();
+        if id == "core" {
+            entries.push(VmodInputEntry {
+                kind: VmodEntryKind::BiomeJson,
+                path: "biomes/planicie.json",
+                data: biome.as_bytes(),
+            });
+        }
+        entries.extend(definitions.iter().map(|(path, data)| VmodInputEntry {
+            kind: VmodEntryKind::BlockJson,
+            path,
+            data: data.as_bytes(),
+        }));
+        fs::create_dir_all(paths.mods_directory()).expect("criar pasta de mods");
+        fs::write(
+            paths.mods_directory().join(format!("{id}-1.0.0.vmod")),
+            vmod_encode(id, "1.0.0", &entries).expect("codificar mod"),
+        )
+        .expect("gravar mod");
+    }
+
+    fn built_identifiers(paths: &LauncherPaths, ids: &[&str]) -> BTreeMap<String, u32> {
+        let library = ModLibrary::scan(paths).expect("varrer");
+        let mods: Vec<InstalledMod> = ids
+            .iter()
+            .map(|id| library.latest(id).expect("mod instalado").clone())
+            .collect();
+        build_pack(paths, "teste", &mods, &SkipVerification).expect("montar");
+        assert_eq!(pack_state(paths, "teste", &mods), PackState::Ready);
+        let bytes = fs::read(paths.profile_pack("teste")).expect("ler pacote");
+        let pack = decode_vpack(&bytes).expect("decodificar pacote");
+        let map: BTreeMap<String, u32> =
+            serde_json::from_slice(&fs::read(paths.profile_idmap("teste")).expect("ler mapa"))
+                .expect("mapa válido");
+        for (block_id, name) in pack.block_names.iter().enumerate() {
+            if !name.is_empty() {
+                assert_eq!(map[name], block_id as u32);
+            }
+        }
+        map
+    }
+
+    #[test]
+    fn launcher_pack_keeps_block_ids_across_builds() {
+        let tool = std::env::var_os("VOX_PACK_TOOL").map_or_else(
+            || {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                    "../../bin/vox-pack{}",
+                    std::env::consts::EXE_SUFFIX
+                ))
+            },
+            PathBuf::from,
+        );
+        if !tool.is_file() {
+            eprintln!("vox-pack ausente em '{}': teste ignorado", tool.display());
+            return;
+        }
+        let directory = TemporaryDirectory::new("pack-identifiers");
+        let paths = directory.paths();
+        fs::copy(&tool, paths.pack_tool()).expect("copiar vox-pack");
+        install_block_mod(&paths, "core", &["pedra"]);
+        install_block_mod(&paths, "primeiro", &["alfa", "beta"]);
+        install_block_mod(&paths, "segundo", &["gama", "delta", "epsilon"]);
+
+        let original = built_identifiers(&paths, &["core", "primeiro"]);
+        let removed = built_identifiers(&paths, &["core"]);
+        assert_eq!(removed, original);
+        let added = built_identifiers(&paths, &["core", "segundo"]);
+        for (name, block_id) in &original {
+            assert_eq!(added[name], *block_id, "{name}");
+        }
+        let restored = built_identifiers(&paths, &["core", "primeiro", "segundo"]);
+        assert_eq!(restored, added);
+        let distinct: HashSet<u32> = restored.values().copied().collect();
+        assert_eq!(distinct.len(), restored.len());
+
+        fs::write(
+            paths.profile_idmap("teste"),
+            r#"{"core:air":0,"":3,"core:pedra":7,"primeiro:alfa":7,"primeiro:beta":70000,"x:y":-1}"#,
+        )
+        .expect("gravar mapa");
+        let repaired = built_identifiers(&paths, &["core", "primeiro"]);
+        let distinct: HashSet<u32> = repaired.values().copied().collect();
+        assert_eq!(distinct.len(), repaired.len());
+        assert_eq!(repaired["core:pedra"], 7);
+        assert_eq!(repaired["core:air"], 0);
+        assert!(repaired.values().all(|block_id| *block_id <= 7));
     }
 }

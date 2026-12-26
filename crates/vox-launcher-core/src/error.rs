@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
+use vox_save::SaveError;
 
 #[derive(Debug, Error)]
 pub enum LauncherError {
@@ -29,6 +30,19 @@ pub enum LauncherError {
     ProfileNotFound { slug: String },
     #[error("o nome do perfil não pode ficar vazio. Digite um nome.")]
     InvalidProfileName,
+    #[error("o nome do mundo não pode ficar vazio. Digite um nome.")]
+    InvalidWorldName,
+    #[error("mundo '{folder}' não encontrado. Atualize a lista de mundos.")]
+    WorldNotFound { folder: String },
+    #[error("o mundo '{name}' está aberto. Feche o jogo antes de continuar.")]
+    WorldInUse { name: String },
+    #[error(
+        "não foi possível enviar '{}' à Lixeira: {reason}. Nada foi apagado em definitivo.",
+        path.display()
+    )]
+    Trash { path: PathBuf, reason: String },
+    #[error(transparent)]
+    Save(#[from] SaveError),
     #[error("o mod 'core' é obrigatório e não pode ser desativado.")]
     CoreRequired,
     #[error("programa não encontrado: '{}'. Compile o projeto com `vox launcher`.", path.display())]

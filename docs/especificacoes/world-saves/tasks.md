@@ -7,9 +7,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3ukqaq`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `WSV-05` e `WSV-01`, em andamento (implementação liberada pelo Ruan em 2026-12-26)
+- **Próximo passo**: `WSV-11` a `WSV-15`; depois, conferir no PC (`WSV-16`) as tasks com código pronto: `WSV-05` a `WSV-10`
 - **Decidido pelo Ruan (2026-12-26)**: os mundos ficam dentro de cada perfil
 - **Bloqueios e achados**:
+  - `WSV-05` a `WSV-10` têm código e testes; continuam abertas até a conferência no jogo e na Lixeira do Windows.
+  - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
+  - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
   - Hoje nenhuma alteração de bloco sobrevive ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Lido no código, ainda não reproduzido no jogo.
   - O estágio de carimbo de estruturas já aceita blocos arbitrários por chunk, inclusive ar, e pode receber as alterações sem shader novo.
   - `ensure_cell_instance` recria a estrutura inteira a partir do modelo; sem as alterações, ela reapareceria completa no registro mesmo quebrada no mundo.
@@ -35,12 +38,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: gravar só regiões alteradas, sincronizar com o disco, trocar manifestos, limpar regiões sem referência, recuar para `world.previous.json` e `session.lock`.
   - **Validação**: `vox test save_commit`, interrompendo a gravação em cada etapa e corrompendo manifesto e região; o mundo sempre abre em uma das duas gravações.
 
-- [ ] **WSV-03 — Listar, criar e apagar mundos no núcleo do launcher**
+- [x] **WSV-03 — Listar, criar e apagar mundos no núcleo do launcher**
   - **Depende de**: `WSV-02`
   - **Escopo**: `WorldStore` em `vox-launcher-core`; pasta com nome seguro e único; semente por número, texto ou sorteio; envio à Lixeira atrás de um trait, para teste; exclusão de perfil pela Lixeira; mundo ilegível listado com o motivo; `--save` em `game_arguments`.
   - **Validação**: `vox test launcher_world`.
 
-- [ ] **WSV-04 — Manter os IDs de bloco entre montagens**
+- [x] **WSV-04 — Manter os IDs de bloco entre montagens**
   - **Depende de**: —
   - **Escopo**: `assemble_pack` passa `--previous-idmap` com o `game.idmap.json` do perfil, quando existe; o `vox-pack` reserva IDs de blocos ausentes, que hoje podem ser reaproveitados, e os mantém no mapa de saída.
   - **Validação**: `vox test launcher_pack` com o `vox-pack` real: remover um mod, montar, adicionar outro e recolocar o primeiro mantém todos os IDs.

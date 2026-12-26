@@ -242,6 +242,7 @@ fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
         }
         ("lighting", "gi_quality") => features.gi_wavefront_restir_active(),
         ("streaming", "auto_fit_memory") => false,
+        ("save", _) => false,
         ("lighting", "gi_bounce_shadows" | "path_tracing_radius") => features.gi_active(),
         ("lighting", "surface_cache_filter" | "surface_cache_ray_budget") => {
             features.gi_surface_cache_active()

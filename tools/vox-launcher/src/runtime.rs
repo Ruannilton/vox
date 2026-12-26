@@ -8,11 +8,12 @@ use vox_desktop_ui::theme::{
 };
 use vox_launcher_core::{
     GameContentVerifier, GameLaunchOptions, GameSession, GameStatus, PackState, StudioRequest,
-    build_pack, pack_state, profile_problems, resolve_load_order, start_studio,
+    WorldStore, build_pack, pack_state, profile_problems, resolve_load_order, start_studio,
 };
 
 use crate::app::LauncherApp;
 use crate::dialogs::Modal;
+use crate::worlds_screen::PlayDecision;
 
 const GAME_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const PRIMARY_BUTTON_WIDTH: f32 = 112.0;
@@ -107,7 +108,7 @@ impl LauncherApp {
             return;
         }
         if let Some(slug) = self.selected_profile.clone() {
-            self.start_build(slug, false, window, cx);
+            self.start_build(slug, None, window, cx);
         }
     }
 
@@ -152,12 +153,45 @@ impl LauncherApp {
         let Some(slug) = self.selected_profile.clone() else {
             return;
         };
+        self.refresh_worlds();
+        match self.play_decision_of(&slug) {
+            Some(PlayDecision::CreateWorld) => self.open_new_world(true, window, cx),
+            Some(PlayDecision::AlreadyOpen { name }) => {
+                self.report_error(format!("O mundo '{name}' já está aberto."));
+            }
+            Some(PlayDecision::ConfirmMods { folder, lines }) => {
+                self.profile_menu = None;
+                self.modal = Some(Modal::ConfirmWorldMods {
+                    slug,
+                    folder,
+                    lines,
+                });
+            }
+            Some(PlayDecision::Start { folder }) => {
+                self.launch_world(slug, folder, window, cx);
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn launch_world(
+        &mut self,
+        slug: String,
+        world: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.is_some() || self.building.is_some() {
+            return;
+        }
+        self.select_world(&slug, &world);
         self.build_errors.remove(&slug);
         self.pack_status = self.pack_status_of(&slug);
         match self.pack_status {
-            PackStatus::Ready => self.start_game(&slug, window, cx),
+            PackStatus::Ready => self.start_game(&slug, world, window, cx),
             PackStatus::Outdated | PackStatus::Failed(_) => {
-                self.start_build(slug, true, window, cx);
+                self.start_build(slug, Some(world), window, cx);
             }
             PackStatus::Unavailable | PackStatus::Problems | PackStatus::Building => {}
         }
@@ -167,7 +201,7 @@ impl LauncherApp {
     fn start_build(
         &mut self,
         slug: String,
-        play_after: bool,
+        play_after: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -203,7 +237,7 @@ impl LauncherApp {
     fn finish_build(
         &mut self,
         slug: String,
-        play_after: bool,
+        play_after: Option<String>,
         result: Result<(), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -220,9 +254,9 @@ impl LauncherApp {
         if let Some(selected) = self.selected_profile.clone() {
             self.pack_status = self.pack_status_of(&selected);
         }
-        if succeeded && play_after {
+        if succeeded && let Some(world) = play_after {
             if self.pack_status_of(&slug) == PackStatus::Ready {
-                self.start_game(&slug, window, cx);
+                self.start_game(&slug, world, window, cx);
             } else {
                 self.report_error("O perfil mudou durante a montagem. Clique em Jogar novamente.");
             }
@@ -230,21 +264,41 @@ impl LauncherApp {
         cx.notify();
     }
 
-    fn start_game(&mut self, slug: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_game(
+        &mut self,
+        slug: &str,
+        world: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.session.is_some() {
             return;
         }
         let Some(stored) = self.store.find(slug) else {
             return;
         };
+        let recorded = WorldStore::load(&self.paths, slug).and_then(|worlds| {
+            let mods = resolve_load_order(&stored.profile, &self.library).unwrap_or_default();
+            if mods.is_empty() {
+                return Ok(());
+            }
+            worlds.record_mods(&world, &mods)
+        });
+        if let Err(error) = recorded {
+            self.report_error(error.to_string());
+            cx.notify();
+            return;
+        }
         let options = GameLaunchOptions {
             slug: slug.to_string(),
             record_events: stored.profile.record_events,
+            world: Some(world),
         };
         match GameSession::start(&self.paths, &options) {
             Ok(session) => {
                 self.session = Some(session);
                 self.report_info(format!("Perfil '{}' iniciado.", stored.profile.name));
+                self.refresh_worlds();
                 self.watch_game(window, cx);
             }
             Err(error) => self.report_error(error.to_string()),
@@ -286,6 +340,7 @@ impl LauncherApp {
         }
         self.session = None;
         if self.selected_profile.as_deref() == Some(slug.as_str()) {
+            self.refresh_worlds();
             self.load_profile_settings(window, cx);
         }
         cx.notify();

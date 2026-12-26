@@ -48,6 +48,14 @@ impl LauncherPaths {
         self.profile_directory(slug).join("build.json")
     }
 
+    pub fn profile_saves_directory(&self, slug: &str) -> PathBuf {
+        self.profile_directory(slug).join("saves")
+    }
+
+    pub fn world_directory(&self, slug: &str, world: &str) -> PathBuf {
+        self.profile_saves_directory(slug).join(world)
+    }
+
     pub fn preferences_file(&self) -> PathBuf {
         self.root.join("launcher.json")
     }

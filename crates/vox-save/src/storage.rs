@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::SaveError;
-use crate::manifest::{MANIFEST_FORMAT_VERSION, RegionReference, WorldManifest};
+use crate::manifest::{MANIFEST_FORMAT_VERSION, RegionReference, SavedMod, WorldManifest};
 use crate::region::RegionData;
 
 const MANIFEST_FILE: &str = "world.json";
@@ -88,6 +88,25 @@ impl SaveDirectory {
             Ok(file) => file.try_lock_shared().is_err(),
             Err(error) => error.kind() != io::ErrorKind::NotFound,
         }
+    }
+
+    pub fn record_mods(path: &Path, mods: &[SavedMod]) -> Result<(), SaveError> {
+        let _lock = acquire_lock(path)?;
+        let file = path.join(MANIFEST_FILE);
+        let mut manifest = match read_manifest_file(&file) {
+            Ok(manifest) => manifest,
+            Err(error) if allows_recovery(&error) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if manifest.mods == mods {
+            return Ok(());
+        }
+        manifest.mods = mods.to_vec();
+        let bytes = manifest_bytes(&file, &manifest)?;
+        let temporary = temporary_path(&file);
+        write_synced(&temporary, &bytes)?;
+        fs::rename(&temporary, &file).map_err(io_error(&file))?;
+        sync_directory(path)
     }
 
     pub fn open(path: &Path) -> Result<OpenedWorld, SaveError> {
@@ -714,5 +733,39 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn save_format_future_region_version_does_not_fall_back() {
+        assert!(!allows_recovery(&SaveError::UnsupportedRegionVersion {
+            version: 2
+        }));
+        let failure = |kind| SaveError::Io {
+            path: PathBuf::new(),
+            source: io::Error::from(kind),
+        };
+        assert!(!allows_recovery(&failure(io::ErrorKind::PermissionDenied)));
+        assert!(allows_recovery(&failure(io::ErrorKind::NotFound)));
+    }
+
+    #[test]
+    fn save_format_record_mods_changes_only_the_mod_list() {
+        let world = TemporaryWorld::new();
+        let before = SaveDirectory::read_manifest(&world.0).unwrap();
+        let mods = vec![SavedMod {
+            id: "core".to_string(),
+            version: "1.0.0".to_string(),
+            payload_crc32: 9,
+        }];
+        SaveDirectory::record_mods(&world.0, &mods).unwrap();
+        let after = SaveDirectory::read_manifest(&world.0).unwrap();
+        assert_eq!(after, WorldManifest { mods, ..before });
+
+        let opened = SaveDirectory::open(&world.0).unwrap();
+        assert!(matches!(
+            SaveDirectory::record_mods(&world.0, &[]),
+            Err(SaveError::WorldInUse { .. })
+        ));
+        drop(opened);
     }
 }

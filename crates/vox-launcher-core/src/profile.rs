@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -9,6 +9,7 @@ use crate::error::LauncherError;
 use crate::files::{io_error, write_atomic};
 use crate::library::ModLibrary;
 use crate::paths::LauncherPaths;
+use crate::worlds::{TrashBin, open_world_name};
 
 pub(crate) const CORE_MOD_ID: &str = "core";
 const FORMAT_VERSION: u32 = 1;
@@ -59,6 +60,7 @@ pub struct LauncherPreferences {
     pub last_profile: Option<String>,
     pub navigation_width: f32,
     pub inspector_width: f32,
+    pub last_worlds: BTreeMap<String, String>,
 }
 
 impl ProfileStore {
@@ -163,7 +165,12 @@ impl ProfileStore {
         Ok(new_slug)
     }
 
-    pub fn delete(&mut self, paths: &LauncherPaths, slug: &str) -> Result<(), LauncherError> {
+    pub fn delete(
+        &mut self,
+        paths: &LauncherPaths,
+        slug: &str,
+        trash: &dyn TrashBin,
+    ) -> Result<(), LauncherError> {
         let known = self.profiles.iter().any(|stored| stored.slug == slug)
             || self.unreadable.iter().any(|entry| entry.slug == slug);
         if !known || !is_single_directory_name(slug) {
@@ -171,8 +178,16 @@ impl ProfileStore {
                 slug: slug.to_string(),
             });
         }
+        if let Some(name) = open_world_name(paths, slug)? {
+            return Err(LauncherError::WorldInUse { name });
+        }
         let directory = paths.profile_directory(slug);
-        fs::remove_dir_all(&directory).map_err(io_error(&directory))?;
+        trash
+            .send(&directory)
+            .map_err(|reason| LauncherError::Trash {
+                path: directory.clone(),
+                reason,
+            })?;
         self.profiles.retain(|stored| stored.slug != slug);
         self.unreadable.retain(|entry| entry.slug != slug);
         Ok(())
@@ -246,7 +261,7 @@ impl ProfileStore {
     }
 
     fn unused_slug(&self, paths: &LauncherPaths, name: &str) -> String {
-        let base = slug_from_name(name);
+        let base = slug_from_name(name, FALLBACK_SLUG);
         let mut candidate = base.clone();
         let mut number = 2u32;
         while self.find(&candidate).is_some() || paths.profile_directory(&candidate).exists() {
@@ -286,6 +301,7 @@ impl Default for LauncherPreferences {
             last_profile: None,
             navigation_width: DEFAULT_NAVIGATION_WIDTH,
             inspector_width: DEFAULT_INSPECTOR_WIDTH,
+            last_worlds: BTreeMap::new(),
         }
     }
 }
@@ -363,11 +379,11 @@ fn validated_name(name: &str) -> Result<String, LauncherError> {
     }
 }
 
-fn is_single_directory_name(slug: &str) -> bool {
+pub(crate) fn is_single_directory_name(slug: &str) -> bool {
     !slug.is_empty() && slug != "." && slug != ".." && !slug.contains(['/', '\\', ':'])
 }
 
-fn slug_from_name(name: &str) -> String {
+pub(crate) fn slug_from_name(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
     for character in name.chars().flat_map(char::to_lowercase) {
         let folded = match character {
@@ -390,9 +406,9 @@ fn slug_from_name(name: &str) -> String {
     slug.truncate(MAXIMUM_SLUG_LENGTH);
     let slug = slug.trim_end_matches('-');
     if slug.is_empty() {
-        FALLBACK_SLUG.to_string()
+        fallback.to_string()
     } else if is_reserved_name(slug) {
-        format!("{slug}-{FALLBACK_SLUG}")
+        format!("{slug}-{fallback}")
     } else {
         slug.to_string()
     }
@@ -408,7 +424,7 @@ fn is_reserved_name(slug: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::test_support::{TemporaryDirectory, install};
+    use crate::files::test_support::{FakeTrash, TemporaryDirectory, install};
 
     fn open(paths: &LauncherPaths) -> ProfileStore {
         let library = ModLibrary::scan(paths).expect("varrer");
@@ -432,10 +448,13 @@ mod tests {
 
     #[test]
     fn launcher_profile_slugs_are_safe_and_unique() {
-        assert_eq!(slug_from_name("Sobrevivência Ação!"), "sobrevivencia-acao");
-        assert_eq!(slug_from_name("CON"), "con-perfil");
-        assert_eq!(slug_from_name("com1"), "com1-perfil");
-        assert_eq!(slug_from_name("../.."), "perfil");
+        assert_eq!(
+            slug_from_name("Sobrevivência Ação!", FALLBACK_SLUG),
+            "sobrevivencia-acao"
+        );
+        assert_eq!(slug_from_name("CON", FALLBACK_SLUG), "con-perfil");
+        assert_eq!(slug_from_name("com1", FALLBACK_SLUG), "com1-perfil");
+        assert_eq!(slug_from_name("../..", FALLBACK_SLUG), "perfil");
         let directory = TemporaryDirectory::new("profile-slug");
         let paths = directory.paths();
         let mut store = open(&paths);
@@ -456,8 +475,9 @@ mod tests {
         let copy = store.duplicate(&paths, &slug, "Três").expect("duplicar");
         assert!(paths.profile_config(&copy).exists());
         assert!(!paths.profile_pack(&copy).exists());
-        assert!(store.delete(&paths, "..").is_err());
-        store.delete(&paths, &slug).expect("excluir");
+        let trash = FakeTrash::new(&directory);
+        assert!(store.delete(&paths, "..", &trash).is_err());
+        store.delete(&paths, &slug, &trash).expect("excluir");
         assert!(!paths.profile_directory(&slug).exists());
         assert!(store.find(&slug).is_none());
     }

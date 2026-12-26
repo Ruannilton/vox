@@ -8,10 +8,13 @@ use vox_desktop_ui::theme::{
     CONTROL_HEIGHT, RADIUS_CONTROL, RADIUS_PANEL, SPACE_1, SPACE_2, SPACE_4, studio_bg,
     studio_border, studio_danger, studio_field, studio_muted, studio_surface,
 };
-use vox_launcher_core::{InstalledMod, ModVersionKey, enable_mod, remove_mod, select_version};
+use vox_launcher_core::{
+    InstalledMod, ModVersionKey, SystemTrash, WorldStore, enable_mod, remove_mod, select_version,
+};
 
 use crate::app::{LauncherApp, TEXT_SMALL, render_note, render_section_title};
 use crate::mods_screen::ModSelection;
+use crate::worlds_screen::{delete_profile_message, delete_world_message};
 
 const MODAL_WIDTH: f32 = 440.0;
 const FAILURE_MODAL_WIDTH: f32 = 720.0;
@@ -31,6 +34,21 @@ pub(crate) enum Modal {
     DeleteProfile {
         slug: String,
         name: String,
+        worlds: usize,
+    },
+    NewWorld {
+        slug: String,
+        play_after: bool,
+    },
+    DeleteWorld {
+        slug: String,
+        folder: String,
+        name: String,
+    },
+    ConfirmWorldMods {
+        slug: String,
+        folder: String,
+        lines: Vec<String>,
     },
     ReplaceMod {
         source: PathBuf,
@@ -53,7 +71,10 @@ impl Modal {
     pub(crate) fn asks_name(&self) -> bool {
         matches!(
             self,
-            Modal::CreateProfile | Modal::RenameProfile { .. } | Modal::DuplicateProfile { .. }
+            Modal::CreateProfile
+                | Modal::RenameProfile { .. }
+                | Modal::DuplicateProfile { .. }
+                | Modal::NewWorld { .. }
         )
     }
 }
@@ -146,14 +167,23 @@ impl LauncherApp {
                 if self.is_running(&slug) || self.is_building(&slug) {
                     self.report_error("Este perfil está em uso. Aguarde para excluir.");
                 } else {
-                    match self.store.delete(&self.paths, &slug) {
+                    match self.store.delete(&self.paths, &slug, &SystemTrash) {
                         Ok(()) => {
                             self.build_errors.remove(&slug);
+                            self.preferences.last_worlds.remove(&slug);
+                            self.save_preferences();
                             self.reload(window, cx);
                         }
                         Err(error) => self.report_error(error.to_string()),
                     }
                 }
+            }
+            Modal::NewWorld { slug, play_after } => {
+                self.create_world(slug, play_after, window, cx);
+            }
+            Modal::DeleteWorld { slug, folder, .. } => self.delete_world(&slug, &folder),
+            Modal::ConfirmWorldMods { slug, folder, .. } => {
+                self.launch_world(slug, folder, window, cx);
             }
             Modal::ReplaceMod { source, .. } => {
                 self.import_mod_file(source, true, window, cx);
@@ -189,6 +219,9 @@ impl LauncherApp {
         }
         if let Some(menu) = &self.profile_menu {
             return Some(self.render_profile_menu(menu, cx));
+        }
+        if let Some(menu) = &self.world_menu {
+            return Some(self.render_world_menu(menu, cx));
         }
         self.settings
             .limits_popover
@@ -226,6 +259,21 @@ impl LauncherApp {
             Modal::RenameProfile { .. } => ("Renomear perfil", Some("Renomear"), false),
             Modal::DuplicateProfile { .. } => ("Duplicar perfil", Some("Duplicar"), false),
             Modal::DeleteProfile { .. } => ("Excluir perfil", Some("Excluir"), true),
+            Modal::NewWorld { play_after, .. } => (
+                "Novo mundo",
+                Some(if *play_after {
+                    "Criar e jogar"
+                } else {
+                    "Criar"
+                }),
+                false,
+            ),
+            Modal::DeleteWorld { .. } => ("Apagar mundo", Some("Apagar"), true),
+            Modal::ConfirmWorldMods { .. } => (
+                "Os mods deste mundo mudaram",
+                Some("Jogar mesmo assim"),
+                false,
+            ),
             Modal::ReplaceMod { .. } => ("Substituir mod", Some("Substituir"), true),
             Modal::RemoveMod { .. } => ("Remover mod", Some("Remover"), true),
             Modal::AddToProfile { .. } => ("Adicionar a um perfil", None, false),
@@ -241,10 +289,34 @@ impl LauncherApp {
                         .child(Input::new(&self.name_input)),
                 );
             }
-            Modal::DeleteProfile { name, .. } => {
-                body = body.child(format!(
-                    "Excluir o perfil '{name}', com suas configurações e seu pacote? Não é possível desfazer."
+            Modal::DeleteProfile { name, worlds, .. } => {
+                body = body.child(delete_profile_message(name, *worlds));
+            }
+            Modal::NewWorld { .. } => {
+                for input in [&self.world_name_input, &self.seed_input] {
+                    body = body.child(
+                        div()
+                            .h(px(CONTROL_HEIGHT))
+                            .bg(studio_field())
+                            .rounded(px(RADIUS_CONTROL))
+                            .child(Input::new(input)),
+                    );
+                }
+                body = body.child(render_note(
+                    "Semente: um número é usado direto, um texto vira número e vazio sorteia.",
+                    studio_muted(),
                 ));
+            }
+            Modal::DeleteWorld { name, .. } => {
+                body = body.child(delete_world_message(name));
+            }
+            Modal::ConfirmWorldMods { lines, .. } => {
+                for line in lines {
+                    body = body.child(render_note(line.clone(), studio_danger()));
+                }
+                body = body.child(
+                    "Partes de mods ausentes ficam guardadas; terreno não alterado pode mudar.",
+                );
             }
             Modal::ReplaceMod { key, .. } => {
                 body = body.child(format!(
@@ -434,9 +506,12 @@ impl LauncherApp {
                     .disabled(in_use)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.profile_menu = None;
+                        let worlds = WorldStore::load(&this.paths, &delete_slug)
+                            .map_or(0, |store| store.len());
                         this.modal = Some(Modal::DeleteProfile {
                             slug: delete_slug.clone(),
                             name: name.clone(),
+                            worlds,
                         });
                         cx.notify();
                     })),

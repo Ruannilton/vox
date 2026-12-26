@@ -130,6 +130,7 @@ impl LauncherApp {
             return render_empty_workspace(entry.reason.clone());
         }
         let action = match self.profile_tab {
+            ProfileTab::Worlds => self.render_new_world_button(slug, cx),
             ProfileTab::Mods => Button::new("import-into-profile")
                 .label("Importar mod…")
                 .h(px(CONTROL_HEIGHT))
@@ -158,6 +159,7 @@ impl LauncherApp {
         )
         .into_any_element();
         let content = match self.profile_tab {
+            ProfileTab::Worlds => self.render_profile_worlds(cx),
             ProfileTab::Mods => self.render_profile_mods(cx),
             ProfileTab::Settings => self.render_profile_settings(cx),
         };

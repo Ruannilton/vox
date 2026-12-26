@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy_ecs::prelude::{Query, Res, ResMut, Resource, With};
 use vox_mod_abi::{
@@ -41,6 +41,7 @@ pub struct ChunkTickerRegistry {
     chunk_wildcard: bool,
     round_robin_cursor: usize,
     last_chunk_tick: HashMap<ChunkCoordinate, u64>,
+    loaded_chunks: HashSet<ChunkCoordinate>,
     pending_catchup: Vec<(ChunkCoordinate, u32)>,
     last_router_sync_len: usize,
     extra_block_interest: Vec<u32>,
@@ -62,6 +63,7 @@ impl Default for ChunkTickerRegistry {
             chunk_wildcard: false,
             round_robin_cursor: 0,
             last_chunk_tick: HashMap::new(),
+            loaded_chunks: HashSet::new(),
             pending_catchup: Vec::new(),
             last_router_sync_len: usize::MAX,
             extra_block_interest: Vec::new(),
@@ -320,16 +322,40 @@ impl ChunkTickerRegistry {
     }
 
     pub fn record_chunk_unloaded(&mut self, coord: ChunkCoordinate, tick: u64) {
+        self.loaded_chunks.remove(&coord);
         self.last_chunk_tick.insert(coord, tick);
     }
 
     pub fn record_chunk_loaded(&mut self, coord: ChunkCoordinate, tick: u64) {
+        self.loaded_chunks.insert(coord);
         if let Some(prev_tick) = self.last_chunk_tick.remove(&coord)
             && tick > prev_tick
         {
             let elapsed = (tick - prev_tick).min(u32::MAX as u64) as u32;
             self.pending_catchup.push((coord, elapsed));
         }
+    }
+
+    pub(crate) fn chunk_ticks_at(&self, tick: u64) -> BTreeMap<ChunkCoordinate, u64> {
+        let mut ticks: BTreeMap<ChunkCoordinate, u64> = self
+            .last_chunk_tick
+            .iter()
+            .map(|(&coordinate, &last_tick)| (coordinate, last_tick))
+            .collect();
+        ticks.extend(
+            self.loaded_chunks
+                .iter()
+                .map(|&coordinate| (coordinate, tick)),
+        );
+        ticks
+    }
+
+    pub(crate) fn restore_chunk_ticks(&mut self, ticks: &BTreeMap<ChunkCoordinate, u64>) {
+        self.loaded_chunks.clear();
+        self.last_chunk_tick = ticks
+            .iter()
+            .map(|(&coordinate, &tick)| (coordinate, tick))
+            .collect();
     }
 
     pub fn drain_pending_catchup(&mut self) -> Vec<(ChunkCoordinate, u32)> {

@@ -8,6 +8,7 @@ mod profiles_screen;
 mod runtime;
 mod textures;
 mod video_memory;
+mod worlds_screen;
 
 use std::path::{Path, PathBuf};
 

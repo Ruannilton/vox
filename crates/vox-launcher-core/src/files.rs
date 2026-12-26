@@ -42,6 +42,7 @@ pub(crate) mod test_support {
 
     use super::unique_suffix;
     use crate::paths::LauncherPaths;
+    use crate::worlds::TrashBin;
 
     pub(crate) struct TemporaryDirectory {
         path: PathBuf,
@@ -73,6 +74,42 @@ pub(crate) mod test_support {
     impl Drop for TemporaryDirectory {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    pub(crate) struct FakeTrash {
+        directory: PathBuf,
+        failure: Option<String>,
+    }
+
+    impl FakeTrash {
+        pub(crate) fn new(root: &TemporaryDirectory) -> Self {
+            Self {
+                directory: root.path().join("lixeira"),
+                failure: None,
+            }
+        }
+
+        pub(crate) fn failing(root: &TemporaryDirectory) -> Self {
+            Self {
+                failure: Some("Lixeira indisponível".to_string()),
+                ..Self::new(root)
+            }
+        }
+
+        pub(crate) fn contains(&self, name: &str) -> bool {
+            self.directory.join(name).is_dir()
+        }
+    }
+
+    impl TrashBin for FakeTrash {
+        fn send(&self, path: &Path) -> Result<(), String> {
+            if let Some(reason) = &self.failure {
+                return Err(reason.clone());
+            }
+            fs::create_dir_all(&self.directory).map_err(|error| error.to_string())?;
+            let name = path.file_name().ok_or("caminho sem nome")?;
+            fs::rename(path, self.directory.join(name)).map_err(|error| error.to_string())
         }
     }
 

@@ -44,6 +44,7 @@ use vox_engine::ui_hud::{
 use vox_engine::voxel_engine::{WorldSnapshotMeta, chunk_coordinate_from_world};
 use vox_engine::voxel_types::{EditChunkJob, VisibleChunk, VisibleCoarseChunk};
 use vox_engine::vulkan::GpuContext;
+use vox_engine::world_save::{LoadedWorld, RestoredState, WorldSaveController};
 use vox_framegraph::ExecutorHooks;
 use vox_ui::{UiRenderInfo, UiSystem, icon_array_texture_id, make_icon_rect, make_solid_rect};
 
@@ -82,10 +83,13 @@ pub struct VoxApp {
     cursor_capture_desired: bool,
     pending_mouse_delta: (f32, f32),
     surface_readback_validated: bool,
+    loaded_world: Option<LoadedWorld>,
+    restored_world: Option<RestoredState>,
+    world_save: Option<WorldSaveController>,
 }
 
 impl VoxApp {
-    pub fn new(config: VoxAppConfig) -> Self {
+    pub fn new(config: VoxAppConfig, loaded_world: Option<LoadedWorld>) -> Self {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         Self {
@@ -120,6 +124,9 @@ impl VoxApp {
             cursor_capture_desired,
             pending_mouse_delta: (0.0, 0.0),
             surface_readback_validated: false,
+            loaded_world,
+            restored_world: None,
+            world_save: None,
         }
     }
 
@@ -181,6 +188,18 @@ impl VoxApp {
             self.last_snapshot.visible_count,
             self.last_snapshot.coarse_visible_count
         );
+
+        if let Some(mut world_save) = self.world_save.take()
+            && let Err(message) = world_save.save_on_exit(
+                &mut self.ecs,
+                voxel_engine,
+                &engine_state.voxel_assets.block_names,
+            )
+        {
+            error!("Falha ao gravar o mundo ao sair: {}", message);
+            eprintln!("[ERROR] Falha ao gravar o mundo ao sair: {}", message);
+            self.failed = true;
+        }
 
         self.ecs.destroy_player(voxel_engine);
         self.ecs.shutdown_wasm_mods();
@@ -407,6 +426,8 @@ impl VoxApp {
             ui_overflowed: ui_system.overflowed(),
             heavy_queue_overflowed: false,
         };
+        self.ui_hud
+            .set_world_save_status(self.world_save.as_ref().map(WorldSaveController::status));
         let mut menu_actions = UiMenuActions::default();
         let mut selector_actions = UiSelectorActions::default();
         let allocator_guard = gpu.allocator.lock();
@@ -540,6 +561,11 @@ impl VoxApp {
                     error!("Falha ao salvar {}: {}", self.config_path.display(), err);
                 }
             }
+        }
+        if menu_actions.world_save_requested
+            && let Some(world_save) = self.world_save.as_mut()
+        {
+            world_save.request_save();
         }
         if menu_actions.resume_requested {
             self.ui_hud.set_mode_active(false);

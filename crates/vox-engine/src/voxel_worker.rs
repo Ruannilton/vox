@@ -20,6 +20,7 @@ use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
+use crate::world_save::collect_voxel_capture;
 
 const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
 const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
@@ -165,6 +166,7 @@ pub(crate) fn worker_thread_process(
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
+        service_capture_requests(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
         let submitted_full = worker_try_submit_full_batch(
             &shared,
@@ -209,8 +211,20 @@ pub(crate) fn worker_thread_process(
                 .wait_semaphores(&wait_info, 5_000_000_000)
         };
     }
+    shared.capture_requests.lock().clear();
     state.coarse_lod.wait_all_in_flight(&handles);
     compute_telemetry.destroy(&handles.gpu.device);
+}
+
+fn service_capture_requests(shared: &VoxelEngineShared, state: &WorkerState) {
+    let requests = std::mem::take(&mut *shared.capture_requests.lock());
+    if requests.is_empty() {
+        return;
+    }
+    let capture = collect_voxel_capture(&state.world_edits, &shared.edit, &shared.multiblock);
+    for request in requests {
+        let _ = request.send(capture.clone());
+    }
 }
 
 fn worker_wait_for_work(

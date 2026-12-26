@@ -7,6 +7,7 @@ mod pack;
 mod paths;
 mod profile;
 mod resolver;
+mod worlds;
 
 pub use error::LauncherError;
 pub use game::{
@@ -26,6 +27,11 @@ pub use profile::{
     LauncherPreferences, Profile, ProfileMod, ProfileStore, StoredProfile, UnreadableProfile,
 };
 pub use resolver::{
-    EnableOutcome, MoveDirection, ProfileModRow, ProfileProblem, can_move_mod, disable_mod, enable_mod, move_mod,
-    profile_problems, profile_rows, resolve_load_order, select_version,
+    EnableOutcome, MoveDirection, ProfileModRow, ProfileProblem, can_move_mod, disable_mod,
+    enable_mod, move_mod, profile_problems, profile_rows, resolve_load_order, select_version,
+};
+pub use vox_save::{SavedMod, WorldManifest};
+pub use worlds::{
+    ModDifference, ModDifferenceKind, StoredWorld, SystemTrash, TrashBin, UnreadableWorld,
+    WorldStore, compare_mods, parse_seed,
 };

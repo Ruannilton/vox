@@ -26,6 +26,9 @@ pub const FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT: u32 = 65536;
 pub const FLUID_ACTIVE_BRICK_BUDGET_DEFAULT: u32 = 4096;
 pub const FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT: u32 = 8;
 
+pub const AUTOSAVE_MINUTES_DEFAULT: u32 = 5;
+pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
+
 const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
 const MIRROR_PAGE_FACTOR_NUMERATOR: u64 = 3;
@@ -413,6 +416,7 @@ pub struct Config {
     pub fluid_micro_particle_capacity: u32,
     pub fluid_active_brick_budget_per_tick: u32,
     pub fluid_upload_chunks_per_frame: u32,
+    pub autosave_minutes: u32,
 }
 
 #[derive(Debug, Error)]
@@ -492,6 +496,7 @@ impl Default for Config {
             fluid_micro_particle_capacity: FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT,
             fluid_active_brick_budget_per_tick: FLUID_ACTIVE_BRICK_BUDGET_DEFAULT,
             fluid_upload_chunks_per_frame: FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT,
+            autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -1197,6 +1202,7 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             "compute.chunks_per_batch" => &mut configuration.chunks_per_batch,
             "compute.batches_in_flight" => &mut configuration.batches_in_flight,
             "sync.frames_in_flight" => &mut configuration.frames_in_flight,
+            "save.autosave_minutes" => &mut configuration.autosave_minutes,
             _ => {
                 warn!(
                     "{}:{}: chave desconhecida '[{}] {}'; ignorada",
@@ -1295,6 +1301,12 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         return Err(ConfigError::Invalid(format!(
             "compute.batches_in_flight = {} fora do intervalo valido 1..8",
             configuration.batches_in_flight
+        )));
+    }
+    if configuration.autosave_minutes > AUTOSAVE_MINUTES_MAX {
+        return Err(ConfigError::Invalid(format!(
+            "save.autosave_minutes = {} fora do intervalo valido 0..{}",
+            configuration.autosave_minutes, AUTOSAVE_MINUTES_MAX
         )));
     }
     if configuration.frames_in_flight < 2 || configuration.frames_in_flight > MAX_FRAMES_IN_FLIGHT {
@@ -1599,6 +1611,7 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "occlusion"
             | "assets"
             | "fluids"
+            | "save"
     )
 }
 
@@ -2366,5 +2379,16 @@ mod tests {
         let fitted = cfg.fit_to_memory_budget(tight).unwrap();
         assert!(fitted.distance_reduced_by_memory());
         assert!(!fitted.vision_limit_pending_restart());
+    }
+
+    #[test]
+    fn save_autosave_minutes_parse_and_range() {
+        assert_eq!(Config::default().autosave_minutes, AUTOSAVE_MINUTES_DEFAULT);
+        let disabled = Config::parse_from_str("[save]\nautosave_minutes=0\n", "teste").unwrap();
+        assert_eq!(disabled.autosave_minutes, 0);
+        let longest = Config::parse_from_str("[save]\nautosave_minutes=60\n", "teste").unwrap();
+        assert_eq!(longest.autosave_minutes, 60);
+        assert!(Config::parse_from_str("[save]\nautosave_minutes=61\n", "teste").is_err());
+        assert!(Config::parse_from_str("[save]\nautosave_minutes=-1\n", "teste").is_err());
     }
 }

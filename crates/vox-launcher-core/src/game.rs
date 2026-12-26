@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use crate::error::LauncherError;
 use crate::files::{io_error, write_atomic};
 use crate::paths::LauncherPaths;
+use crate::profile::is_single_directory_name;
 
 const LOG_TAIL_LINES: usize = 20;
 const LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -18,6 +19,7 @@ const FILE_TIME_TOLERANCE: Duration = Duration::from_millis(100);
 pub struct GameLaunchOptions {
     pub slug: String,
     pub record_events: bool,
+    pub world: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +36,7 @@ pub enum GameStatus {
 pub struct GameSession {
     paths: LauncherPaths,
     slug: String,
+    world: Option<String>,
     child: Child,
     started: SystemTime,
 }
@@ -54,9 +57,17 @@ impl GameSession {
             return Err(LauncherError::ToolMissing { path: executable });
         }
         ensure_profile_config(paths, &options.slug)?;
+        if let Some(world) = &options.world
+            && (!is_single_directory_name(world)
+                || !paths.world_directory(&options.slug, world).is_dir())
+        {
+            return Err(LauncherError::WorldNotFound {
+                folder: world.clone(),
+            });
+        }
         let started = SystemTime::now();
         let child = Command::new(&executable)
-            .args(game_arguments(paths, &options.slug, options.record_events))
+            .args(game_arguments(paths, options))
             .current_dir(paths.root())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -66,6 +77,7 @@ impl GameSession {
         Ok(Self {
             paths: paths.clone(),
             slug: options.slug.clone(),
+            world: options.world.clone(),
             child,
             started,
         })
@@ -89,9 +101,14 @@ impl GameSession {
     pub fn slug(&self) -> &str {
         &self.slug
     }
+
+    pub fn world(&self) -> Option<&str> {
+        self.world.as_deref()
+    }
 }
 
-pub fn game_arguments(paths: &LauncherPaths, slug: &str, record_events: bool) -> Vec<OsString> {
+pub fn game_arguments(paths: &LauncherPaths, options: &GameLaunchOptions) -> Vec<OsString> {
+    let slug = options.slug.as_str();
     let _ = ensure_profile_config(paths, slug);
     let mut arguments = vec![
         OsString::from("--config"),
@@ -99,8 +116,12 @@ pub fn game_arguments(paths: &LauncherPaths, slug: &str, record_events: bool) ->
         OsString::from("--pack"),
         paths.profile_pack(slug).into_os_string(),
     ];
-    if !record_events {
+    if !options.record_events {
         arguments.push(OsString::from("--no-record"));
+    }
+    if let Some(world) = &options.world {
+        arguments.push(OsString::from("--save"));
+        arguments.push(paths.world_directory(slug, world).into_os_string());
     }
     arguments
 }
@@ -197,12 +218,22 @@ mod tests {
     fn launcher_game_arguments_use_profile_files() {
         let directory = TemporaryDirectory::new("game-arguments");
         let paths = directory.paths();
-        let arguments = game_arguments(&paths, "teste", false);
+        let options = |record_events, world: Option<&str>| GameLaunchOptions {
+            slug: "teste".to_string(),
+            record_events,
+            world: world.map(str::to_string),
+        };
+        let arguments = game_arguments(&paths, &options(false, None));
         assert_eq!(arguments[1], paths.profile_config("teste").into_os_string());
         assert_eq!(arguments[3], paths.profile_pack("teste").into_os_string());
         assert_eq!(arguments[4], OsString::from("--no-record"));
         assert!(paths.profile_config("teste").is_file());
-        assert_eq!(game_arguments(&paths, "teste", true).len(), 4);
+        assert_eq!(game_arguments(&paths, &options(true, None)).len(), 4);
+        let arguments = game_arguments(&paths, &options(true, Some("ilha")));
+        assert_eq!(arguments[4], OsString::from("--save"));
+        let world = PathBuf::from(&arguments[5]);
+        assert!(world.is_absolute());
+        assert_eq!(world, paths.world_directory("teste", "ilha"));
     }
 
     #[test]
@@ -221,6 +252,7 @@ mod tests {
         let options = GameLaunchOptions {
             slug: "teste".to_string(),
             record_events: false,
+            world: None,
         };
         let mut session = GameSession::start(paths, &options).expect("iniciar");
         assert_eq!(session.slug(), "teste");

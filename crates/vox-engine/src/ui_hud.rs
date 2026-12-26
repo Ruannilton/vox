@@ -4,6 +4,7 @@ use crate::config::{
     AoMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, RenderQualityPreset,
     ShadowMode, SurfaceCacheFilterMode,
 };
+use crate::world_save::WorldSaveStatus;
 
 const UI_HUD_FPS_SAMPLE_COUNT: usize = 60;
 const SELECTOR_COLUMNS: usize = 10;
@@ -61,6 +62,7 @@ pub struct UiMenuActions {
     pub save_requested: bool,
     pub resume_requested: bool,
     pub exit_requested: bool,
+    pub world_save_requested: bool,
 }
 
 pub struct UiHudState {
@@ -71,6 +73,7 @@ pub struct UiHudState {
     selector_search: String,
     metrics_visible: bool,
     save_status: Option<String>,
+    world_save_status: Option<WorldSaveStatus>,
     fps_samples: [f64; UI_HUD_FPS_SAMPLE_COUNT],
     fps_sample_count: usize,
     fps_sample_position: usize,
@@ -92,6 +95,7 @@ impl UiHudState {
             selector_search: String::new(),
             metrics_visible: false,
             save_status: None,
+            world_save_status: None,
             fps_samples: [0.0; UI_HUD_FPS_SAMPLE_COUNT],
             fps_sample_count: 0,
             fps_sample_position: 0,
@@ -121,6 +125,10 @@ impl UiHudState {
 
     pub fn set_save_status(&mut self, message: String) {
         self.save_status = Some(message);
+    }
+
+    pub fn set_world_save_status(&mut self, status: Option<WorldSaveStatus>) {
+        self.world_save_status = status;
     }
 
     pub fn mode_active(&self) -> bool {
@@ -676,6 +684,19 @@ impl UiHudState {
                     ui.label(status);
                 }
                 ui.separator();
+                if let Some(world_save_status) = &self.world_save_status {
+                    let saving = *world_save_status == WorldSaveStatus::Saving;
+                    if ui
+                        .add_enabled(!saving, egui::Button::new("Salvar mundo"))
+                        .clicked()
+                    {
+                        actions.world_save_requested = true;
+                    }
+                    if let Some(message) = world_save_message(world_save_status) {
+                        ui.label(message);
+                    }
+                    ui.separator();
+                }
                 ui.horizontal(|ui| {
                     if ui.button("Continuar").clicked() {
                         actions.resume_requested = true;
@@ -934,6 +955,16 @@ fn truncate_tile_label(text: &str, max_chars: usize) -> String {
     let mut truncated: String = text.chars().take(max_chars - 3).collect();
     truncated.push_str("...");
     truncated
+}
+
+fn world_save_message(status: &WorldSaveStatus) -> Option<String> {
+    match status {
+        WorldSaveStatus::Ready => None,
+        WorldSaveStatus::Recovered => Some("Gravacao anterior recuperada".to_owned()),
+        WorldSaveStatus::Saving => Some("Salvando...".to_owned()),
+        WorldSaveStatus::Saved => Some("Mundo salvo".to_owned()),
+        WorldSaveStatus::Failed(message) => Some(format!("Erro ao salvar: {message}")),
+    }
 }
 
 #[cfg(test)]
