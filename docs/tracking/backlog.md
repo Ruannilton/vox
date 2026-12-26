@@ -41,6 +41,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
 | BLK-72 | **Mais ações para mundos salvos** | Renomear, duplicar, exportar e mostrar miniatura no launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
+| BLK-71 | **`random_tickers` em lista ignorado em `structures/` e `mobs/`** | O `vox-pack` grava o valor como veio e `flora_tickers.rs` só aceita objeto com `id`; aceitar a lista descrita em `modding-standard-suite/plan.md` ou recusar no pacote |
+| BLK-72 | **ID da água instável com mais de um líquido** | O `builder.odin` percorre `resolved.fluids` (mapa sem ordem) ao numerar; `core:water` pode deixar de ser `GENERATED_WATER_FLUID_ID = 1`. Ordenar, fixar a água em 1 e guardar no idmap |
+| BLK-73 | **Exportação do Mod Studio perde conteúdo** | `export_vmod_file` não grava `fluids/*.json` nem `random_tickers` de `structures/*.json`; o `vox-mod` grava os dois |
+| BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 
