@@ -1276,14 +1276,10 @@ fn decode_vmesh_bytes(
     logical_path: String,
     raw_bytes: Vec<u8>,
 ) -> Result<MeshAsset, StudioIoError> {
-    let parsed = parse_vmesh(&raw_bytes)?;
+    parse_vmesh(&raw_bytes)?;
     Ok(MeshAsset {
         logical_path,
         raw_bytes,
-        lod_count: parsed.header.lod_count,
-        meshlet_count: parsed.header.meshlet_count,
-        vertex_count: parsed.header.vertex_count,
-        triangle_count: parsed.header.triangle_count,
     })
 }
 
@@ -1522,7 +1518,8 @@ mod tests {
         let mesh = import_magicavoxel_vox(&vox_path, "torch_imported", 2, None)
             .expect("converter torch.vox");
         assert_eq!(mesh.logical_path, "meshes/torch_imported.vmesh");
-        assert!(mesh.lod_count >= 1);
-        assert!(mesh.triangle_count > 0);
+        let header = parse_vmesh(&mesh.raw_bytes).expect("vmesh convertido").header;
+        assert!(header.lod_count >= 1);
+        assert!(header.triangle_count > 0);
     }
 }

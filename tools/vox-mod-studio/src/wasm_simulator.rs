@@ -236,6 +236,7 @@ impl StudioWasmSimulator {
         self.execute_ecs(wasm_bytes, context, None, 1)
     }
 
+    #[cfg(test)]
     pub fn run_ecs_ticks(
         &self,
         wasm_bytes: &[u8],

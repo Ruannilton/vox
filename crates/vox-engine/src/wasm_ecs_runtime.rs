@@ -563,6 +563,12 @@ impl DynamicMessageBus {
     }
 }
 
+pub(crate) fn create_ecs_engine() -> Result<Engine, WasmEcsError> {
+    let mut engine_config = Config::new();
+    engine_config.consume_fuel(true);
+    Engine::new(&engine_config).map_err(|error| WasmEcsError::EngineInit(error.to_string()))
+}
+
 fn write_event_record(
     out: &mut [u8],
     cursor: usize,
@@ -1282,10 +1288,7 @@ impl WasmEcsManager {
         let _zone = vox_tracy::zone_span("wasm_ecs_init");
         let label = format!("{}:{}", mod_id, module_name);
 
-        let mut engine_config = Config::new();
-        engine_config.consume_fuel(true);
-        let engine = Engine::new(&engine_config)
-            .map_err(|error| WasmEcsError::EngineInit(error.to_string()))?;
+        let engine = create_ecs_engine()?;
 
         let (module, _) = crate::wasm_aot_cache::load_or_compile_module(
             &engine,

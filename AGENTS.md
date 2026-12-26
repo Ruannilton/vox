@@ -72,6 +72,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox tracy [args do vox.exe]`: abre `tools/tracy/tracy-profiler.exe`, compila com a feature `tracy` e executa.
   - `vox build [--tracy] [--output <nome>]`: só compila.
   - `vox studio`: compila e abre o Vox Mod Studio.
+  - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods).
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
   - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
   - `vox clean [--days <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e caches incrementais sem uso há 7 dias) e pergunta antes de apagar. `--yes` só com autorização do Ruan.
@@ -79,5 +80,5 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
 - **Simulações e validadores Python**: `python tools/sim/<arquivo>.py` (ex.: `assets_check.py`, `events_check.py`, `entity_light_sim.py`, `hiz_sim.py`, `mipmap_sim.py`, `lod_coarse_sim.py`, `ui_sim.py`, `render_sim.py`, `pack_sim.py`, `edit_sim.py`, `mirror_sim.py`, `biomes_sim.py`, `physics_sim.py`, `light_sim.py`).
-- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`).
+- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--pack <arquivo.vpack>`, `--check-content` (confere configuração e conteúdo sem abrir janela), `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`).
 - **Conversor MagicaVoxel (`.vox` → `.vmesh`)**: `tools\vox2vmesh\vox2vmesh.exe` (build: `tools\vox2vmesh\build.bat`; inspeção: `vmesh_inspect.exe`).

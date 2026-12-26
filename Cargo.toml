@@ -5,11 +5,15 @@ members = [
     "crates/vox-mod-macros",
     "crates/vox-mod-sdk",
     "crates/vox-vpack",
+    "crates/vox-config",
+    "crates/vox-launcher-core",
     "crates/vox-tracy",
     "crates/vox-framegraph",
     "crates/vox-ui",
     "crates/vox-engine",
     "crates/vox-app",
+    "tools/vox-desktop-ui",
+    "tools/vox-launcher",
     "tools/vox-mod-studio",
 ]
 
@@ -50,6 +54,9 @@ windows-sys = { version = "0.59", features = ["Win32_System_ProcessStatus", "Win
 vox-mod-abi = { path = "crates/vox-mod-abi" }
 vox-mod-macros = { path = "crates/vox-mod-macros" }
 vox-vpack = { path = "crates/vox-vpack" }
+vox-config = { path = "crates/vox-config" }
+vox-launcher-core = { path = "crates/vox-launcher-core" }
+vox-desktop-ui = { path = "tools/vox-desktop-ui" }
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"

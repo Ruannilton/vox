@@ -27,6 +27,7 @@ impl ApplicationHandler for VoxApp {
 
         let Ok(engine_state) = EngineState::new(self, event_loop) else {
             error!("Falha ao inicializar EngineState");
+            self.record_failure();
             event_loop.exit();
             return;
         };

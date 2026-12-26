@@ -3,18 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
-use gpui_kit::component::label::Label;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::slider::SliderEvent;
-use gpui_kit::component::{ActiveTheme, Icon, IndexPath};
+use gpui_kit::component::IndexPath;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
+use crate::arguments::{StudioArguments, export_file_name, new_mod_project};
 use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::ide_project::{
@@ -30,7 +29,7 @@ use crate::io::{
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
-    WorldgenGraphAsset, WorldgenScriptAsset, extract_slang_implementations, validate_project,
+    WorldgenGraphAsset, WorldgenScriptAsset, validate_project,
 };
 use crate::noise_preview::{
     NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
@@ -46,7 +45,6 @@ use crate::slang_validator::{
 use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
-use crate::ui::component_attachments::AttachmentTarget;
 use crate::ui::controls::{
     NumericSliderConfig, NumericSliderField, SearchableOption, create_searchable_select,
     sync_searchable_select,
@@ -98,20 +96,6 @@ pub enum StudioTab {
     Manifest = 7,
 }
 
-impl StudioTab {
-    pub fn from_index(index: usize) -> Self {
-        match index {
-            0 => Self::Blocks,
-            1 => Self::Biomes,
-            2 => Self::Structures,
-            3 => Self::Mobs,
-            4 => Self::Ecs,
-            5 => Self::Scripts,
-            6 => Self::WorldgenGraphs,
-            _ => Self::Manifest,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphCenterView {
@@ -149,7 +133,6 @@ pub enum ListCollectionKind {
     EcsComponents,
     EcsSystems,
     Scripts,
-    Graphs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,9 +156,6 @@ pub enum ActivePopover {
         pos: Point<Pixels>,
     },
     AddStructureMenu {
-        pos: Point<Pixels>,
-    },
-    AddGraphMenu {
         pos: Point<Pixels>,
     },
     BiomeNoiseCamera {
@@ -294,6 +274,7 @@ pub struct VoxModStudioApp {
     pub sim_event_logs: Vec<String>,
     pub root_focus_handle: FocusHandle,
     pub status_message: String,
+    library_directory: Option<PathBuf>,
     pub validation_issues: Vec<ValidationIssue>,
 
     pub gl_renderer: Option<GlSceneRenderer>,
@@ -476,10 +457,6 @@ pub struct VoxModStudioApp {
     pub struct_anchor_y_input: Entity<InputState>,
     pub struct_anchor_z_input: Entity<InputState>,
     pub sim_tick_period_input: Entity<InputState>,
-    pub proc_palette_key_input: Entity<InputState>,
-    pub proc_palette_block_input: Entity<InputState>,
-    pub proc_param_key_input: Entity<InputState>,
-    pub proc_param_value_input: Entity<InputState>,
 
     pub script_filter_input: Entity<InputState>,
     pub script_name_input: Entity<InputState>,
@@ -510,8 +487,12 @@ pub struct VoxModStudioApp {
 }
 
 impl VoxModStudioApp {
-    pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (project, status_message) = load_initial_project(initial_path);
+    pub(crate) fn new(
+        arguments: StudioArguments,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (project, status_message) = load_initial_project(&arguments);
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
         let saved_static_structures = project.static_structures.clone();
@@ -727,14 +708,6 @@ impl VoxModStudioApp {
                 .default_value("500")
                 .placeholder("ms")
         });
-        let proc_palette_key_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("chave (ex: main)"));
-        let proc_palette_block_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("bloco (ex: core:pedra)"));
-        let proc_param_key_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("param (ex: height)"));
-        let proc_param_value_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("valor (ex: 6.0)"));
         let root_focus_handle = cx.focus_handle();
 
         let script_filter_input =
@@ -2343,6 +2316,7 @@ impl VoxModStudioApp {
             sim_event_logs: Vec::new(),
             root_focus_handle,
             status_message,
+            library_directory: arguments.library_directory,
             validation_issues,
             gl_renderer,
             block_camera: OrbitCamera::for_block(),
@@ -2513,10 +2487,6 @@ impl VoxModStudioApp {
             struct_anchor_y_input,
             struct_anchor_z_input,
             sim_tick_period_input,
-            proc_palette_key_input,
-            proc_palette_block_input,
-            proc_param_key_input,
-            proc_param_value_input,
             script_filter_input,
             script_name_input,
             script_code_editor,
@@ -2601,19 +2571,6 @@ impl VoxModStudioApp {
         self.suppress_script_editor_sync = false;
     }
 
-    pub fn set_script_editor_mode(
-        &mut self,
-        mode: ScriptEditorMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.script_editor_mode != mode {
-            self.script_editor_mode = mode;
-            self.sync_script_editor(window, cx);
-            cx.notify();
-        }
-    }
-
     pub fn add_new_worldgen_script(
         &mut self,
         is_pipeline: bool,
@@ -2656,75 +2613,6 @@ impl VoxModStudioApp {
         self.mark_project_dirty();
         self.status_message = format!("Script Slang worldgen '{}' criado", name);
         cx.notify();
-    }
-
-    pub fn select_worldgen_script(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if index < self.project.worldgen_scripts.len() {
-            self.script_editor_mode = ScriptEditorMode::WorldgenSlang;
-            self.selected_worldgen_script_index = index;
-            self.sync_script_editor(window, cx);
-            cx.notify();
-        }
-    }
-
-    pub fn duplicate_selected_worldgen_script(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(current) = self
-            .project
-            .worldgen_scripts
-            .get(self.selected_worldgen_script_index)
-            .cloned()
-        else {
-            return;
-        };
-        let mut suffix = 2usize;
-        let new_name = loop {
-            let candidate = format!("{}_{}", current.name, suffix);
-            if !self
-                .project
-                .worldgen_scripts
-                .iter()
-                .any(|s| s.name == candidate)
-            {
-                break candidate;
-            }
-            suffix += 1;
-        };
-        self.project.worldgen_scripts.push(WorldgenScriptAsset {
-            name: new_name.clone(),
-            source: current.source,
-            last_validate_log: String::new(),
-            last_validate_ok: None,
-        });
-        self.selected_worldgen_script_index = self.project.worldgen_scripts.len().saturating_sub(1);
-        self.sync_script_editor(window, cx);
-        self.mark_project_dirty();
-        self.status_message = format!("Script Slang '{}' duplicado", new_name);
-        cx.notify();
-    }
-
-    pub fn remove_selected_worldgen_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_worldgen_script_index < self.project.worldgen_scripts.len() {
-            let removed = self
-                .project
-                .worldgen_scripts
-                .remove(self.selected_worldgen_script_index);
-            self.selected_worldgen_script_index = self
-                .selected_worldgen_script_index
-                .min(self.project.worldgen_scripts.len().saturating_sub(1));
-            self.sync_script_editor(window, cx);
-            self.mark_project_dirty();
-            self.status_message = format!("Script Slang '{}' removido", removed.name);
-            cx.notify();
-        }
     }
 
     pub fn reset_selected_worldgen_template(
@@ -2798,12 +2686,6 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn save_worldgen_scripts_edits(&mut self, cx: &mut Context<Self>) {
-        self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
-        self.persist_if_backed("Scripts Slang worldgen salvos");
-        cx.notify();
-    }
-
     pub fn discard_worldgen_scripts_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.worldgen_scripts = self.saved_worldgen_scripts.clone();
         self.selected_worldgen_script_index = self
@@ -2813,30 +2695,6 @@ impl VoxModStudioApp {
         self.revalidate();
         self.status_message = "Edicoes de scripts Slang worldgen descartadas".to_string();
         cx.notify();
-    }
-
-    pub fn open_worldgen_script_for_generator(
-        &mut self,
-        generator_name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let short = generator_name
-            .rsplit_once(':')
-            .map(|(_, s)| s)
-            .unwrap_or(generator_name)
-            .trim();
-        if let Some(idx) = self.project.worldgen_scripts.iter().position(|script| {
-            let (gens, pipes) = extract_slang_implementations(&script.source);
-            gens.iter().any(|g| g == short) || pipes.iter().any(|p| p == short)
-        }) {
-            self.script_editor_mode = ScriptEditorMode::WorldgenSlang;
-            self.selected_worldgen_script_index = idx;
-            self.active_tab = StudioTab::Scripts;
-            self.sync_script_editor(window, cx);
-            self.status_message = format!("Script Slang de '{}' aberto", generator_name);
-            cx.notify();
-        }
     }
 
     pub fn add_new_script(
@@ -2876,76 +2734,6 @@ impl VoxModStudioApp {
         self.sync_script_editor(window, cx);
         self.mark_project_dirty();
         self.status_message = format!("Script '{}' ({}) criado", name, language.badge());
-        cx.notify();
-    }
-
-    pub fn select_script(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index < self.project.scripts.len() {
-            self.selected_script_index = index;
-            self.sync_script_editor(window, cx);
-            cx.notify();
-        }
-    }
-
-    pub fn duplicate_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut cloned) = self
-            .project
-            .scripts
-            .get(self.selected_script_index)
-            .cloned()
-        else {
-            return;
-        };
-        let mut suffix = 2usize;
-        let new_name = loop {
-            let candidate = format!("{}_{}", cloned.name, suffix);
-            if !self.project.scripts.iter().any(|s| s.name == candidate) {
-                break candidate;
-            }
-            suffix += 1;
-        };
-        cloned.name = new_name.clone();
-        self.project.scripts.push(cloned);
-        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
-        self.sync_script_editor(window, cx);
-        self.mark_project_dirty();
-        self.status_message = format!("Script duplicado como '{}'", new_name);
-        cx.notify();
-    }
-
-    pub fn remove_selected_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_script_index < self.project.scripts.len() {
-            let removed = self.project.scripts.remove(self.selected_script_index);
-            self.selected_script_index = self
-                .selected_script_index
-                .min(self.project.scripts.len().saturating_sub(1));
-            self.sync_script_editor(window, cx);
-            self.mark_project_dirty();
-            self.status_message = format!("Script '{}' removido", removed.name);
-            cx.notify();
-        }
-    }
-
-    pub fn set_selected_script_language(
-        &mut self,
-        language: ScriptLanguage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(script) = self.project.scripts.get_mut(self.selected_script_index) else {
-            return;
-        };
-        if script.language == language {
-            return;
-        }
-        let previous_template = starter_template(script.language, &script.name);
-        script.language = language;
-        if script.source.trim().is_empty() || script.source == previous_template {
-            script.source = starter_template(language, &script.name);
-        }
-        self.sync_script_editor(window, cx);
-        self.mark_project_dirty();
-        self.status_message = format!("Linguagem alterada para {}", language.badge());
         cx.notify();
     }
 
@@ -3156,13 +2944,6 @@ impl VoxModStudioApp {
             }
             Err(err) => self.status_message = err,
         }
-        cx.notify();
-    }
-
-    pub fn save_script_edits(&mut self, cx: &mut Context<Self>) {
-        self.saved_scripts = self.project.scripts.clone();
-        self.saved_procedural_structures = self.project.procedural_structures.clone();
-        self.persist_if_backed("Edicoes de scripts salvas");
         cx.notify();
     }
 
@@ -3469,45 +3250,6 @@ impl VoxModStudioApp {
         self.select_procedural_structure(new_idx, window, cx);
         self.status_message = format!("Estrutura dinamica '{}' criada", name);
         cx.notify();
-    }
-
-    pub fn remove_selected_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.gameplay_mode {
-            self.disable_gameplay_mode(cx);
-        }
-        self.sim_pause_ticks(cx);
-        match self.selected_structure {
-            SelectedStructureKind::Static(idx) => {
-                if self.project.static_structures.len() > 1
-                    && idx < self.project.static_structures.len()
-                {
-                    self.project.static_structures.remove(idx);
-                    let next_idx = idx.min(self.project.static_structures.len().saturating_sub(1));
-                    self.mark_project_dirty();
-                    self.thumbnails_dirty = true;
-                    self.select_static_structure(next_idx, window, cx);
-                }
-            }
-            SelectedStructureKind::Procedural(idx) => {
-                if idx < self.project.procedural_structures.len() {
-                    self.project.procedural_structures.remove(idx);
-                    self.mark_project_dirty();
-                    if !self.project.procedural_structures.is_empty() {
-                        let next_idx =
-                            idx.min(self.project.procedural_structures.len().saturating_sub(1));
-                        self.select_procedural_structure(next_idx, window, cx);
-                    } else if !self.project.static_structures.is_empty() {
-                        self.select_static_structure(0, window, cx);
-                    }
-                }
-            }
-            SelectedStructureKind::Wfc(idx) => {
-                let index = self.project.static_structures.len()
-                    + self.project.procedural_structures.len()
-                    + idx;
-                self.delete_collection_item(ListCollectionKind::Structures, index, window, cx);
-            }
-        }
     }
 
     pub fn resolve_selected_structure_wasm(&mut self) -> Result<(Vec<u8>, SimRunContext), String> {
@@ -4046,307 +3788,6 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn gameplay_remove_voxel(&mut self, coord: [i32; 3], cx: &mut Context<Self>) {
-        let table = build_block_table(&self.project);
-        let old_block_id = {
-            let Some(canvas) = self.ensure_sim_canvas() else {
-                return;
-            };
-            let Some(old_name) = canvas.get(coord[0], coord[1], coord[2]).map(str::to_owned) else {
-                return;
-            };
-            canvas.set(coord[0], coord[1], coord[2], None);
-            table.id_for_name(&old_name)
-        };
-        self.push_sim_log(format!(
-            "on_broken [{}, {}, {}] (id={})",
-            coord[0], coord[1], coord[2], old_block_id
-        ));
-        if let Ok((modules, context)) = self.resolve_selected_structure_ecs_context()
-            && let Some(simulator) = self.wasm_simulator.as_ref()
-        {
-            let structure_msg = vox_mod_abi::StructureVoxelEventMessage {
-                structure_id: context.structure_id,
-                instance_index: 0,
-                instance_generation: 1,
-                rotation_yaw: context.rotation_yaw,
-                anchor_x: context.anchor[0],
-                anchor_y: context.anchor[1],
-                anchor_z: context.anchor[2],
-                voxel_x: coord[0],
-                voxel_y: coord[1],
-                voxel_z: coord[2],
-                old_block_id: u32::from(old_block_id),
-                new_block_id: 0,
-            };
-            let block_msg = vox_mod_abi::BlockChangedMessage {
-                x: coord[0],
-                y: coord[1],
-                z: coord[2],
-                old_block_id: u32::from(old_block_id),
-                new_block_id: 0,
-                cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
-                flags: 0,
-                reserved: 0,
-            };
-            let mut all_logs = Vec::new();
-            for wasm_bytes in &modules {
-                match simulator.run_ecs_messages(
-                    wasm_bytes,
-                    context.clone(),
-                    &[
-                        (
-                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_BROKEN,
-                            bytemuck::bytes_of(&structure_msg).to_vec(),
-                        ),
-                        (
-                            vox_mod_abi::MESSAGE_BLOCK_BROKEN,
-                            bytemuck::bytes_of(&block_msg).to_vec(),
-                        ),
-                    ],
-                ) {
-                    Ok(output) => {
-                        if let Some(canvas) = self.sim_canvas.as_mut() {
-                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
-                        }
-                        all_logs.extend(output.logs);
-                    }
-                    Err(err) => all_logs.push(format!("on_broken ERRO: {}", err)),
-                }
-            }
-            for log in all_logs {
-                self.push_sim_log(log);
-            }
-        }
-        self.structure_preview_dirty = true;
-        cx.notify();
-    }
-
-    pub fn gameplay_place_voxel(&mut self, mut coord: [i32; 3], cx: &mut Context<Self>) {
-        let brush_name = match self.brush_block.clone() {
-            Some(name) => name,
-            None => match self.project.blocks.first() {
-                Some(first) => {
-                    self.brush_block = Some(first.name.clone());
-                    first.name.clone()
-                }
-                None => return,
-            },
-        };
-        let table = build_block_table(&self.project);
-        let new_block_id = table.id_for_name(&brush_name);
-        let old_block_id = {
-            let Some(canvas) = self.ensure_sim_canvas() else {
-                return;
-            };
-            if coord[1] < 0 {
-                return;
-            }
-            let shift_x = if coord[0] < 0 { (-coord[0]) as u32 } else { 0 };
-            let shift_z = if coord[2] < 0 { (-coord[2]) as u32 } else { 0 };
-            if shift_x > 0 || shift_z > 0 {
-                let next_x = canvas.size[0].saturating_add(shift_x);
-                let next_z = canvas.size[2].saturating_add(shift_z);
-                if next_x > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
-                    || next_z > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
-                {
-                    return;
-                }
-                let old_size = canvas.size;
-                let old_voxels = canvas.voxels.clone();
-                canvas.size = [next_x, old_size[1], next_z];
-                canvas.voxels =
-                    vec![None; (next_x as usize) * (old_size[1] as usize) * (next_z as usize)];
-                for y in 0..old_size[1] {
-                    for z in 0..old_size[2] {
-                        for x in 0..old_size[0] {
-                            let old_idx = ((y as usize) * (old_size[2] as usize) + (z as usize))
-                                * (old_size[0] as usize)
-                                + (x as usize);
-                            if let Some(block) = old_voxels[old_idx].clone() {
-                                canvas.set(
-                                    (x + shift_x) as i32,
-                                    y as i32,
-                                    (z + shift_z) as i32,
-                                    Some(block),
-                                );
-                            }
-                        }
-                    }
-                }
-                canvas.anchor_offset[0] -= shift_x as i32;
-                canvas.anchor_offset[2] -= shift_z as i32;
-                coord[0] += shift_x as i32;
-                coord[2] += shift_z as i32;
-            }
-            let needed_x = (coord[0] as u32 + 1).max(canvas.size[0]);
-            let needed_y = (coord[1] as u32 + 1).max(canvas.size[1]);
-            let needed_z = (coord[2] as u32 + 1).max(canvas.size[2]);
-            if needed_x > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
-                || needed_y > vox_vpack::MAX_STRUCTURE_EXTENT_Y
-                || needed_z > vox_vpack::MAX_STRUCTURE_EXTENT_XZ
-            {
-                return;
-            }
-            if needed_x != canvas.size[0]
-                || needed_y != canvas.size[1]
-                || needed_z != canvas.size[2]
-            {
-                canvas.resize_preserving_voxels([needed_x, needed_y, needed_z]);
-            }
-            let prev = canvas
-                .get(coord[0], coord[1], coord[2])
-                .map(|n| table.id_for_name(n))
-                .unwrap_or(0);
-            if !canvas.set(coord[0], coord[1], coord[2], Some(brush_name.clone())) {
-                return;
-            }
-            prev
-        };
-        self.push_sim_log(format!(
-            "on_replaced [{}, {}, {}] ({} -> {})",
-            coord[0], coord[1], coord[2], old_block_id, brush_name
-        ));
-        if let Ok((modules, context)) = self.resolve_selected_structure_ecs_context()
-            && let Some(simulator) = self.wasm_simulator.as_ref()
-        {
-            let structure_msg = vox_mod_abi::StructureVoxelEventMessage {
-                structure_id: context.structure_id,
-                instance_index: 0,
-                instance_generation: 1,
-                rotation_yaw: context.rotation_yaw,
-                anchor_x: context.anchor[0],
-                anchor_y: context.anchor[1],
-                anchor_z: context.anchor[2],
-                voxel_x: coord[0],
-                voxel_y: coord[1],
-                voxel_z: coord[2],
-                old_block_id: u32::from(old_block_id),
-                new_block_id: u32::from(new_block_id),
-            };
-            let block_msg = vox_mod_abi::BlockChangedMessage {
-                x: coord[0],
-                y: coord[1],
-                z: coord[2],
-                old_block_id: u32::from(old_block_id),
-                new_block_id: u32::from(new_block_id),
-                cause: vox_mod_abi::EDIT_CAUSE_PLAYER,
-                flags: 0,
-                reserved: 0,
-            };
-            let mut all_logs = Vec::new();
-            for wasm_bytes in &modules {
-                match simulator.run_ecs_messages(
-                    wasm_bytes,
-                    context.clone(),
-                    &[
-                        (
-                            vox_mod_abi::MESSAGE_STRUCTURE_VOXEL_REPLACED,
-                            bytemuck::bytes_of(&structure_msg).to_vec(),
-                        ),
-                        (
-                            vox_mod_abi::MESSAGE_BLOCK_PLACED,
-                            bytemuck::bytes_of(&block_msg).to_vec(),
-                        ),
-                    ],
-                ) {
-                    Ok(output) => {
-                        if let Some(canvas) = self.sim_canvas.as_mut() {
-                            apply_mutations_to_canvas(canvas, &output.world_mutations, &table);
-                        }
-                        all_logs.extend(output.logs);
-                    }
-                    Err(err) => all_logs.push(format!("on_replaced ERRO: {}", err)),
-                }
-            }
-            for log in all_logs {
-                self.push_sim_log(log);
-            }
-        }
-        self.structure_preview_dirty = true;
-        cx.notify();
-    }
-
-    pub fn open_script_for_selected_structure(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let handler = match self.selected_structure {
-            SelectedStructureKind::Static(idx) => self
-                .project
-                .static_structures
-                .get(idx)
-                .and_then(|structure| structure.handler.clone()),
-            SelectedStructureKind::Procedural(idx) => self
-                .project
-                .procedural_structures
-                .get(idx)
-                .map(|structure| structure.handler.clone())
-                .filter(|h| !h.trim().is_empty()),
-            SelectedStructureKind::Wfc(_) => None,
-        };
-        let Some(handler_name) = handler else {
-            return;
-        };
-        if let Some(script_index) = self.find_script_index_by_handler(&handler_name) {
-            self.selected_script_index = script_index;
-            self.sync_script_editor(window, cx);
-            self.active_tab = StudioTab::Scripts;
-            self.status_message = format!("Script '{}' aberto", handler_name);
-            cx.notify();
-        }
-    }
-
-    pub fn disassociate_script_from_selected_structure(&mut self, cx: &mut Context<Self>) {
-        match self.selected_structure {
-            SelectedStructureKind::Static(idx) => {
-                if let Some(structure) = self.project.static_structures.get_mut(idx) {
-                    structure.handler = None;
-                }
-            }
-            SelectedStructureKind::Procedural(idx) => {
-                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
-                    structure.handler.clear();
-                }
-            }
-            SelectedStructureKind::Wfc(_) => return,
-        }
-        self.mark_project_dirty();
-        self.status_message = "Script desassociado da estrutura".to_string();
-        cx.notify();
-    }
-
-    pub fn associate_script_to_selected_structure(
-        &mut self,
-        script_name: String,
-        cx: &mut Context<Self>,
-    ) {
-        let canonical = format!("{}:{}", self.project.manifest.id, script_name);
-        match self.selected_structure {
-            SelectedStructureKind::Static(idx) => {
-                if let Some(structure) = self.project.static_structures.get_mut(idx) {
-                    structure.handler = Some(canonical.clone());
-                    if structure.events.is_empty() {
-                        structure.events.push("on_broken".to_string());
-                    }
-                }
-            }
-            SelectedStructureKind::Procedural(idx) => {
-                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
-                    structure.handler = canonical.clone();
-                    if structure.events.is_empty() {
-                        structure.events.push("on_broken".to_string());
-                    }
-                }
-            }
-            SelectedStructureKind::Wfc(_) => {}
-        }
-        self.mark_project_dirty();
-        self.status_message = format!("Script '{}' associado a estrutura", canonical);
-        cx.notify();
-    }
-
     pub fn open_or_create_ecs_script_for_selected_structure(
         &mut self,
         language: ScriptLanguage,
@@ -4385,14 +3826,12 @@ impl VoxModStudioApp {
             sanitized
         };
 
-        let script_index = if let Some(existing) = self
+        let script_exists = self
             .project
             .ecs_scripts
             .iter()
-            .position(|script| script.name == script_name || script.name == raw_name)
-        {
-            existing
-        } else {
+            .any(|script| script.name == script_name || script.name == raw_name);
+        if !script_exists {
             let source = starter_ecs_template(language, &script_name);
             self.project.ecs_scripts.push(ScriptAsset {
                 name: script_name.clone(),
@@ -4403,114 +3842,13 @@ impl VoxModStudioApp {
                 last_compile_ok: None,
             });
             self.mark_project_dirty();
-            self.project.ecs_scripts.len() - 1
-        };
+        }
 
         self.active_tab = StudioTab::Ecs;
         self.ecs_sub_mode = 1;
         self.sync_ecs_system_inputs(window, cx);
         self.sync_ecs_unified_editor(window, cx);
         self.status_message = format!("Sistemas ECS abertos para '{}'", script_name);
-        cx.notify();
-    }
-
-    pub fn create_and_associate_script_for_selected_structure(
-        &mut self,
-        language: ScriptLanguage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let raw_name = match self.selected_structure {
-            SelectedStructureKind::Static(idx) => self
-                .project
-                .static_structures
-                .get(idx)
-                .map(|s| {
-                    s.handler
-                        .as_deref()
-                        .and_then(|h| h.rsplit(':').next())
-                        .unwrap_or(&s.name)
-                        .to_string()
-                })
-                .unwrap_or_else(|| "estrutura_script".to_string()),
-            SelectedStructureKind::Procedural(idx) => self
-                .project
-                .procedural_structures
-                .get(idx)
-                .map(|p| {
-                    if !p.handler.trim().is_empty() {
-                        p.handler.rsplit(':').next().unwrap_or(&p.name).to_string()
-                    } else {
-                        p.name.clone()
-                    }
-                })
-                .unwrap_or_else(|| "dinamica_script".to_string()),
-            SelectedStructureKind::Wfc(_) => return,
-        };
-        let sanitized: String = raw_name
-            .to_lowercase()
-            .chars()
-            .map(|ch| {
-                if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
-                    ch
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let base_name = if sanitized.is_empty() {
-            "estrutura_script".to_string()
-        } else {
-            sanitized
-        };
-
-        let script_name = if !self.project.scripts.iter().any(|s| s.name == base_name) {
-            base_name
-        } else {
-            let mut suffix = 2usize;
-            loop {
-                let candidate = format!("{}_{}", base_name, suffix);
-                if !self.project.scripts.iter().any(|s| s.name == candidate) {
-                    break candidate;
-                }
-                suffix += 1;
-            }
-        };
-
-        let source = starter_template(language, &script_name);
-        self.project.scripts.push(ScriptAsset {
-            name: script_name.clone(),
-            language,
-            source,
-            wasm_bytes: None,
-            last_compile_log: String::new(),
-            last_compile_ok: None,
-        });
-        let canonical = format!("{}:{}", self.project.manifest.id, script_name);
-        match self.selected_structure {
-            SelectedStructureKind::Static(idx) => {
-                if let Some(structure) = self.project.static_structures.get_mut(idx) {
-                    structure.handler = Some(canonical.clone());
-                    if structure.events.is_empty() {
-                        structure.events.push("on_broken".to_string());
-                    }
-                }
-            }
-            SelectedStructureKind::Procedural(idx) => {
-                if let Some(structure) = self.project.procedural_structures.get_mut(idx) {
-                    structure.handler = canonical.clone();
-                    if structure.events.is_empty() {
-                        structure.events.push("on_broken".to_string());
-                    }
-                }
-            }
-            SelectedStructureKind::Wfc(_) => {}
-        }
-        self.selected_script_index = self.project.scripts.len().saturating_sub(1);
-        self.active_tab = StudioTab::Scripts;
-        self.sync_script_editor(window, cx);
-        self.mark_project_dirty();
-        self.status_message = format!("Script '{}' criado e associado a estrutura", canonical);
         cx.notify();
     }
 
@@ -4570,11 +3908,6 @@ impl VoxModStudioApp {
         self.validation_issues = validate_project(&self.project);
     }
 
-    pub fn save_blocks_edits(&mut self) {
-        self.saved_blocks = self.project.blocks.clone();
-        self.persist_if_backed("Edicoes de blocos salvas");
-    }
-
     pub fn discard_blocks_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.blocks = self.saved_blocks.clone();
         self.selected_block_index = self
@@ -4586,11 +3919,6 @@ impl VoxModStudioApp {
         self.sync_inputs(window, cx);
         self.revalidate();
         self.status_message = "Edicoes de blocos descartadas".to_string();
-    }
-
-    pub fn save_biomes_edits(&mut self) {
-        self.saved_biomes = self.project.biomes.clone();
-        self.persist_if_backed("Edicoes de biomas salvas");
     }
 
     pub fn discard_biomes_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4608,14 +3936,6 @@ impl VoxModStudioApp {
         self.sync_active_tab_attachments(window, cx);
         self.revalidate();
         self.status_message = "Edicoes de biomas descartadas".to_string();
-    }
-
-    pub fn save_structures_edits(&mut self) {
-        self.saved_static_structures = self.project.static_structures.clone();
-        self.saved_procedural_structures = self.project.procedural_structures.clone();
-        self.saved_wfc_structures = self.project.wfc_structures.clone();
-        self.thumbnails_dirty = true;
-        self.persist_if_backed("Edicoes de estruturas salvas");
     }
 
     pub fn discard_structures_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6295,10 +5615,6 @@ impl VoxModStudioApp {
         ];
     }
 
-    pub fn toggle_graph_slider_config(&mut self, _slot: usize, cx: &mut Context<Self>) {
-        cx.notify();
-    }
-
     pub fn rebuild_graph_slider_range(
         &mut self,
         slot: usize,
@@ -6999,7 +6315,6 @@ impl VoxModStudioApp {
                     }
                 }
             }
-            ListCollectionKind::Graphs => Ok("Salve grafos via Ctrl+S.".to_string()),
         };
 
         match write_result {
@@ -7195,7 +6510,7 @@ impl VoxModStudioApp {
                     self.sync_inputs(window, cx);
                 }
             }
-            ListCollectionKind::Scripts | ListCollectionKind::Graphs => {
+            ListCollectionKind::Scripts => {
                 self.discard_active_tab_edits(window, cx);
                 return;
             }
@@ -7245,14 +6560,24 @@ impl VoxModStudioApp {
     }
 
     fn export_vmod_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let default_name = format!("{}.vmod", self.project.manifest.id);
+        let manifest = &self.project.manifest;
+        let library_directory = self
+            .library_directory
+            .as_ref()
+            .map(|directory| std::path::absolute(directory).unwrap_or_else(|_| directory.clone()));
+        let default_name = if library_directory.is_some() {
+            export_file_name(&manifest.id, &manifest.version)
+        } else {
+            format!("{}.vmod", manifest.id)
+        };
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(handle) = rfd::AsyncFileDialog::new()
+            let mut dialog = rfd::AsyncFileDialog::new()
                 .set_file_name(&default_name)
-                .add_filter("Vox Mod", &["vmod"])
-                .save_file()
-                .await
-            {
+                .add_filter("Vox Mod", &["vmod"]);
+            if let Some(directory) = library_directory {
+                dialog = dialog.set_directory(directory);
+            }
+            if let Some(handle) = dialog.save_file().await {
                 let path = handle.path().to_path_buf();
                 let _ = this.update_in(cx, |this, _, cx| {
                     match export_vmod_file(&this.project, &path) {
@@ -7830,51 +7155,6 @@ impl VoxModStudioApp {
                 cx,
             ),
 
-            ActivePopover::AddGraphMenu { pos } => div()
-                .id("add-graph-popover")
-                .absolute()
-                .left(pos.x)
-                .top(pos.y)
-                .w(px(168.0))
-                .p(px(crate::ui::theme::SPACE_1))
-                .rounded(px(crate::ui::theme::RADIUS_PANEL))
-                .bg(crate::ui::theme::studio_surface())
-                .border_1()
-                .border_color(crate::ui::theme::studio_border())
-                .shadow_md()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    Button::new("add-graph-terrain")
-                        .ghost()
-                        .label("+ Terreno")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.active_popover = None;
-                            this.add_new_worldgen_graph("terrain", window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("add-graph-erosion")
-                        .ghost()
-                        .label("+ Erosão")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.active_popover = None;
-                            this.add_new_worldgen_graph("erosion", window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("add-graph-climate")
-                        .ghost()
-                        .label("+ Clima")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.active_popover = None;
-                            this.add_new_worldgen_graph("climate", window, cx);
-                        })),
-                )
-                .into_any_element(),
-
             ActivePopover::BiomeNoiseCamera { pos } => div()
                 .id("biome-noise-cam-popover")
                 .absolute()
@@ -8076,17 +7356,6 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
-            ListCollectionKind::Graphs => {
-                if let Some(src) = self.project.worldgen_graphs.get(index).cloned() {
-                    let mut copy = src;
-                    copy.name = format!("{}_copia", copy.name);
-                    copy.dirty = true;
-                    self.project.worldgen_graphs.push(copy);
-                    self.selected_graph_index = self.project.worldgen_graphs.len() - 1;
-                    self.sync_graph_node_inputs(window, cx);
-                    cx.notify();
-                }
-            }
             ListCollectionKind::EcsComponents => {
                 self.duplicate_selected_ecs_component(window, cx);
             }
@@ -8216,10 +7485,6 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
-            ListCollectionKind::Graphs => {
-                self.selected_graph_index = index;
-                self.delete_selected_worldgen_graph(window, cx);
-            }
             ListCollectionKind::EcsComponents => {
                 self.delete_selected_ecs_component(window, cx);
             }
@@ -8240,17 +7505,11 @@ impl VoxModStudioApp {
 impl Render for VoxModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_viewports(window);
-        let theme = cx.theme().clone();
         let error_count = self
             .validation_issues
             .iter()
             .filter(|i| i.severity == ValidationSeverity::Error)
             .count();
-        let dirty_mark = if self.project.dirty { "*" } else { "" };
-        let title_badge = format!(
-            "Vox Mod Studio — {} v{}{}",
-            self.project.manifest.id, self.project.manifest.version, dirty_mark
-        );
 
         let body = match self.active_tab {
             StudioTab::Blocks => render_blocks_tab(self, window, cx).into_any_element(),
@@ -8546,17 +7805,28 @@ fn build_mesh_select_items(project: &ModProject) -> Vec<SharedString> {
     items
 }
 
-fn load_initial_project(initial_path: Option<PathBuf>) -> (ModProject, String) {
-    if let Some(path) = initial_path {
-        if path.is_dir() {
-            if let Ok(proj) = load_mod_directory(&path) {
-                return (proj, format!("Mod aberto de {}", path.display()));
-            }
-        } else if path.is_file()
-            && let Ok(proj) = load_vmod_file(&path)
-        {
-            return (proj, format!("Pacote .vmod aberto de {}", path.display()));
-        }
+fn load_initial_project(arguments: &StudioArguments) -> (ModProject, String) {
+    let library_directory = arguments.library_directory.as_deref();
+    if arguments.create_new {
+        return (
+            new_mod_project(library_directory),
+            "Novo mod criado".to_string(),
+        );
+    }
+    if let Some(path) = &arguments.mod_path {
+        let loaded = if path.is_dir() {
+            load_mod_directory(path)
+                .map(|project| (project, format!("Mod aberto de {}", path.display())))
+        } else {
+            load_vmod_file(path)
+                .map(|project| (project, format!("Pacote .vmod aberto de {}", path.display())))
+        };
+        return loaded.unwrap_or_else(|err| {
+            (
+                new_mod_project(library_directory),
+                format!("Erro ao abrir {}: {err}", path.display()),
+            )
+        });
     }
 
     let core_candidates = [

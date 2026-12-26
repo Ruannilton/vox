@@ -1,0 +1,40 @@
+use std::io;
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum LauncherError {
+    #[error(
+        "não foi possível acessar '{}': {source}. Verifique as permissões e se o arquivo não está em uso.",
+        path.display()
+    )]
+    Io { path: PathBuf, source: io::Error },
+    #[error("JSON inválido em '{}': {source}. Corrija ou apague o arquivo.", path.display())]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("mod inválido em '{}': {reason}. Exporte o mod novamente.", path.display())]
+    InvalidMod { path: PathBuf, reason: String },
+    #[error(
+        "formato de perfil desconhecido ({version}). Atualize o launcher para abrir este perfil."
+    )]
+    UnknownFormatVersion { version: String },
+    #[error(
+        "o mod '{id}' aparece mais de uma vez no perfil. Deixe apenas uma entrada no profile.json."
+    )]
+    DuplicateMod { id: String },
+    #[error("perfil '{slug}' não encontrado. Atualize a lista de perfis.")]
+    ProfileNotFound { slug: String },
+    #[error("o nome do perfil não pode ficar vazio. Digite um nome.")]
+    InvalidProfileName,
+    #[error("o mod 'core' é obrigatório e não pode ser desativado.")]
+    CoreRequired,
+    #[error("programa não encontrado: '{}'. Compile o projeto com `vox launcher`.", path.display())]
+    ToolMissing { path: PathBuf },
+    #[error("a montagem do pacote falhou: {message}")]
+    PackFailed { message: String },
+    #[error("a conferência do conteúdo falhou: {message}")]
+    VerificationFailed { message: String },
+}

@@ -9,6 +9,7 @@ from engine import (
     EngineOptions,
     build_engine,
     launch_engine,
+    launch_launcher,
     open_profiler,
     run_capture,
     run_studio,
@@ -19,6 +20,7 @@ from project import BUILD_STATE_DIRECTORY, REPOSITORY_ROOT, BuildError, report
 from shaders import build_shaders
 
 DEFAULT_CLEAN_DAYS = 7.0
+LAUNCHER_COMPANIONS = ("vox-mod-studio", "vox-launcher")
 DESCRIPTION = "Compila, executa e mantém o Vox. Argumentos extras são repassados ao programa executado."
 
 
@@ -52,6 +54,9 @@ def create_parser() -> argparse.ArgumentParser:
     add_build_options(build_parser)
     build_parser.add_argument("--tracy", action="store_true", help="ativa a feature tracy")
     build_parser.add_argument("--output", default="vox", metavar="NOME", help="nome do executável em bin/")
+
+    launcher_parser = add_command(commands, "launcher", "compila o que mudou e abre o Vox Launcher", handle_launcher, True)
+    add_build_options(launcher_parser)
 
     add_command(commands, "studio", "compila e abre o Vox Mod Studio", handle_studio, True)
     add_command(commands, "perf", "captura headless; repassa os parâmetros de run_perf_capture.ps1", handle_perf, True)
@@ -91,6 +96,11 @@ def handle_tracy(options: argparse.Namespace, extra_arguments: list[str]) -> int
 def handle_build(options: argparse.Namespace, _: list[str]) -> int:
     build_all(options, EngineOptions(options.tracy, options.release, options.output))
     return 0
+
+
+def handle_launcher(options: argparse.Namespace, extra_arguments: list[str]) -> int:
+    build_all(options, EngineOptions(release=options.release, companions=LAUNCHER_COMPANIONS))
+    return launch_launcher(extra_arguments)
 
 
 def handle_studio(_: argparse.Namespace, extra_arguments: list[str]) -> int:

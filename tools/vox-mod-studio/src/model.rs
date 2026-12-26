@@ -1509,10 +1509,6 @@ impl StaticStructureAsset {
         true
     }
 
-    pub fn solid_count(&self) -> usize {
-        self.voxels.iter().filter(|v| v.is_some()).count()
-    }
-
     pub fn resize_preserving_voxels(&mut self, new_size: [u32; 3]) {
         let clamped = [
             new_size[0].clamp(1, MAX_STRUCTURE_EXTENT_XZ),
@@ -1754,10 +1750,6 @@ pub struct TextureAsset {
 pub struct MeshAsset {
     pub logical_path: String,
     pub raw_bytes: Vec<u8>,
-    pub lod_count: u32,
-    pub meshlet_count: u32,
-    pub vertex_count: u32,
-    pub triangle_count: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -2095,16 +2087,6 @@ impl ModProject {
             }
         }
         false
-    }
-
-    pub fn reflected_components(&self) -> Vec<vox_vpack::wasm_reflect::ReflectedComponentSchema> {
-        let mut out = Vec::new();
-        for script in &self.ecs_scripts {
-            if let Some(ref wasm_bytes) = script.wasm_bytes {
-                out.extend(vox_vpack::wasm_reflect::parse_wasm_reflection(wasm_bytes));
-            }
-        }
-        out
     }
 
     pub fn new_starter() -> Self {

@@ -24,7 +24,7 @@ use winit::window::Window;
 
 use crate::ENGINE_VERSION;
 use crate::voxapp::VoxApp;
-use crate::voxapp::utils::resolve_pack_path;
+use crate::voxapp::utils::effective_pack_path;
 
 pub(crate) struct EngineState {
     pub(crate) window: Window,
@@ -482,10 +482,7 @@ impl EngineState {
         cli: &CliOptions,
         event_loop: &ActiveEventLoop,
     ) -> Result<VoxelAssets, Box<dyn std::error::Error>> {
-        let pack_path = cli
-            .pack_path_override
-            .clone()
-            .unwrap_or_else(|| resolve_pack_path(&config.pack_path));
+        let pack_path = effective_pack_path(config, cli);
 
         let assets = match VoxelAssets::load(&pack_path) {
             Ok(assets) => assets,

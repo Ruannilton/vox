@@ -1,0 +1,8 @@
+[package]
+name = "vox-desktop-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui-kit = "0.12.0"

@@ -5,10 +5,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cleanup import cargo_locks, old_incremental_caches, superseded_units
+import engine
 from commands import create_parser
 from incremental import BuildState, BuildStep, parse_dependencies
 from project import BuildError
@@ -127,9 +129,51 @@ class CommandTests(unittest.TestCase):
             ("test", "voxel_fluid", "--", "--nocapture"): ["voxel_fluid", "--", "--nocapture"],
             ("perf", "-OutputName", "base", "-DisableValidation"): ["-OutputName", "base", "-DisableValidation"],
             ("run", "--release", "--config", "a.ini"): ["--config", "a.ini"],
+            ("launcher", "--release", "--shader-debug", "--smoke-test"): ["--smoke-test"],
         }
         for arguments, expected in cases.items():
             self.assertEqual(create_parser().parse_known_args(arguments)[1], expected)
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        root = Path(self.temporary_directory.name)
+        self.bin_directory = root / "bin"
+        self.build_directory = root / "target" / "release"
+        self.bin_directory.mkdir()
+        self.build_directory.mkdir(parents=True)
+        for patcher in (
+            mock.patch.object(engine, "BIN_DIRECTORY", self.bin_directory),
+            mock.patch.object(engine, "TARGET_DIRECTORY", root / "target"),
+            mock.patch.object(engine, "find_tool", return_value="cargo"),
+            mock.patch.object(engine, "report"),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_builds_once_and_publishes_every_executable(self) -> None:
+        names = ("vox", "vox-mod-studio", "vox-launcher")
+        for name in names:
+            (self.build_directory / f"{name}{engine.EXECUTABLE_SUFFIX}").write_text(name, encoding="utf-8")
+        options = engine.EngineOptions(release=True, companions=names[1:])
+        with mock.patch.object(engine, "run_checked") as run_checked:
+            engine.build_engine(options)
+        run_checked.assert_called_once_with(
+            ["cargo", "build", "--workspace", "--bin", "vox", "--bin", "vox-mod-studio", "--bin", "vox-launcher", "--release"]
+        )
+        for name in names:
+            published = self.bin_directory / f"{name}{engine.EXECUTABLE_SUFFIX}"
+            self.assertEqual(published.read_text(encoding="utf-8"), name)
+
+    def test_launcher_opens_from_bin_without_waiting(self) -> None:
+        with mock.patch.object(engine.subprocess, "Popen") as popen:
+            self.assertEqual(engine.launch_launcher(["--smoke-test"]), 0)
+        command = popen.call_args.args[0]
+        self.assertEqual(command[0], str(self.bin_directory / f"vox-launcher{engine.EXECUTABLE_SUFFIX}"))
+        self.assertEqual(command[1:], ["--smoke-test"])
+        self.assertEqual(popen.call_args.kwargs["cwd"], self.bin_directory)
 
 
 if __name__ == "__main__":

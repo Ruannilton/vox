@@ -13,7 +13,7 @@ use crate::ui::controls::{
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
 };
 use crate::ui::theme::{
-    RADIUS_CONTROL, SPACE_1, SPACE_2, SPACE_3, studio_border, studio_field, studio_info,
+    RADIUS_CONTROL, SPACE_1, SPACE_2, studio_border, studio_field, studio_info,
     studio_muted, studio_ok, studio_raised, studio_surface, studio_text,
 };
 use crate::wasm_compiler::inspect_wasm_exports;

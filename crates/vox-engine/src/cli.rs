@@ -15,6 +15,7 @@ pub struct CliOptions {
     pub config_path: Option<PathBuf>,
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
+    pub check_content: bool,
 }
 
 impl Default for CliOptions {
@@ -31,6 +32,7 @@ impl Default for CliOptions {
             config_path: None,
             pack_path_override: None,
             conflicting_record_flags: false,
+            check_content: false,
         }
     }
 }
@@ -61,6 +63,9 @@ impl CliOptions {
                         .ok_or(CliError::MissingPathArgument { flag: "--record" })?;
                     options.record_path = Some(PathBuf::from(value));
                     record_explicit = true;
+                }
+                "--check-content" => {
+                    options.check_content = true;
                 }
                 "--no-record" => {
                     options.record_enabled = false;
@@ -155,6 +160,14 @@ mod tests {
             parsed.pack_path_override,
             Some(PathBuf::from("custom.vpack"))
         );
+    }
+
+    #[test]
+    fn check_content_flag_is_parsed() {
+        let parsed = CliOptions::parse_from_args(vec!["--check-content".to_owned()])
+            .expect("parse deve suceder");
+        assert!(parsed.check_content);
+        assert!(!CliOptions::default().check_content);
     }
 
     #[test]

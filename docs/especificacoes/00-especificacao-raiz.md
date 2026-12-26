@@ -9,6 +9,8 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Runtime (Rust, edition 2024, `rustc 1.100.1`)**:
   - `crates/vox-app` (`bin/vox.exe`): CLI, `winit::ApplicationHandler`, wiring dos subsistemas e loop principal.
   - `crates/vox-engine`: Vulkan 1.4 (`ash`, `ash-window`, `vk-mem`), streaming/worker, mirror C2, edição E1, `bevy_ecs 0.20`, `rapier3d 0.36`, LOD coarse 8³, Hi-Z two-phase, iluminação/ReSTIR/Aura, RT/GI software, multiblocos e telemetria.
+  - `crates/vox-config`: `Config`, leitura, validação e gravação do `vox.ini`, catálogo de configurações e estimativa de consumo; reexportado por `vox-engine` como `config`.
+  - `crates/vox-launcher-core`: biblioteca de mods, perfis, dependências, montagem do `.vpack` e abertura do jogo, sem interface nem Vulkan.
   - `crates/vox-framegraph`: Render Graph declarativo Vulkan 1.4 (`sync2`, `TransientResourcePool` `CAN_ALIAS`, `.AsyncCompute`, reflexão SPIR-V via `rspirv-reflect`).
   - `crates/vox-ui`: UI GPU-driven desacoplada (`egui` + `egui-winit` → mesh shader `ui.spv`).
   - `crates/vox-vpack`: leitura runtime `.vpack` v2 (CRC32) e `worldgen_cpu`.
@@ -17,6 +19,8 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Ferramentas auxiliares e testes**:
   - `tools/vox_mod/`, `tools/vox_pack/`, `tools/vpack/` (Odin — empacotamento `.vmod` e `.vpack` v4).
   - `tools/vox-mod-studio/` (Rust/GPUI — editor visual de mods: blocos, biomas, estruturas, scripts Wasm e shaders Slang de worldgen `worldgen/*.slang` com validação `slangc`, `generator` e `custom_params` BDA por bioma).
+  - `tools/vox-launcher/` (Rust/GPUI — perfis, configurações, biblioteca de mods e abertura do jogo).
+  - `tools/vox-desktop-ui/` (tema e componentes compartilhados pelo launcher e pelo Mod Studio).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin` — `.vox` → `.vmesh` v3).
   - `tools/tracy/` (`tracy-capture.exe`, `tracy-csvexport.exe`, `tracy-profiler.exe`).
   - `tools/sim/` e `tests/e2e_vs34/` (Python — simuladores e suíte E2E Tiers 1–4).
@@ -29,7 +33,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - Limite de formato: `vision ≤ 25` (`visible_index` de 16 bits no item da fila de trabalho).
 - Validação de orçamento de memória no startup via `VK_EXT_memory_budget` contra VRAM provisionada. Com `[streaming] auto_fit_memory = true` (padrão), a distância efetiva é reduzida até caber em 90% do orçamento, até o mínimo de 4 chunks; os valores do jogador no `vox.ini` não mudam.
 - Níveis gráficos (`RenderQualityProfile`): `Unlit`, `Low`, `Medium`, `High`, `HighGi` ("Alto + GI leve") e `Ultra` definem iluminação, `render_scale`, `shadow_distance` e `vision_limit`. Sem escolha gráfica no `vox.ini` e fora de `--replay`, o nível é escolhido pelo tipo da placa e pela memória disponível e gravado no arquivo.
-- Flags CLI (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--validation`.
+- Flags CLI (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--validation`, `--pack <arquivo.vpack>`, `--check-content` (carrega configuração e conteúdo sem janela nem GPU e sai com `0` ou `1`).
 
 ---
 
@@ -155,6 +159,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 ## 11. Ferramentas de Autoria (`vox-mod-studio`)
 
+- **Vox Launcher (`tools/vox-launcher`, `vox launcher`)**: cada perfil em `bin/profiles/<slug>/` guarda `profile.json`, `vox.ini` e `game.vpack`; a biblioteca fica em `bin/mods/`. Cada perfil usa uma versão por mod, com dependências sempre acima de quem as usa; em conflito, vale o mod mais abaixo. O pacote é remontado quando mods, ordem ou `vox-pack.exe` mudam, e só substitui o anterior depois de `--check-content`. A tela de configurações é gerada do catálogo de `vox-config` e mostra o consumo estimado (`cost_table.json`).
 - **Vox Mod Studio (`tools/vox-mod-studio`, `vox studio`)**: ferramenta desktop em Rust (`gpui` + `gpui-kit 0.12`) com renderer 3D OpenGL 3.3 Core offscreen (`glow` + WGL FBO → `gpui::RenderImage`) para criação, edição, validação e exportação de `.vmod` (fechando `BLK-44` e `BLK-46`):
   - **Blocos**: propriedades (`solid`, `transparent`, `cast_shadows`, `emission`, `physics`, `light`), texturas por face + importação `.png`, malhas builtin (`cube`, `cross`, `inset_cube`) e importação de `.vox` (MagicaVoxel → `.vmesh` via `tools/vox2vmesh/vox2vmesh.exe`) com preview 3D orbital.
   - **Biomas**: composição de camadas de ruído (`simplex`/`perlin`/`cellular`, `add`/`subtract`, `octaves` 1..8), visualização em tempo real do ruído resultante (mapa 2D topográfico/escala de cinza + corte 1D + modo multi-bioma via `vox_vpack::worldgen`), propriedades climáticas/altura, seleção de blocos e spawns de estruturas com frequência (`chance_per_mille`).
