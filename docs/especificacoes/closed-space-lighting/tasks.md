@@ -40,7 +40,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `sky_exposure.slang` e `lib/sky_exposure_common.slang`.
   - **Validação**: compilação e `spirv-val --target-env vulkan1.4`.
 
-- [ ] **CSL-04 — Criar recursos, passe e zona Tracy**
+- [x] **CSL-04 — Criar recursos, passe e zona Tracy**
   - **Depende de**: `CSL-03`
   - **Escopo**: `voxel_sky_exposure.rs`, Frame Graph, `vox-config`, aplicação e telemetria `SkyExposure`.
   - **Validação**: `cargo test -p vox-engine -q` e `cargo test -p vox-config -q`, com e sem `tracy`.
