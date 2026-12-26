@@ -29,11 +29,11 @@ const FACE_OFFSETS: [[i32; 3]; WFC_FACE_COUNT] = [
 ];
 const ROTATION_COUNT: u32 = 4;
 const DOMAIN_WORDS: usize = MAX_WFC_VARIANTS / 64;
-const BACKTRACKS_PER_CELL: usize = 1;
+const FIRST_ATTEMPT_BACKTRACKS: usize = 32;
 const BACKTRACKS_BEFORE_JUMP: usize = 8;
 const MAXIMUM_JUMP_SHIFT: usize = 6;
 const REQUIRED_PIECE_ODDS: u64 = 3;
-const MINIMUM_BACKTRACKS: usize = 256;
+const LAST_ATTEMPT_BACKTRACKS: usize = 256;
 const BURIED_PIECE_COVER: i32 = 1;
 const SURFACE_PIECE_SLACK: i32 = 1;
 
@@ -202,9 +202,16 @@ struct SolveState<'a> {
     tie_breakers: Vec<u32>,
     open_cells: BTreeSet<(u32, u32, usize)>,
     placed_counts: Vec<u32>,
+    frontier: Frontier,
     trail: Vec<(usize, Domain)>,
     pending: Vec<usize>,
     is_pending: Vec<bool>,
+}
+
+struct Frontier {
+    openings: Vec<(usize, usize)>,
+    positions: Vec<usize>,
+    settled_passages: usize,
 }
 
 struct SeededRandom(u64);
@@ -492,7 +499,7 @@ impl WfcSolver {
         for attempt in 0..self.max_attempts {
             let mut random = SeededRandom::new(seed, attempt);
             let mut state = SolveState::with_domains(self, &initial_domains, &mut random);
-            match state.run(&mut random) {
+            match state.run(&mut random, self.backtrack_budget(attempt)) {
                 Ok(()) => {
                     if let Some(cells) = self.keep_connected_cells(&state.domains) {
                         return Ok(WfcSolution {
@@ -516,6 +523,13 @@ impl WfcSolver {
                 attempts: self.max_attempts,
             },
         })
+    }
+
+    fn backtrack_budget(&self, attempt: u32) -> usize {
+        let cell_count = self.grid.iter().product::<u32>() as usize;
+        FIRST_ATTEMPT_BACKTRACKS
+            .saturating_mul(attempt as usize + 1)
+            .min(cell_count.max(LAST_ATTEMPT_BACKTRACKS))
     }
 
     fn keep_connected_cells(&self, domains: &[Domain]) -> Option<Vec<Option<WfcPlacement>>> {
@@ -621,6 +635,10 @@ impl Domain {
         self.0[variant / 64] |= 1u64 << (variant % 64);
     }
 
+    fn contains(self, variant: usize) -> bool {
+        self.0[variant / 64] & (1u64 << (variant % 64)) != 0
+    }
+
     fn intersection(self, other: Self) -> Self {
         Self(std::array::from_fn(|word| self.0[word] & other.0[word]))
     }
@@ -653,6 +671,38 @@ impl Domain {
             })
             .map(move |remaining| word * 64 + remaining.trailing_zeros() as usize)
         })
+    }
+}
+
+impl Frontier {
+    const ABSENT: usize = usize::MAX;
+
+    fn new(cell_count: usize) -> Self {
+        Self {
+            openings: Vec::new(),
+            positions: vec![Self::ABSENT; cell_count * WFC_FACE_COUNT],
+            settled_passages: 0,
+        }
+    }
+
+    fn insert(&mut self, cell: usize, face: usize, neighbor: usize) {
+        let key = cell * WFC_FACE_COUNT + face;
+        if self.positions[key] == Self::ABSENT {
+            self.positions[key] = self.openings.len();
+            self.openings.push((key, neighbor));
+        }
+    }
+
+    fn remove(&mut self, cell: usize, face: usize) {
+        let key = cell * WFC_FACE_COUNT + face;
+        let position = std::mem::replace(&mut self.positions[key], Self::ABSENT);
+        if position == Self::ABSENT {
+            return;
+        }
+        self.openings.swap_remove(position);
+        if let Some(&(moved_key, _)) = self.openings.get(position) {
+            self.positions[moved_key] = position;
+        }
     }
 }
 
@@ -697,16 +747,23 @@ impl<'a> SolveState<'a> {
                 open_cells.insert((options, tie_breakers[cell], cell));
             }
         }
-        Self {
+        let mut state = Self {
             solver,
             domains: domains.to_vec(),
             tie_breakers,
             open_cells,
             placed_counts,
+            frontier: Frontier::new(domains.len()),
             trail: Vec::new(),
             pending: Vec::new(),
             is_pending: vec![false; domains.len()],
+        };
+        for cell in 0..state.domains.len() {
+            if state.is_settled_passage(cell) {
+                state.open_frontier_from(cell);
+            }
         }
+        state
     }
 
     fn apply_initial_restrictions(
@@ -872,9 +929,11 @@ impl<'a> SolveState<'a> {
         Ok(())
     }
 
-    fn run(&mut self, random: &mut SeededRandom) -> Result<(), Contradiction> {
-        let mut remaining_backtracks =
-            (self.domains.len() * BACKTRACKS_PER_CELL).max(MINIMUM_BACKTRACKS);
+    fn run(
+        &mut self,
+        random: &mut SeededRandom,
+        mut remaining_backtracks: usize,
+    ) -> Result<(), Contradiction> {
         let mut decisions: Vec<Decision> = Vec::new();
         let mut deepest_trail = 0;
         let mut backtracks_without_progress = 0usize;
@@ -935,11 +994,9 @@ impl<'a> SolveState<'a> {
                 .copied()
                 .filter(|&piece| self.solver.piece_has_passage[piece])
                 .collect();
-            if !missing_passage.is_empty()
-                && let Some(frontier) = self.passage_frontier()
-            {
+            if !missing_passage.is_empty() && self.frontier.settled_passages > 0 {
                 return self
-                    .choose_from_frontier(&frontier, &missing_passage, random)
+                    .choose_from_frontier(&missing_passage, random)
                     .map(Some);
             }
             let piece_index = missing_passage.first().copied().unwrap_or(piece_index);
@@ -973,14 +1030,14 @@ impl<'a> SolveState<'a> {
 
     fn choose_from_frontier(
         &self,
-        frontier: &[usize],
         missing_pieces: &[usize],
         random: &mut SeededRandom,
     ) -> Result<(usize, usize), Contradiction> {
-        if frontier.is_empty() {
+        let openings = &self.frontier.openings;
+        if openings.is_empty() {
             return Err(Contradiction { cell: None });
         }
-        let cell = frontier[random.below(frontier.len() as u64) as usize];
+        let (_, cell) = openings[random.below(openings.len() as u64) as usize];
         let required = missing_pieces
             .iter()
             .fold(Domain::default(), |domain, &piece| {
@@ -991,29 +1048,6 @@ impl<'a> SolveState<'a> {
             return Ok((cell, self.pick_variant(required, random)));
         }
         Ok((cell, self.pick_variant(self.domains[cell], random)))
-    }
-
-    fn passage_frontier(&self) -> Option<Vec<usize>> {
-        let mut has_passage = false;
-        let mut frontier = Vec::new();
-        for (cell, domain) in self.domains.iter().enumerate() {
-            if domain.count() != 1 {
-                continue;
-            }
-            let faces = self.solver.variants[domain.first()].faces;
-            for (face, &label) in faces.iter().enumerate() {
-                if !self.solver.passage_labels[label] {
-                    continue;
-                }
-                has_passage = true;
-                if let Some(neighbor) = neighbor_cell(self.solver.grid, cell, face)
-                    && self.domains[neighbor].count() > 1
-                {
-                    frontier.push(neighbor);
-                }
-            }
-        }
-        has_passage.then_some(frontier)
     }
 
     fn pick_variant(&self, options: Domain, random: &mut SeededRandom) -> usize {
@@ -1116,6 +1150,7 @@ impl<'a> SolveState<'a> {
         if previous.count() == 1 {
             let piece_index = self.solver.variants[previous.first()].placement.piece_index;
             self.placed_counts[piece_index] -= 1;
+            self.unsettle(cell);
         } else {
             self.open_cells
                 .remove(&(previous.count(), self.tie_breakers[cell], cell));
@@ -1128,6 +1163,70 @@ impl<'a> SolveState<'a> {
                 .insert((next.count(), self.tie_breakers[cell], cell));
         }
         self.domains[cell] = next;
+        if next.count() == 1 {
+            self.settle(cell);
+        } else if previous.count() == 1 {
+            self.reopen_frontier_towards(cell);
+        }
+    }
+
+    fn is_settled_passage(&self, cell: usize) -> bool {
+        let domain = self.domains[cell];
+        domain.count() == 1 && self.solver.passage_variants.contains(domain.first())
+    }
+
+    fn passage_neighbors(&self, cell: usize) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let faces = self.solver.variants[self.domains[cell].first()].faces;
+        let is_open = faces.map(|label| self.solver.passage_labels[label]);
+        let grid = self.solver.grid;
+        (0..WFC_FACE_COUNT)
+            .filter(move |&face| is_open[face])
+            .filter_map(move |face| Some((face, neighbor_cell(grid, cell, face)?)))
+    }
+
+    fn open_frontier_from(&mut self, cell: usize) {
+        self.frontier.settled_passages += 1;
+        for (face, neighbor) in self.passage_neighbors(cell) {
+            if self.domains[neighbor].count() > 1 {
+                self.frontier.insert(cell, face, neighbor);
+            }
+        }
+    }
+
+    fn settle(&mut self, cell: usize) {
+        for face in 0..WFC_FACE_COUNT {
+            if let Some(neighbor) = neighbor_cell(self.solver.grid, cell, face) {
+                self.frontier.remove(neighbor, opposite_face(face));
+            }
+        }
+        if self.is_settled_passage(cell) {
+            self.open_frontier_from(cell);
+        }
+    }
+
+    fn unsettle(&mut self, cell: usize) {
+        if self.is_settled_passage(cell) {
+            self.frontier.settled_passages -= 1;
+            for face in 0..WFC_FACE_COUNT {
+                self.frontier.remove(cell, face);
+            }
+        }
+    }
+
+    fn reopen_frontier_towards(&mut self, cell: usize) {
+        for face in 0..WFC_FACE_COUNT {
+            let Some(neighbor) = neighbor_cell(self.solver.grid, cell, face) else {
+                continue;
+            };
+            let towards_cell = opposite_face(face);
+            if self.is_settled_passage(neighbor)
+                && self
+                    .passage_neighbors(neighbor)
+                    .any(|(open_face, _)| open_face == towards_cell)
+            {
+                self.frontier.insert(neighbor, towards_cell, cell);
+            }
+        }
     }
 }
 

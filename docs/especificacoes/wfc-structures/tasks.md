@@ -6,7 +6,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
-- **Atualizado em**: 2026-12-26 03:10 UTC
+- **Atualizado em**: 2026-12-26 03:42 UTC
 - **Próximo passo**: no Windows, percorrer a masmorra até o fundo e conferir o relevo (`WFC-11`, `WFC-13`) e capturar com o Tracy (`WFC-12`)
 - **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. Os testes no jogo mostraram o teto exposto em encostas, rente à grama e em leitos de rio, onde a masmorra alagava; `WFC-13` corrige os três casos. Em uma amostra de 73 masmorras sorteadas com o terreno real, 44 nascem (uma com 2 colunas do teto rentes ao chão) e 29 são descartadas por falta de espaço. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
@@ -70,7 +70,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **WFC-15 — Gerar áreas sem travar o quadro**
   - **Depende de**: `WFC-07`
-  - **Escopo**: `voxel_multiblock.rs`, `voxel_worker.rs`, `voxel_lod.rs`. A geração segurava o mutex do registro, e a thread principal esperava por ele.
+  - **Escopo**: `voxel_multiblock.rs`, `voxel_worker.rs`, `voxel_lod.rs`, `wfc.rs`. A geração segurava o mutex do registro, e a thread principal esperava por ele. Em `wfc.rs`, a fronteira de corredores é incremental e o orçamento de retrocessos cresce a cada tentativa: em 51 terrenos reais, a média caiu de 37,9 para 4,6 ms e o pior caso de 390 para 72 ms.
   - **Validação**: `cargo test -p vox-engine --lib voxel_multiblock` e captura Tracy com masmorras surgindo no meio do jogo, sem aumento do pior quadro em relação à `main`.
 
 ## Fase 4 — Studio
