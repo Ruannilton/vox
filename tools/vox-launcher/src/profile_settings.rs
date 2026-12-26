@@ -35,12 +35,12 @@ use crate::consumption::{
 const CUSTOM_PRESET_VALUE: &str = "custom";
 pub(crate) const AUTOMATIC_QUALITY_LABEL: &str = "Automática";
 const SEGMENTED_MAXIMUM_OPTIONS: usize = 4;
-const CONTROL_COLUMN_WIDTH: f32 = 460.0;
+pub(crate) const CONTROL_COLUMN_WIDTH: f32 = 460.0;
 const SELECT_WIDTH: f32 = 240.0;
 const METER_COLUMN_WIDTH: f32 = 232.0;
 const SCRUB_PIXELS_PER_STEP: f32 = 4.0;
 const SCRUB_FINE_FACTOR: f32 = 0.1;
-const LOCKED_OPACITY: f32 = 0.6;
+pub(crate) const LOCKED_OPACITY: f32 = 0.6;
 
 type SettingKey = (&'static str, &'static str);
 
@@ -284,13 +284,13 @@ impl LauncherApp {
         let Some(loaded) = &self.settings.loaded else {
             return render_note("Nenhum perfil selecionado.", studio_muted());
         };
-        let locked = self.is_running(&loaded.slug);
+        let lock = self.lock_reason(&loaded.slug);
+        let locked = lock.is_some();
         let mut content = div().flex().flex_col().gap(px(SPACE_3));
-        if locked {
-            content = content.opacity(LOCKED_OPACITY).child(render_note(
-                "O jogo está aberto: as configurações deste perfil estão bloqueadas.",
-                studio_accent(),
-            ));
+        if let Some(reason) = lock {
+            content = content
+                .opacity(LOCKED_OPACITY)
+                .child(render_note(reason, studio_accent()));
         }
         content = content.child(
             div()
@@ -318,32 +318,7 @@ impl LauncherApp {
         }
         content = content.child(self.render_setting_groups(SettingLevel::Basic, locked, cx));
 
-        let record_events = self
-            .store
-            .find(&loaded.slug)
-            .is_some_and(|stored| stored.profile.record_events);
-        let advanced = div()
-            .flex()
-            .flex_col()
-            .gap(px(SPACE_3))
-            .child(self.render_setting_groups(SettingLevel::Advanced, locked, cx))
-            .child(
-                Checkbox::new("record-events")
-                    .label("Gravar eventos do jogo")
-                    .checked(record_events)
-                    .disabled(locked)
-                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                        let Some(slug) = this.selected_profile.clone() else {
-                            return;
-                        };
-                        let checked = *checked;
-                        this.edit_profile(&slug, window, cx, |stored, _| {
-                            stored.profile.record_events = checked;
-                            None
-                        });
-                    })),
-            )
-            .into_any_element();
+        let advanced = self.render_setting_groups(SettingLevel::Advanced, locked, cx);
         content = content.child(
             render_inspector_section(
                 "advanced-settings",
@@ -655,10 +630,10 @@ impl LauncherApp {
         let Some(slug) = self.selected_profile.clone() else {
             return Err("Erro: selecione um perfil.".to_string());
         };
-        if self.is_running(&slug) {
+        if let Some(reason) = self.lock_reason(&slug) {
             self.clear_preview();
             self.sync_setting_widgets(window, cx);
-            return Err("Erro: feche o jogo para alterar este perfil.".to_string());
+            return Err(format!("Erro: {reason}"));
         }
         let path = self.paths.profile_config(&slug);
         let written = write_settings(&path, values)
@@ -713,7 +688,7 @@ impl LauncherApp {
             .settings
             .loaded
             .as_ref()
-            .is_some_and(|loaded| self.is_running(&loaded.slug));
+            .is_some_and(|loaded| self.is_profile_locked(&loaded.slug));
         let Some(loaded) = &mut self.settings.loaded else {
             return;
         };

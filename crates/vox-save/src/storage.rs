@@ -75,6 +75,10 @@ impl SaveDirectory {
         }
     }
 
+    pub fn manifest_paths(path: &Path) -> [PathBuf; 2] {
+        [path.join(PREVIOUS_MANIFEST_FILE), path.join(MANIFEST_FILE)]
+    }
+
     pub fn read_manifest(path: &Path) -> Result<WorldManifest, SaveError> {
         match read_manifest_file(&path.join(MANIFEST_FILE)) {
             Err(error) if !allows_recovery(&error) => Err(error),

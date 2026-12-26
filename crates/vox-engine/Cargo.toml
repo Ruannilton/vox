@@ -38,4 +38,5 @@ wasmtime.workspace = true
 shaderc = { workspace = true, optional = true }
 
 [dev-dependencies]
+vox-launcher-core.workspace = true
 wat = "1"

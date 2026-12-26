@@ -9,10 +9,13 @@ use vox_desktop_ui::theme::{
     studio_border, studio_danger, studio_field, studio_muted, studio_surface,
 };
 use vox_launcher_core::{
-    InstalledMod, ModVersionKey, SystemTrash, WorldStore, enable_mod, remove_mod, select_version,
+    InstalledMod, ModVersionKey, SystemTrash, WorldLocation, WorldStore, enable_mod, remove_mod,
+    select_version,
 };
 
-use crate::app::{LauncherApp, TEXT_SMALL, render_note, render_section_title};
+use crate::app::{
+    LauncherApp, MONOSPACE_FONT, TEXT_SMALL, counted, render_note, render_section_title,
+};
 use crate::mods_screen::ModSelection;
 use crate::worlds_screen::{delete_profile_message, delete_world_message};
 
@@ -21,7 +24,6 @@ const FAILURE_MODAL_WIDTH: f32 = 720.0;
 const LOG_HEIGHT: f32 = 320.0;
 const MENU_WIDTH: f32 = 160.0;
 const BACKDROP_OPACITY: f32 = 0.8;
-const MONOSPACE_FONT: &str = "JetBrains Mono";
 
 pub(crate) enum Modal {
     CreateProfile,
@@ -35,6 +37,15 @@ pub(crate) enum Modal {
         slug: String,
         name: String,
         worlds: usize,
+        chosen_directory: Option<PathBuf>,
+    },
+    MoveWorlds {
+        slug: String,
+        saves_directory: Option<PathBuf>,
+        current: PathBuf,
+        destination: PathBuf,
+        worlds: usize,
+        shared_with: Vec<String>,
     },
     NewWorld {
         slug: String,
@@ -145,8 +156,8 @@ impl LauncherApp {
                 }
             },
             Modal::RenameProfile { slug } => {
-                if self.is_running(&slug) {
-                    self.report_error("Feche o jogo para renomear este perfil.");
+                if let Some(reason) = self.lock_reason(&slug) {
+                    self.report_error(reason);
                 } else if let Err(error) = self.store.rename(&self.paths, &slug, &name) {
                     self.report_error(error.to_string());
                     self.modal = Some(Modal::RenameProfile { slug });
@@ -164,7 +175,7 @@ impl LauncherApp {
                 }
             }
             Modal::DeleteProfile { slug, .. } => {
-                if self.is_running(&slug) || self.is_building(&slug) {
+                if self.is_profile_locked(&slug) || self.is_building(&slug) {
                     self.report_error("Este perfil está em uso. Aguarde para excluir.");
                 } else {
                     match self.store.delete(&self.paths, &slug, &SystemTrash) {
@@ -177,6 +188,13 @@ impl LauncherApp {
                         Err(error) => self.report_error(error.to_string()),
                     }
                 }
+            }
+            Modal::MoveWorlds {
+                slug,
+                saves_directory,
+                ..
+            } => {
+                self.start_moving_worlds(slug, saves_directory, window, cx);
             }
             Modal::NewWorld { slug, play_after } => {
                 self.create_world(slug, play_after, window, cx);
@@ -259,6 +277,7 @@ impl LauncherApp {
             Modal::RenameProfile { .. } => ("Renomear perfil", Some("Renomear"), false),
             Modal::DuplicateProfile { .. } => ("Duplicar perfil", Some("Duplicar"), false),
             Modal::DeleteProfile { .. } => ("Excluir perfil", Some("Excluir"), true),
+            Modal::MoveWorlds { .. } => ("Mover os mundos?", Some("Mover"), false),
             Modal::NewWorld { play_after, .. } => (
                 "Novo mundo",
                 Some(if *play_after {
@@ -289,8 +308,47 @@ impl LauncherApp {
                         .child(Input::new(&self.name_input)),
                 );
             }
-            Modal::DeleteProfile { name, worlds, .. } => {
-                body = body.child(delete_profile_message(name, *worlds));
+            Modal::DeleteProfile {
+                name,
+                worlds,
+                chosen_directory,
+                ..
+            } => {
+                body = body.child(delete_profile_message(
+                    name,
+                    *worlds,
+                    chosen_directory.as_deref(),
+                ));
+            }
+            Modal::MoveWorlds {
+                current,
+                destination,
+                worlds,
+                shared_with,
+                ..
+            } => {
+                body = body
+                    .child(format!(
+                        "A pasta atual tem {}. Mover para a nova pasta?",
+                        counted(*worlds, "mundo", "mundos")
+                    ))
+                    .child(render_note(
+                        format!("Atual: {}", current.display()),
+                        studio_muted(),
+                    ))
+                    .child(render_note(
+                        format!("Nova: {}", destination.display()),
+                        studio_muted(),
+                    ));
+                if !shared_with.is_empty() {
+                    body = body.child(render_note(
+                        format!(
+                            "Esta pasta também é usada por: {}. Se mover, esses perfis deixam de ver os mundos.",
+                            shared_with.join(", ")
+                        ),
+                        studio_danger(),
+                    ));
+                }
             }
             Modal::NewWorld { .. } => {
                 for input in [&self.world_name_input, &self.seed_input] {
@@ -351,7 +409,7 @@ impl LauncherApp {
                             .label(stored.profile.name.clone())
                             .h(px(CONTROL_HEIGHT))
                             .w_full()
-                            .disabled(self.is_running(&stored.slug))
+                            .disabled(self.is_profile_locked(&stored.slug))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.add_to_profile(&slug, &key, window, cx);
                             })),
@@ -405,6 +463,24 @@ impl LauncherApp {
                         cx.notify();
                     })),
             );
+        if let Modal::MoveWorlds {
+            slug,
+            saves_directory,
+            ..
+        } = modal
+        {
+            let slug = slug.clone();
+            let saves_directory = saves_directory.clone();
+            footer = footer.child(
+                Button::new("modal-keep-worlds")
+                    .label("Deixar onde estão")
+                    .h(px(CONTROL_HEIGHT))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_modal(window, cx);
+                        this.keep_worlds(&slug, saves_directory.clone(), window, cx);
+                    })),
+            );
+        }
         if let Some(label) = confirm_label {
             let mut confirm = Button::new("modal-confirm")
                 .label(label)
@@ -451,7 +527,7 @@ impl LauncherApp {
         let name = readable
             .map(|stored| stored.profile.name.clone())
             .unwrap_or_else(|| menu.slug.clone());
-        let locked = self.is_running(&menu.slug);
+        let locked = self.is_profile_locked(&menu.slug);
         let in_use = locked || self.is_building(&menu.slug);
         let rename_slug = menu.slug.clone();
         let rename_name = name.clone();
@@ -506,12 +582,19 @@ impl LauncherApp {
                     .disabled(in_use)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.profile_menu = None;
-                        let worlds = WorldStore::load(&this.paths, &delete_slug)
-                            .map_or(0, |store| store.len());
+                        let profile_folder =
+                            WorldLocation::profile_default(&this.paths, &delete_slug);
+                        let worlds =
+                            WorldStore::load(&profile_folder).map_or(0, |store| store.len());
+                        let chosen_directory = this
+                            .store
+                            .find(&delete_slug)
+                            .and_then(|stored| stored.profile.saves_directory.clone());
                         this.modal = Some(Modal::DeleteProfile {
                             slug: delete_slug.clone(),
                             name: name.clone(),
                             worlds,
+                            chosen_directory,
                         });
                         cx.notify();
                     })),

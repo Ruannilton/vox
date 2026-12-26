@@ -702,7 +702,10 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 ## 25. Launcher (`game-launcher`)
 
 - **Uso**: `vox launcher` compila tudo e abre a janela; `vox run` continua abrindo o jogo direto com `bin/vox.ini`.
-- **Arquivos do perfil**: `profile.json` (nome, mods e ordem, `format_version = 1`), `vox.ini`, `game.vpack`, `game.idmap.json` e `build.json` (impressão digital da última montagem).
+- **Build e flags**: na aba `Inicialização` do perfil. `Padrão` abre `bin/vox.exe` e `Debug` abre `bin/vox-debug.exe`; `vox launcher` publica os dois, iguais entre si, e `vox launcher --release` publica a `Padrão` otimizada. A aba mostra o comando que será executado.
+- **Flag nova**: um `FlagDescriptor` em `crates/vox-launcher-core/src/launch.rs`. A tela não precisa de código novo.
+- **Pasta dos mundos**: na aba `Mundos`, `Alterar…` escolhe outra pasta para o perfil e pergunta se os mundos atuais vão junto. Só subpastas com `world.json` ou `world.previous.json` são listadas ou movidas. Excluir o perfil não apaga mundos de uma pasta escolhida.
+- **Arquivos do perfil**: `profile.json` (nome, mods e ordem, build, flags e pasta dos mundos, `format_version = 1`), `vox.ini`, `game.vpack`, `game.idmap.json` e `build.json` (impressão digital da última montagem).
 - **Configuração nova**: adicionar a chave em `crates/vox-config/src/config.rs` e um `SettingDescriptor` em `catalog.rs`, ou incluí-la na lista de chaves internas. A tela não precisa de código novo.
 - **Custo de uma opção**: medir com Tracy e registrar em `crates/vox-config/cost_table.json`. Sem registro, a tela mostra `Sem medição`. GPU e CPU são estimativas da máquina de referência; a memória de vídeo é calculada pela mesma função da engine e comparada com a placa do jogador.
 - **Conferência de conteúdo**: `vox.exe --check-content --config <vox.ini> --pack <arquivo.vpack>` preenche os caches de Slang e WASM usados na abertura do jogo.

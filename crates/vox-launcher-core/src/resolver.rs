@@ -390,6 +390,8 @@ mod tests {
             format_version: 1,
             name: "Teste".to_string(),
             record_events: false,
+            launch: Default::default(),
+            saves_directory: None,
             mods: entries
                 .iter()
                 .map(|(id, version, enabled)| ProfileMod {
