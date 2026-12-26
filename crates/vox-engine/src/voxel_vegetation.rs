@@ -17,7 +17,7 @@ use crate::voxel_vegetation_gpu::{
 
 const RESOLVE_BUDGET_MS: f64 = 2.0;
 const RADIUS_MARGIN: i32 = 2;
-const CANDIDATE_REACH: i32 = 2;
+const CANDIDATE_REACH: i32 = 3;
 const CANDIDATE_TILES_BEFORE_DISCARD: usize = 384;
 
 type Tile = [i32; 2];

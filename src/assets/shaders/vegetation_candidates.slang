@@ -30,7 +30,7 @@ groupshared uint shared_wet_count;
 
 int vegetation_floor_div(int value, int divisor) {
     int quotient = value / divisor;
-    return (value % divisor < 0) ? quotient - 1 : quotient;
+    return (quotient * divisor > value) ? quotient - 1 : quotient;
 }
 
 float vegetation_hash_unit(uint hash) {

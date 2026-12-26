@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-aoo5sr`
 - **Atualizado em**: 2026-12-26 13:50
 - **Próximo passo**: `VEG-06` (comparar GPU e CPU) e `VEG-11`, em andamento no PC
-- **Bloqueios e achados**: na placa simulada do Linux, só criar os pipelines leva cerca de 8 minutos; as conferências no jogo são feitas no PC.
+- **Bloqueios e achados**: na placa simulada do Linux, só criar os pipelines leva cerca de 8 minutos; as conferências no jogo são feitas no PC. No Vulkan, o resto `%` de inteiro negativo é indefinido (`OpSRem`): em coordenadas negativas a GPU deslocava os grupos. Usar divisão com correção, como em `vegetation_floor_div`.
 
 ## Regras de Execução
 
