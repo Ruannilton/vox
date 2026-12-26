@@ -150,6 +150,9 @@ pub const COARSE_GRID_SIZE: usize = 8;
 pub const COARSE_CELL_COUNT: usize = 512;
 pub const COARSE_OCCUPANCY_WORDS_PER_SLOT: usize = 16;
 pub const COARSE_VOXEL_SCALE: usize = 4;
+pub(crate) const COARSE_CUTOUT_MIN_VOXELS: u32 = 6;
+// palavra do stamp coarse: bits 0..8 = celula | bit 9 = so escreve em celula vazia | bits 16..31 = bloco
+pub(crate) const COARSE_STAMP_ONLY_EMPTY_BIT: u32 = 1 << 9;
 pub const COARSE_REGION_SIZE: usize = 2;
 pub const COARSE_REGIONS_PER_CHUNK: usize = 64;
 pub const COARSE_WORK_QUEUE_STATE_WORDS: usize = 8;

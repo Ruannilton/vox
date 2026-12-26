@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dmh5h0`
-- **Atualizado em**: 2026-12-26 17:10
-- **Próximo passo**: `DTF-05`, no PC do Ruan
+- **Atualizado em**: 2026-12-26 20:00
+- **Próximo passo**: `DTF-05`, no PC do Ruan (fila parada, PC ocupado). Não integrar à `main` antes disso. A branch já inclui a `main` 0.1.143 e `claude/project-thread-wz12kd` (`coarse-foliage`, cuja `CFL-04` também está aberta)
 - **Bloqueios e achados**: a nuvem não tem placa de vídeo. A causa das frestas foi deduzida do código e falta confirmar no jogo. As candidatas corrigidas: chunk full só `CACHED` com a histerese pedindo full; coarse escondido enquanto regenerava; coarse regenerado a partir de um slot full já reciclado, comum ao se teleportar logo depois de a vegetação marcar os chunks; e degraus sem face lateral na borda.
 
 ## Regras de Execução
