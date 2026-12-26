@@ -227,6 +227,37 @@ fn concurrent_submitters_keep_sequences_increasing_and_colliding_names_apart() {
 }
 
 #[test]
+fn many_files_written_together_keep_every_change() {
+    let folder = TemporaryDirectory::new();
+    let writer = start(&folder.0, 1 << 20);
+    let subject = |index: u64| SubjectId::new(SubjectKind::Chunk, format!("{index}_0_0"));
+    for tick in 0..20u64 {
+        for index in 0..500u64 {
+            writer.submit(
+                subject(index),
+                JournalSource::VoxelWorker,
+                tick,
+                update(&[("value", JournalValue::Unsigned(tick * 1000 + index))]),
+            );
+        }
+    }
+    let summary = writer.finish();
+    assert_eq!(summary.error, None);
+    assert_eq!((summary.subjects, summary.records), (500, 10_000));
+
+    let reader = JournalReader::open(&folder.0).expect("leitura");
+    for index in [0, 7, 255, 499] {
+        for tick in [0, 9, 19] {
+            let state = reader
+                .state_at(&subject(index), tick)
+                .expect("estado")
+                .expect("chunk gravado");
+            assert_eq!(state["value"], JournalValue::Unsigned(tick * 1000 + index));
+        }
+    }
+}
+
+#[test]
 fn input_output_error_never_blocks_submit() {
     let directory = TemporaryDirectory::new();
     let writer = start(&directory.0, 64);
