@@ -1,7 +1,7 @@
 use crate::config::{
-    Config, ConfigError, RenderFeatureSettings, RenderQualityPreset, ao_mode_name,
-    derive_and_validate, direct_light_mode_name, gi_mode_name, lighting_mode_name, parse_ini,
-    shadow_mode_name, surface_cache_filter_name, texture_filter_name,
+    Config, ConfigError, RENDER_QUALITY_PRESETS, RenderQualityPreset, ao_mode_name,
+    derive_and_validate, direct_light_mode_name, gi_mode_name, gi_quality_name, lighting_mode_name,
+    parse_ini, shadow_mode_name, surface_cache_filter_name, texture_filter_name,
 };
 
 const MAX_VISION_RADIUS: u32 = 25;
@@ -15,12 +15,18 @@ const INTERNAL_SETTINGS: &[(&str, &str)] = &[
     ("lighting", "legacy_block_light"),
 ];
 
-const QUALITY_PRESETS: &[RenderQualityPreset] = &[
-    RenderQualityPreset::Unlit,
-    RenderQualityPreset::Low,
-    RenderQualityPreset::Medium,
-    RenderQualityPreset::High,
-    RenderQualityPreset::Ultra,
+const PRESET_SETTINGS: &[(&str, &str)] = &[
+    ("lighting", "mode"),
+    ("lighting", "shadows"),
+    ("lighting", "ao"),
+    ("lighting", "direct_mode"),
+    ("lighting", "gi_mode"),
+    ("lighting", "gi_quality"),
+    ("lighting", "gi_bounce_shadows"),
+    ("lighting", "surface_cache_filter"),
+    ("lighting", "render_scale"),
+    ("streaming", "shadow_distance"),
+    ("streaming", "vision_limit"),
 ];
 
 const LIGHTING_MODES: &[SettingChoice] = &[
@@ -50,6 +56,9 @@ const GLOBAL_ILLUMINATION_MODES: &[SettingChoice] = &[
     choice("surface_cache", "Cache de superfícies"),
     choice("wavefront_pt", "Traçado de caminhos"),
 ];
+
+const GLOBAL_ILLUMINATION_QUALITIES: &[SettingChoice] =
+    &[choice("reduced", "Reduzida"), choice("full", "Completa")];
 
 const SURFACE_CACHE_FILTERS: &[SettingChoice] = &[
     choice("nearest", "Sem suavização"),
@@ -101,6 +110,13 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
     ),
     basic(
         "lighting",
+        "gi_quality",
+        "Qualidade do traçado de caminhos",
+        SettingGroup::Lighting,
+        SettingKind::Choice(GLOBAL_ILLUMINATION_QUALITIES),
+    ),
+    basic(
+        "lighting",
         "gi_bounce_shadows",
         "Sombras na luz refletida",
         SettingGroup::Lighting,
@@ -147,6 +163,13 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         integer(64, 65_536, 64),
     )
     .advanced(),
+    basic(
+        "lighting",
+        "render_scale",
+        "Escala de resolução (%)",
+        SettingGroup::Image,
+        integer(50, 100, 5),
+    ),
     basic(
         "textures",
         "filter",
@@ -198,6 +221,20 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         "Distância das sombras (chunks)",
         SettingGroup::World,
         integer(1, 25, 1),
+    ),
+    basic(
+        "streaming",
+        "vision_limit",
+        "Limite de visão (0 = sem limite, ou 4 a 25)",
+        SettingGroup::World,
+        integer(0, 25, 1),
+    ),
+    basic(
+        "streaming",
+        "auto_fit_memory",
+        "Reduzir a distância para caber na memória",
+        SettingGroup::World,
+        SettingKind::Toggle,
     ),
     basic(
         "streaming",
@@ -458,6 +495,7 @@ pub fn internal_settings() -> &'static [(&'static str, &'static str)] {
 
 pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> SettingValue {
     let features = &configuration.render_features;
+    let requested = &configuration.requested_distances;
     match (descriptor.section, descriptor.key) {
         ("lighting", "mode") => choice_value(lighting_mode_name(features.lighting_mode)),
         ("lighting", "shadows") => choice_value(shadow_mode_name(features.shadow_mode)),
@@ -466,6 +504,8 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
             choice_value(direct_light_mode_name(features.direct_light_mode))
         }
         ("lighting", "gi_mode") => choice_value(gi_mode_name(features.gi_mode)),
+        ("lighting", "gi_quality") => choice_value(gi_quality_name(features.gi_quality)),
+        ("lighting", "render_scale") => SettingValue::Integer(configuration.render_scale_percent),
         ("lighting", "gi_bounce_shadows") => SettingValue::Toggle(features.gi_bounce_shadows),
         ("lighting", "surface_cache_filter") => {
             choice_value(surface_cache_filter_name(features.surface_cache_filter))
@@ -473,9 +513,7 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("lighting", "surface_cache_ray_budget") => {
             SettingValue::Integer(configuration.surface_cache_ray_budget)
         }
-        ("lighting", "path_tracing_radius") => {
-            SettingValue::Integer(configuration.path_tracing_radius)
-        }
+        ("lighting", "path_tracing_radius") => SettingValue::Integer(requested.path_tracing_radius),
         ("lighting", "max_jobs_per_frame") => {
             SettingValue::Integer(configuration.light_max_jobs_per_frame)
         }
@@ -489,15 +527,17 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("textures", "max_mip_levels") => {
             SettingValue::Integer(configuration.texture_max_mip_levels)
         }
-        ("streaming", "vision") => SettingValue::Integer(configuration.radius_vision),
-        ("streaming", "shadow_distance") => SettingValue::Integer(configuration.shadow_distance),
-        ("streaming", "generation") => SettingValue::Integer(configuration.radius_generation),
-        ("streaming", "unload") => SettingValue::Integer(configuration.radius_unload),
+        ("streaming", "vision") => SettingValue::Integer(requested.radius_vision),
+        ("streaming", "shadow_distance") => SettingValue::Integer(requested.shadow_distance),
+        ("streaming", "generation") => SettingValue::Integer(requested.radius_generation),
+        ("streaming", "unload") => SettingValue::Integer(requested.radius_unload),
+        ("streaming", "vision_limit") => SettingValue::Integer(configuration.vision_limit),
+        ("streaming", "auto_fit_memory") => SettingValue::Toggle(configuration.auto_fit_memory),
         ("streaming", "simulation") => SettingValue::Integer(configuration.radius_simulation),
-        ("lod", "radius_full") => SettingValue::Integer(configuration.lod_radius_full),
-        ("lod", "radius_coarse") => SettingValue::Integer(configuration.lod_radius_coarse),
+        ("lod", "radius_full") => SettingValue::Integer(requested.lod_radius_full),
+        ("lod", "radius_coarse") => SettingValue::Integer(requested.lod_radius_coarse),
         ("lod", "radius_coarse_unload") => {
-            SettingValue::Integer(configuration.lod_radius_coarse_unload)
+            SettingValue::Integer(requested.lod_radius_coarse_unload)
         }
         ("lod", "transition_ms") => SettingValue::Integer(configuration.lod_transition_ms),
         ("lod", "hysteresis_half_chunks") => {
@@ -557,41 +597,23 @@ pub fn dependent_values(
     values
 }
 
-pub fn preset_values(preset: RenderQualityPreset) -> Vec<(&'static str, &'static str, String)> {
-    let features = RenderFeatureSettings::from_preset(preset);
-    vec![
-        (
-            "lighting",
-            "mode",
-            lighting_mode_name(features.lighting_mode).to_owned(),
-        ),
-        (
-            "lighting",
-            "shadows",
-            shadow_mode_name(features.shadow_mode).to_owned(),
-        ),
-        ("lighting", "ao", ao_mode_name(features.ao_mode).to_owned()),
-        (
-            "lighting",
-            "direct_mode",
-            direct_light_mode_name(features.direct_light_mode).to_owned(),
-        ),
-        (
-            "lighting",
-            "gi_mode",
-            gi_mode_name(features.gi_mode).to_owned(),
-        ),
-        (
-            "lighting",
-            "gi_bounce_shadows",
-            features.gi_bounce_shadows.to_string(),
-        ),
-        (
-            "lighting",
-            "surface_cache_filter",
-            surface_cache_filter_name(features.surface_cache_filter).to_owned(),
-        ),
-    ]
+pub fn preset_values(
+    configuration: &Config,
+    preset: RenderQualityPreset,
+) -> Vec<(&'static str, &'static str, String)> {
+    let mut chosen = configuration.clone();
+    chosen.apply_quality_preset(preset);
+    setting_catalog()
+        .iter()
+        .filter(|descriptor| PRESET_SETTINGS.contains(&(descriptor.section, descriptor.key)))
+        .map(|descriptor| {
+            (
+                descriptor.section,
+                descriptor.key,
+                read_setting(&chosen, descriptor).to_ini_text(),
+            )
+        })
+        .collect()
 }
 
 pub fn preset_label(preset: Option<RenderQualityPreset>) -> &'static str {
@@ -600,13 +622,14 @@ pub fn preset_label(preset: Option<RenderQualityPreset>) -> &'static str {
         Some(RenderQualityPreset::Low) => "Baixo",
         Some(RenderQualityPreset::Medium) => "Médio",
         Some(RenderQualityPreset::High) => "Alto",
+        Some(RenderQualityPreset::HighGi) => "Alto + GI leve",
         Some(RenderQualityPreset::Ultra) => "Ultra",
         None => "Personalizado",
     }
 }
 
 pub fn quality_presets() -> &'static [RenderQualityPreset] {
-    QUALITY_PRESETS
+    &RENDER_QUALITY_PRESETS
 }
 
 pub(crate) fn apply_values(
@@ -621,6 +644,7 @@ pub(crate) fn apply_values(
         text.push_str(&format!("[{section}]\n{key}={value}\n"));
     }
     let mut updated = configuration.clone();
+    updated.restore_requested_distances();
     parse_ini(&text, "launcher", &mut updated)?;
     derive_and_validate(&mut updated)?;
     Ok(updated)
@@ -673,15 +697,16 @@ fn push_related_radii(
     number: u32,
     values: &mut Vec<(&'static str, &'static str, String)>,
 ) {
+    let requested = &configuration.requested_distances;
     let mut radii = RelatedRadii {
-        vision: configuration.radius_vision,
-        generation: configuration.radius_generation,
-        unload: configuration.radius_unload,
-        shadow_distance: configuration.shadow_distance,
-        path_tracing: configuration.path_tracing_radius,
-        full: configuration.lod_radius_full,
-        coarse: configuration.lod_radius_coarse,
-        coarse_unload: configuration.lod_radius_coarse_unload,
+        vision: requested.radius_vision,
+        generation: requested.radius_generation,
+        unload: requested.radius_unload,
+        shadow_distance: requested.shadow_distance,
+        path_tracing: requested.path_tracing_radius,
+        full: requested.lod_radius_full,
+        coarse: requested.lod_radius_coarse,
+        coarse_unload: requested.lod_radius_coarse_unload,
     };
     match (descriptor.section, descriptor.key) {
         ("streaming", "vision") => radii.vision = number,
@@ -731,53 +756,38 @@ fn push_related_radii(
     radii.coarse_unload = radii.coarse_unload.max(radii.coarse.saturating_add(1));
 
     let related = [
-        (
-            "streaming",
-            "vision",
-            radii.vision,
-            configuration.radius_vision,
-        ),
+        ("streaming", "vision", radii.vision, requested.radius_vision),
         (
             "streaming",
             "generation",
             radii.generation,
-            configuration.radius_generation,
+            requested.radius_generation,
         ),
-        (
-            "streaming",
-            "unload",
-            radii.unload,
-            configuration.radius_unload,
-        ),
+        ("streaming", "unload", radii.unload, requested.radius_unload),
         (
             "streaming",
             "shadow_distance",
             radii.shadow_distance,
-            configuration.shadow_distance,
+            requested.shadow_distance,
         ),
         (
             "lighting",
             "path_tracing_radius",
             radii.path_tracing,
-            configuration.path_tracing_radius,
+            requested.path_tracing_radius,
         ),
-        (
-            "lod",
-            "radius_full",
-            radii.full,
-            configuration.lod_radius_full,
-        ),
+        ("lod", "radius_full", radii.full, requested.lod_radius_full),
         (
             "lod",
             "radius_coarse",
             radii.coarse,
-            configuration.lod_radius_coarse,
+            requested.lod_radius_coarse,
         ),
         (
             "lod",
             "radius_coarse_unload",
             radii.coarse_unload,
-            configuration.lod_radius_coarse_unload,
+            requested.lod_radius_coarse_unload,
         ),
     ];
     for (section, key, adjusted, current) in related {

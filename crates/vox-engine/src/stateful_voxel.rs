@@ -330,9 +330,9 @@ pub fn scan_chunk_block_prefabs(
     world: &mut World,
     chunk: ChunkCoordinate,
     assets: &VoxelAssets,
-) {
+) -> Vec<Entity> {
     if !assets.has_any_block_prefabs() {
-        return;
+        return Vec::new();
     }
     if world.contains_resource::<ScannedPrefabChunks>()
         && world
@@ -340,7 +340,7 @@ pub fn scan_chunk_block_prefabs(
             .chunks
             .contains(&chunk)
     {
-        return;
+        return Vec::new();
     }
     let _zone = vox_tracy::zone_span("ecs_chunk_prefab_scan");
     if world.contains_resource::<ScannedPrefabChunks>() {
@@ -381,11 +381,18 @@ pub fn scan_chunk_block_prefabs(
             }
         }
     }
+    let mut spawned = Vec::new();
     for (world_voxel, block_id) in found_voxels {
         if world.resource::<VoxelEntityIndex>().get(world_voxel).is_none() {
-            spawn_block_prefab_entity(world, world_voxel, block_id, assets.block_prefabs(block_id));
+            spawned.push(spawn_block_prefab_entity(
+                world,
+                world_voxel,
+                block_id,
+                assets.block_prefabs(block_id),
+            ));
         }
     }
+    spawned
 }
 
 pub fn spawn_or_hydrate_structure_entity(

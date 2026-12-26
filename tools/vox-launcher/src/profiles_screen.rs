@@ -14,6 +14,7 @@ use crate::app::{
     render_tab_switch,
 };
 use crate::dialogs::{Modal, ProfileMenu};
+use crate::profile_settings::AUTOMATIC_QUALITY_LABEL;
 use crate::runtime::PackStatus;
 
 const BUILD_ERROR_HEIGHT: f32 = 200.0;
@@ -188,7 +189,13 @@ impl LauncherApp {
         let quality = self
             .settings
             .saved()
-            .map(|configuration| preset_label(configuration.render_features.detect_preset()))
+            .map(|configuration| {
+                if configuration.quality_selected_by_player {
+                    preset_label(configuration.detect_quality_preset())
+                } else {
+                    AUTOMATIC_QUALITY_LABEL
+                }
+            })
             .unwrap_or("Indisponível");
         let mut inspector = div()
             .flex()

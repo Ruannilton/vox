@@ -7,14 +7,13 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: quando as outras tarefas liberarem o computador, integrar a `main`, compilar, corrigir e executar as validações de `GLN-01` a `GLN-15`
+- **Próximo passo**: quando as outras tarefas liberarem o computador, integrar o PR 4 se já estiver na `main`, compilar, corrigir e executar as validações de `GLN-01` a `GLN-15`
 - **Bloqueios e achados**:
   - Código de `GLN-01`..`GLN-15` escrito, sem compilar nem testar (pedido do Ruan). `GLN-17` tem o modelo e os custos de iluminação; faltam as demais medições. `GLN-16` não começou.
   - Primeira compilação: conferir os tipos das closures de `edit_profile` e `render_list_panel` e as chamadas DXGI de `video_memory.rs`.
-  - Ao integrar a branch de otimização, levar as mudanças de `crates/vox-engine/src/config.rs` para `crates/vox-config/src/config.rs` e catalogar as chaves novas em `catalog.rs`; ao integrar o PR 4, conferir `app_shell.rs`, `main.rs` e a versão do `.vpack`.
-  - Branch de iluminação: `claude/lighting-quality-levels` (ainda não enviada em 2026-12-26). Chaves novas a catalogar: `[lighting] render_scale` (50 a 100, padrão 100) e `gi_quality` (`full` ou `reduced`, padrão `full`); `[streaming] vision_limit` (0 = sem limite, ou 4 a 25) e `auto_fit_memory` (padrão `true`). Preset novo `HighGi` ("Alto + GI leve") em `quality_presets`, `preset_label` e `preset_values`; incluir os custos em `cost_table.json`.
-  - Na junção com a branch de iluminação, os métodos novos de `Config` usados pelo painel do jogo são `pub(crate)` e precisam virar `pub` em `vox-config`.
-  - Medições da thread de otimização para recalibrar `cost_table.json` (RTX 3050 Laptop, cena ao ar livre, ms de GPU por quadro em 720p / 1080p): Unlit 0,7 / 0,9; Baixo 1,1 / 1,6; Médio 1,7 / 2,8; Alto 3,1 / 5,8; Alto + GI leve 4,0 / 7,7; Ultra 6,0 / 12,2; Ultra com escala 75% 3,8 / 7,4; Ultra com `gi_quality=reduced` 4,9 / 9,7.
+  - `main` 0.1.113 (otimizações e níveis de iluminação) integrada sem compilar: `config.rs` em `vox-config`, chaves novas e `HighGi` no catálogo. As distâncias do catálogo leem `requested_distances`, não as efetivas.
+  - `cost_table.json` recalibrado pelos níveis medidos em 1080p; a divisão entre sombras, `restir_di` e luz indireta é estimada a partir deles. `render_scale` multiplica o custo pela fração de pixels.
+  - Ao integrar o PR 4, conferir `app_shell.rs`, `main.rs` e a versão do `.vpack`.
   - A releitura de mods e perfis ao voltar o foco roda na thread da interface; medir com bibliotecas grandes.
   - No Linux dá para validar `GLN-01`..`GLN-08` (exceto abrir o jogo) e os testes de `GLN-15`. As telas e o jogo exigem Windows.
 

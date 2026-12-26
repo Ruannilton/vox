@@ -2,8 +2,8 @@
   "reference": {
     "graphics_card": "NVIDIA GeForce RTX 3050 Laptop 4 GB",
     "processor": null,
-    "resolution": "1280x720",
-    "engine_version": "a9f84c3",
+    "resolution": "1920x1080",
+    "engine_version": "0.1.113",
     "frame_budget_milliseconds": 16.7
   },
   "thresholds": {
@@ -11,25 +11,34 @@
     "medium": 0.15
   },
   "graphics": {
-    "base_milliseconds": 0.95,
+    "base_milliseconds": 0.6,
+    "screen_scale": { "section": "lighting", "key": "render_scale" },
     "values": [
-      { "section": "lighting", "key": "mode", "value": "lit", "milliseconds": 0.3 },
-      { "section": "lighting", "key": "shadows", "value": "sun_only", "milliseconds": 0.6 },
-      { "section": "lighting", "key": "shadows", "value": "full", "milliseconds": 0.8 },
+      { "section": "lighting", "key": "mode", "value": "unlit", "milliseconds": 0.5 },
+      { "section": "lighting", "key": "mode", "value": "lit", "milliseconds": 1.0 },
+      { "section": "lighting", "key": "shadows", "value": "sun_only", "milliseconds": 1.42 },
+      { "section": "lighting", "key": "shadows", "value": "full", "milliseconds": 2.0 },
       { "section": "lighting", "key": "direct_mode", "value": "grid_direct", "milliseconds": 0.0 },
-      { "section": "lighting", "key": "direct_mode", "value": "restir_di", "milliseconds": 0.9 },
-      { "section": "lighting", "key": "gi_mode", "value": "surface_cache", "milliseconds": 1.2 },
-      { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt", "milliseconds": 2.8 },
+      { "section": "lighting", "key": "direct_mode", "value": "restir_di", "milliseconds": 2.2 },
+      { "section": "lighting", "key": "gi_mode", "value": "surface_cache", "milliseconds": 1.9 },
+      { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt", "milliseconds": 3.5 },
       {
         "section": "lighting",
         "key": "gi_bounce_shadows",
         "value": "true",
-        "milliseconds": 0.2,
+        "milliseconds": 0.4,
+        "only_when": { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt" }
+      },
+      {
+        "section": "lighting",
+        "key": "gi_quality",
+        "value": "full",
+        "milliseconds": 2.5,
         "only_when": { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt" }
       }
     ],
     "steps": [
-      { "section": "streaming", "key": "shadow_distance", "reference_value": 6, "milliseconds": 0.05 }
+      { "section": "streaming", "key": "shadow_distance", "reference_value": 6, "milliseconds": 0.11 }
     ]
   },
   "processor": null

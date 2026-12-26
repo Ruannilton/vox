@@ -342,7 +342,7 @@ Todo input (teclado/mouse/fechamento) e todo comando (`TeleportTo`, `LookAt`, `A
 | Fila | 4.096 eventos (anel); overflow descarta com contador + warning único |
 | Timestamp | `t = glfw.GetTime() − t0` (t0 no fim da init); dreno compartilha o `t` |
 | Replay | `--replay <jsonl>` (fatal pré-janela se inválido), cursor ordenado por `t`, `Wait` hold-until, skips contados, `--exit-after-replay` |
-| Flags | `--record <caminho>` / `--no-record` (default grava em `bin/events/`); `--full-teardown` força teardown Vulkan completo |
+| Flags | `--record <caminho>` / `--no-record` (default grava em `bin/events/`); `--full-teardown` força teardown Vulkan completo; `--validation` ativa a `VK_LAYER_KHRONOS_validation` (desligada por padrão) |
 | Validação | `tools/sim/events_check.py` — schema por tipo, `t` monotônico, exit 0/1 |
 
 ## 11. Tracy profiler (CPU zones) — VS-15
@@ -483,6 +483,28 @@ Na VS-21, o sampler único (caminhos asset e built-in) operava com `magFilter`/`
 ## 16. Deferred G-buffer e iluminação global por path tracing (VS-24, ADR-PT1)
 
 A saída do fragment deixou de ser a cor final: o pass principal escreve um **G-buffer MRT** de três targets e a iluminação é montada num **composite** fullscreen na swapchain. A GI de um rebatimento (céu, sol e emissivos) é calculada por **path tracing software em compute** sobre a hierarquia de ocupação da VS-23, com jitter temporal, acumulação temporal e denoise antes do composite. Spec: VS-24; ADR-PT1.
+
+### 16.0 Níveis gráficos (`lighting-quality-levels`)
+
+| Nível | Iluminação | `render_scale` | `shadow_distance` | `vision_limit` | 720p | 1080p |
+|---|---|---|---|---|---|---|
+| Unlit | sem luz | 75 | 4 | 10 | 0,7 ms | 0,9 ms |
+| Low | sem sombras, `grid_direct` | 100 | 4 | 10 | 1,1 ms | 1,6 ms |
+| Medium | sombra do sol, `grid_direct` | 100 | 4 | 12 | 1,7 ms | 2,8 ms |
+| High | sombras completas, `restir_di` | 100 | 6 | 0 | 3,1 ms | 5,8 ms |
+| HighGi | High + `surface_cache` | 100 | 6 | 0 | 4,0 ms | 7,7 ms |
+| Ultra | High + `wavefront_pt` | 100 | 6 | 0 | 6,0 ms | 12,2 ms |
+
+Tempo de GPU por quadro em RTX 3050 Laptop, visão 16, cena ao ar livre. Ultra com `render_scale = 75`: 3,8 e 7,4 ms. Ultra com `gi_quality = reduced`: 4,9 e 9,7 ms, com granulação visível em ambientes fechados.
+
+| Chave | Valores | Padrão | Efeito |
+|---|---|---|---|
+| `[lighting] render_scale` | 50 a 100 | 100 | Resolução interna do mundo, em % da janela; troca em jogo |
+| `[lighting] gi_quality` | `full`, `reduced` | `full` | Qualidade do path tracing; troca em jogo |
+| `[streaming] vision_limit` | 0 ou 4 a 25 | 0 | Teto das distâncias efetivas; vale na próxima abertura |
+| `[streaming] auto_fit_memory` | `true`, `false` | `true` | Reduz a distância quando a memória da placa não comporta a configuração |
+
+Primeira abertura, por memória device-local disponível: placa dedicada usa Unlit abaixo de 1,5 GiB, Low abaixo de 2,5, Medium abaixo de 3, High abaixo de 7, HighGi abaixo de 11 e Ultra a partir daí; placa integrada usa Unlit abaixo de 1,5 GiB e Low a partir daí.
 
 ### 16.1 G-buffer MRT e céu
 
@@ -643,7 +665,8 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Estrutura de um mod de worldgen**: coloque arquivos `.slang` em `mods/<id>/worldgen/` importando `worldgen_api` e implementando `IBiomeGenerator` e/ou `IWorldPipeline`.
 - **Manifesto (`mod.json`)**: campos opcionais `worldgen.pipeline` e `worldgen.default_biome_generator` (ordem de carga no `vox-pack` define prioridade).
 - **Biomas (`biomes/*.json`)**: campos opcionais `generator` (`"mod:StructName"`) e `custom_params` (array numérico `f32` exposto via BDA em `BiomeDefinition.custom_params_address`).
-- **Cache**: `bin/cache/worldgen/worldgen_<hash>.spv` é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.
+- **Compilação**: um `slangc -O1` por ponto de entrada (`worldgen_columns_2d`, `generate_voxels`, `lod_generate`, `probe_worldgen_columns`), em paralelo (`VOX_SHADER_DEBUG=1` usa `-g2 -O0`).
+- **Cache**: `bin/cache/worldgen/worldgen_<hash>_<ponto de entrada>.spv`; só o que falta é compilado, e o conjunto é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.
 
 
 ## Voxels Stateful (`stateful-voxels-ecs`, `.vpack` V6)

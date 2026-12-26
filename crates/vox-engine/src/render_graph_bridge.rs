@@ -92,6 +92,7 @@ pub const TELEMETRY_TAG_FLUID_BUILD_WQ: u32 = 44;
 pub const TELEMETRY_TAG_DRAW_FLUID: u32 = 45;
 pub const TELEMETRY_TAG_DRAW_COARSE_FLUID: u32 = 46;
 pub const TELEMETRY_TAG_FLUID_MICRO_PARTICLES: u32 = 47;
+pub const TELEMETRY_TAG_UPSCALE_SCENE: u32 = 48;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -121,7 +122,8 @@ pub struct WorldFrameInput<'a> {
     pub swapchain_image: vk::Image,
     pub swapchain_view: vk::ImageView,
     pub swapchain_format: vk::Format,
-    pub extent: vk::Extent2D,
+    pub swapchain_extent: vk::Extent2D,
+    pub render_extent: vk::Extent2D,
     pub camera_position: [f32; 3],
     pub view_projection: Mat4,
     pub snapshot: WorldSnapshotMeta,
@@ -152,7 +154,7 @@ impl RenderTargets {
             | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::TRANSFER_DST;
         let depth_buffer = [
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -160,7 +162,7 @@ impl RenderTargets {
                 depth_usage,
                 vk::ImageAspectFlags::DEPTH,
             )?,
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -173,7 +175,7 @@ impl RenderTargets {
             | vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::TRANSFER_DST;
         let guide_normal_block = [
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -181,7 +183,7 @@ impl RenderTargets {
                 gbuffer_usage,
                 vk::ImageAspectFlags::COLOR,
             )?,
-            GpuImage::create_2d(
+            GpuImage::create_screen_2d(
                 gpu,
                 width,
                 height,
@@ -190,7 +192,7 @@ impl RenderTargets {
                 vk::ImageAspectFlags::COLOR,
             )?,
         ];
-        let albedo_roughness = GpuImage::create_2d(
+        let albedo_roughness = GpuImage::create_screen_2d(
             gpu,
             width,
             height,
@@ -407,7 +409,7 @@ where
         input.torch_enabled,
         input.snapshot.light_grid_min,
         input.snapshot.publish_id > 0,
-        input.extent,
+        input.render_extent,
         input.tick,
         input.current_time_seconds,
         input.dynamic_voxel_lights,
@@ -418,7 +420,7 @@ where
         frame_slot,
         hiz_active,
         input.gpu.device_sampler_filter_minmax_supported,
-        input.extent,
+        input.render_extent,
     );
     let inv_view_projection = input.view_projection.inverse();
     let light_addresses = input.entity_light.light_addresses(input.gpu, frame_slot);
@@ -461,8 +463,8 @@ where
     let entity_light_state_bytes = (LIGHT_STATE_WORDS_PER_FRAME as u64) * (size_of::<u32>() as u64);
 
     let screen_extent = vk::Extent3D {
-        width: input.extent.width.max(1),
-        height: input.extent.height.max(1),
+        width: input.render_extent.width.max(1),
+        height: input.render_extent.height.max(1),
         depth: 1,
     };
     let hiz_extent = vk::Extent3D {
@@ -951,18 +953,41 @@ where
         0,
         0,
     );
+    let swapchain_extent = input.swapchain_extent;
     let mut swapchain = graph.import_image(
         "swapchain",
         input.swapchain_image,
         input.swapchain_view,
         input.swapchain_format,
-        screen_extent,
+        vk::Extent3D {
+            width: swapchain_extent.width.max(1),
+            height: swapchain_extent.height.max(1),
+            depth: 1,
+        },
         vk::ImageAspectFlags::COLOR,
         vk::ImageLayout::UNDEFINED,
         1,
         1,
         vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
     );
+    let scaled_output = input.render_extent != swapchain_extent;
+    let mut scene_target = if scaled_output {
+        graph.create_image(
+            "scene_color",
+            ImageDesc {
+                extent: screen_extent,
+                format: input.swapchain_format,
+                usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+                aspect: vk::ImageAspectFlags::COLOR,
+                mip_levels: 1,
+                array_layers: 1,
+            },
+            0,
+            0,
+        )
+    } else {
+        swapchain
+    };
 
     let gpu_ptr = input.gpu as *const GpuContext as usize;
     let voxel_gpu_ptr = input.voxel_gpu as *const VoxelGpu as usize;
@@ -970,7 +995,7 @@ where
     let entity_light_ptr = &*input.entity_light as *const VoxelEntityLight as usize;
     let rt_ptr = &*input.voxel_rt as *const VoxelRt as usize;
     let targets_ptr = input.render_targets as *const RenderTargets as usize;
-    let extent = input.extent;
+    let extent = input.render_extent;
     let edit_job_count = input.edit_job_count;
     let max_light_instances = input.config.max_light_instances;
     let dynamic_entity_count = input.entity_light.submitted_entity_count(frame_slot);
@@ -4189,9 +4214,9 @@ where
             false,
             TELEMETRY_TAG_COMPOSITE,
         );
-        swapchain = graph.attach_color(
+        scene_target = graph.attach_color(
             composite,
-            swapchain,
+            scene_target,
             vk::AttachmentLoadOp::CLEAR,
             vk::AttachmentStoreOp::STORE,
             vk::ClearValue {
@@ -4248,9 +4273,9 @@ where
     } else {
         let clear_world =
             graph.add_graphics_pass("clear_world", extent, None, false, TELEMETRY_TAG_NONE);
-        swapchain = graph.attach_color(
+        scene_target = graph.attach_color(
             clear_world,
-            swapchain,
+            scene_target,
             vk::AttachmentLoadOp::CLEAR,
             vk::AttachmentStoreOp::STORE,
             vk::ClearValue {
@@ -4262,9 +4287,34 @@ where
         );
     }
 
+    if scaled_output {
+        let scene_color = scene_target;
+        let swapchain_target = swapchain;
+        let upscale = graph.add_pass(
+            "upscale_scene",
+            QueueType::Graphics,
+            Some(Box::new(move |device, cmd, fg| {
+                record_upscale_blit(
+                    device,
+                    cmd,
+                    fg.get_vk_image(scene_color),
+                    extent,
+                    fg.get_vk_image(swapchain_target),
+                    swapchain_extent,
+                );
+            })),
+            false,
+            TELEMETRY_TAG_UPSCALE_SCENE,
+        );
+        let _ = graph.read(upscale, scene_color, ResourceUsage::TransferSrc);
+        swapchain = graph.write(upscale, swapchain, ResourceUsage::TransferDst);
+    } else {
+        swapchain = scene_target;
+    }
+
     let ui_pass = graph.add_graphics_pass(
         "ui_overlay",
-        extent,
+        swapchain_extent,
         Some(Box::new(move |device, cmd, _fg| {
             record_ui(device, cmd);
         })),
@@ -4356,7 +4406,7 @@ where
         input.voxel_gpu,
         input.config,
         frame_slot,
-        input.extent,
+        input.render_extent,
         input.tick,
         inv_view_projection,
         light_addresses,
@@ -5428,6 +5478,37 @@ fn record_translucent_pass(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn record_upscale_blit(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    source_image: vk::Image,
+    source_extent: vk::Extent2D,
+    destination_image: vk::Image,
+    destination_extent: vk::Extent2D,
+) {
+    let color_layer = vk::ImageSubresourceLayers::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .layer_count(1);
+    let corner = |extent: vk::Extent2D| vk::Offset3D {
+        x: extent.width as i32,
+        y: extent.height as i32,
+        z: 1,
+    };
+    let regions = [vk::ImageBlit2::default()
+        .src_subresource(color_layer)
+        .src_offsets([vk::Offset3D::default(), corner(source_extent)])
+        .dst_subresource(color_layer)
+        .dst_offsets([vk::Offset3D::default(), corner(destination_extent)])];
+    let blit_info = vk::BlitImageInfo2::default()
+        .src_image(source_image)
+        .src_image_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+        .dst_image(destination_image)
+        .dst_image_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .regions(&regions)
+        .filter(vk::Filter::LINEAR);
+    unsafe { device.cmd_blit_image2(command_buffer, &blit_info) };
+}
+
 fn record_composite_pass(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,

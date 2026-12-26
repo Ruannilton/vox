@@ -33,6 +33,7 @@ use crate::consumption::{
 };
 
 const CUSTOM_PRESET_VALUE: &str = "custom";
+pub(crate) const AUTOMATIC_QUALITY_LABEL: &str = "Automática";
 const SEGMENTED_MAXIMUM_OPTIONS: usize = 4;
 const CONTROL_COLUMN_WIDTH: f32 = 460.0;
 const SELECT_WIDTH: f32 = 240.0;
@@ -303,12 +304,18 @@ impl LauncherApp {
                 .child(
                     div().w(px(SELECT_WIDTH)).child(
                         Select::new(&self.settings.preset_select)
-                            .placeholder("Qualidade")
+                            .placeholder(AUTOMATIC_QUALITY_LABEL)
                             .search_placeholder("Pesquisar…")
                             .disabled(locked),
                     ),
                 ),
         );
+        if !loaded.saved.quality_selected_by_player {
+            content = content.child(render_note(
+                "Na primeira abertura, o jogo escolhe a qualidade pela sua placa. Escolher uma aqui desativa isso.",
+                studio_muted(),
+            ));
+        }
         content = content.child(self.render_setting_groups(SettingLevel::Basic, locked, cx));
 
         let record_events = self
@@ -384,6 +391,21 @@ impl LauncherApp {
                 memory_ratio(baseline.video_memory_bytes),
                 video_memory_difference(current.video_memory_bytes, baseline.video_memory_bytes),
             ));
+        let exceeds_memory =
+            memory_ratio(current.video_memory_bytes).is_some_and(|ratio| ratio > 1.0);
+        if exceeds_memory {
+            totals = totals.child(if configuration.auto_fit_memory {
+                render_note(
+                    "Passa da memória da sua placa: o jogo vai reduzir a distância para caber.",
+                    studio_accent(),
+                )
+            } else {
+                render_note(
+                    "Passa da memória da sua placa: o jogo não vai abrir assim.",
+                    studio_danger(),
+                )
+            });
+        }
         for (label, current_time, baseline_time) in [
             (
                 "Placa de vídeo",
@@ -669,10 +691,16 @@ impl LauncherApp {
             .parse::<usize>()
             .ok()
             .and_then(|index| quality_presets().get(index).copied());
-        if let Some(preset) = preset
-            && let Err(error) = self.write_profile_values(&preset_values(preset), window, cx)
-        {
-            self.report_error(error);
+        let values = preset
+            .zip(self.settings.saved())
+            .map(|(preset, saved)| preset_values(saved, preset));
+        match values {
+            Some(values) => {
+                if let Err(error) = self.write_profile_values(&values, window, cx) {
+                    self.report_error(error);
+                }
+            }
+            None => self.sync_setting_widgets(window, cx),
         }
         cx.notify();
     }
@@ -755,8 +783,9 @@ impl LauncherApp {
                 _ => {}
             }
         }
-        let preset = loaded.saved.render_features.detect_preset();
-        let selected = preset
+        let selected = loaded
+            .saved
+            .detect_quality_preset()
             .and_then(|preset| {
                 quality_presets()
                     .iter()
@@ -767,7 +796,10 @@ impl LauncherApp {
         sync_searchable_select(
             &self.settings.preset_select,
             None,
-            Some(&selected),
+            loaded
+                .saved
+                .quality_selected_by_player
+                .then_some(selected.as_str()),
             window,
             cx,
         );

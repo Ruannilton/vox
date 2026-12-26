@@ -43,8 +43,15 @@ pub struct CostThresholds {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct CostModel {
     pub base_milliseconds: f32,
+    pub screen_scale: Option<CostSetting>,
     pub values: Vec<ValueCost>,
     pub steps: Vec<StepCost>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CostSetting {
+    pub section: String,
+    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -233,6 +240,8 @@ fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
         ("lighting", "shadows" | "ao" | "direct_mode" | "gi_mode" | "max_jobs_per_frame") => {
             features.is_lit()
         }
+        ("lighting", "gi_quality") => features.gi_wavefront_restir_active(),
+        ("streaming", "auto_fit_memory") => false,
         ("lighting", "gi_bounce_shadows" | "path_tracing_radius") => features.gi_active(),
         ("lighting", "surface_cache_filter" | "surface_cache_ray_budget") => {
             features.gi_surface_cache_active()
@@ -247,13 +256,13 @@ fn has_effect(configuration: &Config, section: &str, key: &str) -> bool {
 }
 
 fn cheapest_value(configuration: &Config, descriptor: &SettingDescriptor) -> SettingValue {
+    let requested = &configuration.requested_distances;
     match (descriptor.section, descriptor.key) {
-        ("streaming", "generation") => SettingValue::Integer(configuration.radius_vision),
-        ("streaming", "unload") => SettingValue::Integer(configuration.radius_generation + 1),
-        ("lod", "radius_coarse") => SettingValue::Integer(configuration.lod_radius_full + 1),
-        ("lod", "radius_coarse_unload") => {
-            SettingValue::Integer(configuration.lod_radius_coarse + 1)
-        }
+        ("streaming", "vision_limit") => SettingValue::Integer(4),
+        ("streaming", "generation") => SettingValue::Integer(requested.radius_vision),
+        ("streaming", "unload") => SettingValue::Integer(requested.radius_generation + 1),
+        ("lod", "radius_coarse") => SettingValue::Integer(requested.lod_radius_full + 1),
+        ("lod", "radius_coarse_unload") => SettingValue::Integer(requested.lod_radius_coarse + 1),
         ("lighting", "path_tracing_radius") | ("textures", "max_mip_levels") => {
             SettingValue::Integer(1)
         }
@@ -273,7 +282,7 @@ fn cheapest_value(configuration: &Config, descriptor: &SettingDescriptor) -> Set
 }
 
 fn model_total(model: &CostModel, configuration: &Config) -> f32 {
-    let mut total = model.base_milliseconds;
+    let mut total = 0.0;
     for cost in &model.values {
         if has_effect(configuration, &cost.section, &cost.key)
             && setting_matches(configuration, &cost.section, &cost.key, &cost.value)
@@ -290,7 +299,18 @@ fn model_total(model: &CostModel, configuration: &Config) -> f32 {
             total += step.milliseconds * (current as f32 - step.reference_value as f32);
         }
     }
-    total.max(0.0)
+    (model.base_milliseconds + total * screen_pixel_fraction(model, configuration)).max(0.0)
+}
+
+fn screen_pixel_fraction(model: &CostModel, configuration: &Config) -> f32 {
+    let scale = model
+        .screen_scale
+        .as_ref()
+        .and_then(|setting| setting_value(configuration, &setting.section, &setting.key));
+    match scale {
+        Some(SettingValue::Integer(percent)) => (percent as f32 / 100.0).powi(2),
+        _ => 1.0,
+    }
 }
 
 fn model_measures(
@@ -302,6 +322,8 @@ fn model_measures(
         cost.section == descriptor.section
             && cost.key == descriptor.key
             && condition_holds(configuration, cost.only_when.as_ref())
+    }) || model.screen_scale.as_ref().is_some_and(|setting| {
+        setting.section == descriptor.section && setting.key == descriptor.key
     }) || model
         .steps
         .iter()
@@ -334,15 +356,16 @@ fn setting_value(configuration: &Config, section: &str, key: &str) -> Option<Set
 mod tests {
     use super::*;
     use crate::catalog::{preset_values, quality_presets};
+    use crate::config::RenderQualityPreset;
 
     #[test]
     fn resource_estimate_matches_the_measured_presets() {
         let base = Config::parse_from_str("[streaming]\nshadow_distance=6\n", "medicao")
             .expect("base valida");
-        let measured = [0.95f32, 1.25, 1.85, 2.95, 5.95];
+        let measured = [0.9f32, 1.6, 2.8, 5.8, 7.7, 12.2];
         for (preset, expected) in quality_presets().iter().zip(measured) {
             let configuration =
-                apply_values(&base, &preset_values(*preset)).expect("preset valido");
+                apply_values(&base, &preset_values(&base, *preset)).expect("preset valido");
             let estimate = estimate_resources(&configuration, default_cost_table());
             let graphics = estimate.graphics_milliseconds.expect("gpu medida");
             assert!(
@@ -354,6 +377,26 @@ mod tests {
                 configuration.provisioned_device_bytes
             );
             assert_eq!(estimate.processor_milliseconds, None);
+        }
+    }
+
+    #[test]
+    fn resource_estimate_matches_the_measured_ultra_variants() {
+        for (key, value, expected) in [
+            ("render_scale", "75", 7.4f32),
+            ("gi_quality", "reduced", 9.7),
+        ] {
+            let base = Config::parse_from_str("", "medicao").expect("base valida");
+            let mut values = preset_values(&base, RenderQualityPreset::Ultra);
+            values.push(("lighting", key, value.to_owned()));
+            let configuration = apply_values(&base, &values).expect("variante valida");
+            let graphics = estimate_resources(&configuration, default_cost_table())
+                .graphics_milliseconds
+                .expect("gpu medida");
+            assert!(
+                (graphics - expected).abs() <= expected * 0.05,
+                "{key}: {graphics} x {expected}"
+            );
         }
     }
 

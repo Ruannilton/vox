@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ash::vk::{self, Format};
-use tracing::error;
+use tracing::{error, info, warn};
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
 use vox_engine::gpu_crash_dump::GpuCrashDump;
@@ -53,6 +53,16 @@ impl EngineState {
 
         let gpu = Self::init_gpu(&window, &vox_app.config, &vox_app.cli, event_loop)?;
 
+        vox_app.config = Self::choose_first_launch_quality(
+            &gpu,
+            &vox_app.config,
+            &vox_app.config_path,
+            vox_app.cli.replay_path.is_some(),
+        );
+        vox_app.active_feature_signature = vox_app.config.render_features.topology_signature();
+
+        vox_app.config = Self::fit_config_to_memory(&gpu, &vox_app.config, event_loop)?;
+
         let gpu_crash_dump = Self::init_gpu_crash_dump(&gpu)?;
 
         let swapchain = Self::init_swapchain(&window, &gpu, event_loop)?;
@@ -70,11 +80,13 @@ impl EngineState {
 
         voxel_assets.release_upload_staging();
 
+        let render_extent = resolve_render_extent(&swapchain, vox_app.config.render_scale_percent);
+
         let voxel_hiz = Self::init_voxel_hiz(
             &gpu,
             &vox_app.config,
             &vox_app.shader_dir,
-            swapchain.extent,
+            render_extent,
             event_loop,
         )?;
 
@@ -82,14 +94,14 @@ impl EngineState {
             &gpu,
             &vox_app.config,
             &vox_app.shader_dir,
-            swapchain.extent,
+            render_extent,
             event_loop,
         )?;
 
         let voxel_rt = Self::init_voxel_rt(
             &gpu,
             &vox_app.shader_dir,
-            swapchain.extent,
+            render_extent,
             vox_app.config.render_features.gi_wavefront_restir_active(),
             event_loop,
         )?;
@@ -109,13 +121,14 @@ impl EngineState {
             event_loop,
         )?;
 
-        let render_targets = Self::init_render_targets(&gpu, swapchain.extent, event_loop)?;
+        let render_targets = Self::init_render_targets(&gpu, render_extent, event_loop)?;
 
         let transient_pool = TransientResourcePool::new(TransientPoolConfig {
             graphics_family: gpu.queues.graphics.family_index,
             compute_family: gpu.queues.compute.family_index,
             has_async_compute: gpu.queues.async_frame_graph_enabled,
             enable_buffer_device_address: gpu.device_buffer_device_address_supported,
+            memory_priority: gpu.screen_memory_priority(),
             on_vram_alloc: Some(|ptr, size| vox_tracy::vram_alloc(ptr, size as usize)),
             on_vram_free: Some(vox_tracy::vram_free),
         });
@@ -174,27 +187,69 @@ impl EngineState {
         cli: &CliOptions,
         event_loop: &ActiveEventLoop,
     ) -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
-        let gpu =
-            match GpuContext::create(window, config.frames_in_flight, cli.disable_async_compute) {
-                Ok(context) => Arc::new(context),
-                Err(err) => {
-                    error!("Falha ao inicializar Vulkan 1.4: {}", err);
-                    event_loop.exit();
-                    return Err(err.into());
-                }
-            };
+        let gpu = match GpuContext::create(
+            window,
+            config.frames_in_flight,
+            cli.disable_async_compute,
+            cli.validation,
+        ) {
+            Ok(context) => Arc::new(context),
+            Err(err) => {
+                error!("Falha ao inicializar Vulkan 1.4: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
 
         vox_tracy::tracing_startup();
 
-        let vram_budget = gpu.device_local_budget_bytes();
-        if let Err(err) =
-            config.validate_machine_budget(vram_budget, config.provisioned_device_bytes)
-        {
-            error!("Configuracao excede orcamento da maquina: {}", err);
-            event_loop.exit();
-            return Err(err.into());
-        }
         Ok(gpu)
+    }
+
+    fn choose_first_launch_quality(
+        gpu: &GpuContext,
+        config: &Config,
+        config_path: &Path,
+        replaying: bool,
+    ) -> Config {
+        let device_kind = gpu.device_kind();
+        let budget_bytes = gpu.device_local_budget_bytes();
+        match config.choose_first_launch_quality(device_kind, budget_bytes, replaying) {
+            Ok(Some((chosen, preset))) => {
+                info!(
+                    "Nivel grafico escolhido na primeira abertura: {:?} (placa {:?}, {} bytes device-local)",
+                    preset, device_kind, budget_bytes
+                );
+                if let Err(err) = chosen.save_render_features(config_path) {
+                    warn!(
+                        "Falha ao gravar o nivel grafico em {}: {}",
+                        config_path.display(),
+                        err
+                    );
+                }
+                chosen
+            }
+            Ok(None) => config.clone(),
+            Err(err) => {
+                warn!("Falha ao aplicar o nivel grafico recomendado: {}", err);
+                config.clone()
+            }
+        }
+    }
+
+    fn fit_config_to_memory(
+        gpu: &GpuContext,
+        config: &Config,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<Config, Box<dyn std::error::Error>> {
+        match config.fit_to_memory_budget(gpu.device_local_budget_bytes()) {
+            Ok(fitted) => Ok(fitted),
+            Err(err) => {
+                error!("Configuracao excede orcamento da maquina: {}", err);
+                event_loop.exit();
+                Err(err.into())
+            }
+        }
     }
 
     fn init_swapchain(
@@ -439,5 +494,41 @@ impl EngineState {
             }
         };
         Ok(assets)
+    }
+}
+
+pub(crate) fn resolve_render_extent(
+    swapchain: &SwapchainState,
+    render_scale_percent: u32,
+) -> vk::Extent2D {
+    if render_scale_percent < 100 && !swapchain.scaled_output_supported {
+        warn!(
+            "Superficie sem suporte a blit linear; render_scale={}% ignorado, usando 100%",
+            render_scale_percent
+        );
+    }
+    swapchain.render_extent(render_scale_percent)
+}
+
+pub(crate) fn recreate_render_resources(
+    gpu: &GpuContext,
+    render_extent: vk::Extent2D,
+    render_targets: &mut RenderTargets,
+    voxel_hiz: &mut VoxelHiZ,
+    entity_light: &mut VoxelEntityLight,
+    voxel_rt: &mut VoxelRt,
+) {
+    let command_buffer = gpu.frames[0].command_buffer;
+    if let Err(err) = render_targets.recreate(gpu, command_buffer, render_extent) {
+        error!("Falha ao recriar RenderTargets: {}", err);
+    }
+    if let Err(err) = voxel_hiz.recreate_pyramid(gpu, command_buffer, render_extent) {
+        error!("Falha ao recriar Hi-Z: {}", err);
+    }
+    if let Err(err) = entity_light.recreate_screen_buffers(gpu, command_buffer, render_extent) {
+        error!("Falha ao recriar buffers de luz: {}", err);
+    }
+    if let Err(err) = voxel_rt.recreate_history(gpu, command_buffer, render_extent) {
+        error!("Falha ao recriar historico de ray tracing: {}", err);
     }
 }

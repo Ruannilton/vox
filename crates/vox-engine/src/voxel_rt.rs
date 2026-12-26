@@ -4,7 +4,7 @@ use std::path::Path;
 use ash::vk;
 use glam::Mat4;
 
-use crate::config::Config;
+use crate::config::{Config, GiQuality, RenderFeatureSettings};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_gpu_pipelines::{create_compute_pipeline, load_shader_module};
 use crate::voxel_types::{CHUNK_SIZE, GiReservoir, RtGlobals};
@@ -19,6 +19,7 @@ const RT_FLAG_GI_ENABLED: u32 = 1 << 0;
 const RT_FLAG_DEBUG_VIEW_SHIFT: u32 = 1;
 const RT_FLAG_HISTORY_VALID: u32 = 1 << 3;
 const RT_FLAG_HISTORY_INDEX: u32 = 1 << 4;
+const RT_FLAG_GI_REDUCED: u32 = 1 << 5;
 
 pub struct VoxelRt {
     pub rt_shader_module: vk::ShaderModule,
@@ -206,10 +207,7 @@ impl VoxelRt {
         gi_reservoirs_temp_address: u64,
         surface_cache_globals_address: u64,
     ) {
-        let mut flags = 0u32;
-        if config.render_features.gi_active() {
-            flags |= RT_FLAG_GI_ENABLED;
-        }
+        let mut flags = gi_feature_flags(&config.render_features);
         flags |= (self.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT;
         if self.history_valid {
             flags |= RT_FLAG_HISTORY_VALID;
@@ -326,6 +324,17 @@ impl VoxelRt {
     }
 }
 
+fn gi_feature_flags(features: &RenderFeatureSettings) -> u32 {
+    let mut flags = 0u32;
+    if features.gi_active() {
+        flags |= RT_FLAG_GI_ENABLED;
+    }
+    if features.gi_wavefront_restir_active() && features.gi_quality == GiQuality::Reduced {
+        flags |= RT_FLAG_GI_REDUCED;
+    }
+    flags
+}
+
 fn create_gi_reservoir_buffers(
     gpu: &GpuContext,
     one_time_cmd: vk::CommandBuffer,
@@ -337,11 +346,34 @@ fn create_gi_reservoir_buffers(
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
         | vk::BufferUsageFlags::TRANSFER_DST;
-    let reservoirs_a = GpuBuffer::create(gpu, byte_size, usage)?;
-    let reservoirs_b = GpuBuffer::create(gpu, byte_size, usage)?;
+    let reservoirs_a = GpuBuffer::create_screen(gpu, byte_size, usage)?;
+    let reservoirs_b = GpuBuffer::create_screen(gpu, byte_size, usage)?;
     submit_one_time_graphics(gpu, one_time_cmd, |device, cmd| unsafe {
         device.cmd_fill_buffer(cmd, reservoirs_a.handle, 0, byte_size, 0);
         device.cmd_fill_buffer(cmd, reservoirs_b.handle, 0, byte_size, 0);
     })?;
     Ok((reservoirs_a, reservoirs_b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduced_gi_bit_follows_wavefront_quality() {
+        let mut features = RenderFeatureSettings::default();
+        assert_eq!(gi_feature_flags(&features), RT_FLAG_GI_ENABLED);
+        features.gi_quality = GiQuality::Reduced;
+        assert_eq!(
+            gi_feature_flags(&features),
+            RT_FLAG_GI_ENABLED | RT_FLAG_GI_REDUCED
+        );
+        features.gi_mode = crate::config::GiMode::SurfaceCacheGi;
+        assert_eq!(gi_feature_flags(&features), RT_FLAG_GI_ENABLED);
+        let other_bits = RT_FLAG_GI_ENABLED
+            | (3 << RT_FLAG_DEBUG_VIEW_SHIFT)
+            | RT_FLAG_HISTORY_VALID
+            | RT_FLAG_HISTORY_INDEX;
+        assert_eq!(RT_FLAG_GI_REDUCED & other_bits, 0);
+    }
 }
