@@ -36,6 +36,7 @@ pub struct VoxelEditRequest {
 
 pub struct MirrorChunkPage {
     pub coord: ChunkCoordinate,
+    pub generation: u32,
     pub edit_seq: u32,
     pub state: MirrorPageState,
     pub ring_slot: i32,
@@ -72,6 +73,7 @@ impl MirrorChunkPage {
     fn new_empty() -> Self {
         Self {
             coord: [0, 0, 0],
+            generation: 0,
             edit_seq: 0,
             state: MirrorPageState::PendingReadback,
             ring_slot: -1,
@@ -116,6 +118,7 @@ impl MirrorManager {
         let page_index = pool_index as usize;
         let page = &mut self.pool[page_index];
         page.coord = coord;
+        page.generation = page.generation.wrapping_add(1);
         page.edit_seq = 0;
         page.state = MirrorPageState::PendingReadback;
         page.ring_slot = -1;

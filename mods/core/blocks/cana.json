@@ -21,12 +21,24 @@
   },
   "support_rules": {
     "condition": {
-      "block_at_offset": [
-        0,
-        -1,
-        0
-      ],
-      "tag": "soil"
+      "any": [
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "tag": "soil"
+        },
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "block": "core:cana"
+        }
+      ]
     },
     "on_lost": "break"
   },

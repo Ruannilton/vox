@@ -12,6 +12,7 @@ pub mod ecs;
 pub mod event_handlers;
 pub mod events;
 pub mod flora_tickers;
+mod growth_clock;
 pub mod gameplay;
 pub mod gpu_crash_dump;
 pub mod gpu_perf_counters;

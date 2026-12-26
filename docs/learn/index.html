@@ -1246,7 +1246,7 @@
       <div class="header-top">
         <div class="brand-block">
           <h1>Vox Engine — Portal de Arquitetura, SDK e Guia de Modding</h1>
-          <p>Como a engine funciona, como criar mods e o que copiar para começar. Atualizado para a versão 0.1.124.</p>
+          <p>Como a engine funciona, como criar mods e o que copiar para começar. Atualizado para a versão 0.1.125.</p>
         </div>
 
         <div class="header-controls">
@@ -3256,16 +3256,16 @@ public struct CanyonBiomeGen : IBiomeGenerator {
                 <tr><td><code>vox:surface_flora_regen</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>base_tag</code>, <code>flora_block</code>, <code>radius</code>, <code>max_neighbors_in_radius</code></td><td>Regenera vegetação esparsa sobre solo exposto.</td></tr>
                 <tr><td><code>vox:structure_seed_dispersal</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>structure</code>, <code>sapling_block</code>, <code>min_radius</code>, <code>max_radius</code>, <code>min_spacing_tag?</code></td><td>Árvores/estruturas dispersam mudas ao redor respeitando espaçamento.</td></tr>
                 <tr><td><code>vox:structure_ambient_spawn</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>structure</code>, <code>mob_species</code>, <code>max_nearby</code></td><td>Gera fauna ambiente perto de estruturas específicas (ex.: ninhos).</td></tr>
-                <tr><td><code>vox:mob_ambient_trigger</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>energy_delta</code>, <code>hunger_delta</code></td><td>Dispara ajustes periódicos em mobs sorteados no chunk.</td></tr>
+                <tr><td><code>vox:mob_ambient_trigger</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>energy_delta</code>, <code>hunger_delta</code></td><td>Dispara ajustes periódicos em cada mob que combina com a regra.</td></tr>
                 <tr><td><code>vox:mob_environment_tick</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>hazard_block_tag</code>, <code>damage</code></td><td>Aplica efeito/dano ambiental a mobs sobre blocos perigosos.</td></tr>
-                <tr><td><code>vox:chunk_mob_spawner</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species</code>, <code>max_active</code>, <code>mean_interval_seconds</code></td><td>Spawna mobs aleatoriamente em chunks elegíveis respeitando limite ativo.</td></tr>
+                <tr><td><code>vox:chunk_mob_spawner</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species</code>, <code>max_active</code>, <code>mean_interval_seconds</code></td><td>Cria um mob por intervalo, em um ponto aberto perto do jogador, respeitando o limite ativo.</td></tr>
               </tbody>
             </table>
           </div>
 
-          <div class="callout is-amber">
-            <span class="callout-title">Estas regras precisam de um relógio próprio</span>
-            <p>Na versão 0.1.124, os relógios padrão de bloco, superfície e estrutura não disparam (<code>BLK-76</code>). Copie o arquivo <code>relogio_da_natureza.rs</code>, que está em <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 Vegetação</button>, para que os tickers em JSON funcionem.</p>
+          <div class="callout">
+            <span class="callout-title">O intervalo é o tempo médio em segundos</span>
+            <p>Nas regras em JSON, <code>mean_interval_seconds: 180.0</code> quer dizer que cada muda leva em média 180 segundos para virar árvore, perto do jogador e com qualquer quantidade de chunks carregados. Algumas crescem antes, outras depois. Veja <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 Vegetação</button> para escolher os valores.</p>
           </div>
 
           <div class="callout is-amber">
@@ -3318,7 +3318,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
   "texture": "core:moss_block",
   "tags": ["soil"],
   "random_tickers": [
-    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 0.05 }
+    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 30.0 }
   ]
 }</pre>
             </div>
@@ -4557,11 +4557,6 @@ cd .\bin
             <span class="callout-title">O Studio mostra erros nesses blocos?</span>
             <p>A validação do Studio só procura texturas dentro do próprio mod, então marca <code>core:...</code> como não encontrada (<code>BLK-74</code>). O <code>vox-pack</code> junta os dois mods e encontra todas.</p>
           </div>
-          <div class="callout is-amber">
-            <span class="callout-title">Para o cobre envelhecer</span>
-            <p>A receita do cobre usa um ticker. Junte a ela o <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">relógio da natureza</button>.</p>
-          </div>
-
           <p>Quer ir além? A <button type="button" class="page-link" onclick="goToPage('v4-mapa')">Visão 4</button> tem exemplos maiores, que combinam terreno, plantas, mobs e reações em cadeia.</p>
         </section>
 
@@ -4837,9 +4832,9 @@ export_mod!(init);</pre>
                 <tr><td>Bioma novo só com JSON</td><td><code>biomes/*.json</code> com camadas de ruído</td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · dunas e cerejeiras</button></td><td>O bioma aparece onde o clima combina</td></tr>
                 <tr><td>Camadas de rocha e cavernas</td><td>Gerador em <button type="button" class="glossary-link" data-term="slang">Slang</button></td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · serra listrada</button></td><td>A altura continua sendo uma por coluna</td></tr>
                 <tr><td>Marcos no mapa: arcos, torres, ruínas</td><td>Estrutura com script WASM</td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · arco de pedra</button></td><td>Até <code>max_extents</code> e 8.192 voxels no exemplo</td></tr>
-                <tr><td>Plantação que amadurece</td><td><code>vox:stage_transform</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · trigo</button></td><td>Exige o relógio da natureza</td></tr>
-                <tr><td>Floresta que se espalha</td><td>Muda + estrutura + dispersão</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · floresta viva</button></td><td>Exige o relógio da natureza</td></tr>
-                <tr><td>Cipó que cresce para baixo</td><td>Sistema ECS sobre sorteio de voxel</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · cipó</button></td><td>Exige o relógio da natureza</td></tr>
+                <tr><td>Plantação que amadurece</td><td><code>vox:stage_transform</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · trigo</button></td><td>Um bloco por estágio</td></tr>
+                <tr><td>Floresta que se espalha</td><td>Muda + estrutura + dispersão</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · floresta viva</button></td><td>A árvore precisa de um componente</td></tr>
+                <tr><td>Cipó que cresce para baixo</td><td>Sistema ECS sobre sorteio de voxel</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · cipó</button></td><td>Usa um relógio próprio</td></tr>
                 <tr><td>Árvore com formato próprio</td><td>Script WASM ou <code>tree_style</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · árvores</button></td><td>Oito estilos prontos no core</td></tr>
                 <tr><td>Predador e presa</td><td>Componente próprio + <code>MobBrainOverride</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · lobo e ovelha</button></td><td>Não há ação nativa de perseguir</td></tr>
                 <tr><td>Rebanho, enxame, companheiro</td><td>Consultas espaciais</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · grupos</button></td><td>Sem barra de vida do jogador</td></tr>
@@ -5292,27 +5287,38 @@ fn param(key: &amp;str, default_value: f32) -&gt; f32 {
       <article class="doc-page" id="page-v4-vegetacao">
         <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.3</span>
         <h2 class="page-title">Vegetação e Árvores Vivas</h2>
-        <p class="page-lede">Plantação, cipó, floresta que se espalha e árvores com formato próprio. Tudo começa com um relógio.</p>
+        <p class="page-lede">Plantação, cipó, floresta que se espalha e árvores com formato próprio. Tudo começa pelo tempo de crescimento.</p>
 
         <section class="section-block">
-          <h2>Antes de tudo: o relógio da natureza</h2>
-          <p>Plantas crescem por sorteio: a cada passo, o <button type="button" class="glossary-link" data-term="chunk-ticker">ChunkTicker</button> escolhe alguns voxels, e quem for sorteado pode crescer.</p>
+          <h2>Antes de tudo: o tempo da natureza</h2>
+          <p>Uma planta cresce por conta própria quando o JSON dela tem uma regra em <code>random_tickers</code>. O campo <code>mean_interval_seconds</code> diz quanto tempo isso leva, em média. Com <code>60.0</code>, cerca de 63% das plantas crescem no primeiro minuto e 95% em até três minutos.</p>
 
-          <div class="callout is-amber">
-            <span class="callout-title">Limitação atual da engine</span>
-            <p>O relógio padrão de blocos, superfície e estruturas não chega a disparar na versão 0.1.124 (<code>BLK-76</code>). Ele espera um tick múltiplo de 3, mas o sistema que o consulta só roda em ticks que não são. Por isso, nada que use <code>random_tickers</code> nesses três domínios cresce sozinho, nem no <code>core</code>.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th><code>mean_interval_seconds</code></th><th>O que você vê</th><th>Uso sugerido</th></tr></thead>
+              <tbody>
+                <tr><td><code>0</code></td><td>Dispara a cada visita, em até 1,5 segundo</td><td>Só para testar</td></tr>
+                <tr><td><code>15</code> a <code>30</code></td><td>Mudança visível enquanto você olha</td><td>Folhas que caem, musgo invasor</td></tr>
+                <tr><td><code>60</code> a <code>180</code></td><td>Muda enquanto você constrói ali perto</td><td>Trigo, mudas, cana</td></tr>
+                <tr><td><code>300</code> ou mais</td><td>Só se nota ao voltar depois</td><td>Cobre envelhecendo, flores no campo</td></tr>
+              </tbody>
+            </table>
           </div>
 
-          <p>A solução é registrar relógios próprios com <code>period_ticks: 1</code>. Este arquivo basta para fazer funcionar <strong>todas</strong> as regras em JSON desta página, inclusive as do <code>core</code> e de outros mods:</p>
+          <ul>
+            <li><strong>Onde vale:</strong> até 6 chunks do jogador. Plantas de um chunk que ficou longe recuperam o tempo perdido quando você volta, um estágio por vez.</li>
+            <li><strong>De quem é o tempo:</strong> em blocos, de cada bloco. Em regras de superfície, de cada coluna de solo. Em estruturas e mobs, de cada um deles. Em <code>vox:chunk_mob_spawner</code>, é o tempo entre um nascimento e outro.</li>
+            <li><strong>Limite:</strong> até 256 crescimentos por passo, 20 passos por segundo. Um campo enorme com intervalo muito curto cresce mais devagar que o pedido.</li>
+          </ul>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Estruturas precisam de um componente</span>
+            <p>A engine só aplica regras a estruturas que têm pelo menos um componente (<code>BLK-79</code>). Este arquivo registra um componente vazio, usado pela árvore da floresta desta página e pela colmeia da página <button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4</button>.</p>
+          </div>
 
           <div class="code-box">
-            <div class="code-head"><span>mods/meu_mod/ecs/relogio_da_natureza.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-            <pre>use vox_mod_sdk::{
-    App, ChunkTickerDesc, Component, Pod, TICKER_DOMAIN_STRUCTURE, TICKER_DOMAIN_SURFACE,
-    TICKER_DOMAIN_VOXEL_3D, Zeroable, export_mod, fnv1a_64_hash,
-};
-
-const RADIUS_IN_CHUNKS: u16 = 6;
+            <div class="code-head"><span>mods/meu_mod/ecs/estrutura_viva.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>use vox_mod_sdk::{App, Component, Pod, Zeroable, export_mod};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Component)]
@@ -5323,51 +5329,9 @@ pub struct LivingStructure {
 
 fn init(app: &amp;mut App) {
     app.register_component::&lt;LivingStructure&gt;();
-    app.register_chunk_ticker(clock(b"meu_mod:relogio_dos_blocos", TICKER_DOMAIN_VOXEL_3D, 256));
-    app.register_chunk_ticker(clock(b"meu_mod:relogio_da_superficie", TICKER_DOMAIN_SURFACE, 16));
-    app.register_chunk_ticker(clock(b"meu_mod:relogio_das_estruturas", TICKER_DOMAIN_STRUCTURE, 1));
-}
-
-fn clock(name: &amp;[u8], domain: u8, samples_per_chunk: u16) -&gt; ChunkTickerDesc {
-    ChunkTickerDesc {
-        ticker_id_hash: fnv1a_64_hash(name),
-        domain,
-        radius_chunks: RADIUS_IN_CHUNKS,
-        samples_per_chunk,
-        period_ticks: 1,
-        raw_probability: 1.0,
-        max_events_per_tick: 256,
-        ..Default::default()
-    }
 }
 
 export_mod!(init);</pre>
-          </div>
-
-          <p>O componente <code>meu_mod:estrutura_viva</code> não faz nada sozinho. Ele existe porque a engine só sorteia estruturas que têm pelo menos um componente.</p>
-
-          <strong>Como ajustar a velocidade.</strong> Com 256 sorteios por chunk e até 32 chunks carregados, cada bloco é visitado em média a cada 6,4 segundos. Com mais chunks, a visita demora mais, na mesma proporção. O campo <code>mean_interval_seconds</code> define a chance de a visita valer:
-
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th><code>mean_interval_seconds</code></th><th>Chance por visita</th><th>Uso sugerido</th></tr></thead>
-              <tbody>
-                <tr><td><code>0</code></td><td>100%</td><td>Testes e plantas rápidas</td></tr>
-                <tr><td><code>0.05</code></td><td>28%</td><td>Folhas que caem</td></tr>
-                <tr><td><code>0.5</code></td><td>3,3%</td><td>Flores e grama</td></tr>
-                <tr><td><code>10</code></td><td>0,17%</td><td>Sementes de árvore</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="callout is-amber">
-            <span class="callout-title">O nome engana</span>
-            <p>Apesar de se chamar intervalo médio em segundos, hoje o valor é descontado a cada visita, e não pelo tempo que passou (<code>BLK-77</code>). Ajuste testando, e não pela conta em segundos.</p>
-          </div>
-
-          <div class="callout">
-            <span class="callout-title">Planta que não cresce em um lugar específico</span>
-            <p>Se o chão termina exatamente no limite de um chunk (alturas múltiplas de 32), a planta fica sozinha no chunk de cima, que é tratado como vazio (<code>BLK-78</code>). Um bloco sólido qualquer nesse chunk resolve.</p>
           </div>
         </section>
 
@@ -5377,7 +5341,7 @@ export_mod!(init);</pre>
 
           <figure class="figure-card">
             <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-trigo.webp" alt="Três momentos do mesmo campo: brotos verdes, mistura de verde com dourado e campo quase todo dourado" width="1440" height="342" loading="lazy" decoding="async"></button>
-            <figcaption>Com intervalo zero, o campo amadurece em cerca de meio minuto (2.000 ticks a 60 por segundo).</figcaption>
+            <figcaption>Com 60 segundos por estágio, metade do campo amadurece em menos de 2 minutos e quase tudo em 4.</figcaption>
           </figure>
 
           <div class="code-box">
@@ -5404,7 +5368,7 @@ export_mod!(init);</pre>
     "on_lost": "break"
   },
   "random_tickers": [
-    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_medio", "mean_interval_seconds": 0.0 }
+    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_medio", "mean_interval_seconds": 60.0 }
   ]
 }</pre>
             </div>
@@ -5425,7 +5389,7 @@ export_mod!(init);</pre>
     "on_lost": "break"
   },
   "random_tickers": [
-    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_maduro", "mean_interval_seconds": 0.0 }
+    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_maduro", "mean_interval_seconds": 60.0 }
   ]
 }</pre>
             </div>
@@ -5483,7 +5447,7 @@ export_mod!(init);</pre>
 
         <section class="section-block">
           <h2>2. Cipó que cresce para baixo</h2>
-          <p>Nenhum ticker pronto cresce para baixo, então este exemplo escuta o sorteio direto. Quando um cipó é sorteado e há ar embaixo, ele desce um bloco, até 8. Se a folha que o segura sumir, ele cai um bloco por vez, porque cada queda avisa o vizinho de baixo.</p>
+          <p>Nenhum ticker pronto cresce para baixo, então este exemplo registra um relógio próprio com o <button type="button" class="glossary-link" data-term="chunk-ticker">ChunkTicker</button> e escuta o sorteio direto. Quando um cipó é sorteado e há ar embaixo, ele desce um bloco, até 8. Se a folha que o segura sumir, ele cai um bloco por vez, porque cada queda avisa o vizinho de baixo.</p>
 
           <figure class="figure-card">
             <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-cipos.webp" alt="Teto de folhas sobre dois troncos. No início só há pontas de cipó, depois eles descem quase até o chão" width="1254" height="530" loading="lazy" decoding="async"></button>
@@ -5498,12 +5462,24 @@ export_mod!(init);</pre>
             <div id="av-13" class="code-tab-panel is-active">
               <div class="code-head"><span>mods/meu_mod/ecs/cipo.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>use vox_mod_sdk::{
-    App, NeighborChangedMessage, Query, RandomVoxelTickMessage, Stage, export_mod, voxel,
+    App, ChunkTickerDesc, NeighborChangedMessage, Query, RandomVoxelTickMessage, Stage,
+    TICKER_DOMAIN_VOXEL_3D, export_mod, fnv1a_64_hash, voxel,
 };
 
 const MAX_LENGTH: i32 = 8;
+const SAMPLES_PER_CHUNK: u16 = 256;
 
 fn init(app: &amp;mut App) {
+    app.register_chunk_ticker(ChunkTickerDesc {
+        ticker_id_hash: fnv1a_64_hash(b"meu_mod:relogio_do_cipo"),
+        domain: TICKER_DOMAIN_VOXEL_3D,
+        radius_chunks: 6,
+        samples_per_chunk: SAMPLES_PER_CHUNK,
+        period_ticks: 3,
+        raw_probability: 1.0,
+        max_events_per_tick: 256,
+        ..Default::default()
+    });
     app.register_message::&lt;RandomVoxelTickMessage&gt;();
     app.register_message::&lt;NeighborChangedMessage&gt;();
 
@@ -5554,6 +5530,8 @@ export_mod!(init);</pre>
 }</pre>
             </div>
           </div>
+
+          <p>No sorteio direto não existe intervalo em segundos por bloco. O relógio sorteia 256 dos 32.768 voxels de cada chunk por visita, então cada cipó é sorteado em média a cada 6,4 segundos com até 32 chunks carregados, e mais devagar com mais chunks. Quando houver uma regra pronta em JSON para o que você quer, prefira a regra.</p>
         </section>
 
         <section class="section-block">
@@ -5562,7 +5540,7 @@ export_mod!(init);</pre>
 
           <figure class="figure-card">
             <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-floresta.webp" alt="Um campo vazio com uma muda, depois três árvores e por fim um bosque" width="2010" height="439" loading="lazy" decoding="async"></button>
-            <figcaption>Uma única muda, 10 minutos de jogo depois.</figcaption>
+            <figcaption>Uma única muda, cerca de 10 minutos de jogo depois.</figcaption>
           </figure>
 
           <div class="code-box">
@@ -5591,7 +5569,7 @@ export_mod!(init);</pre>
       "ticker": "vox:sapling_growth",
       "structure": "meu_mod:arvore_da_floresta",
       "replaceable_tag": "leaves",
-      "mean_interval_seconds": 0.0
+      "mean_interval_seconds": 60.0
     }
   ]
 }</pre>
@@ -5624,7 +5602,7 @@ export_mod!(init);</pre>
     "min_radius": 6,
     "max_radius": 14,
     "min_spacing_tag": "arvore",
-    "mean_interval_seconds": 10.0
+    "mean_interval_seconds": 60.0
   }
 }</pre>
             </div>
@@ -5894,7 +5872,7 @@ export_mod!(init);</pre>
   "mode": "patch",
   "tags": ["leaves", "inflamavel"],
   "random_tickers": [
-    { "ticker": "vox:leaf_decay", "log_tag": "log", "max_distance": 6, "mean_interval_seconds": 0.05 }
+    { "ticker": "vox:leaf_decay", "log_tag": "log", "max_distance": 6, "mean_interval_seconds": 20.0 }
   ]
 }</pre>
             </div>
@@ -5931,7 +5909,7 @@ export_mod!(init);</pre>
   "texture": "core:moss_block",
   "tags": ["soil"],
   "random_tickers": [
-    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 0.0 }
+    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 15.0 }
   ]
 }</pre>
             </div>
@@ -5955,7 +5933,7 @@ export_mod!(init);</pre>
             </div>
           </div>
 
-          <p>O trevo não tem ticker próprio. Quem o planta é a regra <code>random_tickers</code> da <button type="button" class="page-link" onclick="goToPage('v4-mobs')">ovelha</button>, que vale para qualquer bloco com a tag <code>edible_grass</code>.</p>
+          <p>O trevo não tem ticker próprio. Quem o planta é a regra <code>random_tickers</code> da <button type="button" class="page-link" onclick="goToPage('v4-mobs')">ovelha</button>, que vale para qualquer bloco com a tag <code>edible_grass</code>. Em regras de superfície o intervalo é de cada coluna de solo. Um chunk plano tem 1.024 colunas, então <code>1800.0</code> faz nascer um trevo a cada 2 segundos por chunk, até o limite de vizinhos.</p>
         </section>
       </article>
 
@@ -6034,7 +6012,7 @@ export_mod!(init);</pre>
     "flora_block": "meu_mod:trevo",
     "radius": 3,
     "max_neighbors_in_radius": 2,
-    "mean_interval_seconds": 0.5
+    "mean_interval_seconds": 1800.0
   },
   "components": {
     "vox:mob_perception": { "vision_radius": 14.0, "hearing_radius": 7.0, "block_scan_radius": 6, "fov_cos": -1.0, "require_los": 0 },
@@ -7559,9 +7537,9 @@ export_mod!(init);</pre>
         what: 'Código que decide a altura e o bloco de cada voxel de um bioma.',
         vox: 'Uma struct Slang que implementa IBiomeGenerator, com sample_height por coluna e sample_block por voxel. O bioma a escolhe no campo generator.',
         pages: ['v4-terreno', 'v2-worldgen'] },
-      { id: 'relogio-natureza', title: 'Relógio da Natureza', cat: 'Modding & ECS',
-        what: 'Nome dado neste guia ao mod que faz os sorteios de crescimento acontecerem.',
-        vox: 'Registra ChunkTickers próprios com period_ticks 1. É necessário na versão 0.1.124, porque os relógios padrão de bloco, superfície e estrutura não disparam (BLK-76).',
+      { id: 'intervalo-medio', title: 'Intervalo Médio (mean_interval_seconds)', cat: 'Modding & ECS',
+        what: 'Tempo médio, em segundos, até uma planta crescer ou uma regra disparar.',
+        vox: 'Vale para cada bloco, coluna de solo, estrutura ou mob até 6 chunks do jogador. O sorteio usa o tempo que passou desde a última visita ao chunk, então não depende de quantos chunks estão carregados.',
         pages: ['v4-vegetacao', 'v2-suite'] }
     ];
 
