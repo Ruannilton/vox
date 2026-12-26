@@ -7,8 +7,9 @@ use vox_desktop_ui::theme::{
     CONTROL_HEIGHT, studio_accent, studio_danger, studio_muted, studio_ok,
 };
 use vox_launcher_core::{
-    GameContentVerifier, GameLaunchOptions, GameSession, GameStatus, PackState, StudioRequest,
-    WorldStore, build_pack, pack_state, profile_problems, resolve_load_order, start_studio,
+    GameContentVerifier, GameLaunchOptions, GameSession, GameStatus, LauncherError, PackState,
+    StudioRequest, WorldLocation, WorldStore, build_pack, pack_state, profile_problems,
+    resolve_load_order, start_studio,
 };
 
 use crate::app::LauncherApp;
@@ -67,6 +68,20 @@ impl LauncherApp {
         self.session.as_ref().map(GameSession::slug) == Some(slug)
     }
 
+    pub(crate) fn lock_reason(&self, slug: &str) -> Option<&'static str> {
+        if self.is_running(slug) {
+            Some("O jogo está aberto: feche-o para alterar este perfil.")
+        } else if self.moving_worlds.is_some() {
+            Some("Aguarde a mudança dos mundos terminar.")
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn is_profile_locked(&self, slug: &str) -> bool {
+        self.lock_reason(slug).is_some()
+    }
+
     pub(crate) fn is_building(&self, slug: &str) -> bool {
         self.building.as_deref() == Some(slug)
     }
@@ -96,6 +111,7 @@ impl LauncherApp {
 
     pub(crate) fn can_build(&self) -> bool {
         self.building.is_none()
+            && self.moving_worlds.is_none()
             && self
                 .selected_profile
                 .as_deref()
@@ -147,12 +163,20 @@ impl LauncherApp {
     }
 
     fn play_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.is_some() || self.building.is_some() {
+        if !self.can_start_game() {
             return;
         }
         let Some(slug) = self.selected_profile.clone() else {
             return;
         };
+        if let Some(location) = self.world_location(&slug)
+            && location.is_missing()
+        {
+            let path = location.directory().to_path_buf();
+            self.report_error(LauncherError::SavesDirectoryMissing { path }.to_string());
+            cx.notify();
+            return;
+        }
         self.refresh_worlds();
         match self.play_decision_of(&slug) {
             Some(PlayDecision::CreateWorld) => self.open_new_world(true, window, cx),
@@ -182,7 +206,7 @@ impl LauncherApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.session.is_some() || self.building.is_some() {
+        if !self.can_start_game() {
             return;
         }
         self.select_world(&slug, &world);
@@ -198,6 +222,10 @@ impl LauncherApp {
         cx.notify();
     }
 
+    fn can_start_game(&self) -> bool {
+        self.session.is_none() && self.building.is_none() && self.moving_worlds.is_none()
+    }
+
     fn start_build(
         &mut self,
         slug: String,
@@ -209,6 +237,9 @@ impl LauncherApp {
             return;
         };
         let name = stored.profile.name.clone();
+        let verifier = GameContentVerifier {
+            build: stored.profile.launch.build,
+        };
         let Ok(mods) = resolve_load_order(&stored.profile, &self.library) else {
             return;
         };
@@ -221,8 +252,7 @@ impl LauncherApp {
         let paths = self.paths.clone();
         let build_slug = slug.clone();
         let task = cx.background_executor().spawn(async move {
-            build_pack(&paths, &build_slug, &mods, &GameContentVerifier)
-                .map_err(|error| error.to_string())
+            build_pack(&paths, &build_slug, &mods, &verifier).map_err(|error| error.to_string())
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -277,7 +307,8 @@ impl LauncherApp {
         let Some(stored) = self.store.find(slug) else {
             return;
         };
-        let recorded = WorldStore::load(&self.paths, slug).and_then(|worlds| {
+        let location = WorldLocation::new(&self.paths, stored);
+        let recorded = WorldStore::load(&location).and_then(|worlds| {
             let mods = resolve_load_order(&stored.profile, &self.library).unwrap_or_default();
             if mods.is_empty() {
                 return Ok(());
@@ -290,7 +321,8 @@ impl LauncherApp {
             return;
         }
         let options = GameLaunchOptions {
-            slug: slug.to_string(),
+            worlds: location,
+            launch: stored.profile.launch.clone(),
             record_events: stored.profile.record_events,
             world: Some(world),
         };

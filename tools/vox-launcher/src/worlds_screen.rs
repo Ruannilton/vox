@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -8,11 +9,14 @@ use vox_desktop_ui::theme::{
     studio_danger, studio_muted, studio_selection_bg, studio_surface,
 };
 use vox_launcher_core::{
-    InstalledMod, ModDifference, ModDifferenceKind, StoredWorld, SystemTrash, WorldStore,
-    compare_mods, resolve_load_order,
+    InstalledMod, ModDifference, ModDifferenceKind, MovedWorld, StoredWorld, SystemTrash,
+    WorldLocation, WorldStore, compare_mods, move_worlds, resolve_load_order,
+    resolve_saves_directory,
 };
 
-use crate::app::{LauncherApp, TEXT_SMALL, counted, render_note};
+use crate::app::{
+    LauncherApp, MONOSPACE_FONT, TEXT_SMALL, counted, render_note, render_section_title,
+};
 use crate::dialogs::Modal;
 
 const MENU_WIDTH: f32 = 160.0;
@@ -65,10 +69,10 @@ impl LauncherApp {
         let Some(slug) = self.selected_profile.clone() else {
             return;
         };
-        if self.store.find(&slug).is_none() {
+        let Some(location) = self.world_location(&slug) else {
             return;
-        }
-        match WorldStore::load(&self.paths, &slug) {
+        };
+        match WorldStore::load(&location) {
             Ok(store) => {
                 let mods = self.profile_load_order(&slug);
                 self.world_rows = world_rows(&store, mods.as_deref(), local_time);
@@ -81,6 +85,64 @@ impl LauncherApp {
             }
             Err(error) => self.report_error(error.to_string()),
         }
+    }
+
+    pub(crate) fn world_location(&self, slug: &str) -> Option<WorldLocation> {
+        self.store
+            .find(slug)
+            .map(|stored| WorldLocation::new(&self.paths, stored))
+    }
+
+    pub(crate) fn keep_worlds(
+        &mut self,
+        slug: &str,
+        saves_directory: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.world_location(slug) else {
+            return;
+        };
+        let message = format!(
+            "Pasta alterada. Os mundos continuam em '{}'.",
+            current.directory().display()
+        );
+        self.edit_profile(slug, window, cx, |stored, _| {
+            stored.profile.saves_directory = saves_directory;
+            Some(message)
+        });
+    }
+
+    pub(crate) fn start_moving_worlds(
+        &mut self,
+        slug: String,
+        saves_directory: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reason) = self.folder_change_block(&slug) {
+            self.report_error(reason);
+            return;
+        }
+        let Some(location) = self.world_location(&slug) else {
+            return;
+        };
+        let destination = saves_directory
+            .clone()
+            .unwrap_or_else(|| self.paths.profile_saves_directory(&slug));
+        self.moving_worlds = Some(slug.clone());
+        self.report_info("Movendo os mundos…");
+        let task = cx.background_executor().spawn(async move {
+            move_worlds(&location, &destination).map_err(|error| error.to_string())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_moving_worlds(&slug, saves_directory, result, window, cx);
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(crate) fn selected_world(&self) -> Option<String> {
@@ -148,8 +210,15 @@ impl LauncherApp {
             self.report_error("Resolva os problemas do perfil antes de criar um mundo.");
             return;
         };
-        let created = WorldStore::load(&self.paths, &slug)
-            .and_then(|mut store| store.create(&name, &seed, &mods));
+        if let Some(reason) = self.moving_worlds_block() {
+            self.report_error(reason);
+            return;
+        }
+        let Some(location) = self.world_location(&slug) else {
+            return;
+        };
+        let created =
+            WorldStore::load(&location).and_then(|mut store| store.create(&name, &seed, &mods));
         match created {
             Ok(folder) => {
                 self.select_world(&slug, &folder);
@@ -171,8 +240,15 @@ impl LauncherApp {
             self.report_error("Feche o jogo para apagar este mundo.");
             return;
         }
-        let result = WorldStore::load(&self.paths, slug)
-            .and_then(|mut store| store.delete(folder, &SystemTrash));
+        if let Some(reason) = self.moving_worlds_block() {
+            self.report_error(reason);
+            return;
+        }
+        let Some(location) = self.world_location(slug) else {
+            return;
+        };
+        let result =
+            WorldStore::load(&location).and_then(|mut store| store.delete(folder, &SystemTrash));
         match result {
             Ok(()) => {
                 self.preferences
@@ -190,14 +266,32 @@ impl LauncherApp {
         Button::new("new-world")
             .label("Novo mundo…")
             .h(px(CONTROL_HEIGHT))
-            .disabled(self.profile_load_order(slug).is_none())
+            .disabled(
+                self.moving_worlds.is_some()
+                    || self.profile_load_order(slug).is_none()
+                    || self
+                        .world_location(slug)
+                        .is_some_and(|location| location.is_missing()),
+            )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_new_world(false, window, cx);
             }))
     }
 
     pub(crate) fn render_profile_worlds(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().flex().flex_col().gap(px(SPACE_2));
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_2))
+            .child(self.render_saves_directory(cx));
+        if self
+            .selected_profile
+            .as_deref()
+            .and_then(|slug| self.world_location(slug))
+            .is_some_and(|location| location.is_missing())
+        {
+            return list.into_any_element();
+        }
         if self.world_rows.is_empty() {
             return list
                 .child(render_note(
@@ -243,8 +337,12 @@ impl LauncherApp {
                 Button::new("world-menu-delete")
                     .ghost()
                     .label("Apagar")
-                    .text_color(if open { studio_muted() } else { studio_danger() })
-                    .disabled(open)
+                    .text_color(if open {
+                        studio_muted()
+                    } else {
+                        studio_danger()
+                    })
+                    .disabled(open || self.moving_worlds.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.world_menu = None;
                         if let Some(slug) = this.selected_profile.clone() {
@@ -272,6 +370,213 @@ impl LauncherApp {
             .into_any_element()
     }
 
+    fn moving_worlds_block(&self) -> Option<&'static str> {
+        self.moving_worlds
+            .is_some()
+            .then_some("Aguarde a mudança dos mundos terminar.")
+    }
+
+    fn folder_change_block(&self, slug: &str) -> Option<&'static str> {
+        self.lock_reason(slug).or_else(|| {
+            self.building
+                .is_some()
+                .then_some("Aguarde a montagem do pacote terminar.")
+        })
+    }
+
+    fn profiles_sharing_folder(&self, slug: &str) -> Vec<String> {
+        let Some(directory) = self
+            .store
+            .find(slug)
+            .and_then(|stored| stored.profile.saves_directory.as_ref())
+        else {
+            return Vec::new();
+        };
+        self.store
+            .profiles()
+            .iter()
+            .filter(|other| other.slug != slug)
+            .filter(|other| other.profile.saves_directory.as_ref() == Some(directory))
+            .map(|other| other.profile.name.clone())
+            .collect()
+    }
+
+    fn choose_saves_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slug) = self.selected_profile.clone() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(handle) = rfd::AsyncFileDialog::new().pick_folder().await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.request_saves_directory(&slug, handle.path(), window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn request_saves_directory(
+        &mut self,
+        slug: &str,
+        chosen: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reason) = self.folder_change_block(slug) {
+            self.report_error(reason);
+            cx.notify();
+            return;
+        }
+        let saves_directory = match resolve_saves_directory(&self.paths, slug, chosen) {
+            Ok(saves_directory) => saves_directory,
+            Err(error) => {
+                self.report_error(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let Some(stored) = self.store.find(slug) else {
+            return;
+        };
+        if stored.profile.saves_directory == saves_directory {
+            return;
+        }
+        let location = WorldLocation::new(&self.paths, stored);
+        let worlds = WorldStore::load(&location).map_or(0, |store| store.len());
+        if worlds == 0 {
+            self.edit_profile(slug, window, cx, |stored, _| {
+                stored.profile.saves_directory = saves_directory;
+                Some("Pasta dos mundos alterada.".to_string())
+            });
+            return;
+        }
+        self.profile_menu = None;
+        self.world_menu = None;
+        self.modal = Some(Modal::MoveWorlds {
+            slug: slug.to_string(),
+            destination: saves_directory
+                .clone()
+                .unwrap_or_else(|| self.paths.profile_saves_directory(slug)),
+            saves_directory,
+            current: location.directory().to_path_buf(),
+            worlds,
+            shared_with: self.profiles_sharing_folder(slug),
+        });
+        cx.notify();
+    }
+
+    fn finish_moving_worlds(
+        &mut self,
+        slug: &str,
+        saves_directory: Option<PathBuf>,
+        result: Result<Vec<MovedWorld>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.moving_worlds = None;
+        match result {
+            Ok(moved) => {
+                if let Some(remembered) = self.preferences.last_worlds.get_mut(slug)
+                    && let Some(world) = moved.iter().find(|world| world.old_folder == *remembered)
+                {
+                    remembered.clone_from(&world.new_folder);
+                    self.save_preferences();
+                }
+                if let Some(mut stored) = self.store.find(slug).cloned() {
+                    stored.profile.saves_directory = saves_directory;
+                    let destination = WorldLocation::new(&self.paths, &stored);
+                    match self.store.save(&self.paths, &stored) {
+                        Ok(()) => self.report_info(format!(
+                            "Mundos movidos para '{}'.",
+                            destination.directory().display()
+                        )),
+                        Err(error) => self.report_error(format!(
+                            "Os mundos foram movidos para '{}', mas o perfil não foi salvo: {error}",
+                            destination.directory().display()
+                        )),
+                    }
+                }
+            }
+            Err(error) => self.report_error(error),
+        }
+        self.refresh_profile(window, cx);
+        cx.notify();
+    }
+
+    fn render_saves_directory(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((slug, location)) = self
+            .selected_profile
+            .as_deref()
+            .and_then(|slug| Some((slug, self.world_location(slug)?)))
+        else {
+            return div().into_any_element();
+        };
+        let blocked = self.folder_change_block(slug).is_some();
+        let mut actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SPACE_2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONOSPACE_FONT)
+                    .text_size(px(TEXT_SMALL))
+                    .child(location.directory().display().to_string()),
+            )
+            .child(
+                Button::new("change-saves-directory")
+                    .label("Alterar…")
+                    .h(px(CONTROL_HEIGHT))
+                    .disabled(blocked)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choose_saves_directory(window, cx);
+                    })),
+            );
+        if location.is_custom() {
+            actions = actions.child(
+                Button::new("reset-saves-directory")
+                    .label("Usar a pasta do perfil")
+                    .h(px(CONTROL_HEIGHT))
+                    .disabled(blocked)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(slug) = this.selected_profile.clone() {
+                            let folder = this.paths.profile_saves_directory(&slug);
+                            this.request_saves_directory(&slug, &folder, window, cx);
+                        }
+                    })),
+            );
+        }
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_1))
+            .pb(px(SPACE_2))
+            .border_b_1()
+            .border_color(studio_border())
+            .child(render_section_title("Pasta dos mundos"))
+            .child(actions);
+        if location.is_missing() {
+            section = section.child(render_note(
+                "A pasta escolhida não foi encontrada. Reconecte o disco ou escolha outra pasta.",
+                studio_danger(),
+            ));
+        }
+        let shared_with = self.profiles_sharing_folder(slug);
+        if !shared_with.is_empty() {
+            section = section.child(render_note(
+                format!(
+                    "Pasta também usada por: {}. Os mundos são compartilhados.",
+                    shared_with.join(", ")
+                ),
+                studio_accent(),
+            ));
+        }
+        section.into_any_element()
+    }
+
     fn running_world(&self, slug: &str) -> Option<String> {
         self.session
             .as_ref()
@@ -280,17 +585,26 @@ impl LauncherApp {
     }
 }
 
-pub(crate) fn delete_profile_message(name: &str, worlds: usize) -> String {
-    let worlds = match worlds {
-        0 => "Ele não tem mundos.".to_string(),
-        1 => "1 mundo será apagado junto.".to_string(),
-        count => format!(
-            "{} serão apagados junto.",
+pub(crate) fn delete_profile_message(
+    name: &str,
+    worlds: usize,
+    chosen_directory: Option<&Path>,
+) -> String {
+    let worlds = match (worlds, chosen_directory) {
+        (0, None) => "Ele não tem mundos.".to_string(),
+        (0, Some(_)) => String::new(),
+        (1, _) => "1 mundo da pasta do perfil será apagado junto.".to_string(),
+        (count, _) => format!(
+            "{} da pasta do perfil serão apagados junto.",
             counted(count, "mundo", "mundos")
         ),
     };
+    let kept = chosen_directory.map_or_else(String::new, |directory| {
+        format!(" Os mundos em '{}' não são apagados.", directory.display())
+    });
+    let separator = if worlds.is_empty() { "" } else { " " };
     format!(
-        "Excluir o perfil '{name}', com suas configurações e seu pacote? {worlds} A pasta vai para a Lixeira do Windows."
+        "Excluir o perfil '{name}', com suas configurações e seu pacote?{separator}{worlds}{kept} A pasta do perfil vai para a Lixeira do Windows."
     )
 }
 
@@ -542,11 +856,11 @@ fn local_time(_unix_seconds: u64) -> Option<CivilTime> {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use vox_launcher_core::{
-        InstalledMod, LauncherPaths, ModVersionKey, SavedMod, StoredWorld, WorldManifest,
-        WorldStore,
+        InstalledMod, LauncherPaths, ModVersionKey, SavedMod, StoredWorld, WorldLocation,
+        WorldManifest, WorldStore,
     };
 
     use super::{
@@ -617,12 +931,13 @@ mod tests {
     fn launcher_worlds_screen_rows_describe_each_world() {
         let root = TemporaryRoot::new("rows");
         let paths = LauncherPaths::new(root.0.clone());
-        let mut store = WorldStore::load(&paths, "teste").expect("listar");
+        let location = WorldLocation::profile_default(&paths, "teste");
+        let mut store = WorldStore::load(&location).expect("listar");
         store
             .create("Ilha", "48213", &[installed("core", "1.0.0")])
             .expect("criar");
-        fs::create_dir_all(paths.world_directory("teste", "quebrado")).expect("criar pasta");
-        let store = WorldStore::load(&paths, "teste").expect("listar");
+        fs::create_dir_all(location.world_directory("quebrado")).expect("criar pasta");
+        let store = WorldStore::load(&location).expect("listar");
         let rows = world_rows(&store, Some(&[installed("novo", "2.0.0")]), |_| None);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].name, "Ilha");
@@ -696,10 +1011,13 @@ mod tests {
             minute: 5,
         };
         assert_eq!(format_date(time), "06/12/2026 09:05");
-        assert!(delete_profile_message("Um", 0).contains("não tem mundos"));
-        assert!(delete_profile_message("Um", 1).contains("1 mundo será"));
-        assert!(delete_profile_message("Um", 3).contains("3 mundos serão"));
-        assert!(delete_profile_message("Um", 3).contains("Lixeira"));
+        assert!(delete_profile_message("Um", 0, None).contains("não tem mundos"));
+        assert!(delete_profile_message("Um", 1, None).contains("1 mundo da pasta"));
+        assert!(delete_profile_message("Um", 3, None).contains("3 mundos da pasta"));
+        assert!(delete_profile_message("Um", 3, None).contains("Lixeira"));
+        let kept = delete_profile_message("Um", 0, Some(Path::new("escolhida")));
+        assert!(kept.contains("'escolhida' não são apagados"));
+        assert!(!kept.contains("não tem mundos"));
         assert!(delete_world_message("Ilha").contains("'Ilha'"));
     }
 

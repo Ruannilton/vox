@@ -74,9 +74,7 @@ impl PackVerifier for GameContentVerifier {
             .arg(paths.profile_config(slug))
             .arg("--pack")
             .arg(pack);
-        let output = command
-            .output()
-            .map_err(io_error(&executable))?;
+        let output = command.output().map_err(io_error(&executable))?;
         if output.status.success() {
             Ok(())
         } else {

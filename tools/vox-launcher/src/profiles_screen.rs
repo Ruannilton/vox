@@ -8,6 +8,7 @@ use vox_desktop_ui::theme::{
     CONTROL_HEIGHT, SPACE_2, SPACE_3, SPACE_4, studio_border, studio_danger, studio_muted,
     studio_text,
 };
+use vox_launcher_core::GameBuild;
 
 use crate::app::{
     LauncherApp, ProfileTab, TEXT_SMALL, counted, render_note, render_property,
@@ -141,9 +142,16 @@ impl LauncherApp {
             ProfileTab::Settings => Button::new("restore-settings")
                 .label("Restaurar padrão")
                 .h(px(CONTROL_HEIGHT))
-                .disabled(self.is_running(slug))
+                .disabled(self.is_profile_locked(slug))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.restore_default_settings(window, cx);
+                })),
+            ProfileTab::Launch => Button::new("restore-launch")
+                .label("Restaurar padrão")
+                .h(px(CONTROL_HEIGHT))
+                .disabled(self.is_profile_locked(slug))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.restore_default_launch(window, cx);
                 })),
         };
         let toolbar = render_workspace_toolbar(
@@ -162,6 +170,7 @@ impl LauncherApp {
             ProfileTab::Worlds => self.render_profile_worlds(cx),
             ProfileTab::Mods => self.render_profile_mods(cx),
             ProfileTab::Settings => self.render_profile_settings(cx),
+            ProfileTab::Launch => self.render_profile_launch(cx),
         };
         div()
             .flex()
@@ -214,6 +223,14 @@ impl LauncherApp {
                 studio_text(),
             ))
             .child(render_property("Qualidade", quality, studio_text()))
+            .child(render_property(
+                "Build",
+                match stored.profile.launch.build {
+                    GameBuild::Standard => "Padrão",
+                    GameBuild::Debug => "Debug",
+                },
+                studio_text(),
+            ))
             .child(render_property(
                 "Pacote",
                 self.pack_status.label(),

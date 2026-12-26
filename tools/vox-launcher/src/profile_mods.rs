@@ -48,6 +48,7 @@ impl LauncherApp {
             }
         }
         self.refresh_worlds();
+        self.sync_launch_inputs(window, cx);
         self.sync_version_selects(window, cx);
     }
 
@@ -58,8 +59,8 @@ impl LauncherApp {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut StoredProfile, &ModLibrary) -> Option<String>,
     ) {
-        if self.is_running(slug) {
-            self.report_error("Feche o jogo para alterar este perfil.");
+        if let Some(reason) = self.lock_reason(slug) {
+            self.report_error(reason);
             cx.notify();
             return;
         }
@@ -166,7 +167,7 @@ impl LauncherApp {
         let locked_profile = self
             .selected_profile
             .as_deref()
-            .is_some_and(|slug| self.is_running(slug));
+            .is_some_and(|slug| self.is_profile_locked(slug));
         let version_missing = !row.versions.contains(&row.selected_version);
         let identifier = row.id.clone();
         let checkbox = Checkbox::new(SharedString::from(format!("mod-enabled-{}", row.id)))

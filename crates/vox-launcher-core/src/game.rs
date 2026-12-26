@@ -63,8 +63,7 @@ impl GameSession {
         let slug = options.worlds.slug();
         ensure_profile_config(paths, slug)?;
         if let Some(world) = &options.world
-            && (!is_single_directory_name(world)
-                || !options.worlds.world_directory(world).is_dir())
+            && (!is_single_directory_name(world) || !options.worlds.world_directory(world).is_dir())
         {
             return Err(LauncherError::WorldNotFound {
                 folder: world.clone(),
@@ -90,10 +89,7 @@ impl GameSession {
     }
 
     pub fn poll(&mut self) -> Result<GameStatus, LauncherError> {
-        let status = self
-            .child
-            .try_wait()
-            .map_err(io_error(&self.executable))?;
+        let status = self.child.try_wait().map_err(io_error(&self.executable))?;
         Ok(match status {
             None => GameStatus::Running,
             Some(status) if status.success() => GameStatus::Finished,

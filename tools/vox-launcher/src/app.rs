@@ -14,6 +14,7 @@ use vox_launcher_core::{
 };
 
 use crate::dialogs::{Modal, ProfileMenu};
+use crate::launch_screen::LaunchState;
 use crate::mods_screen::ModsState;
 use crate::profile_mods::VersionSelect;
 use crate::profile_settings::SettingsState;
@@ -23,6 +24,7 @@ use crate::worlds_screen::{WorldMenu, WorldRow};
 pub(crate) const TEXT_SMALL: f32 = 12.0;
 pub(crate) const TEXT_BODY: f32 = 13.0;
 pub(crate) const TEXT_SECTION: f32 = 15.0;
+pub(crate) const MONOSPACE_FONT: &str = "JetBrains Mono";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
@@ -35,6 +37,7 @@ pub(crate) enum ProfileTab {
     Worlds,
     Mods,
     Settings,
+    Launch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +80,8 @@ pub(crate) struct LauncherApp {
     pub(crate) session: Option<GameSession>,
     pub(crate) version_selects: BTreeMap<String, VersionSelect>,
     pub(crate) settings: SettingsState,
+    pub(crate) launch: LaunchState,
+    pub(crate) moving_worlds: Option<String>,
     pub(crate) mods: ModsState,
     pub(crate) modal: Option<Modal>,
     pub(crate) profile_menu: Option<ProfileMenu>,
@@ -138,6 +143,7 @@ impl LauncherApp {
             }
         }));
         let settings = SettingsState::new(window, cx);
+        let launch = LaunchState::new(window, cx);
         let mods = ModsState::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -158,6 +164,8 @@ impl LauncherApp {
             session: None,
             version_selects: BTreeMap::new(),
             settings,
+            launch,
+            moving_worlds: None,
             mods,
             modal: None,
             profile_menu: None,
@@ -558,6 +566,7 @@ pub(crate) fn render_tab_switch(active: ProfileTab, cx: &mut Context<LauncherApp
         ProfileTab::Worlds => 0,
         ProfileTab::Mods => 1,
         ProfileTab::Settings => 2,
+        ProfileTab::Launch => 3,
     };
     render_segmented(
         "profile-tab",
@@ -565,13 +574,15 @@ pub(crate) fn render_tab_switch(active: ProfileTab, cx: &mut Context<LauncherApp
             ("worlds", "Mundos"),
             ("mods", "Mods do perfil"),
             ("settings", "Configurações"),
+            ("launch", "Inicialização"),
         ],
         index,
         |this: &mut LauncherApp, selected, _, cx| {
             this.profile_tab = match selected {
                 0 => ProfileTab::Worlds,
                 1 => ProfileTab::Mods,
-                _ => ProfileTab::Settings,
+                2 => ProfileTab::Settings,
+                _ => ProfileTab::Launch,
             };
             cx.notify();
         },

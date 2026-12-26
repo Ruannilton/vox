@@ -257,7 +257,11 @@ mod tests {
         let paths = directory.paths();
         let location = location_with_worlds(&paths, &["a"]);
         let source = location.world_directory("a");
-        fs::copy(source.join("world.json"), source.join("world.previous.json")).expect("copiar");
+        fs::copy(
+            source.join("world.json"),
+            source.join("world.previous.json"),
+        )
+        .expect("copiar");
         let destination = directory.path().join("outro-disco");
         fs::create_dir_all(&destination).expect("criar pasta");
         copy_world(&source, &destination.join("a")).expect("copiar");

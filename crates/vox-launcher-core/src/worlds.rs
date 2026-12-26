@@ -468,10 +468,12 @@ mod tests {
         assert_eq!(manifest.mods[0].payload_crc32, mods[0].payload_checksum);
         assert!(manifest.player.is_none() && manifest.simulation.is_none());
         let mut older = WorldManifest::new("Antigo", 1, 10);
-        SaveDirectory::create(&location(&paths, "teste").world_directory("antigo"), &older).expect("criar");
+        SaveDirectory::create(&location(&paths, "teste").world_directory("antigo"), &older)
+            .expect("criar");
         older.name = "Jogado".to_string();
         older.last_saved_at = Some(u64::MAX);
-        SaveDirectory::create(&location(&paths, "teste").world_directory("jogado"), &older).expect("criar");
+        SaveDirectory::create(&location(&paths, "teste").world_directory("jogado"), &older)
+            .expect("criar");
         let broken = location(&paths, "teste").world_directory("quebrado");
         fs::create_dir_all(&broken).expect("criar pasta");
         fs::write(broken.join("world.json"), "{").expect("gravar");
@@ -503,7 +505,8 @@ mod tests {
             Err(LauncherError::Trash { .. })
         ));
         assert!(
-            location(&paths, "teste").world_directory(&folder)
+            location(&paths, "teste")
+                .world_directory(&folder)
                 .join("world.json")
                 .is_file()
         );
