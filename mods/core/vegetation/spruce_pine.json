@@ -1,0 +1,35 @@
+{
+  "name": "spruce_pine",
+  "structure": "spruce_pine",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies 2",
+    "gelado",
+    "montanhoso"
+  ],
+  "density": 0.008,
+  "spacing": 8,
+  "altitude": {
+    "min": 140,
+    "max": 230
+  },
+  "slope": {
+    "max": 2.0
+  },
+  "temperature": {
+    "max": 0.15
+  },
+  "group": {
+    "radius": 60,
+    "distance": 130,
+    "outside": 0.08
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 6
+    }
+  ]
+}

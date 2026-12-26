@@ -151,9 +151,9 @@ test_vmod_structure_json_roundtrip :: proc(test_context: ^testing.T) {
 
 @(test)
 test_vpack_struct_layout_contracts :: proc(test_context: ^testing.T) {
-	testing.expect_value(test_context, int(VPCK_VERSION), 12)
-	testing.expect_value(test_context, VPACK_SECTION_COUNT, 47)
-	testing.expect_value(test_context, size_of(VpackHeader), 1152)
+	testing.expect_value(test_context, int(VPCK_VERSION), 13)
+	testing.expect_value(test_context, VPACK_SECTION_COUNT, 48)
+	testing.expect_value(test_context, size_of(VpackHeader), 1172)
 	testing.expect_value(test_context, size_of(BiomeDefinition), 80)
 	testing.expect_value(test_context, int(offset_of(BiomeDefinition, packed_structures)), 44)
 	testing.expect_value(test_context, size_of(StructureDefinition), 64)
@@ -462,4 +462,38 @@ test_vpack_v10_tags_rules_and_tickers_roundtrip :: proc(test_context: ^testing.T
 	testing.expect_value(test_context, decoded.block_rules[0].key, "core:stone")
 	testing.expect_value(test_context, len(decoded.world_tickers), 1)
 	testing.expect_value(test_context, decoded.world_tickers[0].key, "mob:core:wolf")
+}
+
+@(test)
+test_vpack_v13_vegetation_rules_roundtrip :: proc(test_context: ^testing.T) {
+	mip0 := make([]u8, 4 * 4 * 4)
+	defer delete(mip0)
+	mip_chain := texture_mip_chain_generate(mip0, 4, 4, 1, 0, true)
+	defer texture_mip_chain_destroy(&mip_chain)
+
+	source := VpackData {
+		block_names         = []string{"core:air"},
+		block_registry      = []BlockDefinition{{}},
+		block_physics       = []PhysicsDefinition{{}},
+		mesh_templates      = []MeshTemplate{{}},
+		sparse_descriptors  = []SparseTemplateDescriptor{{}},
+		emitter_definitions = []LightEmitterDefinition{{}},
+		texture_mip_chain   = mip_chain,
+		vegetation_rules    = []VpackStringPair {
+			{key = "core:oak", value = `{"name":"core:oak","structure":"core:oak_tree"}`},
+			{key = "core:rose", value = `{"block":"core:rose","name":"core:rose"}`},
+		},
+	}
+
+	encoded, encode_error := vpack_encode(&source)
+	testing.expect_value(test_context, encode_error, "")
+	defer delete(encoded)
+
+	decoded, decode_error := vpack_decode(encoded)
+	testing.expect_value(test_context, decode_error, "")
+	defer vpack_data_destroy(&decoded)
+
+	testing.expect_value(test_context, len(decoded.vegetation_rules), 2)
+	testing.expect_value(test_context, decoded.vegetation_rules[0].key, "core:oak")
+	testing.expect_value(test_context, decoded.vegetation_rules[1].value, `{"block":"core:rose","name":"core:rose"}`)
 }

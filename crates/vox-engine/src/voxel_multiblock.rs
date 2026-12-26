@@ -25,6 +25,7 @@ use crate::voxel_types::{
     ChunkCoordinate, CoarseStampJob, MAX_COARSE_STAMP_CELLS_PER_BATCH, MeshTemplate,
     NEIGHBOR_OFFSETS, StampChunkJob, TEMPLATE_FLAG_FULL_CUBE, VpackWasmModule, pack_voxel_edit,
 };
+use crate::voxel_vegetation::{ChunkVegetation, VegetationStructure};
 use crate::wasm_runtime::{
     DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
@@ -34,6 +35,7 @@ pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
 const LARGE_CELL_SEED_SALT: u32 = 0x5743_4641;
 const MAX_CACHED_LARGE_AREAS: usize = 48;
+const MAX_CACHED_VEGETATION_BLUEPRINTS: usize = 1024;
 pub const MULTIBLOCK_HANDLE_INVALID: MultiblockHandle = MultiblockHandle {
     index: u32::MAX,
     generation: 0,
@@ -45,6 +47,7 @@ pub(crate) enum StructureTier {
     #[default]
     Standard,
     Large,
+    Vegetation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -441,6 +444,7 @@ pub struct MultiblockRegistry {
     cell_blueprints: HashMap<StructureCell, CellBlueprint>,
     cell_column_cache: HashMap<StructureCell, (u32, u32)>,
     cell_to_handle: HashMap<StructureCell, MultiblockHandle>,
+    vegetation_cells: VecDeque<StructureCell>,
     lifecycle_outbox: Vec<WorldLifecycleEvent>,
     handlers: Vec<StructureHandler>,
     handler_names: HashMap<String, StructureHandlerId>,
@@ -504,6 +508,7 @@ impl MultiblockRegistry {
             cell_blueprints: HashMap::new(),
             cell_column_cache: HashMap::new(),
             cell_to_handle: HashMap::new(),
+            vegetation_cells: VecDeque::new(),
             lifecycle_outbox: Vec::new(),
             handlers: Vec::new(),
             handler_names: HashMap::new(),
@@ -998,7 +1003,7 @@ impl MultiblockRegistry {
         for &coord in chunk_coords {
             for tier in self.active_tiers.clone() {
                 let margin = match tier {
-                    StructureTier::Standard => 0,
+                    StructureTier::Standard | StructureTier::Vegetation => 0,
                     StructureTier::Large => standard_margin,
                 };
                 for cell in cells_reaching_chunk(coord, tier, margin) {
@@ -1062,13 +1067,12 @@ impl MultiblockRegistry {
         ring_index: usize,
         chunks_per_batch: usize,
         tasks: &[GenerationTask],
+        vegetation: &[Option<ChunkVegetation>],
         full_stamp_jobs_ptr: *mut StampChunkJob,
         full_stamp_edits_ptr: *mut u32,
         world_edits: &WorldEditStore,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("multiblock_stamp_build_full");
-        let has_structures = !self.assets.structure_definitions.is_empty()
-            && !self.assets.biome_structures.is_empty();
         let job_base = ring_index * chunks_per_batch;
         let edit_base = ring_index * chunks_per_batch * CHUNK_VOXEL_COUNT;
         let mut stamp_job_count = 0u32;
@@ -1095,36 +1099,30 @@ impl MultiblockRegistry {
                 }
             }
 
-            let tiers = if has_structures {
-                self.active_tiers.clone()
-            } else {
-                Vec::new()
-            };
-            for tier in tiers {
-                for cell in cells_reaching_chunk(task.coordinate, tier, 0) {
-                    self.ensure_cell_blueprint(cell);
-                    let edits_opt = self
-                        .cell_blueprints
-                        .get(&cell)
-                        .filter(|bp| bp.has_structure)
-                        .and_then(|bp| bp.full_stamps.get(&task.coordinate))
-                        .filter(|edits| !edits.is_empty())
-                        .cloned();
-                    if let Some(edits) = edits_opt {
-                        self.ensure_cell_instance(cell, world_edits);
-                        for packed_edit in edits {
-                            let voxel_index = (packed_edit & 0x7FFF) as usize;
-                            if !mark_first_write(&mut written_voxels, voxel_index) {
-                                continue;
-                            }
-                            unsafe {
-                                *full_stamp_edits_ptr.add(edit_base + edit_cursor) = packed_edit;
-                            }
-                            edit_cursor += 1;
-                            task_edit_count += 1;
-                        }
-                    }
+            let mut emit = |packed_edit: u32| {
+                unsafe {
+                    *full_stamp_edits_ptr.add(edit_base + edit_cursor) = packed_edit;
                 }
+                edit_cursor += 1;
+                task_edit_count += 1;
+            };
+            for cell in self.generated_cells(task.coordinate) {
+                self.emit_cell_stamps(
+                    cell,
+                    task.coordinate,
+                    world_edits,
+                    &mut written_voxels,
+                    &mut emit,
+                );
+            }
+            if let Some(vegetation) = vegetation.get(task_index).and_then(Option::as_ref) {
+                self.emit_vegetation_stamps(
+                    task.coordinate,
+                    vegetation,
+                    world_edits,
+                    &mut written_voxels,
+                    &mut emit,
+                );
             }
 
             if task_edit_count > 0 {
@@ -1147,13 +1145,12 @@ impl MultiblockRegistry {
         &mut self,
         ring_index: usize,
         tasks: &[(ChunkCoordinate, u32, u32)],
+        vegetation: &[Vec<VegetationStructure>],
         coarse_stamp_jobs_ptr: *mut CoarseStampJob,
         coarse_stamp_cells_ptr: *mut u32,
         world_edits: &WorldEditStore,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("multiblock_stamp_build_coarse");
-        let has_structures = !self.assets.structure_definitions.is_empty()
-            && !self.assets.biome_structures.is_empty();
         let job_base = ring_index * COARSE_CHUNKS_PER_BATCH;
         let cell_base = ring_index * MAX_COARSE_STAMP_CELLS_PER_BATCH;
         let mut stamp_job_count = 0u32;
@@ -1189,47 +1186,47 @@ impl MultiblockRegistry {
                 removed_mask = edit_cells.removed_mask;
             }
 
-            let tiers = if has_structures {
-                self.active_tiers.clone()
-            } else {
-                Vec::new()
-            };
-            for tier in tiers {
-                for cell in cells_reaching_chunk(coordinate, tier, 0) {
-                    self.ensure_cell_blueprint(cell);
-                    let Some(blueprint) = self
-                        .cell_blueprints
-                        .get(&cell)
-                        .filter(|bp| bp.has_structure)
-                    else {
-                        continue;
-                    };
-                    for &packed_cell in blueprint
-                        .coarse_stamps
-                        .get(&coordinate)
-                        .into_iter()
-                        .flatten()
-                    {
-                        let cell_index = packed_cell & 0x1FF;
-                        if !is_marked(&removed_mask, cell_index as usize) {
-                            emit_cell(cell_index, (packed_cell >> 16) as u16);
-                        }
+            let generated_cells = self.generated_cells(coordinate);
+            let vegetation_structures = vegetation.get(task_index).map_or(&[][..], Vec::as_slice);
+            for source_index in 0..generated_cells.len() + vegetation_structures.len() {
+                let cell = match generated_cells.get(source_index) {
+                    Some(&cell) => cell,
+                    None => self.ensure_vegetation_blueprint(
+                        &vegetation_structures[source_index - generated_cells.len()],
+                    ),
+                };
+                let Some(blueprint) = self
+                    .cell_blueprints
+                    .get(&cell)
+                    .filter(|bp| bp.has_structure)
+                else {
+                    continue;
+                };
+                for &packed_cell in blueprint
+                    .coarse_stamps
+                    .get(&coordinate)
+                    .into_iter()
+                    .flatten()
+                {
+                    let cell_index = packed_cell & 0x1FF;
+                    if !is_marked(&removed_mask, cell_index as usize) {
+                        emit_cell(cell_index, (packed_cell >> 16) as u16);
                     }
-                    let Some(edits) = edits.filter(|_| removed_mask.iter().any(|&word| word != 0))
-                    else {
-                        continue;
-                    };
-                    for &packed_edit in blueprint.full_stamps.get(&coordinate).into_iter().flatten()
+                }
+                let Some(edits) = edits.filter(|_| removed_mask.iter().any(|&word| word != 0))
+                else {
+                    continue;
+                };
+                for &packed_edit in blueprint.full_stamps.get(&coordinate).into_iter().flatten()
+                {
+                    let voxel_index = (packed_edit & 0x7FFF) as u16;
+                    let block_id = (packed_edit >> 16) as u16;
+                    let cell_index = coarse_cell_index(voxel_index);
+                    if is_marked(&removed_mask, cell_index as usize)
+                        && edits.get(voxel_index).is_none()
+                        && self.assets.is_coarse_opaque_full_cube(block_id)
                     {
-                        let voxel_index = (packed_edit & 0x7FFF) as u16;
-                        let block_id = (packed_edit >> 16) as u16;
-                        let cell_index = coarse_cell_index(voxel_index);
-                        if is_marked(&removed_mask, cell_index as usize)
-                            && edits.get(voxel_index).is_none()
-                            && self.assets.is_coarse_opaque_full_cube(block_id)
-                        {
-                            emit_cell(cell_index, block_id);
-                        }
+                        emit_cell(cell_index, block_id);
                     }
                 }
             }
@@ -1249,6 +1246,147 @@ impl MultiblockRegistry {
             }
         }
         stamp_job_count
+    }
+
+    pub(crate) fn compose_vegetation_edits(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        vegetation: &ChunkVegetation,
+        world_edits: &WorldEditStore,
+    ) -> Vec<u32> {
+        let _zone = vox_tracy::zone_span("vegetation_compose");
+        let mut written_voxels = [0u64; CHUNK_VOXEL_COUNT / 64];
+        for (voxel_index, _) in world_edits
+            .chunk(coordinate)
+            .into_iter()
+            .flat_map(ChunkEdits::iter)
+        {
+            mark_first_write(&mut written_voxels, voxel_index as usize);
+        }
+        for cell in self.generated_cells(coordinate) {
+            for packed_edit in self
+                .cell_blueprints
+                .get(&cell)
+                .and_then(|blueprint| blueprint.full_stamps.get(&coordinate))
+                .into_iter()
+                .flatten()
+            {
+                mark_first_write(&mut written_voxels, (packed_edit & 0x7FFF) as usize);
+            }
+        }
+        let mut vegetation_edits = Vec::new();
+        self.emit_vegetation_stamps(
+            coordinate,
+            vegetation,
+            world_edits,
+            &mut written_voxels,
+            &mut |packed_edit| vegetation_edits.push(packed_edit),
+        );
+        vegetation_edits
+    }
+
+    pub(crate) fn vegetation_touches_chunk(
+        &mut self,
+        structure: &VegetationStructure,
+        coordinate: ChunkCoordinate,
+    ) -> bool {
+        let cell = self.ensure_vegetation_blueprint(structure);
+        self.cell_blueprints
+            .get(&cell)
+            .is_some_and(|blueprint| blueprint.full_stamps.contains_key(&coordinate))
+    }
+
+    fn generated_cells(&mut self, coordinate: ChunkCoordinate) -> Vec<StructureCell> {
+        if self.assets.structure_definitions.is_empty() || self.assets.biome_structures.is_empty() {
+            return Vec::new();
+        }
+        let cells: Vec<StructureCell> = self
+            .active_tiers
+            .iter()
+            .flat_map(|&tier| cells_reaching_chunk(coordinate, tier, 0))
+            .collect();
+        for &cell in &cells {
+            self.ensure_cell_blueprint(cell);
+        }
+        cells
+    }
+
+    fn emit_cell_stamps(
+        &mut self,
+        cell: StructureCell,
+        coordinate: ChunkCoordinate,
+        world_edits: &WorldEditStore,
+        written_voxels: &mut [u64],
+        emit: &mut impl FnMut(u32),
+    ) {
+        let Some(packed_edits) = self
+            .cell_blueprints
+            .get(&cell)
+            .filter(|blueprint| blueprint.has_structure)
+            .and_then(|blueprint| blueprint.full_stamps.get(&coordinate))
+            .filter(|packed_edits| !packed_edits.is_empty())
+            .cloned()
+        else {
+            return;
+        };
+        self.ensure_cell_instance(cell, world_edits);
+        for packed_edit in packed_edits {
+            if mark_first_write(written_voxels, (packed_edit & 0x7FFF) as usize) {
+                emit(packed_edit);
+            }
+        }
+    }
+
+    fn emit_vegetation_stamps(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        vegetation: &ChunkVegetation,
+        world_edits: &WorldEditStore,
+        written_voxels: &mut [u64],
+        emit: &mut impl FnMut(u32),
+    ) {
+        for structure in &vegetation.structures {
+            let cell = self.ensure_vegetation_blueprint(structure);
+            self.emit_cell_stamps(cell, coordinate, world_edits, written_voxels, emit);
+        }
+        for &packed_edit in &vegetation.blocks {
+            if mark_first_write(written_voxels, (packed_edit & 0x7FFF) as usize) {
+                emit(packed_edit);
+            }
+        }
+    }
+
+    fn ensure_vegetation_blueprint(&mut self, structure: &VegetationStructure) -> StructureCell {
+        let cell = StructureCell {
+            tier: StructureTier::Vegetation,
+            coordinate: [structure.anchor[0], structure.anchor[2]],
+        };
+        if self.cell_blueprints.contains_key(&cell) {
+            return cell;
+        }
+        let has_random_yaw = self
+            .assets
+            .structure_definitions
+            .get(structure.definition_index as usize)
+            .is_some_and(|definition| definition.flags & STRUCTURE_FLAG_RANDOM_YAW != 0);
+        let blueprint = self.build_standard_blueprint(SelectedStructure {
+            definition_index: structure.definition_index,
+            anchor: structure.anchor,
+            rotation_yaw: if has_random_yaw {
+                structure.instance_seed >> 30
+            } else {
+                0
+            },
+            instance_seed: structure.instance_seed,
+        });
+        if self.vegetation_cells.len() >= MAX_CACHED_VEGETATION_BLUEPRINTS
+            && let Some(oldest) = self.vegetation_cells.pop_front()
+        {
+            self.cell_blueprints.remove(&oldest);
+        }
+        self.cell_blueprints.insert(cell, blueprint);
+        self.vegetation_cells.push_back(cell);
+        cell
     }
 
     fn instance_reference(&self, handle: MultiblockHandle) -> StructureInstanceRef {
@@ -1458,7 +1596,7 @@ impl MultiblockRegistry {
         self.active_instance_count -= 1;
     }
 
-    fn is_covered_by_large_area(&mut self, anchor: [i32; 3]) -> bool {
+    pub(crate) fn is_covered_by_large_area(&mut self, anchor: [i32; 3]) -> bool {
         if !self.active_tiers.contains(&StructureTier::Large) {
             return false;
         }
@@ -1936,6 +2074,10 @@ fn cell_candidate(world_seed: u32, cell: StructureCell) -> (StructureCellCandida
             ];
             (candidate, anchor)
         }
+        StructureTier::Vegetation => (
+            structure_cell_candidate(world_seed, cell_x, cell_z),
+            cell.coordinate,
+        ),
     }
 }
 
@@ -1964,6 +2106,7 @@ fn cells_reaching_area(
     let (cell_size, reach) = match tier {
         StructureTier::Standard => (STRUCTURE_CELL_SIZE, MAX_STRUCTURE_EXTENT_XZ as i32),
         StructureTier::Large => (LARGE_CELL_SIZE, MAX_WFC_EXTENT_XZ as i32),
+        StructureTier::Vegetation => (1, MAX_STRUCTURE_EXTENT_XZ as i32),
     };
     let first = origin.map(|start| (start - reach - margin).div_euclid(cell_size));
     let last = origin.map(|start| (start + side - 1 + reach + margin).div_euclid(cell_size));
@@ -2477,6 +2620,15 @@ mod tests {
         chunks: &[ChunkCoordinate],
         world_edits: &WorldEditStore,
     ) -> HashMap<[i32; 3], u32> {
+        stamp_chunks_with_vegetation(registry, chunks, world_edits, None)
+    }
+
+    fn stamp_chunks_with_vegetation(
+        registry: &mut MultiblockRegistry,
+        chunks: &[ChunkCoordinate],
+        world_edits: &WorldEditStore,
+        vegetation: Option<&ChunkVegetation>,
+    ) -> HashMap<[i32; 3], u32> {
         let mut world = HashMap::new();
         for &coordinate in chunks {
             let tasks = [GenerationTask {
@@ -2495,6 +2647,7 @@ mod tests {
                 0,
                 1,
                 &tasks,
+                &[vegetation.cloned()],
                 jobs.as_mut_ptr(),
                 edits.as_mut_ptr(),
                 world_edits,
@@ -3240,11 +3393,21 @@ mod tests {
         tasks: &[(ChunkCoordinate, u32, u32)],
         world_edits: &WorldEditStore,
     ) -> Vec<Vec<(u32, u16)>> {
+        stamp_coarse_tasks_with_vegetation(registry, tasks, world_edits, &[])
+    }
+
+    fn stamp_coarse_tasks_with_vegetation(
+        registry: &mut MultiblockRegistry,
+        tasks: &[(ChunkCoordinate, u32, u32)],
+        world_edits: &WorldEditStore,
+        vegetation: &[Vec<VegetationStructure>],
+    ) -> Vec<Vec<(u32, u16)>> {
         let mut jobs = vec![CoarseStampJob::default(); COARSE_CHUNKS_PER_BATCH];
         let mut cells = vec![0u32; MAX_COARSE_STAMP_CELLS_PER_BATCH];
         let job_count = registry.build_coarse_batch_stamps(
             0,
             tasks,
+            vegetation,
             jobs.as_mut_ptr(),
             cells.as_mut_ptr(),
             world_edits,
@@ -3467,6 +3630,7 @@ mod tests {
             0,
             2,
             &[materialize, task],
+            &[],
             jobs.as_mut_ptr(),
             edits.as_mut_ptr(),
             &store,
@@ -3475,5 +3639,89 @@ mod tests {
         assert_eq!(job_count, 1);
         assert_eq!(jobs[0].batch_chunk_index, 1);
         assert_eq!(jobs[0].edit_count, 1);
+    }
+
+    fn vegetation_tree_assets() -> MultiblockAssetsView {
+        let mut assets = large_area_assets(0);
+        assets.biome_structures.clear();
+        assets
+    }
+
+    const VEGETATION_TREE: VegetationStructure = VegetationStructure {
+        definition_index: 2,
+        anchor: [31, 40, -1],
+        instance_seed: 77,
+    };
+
+    #[test]
+    fn vegetation_applied_later_matches_vegetation_stamped_with_the_chunk() {
+        let coordinate = [0, 1, -1];
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, [4, 41, -5], 3);
+        let block = |world_voxel: [i32; 3], block_id| {
+            pack_voxel_edit(voxel_chunk_and_index(world_voxel).1, block_id)
+        };
+        let vegetation = ChunkVegetation {
+            structures: vec![VEGETATION_TREE],
+            blocks: vec![
+                block([4, 41, -5], 6),
+                block([6, 41, -5], 6),
+                block([31, 41, -1], 6),
+            ],
+        };
+        let mut registry = MultiblockRegistry::new(vegetation_tree_assets());
+        let bare = stamp_chunks_with_edits(&mut registry, &[coordinate], &store);
+        let complete =
+            stamp_chunks_with_vegetation(&mut registry, &[coordinate], &store, Some(&vegetation));
+        let mut later = MultiblockRegistry::new(vegetation_tree_assets());
+        let edits = later.compose_vegetation_edits(coordinate, &vegetation, &store);
+        assert_eq!(bare.len() + edits.len(), complete.len());
+        for packed_edit in edits {
+            let index = (packed_edit & 0x7FFF) as i32;
+            let world_voxel = [
+                index & 31,
+                32 + (index >> 10),
+                -32 + ((index >> 5) & 31),
+            ];
+            assert!(!bare.contains_key(&world_voxel));
+            assert_eq!(complete[&world_voxel], packed_edit >> 16);
+        }
+        assert_eq!(complete[&[4, 41, -5]], 3);
+        assert_eq!(complete[&[6, 41, -5]], 6);
+        assert_eq!(complete[&[31, 41, -1]], 9);
+    }
+
+    #[test]
+    fn vegetation_trees_match_between_full_and_coarse_chunks() {
+        let mut assets = vegetation_tree_assets();
+        let coarse_assets = coarse_opaque_assets();
+        assets.registry = coarse_assets.registry;
+        assets.templates = coarse_assets.templates;
+        let mut registry = MultiblockRegistry::new(assets);
+        let coordinate = [0, 1, -1];
+        let vegetation = ChunkVegetation {
+            structures: vec![VEGETATION_TREE],
+            blocks: Vec::new(),
+        };
+        let store = WorldEditStore::default();
+        let full =
+            stamp_chunks_with_vegetation(&mut registry, &[coordinate], &store, Some(&vegetation));
+        assert!(!full.is_empty());
+        assert!(registry.vegetation_touches_chunk(&VEGETATION_TREE, coordinate));
+        assert!(!registry.vegetation_touches_chunk(&VEGETATION_TREE, [-1, 1, -1]));
+        let expected: HashSet<u32> = full
+            .keys()
+            .map(|&world_voxel| {
+                coarse_cell_index(voxel_chunk_and_index(world_voxel).1 as u16)
+            })
+            .collect();
+        let coarse = stamp_coarse_tasks_with_vegetation(
+            &mut registry,
+            &[(coordinate, 0, u32::MAX)],
+            &store,
+            &[vec![VEGETATION_TREE]],
+        );
+        let stamped: HashSet<u32> = coarse[0].iter().map(|&(cell_index, _)| cell_index).collect();
+        assert_eq!(stamped, expected);
     }
 }

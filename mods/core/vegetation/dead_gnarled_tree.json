@@ -1,0 +1,27 @@
+{
+  "name": "dead_gnarled_tree",
+  "structure": "dead_gnarled_tree",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "Ice",
+    "montanhoso",
+    "pantano"
+  ],
+  "density": 0.0003,
+  "spacing": 24,
+  "slope": {
+    "max": 2.0
+  },
+  "altitude": {
+    "min": 129,
+    "max": 245
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ]
+}

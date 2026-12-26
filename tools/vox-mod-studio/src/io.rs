@@ -59,6 +59,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
         raw_fluids: Vec::new(),
+        raw_vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
         textures: BTreeMap::new(),
         vmeshes: BTreeMap::new(),
@@ -98,6 +99,14 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         project.raw_emitters.push(RawJsonFile {
             relative_path: rel,
             content: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
+
+    for (rel, bytes) in collect_files(root, "vegetation", ".json")? {
+        project.raw_vegetation.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8(bytes)
+                .map_err(|error| StudioIoError::Message(error.to_string()))?,
         });
     }
 
@@ -528,6 +537,15 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "emitters", &files)?;
     }
 
+    if !project.raw_vegetation.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .raw_vegetation
+            .iter()
+            .map(|r| (r.relative_path.clone(), r.content.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "vegetation", &files)?;
+    }
+
     if !project.mob_definitions.is_empty() || root.join("mobs").exists() {
         let files: Vec<(String, Vec<u8>)> = project
             .mob_definitions
@@ -710,6 +728,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
         raw_fluids: Vec::new(),
+        raw_vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
         textures: BTreeMap::new(),
         vmeshes: BTreeMap::new(),
@@ -781,6 +800,13 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                 project.raw_fluids.push(RawJsonFile {
                     relative_path: entry.path,
                     content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
+            VmodEntryKind::VegetationJson => {
+                project.raw_vegetation.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8(entry.data)
+                        .map_err(|error| StudioIoError::Message(error.to_string()))?,
                 });
             }
             VmodEntryKind::BlockJson => {
@@ -994,6 +1020,13 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
     for raw in &project.raw_fluids {
         owned_entries.push((
             VmodEntryKind::FluidJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for raw in &project.raw_vegetation {
+        owned_entries.push((
+            VmodEntryKind::VegetationJson,
             raw.relative_path.clone(),
             raw.content.as_bytes().to_vec(),
         ));
@@ -1477,6 +1510,40 @@ mod tests {
                 .and_then(|w| w.pipeline.as_deref()),
             Some("core:CoreTopographicPipeline")
         );
+    }
+
+    #[test]
+    fn vegetation_files_survive_folder_and_vmod_roundtrips() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "vox_mod_studio_vegetation_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let source_dir = temp_dir.join("source");
+        let saved_dir = temp_dir.join("saved");
+        let species_path = "vegetation/flores/rosa.json";
+        let species = "{ \"name\": \"rosa\",\n  \"block\": \"rosa\", \"campo_futuro\": [1.50, 2] }\n";
+        std::fs::create_dir_all(source_dir.join("vegetation/flores")).expect("criar vegetation/");
+        std::fs::write(
+            source_dir.join("mod.json"),
+            serde_json::to_vec_pretty(&crate::model::ModManifest::default()).unwrap(),
+        )
+        .expect("gravar mod.json");
+        std::fs::write(source_dir.join(species_path), species).expect("gravar espécie");
+
+        let project = load_mod_directory(&source_dir).expect("carregar mod");
+        let vmod_path = temp_dir.join("mod.vmod");
+        export_vmod_file(&project, &vmod_path).expect("exportar .vmod");
+        let reloaded = load_vmod_file(&vmod_path).expect("reabrir .vmod");
+        save_mod_directory(&reloaded, &saved_dir).expect("salvar mod");
+        save_mod_directory(&project, &source_dir).expect("salvar sobre a origem");
+
+        for directory in [&source_dir, &saved_dir] {
+            let content = std::fs::read_to_string(directory.join(species_path)).expect("ler espécie");
+            assert_eq!(content, species);
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

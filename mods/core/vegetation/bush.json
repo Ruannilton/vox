@@ -1,0 +1,22 @@
+{
+  "name": "bush",
+  "block": "bush",
+  "tags": [
+    "arbusto"
+  ],
+  "biomes": [
+    "planicies",
+    "planicies 2"
+  ],
+  "density": 0.02,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 4,
+  "priority": 30,
+  "group": {
+    "radius": 16,
+    "distance": 60,
+    "outside": 0.1
+  }
+}

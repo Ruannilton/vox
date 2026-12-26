@@ -1,0 +1,20 @@
+{
+  "name": "short_grass",
+  "block": "short_grass",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "planicies",
+    "planicies 2"
+  ],
+  "density": 0.4,
+  "soil": [
+    "grama"
+  ],
+  "group": {
+    "radius": 26,
+    "distance": 36,
+    "outside": 0.12
+  }
+}

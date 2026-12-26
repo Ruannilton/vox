@@ -138,7 +138,7 @@ wfc_rules_json :: proc(object: json.Object, allocator := context.allocator) -> (
 	rules := make(json.Object, len(WFC_RULE_FIELDS), context.temp_allocator)
 	for field in WFC_RULE_FIELDS {
 		if value, has_value := object[field]; has_value {
-			rules[field] = wfc_integral_numbers(value)
+			rules[field] = json_integral_numbers(value)
 		}
 	}
 	encoded, marshal_error := json.marshal(rules, {sort_maps_by_key = true}, allocator)
@@ -232,8 +232,7 @@ wfc_integer :: proc(value: json.Value) -> (i64, bool) {
 	return 0, false
 }
 
-@(private="file")
-wfc_integral_numbers :: proc(value: json.Value) -> json.Value {
+json_integral_numbers :: proc(value: json.Value) -> json.Value {
 	if integer, is_integer := wfc_integer(value); is_integer {
 		return integer
 	}
@@ -241,13 +240,13 @@ wfc_integral_numbers :: proc(value: json.Value) -> json.Value {
 	case json.Array:
 		converted := make(json.Array, len(content), context.temp_allocator)
 		for item, index in content {
-			converted[index] = wfc_integral_numbers(item)
+			converted[index] = json_integral_numbers(item)
 		}
 		return converted
 	case json.Object:
 		converted := make(json.Object, len(content), context.temp_allocator)
 		for key, item in content {
-			converted[key] = wfc_integral_numbers(item)
+			converted[key] = json_integral_numbers(item)
 		}
 		return converted
 	}

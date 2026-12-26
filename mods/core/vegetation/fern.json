@@ -1,0 +1,28 @@
+{
+  "name": "fern",
+  "block": "fern",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "planicies 2",
+    "pantano"
+  ],
+  "density": 0.25,
+  "soil": [
+    "grama",
+    "podzol"
+  ],
+  "near": [
+    {
+      "tag": "arvore",
+      "radius": 10
+    }
+  ],
+  "priority": 10,
+  "group": {
+    "radius": 16,
+    "distance": 40,
+    "outside": 0.2
+  }
+}

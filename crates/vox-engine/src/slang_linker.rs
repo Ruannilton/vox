@@ -20,6 +20,7 @@ const ENGINE_WORLDGEN_BASE_FILES: &[&str] = &[
     "worldgen_chunk.slang",
     "worldgen_lod.slang",
     "worldgen_probe.slang",
+    "vegetation_candidates.slang",
     "lib/constants.slang",
     "lib/gpu_types.slang",
     "lib/bindings.slang",
@@ -39,14 +40,16 @@ pub(crate) enum WorldgenEntryPoint {
     GenerateVoxels,
     LodGenerate,
     ProbeColumns,
+    VegetationCandidates,
 }
 
 impl WorldgenEntryPoint {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Columns2d,
         Self::GenerateVoxels,
         Self::LodGenerate,
         Self::ProbeColumns,
+        Self::VegetationCandidates,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -55,6 +58,7 @@ impl WorldgenEntryPoint {
             Self::GenerateVoxels => "generate_voxels",
             Self::LodGenerate => "lod_generate",
             Self::ProbeColumns => "probe_worldgen_columns",
+            Self::VegetationCandidates => "vegetation_candidates",
         }
     }
 
@@ -63,6 +67,7 @@ impl WorldgenEntryPoint {
             Self::Columns2d | Self::GenerateVoxels => "worldgen_chunk.slang",
             Self::LodGenerate => "worldgen_lod.slang",
             Self::ProbeColumns => "worldgen_probe.slang",
+            Self::VegetationCandidates => "vegetation_candidates.slang",
         }
     }
 }
@@ -685,7 +690,10 @@ mod tests {
         assert_eq!(first.spirv_modules, second.spirv_modules);
         assert_eq!(untouched_before, modified_at(WorldgenEntryPoint::Columns2d));
         assert!(cache_path(WorldgenEntryPoint::LodGenerate).is_file());
-        assert_eq!(fs::read_dir(&cache_dir).unwrap().count(), 4);
+        assert_eq!(
+            fs::read_dir(&cache_dir).unwrap().count(),
+            WorldgenEntryPoint::ALL.len()
+        );
 
         let _ = fs::remove_dir_all(&test_dir);
     }

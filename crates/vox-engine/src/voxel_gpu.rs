@@ -28,6 +28,7 @@ use crate::voxel_types::{
     SparseTemplateDescriptor, SpecialVoxelRecord, StampChunkJob, TargetHighlightUbo,
     TemplateMeshlet, VisibleChunk, VisibleCoarseChunk, WORK_QUEUE_STATE_WORDS,
 };
+use crate::voxel_vegetation_gpu::{VegetationGpu, create_vegetation_gpu};
 use crate::vulkan::{GpuBuffer, GpuContext, GpuImage, fill_buffer_zero};
 
 pub struct VoxelGpu {
@@ -191,6 +192,7 @@ pub struct VoxelGpu {
     pub worldgen_probe_command_pool: vk::CommandPool,
     pub worldgen_probe_command_buffer: vk::CommandBuffer,
     pub worldgen_probe_fence: vk::Fence,
+    pub vegetation: Option<VegetationGpu>,
 }
 
 impl VoxelGpu {
@@ -1051,6 +1053,7 @@ impl VoxelGpu {
             worldgen_probe_command_pool,
             worldgen_probe_command_buffer,
             worldgen_probe_fence,
+            vegetation: create_vegetation_gpu(gpu, &assets.vegetation_rules)?,
         };
 
         let linked_worldgen = crate::slang_linker::link_worldgen_shaders(shader_dir, assets)
@@ -1211,6 +1214,9 @@ impl VoxelGpu {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        if let Some(vegetation) = &mut self.vegetation {
+            vegetation.wait_pipeline();
+        }
         info!("Destruindo recursos GPU do voxel engine");
         unsafe {
             if self.descriptor_pool != vk::DescriptorPool::null() {
@@ -1334,6 +1340,9 @@ impl VoxelGpu {
             }
         }
 
+        if let Some(mut vegetation) = self.vegetation.take() {
+            vegetation.destroy(gpu);
+        }
         self.pbr_dummy.destroy(gpu);
         self.albedo_palette.destroy(gpu);
 

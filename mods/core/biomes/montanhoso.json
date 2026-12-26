@@ -28,25 +28,5 @@
       "type": "perlin",
       "op": "subtract"
     }
-  ],
-  "structures": [
-    {
-      "structure": "spruce_pine",
-      "chance_per_mille": 18,
-      "min_terrain_y": 140,
-      "max_terrain_y": 204
-    },
-    {
-      "structure": "alpine_windswept",
-      "chance_per_mille": 26,
-      "min_terrain_y": 175,
-      "max_terrain_y": 220
-    },
-    {
-      "structure": "dead_gnarled_tree",
-      "chance_per_mille": 8,
-      "min_terrain_y": 206,
-      "max_terrain_y": 235
-    }
   ]
 }

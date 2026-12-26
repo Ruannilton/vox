@@ -51,6 +51,16 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::ProbeColumns as usize],
         c"probe_worldgen_columns",
     )?;
+    if let Some(vegetation) = &mut voxel_gpu.vegetation {
+        vegetation.compile_pipeline(
+            gpu,
+            voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::VegetationCandidates as usize],
+            shader_dir.join("cache").join("worldgen").join(format!(
+                "vegetation_{:016x}.pipeline",
+                linked_worldgen.content_hash
+            )),
+        );
+    }
     voxel_gpu.packing_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.shader_module, c"pack_chunk")?;
     voxel_gpu.stamp_pipeline =
@@ -857,6 +867,9 @@ fn create_and_update_descriptor_set(
     binding_buffers[48] = voxel_gpu.coarse_stamp_jobs.handle;
     binding_buffers[49] = voxel_gpu.coarse_stamp_cells.handle;
     binding_buffers[50] = voxel_gpu.worldgen_probe_globals.handle;
+    if let Some(vegetation) = &voxel_gpu.vegetation {
+        binding_buffers[51] = vegetation.globals.handle;
+    }
 
     let mut buffer_infos = [vk::DescriptorBufferInfo::default(); DESCRIPTOR_SET_BINDING_COUNT];
     for (index, &buffer_handle) in binding_buffers.iter().enumerate() {
