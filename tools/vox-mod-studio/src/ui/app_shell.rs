@@ -14,6 +14,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IndexPath};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
+use crate::arguments::{StudioArguments, export_file_name, new_mod_project};
 use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::ide_project::{
@@ -286,6 +287,7 @@ pub struct VoxModStudioApp {
     pub sim_event_logs: Vec<String>,
     pub root_focus_handle: FocusHandle,
     pub status_message: String,
+    library_directory: Option<PathBuf>,
     pub validation_issues: Vec<ValidationIssue>,
 
     pub gl_renderer: Option<GlSceneRenderer>,
@@ -502,8 +504,12 @@ pub struct VoxModStudioApp {
 }
 
 impl VoxModStudioApp {
-    pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (project, status_message) = load_initial_project(initial_path);
+    pub(crate) fn new(
+        arguments: StudioArguments,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (project, status_message) = load_initial_project(&arguments);
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
         let saved_static_structures = project.static_structures.clone();
@@ -2320,6 +2326,7 @@ impl VoxModStudioApp {
             sim_event_logs: Vec::new(),
             root_focus_handle,
             status_message,
+            library_directory: arguments.library_directory,
             validation_issues,
             gl_renderer,
             block_camera: OrbitCamera::for_block(),
@@ -7111,14 +7118,24 @@ impl VoxModStudioApp {
     }
 
     fn export_vmod_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let default_name = format!("{}.vmod", self.project.manifest.id);
+        let manifest = &self.project.manifest;
+        let library_directory = self
+            .library_directory
+            .as_ref()
+            .map(|directory| std::path::absolute(directory).unwrap_or_else(|_| directory.clone()));
+        let default_name = if library_directory.is_some() {
+            export_file_name(&manifest.id, &manifest.version)
+        } else {
+            format!("{}.vmod", manifest.id)
+        };
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(handle) = rfd::AsyncFileDialog::new()
+            let mut dialog = rfd::AsyncFileDialog::new()
                 .set_file_name(&default_name)
-                .add_filter("Vox Mod", &["vmod"])
-                .save_file()
-                .await
-            {
+                .add_filter("Vox Mod", &["vmod"]);
+            if let Some(directory) = library_directory {
+                dialog = dialog.set_directory(directory);
+            }
+            if let Some(handle) = dialog.save_file().await {
                 let path = handle.path().to_path_buf();
                 let _ = this.update_in(cx, |this, _, cx| {
                     match export_vmod_file(&this.project, &path) {
@@ -8380,17 +8397,28 @@ fn build_mesh_select_items(project: &ModProject) -> Vec<SharedString> {
     items
 }
 
-fn load_initial_project(initial_path: Option<PathBuf>) -> (ModProject, String) {
-    if let Some(path) = initial_path {
-        if path.is_dir() {
-            if let Ok(proj) = load_mod_directory(&path) {
-                return (proj, format!("Mod aberto de {}", path.display()));
-            }
-        } else if path.is_file()
-            && let Ok(proj) = load_vmod_file(&path)
-        {
-            return (proj, format!("Pacote .vmod aberto de {}", path.display()));
-        }
+fn load_initial_project(arguments: &StudioArguments) -> (ModProject, String) {
+    let library_directory = arguments.library_directory.as_deref();
+    if arguments.create_new {
+        return (
+            new_mod_project(library_directory),
+            "Novo mod criado".to_string(),
+        );
+    }
+    if let Some(path) = &arguments.mod_path {
+        let loaded = if path.is_dir() {
+            load_mod_directory(path)
+                .map(|project| (project, format!("Mod aberto de {}", path.display())))
+        } else {
+            load_vmod_file(path)
+                .map(|project| (project, format!("Pacote .vmod aberto de {}", path.display())))
+        };
+        return loaded.unwrap_or_else(|err| {
+            (
+                new_mod_project(library_directory),
+                format!("Erro ao abrir {}: {err}", path.display()),
+            )
+        });
     }
 
     let core_candidates = [

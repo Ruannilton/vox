@@ -4,6 +4,8 @@ use std::path::Path;
 use thiserror::Error;
 use tracing::{info, warn};
 
+use crate::ini_writer::replace_file;
+
 pub const CONFIG_DEFAULT_PATH: &str = "vox.ini";
 pub const ASSETS_DEFAULT_PACK_PATH: &str = "game.vpack";
 pub const MAX_FRAMES_IN_FLIGHT: u32 = 4;
@@ -548,37 +550,7 @@ impl Config {
         ];
 
         let updated = update_ini_section_keys(&existing, "lighting", &desired_pairs, line_ending);
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|err| {
-                ConfigError::Invalid(format!(
-                    "Falha ao criar diretorio '{}': {}",
-                    parent.display(),
-                    err
-                ))
-            })?;
-        }
-        let temp_path = path.with_extension("ini.tmp");
-        fs::write(&temp_path, updated.as_bytes()).map_err(|err| {
-            ConfigError::Invalid(format!(
-                "Falha ao gravar arquivo temporario '{}': {}",
-                temp_path.display(),
-                err
-            ))
-        })?;
-        if fs::rename(&temp_path, path).is_err() {
-            let _ = fs::remove_file(path);
-            fs::rename(&temp_path, path).map_err(|err| {
-                let _ = fs::remove_file(&temp_path);
-                ConfigError::Invalid(format!(
-                    "Falha ao atualizar '{}': {}",
-                    path.display(),
-                    err
-                ))
-            })?;
-        }
-        Ok(())
+        replace_file(path, &updated)
     }
 
     pub fn validate_machine_budget(
@@ -641,7 +613,7 @@ pub fn texture_mip_chain_total_bytes(width: u32, height: u32, layers: u32, mip_l
     total_bytes
 }
 
-fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), ConfigError> {
+pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), ConfigError> {
     let mut section = String::new();
     let mut explicit_direct_mode = false;
     let mut explicit_gi_mode = false;
@@ -921,7 +893,7 @@ fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> Result<(), C
     Ok(())
 }
 
-fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
+pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
     if configuration.radius_vision < 1 || configuration.radius_vision > 25 {
         return Err(ConfigError::Invalid(format!(
             "streaming.vision = {} fora do intervalo valido 1..25",
@@ -1236,7 +1208,7 @@ fn derive_and_validate(configuration: &mut Config) -> Result<(), ConfigError> {
             * 4;
         let micro_ring_bytes = (configuration.fluid_micro_particle_capacity as u64) * 32;
         let hydrology_tiles_bytes = 16 * 128 * 128 * 8;
-        let settled_surfaces_bytes = crate::voxel_fluid_gpu::SETTLED_SURFACES_BYTES;
+        let settled_surfaces_bytes = crate::SETTLED_SURFACES_BYTES;
         meso_pool_bytes
             + meso_wq_bytes
             + micro_ring_bytes
@@ -1310,7 +1282,7 @@ fn parse_u32_value(
     })
 }
 
-fn texture_filter_name(filter: TextureFilterMode) -> &'static str {
+pub(crate) fn texture_filter_name(filter: TextureFilterMode) -> &'static str {
     match filter {
         TextureFilterMode::Trilinear => "trilinear",
         TextureFilterMode::NearestMipLinear => "nearest_mip_linear",
@@ -1318,14 +1290,14 @@ fn texture_filter_name(filter: TextureFilterMode) -> &'static str {
     }
 }
 
-fn lighting_mode_name(mode: LightingMode) -> &'static str {
+pub(crate) fn lighting_mode_name(mode: LightingMode) -> &'static str {
     match mode {
         LightingMode::Unlit => "unlit",
         LightingMode::Lit => "lit",
     }
 }
 
-fn shadow_mode_name(mode: ShadowMode) -> &'static str {
+pub(crate) fn shadow_mode_name(mode: ShadowMode) -> &'static str {
     match mode {
         ShadowMode::Off => "off",
         ShadowMode::SunOnly => "sun_only",
@@ -1333,14 +1305,14 @@ fn shadow_mode_name(mode: ShadowMode) -> &'static str {
     }
 }
 
-fn ao_mode_name(mode: AoMode) -> &'static str {
+pub(crate) fn ao_mode_name(mode: AoMode) -> &'static str {
     match mode {
         AoMode::Off => "off",
         AoMode::VoxelCorner => "voxel_corner",
     }
 }
 
-fn direct_light_mode_name(mode: DirectLightMode) -> &'static str {
+pub(crate) fn direct_light_mode_name(mode: DirectLightMode) -> &'static str {
     match mode {
         DirectLightMode::Off => "off",
         DirectLightMode::GridDirect => "grid_direct",
@@ -1348,7 +1320,7 @@ fn direct_light_mode_name(mode: DirectLightMode) -> &'static str {
     }
 }
 
-fn gi_mode_name(mode: GiMode) -> &'static str {
+pub(crate) fn gi_mode_name(mode: GiMode) -> &'static str {
     match mode {
         GiMode::Off => "off",
         GiMode::WavefrontPtRestirGi => "wavefront_pt",
@@ -1356,7 +1328,7 @@ fn gi_mode_name(mode: GiMode) -> &'static str {
     }
 }
 
-fn surface_cache_filter_name(mode: SurfaceCacheFilterMode) -> &'static str {
+pub(crate) fn surface_cache_filter_name(mode: SurfaceCacheFilterMode) -> &'static str {
     match mode {
         SurfaceCacheFilterMode::Bilinear => "bilinear",
         SurfaceCacheFilterMode::Nearest => "nearest",
@@ -1460,7 +1432,7 @@ fn parse_surface_cache_filter_mode(
     }
 }
 
-fn update_ini_section_keys(
+pub(crate) fn update_ini_section_keys(
     existing: &str,
     target_section: &str,
     desired_pairs: &[(&str, &str)],
@@ -1501,7 +1473,11 @@ fn update_ini_section_keys(
         {
             let key = without_comment[..equals_index].trim();
             if let Some(pair_index) = desired_pairs.iter().position(|(k, _)| *k == key) {
-                output_lines.push(format!("{}={}", desired_pairs[pair_index].0, desired_pairs[pair_index].1));
+                let (desired_key, desired_value) = desired_pairs[pair_index];
+                output_lines.push(format!(
+                    "{desired_key}={desired_value}{}",
+                    inline_comment(raw_line)
+                ));
                 written_keys[pair_index] = true;
                 continue;
             }
@@ -1528,6 +1504,13 @@ fn update_ini_section_keys(
     let mut result = output_lines.join(line_ending);
     result.push_str(line_ending);
     result
+}
+
+fn inline_comment(raw_line: &str) -> &str {
+    match raw_line.find(';') {
+        Some(index) => &raw_line[raw_line[..index].trim_end().len()..],
+        None => "",
+    }
 }
 
 fn sphere_count(radius: u32) -> u64 {

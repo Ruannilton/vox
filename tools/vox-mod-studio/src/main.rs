@@ -1,3 +1,4 @@
+mod arguments;
 mod docs_launcher;
 pub mod ecs_codegen;
 mod ecs_model;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
+use crate::arguments::StudioArguments;
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::io::{export_vmod_file, load_mod_directory};
 use crate::model::{ModProject, ValidationSeverity, validate_project};
@@ -50,7 +52,14 @@ fn main() {
         return;
     }
 
-    let initial_path = args.first().map(PathBuf::from);
+    let studio_arguments = match StudioArguments::parse(args) {
+        Ok(studio_arguments) => studio_arguments,
+        Err(err) => {
+            eprintln!("{err}");
+            eprintln!("Uso: vox-mod-studio [--new] [--library <pasta>] [caminho_do_mod]");
+            std::process::exit(1);
+        }
+    };
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -63,7 +72,7 @@ fn main() {
                 ..WindowOptions::default()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| VoxModStudioApp::new(initial_path, window, cx))
+                cx.new(|cx| VoxModStudioApp::new(studio_arguments, window, cx))
             })
             .expect("falha ao abrir janela do Vox Mod Studio");
         });

@@ -8764,6 +8764,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vox-config"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "vox-desktop-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+]
+
+[[package]]
 name = "vox-engine"
 version = "0.1.0"
 dependencies = [
@@ -8801,6 +8818,36 @@ dependencies = [
  "rspirv-reflect",
  "thiserror 2.0.21",
  "vk-mem",
+]
+
+[[package]]
+name = "vox-launcher"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "image",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "vox-config",
+ "vox-desktop-ui",
+ "vox-launcher-core",
+ "vox-vpack",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "vox-launcher-core"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "vox-config",
+ "vox-vpack",
 ]
 
 [[package]]

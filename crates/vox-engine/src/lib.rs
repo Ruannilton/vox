@@ -1,8 +1,10 @@
+pub use vox_config as config;
+
 pub mod block_behaviors;
 pub mod camera;
 pub mod chunk_ticker;
 pub mod cli;
-pub mod config;
+pub mod content_check;
 pub mod debug_paths;
 pub mod ecs;
 pub mod event_handlers;

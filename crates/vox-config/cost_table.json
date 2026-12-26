@@ -1,0 +1,36 @@
+{
+  "reference": {
+    "graphics_card": "NVIDIA GeForce RTX 3050 Laptop 4 GB",
+    "processor": null,
+    "resolution": "1280x720",
+    "engine_version": "a9f84c3",
+    "frame_budget_milliseconds": 16.7
+  },
+  "thresholds": {
+    "light": 0.05,
+    "medium": 0.15
+  },
+  "graphics": {
+    "base_milliseconds": 0.95,
+    "values": [
+      { "section": "lighting", "key": "mode", "value": "lit", "milliseconds": 0.3 },
+      { "section": "lighting", "key": "shadows", "value": "sun_only", "milliseconds": 0.6 },
+      { "section": "lighting", "key": "shadows", "value": "full", "milliseconds": 0.8 },
+      { "section": "lighting", "key": "direct_mode", "value": "grid_direct", "milliseconds": 0.0 },
+      { "section": "lighting", "key": "direct_mode", "value": "restir_di", "milliseconds": 0.9 },
+      { "section": "lighting", "key": "gi_mode", "value": "surface_cache", "milliseconds": 1.2 },
+      { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt", "milliseconds": 2.8 },
+      {
+        "section": "lighting",
+        "key": "gi_bounce_shadows",
+        "value": "true",
+        "milliseconds": 0.2,
+        "only_when": { "section": "lighting", "key": "gi_mode", "value": "wavefront_pt" }
+      }
+    ],
+    "steps": [
+      { "section": "streaming", "key": "shadow_distance", "reference_value": 6, "milliseconds": 0.05 }
+    ]
+  },
+  "processor": null
+}

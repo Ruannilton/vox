@@ -25,6 +25,7 @@ const SETTLED_TILE_CAPACITY: usize = 16;
 const SETTLED_TILE_COLUMNS: usize = (HYDRO_REGION_SIZE * HYDRO_REGION_SIZE) as usize;
 pub(crate) const SETTLED_SURFACES_BYTES: u64 =
     (SETTLED_TILE_CAPACITY * SETTLED_TILE_COLUMNS * size_of::<u16>()) as u64;
+const _: () = assert!(SETTLED_SURFACES_BYTES == vox_config::SETTLED_SURFACES_BYTES);
 
 #[derive(Clone, Copy, Debug)]
 struct FluidSlotEntry {

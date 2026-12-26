@@ -1,15 +1,16 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tracing::error;
 use vox_engine::cli::CliOptions;
-use vox_engine::config::{CONFIG_DEFAULT_PATH, Config};
+use vox_engine::config::{CONFIG_DEFAULT_PATH, Config, ConfigError};
+use vox_engine::content_check::check_content;
 use vox_engine::debug_paths::DebugPaths;
 use vox_engine::events::EventBus;
 use vox_engine::logging::{LogGuard, init_logging};
 
 use crate::ENGINE_VERSION;
-use crate::voxapp::utils::resolve_shader_path;
+use crate::voxapp::utils::{effective_pack_path, resolve_shader_path};
 
 pub struct VoxAppConfig {
     pub cli: CliOptions,
@@ -23,15 +24,7 @@ pub struct VoxAppConfig {
 }
 
 impl VoxAppConfig {
-    pub fn new() -> Self {
-        let cli = match CliOptions::parse_env() {
-            Ok(options) => options,
-            Err(err) => {
-                eprintln!("[ERROR] Erro de CLI: {}", err);
-                std::process::exit(1);
-            }
-        };
-
+    pub fn new(cli: CliOptions) -> Self {
         let paths = match DebugPaths::init(ENGINE_VERSION) {
             Ok(paths) => paths,
             Err(err) => {
@@ -52,7 +45,7 @@ impl VoxAppConfig {
             .config_path
             .clone()
             .unwrap_or_else(|| PathBuf::from(CONFIG_DEFAULT_PATH));
-        let config = match Config::load(cli.config_path.as_deref()) {
+        let config = match load_config(&cli) {
             Ok(config) => config,
             Err(err) => {
                 error!("Falha ao carregar configuracao: {}", err);
@@ -63,10 +56,7 @@ impl VoxAppConfig {
 
         let ui_spv_path = resolve_shader_path("ui.spv");
 
-        let shader_dir = ui_spv_path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
+        let shader_dir = shader_directory(&ui_spv_path);
 
         let ui_spirv = match fs::read(&ui_spv_path) {
             Ok(bytes) => bytes,
@@ -105,4 +95,44 @@ impl VoxAppConfig {
             log_guard,
         }
     }
+}
+
+pub(crate) fn parse_cli() -> CliOptions {
+    match CliOptions::parse_env() {
+        Ok(options) => options,
+        Err(err) => {
+            eprintln!("[ERROR] Erro de CLI: {}", err);
+            std::process::exit(1);
+        }
+    }
+}
+
+pub(crate) fn run_content_check(cli: &CliOptions) -> i32 {
+    let config = match load_config(cli) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("[ERROR] Falha ao carregar configuracao: {}", err);
+            return 1;
+        }
+    };
+    let shader_dir = shader_directory(&resolve_shader_path("ui.spv"));
+    let pack_path = effective_pack_path(&config, cli);
+    match check_content(&config, &shader_dir, &pack_path) {
+        Ok(_) => 0,
+        Err(err) => {
+            eprintln!("[ERROR] Falha na conferencia do conteudo: {}", err);
+            1
+        }
+    }
+}
+
+fn load_config(cli: &CliOptions) -> Result<Config, ConfigError> {
+    Config::load(cli.config_path.as_deref())
+}
+
+fn shader_directory(ui_spv_path: &Path) -> PathBuf {
+    ui_spv_path
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }

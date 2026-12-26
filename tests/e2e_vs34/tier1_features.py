@@ -8,6 +8,7 @@ from pathlib import Path
 
 from common import (
     BIN_DIR,
+    CONFIG_DIR,
     DOCS_DIR,
     ENGINE_DIR,
     FIXTURES_DIR,
@@ -141,7 +142,7 @@ def _vs34_rust_targets() -> list[Path]:
         ENGINE_DIR / "gameplay.rs",
         ENGINE_DIR / "voxel_gpu.rs",
         ENGINE_DIR / "voxel_gpu_pipelines.rs",
-        ENGINE_DIR / "config.rs",
+        CONFIG_DIR / "config.rs",
         ENGINE_DIR / "voxel_assets.rs",
     ]
 

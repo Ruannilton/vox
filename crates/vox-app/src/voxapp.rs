@@ -77,6 +77,7 @@ pub struct VoxApp {
     total_frames: u64,
     shutting_down: bool,
     exit_requested: bool,
+    failed: bool,
     window_focused: bool,
     cursor_captured: bool,
     cursor_capture_desired: bool,
@@ -114,12 +115,21 @@ impl VoxApp {
             total_frames: 0,
             shutting_down: false,
             exit_requested: false,
+            failed: false,
             window_focused: true,
             cursor_captured: false,
             cursor_capture_desired,
             pending_mouse_delta: (0.0, 0.0),
             surface_readback_validated: false,
         }
+    }
+
+    pub(crate) fn record_failure(&mut self) {
+        self.failed = true;
+    }
+
+    pub(crate) fn exit_code(&self) -> i32 {
+        i32::from(self.failed)
     }
 
     pub fn shutdown(&mut self) {
@@ -212,7 +222,7 @@ impl VoxApp {
             info!(
                 "fast-exit: teardown Vulkan pulado (SO reclaim; use --full-teardown para teardown completo)"
             );
-            std::process::exit(0);
+            std::process::exit(self.exit_code());
         }
         self.engine_state = None;
     }
