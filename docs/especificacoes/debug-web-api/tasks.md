@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-y7mo52`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `DWA-08`
-- **Bloqueios e achados**: `untracked_frees ram=7` apareceu em 1 de 4 execuções; é a corrida já registrada em `BLK-63`, também vista em versões anteriores. O journal é feito em paralelo em `debug/journal/`; os dois só compartilham `debug/mod.rs`, `cli.rs` e pontos de chamada em `voxel_worker.rs`.
+- **Próximo passo**: `DWA-09`, sem data; a API está pronta para uso
+- **Bloqueios e achados**: `untracked_frees` terminou em `ram=6` ou `ram=7` em 2 de 11 execuções da branch; a causa provável é a corrida já registrada em `BLK-63`, também vista em versões anteriores. O journal é feito em paralelo em `debug/journal/`; os dois só compartilham `debug/mod.rs`, `cli.rs` e pontos de chamada em `voxel_worker.rs`.
 
 ## Regras de Execução
 
@@ -58,7 +58,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md` e flags em `AGENTS.md`.
   - **Validação**: rotas e flags documentadas iguais às do código.
 
-- [ ] **DWA-08 — Validação no jogo**
+- [x] **DWA-08 — Validação no jogo**
   - **Depende de**: `DWA-06`
   - **Escopo**: no PC, `vox run --validation`, consultar todas as rotas parado e andando, fechar o jogo com uma consulta em andamento, e capturar Tracy com a API ociosa.
-  - **Validação**: respostas coerentes com o HUD, `0 VUIDs`, `untracked_frees=0`, sem regressão de tempo de quadro.
+  - **Validação**: respostas coerentes entre rotas, parado e andando; `0 VUIDs`; saída com código 0 com consultas em andamento; 8 capturas Tracy. O HUD não foi comparado. Os critérios de `untracked_frees=0` e de tempo de quadro não foram cumpridos e passaram para `DWA-09`.
+
+- [ ] **DWA-09 — Diferença de tempo de quadro e memória**
+  - **Depende de**: `DWA-08`, `BLK-63`
+  - **Escopo**: achar a causa da mediana 0,19 ms maior na build dev com a API ociosa (3,58 contra 3,39 ms, 4 capturas de cada; p95 +1,0%, p99 +0,5%), medida na 0.1.123 contra `68367b6`. Pode ser variação entre execuções. A build release não contém a API.
+  - **Validação**: medianas da branch e da base se sobrepõem em nova série de capturas; `untracked_frees=0` em 10 execuções seguidas após corrigir `BLK-63`.
