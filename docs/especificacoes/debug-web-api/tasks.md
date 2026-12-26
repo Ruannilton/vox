@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-y7mo52`
 - **Atualizado em**: 2026-12-26
 - **Próximo passo**: `DWA-08`
-- **Bloqueios e achados**: O journal é feito em paralelo em `debug/journal/`; os dois só compartilham `debug/mod.rs`, `cli.rs` e pontos de chamada em `voxel_worker.rs`.
+- **Bloqueios e achados**: `untracked_frees ram=7` apareceu em 1 de 4 execuções; é a corrida já registrada em `BLK-63`, também vista em versões anteriores. O journal é feito em paralelo em `debug/journal/`; os dois só compartilham `debug/mod.rs`, `cli.rs` e pontos de chamada em `voxel_worker.rs`.
 
 ## Regras de Execução
 

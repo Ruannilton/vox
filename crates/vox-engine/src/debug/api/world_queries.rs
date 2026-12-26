@@ -6,9 +6,9 @@ use serde_json::Value;
 
 use super::mailbox::{ApiError, ApiReply};
 use crate::debug::state::{
-    BlockReply, ChunkListReply, ChunkReply, EditReply, FluidReply, GenerationCounters, MirrorReply,
-    NameCatalog, Page, SlotCounters, StructureCounters, StructureListReply, StructureReply,
-    WorldReply,
+    BlockReply, ChunkListReply, ChunkReply, EditReply, FluidReply, GenerationCounters, MirrorPins,
+    MirrorReply, NameCatalog, Page, SlotCounters, StructureCounters, StructureListReply,
+    StructureReply, WorldReply,
 };
 use crate::voxel_edit::EditManager;
 use crate::voxel_engine::{ChunkRecord, ChunkState, VoxelEngineShared, WorkerState};
@@ -59,6 +59,7 @@ struct WorldView<'a> {
     counters: WorkerCounters,
     mirror: &'a RwLock<MirrorManager>,
     mirror_requests: &'a Mutex<Vec<ChunkCoordinate>>,
+    mirror_pins: &'a MirrorPins,
     multiblock: &'a Mutex<MultiblockRegistry>,
     edit: &'a Mutex<EditManager>,
     fluid: &'a FluidBridge,
@@ -111,6 +112,7 @@ fn worker_view<'a>(shared: &'a VoxelEngineShared, state: &'a WorkerState) -> Wor
         },
         mirror: &shared.mirror,
         mirror_requests: &shared.physics_chunk_requests,
+        mirror_pins: &shared.debug_port.mirror_pins,
         multiblock: &shared.multiblock,
         edit: &shared.edit,
         fluid: &shared.fluid_bridge,
@@ -278,6 +280,7 @@ fn block_reply(
             }),
     };
     if load && matches!(sample, Err(REASON_GENERATING | REASON_NOT_IN_MIRROR)) {
+        view.mirror_pins.pin(coordinate);
         let mut requests = view.mirror_requests.lock();
         if !requests.contains(&coordinate) {
             requests.push(coordinate);
@@ -414,6 +417,7 @@ mod tests {
         active_chunks: HashMap<ChunkCoordinate, ChunkRecord>,
         mirror: RwLock<MirrorManager>,
         mirror_requests: Mutex<Vec<ChunkCoordinate>>,
+        mirror_pins: MirrorPins,
         multiblock: Mutex<MultiblockRegistry>,
         edit: Mutex<EditManager>,
         fluid: FluidBridge,
@@ -426,6 +430,7 @@ mod tests {
                 active_chunks: HashMap::new(),
                 mirror: RwLock::new(MirrorManager::new(4, 4)),
                 mirror_requests: Mutex::new(Vec::new()),
+                mirror_pins: MirrorPins::default(),
                 multiblock: Mutex::new(MultiblockRegistry::new(empty_assets())),
                 edit: Mutex::new(EditManager::new()),
                 fluid: FluidBridge::new(),
@@ -459,6 +464,7 @@ mod tests {
                 counters: WorkerCounters::default(),
                 mirror: &self.mirror,
                 mirror_requests: &self.mirror_requests,
+                mirror_pins: &self.mirror_pins,
                 multiblock: &self.multiblock,
                 edit: &self.edit,
                 fluid: &self.fluid,
@@ -576,10 +582,13 @@ mod tests {
             assert_eq!(reply["block_id"], Value::Null);
         }
         assert!(world.mirror_requests.lock().is_empty());
+        assert!(!world.mirror_pins.contains([1, 0, 0]));
 
         world.block([32, 0, 0], true);
         world.block([33, 0, 0], true);
         assert_eq!(*world.mirror_requests.lock(), vec![[1, 0, 0]]);
+        assert!(world.mirror_pins.contains([1, 0, 0]));
+        assert!(!world.mirror_pins.contains([2, 0, 0]));
     }
 
     #[test]

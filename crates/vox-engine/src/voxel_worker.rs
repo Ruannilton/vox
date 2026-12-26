@@ -1258,6 +1258,10 @@ fn mirror_update_bubble(
         .copied()
         .filter(|&coord| calculate_squared_distance(camera_chunk, coord) > sim_radius_squared)
         .collect();
+    #[cfg(debug_assertions)]
+    let to_forget = to_forget
+        .into_iter()
+        .filter(|&coord| !shared.debug_port.mirror_pins.contains(coord));
     for coord in to_forget {
         mirror.release_page(coord);
         shared.fluid_bridge.enqueue_dehydrate(coord);

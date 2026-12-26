@@ -43,7 +43,7 @@ Com o jogo aberto em build de debug, testes e ferramentas consultam o estado em 
 
 - `limit` padrão 100, máximo 1000; `limit=0` devolve só as contagens. Contagens e `total` consideram os filtros, nunca o `limit`.
 - Listas têm ordem estável: chunks por coordenada, estruturas por índice, mobs por id.
-- `/api/block` responde 200 com `available: false` e `reason` (`chunk_not_loaded`, `chunk_generating`, `not_in_mirror`) quando o bloco não é conhecido na CPU. Chunk `Empty` é ar e responde `available: true`. `load=true` pede o chunk ao mirror pela mesma fila dos raycasts e espera até 2 s; sem ele a consulta não altera o jogo.
+- `/api/block` responde 200 com `available: false` e `reason` (`chunk_not_loaded`, `chunk_generating`, `not_in_mirror`) quando o bloco não é conhecido na CPU. Chunk `Empty` é ar e responde `available: true`. `load=true` pede o chunk ao mirror pela mesma fila dos raycasts, espera até 2 s e segura a página por 3 s (`MirrorPins`), para `mirror_update_bubble` não a soltar por estar fora do raio de simulação; sem ele a consulta não altera o jogo.
 - Árvores: `/api/structures?handler=procedural_tree&limit=0`. O handler casa pelo nome completo ou pelo sufixo depois de `:`. Só existem instâncias em chunks carregados em detalhe completo; árvores vistas apenas no LOD coarse não contam.
 
 ## 4. Fases

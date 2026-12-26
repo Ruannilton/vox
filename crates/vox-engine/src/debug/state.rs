@@ -1,5 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::debug::api::mailbox::QueryMailbox;
@@ -7,11 +9,17 @@ use crate::debug::api::world_queries::WorldQuery;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_types::ChunkCoordinate;
 
+const MIRROR_PIN_DURATION: Duration = Duration::from_secs(3);
+
 #[derive(Default)]
 pub struct WorldDebugPort {
     pub(crate) mailbox: QueryMailbox<WorldQuery>,
     pub(crate) catalog: NameCatalog,
+    pub(crate) mirror_pins: MirrorPins,
 }
+
+#[derive(Default)]
+pub(crate) struct MirrorPins(Mutex<HashMap<ChunkCoordinate, Instant>>);
 
 #[derive(Default)]
 pub(crate) struct NameCatalog {
@@ -160,6 +168,7 @@ impl WorldDebugPort {
     pub(crate) fn from_assets(assets: &VoxelAssets) -> Self {
         Self {
             mailbox: QueryMailbox::default(),
+            mirror_pins: MirrorPins::default(),
             catalog: NameCatalog {
                 block_names: assets.block_names.clone(),
                 structure_names: assets.structure_names.clone(),
@@ -172,6 +181,21 @@ impl WorldDebugPort {
                 fluid_names: assets.fluid_names.clone(),
             },
         }
+    }
+}
+
+impl MirrorPins {
+    pub(crate) fn pin(&self, coordinate: ChunkCoordinate) {
+        self.0
+            .lock()
+            .insert(coordinate, Instant::now() + MIRROR_PIN_DURATION);
+    }
+
+    pub(crate) fn contains(&self, coordinate: ChunkCoordinate) -> bool {
+        let mut pins = self.0.lock();
+        let now = Instant::now();
+        pins.retain(|_, expires_at| *expires_at > now);
+        pins.contains_key(&coordinate)
     }
 }
 
