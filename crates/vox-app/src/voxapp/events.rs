@@ -2,6 +2,8 @@ use std::time::Instant;
 
 use glam::Vec3;
 use tracing::{error, info, warn};
+#[cfg(debug_assertions)]
+use vox_engine::debug::api::DebugApi;
 use vox_engine::event_handlers::FrameEventActions;
 use vox_engine::events::{
     EventPayload, EventType, KeyPayload, MouseButtonPayload, MouseMovePayload, winit_key_to_glfw,
@@ -52,6 +54,17 @@ impl ApplicationHandler for VoxApp {
         }
 
         vox_tracy::tracing_startup();
+        #[cfg(debug_assertions)]
+        if self.cli.debug_api_enabled {
+            let world = engine_state.voxel_engine.debug_port();
+            match DebugApi::start(self.cli.debug_api_port, world) {
+                Ok(debug_api) => self.debug_api = Some(debug_api),
+                Err(err) => warn!(
+                    "API de depuração desativada: porta {} indisponível: {}",
+                    self.cli.debug_api_port, err
+                ),
+            }
+        }
         self.engine_state = Some(engine_state);
         self.events.reset_clock();
         self.start_instant = Instant::now();

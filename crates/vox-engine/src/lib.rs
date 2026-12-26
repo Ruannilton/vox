@@ -5,6 +5,8 @@ pub mod camera;
 pub mod chunk_ticker;
 pub mod cli;
 pub mod content_check;
+#[cfg(debug_assertions)]
+pub mod debug;
 pub mod debug_paths;
 pub mod ecs;
 pub mod event_handlers;

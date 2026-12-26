@@ -699,9 +699,34 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Custo de uma opção**: medir com Tracy e registrar em `crates/vox-config/cost_table.json`. Sem registro, a tela mostra `Sem medição`. GPU e CPU são estimativas da máquina de referência; a memória de vídeo é calculada pela mesma função da engine e comparada com a placa do jogador.
 - **Conferência de conteúdo**: `vox.exe --check-content --config <vox.ini> --pack <arquivo.vpack>` preenche os caches de Slang e WASM usados na abertura do jogo.
 
+## 26. API de consulta em debug (`debug-web-api`)
+
+Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
+
+- **Uso**: com o jogo aberto em build de debug (`vox run`), abrir `http://127.0.0.1:8690/` no navegador ou usar `curl`; a raiz lista rotas e parâmetros. `--debug-api-port <porta>` troca a porta e `--no-debug-api` desliga. A build de release não contém a API.
+
+| Pergunta | Rota |
+| --- | --- |
+| Quantos chunks há em cada estado | `/api/chunks?limit=0` |
+| Quais chunks estão em geração | `/api/chunks?state=generating` |
+| Qual bloco está em (x, y, z) | `/api/block?x=10&y=64&z=-3` |
+| Quantas árvores estão instanciadas | `/api/structures?handler=procedural_tree&limit=0` |
+| Em qual chunk o jogador está | `/api/player` |
+| Quantos mobs de cada espécie | `/api/mobs?limit=0` |
+| Qual é a configuração em uso | `/api/config` |
+| Slots, filas, mirror e edições | `/api/world` |
+| Versão, tick, tempos e memória | `/api/status` |
+
+- **Listas**: `limit` (padrão 100, máximo 1000) e `offset`; `total` e as contagens respeitam os filtros e ignoram o `limit`.
+- **Bloco fora da CPU**: `/api/block` responde `available: false` com `reason` `chunk_not_loaded`, `chunk_generating` ou `not_in_mirror`. `load=true` traz o chunk para o mirror e espera até 2 s, mantendo a página por 3 s mesmo fora do raio de simulação (`MirrorPins`); sem ele a consulta não altera o jogo.
+- **Jogador**: `chunk` usa a posição da câmera; `body_chunk`, a base do corpo.
+- **Árvores**: contam só as de chunks em detalhe completo. As vistas apenas no LOD coarse não têm instância. `created_total` soma todas as estruturas criadas desde a abertura, inclusive as recriadas ao voltar a uma área.
+- **Erros**: `400` parâmetro inválido, `403` `Host` externo, `404` rota ou jogador ausente, `405` método diferente de `GET`, `503` jogo sem resposta em 2 s ou encerrando. O corpo é sempre `{"error": "..."}`.
+- **Nova rota**: um item em `ROUTES` (`debug/api/routes.rs`) e uma variante em `MainQuery` ou `WorldQuery`, conforme a thread dona do dado.
+
 ---
 
-## 26. Mundos salvos (`world-saves`)
+## 27. Mundos salvos (`world-saves`)
 
 - **Uso**: na aba `Mundos` do perfil, criar um mundo com nome e semente opcional e apertar `Jogar`. Direto no jogo: `vox.exe --save <pasta do mundo>`.
 - **Quando grava**: ao sair, pelo botão `Salvar mundo` do menu e a cada `[save] autosave_minutes`. Se a gravação falhar na saída, o jogo termina com código diferente de `0`.

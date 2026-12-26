@@ -11,6 +11,8 @@ use ash::vk::{self};
 use tracing::{error, info};
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
+#[cfg(debug_assertions)]
+use vox_engine::debug::api::{DebugApi, MainView};
 use vox_engine::ecs::EcsWorld;
 use vox_engine::events::EventBus;
 use vox_engine::gpu_crash_dump::{
@@ -86,6 +88,8 @@ pub struct VoxApp {
     loaded_world: Option<LoadedWorld>,
     restored_world: Option<RestoredState>,
     world_save: Option<WorldSaveController>,
+    #[cfg(debug_assertions)]
+    debug_api: Option<DebugApi>,
 }
 
 impl VoxApp {
@@ -127,6 +131,8 @@ impl VoxApp {
             loaded_world,
             restored_world: None,
             world_save: None,
+            #[cfg(debug_assertions)]
+            debug_api: None,
         }
     }
 
@@ -143,6 +149,10 @@ impl VoxApp {
             return;
         }
         self.shutting_down = true;
+        #[cfg(debug_assertions)]
+        if let Some(mut debug_api) = self.debug_api.take() {
+            debug_api.stop();
+        }
         self.events.flush();
 
         let Some(engine_state) = self.engine_state.as_mut() else {
@@ -283,6 +293,18 @@ impl VoxApp {
         }
         self.ecs
             .step_and_update(delta_seconds, voxel_engine, voxel_assets);
+        #[cfg(debug_assertions)]
+        if let Some(debug_api) = self.debug_api.as_ref() {
+            debug_api.service_main(&mut MainView {
+                ecs: &mut self.ecs,
+                config: &self.config,
+                snapshot: self.last_snapshot,
+                engine_version: crate::ENGINE_VERSION,
+                uptime: self.start_instant.elapsed(),
+                frame: self.total_frames,
+                gpu_milliseconds: telemetry.last_frame_total_ms(),
+            });
+        }
 
         let pose = self.ecs.render_pose();
         let camera_position = pose.position.to_array();

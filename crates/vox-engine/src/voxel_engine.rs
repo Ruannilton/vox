@@ -297,6 +297,8 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) capture_requests: Mutex<Vec<mpsc::Sender<VoxelCapture>>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) debug_port: Arc<crate::debug::state::WorldDebugPort>,
 }
 
 pub(crate) struct WorkerState {
@@ -354,6 +356,11 @@ pub struct VoxelEngine {
 impl VoxelEngine {
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
         Arc::clone(&self.shared.fluid_bridge)
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn debug_port(&self) -> Arc<crate::debug::state::WorldDebugPort> {
+        Arc::clone(&self.shared.debug_port)
     }
 
     pub fn start(
@@ -443,6 +450,8 @@ impl VoxelEngine {
             capture_requests: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            debug_port: Arc::new(crate::debug::state::WorldDebugPort::from_assets(assets)),
         });
 
         let initial_gpu_timestamp = if gpu.compute_timestamps_supported {
