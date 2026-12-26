@@ -51,8 +51,8 @@ bin/profiles/<slug>/saves/<mundo>/
   "format_version": 1,
   "name": "Minha ilha",
   "seed": 48213,
-  "created_at": "2026-12-26T12:00:00Z",
-  "last_saved_at": "2026-12-26T13:10:00Z",
+  "created_at": 1798286400,
+  "last_saved_at": 1798290600,
   "played_seconds": 4200,
   "mods": [{ "id": "core", "version": "1.0.0", "payload_crc32": 123456 }],
   "palettes": { "blocks": ["core:stone"], "mobs": [], "structures": [], "fluids": [] },
@@ -63,21 +63,21 @@ bin/profiles/<slug>/saves/<mundo>/
 ```
 
 - O launcher cria o mundo só com o manifesto; `simulation` e `player` nulos significam mundo ainda não aberto.
-- Cada região cobre 16³ chunks. O arquivo tem cabeçalho com versão e seções por tipo (`VoxelEdits`, `VoxelEntities`, `StructureStates`, `Mobs`, `Fluids`). Uma seção desconhecida é ignorada na leitura e preservada na regravação.
+- Cada região cobre 16³ chunks. O arquivo tem cabeçalho com versão e seções por tipo (`VoxelEdits`, `VoxelEntities`, `StructureStates`, `Mobs`, `Fluids`, `ChunkTicks`). Uma seção desconhecida é ignorada na leitura e preservada na regravação.
 - Blocos, espécies, estruturas e líquidos são gravados por índice nas paletas de nomes do manifesto. As paletas só crescem. IDs do `.vpack` nunca vão para o disco.
 - `format_version` maior que a conhecida é recusada sem alterar arquivos. Versões antigas são convertidas na leitura.
 
 ### Gravação
 
 1. As partes são capturadas sem parar o jogo: main (ECS), depois worker de voxels e worker de líquidos. Cada dona copia só referências (`Arc` por chunk, copiado ao alterar). A regra 12 é mantida.
-2. A captura dos blocos inclui as edições ainda em fila, pendentes ou em `pending_chunk_mutations`.
+2. A captura dos blocos inclui as edições ainda em fila, pendentes, preparadas, em voo na GPU ou em `pending_chunk_mutations`.
 3. A thread `world_save` codifica as regiões, grava em arquivos novos só as que mudaram e força a escrita em disco.
 4. `world.json` atual vira `world.previous.json` e o novo entra por `rename`.
 5. Regiões sem referência nos dois manifestos são apagadas.
 
 - Uma gravação por vez; pedidos durante outra viram um só pedido seguinte.
 - Falha mantém o save anterior e aparece no jogo. Ao sair, o jogo espera a gravação antes do encerramento rápido; se ela falhar, sai com código diferente de `0`.
-- Na leitura, manifesto ou região inválidos fazem o jogo usar `world.previous.json` e avisar. Se os dois falharem, o mundo não abre e nada é alterado.
+- Na leitura, manifesto ou região inválidos fazem o jogo usar `world.previous.json` e avisar. Se os dois falharem, o mundo não abre e nada é alterado. Falha passageira de leitura e versão futura recusam a abertura, sem recuar.
 - `session.lock` é uma trava do sistema de arquivos: impede abrir ou apagar o mesmo mundo duas vezes e some sozinha se o jogo cair.
 
 ### Blocos alterados
@@ -89,7 +89,7 @@ pub(crate) struct WorldEditStore {
 ```
 
 - Pertence à worker. Guarda o último bloco de cada voxel alterado, por qualquer causa.
-- Registra em `stage_flush`; uma edição rejeitada pela GPU volta ao valor anterior do registro.
+- Registra quando a GPU confirma a edição, na ordem de envio; edição rejeitada ou sem efeito não entra.
 - Ao gerar um chunk, as alterações entram pelo estágio `stamp_chunk_voxels`, antes das estruturas, porque a primeira escrita prevalece. Não há mudança de shader: o índice é o de `pack_voxel_edit` e a capacidade de 32.768 por chunk já existe.
 - O retorno antecipado de `build_full_batch_stamps` e `build_coarse_batch_stamps` sem estruturas deixa de impedir as alterações.
 - No LOD coarse, blocos opacos colocados usam a mesma regra dos carimbos de estruturas.

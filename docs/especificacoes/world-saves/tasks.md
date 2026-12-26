@@ -25,12 +25,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Formato e núcleo
 
-- [ ] **WSV-01 — Criar `vox-save` com manifesto e regiões**
+- [x] **WSV-01 — Criar `vox-save` com manifesto e regiões**
   - **Depende de**: —
   - **Escopo**: `crates/vox-save` no workspace; tipos do manifesto, paletas de nomes que só crescem, codificação das seções por região com CRC32, seção desconhecida preservada, `format_version`.
   - **Validação**: `vox test save_format`, cobrindo ida e volta de todas as seções, seção desconhecida, versão futura e arquivo truncado.
 
-- [ ] **WSV-02 — Gravar com confirmação atômica, recuperação e trava**
+- [x] **WSV-02 — Gravar com confirmação atômica, recuperação e trava**
   - **Depende de**: `WSV-01`
   - **Escopo**: gravar só regiões alteradas, sincronizar com o disco, trocar manifestos, limpar regiões sem referência, recuar para `world.previous.json` e `session.lock`.
   - **Validação**: `vox test save_commit`, interrompendo a gravação em cada etapa e corrompendo manifesto e região; o mundo sempre abre em uma das duas gravações.
@@ -51,7 +51,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - [ ] **WSV-05 — Manter as alterações de blocos ao descarregar chunks**
   - **Depende de**: —
-  - **Escopo**: `WorldEditStore` em `world_edits.rs`, na worker; registro em `stage_flush` e reversão de rejeições; aplicação antes das estruturas em `build_full_batch_stamps`, mesmo sem estruturas no pacote; `tools/sim/edit_sim.py` com descarregar e recarregar.
+  - **Escopo**: `WorldEditStore` em `world_edits.rs`, na worker; registro na confirmação da GPU; aplicação antes das estruturas em `build_full_batch_stamps`, mesmo sem estruturas no pacote; `tools/sim/edit_sim.py` com descarregar e recarregar.
   - **Validação**: `vox test world_edits`; `python tools/sim/edit_sim.py`; no PC, construir e cavar, afastar-se, voltar e conferir.
 
 - [ ] **WSV-06 — Abrir um mundo com `--save`**

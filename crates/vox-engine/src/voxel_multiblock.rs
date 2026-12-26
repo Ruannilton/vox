@@ -28,6 +28,7 @@ use crate::voxel_types::{
 use crate::wasm_runtime::{
     DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
+use crate::world_edits::WorldEditStore;
 
 pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
@@ -994,18 +995,18 @@ impl MultiblockRegistry {
         }
     }
 
-    pub fn build_full_batch_stamps(
+    pub(crate) fn build_full_batch_stamps(
         &mut self,
         ring_index: usize,
         chunks_per_batch: usize,
         tasks: &[GenerationTask],
         full_stamp_jobs_ptr: *mut StampChunkJob,
         full_stamp_edits_ptr: *mut u32,
+        world_edits: &WorldEditStore,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("multiblock_stamp_build_full");
-        if self.assets.structure_definitions.is_empty() || self.assets.biome_structures.is_empty() {
-            return 0;
-        }
+        let has_structures = !self.assets.structure_definitions.is_empty()
+            && !self.assets.biome_structures.is_empty();
         let job_base = ring_index * chunks_per_batch;
         let edit_base = ring_index * chunks_per_batch * CHUNK_VOXEL_COUNT;
         let mut stamp_job_count = 0u32;
@@ -1019,7 +1020,25 @@ impl MultiblockRegistry {
             let mut task_edit_count = 0usize;
             let mut written_voxels = [0u64; CHUNK_VOXEL_COUNT / 64];
 
-            for tier in self.active_tiers.clone() {
+            if let Some(edits) = world_edits.chunk(task.coordinate) {
+                let _edits_zone = vox_tracy::zone_span("world_edits_stamp");
+                for (voxel_index, block_id) in edits.iter() {
+                    mark_first_write(&mut written_voxels, voxel_index as usize);
+                    unsafe {
+                        *full_stamp_edits_ptr.add(edit_base + edit_cursor) =
+                            pack_voxel_edit(u32::from(voxel_index), u32::from(block_id));
+                    }
+                    edit_cursor += 1;
+                    task_edit_count += 1;
+                }
+            }
+
+            let tiers = if has_structures {
+                self.active_tiers.clone()
+            } else {
+                Vec::new()
+            };
+            for tier in tiers {
                 for cell in cells_reaching_chunk(task.coordinate, tier, 0) {
                     self.ensure_cell_blueprint(cell);
                     let edits_opt = self
@@ -2201,6 +2220,14 @@ mod tests {
         registry: &mut MultiblockRegistry,
         chunks: &[ChunkCoordinate],
     ) -> HashMap<[i32; 3], u32> {
+        stamp_chunks_with_edits(registry, chunks, &WorldEditStore::default())
+    }
+
+    fn stamp_chunks_with_edits(
+        registry: &mut MultiblockRegistry,
+        chunks: &[ChunkCoordinate],
+        world_edits: &WorldEditStore,
+    ) -> HashMap<[i32; 3], u32> {
         let mut world = HashMap::new();
         for &coordinate in chunks {
             let tasks = [GenerationTask {
@@ -2221,6 +2248,7 @@ mod tests {
                 &tasks,
                 jobs.as_mut_ptr(),
                 edits.as_mut_ptr(),
+                world_edits,
             );
             if job_count == 0 {
                 continue;
@@ -2930,5 +2958,90 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].tag, 77);
         assert!(done[0].found_target);
+    }
+
+    fn record_world_voxel(store: &mut WorldEditStore, world_voxel: [i32; 3], block_id: u16) {
+        let (chunk, voxel_index) = voxel_chunk_and_index(world_voxel);
+        store.record(chunk, voxel_index as u16, block_id);
+    }
+
+    #[test]
+    fn world_edits_stamp_without_structures_including_air_and_negative_coordinates() {
+        let mut registry = MultiblockRegistry::new(empty_assets());
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, [-1, -33, -32], 7);
+        record_world_voxel(&mut store, [-2, -33, -32], 0);
+        record_world_voxel(&mut store, [3, 4, 5], 2);
+        let chunks = [[-1, -2, -1], [0, 0, 0], [5, 5, 5]];
+
+        let world = stamp_chunks_with_edits(&mut registry, &chunks, &store);
+
+        assert_eq!(
+            world,
+            HashMap::from([([-1, -33, -32], 7), ([-2, -33, -32], 0), ([3, 4, 5], 2)])
+        );
+    }
+
+    #[test]
+    fn world_edits_stamp_takes_precedence_over_structure_voxels() {
+        let chunks: Vec<ChunkCoordinate> = (-2..2)
+            .flat_map(|x| (0..3).flat_map(move |y| (-2..2).map(move |z| [x, y, z])))
+            .collect();
+        let mut registry = MultiblockRegistry::new(large_area_assets(0));
+        let original = stamp_chunks(&mut registry, &chunks);
+        let mut solid_voxels: Vec<[i32; 3]> = original
+            .iter()
+            .filter(|(_, block_id)| **block_id != 0)
+            .map(|(&world_voxel, _)| world_voxel)
+            .collect();
+        solid_voxels.sort_unstable();
+        let [removed, replaced] = [solid_voxels[0], solid_voxels[1]];
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, removed, 0);
+        record_world_voxel(&mut store, replaced, 77);
+
+        let edited = stamp_chunks_with_edits(&mut registry, &chunks, &store);
+
+        let mut expected = original;
+        expected.insert(removed, 0);
+        expected.insert(replaced, 77);
+        assert_eq!(edited, expected);
+    }
+
+    #[test]
+    fn world_edits_stamp_reaches_export_tasks_and_skips_clear_empty() {
+        let mut registry = MultiblockRegistry::new(empty_assets());
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, [1, 1, 1], 3);
+        let task = GenerationTask {
+            coordinate: [0, 0, 0],
+            storage_slot_index: 0,
+            generation: 0,
+            mirror_ring_slot: 0,
+            export_only: true,
+            clear_empty: false,
+            keep_slot_if_empty: false,
+            enqueued_instant: std::time::Instant::now(),
+        };
+        let materialize = GenerationTask {
+            export_only: false,
+            clear_empty: true,
+            ..task
+        };
+        let mut jobs = [StampChunkJob::default(); 2];
+        let mut edits = vec![0u32; 2 * CHUNK_VOXEL_COUNT];
+
+        let job_count = registry.build_full_batch_stamps(
+            0,
+            2,
+            &[materialize, task],
+            jobs.as_mut_ptr(),
+            edits.as_mut_ptr(),
+            &store,
+        );
+
+        assert_eq!(job_count, 1);
+        assert_eq!(jobs[0].batch_chunk_index, 1);
+        assert_eq!(jobs[0].edit_count, 1);
     }
 }

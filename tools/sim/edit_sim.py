@@ -16,7 +16,8 @@ Cobre (cenarios da spec): insercao/remocao/no-op, dedup e tetos com
 backpressure, pendencia em geracao e reintegracao, crescimento de planos,
 reciclagem de paleta com tombstone, protecao do slot 0 (AR) mesmo com
 refcount 0, paleta cheia, chunk somente-leitura por overflow, flag EMPTY e
-subdivisao dos bricks sujos.
+subdivisao dos bricks sujos, e o registro de alteracoes (WSV-05): descarregar
+e recarregar um chunk editado carimbando o registro sobre o terreno gerado.
 """
 
 CHUNK_SIZE = 32
@@ -876,6 +877,74 @@ def scenario_edited_chunk_to_empty():
     check("edicao concorrente cancela transicao EMPTY stale", not transitioned_with_followup and state == CACHED)
 
 
+def record_applied(world_edits, edits, results):
+    for (voxel_index, block_id), result in zip(edits, results):
+        if (result & EDIT_RESULT_CODE_MASK) == EDIT_RESULT_APPLIED:
+            world_edits[voxel_index] = block_id
+
+
+def reload_chunk(generated, world_edits, structure=()):
+    dense = list(generated)
+    written = set()
+    for voxel_index, block_id in list(world_edits.items()) + list(structure):
+        if voxel_index not in written:
+            written.add(voxel_index)
+            dense[voxel_index] = block_id
+    return PackedChunk.pack(dense), dense
+
+
+def scenario_unload_reload_with_edits():
+    print("[cenario] WSV-05: descarregar e recarregar chunk com edicoes")
+    generated = [0] * CHUNK_VOXEL_COUNT
+    ground = dense_index_from_coordinate((2, 0, 2))
+    removed = dense_index_from_coordinate((3, 0, 2))
+    placed = dense_index_from_coordinate((4, 9, 2))
+    carved = dense_index_from_coordinate((5, 1, 2))
+    generated[ground] = 1
+    generated[removed] = 1
+    structure = [(removed, 2), (carved, 2)]
+    world_edits = {}
+
+    chunk, dense = reload_chunk(generated, world_edits, structure)
+    edits = [(placed, 5), (removed, 0), (ground, 1)]
+    record_applied(world_edits, edits, apply_and_update_truth(chunk, dense, edits))
+    check("no-op nao entra no registro", ground not in world_edits)
+
+    chunk, reloaded = reload_chunk(generated, world_edits, structure)
+    check("bloco inserido volta apos recarregar", reloaded[placed] == 5)
+    check("bloco removido nao volta, nem pela estrutura", reloaded[removed] == 0)
+    check("voxel de estrutura sem edicao continua carimbado", reloaded[carved] == 2)
+    check("chunk recarregado == verdade antes de descarregar", reloaded == dense)
+    verify_consistency("recarregado", chunk, reloaded)
+
+    edits = [(placed, 0), (ground, 0), (carved, 0)]
+    results = apply_and_update_truth(chunk, reloaded, edits)
+    record_applied(world_edits, edits, results)
+    check("esvaziar seta EDIT_RESULT_FLAG_CHUNK_EMPTY",
+          (results[0] & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0)
+    chunk, emptied = reload_chunk(generated, world_edits, structure)
+    check("chunk esvaziado recarrega EMPTY", (chunk.flags & CHUNK_FLAG_EMPTY) != 0)
+    check("chunk esvaziado recarrega sem solidos", all(block == 0 for block in emptied))
+    verify_consistency("recarregado-vazio", chunk, emptied)
+
+    materialized = PackedChunk.pack([0] * CHUNK_VOXEL_COUNT)
+    truth = [0] * CHUNK_VOXEL_COUNT
+    pending = [(placed, 6)]
+    chunk, reloaded = reload_chunk(generated, world_edits, structure)
+    check("pendencia descarregada antes de aplicar nao esta no registro",
+          reloaded[placed] == 0 and (chunk.flags & CHUNK_FLAG_EMPTY) != 0)
+    record_applied(world_edits, pending, apply_and_update_truth(materialized, truth, pending))
+    _, reloaded = reload_chunk(generated, world_edits, structure)
+    check("pendencia aplicada apos rematerializar persiste", reloaded == truth)
+
+    chunk, dense = reload_chunk(generated, world_edits, structure)
+    chunk.flags |= CHUNK_FLAG_PALETTE_OVERFLOW
+    edits = [(ground, 3)]
+    record_applied(world_edits, edits, apply_voxel_edits(chunk, edits))
+    _, reloaded = reload_chunk(generated, world_edits, structure)
+    check("edicao rejeitada nao volta apos recarregar", reloaded == dense)
+
+
 def main():
     scenario_insert_remove_noop()
     scenario_dedup_and_caps()
@@ -887,6 +956,7 @@ def main():
     scenario_subdivision_updates()
     scenario_random_flushes()
     scenario_edited_chunk_to_empty()
+    scenario_unload_reload_with_edits()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

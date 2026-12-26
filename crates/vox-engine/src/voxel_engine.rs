@@ -26,6 +26,7 @@ use crate::voxel_types::{
 };
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
+use crate::world_edits::WorldEditStore;
 
 pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
 pub const STREAMING_TICK_INTERVAL: usize = 64;
@@ -333,6 +334,7 @@ pub(crate) struct WorkerState {
     pub(crate) has_published: bool,
     pub(crate) consumed_publish_bump: u64,
     pub(crate) coarse_lod: CoarseLodManager,
+    pub(crate) world_edits: WorldEditStore,
 }
 
 pub struct VoxelEngine {
@@ -576,6 +578,7 @@ impl VoxelEngine {
             has_published: false,
             consumed_publish_bump: 0,
             coarse_lod: CoarseLodManager::new(config),
+            world_edits: WorldEditStore::default(),
         };
 
         let worker_shared = Arc::clone(&shared);

@@ -116,6 +116,9 @@ impl EditManager {
     }
 
     pub fn flush_due(&self) -> bool {
+        if !self.staged_edits.is_empty() {
+            return false;
+        }
         if self.force_next_flush {
             return !self.queue.is_empty() || !self.pending.is_empty();
         }
@@ -198,28 +201,35 @@ impl EditManager {
         job_count
     }
 
-    pub fn collect_feedback<F, H>(
+    pub fn collect_feedback<A, F, H>(
         &mut self,
         frames_in_flight: u32,
         completed_graphics: u64,
         edit_results_ptr: *const u32,
         edit_jobs_ptr: *const EditChunkJob,
         voxel_edits_ptr: *const u32,
+        mut on_applied: A,
         mut on_rejected: F,
         mut on_chunk_emptied: H,
     ) where
+        A: FnMut(SubmittedEditJobMeta, u32),
         F: FnMut(SubmittedEditJobMeta, u32),
         H: FnMut(SubmittedEditJobMeta),
     {
-        for slot_index in 0..frames_in_flight as usize {
+        let mut completed_slots: Vec<usize> = (0..frames_in_flight as usize)
+            .filter(|&slot_index| {
+                let counts = self.ring_counts[slot_index];
+                counts.edit_count > 0
+                    && counts.submitted_timeline_value != 0
+                    && completed_graphics >= counts.submitted_timeline_value
+            })
+            .collect();
+        completed_slots.sort_unstable_by_key(|&slot_index| {
+            self.ring_counts[slot_index].submitted_timeline_value
+        });
+
+        for slot_index in completed_slots {
             let previous = self.ring_counts[slot_index];
-            if previous.edit_count == 0
-                || previous.submitted_timeline_value == 0
-                || completed_graphics < previous.submitted_timeline_value
-            {
-                continue;
-            }
-            let edit_base = slot_index * MAX_EDITS_PER_FLUSH;
             let job_base = slot_index * MAX_EDIT_JOBS_PER_FLUSH;
             let mut applied = 0u32;
             let mut noop = 0u32;
@@ -228,38 +238,32 @@ impl EditManager {
             let mut rejected_items = Vec::new();
             let mut emptied_metas = Vec::new();
 
-            for index in 0..previous.edit_count {
-                let raw = unsafe { *edit_results_ptr.add(edit_base + index as usize) };
-                let code = raw & EDIT_RESULT_CODE_MASK;
-                if code == EDIT_RESULT_APPLIED {
-                    applied += 1;
-                } else if code == EDIT_RESULT_NOOP {
-                    noop += 1;
-                } else {
-                    rejected += 1;
-                    let global_index = (edit_base as u32) + index;
-                    for job_index in 0..previous.job_count as usize {
-                        let candidate = unsafe { *edit_jobs_ptr.add(job_base + job_index) };
-                        if global_index >= candidate.first_edit
-                            && global_index < candidate.first_edit + candidate.edit_count
-                        {
-                            let packed_edit =
-                                unsafe { *voxel_edits_ptr.add(edit_base + index as usize) };
-                            if let Some(&meta) = metas.get(job_index) {
+            for job_index in 0..previous.job_count as usize {
+                let job = unsafe { *edit_jobs_ptr.add(job_base + job_index) };
+                let meta = metas.get(job_index).copied();
+                for global_index in job.first_edit..job.first_edit + job.edit_count {
+                    let raw = unsafe { *edit_results_ptr.add(global_index as usize) };
+                    let packed_edit = unsafe { *voxel_edits_ptr.add(global_index as usize) };
+                    match raw & EDIT_RESULT_CODE_MASK {
+                        EDIT_RESULT_APPLIED => {
+                            applied += 1;
+                            if let Some(meta) = meta {
+                                on_applied(meta, packed_edit);
+                            }
+                        }
+                        EDIT_RESULT_NOOP => noop += 1,
+                        _ => {
+                            rejected += 1;
+                            if let Some(meta) = meta {
                                 rejected_items.push((meta, packed_edit));
                             }
-                            break;
                         }
                     }
                 }
-            }
-
-            for job_index in 0..previous.job_count as usize {
-                let candidate = unsafe { *edit_jobs_ptr.add(job_base + job_index) };
-                if candidate.edit_count > 0 {
-                    let first_raw = unsafe { *edit_results_ptr.add(candidate.first_edit as usize) };
+                if job.edit_count > 0 {
+                    let first_raw = unsafe { *edit_results_ptr.add(job.first_edit as usize) };
                     if (first_raw & EDIT_RESULT_FLAG_CHUNK_EMPTY) != 0
-                        && let Some(&meta) = metas.get(job_index)
+                        && let Some(meta) = meta
                     {
                         emptied_metas.push(meta);
                     }
@@ -306,6 +310,9 @@ impl EditManager {
         for coord in ready_coords {
             if let Some(list) = self.pending.remove(&coord) {
                 for request in list {
+                    if self.lookup.contains_key(&request.world_voxel) {
+                        continue;
+                    }
                     self.enqueue_with_cause(request.world_voxel, request.block_id, request.cause);
                 }
             }
@@ -479,6 +486,7 @@ mod tests {
             results.as_ptr(),
             jobs.as_ptr(),
             edits.as_ptr(),
+            |_, _| {},
             |m, p| rejected.push((m, p)),
             |m| emptied.push(m),
         );
@@ -513,5 +521,135 @@ mod tests {
             |_, voxel, block_id, cause| captured.push((voxel, block_id, cause)),
         );
         assert_eq!(captured, vec![([4, 5, 6], 7, vox_mod_abi::EDIT_CAUSE_PLAYER)]);
+    }
+
+    struct RingBuffers {
+        jobs: Vec<EditChunkJob>,
+        edits: Vec<u32>,
+        results: Vec<u32>,
+    }
+
+    impl RingBuffers {
+        fn new() -> Self {
+            Self {
+                jobs: vec![EditChunkJob::default(); 2 * MAX_EDIT_JOBS_PER_FLUSH],
+                edits: vec![0; 2 * MAX_EDITS_PER_FLUSH],
+                results: vec![EDIT_RESULT_APPLIED; 2 * MAX_EDITS_PER_FLUSH],
+            }
+        }
+
+        fn submit(&mut self, manager: &mut EditManager, frame_index: u32, signal_value: u64) {
+            manager.stage_flush(
+                |_| EditChunkTarget::Ready {
+                    storage_slot_index: 3,
+                    generation: 1,
+                },
+                |_, _, _, _| {},
+            );
+            let job_count = manager.write_ring(
+                frame_index,
+                2,
+                signal_value,
+                self.jobs.as_mut_ptr(),
+                self.edits.as_mut_ptr(),
+            );
+            assert!(job_count > 0);
+        }
+
+        fn collect(&self, manager: &mut EditManager, completed: u64) -> (Vec<u32>, Vec<u32>) {
+            let mut applied = Vec::new();
+            let mut rejected = Vec::new();
+            manager.collect_feedback(
+                2,
+                completed,
+                self.results.as_ptr(),
+                self.jobs.as_ptr(),
+                self.edits.as_ptr(),
+                |_, packed_edit| applied.push(packed_edit >> 16),
+                |_, packed_edit| rejected.push(packed_edit >> 16),
+                |_| {},
+            );
+            (applied, rejected)
+        }
+    }
+
+    #[test]
+    fn world_edits_applied_follow_submission_order_across_ring_slots() {
+        let mut manager = EditManager::new();
+        let mut buffers = RingBuffers::new();
+        manager.enqueue([1, 2, 3], 4);
+        buffers.submit(&mut manager, 1, 10);
+        manager.enqueue([1, 2, 3], 5);
+        buffers.submit(&mut manager, 0, 11);
+
+        let (applied, rejected) = buffers.collect(&mut manager, 11);
+
+        assert_eq!(applied, vec![4, 5]);
+        assert!(rejected.is_empty());
+    }
+
+    #[test]
+    fn world_edits_are_not_reported_for_rejected_or_noop_results() {
+        let mut manager = EditManager::new();
+        let mut buffers = RingBuffers::new();
+        for voxel_x in 0..4 {
+            manager.enqueue([voxel_x, 0, 0], voxel_x as u32 + 1);
+        }
+        buffers.submit(&mut manager, 0, 10);
+        buffers.results[1] = EDIT_RESULT_NOOP;
+        buffers.results[2] = crate::voxel_types::EDIT_RESULT_REJECTED_PALETTE_FULL;
+        buffers.results[3] = crate::voxel_types::EDIT_RESULT_REJECTED_OVERFLOW;
+
+        let (applied, rejected) = buffers.collect(&mut manager, 10);
+
+        assert_eq!(applied, vec![1]);
+        assert_eq!(rejected, vec![3, 4]);
+        assert_eq!(manager.stats_applied, 1);
+        assert_eq!(manager.stats_noop, 1);
+        assert_eq!(manager.stats_rejected, 2);
+    }
+
+    #[test]
+    fn world_edits_flush_waits_until_staged_edits_reach_the_ring() {
+        let mut manager = EditManager::new();
+        let mut buffers = RingBuffers::new();
+        manager.enqueue([1, 2, 3], 4);
+        manager.force_next_flush = true;
+        assert!(manager.flush_due());
+        manager.stage_flush(
+            |_| EditChunkTarget::Ready {
+                storage_slot_index: 3,
+                generation: 1,
+            },
+            |_, _, _, _| {},
+        );
+
+        manager.enqueue([2, 2, 3], 5);
+        manager.force_next_flush = true;
+        assert!(!manager.flush_due());
+
+        manager.write_ring(
+            0,
+            2,
+            10,
+            buffers.jobs.as_mut_ptr(),
+            buffers.edits.as_mut_ptr(),
+        );
+        assert!(manager.flush_due());
+    }
+
+    #[test]
+    fn world_edits_newer_request_wins_over_pending_request() {
+        let mut manager = EditManager::new();
+        let ready = |_| EditChunkTarget::Ready {
+            storage_slot_index: 1,
+            generation: 1,
+        };
+        manager.enqueue([1, 2, 3], 4);
+        manager.stage_flush(|_| EditChunkTarget::Unavailable, |_, _, _, _| {});
+        manager.enqueue([1, 2, 3], 9);
+        let mut staged = Vec::new();
+        manager.stage_flush(ready, |_, _, block_id, _| staged.push(block_id));
+        assert_eq!(staged, vec![9]);
     }
 }

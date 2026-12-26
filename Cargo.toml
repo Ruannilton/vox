@@ -6,6 +6,7 @@ members = [
     "crates/vox-mod-sdk",
     "crates/vox-vpack",
     "crates/vox-config",
+    "crates/vox-save",
     "crates/vox-launcher-core",
     "crates/vox-tracy",
     "crates/vox-framegraph",
@@ -47,6 +48,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 crc32fast = "1.4"
 parking_lot = "0.12"
+flate2 = "1"
 wasmtime = { version = "51.0", default-features = false, features = ["cranelift", "runtime", "std"] }
 tracy-client = { version = "0.18", default-features = false, features = ["enable", "manual-lifetime", "delayed-init", "ondemand"] }
 windows-sys = { version = "0.59", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
@@ -55,6 +57,7 @@ vox-mod-abi = { path = "crates/vox-mod-abi" }
 vox-mod-macros = { path = "crates/vox-mod-macros" }
 vox-vpack = { path = "crates/vox-vpack" }
 vox-config = { path = "crates/vox-config" }
+vox-save = { path = "crates/vox-save" }
 vox-launcher-core = { path = "crates/vox-launcher-core" }
 vox-desktop-ui = { path = "tools/vox-desktop-ui" }
 syn = { version = "2", features = ["full"] }

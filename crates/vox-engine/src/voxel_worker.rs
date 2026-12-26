@@ -871,6 +871,7 @@ fn worker_try_submit_full_batch(
         &claimed_tasks,
         handles.full_stamp_jobs_ptr,
         handles.full_stamp_edits_ptr,
+        &state.world_edits,
     );
 
     let task_count = claimed_tasks.len() as u32;
@@ -1419,12 +1420,23 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
     {
         let mut edit = shared.edit.lock();
+        let recorded_before = (
+            state.world_edits.chunk_count(),
+            state.world_edits.voxel_count(),
+        );
         edit.collect_feedback(
             state.config.frames_in_flight,
             completed_graphics,
             handles.edit_results_ptr,
             handles.edit_jobs_ptr,
             handles.voxel_edits_ptr,
+            |meta, packed_edit| {
+                state.world_edits.record(
+                    meta.coordinate,
+                    (packed_edit & 0x7FFF) as u16,
+                    (packed_edit >> 16) as u16,
+                );
+            },
             |meta, packed_edit| {
                 let coord = meta.coordinate;
                 let voxel_index = packed_edit & 0x7FFF;
@@ -1446,6 +1458,14 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 emptied_metas.push(meta);
             },
         );
+        let recorded_after = (
+            state.world_edits.chunk_count(),
+            state.world_edits.voxel_count(),
+        );
+        if recorded_after != recorded_before {
+            vox_tracy::plot_f64("world_edits_chunks", recorded_after.0 as f64);
+            vox_tracy::plot_f64("world_edits_voxels", recorded_after.1 as f64);
+        }
         for meta in emptied_metas {
             if !state
                 .pending_empty_transitions
