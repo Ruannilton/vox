@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
-use vox_vpack::{DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcPiece, WfcRules};
+use vox_vpack::{DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcPiece, WfcRules, WfcTerrain};
 
 use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
@@ -646,6 +646,7 @@ pub(crate) fn build_wfc_area_preset(
         min_count: 0,
         max_count: None,
         layers: None,
+        terrain: WfcTerrain::Free,
         faces: wfc_area_faces([false; 4]),
     }];
     for piece in WFC_AREA_PIECES {
@@ -657,6 +658,7 @@ pub(crate) fn build_wfc_area_preset(
             min_count: piece.minimum_count,
             max_count: None,
             layers: None,
+            terrain: WfcTerrain::Free,
             faces: wfc_area_faces(piece.openings),
         });
         structures.push(structure);

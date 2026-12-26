@@ -5,7 +5,7 @@
   "events": [],
   "anchor_offset": [
     -48,
-    -18,
+    -24,
     -48
   ],
   "piece_size": [
@@ -15,7 +15,7 @@
   ],
   "grid": [
     12,
-    4,
+    5,
     12
   ],
   "carve_air": true,
@@ -81,6 +81,7 @@
       "structure": "masmorra_corredor",
       "weight": 24,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "porta",
@@ -94,6 +95,7 @@
       "structure": "masmorra_curva",
       "weight": 14,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "rocha",
@@ -107,6 +109,7 @@
       "structure": "masmorra_bifurcacao",
       "weight": 8,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "porta",
@@ -120,6 +123,7 @@
       "structure": "masmorra_cruzamento",
       "weight": 3,
       "allow_rotation": false,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "porta",
@@ -134,6 +138,7 @@
       "weight": 10,
       "allow_rotation": false,
       "min_count": 3,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "porta",
@@ -147,6 +152,7 @@
       "structure": "masmorra_cela",
       "weight": 8,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "rocha",
@@ -160,6 +166,7 @@
       "structure": "masmorra_salao_canto",
       "weight": 4,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "salao",
         "west": "rocha",
@@ -173,6 +180,7 @@
       "structure": "masmorra_salao_lado",
       "weight": 4,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "salao",
         "west": "salao",
@@ -187,6 +195,7 @@
       "weight": 3,
       "allow_rotation": true,
       "min_count": 2,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "rocha",
@@ -200,6 +209,7 @@
       "structure": "masmorra_escada_topo",
       "weight": 3,
       "allow_rotation": true,
+      "terrain": "buried",
       "faces": {
         "east": "porta",
         "west": "rocha",
@@ -215,6 +225,7 @@
       "allow_rotation": true,
       "min_count": 1,
       "max_count": 1,
+      "terrain": "surface",
       "faces": {
         "east": "ceu",
         "west": "ceu",

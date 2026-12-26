@@ -34,6 +34,7 @@ const BACKTRACKS_BEFORE_JUMP: usize = 8;
 const MAXIMUM_JUMP_SHIFT: usize = 6;
 const REQUIRED_PIECE_ODDS: u64 = 3;
 const MINIMUM_BACKTRACKS: usize = 256;
+const SURFACE_PIECE_SLACK: i32 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -44,6 +45,21 @@ pub struct WfcFaces<Label: Default> {
     pub down: Label,
     pub south: Label,
     pub north: Label,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WfcTerrain {
+    #[default]
+    Free,
+    Buried,
+    Surface,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WfcGroundCell {
+    pub lowest: i32,
+    pub highest: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +76,8 @@ pub struct WfcPiece {
     pub max_count: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "WfcTerrain::is_free")]
+    pub terrain: WfcTerrain,
     pub faces: WfcFaces<String>,
 }
 
@@ -134,6 +152,8 @@ pub enum WfcSolveError {
     AttemptsExhausted { attempts: u32, cell: [u32; 3] },
     #[error("as quantidades mínimas não couberam em uma área conectada após {attempts} tentativas")]
     MinimumNotConnected { attempts: u32 },
+    #[error("não há espaço para as quantidades mínimas: reveja os mínimos, os andares e o terreno")]
+    MinimumDoesNotFit,
 }
 
 #[derive(Clone, Debug)]
@@ -146,8 +166,11 @@ pub struct WfcSolver {
     face_label_variants: Vec<[Domain; WFC_FACE_COUNT]>,
     border: [Option<Domain>; WFC_FACE_COUNT],
     passage_labels: Vec<bool>,
+    passage_variants: Domain,
     piece_has_passage: Vec<bool>,
     piece_layers: Vec<Option<[u32; 2]>>,
+    piece_terrains: Vec<WfcTerrain>,
+    layer_height: i32,
     max_attempts: u32,
 }
 
@@ -205,6 +228,23 @@ impl<Label: Default> WfcFaces<Label> {
             &mut self.south,
             &mut self.north,
         ]
+    }
+}
+
+impl WfcTerrain {
+    pub fn is_free(&self) -> bool {
+        *self == Self::Free
+    }
+
+    fn accepts(self, ground: WfcGroundCell, floor: i32, layer_height: i32) -> bool {
+        match self {
+            Self::Free => true,
+            Self::Buried => floor + layer_height - 1 <= ground.lowest,
+            Self::Surface => {
+                ground.lowest >= floor - SURFACE_PIECE_SLACK
+                    && ground.highest <= floor + SURFACE_PIECE_SLACK
+            }
+        }
     }
 }
 
@@ -372,6 +412,12 @@ impl WfcSolver {
         for ((label, _), &label_id) in &label_ids {
             passage_labels[label_id] = rules.passages.iter().any(|name| name == label);
         }
+        let mut passage_variants = Domain::default();
+        for (variant_index, variant) in variants.iter().enumerate() {
+            if variant.faces.iter().any(|&label| passage_labels[label]) {
+                passage_variants.insert(variant_index);
+            }
+        }
         let piece_has_passage = rules
             .pieces
             .iter()
@@ -388,6 +434,8 @@ impl WfcSolver {
             grid: rules.grid,
             piece_has_passage,
             piece_layers: rules.pieces.iter().map(|piece| piece.layers).collect(),
+            piece_terrains: rules.pieces.iter().map(|piece| piece.terrain).collect(),
+            layer_height: rules.piece_size[1] as i32,
             variants,
             piece_variants,
             minimum_counts: rules.pieces.iter().map(|piece| piece.min_count).collect(),
@@ -399,16 +447,40 @@ impl WfcSolver {
             face_label_variants,
             border,
             passage_labels,
+            passage_variants,
             max_attempts: rules.max_attempts,
         })
     }
 
-    pub fn solve(&self, seed: u32) -> Result<WfcSolution, WfcSolveError> {
+    pub fn follows_terrain(&self) -> bool {
+        self.piece_terrains.iter().any(|terrain| !terrain.is_free())
+    }
+
+    pub fn solve_on_flat_ground(
+        &self,
+        seed: u32,
+        ground_level: i32,
+    ) -> Result<WfcSolution, WfcSolveError> {
+        let cell = WfcGroundCell {
+            lowest: ground_level,
+            highest: ground_level,
+        };
+        self.solve(seed, |_| cell)
+    }
+
+    pub fn solve(
+        &self,
+        seed: u32,
+        ground: impl Fn([u32; 2]) -> WfcGroundCell,
+    ) -> Result<WfcSolution, WfcSolveError> {
         let mut initial = SolveState::new(self);
-        if let Err(contradiction) = initial.apply_initial_restrictions() {
+        if let Err(contradiction) = initial.apply_initial_restrictions(&ground) {
             return Err(WfcSolveError::Impossible {
                 cell: cell_coordinate(self.grid, contradiction.cell.unwrap_or(0)),
             });
+        }
+        if !initial.keep_viable_passages() {
+            return Err(WfcSolveError::MinimumDoesNotFit);
         }
         let initial_domains = initial.domains;
 
@@ -633,7 +705,13 @@ impl<'a> SolveState<'a> {
         }
     }
 
-    fn apply_initial_restrictions(&mut self) -> Result<(), Contradiction> {
+    fn apply_initial_restrictions(
+        &mut self,
+        ground: &impl Fn([u32; 2]) -> WfcGroundCell,
+    ) -> Result<(), Contradiction> {
+        if self.solver.follows_terrain() {
+            self.restrict_to_terrain(ground)?;
+        }
         for cell in 0..self.domains.len() {
             for face in 0..WFC_FACE_COUNT {
                 if let Some(allowed) = self.solver.border[face]
@@ -662,6 +740,132 @@ impl<'a> SolveState<'a> {
             self.enqueue(cell);
         }
         self.propagate()
+    }
+
+    fn keep_viable_passages(&mut self) -> bool {
+        loop {
+            let components = self.possible_passage_components();
+            let mut member_of_component = vec![false; self.domains.len()];
+            for &cell in components.iter().flatten() {
+                member_of_component[cell] = true;
+            }
+            let walled_cells: Vec<usize> = (0..self.domains.len())
+                .filter(|&cell| !member_of_component[cell])
+                .collect();
+            let all_cells: Vec<usize> = (0..self.domains.len()).collect();
+            if components.is_empty() {
+                return self.can_hold_minimum(&all_cells, &[]);
+            }
+            let (viable, blocked): (Vec<_>, Vec<_>) = components
+                .into_iter()
+                .partition(|members| self.can_hold_minimum(members, &walled_cells));
+            if viable.is_empty() {
+                return false;
+            }
+            if blocked.is_empty() {
+                return true;
+            }
+            for cell in blocked.into_iter().flatten() {
+                let remaining = self.domains[cell].without(self.solver.passage_variants);
+                if self.restrict(cell, remaining).is_err() {
+                    return false;
+                }
+            }
+            if self.propagate().is_err() {
+                return false;
+            }
+        }
+    }
+
+    fn can_hold_minimum(&self, members: &[usize], walled_cells: &[usize]) -> bool {
+        self.solver
+            .minimum_counts
+            .iter()
+            .enumerate()
+            .filter(|(_, minimum)| **minimum > 0)
+            .all(|(piece_index, &minimum)| {
+                let piece_domain = self.solver.piece_variants[piece_index];
+                let available = members
+                    .iter()
+                    .chain(walled_cells)
+                    .filter(|&&cell| !self.domains[cell].intersection(piece_domain).is_empty())
+                    .count();
+                available >= minimum as usize
+            })
+    }
+
+    fn possible_passage_components(&self) -> Vec<Vec<usize>> {
+        let open_faces: Vec<[bool; WFC_FACE_COUNT]> = self
+            .domains
+            .iter()
+            .map(|domain| {
+                let mut open = [false; WFC_FACE_COUNT];
+                for variant in domain.intersection(self.solver.passage_variants).iter() {
+                    for (face, &label) in self.solver.variants[variant].faces.iter().enumerate() {
+                        open[face] |= self.solver.passage_labels[label];
+                    }
+                }
+                open
+            })
+            .collect();
+        let mut is_visited = vec![false; self.domains.len()];
+        let mut components = Vec::new();
+        for start in 0..self.domains.len() {
+            if is_visited[start] || !open_faces[start].contains(&true) {
+                continue;
+            }
+            is_visited[start] = true;
+            let mut members = vec![start];
+            let mut cursor = 0;
+            while cursor < members.len() {
+                let cell = members[cursor];
+                cursor += 1;
+                for face in 0..WFC_FACE_COUNT {
+                    if !open_faces[cell][face] {
+                        continue;
+                    }
+                    if let Some(neighbor) = neighbor_cell(self.solver.grid, cell, face)
+                        && open_faces[neighbor][opposite_face(face)]
+                        && !is_visited[neighbor]
+                    {
+                        is_visited[neighbor] = true;
+                        members.push(neighbor);
+                    }
+                }
+            }
+            components.push(members);
+        }
+        components
+    }
+
+    fn restrict_to_terrain(
+        &mut self,
+        ground: &impl Fn([u32; 2]) -> WfcGroundCell,
+    ) -> Result<(), Contradiction> {
+        let [width, _, depth] = self.solver.grid;
+        let ground_cells: Vec<WfcGroundCell> = (0..depth)
+            .flat_map(|z| (0..width).map(move |x| [x, z]))
+            .map(ground)
+            .collect();
+        for cell in 0..self.domains.len() {
+            let [x, layer, z] = cell_coordinate(self.solver.grid, cell);
+            let ground_cell = ground_cells[(z * width + x) as usize];
+            let floor = layer as i32 * self.solver.layer_height;
+            let forbidden = self
+                .solver
+                .piece_terrains
+                .iter()
+                .zip(&self.solver.piece_variants)
+                .filter(|(terrain, _)| {
+                    !terrain.accepts(ground_cell, floor, self.solver.layer_height)
+                })
+                .fold(Domain::default(), |domain, (_, &variants)| {
+                    domain.union(variants)
+                });
+            let remaining = self.domains[cell].without(forbidden);
+            self.restrict(cell, remaining)?;
+        }
+        Ok(())
     }
 
     fn run(&mut self, random: &mut SeededRandom) -> Result<(), Contradiction> {
@@ -1046,6 +1250,7 @@ mod tests {
             min_count: 0,
             max_count: None,
             layers: None,
+            terrain: WfcTerrain::Free,
             faces: WfcFaces {
                 east,
                 west,
@@ -1161,7 +1366,7 @@ mod tests {
         let rules = dungeon_rules([12, 3, 12]);
         let solver = WfcSolver::new(&rules).expect("regras validas");
         for seed in 0..40 {
-            let solution = solver.solve(seed).expect("solucao");
+            let solution = solver.solve_on_flat_ground(seed, 0).expect("solucao");
             assert!(solution.cells.iter().all(Option::is_some));
             assert_faces_match(&rules, &solution);
         }
@@ -1170,9 +1375,15 @@ mod tests {
     #[test]
     fn same_seed_repeats_and_other_seed_varies() {
         let rules = dungeon_rules([10, 2, 10]);
-        let first = WfcSolver::new(&rules).expect("regras").solve(77);
-        let second = WfcSolver::new(&rules).expect("regras").solve(77);
-        let other = WfcSolver::new(&rules).expect("regras").solve(78);
+        let first = WfcSolver::new(&rules)
+            .expect("regras")
+            .solve_on_flat_ground(77, 0);
+        let second = WfcSolver::new(&rules)
+            .expect("regras")
+            .solve_on_flat_ground(77, 0);
+        let other = WfcSolver::new(&rules)
+            .expect("regras")
+            .solve_on_flat_ground(78, 0);
         assert_eq!(first, second);
         assert_ne!(first, other);
     }
@@ -1186,7 +1397,7 @@ mod tests {
         rules.pieces[6].max_count = Some(0);
         let solver = WfcSolver::new(&rules).expect("regras");
         for seed in 0..40 {
-            let solution = solver.solve(seed).expect("solucao");
+            let solution = solver.solve_on_flat_ground(seed, 0).expect("solucao");
             assert_faces_match(&rules, &solution);
             assert!((2..=3).contains(&count_piece(&solution, 3)));
             assert!(count_piece(&solution, 4) <= 5);
@@ -1206,7 +1417,7 @@ mod tests {
         let solver = WfcSolver::new(&rules).expect("regras");
         let mut dropped_cells = 0;
         for seed in 0..40 {
-            let solution = solver.solve(seed).expect("solucao");
+            let solution = solver.solve_on_flat_ground(seed, 0).expect("solucao");
             assert_faces_match(&rules, &solution);
             assert!(count_piece(&solution, 3) >= 2);
             dropped_cells += solution.cells.iter().filter(|cell| cell.is_none()).count();
@@ -1240,7 +1451,7 @@ mod tests {
         rules.pieces[5].layers = Some([1, 1]);
         let solver = WfcSolver::new(&rules).expect("regras");
         for seed in 0..40 {
-            let solution = solver.solve(seed).expect("solucao");
+            let solution = solver.solve_on_flat_ground(seed, 0).expect("solucao");
             assert_faces_match(&rules, &solution);
             let mut stairs = 0;
             for (index, placement) in solution.cells.iter().enumerate() {
@@ -1275,7 +1486,7 @@ mod tests {
         rules.border.east = vec!["inexistente".to_owned()];
         let solver = WfcSolver::new(&rules).expect("regras");
         assert!(matches!(
-            solver.solve(1),
+            solver.solve_on_flat_ground(1, 0),
             Err(WfcSolveError::Impossible { cell: [3, 0, 0] })
         ));
 
@@ -1301,6 +1512,29 @@ mod tests {
     }
 
     #[test]
+    fn minimum_that_only_fits_in_split_areas_is_refused_at_once() {
+        let mut rules = dungeon_rules([9, 1, 3]);
+        rules.passages = vec!["porta".to_owned()];
+        for piece in &mut rules.pieces[1..] {
+            piece.terrain = WfcTerrain::Buried;
+        }
+        rules.pieces[1].min_count = 5;
+        let solver = WfcSolver::new(&rules).expect("regras");
+        let split_by_valley = |[x, _]: [u32; 2]| WfcGroundCell {
+            lowest: if x == 4 { 0 } else { 10 },
+            highest: 10,
+        };
+        assert!(solver.solve_on_flat_ground(3, 10).is_ok());
+        assert!(solver.solve(3, split_by_valley).is_ok());
+        rules.pieces[1].min_count = 13;
+        let solver = WfcSolver::new(&rules).expect("regras");
+        assert_eq!(
+            solver.solve(3, split_by_valley),
+            Err(WfcSolveError::MinimumDoesNotFit)
+        );
+    }
+
+    #[test]
     fn exhausted_attempts_report_the_blocked_cell() {
         let mut rules = dungeon_rules([3, 1, 1]);
         rules.border = WfcFaces::default();
@@ -1310,7 +1544,9 @@ mod tests {
         ];
         rules.pieces[0].max_count = Some(1);
         rules.pieces[1].max_count = Some(1);
-        let error = WfcSolver::new(&rules).expect("regras").solve(5);
+        let error = WfcSolver::new(&rules)
+            .expect("regras")
+            .solve_on_flat_ground(5, 0);
         assert!(matches!(
             error,
             Err(WfcSolveError::AttemptsExhausted { attempts: 16, .. })
@@ -1466,7 +1702,12 @@ mod tests {
             .expect("entrada");
         let solver = WfcSolver::new(&rules).expect("solver");
         for seed in 0..60 {
-            let solution = solver.solve(seed).expect("solucao");
+            let rise = if seed % 2 == 0 { 0 } else { 3 };
+            let ground = |[x, _]: [u32; 2]| WfcGroundCell {
+                lowest: 24 + (x as i32 - 6) * rise,
+                highest: 25 + (x as i32 - 6) * rise,
+            };
+            let solution = solver.solve(seed, ground).expect("solucao");
             let mut solid = BTreeMap::new();
             assemble_wfc_voxels(
                 &rules,
@@ -1497,6 +1738,15 @@ mod tests {
                 .find(|(piece_index, _)| *piece_index == entrance)
                 .expect("entrada no mapa")
                 .1;
+            for (piece_index, [x, y, _]) in &origins {
+                let ground_cell = ground([x / rules.piece_size[0], 0]);
+                if *piece_index == entrance {
+                    assert!((*y as i32 - ground_cell.lowest).abs() <= SURFACE_PIECE_SLACK);
+                } else {
+                    let top = *y + rules.piece_size[1] - 1;
+                    assert!(top as i32 <= ground_cell.lowest);
+                }
+            }
             let reached = walkable_from(&solid, [x + 3, y + 1, z + 3]);
             for (piece_index, [x, y, z]) in origins {
                 assert!(
@@ -1517,6 +1767,7 @@ mod tests {
         );
         let rules: WfcRules = serde_json::from_str(&source).expect("json");
         assert_eq!(rules.pieces[0].weight, 1);
+        assert_eq!(rules.pieces[0].terrain, WfcTerrain::Free);
         assert_eq!(rules.max_attempts, DEFAULT_WFC_ATTEMPTS);
         assert_eq!(rules.border.east, vec!["a".to_owned()]);
         assert!(rules.border.west.is_empty());

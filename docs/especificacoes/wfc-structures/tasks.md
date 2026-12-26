@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
-- **Atualizado em**: 2026-12-25 22:30 UTC
-- **Próximo passo**: conferir a masmorra no jogo (`WFC-11`) e capturar com o Tracy (`WFC-12`), no Windows
-- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
+- **Atualizado em**: 2026-12-26 00:10 UTC
+- **Próximo passo**: no Windows, percorrer a masmorra até o fundo e conferir o relevo (`WFC-11`, `WFC-13`) e capturar com o Tracy (`WFC-12`)
+- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. O primeiro teste no jogo mostrou o teto exposto onde o terreno desce; `WFC-13` corrige isso, e em uma amostra de 73 masmorras sorteadas 50 nascem sem teto exposto e 23 são descartadas por falta de espaço. A altura do solo não inclui os leitos de rio. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
 ## Regras de Execução
 
@@ -57,6 +57,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Depende de**: `WFC-06`
   - **Escopo**: grade própria para áreas grandes e lote de stamps sem perda de voxels.
   - **Validação**: teste que gera os chunks em ordens diferentes e compara voxel a voxel com a área inteira.
+
+- [ ] **WFC-13 — Peças que respeitam o relevo**
+  - **Depende de**: `WFC-07`
+  - **Escopo**: campo `terrain` (`free`, `buried`, `surface`) no solver, na engine, nas ferramentas Odin, no Studio e na masmorra de exemplo; recusa imediata quando os mínimos não cabem.
+  - **Validação**: `cargo test -p vox-vpack --lib wfc`, `cargo test -p vox-engine --lib wfc`, `odin test tools/vpack` e conferência no jogo sem teto exposto nem porta enterrada.
 
 ## Fase 4 — Studio
 

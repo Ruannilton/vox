@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::*;
-use vox_vpack::{MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, WfcFaces, WfcPiece};
+use vox_vpack::{MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y, WfcFaces, WfcPiece, WfcTerrain};
 
 use crate::gl_renderer::OrbitCamera;
 use crate::model::{StaticStructureAsset, strip_mod_prefix};
@@ -59,17 +59,15 @@ impl WfcEditorState {
         let mut inputs = BTreeMap::new();
         let mut subscriptions = Vec::new();
         for field in WfcField::all() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(field.placeholder()));
-            subscriptions.push(cx.subscribe(
-                &input,
-                move |this, state, event: &InputEvent, cx| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(field.placeholder()));
+            subscriptions.push(
+                cx.subscribe(&input, move |this, state, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         let text = state.read(cx).value().to_string();
                         this.apply_wfc_field(field, &text, cx);
                     }
-                },
-            ));
+                }),
+            );
             inputs.insert(field, input);
         }
         let piece_select = create_searchable_select(Vec::new(), None, window, cx);
@@ -379,7 +377,10 @@ impl VoxModStudioApp {
             .map(|structure| structure.name.clone())
             .find(|name| {
                 !area.rules.pieces.iter().any(|piece| {
-                    piece.structure.as_deref().map(|reference| strip_mod_prefix(reference, &mod_id))
+                    piece
+                        .structure
+                        .as_deref()
+                        .map(|reference| strip_mod_prefix(reference, &mod_id))
                         == Some(name.as_str())
                 })
             });
@@ -397,6 +398,7 @@ impl VoxModStudioApp {
                 min_count: 0,
                 max_count: None,
                 layers: None,
+                terrain: WfcTerrain::Free,
                 faces,
             });
         });
@@ -458,7 +460,9 @@ impl VoxModStudioApp {
         self.wfc_editor
             .input(WfcField::Seed)
             .clone()
-            .update(cx, |state, cx| state.set_value(seed.to_string(), window, cx));
+            .update(cx, |state, cx| {
+                state.set_value(seed.to_string(), window, cx)
+            });
         self.refresh_wfc_preview(cx);
         cx.notify();
     }

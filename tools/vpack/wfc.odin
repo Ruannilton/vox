@@ -3,9 +3,11 @@ package vpack
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 
 WFC_RULE_FIELDS :: [8]string{"piece_size", "grid", "pieces", "border", "passages", "oriented", "carve_air", "max_attempts"}
 WFC_FACE_NAMES :: [6]string{"east", "west", "up", "down", "south", "north"}
+WFC_TERRAIN_NAMES :: [3]string{"free", "buried", "surface"}
 MAX_WFC_CELLS :: 4096
 MAX_WFC_VARIANTS :: 256
 MAX_WFC_PIECE_WEIGHT :: 10_000
@@ -76,6 +78,13 @@ wfc_validate :: proc(object: json.Object) -> (layout: WfcLayout, error_message: 
 		if structure_value, has_structure := piece["structure"]; has_structure {
 			if structure, is_string := structure_value.(json.String); !is_string || structure == "" {
 				return layout, fmt.tprintf("{}: 'structure' deve ser o nome de uma estrutura estática", label)
+			}
+		}
+		if terrain_value, has_terrain := piece["terrain"]; has_terrain {
+			terrain, is_string := terrain_value.(json.String)
+			terrain_names := WFC_TERRAIN_NAMES
+			if !is_string || !slice.contains(terrain_names[:], terrain) {
+				return layout, fmt.tprintf("{}: 'terrain' deve ser \"free\", \"buried\" ou \"surface\"", label)
 			}
 		}
 		faces, has_faces := piece["faces"].(json.Object)

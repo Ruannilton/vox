@@ -2,11 +2,13 @@ use std::sync::Arc;
 
 use vox_vpack::{
     MAX_WFC_EXTENT_XZ, MAX_WFC_EXTENT_Y, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC,
-    StructureDefinition, VpackWfcRules, WfcRules, WfcSolveError, WfcSolver, assemble_wfc_voxels,
-    structure_rotate_local_coordinate,
+    StructureDefinition, VpackWfcRules, WfcGroundCell, WfcRules, WfcSolveError, WfcSolver,
+    assemble_wfc_voxels, structure_rotate_local_coordinate,
 };
 
 use crate::voxel_multiblock::MultiblockVoxelEntry;
+
+const GROUND_SAMPLE_STEP: usize = 4;
 
 #[derive(Debug)]
 pub(crate) struct WfcArea {
@@ -23,14 +25,35 @@ impl WfcArea {
         anchor: [i32; 3],
         rotation_yaw: u32,
         seed: u32,
+        ground_height: impl Fn([i32; 2]) -> i32,
         destination: &mut Vec<MultiblockVoxelEntry>,
     ) -> Result<(), WfcSolveError> {
         let _zone = vox_tracy::zone_span("wfc_generate_area");
+        let extents = self.rules.extents();
+        let area_floor = anchor[1] + anchor_offset[1];
+        let ground = self.solver.follows_terrain().then(|| {
+            let _ground_zone = vox_tracy::zone_span("wfc_sample_ground");
+            self.sample_ground(|column| {
+                let rotated = structure_rotate_local_coordinate(
+                    [column[0], 0, column[1]],
+                    extents,
+                    rotation_yaw,
+                );
+                ground_height([
+                    anchor[0] + anchor_offset[0] + rotated[0] as i32,
+                    anchor[2] + anchor_offset[2] + rotated[2] as i32,
+                ]) - area_floor
+            })
+        });
         let solution = {
             let _solve_zone = vox_tracy::zone_span("wfc_solve");
-            self.solver.solve(seed)?
+            match &ground {
+                Some(cells) => self
+                    .solver
+                    .solve(seed, |[x, z]| cells[(z * self.rules.grid[0] + x) as usize])?,
+                None => self.solver.solve_on_flat_ground(seed, 0)?,
+            }
         };
-        let extents = self.rules.extents();
         assemble_wfc_voxels(
             &self.rules,
             &solution,
@@ -55,6 +78,30 @@ impl WfcArea {
             },
         );
         Ok(())
+    }
+
+    fn sample_ground(&self, column_height: impl Fn([u32; 2]) -> i32) -> Vec<WfcGroundCell> {
+        let [width, _, depth] = self.rules.piece_size;
+        let samples_x = sample_offsets(width);
+        let samples_z = sample_offsets(depth);
+        (0..self.rules.grid[2])
+            .flat_map(|cell_z| (0..self.rules.grid[0]).map(move |cell_x| [cell_x, cell_z]))
+            .map(|[cell_x, cell_z]| {
+                let mut cell = WfcGroundCell {
+                    lowest: i32::MAX,
+                    highest: i32::MIN,
+                };
+                for &offset_z in &samples_z {
+                    for &offset_x in &samples_x {
+                        let height =
+                            column_height([cell_x * width + offset_x, cell_z * depth + offset_z]);
+                        cell.lowest = cell.lowest.min(height);
+                        cell.highest = cell.highest.max(height);
+                    }
+                }
+                cell
+            })
+            .collect()
     }
 }
 
@@ -117,6 +164,14 @@ fn build_area(
     })
 }
 
+fn sample_offsets(side: u32) -> Vec<u32> {
+    let last = side.saturating_sub(1);
+    (0..last)
+        .step_by(GROUND_SAMPLE_STEP)
+        .chain(std::iter::once(last))
+        .collect()
+}
+
 fn find_structure(names: &[String], name: &str) -> Option<usize> {
     names.iter().position(|candidate| candidate == name)
 }
@@ -137,4 +192,45 @@ fn validate_reach(definition: &StructureDefinition, extents: [u32; 3]) -> Result
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buried_pieces_stay_under_the_ground_in_any_rotation() {
+        let faces = r#"{"east":"a","west":"a","up":"a","down":"a","south":"a","north":"a"}"#;
+        let source = format!(
+            r#"{{"piece_size":[6,4,6],"grid":[8,3,5],"pieces":[
+            {{"faces":{faces}}},
+            {{"structure":"room","weight":20,"terrain":"buried","faces":{faces}}}]}}"#
+        );
+        let definitions = [StructureDefinition {
+            kind: STRUCTURE_KIND_STATIC,
+            size: [6, 4, 6],
+            ..Default::default()
+        }];
+        let area = build_area(&definitions, &["room".to_owned()], &source).expect("area");
+        let structure_voxels = vec![7; 6 * 4 * 6];
+        let ground_height = |[world_x, _]: [i32; 2]| 60 + world_x.div_euclid(6);
+        for rotation_yaw in 0..4 {
+            let mut voxels = Vec::new();
+            area.emit_voxels(
+                &structure_voxels,
+                [-20, -8, -10],
+                [3, 60, 9],
+                rotation_yaw,
+                11,
+                ground_height,
+                &mut voxels,
+            )
+            .expect("solucao");
+            assert!(!voxels.is_empty());
+            assert!(voxels.iter().all(|entry| {
+                let [x, y, z] = entry.world_voxel;
+                y <= ground_height([x, z])
+            }));
+        }
+    }
 }

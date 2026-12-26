@@ -19,8 +19,8 @@ pub use format::{
 pub use noise_graph::*;
 pub use types::*;
 pub use wfc::{
-    DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcPiece, WfcPlacement, WfcRules, WfcRulesError, WfcSolution,
-    WfcSolveError, WfcSolver, WfcUnmatchedFace, assemble_wfc_voxels,
+    DEFAULT_WFC_ATTEMPTS, WfcFaces, WfcGroundCell, WfcPiece, WfcPlacement, WfcRules, WfcRulesError, WfcSolution,
+    WfcSolveError, WfcSolver, WfcTerrain, WfcUnmatchedFace, assemble_wfc_voxels,
 };
 pub use worldgen::{
     FNL_CELLULAR_DISTANCE_EUCLIDEAN, FNL_CELLULAR_DISTANCE_EUCLIDEANSQ,

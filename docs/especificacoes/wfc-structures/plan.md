@@ -12,13 +12,15 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
 - Peso, rotação permitida e quantidade mínima e máxima por peça; rótulo exigido na borda externa; rótulos de passagem, que descartam as áreas isoladas da maior área conectada.
 - Escavação opcional: o espaço vazio das peças vira ar, para masmorras dentro do terreno.
 - Áreas de até `128 × 64 × 128` voxels, com grade de posicionamento própria.
+- Relevo por peça: enterrada (cabe inteira abaixo do chão), superfície (piso no nível do chão) ou livre. A altura da área é a do terreno na âncora.
 - No Studio: criar o conjunto, editar encaixes, gerar com outra semente, ver o motivo de uma falha e salvar um resultado como estrutura estática.
 
 ### Não escopo
 
 - Geração contínua sem borda, que atravessa o mundo inteiro.
 - Regras aprendidas a partir de uma imagem ou de um modelo de exemplo.
-- Adaptação das peças ao relevo: a área usa a altura do terreno na âncora.
+- Deformar o terreno ou as peças para acompanhar o relevo.
+- Considerar os leitos de rio: a altura usada é a do terreno antes da escavação dos rios.
 
 ## 3. Contratos e Arquitetura
 
@@ -33,14 +35,14 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
   | --- | --- |
   | `piece_size` | `[x, y, z]` em voxels; `x = z` quando alguma peça permite rotação |
   | `grid` | `[x, y, z]` em peças |
-  | `pieces[]` | `structure` (ausente = espaço livre, que não altera o terreno), `weight`, `allow_rotation`, `min_count`, `max_count`, `layers` (andares permitidos, `[primeiro, último]`) e `faces` (`east`, `west`, `up`, `down`, `south`, `north`) |
+  | `pieces[]` | `structure` (ausente = espaço livre, que não altera o terreno), `weight`, `allow_rotation`, `min_count`, `max_count`, `layers` (andares permitidos, `[primeiro, último]`), `terrain` (`free`, `buried` ou `surface`) e `faces` (`east`, `west`, `up`, `down`, `south`, `north`) |
   | `border` | lista de rótulos aceitos em cada lado externo (mesmos nomes de `faces`); lista vazia = livre |
   | `oriented` | rótulos de `up`/`down` que só encaixam com a mesma rotação (escadas) |
   | `passages` | rótulos que contam como passagem; vazio = não filtra |
   | `carve_air` | `true` = vazio da peça vira ar |
   | `max_attempts` | tentativas antes de desistir |
 
-- **Interfaces** (`vox_vpack::wfc`): `WfcRules` (lida direto do JSON), `WfcSolver::new(&WfcRules) -> Result<WfcSolver, WfcRulesError>`, `WfcSolver::solve(seed) -> Result<WfcSolution, WfcSolveError>` e `WfcSolution { cells: Vec<Option<WfcPlacement>> }`, com `WfcPlacement { piece_index, rotation_steps }`.
+- **Interfaces** (`vox_vpack::wfc`): `WfcRules` (lida direto do JSON), `WfcSolver::new(&WfcRules) -> Result<WfcSolver, WfcRulesError>`, `WfcSolver::solve(seed, ground) -> Result<WfcSolution, WfcSolveError>` (`solve_on_flat_ground` no Studio) e `WfcSolution { cells: Vec<Option<WfcPlacement>> }`, com `WfcPlacement { piece_index, rotation_steps }`.
 - **`.vpack` v12**: `STRUCTURE_KIND_WFC = 2` e uma seção com as regras por estrutura; leitura de v2 a v11 preservada.
 - **Invariantes e limites**:
   - Só aritmética inteira no solver: nenhum `f32` decide o resultado. A ordem de visita não depende de `HashMap`.
@@ -63,6 +65,6 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
 ## 5. Critérios de Aceite
 
 1. `cargo test --workspace` verde, com 0 warnings.
-2. A mesma semente dá a mesma área no Studio e no jogo.
+2. A mesma semente dá a mesma área no Studio e no jogo, em terreno plano.
 3. A masmorra de exemplo aparece no mundo sem corte entre chunks e com todas as salas alcançáveis.
 4. `0 VUIDs`, `untracked_frees = 0` e captura Tracy sem regressão de quadro.

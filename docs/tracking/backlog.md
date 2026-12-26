@@ -58,7 +58,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
-- `wfc-structures` (`WFC-01`..`WFC-12` — solver, `.vpack` v12, geração no mundo e editor no Mod Studio implementados; faltam a conferência no jogo e a captura Tracy).
+- `wfc-structures` (`WFC-01`..`WFC-13` — solver, `.vpack` v12, geração no mundo, relevo por peça e editor no Mod Studio implementados; faltam a conferência no jogo e a captura Tracy; a altura do solo ainda ignora os leitos de rio).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
 - `dynamic-ecs-authoring` (`DEA-01`..`DEA-18` — implementada e validada nos testes; captura Tracy headless pendente).
 - `water-resting-state` (`WRS-06` — documentação consolidada do sistema de fluidos pendente).

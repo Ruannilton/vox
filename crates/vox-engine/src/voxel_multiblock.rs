@@ -6,8 +6,9 @@ use vox_vpack::{
     NOISE_GRAPH_INVALID_ID, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
     STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_FLAG_RANDOM_YAW,
     STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, StructureCellCandidate,
-    StructureDefinition, StructurePaletteEntry, StructureParam, structure_cell_candidate,
-    structure_rotate_local_coordinate, worldgen_column_cpu, worldgen_column_topographic_cpu,
+    StructureDefinition, StructurePaletteEntry, StructureParam, WfcSolveError,
+    structure_cell_candidate, structure_rotate_local_coordinate, worldgen_column_cpu,
+    worldgen_column_topographic_cpu,
 };
 
 use crate::structure_wfc::WfcArea;
@@ -1728,20 +1729,39 @@ fn emit_wfc_voxels(
     ) else {
         return;
     };
-    if let Err(error) = area.emit_voxels(
+    let outcome = area.emit_voxels(
         &assets.structure_voxels,
         definition.anchor_offset,
         anchor,
         rotation_yaw,
         instance_seed,
+        |[world_x, world_z]| {
+            if assets.can_use_cpu_worldgen_parity {
+                evaluate_column_cpu(assets, world_x, world_z).0 as i32
+            } else {
+                anchor[1]
+            }
+        },
         destination,
-    ) {
-        tracing::warn!(
-            "Estrutura WFC {} descartada em {:?}: {}",
-            definition_index,
-            anchor,
-            error
-        );
+    );
+    match outcome {
+        Ok(()) => {}
+        Err(error @ (WfcSolveError::Impossible { .. } | WfcSolveError::MinimumDoesNotFit)) => {
+            tracing::debug!(
+                "Estrutura WFC {} não cabe no terreno em {:?}: {}",
+                definition_index,
+                anchor,
+                error
+            );
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Estrutura WFC {} descartada em {:?}: {}",
+                definition_index,
+                anchor,
+                error
+            );
+        }
     }
 }
 

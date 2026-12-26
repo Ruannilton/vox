@@ -5,13 +5,13 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
-use vox_vpack::WfcPiece;
+use vox_vpack::{WfcPiece, WfcTerrain};
 
 use crate::ui::app_shell::{ListCollectionKind, ListContextMenu, VoxModStudioApp};
 use crate::ui::app_shell_wfc::{WfcField, WfcStatus};
 use crate::ui::controls::{
     ListPanelRow, render_error_text, render_inspector_section, render_list_panel,
-    render_searchable_select,
+    render_searchable_select, render_segmented,
 };
 use crate::ui::theme::{
     CONTROL_HEIGHT, SPACE_1, SPACE_2, SPACE_3, TOOLBAR_HEIGHT, studio_border, studio_danger,
@@ -20,6 +20,12 @@ use crate::ui::theme::{
 use crate::wfc_structure::{WfcStructureAsset, connection_warnings};
 
 const PIECE_LIST_HEIGHT: f32 = 240.0;
+const TERRAIN_OPTIONS: [(&str, &str); 3] = [
+    ("free", "Livre"),
+    ("buried", "Enterrada"),
+    ("surface", "Superfície"),
+];
+const TERRAIN_VALUES: [WfcTerrain; 3] = [WfcTerrain::Free, WfcTerrain::Buried, WfcTerrain::Surface];
 const FACE_LABELS: [&str; 6] = [
     "Leste (+X)",
     "Oeste (−X)",
@@ -46,7 +52,10 @@ pub(crate) fn render_wfc_inspector(
                 .flex_col()
                 .p(px(SPACE_3))
                 .gap(px(SPACE_2))
-                .child(render_labeled("Nome", Input::new(&app.structure_name_input)))
+                .child(render_labeled(
+                    "Nome",
+                    Input::new(&app.structure_name_input),
+                ))
                 .child(render_help(format!(
                     "Área de {} × {} × {} voxels",
                     extents[0], extents[1], extents[2]
@@ -203,7 +212,9 @@ fn render_selected_piece_section(
                 "Estrutura estática",
                 render_searchable_select(&editor.piece_select, "Selecione uma estrutura"),
             ))
-            .child(render_help("Encaixes: lados com o mesmo rótulo se conectam."))
+            .child(render_help(
+                "Encaixes: lados com o mesmo rótulo se conectam.",
+            ))
             .child(render_face_grid(app, WfcField::PieceFace))
             .child(
                 Checkbox::new("wfc-piece-rotation")
@@ -235,6 +246,26 @@ fn render_selected_piece_section(
             ))
             .child(render_help(
                 "Peso maior aparece mais. Andares a partir de 0: “0” ou “0-2”.",
+            ))
+            .child(render_labeled(
+                "Terreno",
+                render_segmented(
+                    "wfc-piece-terrain",
+                    &TERRAIN_OPTIONS,
+                    TERRAIN_VALUES
+                        .iter()
+                        .position(|&terrain| terrain == piece.terrain)
+                        .unwrap_or(0),
+                    |this: &mut VoxModStudioApp, index, _, cx| {
+                        this.edit_selected_wfc_piece(cx, |piece| {
+                            piece.terrain = TERRAIN_VALUES[index];
+                        });
+                    },
+                    cx,
+                ),
+            ))
+            .child(render_help(
+                "Enterrada fica abaixo do chão. Superfície fica com o piso no nível do chão.",
             ));
     } else {
         content = content.child(render_help("Adicione uma peça com o botão +."));

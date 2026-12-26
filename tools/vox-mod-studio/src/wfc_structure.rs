@@ -124,10 +124,7 @@ impl WfcStructureAsset {
 }
 
 impl WfcPreviewSource {
-    pub(crate) fn collect(
-        project: &ModProject,
-        asset: &WfcStructureAsset,
-    ) -> Result<Self, String> {
+    pub(crate) fn collect(project: &ModProject, asset: &WfcStructureAsset) -> Result<Self, String> {
         if let Some(message) = structure_errors(project, asset).into_iter().next() {
             return Err(message);
         }
@@ -150,7 +147,10 @@ impl WfcPreviewSource {
 
     pub(crate) fn generate(&self, seed: u32) -> Result<WfcPreview, String> {
         let solver = WfcSolver::new(&self.asset.rules).map_err(|error| error.to_string())?;
-        let solution = solver.solve(seed).map_err(|error| error.to_string())?;
+        let ground_level = -self.asset.anchor_offset[1];
+        let solution = solver
+            .solve_on_flat_ground(seed, ground_level)
+            .map_err(|error| error.to_string())?;
         Ok(WfcPreview {
             canvas: self.assemble(&solution),
             placed_pieces: solution
@@ -165,9 +165,15 @@ impl WfcPreviewSource {
 
     pub(crate) fn test_seeds(&self, first_seed: u32, count: u32) -> Result<WfcSeedReport, String> {
         let solver = WfcSolver::new(&self.asset.rules).map_err(|error| error.to_string())?;
+        let ground_level = -self.asset.anchor_offset[1];
         let failures = (0..count)
             .map(|offset| first_seed.wrapping_add(offset))
-            .filter_map(|seed| solver.solve(seed).err().map(|error| (seed, error.to_string())))
+            .filter_map(|seed| {
+                solver
+                    .solve_on_flat_ground(seed, ground_level)
+                    .err()
+                    .map(|error| (seed, error.to_string()))
+            })
             .collect();
         Ok(WfcSeedReport {
             tested: count,
@@ -236,13 +242,15 @@ pub(crate) fn validate_wfc_structures(project: &ModProject) -> Vec<ValidationIss
                 message,
             }
         }));
-        issues.extend(connection_warnings(&asset.rules).into_iter().map(|message| {
-            ValidationIssue {
-                severity: ValidationSeverity::Warning,
-                scope: scope.clone(),
-                message,
-            }
-        }));
+        issues.extend(
+            connection_warnings(&asset.rules)
+                .into_iter()
+                .map(|message| ValidationIssue {
+                    severity: ValidationSeverity::Warning,
+                    scope: scope.clone(),
+                    message,
+                }),
+        );
     }
     issues
 }
@@ -408,7 +416,10 @@ mod tests {
         assert_eq!(first.canvas.voxels, second.canvas.voxels);
         assert_eq!(first.canvas.size, dungeon.rules.extents());
         assert!(first.placed_pieces > 0);
-        assert_ne!(first.canvas.voxels, source.generate(8).unwrap().canvas.voxels);
+        assert_ne!(
+            first.canvas.voxels,
+            source.generate(8).unwrap().canvas.voxels
+        );
         assert!(source.test_seeds(1, 20).unwrap().failures.is_empty());
     }
 
@@ -421,7 +432,9 @@ mod tests {
 
         let mut wrong_size = core_dungeon(&project);
         wrong_size.rules.piece_size = [8, 7, 8];
-        assert!(structure_errors(&project, &wrong_size)[0].contains("a área usa peças de 8 × 7 × 8"));
+        assert!(
+            structure_errors(&project, &wrong_size)[0].contains("a área usa peças de 8 × 7 × 8")
+        );
 
         let mut missing = core_dungeon(&project);
         missing.rules.pieces[1].structure = Some("inexistente".to_string());
