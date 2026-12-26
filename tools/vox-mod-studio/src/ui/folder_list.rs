@@ -4,6 +4,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 
+use crate::disk_index::DiskCategory;
 use crate::item_folders::{FolderCollection, ItemFolders, collection_item_names};
 use crate::ui::app_shell_vegetation::VegetationInput;
 use crate::ui::app_shell::{
@@ -41,6 +42,9 @@ impl VoxModStudioApp {
         old_name: &str,
         new_name: &str,
     ) {
+        self.project
+            .disk_index
+            .rename(disk_category_of(collection), index, old_name, new_name);
         let item_names = collection_item_names(&self.project, collection);
         let folders = self.project.folders.collection_mut(collection);
         let origin = match self.item_rename_origin.take() {
@@ -447,6 +451,16 @@ pub(crate) fn folder_actions(
                 this.move_items_to_folder(collection, std::slice::from_ref(item), folder, cx);
             }
         }),
+    }
+}
+
+fn disk_category_of(collection: FolderCollection) -> DiskCategory {
+    match collection {
+        FolderCollection::Blocks => DiskCategory::Block,
+        FolderCollection::Biomes => DiskCategory::Biome,
+        FolderCollection::Structures => DiskCategory::Structure,
+        FolderCollection::Mobs => DiskCategory::Mob,
+        FolderCollection::Vegetation => DiskCategory::Vegetation,
     }
 }
 

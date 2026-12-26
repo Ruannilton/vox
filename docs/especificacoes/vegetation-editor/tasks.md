@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-j832yq`
-- **Atualizado em**: 2026-12-26 16:35
-- **Próximo passo**: conferir a janela no Wine (`VGE-04` e `VGE-05`)
-- **Bloqueios e achados**: `BLK-84` acrescenta uma faixa de profundidade ao mesmo formato em outra branch; conferir a `main` antes de integrar.
+- **Atualizado em**: 2026-12-26 17:25
+- **Próximo passo**: abrir a aba uma vez no Windows
+- **Bloqueios e achados**: a janela foi conferida só no Wine. O salvamento usa `disk_index.rs`, com `DiskCategory::Vegetation`.
 
 ## Regras de Execução
 
@@ -38,19 +38,19 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Interface
 
-- [ ] **VGE-04 — Lista e formulário**
+- [x] **VGE-04 — Lista e formulário**
   - **Depende de**: `VGE-02`
   - **Escopo**: `tools/vox-mod-studio/src/ui/{vegetation_tab,vegetation_form,app_shell_vegetation,app_shell,folder_list}.rs`.
   - **Validação**: janela aberta no Wine, criar, editar, renomear, excluir e salvar.
 
-- [ ] **VGE-05 — Mapa na aba**
+- [x] **VGE-05 — Mapa na aba**
   - **Depende de**: `VGE-03`, `VGE-04`
   - **Escopo**: os mesmos arquivos de `VGE-04`.
-  - **Validação**: janela aberta no Wine com `mods/core`, nos dois escopos.
+  - **Validação**: janela aberta no Wine com `mods/core`.
 
 ## Fase 4 — Fechamento
 
-- [ ] **VGE-06 — Documentação e conferência**
+- [x] **VGE-06 — Documentação e conferência**
   - **Depende de**: `VGE-05`
   - **Escopo**: `tools/vox-mod-studio/AGENTS.md`, `CLAUDE.md`, `docs/tracking/backlog.md`, `docs/especificacoes/00-especificacao-raiz.md`, `docs/arquitetura.md`, `docs/manual-tecnico.md`, `docs/sdk/estrutura-mod-vmod.md`.
   - **Validação**: revisão e capturas de tela.

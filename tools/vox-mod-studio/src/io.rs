@@ -8,10 +8,11 @@ use vox_vpack::vmesh::parse_vmesh;
 use vox_vpack::vmod::{VmodEntryKind, VmodInputEntry, vmod_decode, vmod_encode};
 use vox_vpack::{MAX_ASSET_TEXTURE_DIM, NoiseGraphDocument};
 
+use crate::disk_index::{DiskCategory, DiskIndex, write_item_files};
 use crate::item_folders::{parse_manifest_document, serialize_manifest_document};
 use crate::model::{
-    BiomeAsset, BlockAsset, ComponentOrigin, ComponentSchemaAsset, MeshAsset,
-    ModProject, ProceduralStructureAsset, RawJsonFile, ScriptAsset, ScriptLanguage,
+    BiomeAsset, BlockAsset, ComponentOrigin, ComponentSchemaAsset, MeshAsset, ModProject,
+    PassthroughFile, ProceduralStructureAsset, RawJsonFile, ScriptAsset, ScriptLanguage,
     StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
     compute_average_rgba,
 };
@@ -62,11 +63,15 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
+        passthrough_files: Vec::new(),
+        dependency_assets: Default::default(),
+        disk_index: Default::default(),
         textures: BTreeMap::new(),
         vmeshes: BTreeMap::new(),
         dirty: false,
         source_path: Some(root.to_path_buf()),
     };
+    project.disk_index = DiskIndex::new(root);
 
     for (rel, bytes) in collect_files(root, "textures", ".png")? {
         let logical = rel
@@ -104,21 +109,57 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
 
     for (rel, bytes) in collect_files(root, "vegetation", ".json")? {
-        project.vegetation.push(VegetationAsset::parse(
+        let species = VegetationAsset::parse(
             rel,
             String::from_utf8(bytes).map_err(|error| StudioIoError::Message(error.to_string()))?,
-        ));
+        );
+        project.disk_index.record(
+            DiskCategory::Vegetation,
+            species.relative_path(),
+            species.name(),
+        );
+        project.vegetation.push(species);
     }
 
-    for (_rel, bytes) in collect_files(root, "blocks", ".json")? {
+    for (rel, bytes) in collect_files(root, "fluids", ".json")? {
+        project.raw_fluids.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8(bytes)
+                .map_err(|error| StudioIoError::Message(error.to_string()))?,
+        });
+    }
+
+    for (subdirectory, extension, kind) in [
+        ("scripts", ".h", VmodEntryKind::ScriptSource),
+        ("ecs", ".h", VmodEntryKind::EcsScriptSource),
+        ("wasm", ".wasm", VmodEntryKind::WasmModule),
+    ] {
+        for (rel, bytes) in collect_files(root, subdirectory, extension)? {
+            project.passthrough_files.push(PassthroughFile {
+                kind,
+                relative_path: rel,
+                bytes,
+            });
+        }
+    }
+
+    for (rel, bytes) in collect_files(root, "blocks", ".json")? {
         let value: Value = serde_json::from_slice(&bytes)?;
-        let block = BlockAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
-        project.blocks.push(block);
+        for document in block_documents(&value) {
+            let block = BlockAsset::from_json_value(document).map_err(StudioIoError::Message)?;
+            project
+                .disk_index
+                .record(DiskCategory::Block, &rel, &block.name);
+            project.blocks.push(block);
+        }
     }
 
-    for (_rel, bytes) in collect_files(root, "biomes", ".json")? {
+    for (rel, bytes) in collect_files(root, "biomes", ".json")? {
         let value: Value = serde_json::from_slice(&bytes)?;
         let biome = BiomeAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+        project
+            .disk_index
+            .record(DiskCategory::Biome, &rel, &biome.name);
         project.biomes.push(biome);
     }
 
@@ -128,16 +169,28 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         if kind == "static" {
             let structure =
                 StaticStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            project
+                .disk_index
+                .record(DiskCategory::Structure, &rel, &structure.name);
             project.static_structures.push(structure);
         } else if kind == "procedural" {
             let structure = ProceduralStructureAsset::from_json_value(&value)
                 .map_err(StudioIoError::Message)?;
+            project
+                .disk_index
+                .record(DiskCategory::Structure, &rel, &structure.name);
             project.procedural_structures.push(structure);
         } else if kind == "wfc" {
             let area =
                 WfcStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            project
+                .disk_index
+                .record(DiskCategory::Structure, &rel, &area.name);
             project.wfc_structures.push(area);
         } else {
+            project
+                .disk_index
+                .record(DiskCategory::Structure, &rel, &rel);
             project.raw_other_structures.push(RawJsonFile {
                 relative_path: rel,
                 content: String::from_utf8_lossy(&bytes).into_owned(),
@@ -148,6 +201,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     let mut script_map: BTreeMap<String, ScriptAsset> = BTreeMap::new();
     for (rel, bytes) in collect_files(root, "scripts", ".rs")? {
         let stem = script_stem_from_path(&rel, ".rs");
+        project.disk_index.record(DiskCategory::Script, &rel, &stem);
         let entry = script_map
             .entry(stem.clone())
             .or_insert_with(|| ScriptAsset {
@@ -163,6 +217,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     for (rel, bytes) in collect_files(root, "scripts", ".c")? {
         let stem = script_stem_from_path(&rel, ".c");
+        project.disk_index.record(DiskCategory::Script, &rel, &stem);
         let entry = script_map
             .entry(stem.clone())
             .or_insert_with(|| ScriptAsset {
@@ -173,11 +228,17 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
                 last_compile_log: String::new(),
                 last_compile_ok: None,
             });
+        if entry.language == ScriptLanguage::Rust && !entry.source.is_empty() {
+            project
+                .disk_index
+                .forget(&format!("scripts/{}.rs", entry.name));
+        }
         entry.language = ScriptLanguage::C;
         entry.source = String::from_utf8_lossy(&bytes).into_owned();
     }
     for (rel, bytes) in collect_files(root, "scripts", ".wasm")? {
         let stem = script_stem_from_path(&rel, ".wasm");
+        project.disk_index.record(DiskCategory::Script, &rel, &stem);
         let entry = script_map
             .entry(stem.clone())
             .or_insert_with(|| ScriptAsset {
@@ -256,28 +317,16 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     }
     project.ecs_systems.sort_by(|a, b| a.id.cmp(&b.id));
 
-    for dep_id in &project.manifest.dependencies {
-        if let Some(parent) = root.parent() {
-            let dep_dir = parent.join(dep_id);
-            if dep_dir.is_dir() {
-                for (_rel, bytes) in collect_files(&dep_dir, "ecs/components", ".component.json")? {
-                    if let Ok(mut comp) = serde_json::from_slice::<ComponentSchemaAsset>(&bytes) {
-                        comp.origin = ComponentOrigin::Dependency;
-                        project.dependency_ecs_components.push(comp);
-                    }
-                }
-            }
-        }
-    }
-    project
-        .dependency_ecs_components
-        .sort_by(|a, b| a.id.cmp(&b.id));
+    load_dependencies(&mut project, root)?;
 
     for (rel, bytes) in collect_files(root, "worldgen", ".slang")? {
         let stem = rel
             .trim_start_matches("worldgen/")
             .trim_end_matches(".slang")
             .to_string();
+        project
+            .disk_index
+            .record(DiskCategory::WorldgenScript, &rel, &stem);
         project.worldgen_scripts.push(WorldgenScriptAsset {
             name: stem,
             source: String::from_utf8_lossy(&bytes).into_owned(),
@@ -293,6 +342,9 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             .trim_end_matches(".vgraph.json")
             .to_string();
         let document: NoiseGraphDocument = serde_json::from_slice(&bytes)?;
+        project
+            .disk_index
+            .record(DiskCategory::WorldgenGraph, &rel, &stem);
         project.worldgen_graphs.push(WorldgenGraphAsset {
             name: stem,
             document,
@@ -309,6 +361,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             .trim_start_matches("mobs/")
             .trim_end_matches(".json")
             .to_string();
+        project.disk_index.record(DiskCategory::Mob, &rel, &stem);
         project
             .mob_definitions
             .insert(stem, String::from_utf8_lossy(&bytes).into_owned());
@@ -347,72 +400,18 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
     Ok(project)
 }
 
-pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), StudioIoError> {
+pub fn save_mod_directory(project: &mut ModProject, root: &Path) -> Result<(), StudioIoError> {
     std::fs::create_dir_all(root)?;
     let manifest_bytes = serialize_manifest_document(project)?;
     std::fs::write(root.join("mod.json"), manifest_bytes)?;
 
-    write_category_dir(
-        root,
-        "blocks",
-        &project
-            .blocks
-            .iter()
-            .map(|b| {
-                let bytes = serde_json::to_vec_pretty(&b.to_json_value()).unwrap_or_default();
-                (format!("blocks/{}.json", b.name), bytes)
-            })
-            .collect::<Vec<_>>(),
-    )?;
+    write_item_files(project, root)?;
 
-    write_category_dir(
-        root,
-        "biomes",
-        &project
-            .biomes
-            .iter()
-            .map(|b| {
-                let bytes = serde_json::to_vec_pretty(&b.to_json_value()).unwrap_or_default();
-                (format!("biomes/{}.json", b.name), bytes)
-            })
-            .collect::<Vec<_>>(),
-    )?;
-
-    let mut structure_files: Vec<(String, Vec<u8>)> = project
-        .static_structures
-        .iter()
-        .map(|s| {
-            let bytes = serde_json::to_vec_pretty(&s.to_json_value()).unwrap_or_default();
-            (format!("structures/{}.json", s.name), bytes)
-        })
-        .collect();
-    for structure in &project.procedural_structures {
-        let bytes = serde_json::to_vec_pretty(&structure.to_json_value()).unwrap_or_default();
-        structure_files.push((format!("structures/{}.json", structure.name), bytes));
+    for file in &project.passthrough_files {
+        write_single_file(&root.join(&file.relative_path), &file.bytes)?;
     }
-    for area in &project.wfc_structures {
-        let bytes = serde_json::to_vec_pretty(&area.to_json_value()).unwrap_or_default();
-        structure_files.push((format!("structures/{}.json", area.name), bytes));
-    }
-    for raw in &project.raw_other_structures {
-        structure_files.push((raw.relative_path.clone(), raw.content.as_bytes().to_vec()));
-    }
-    write_category_dir(root, "structures", &structure_files)?;
-
-    let mut script_files: Vec<(String, Vec<u8>)> = Vec::new();
-    for script in &project.scripts {
-        if !script.source.is_empty() {
-            script_files.push((
-                format!("scripts/{}.{}", script.name, script.language.extension()),
-                script.source.as_bytes().to_vec(),
-            ));
-        }
-        if let Some(wasm_bytes) = &script.wasm_bytes {
-            script_files.push((format!("scripts/{}.wasm", script.name), wasm_bytes.clone()));
-        }
-    }
-    if !script_files.is_empty() {
-        write_category_dir(root, "scripts", &script_files)?;
+    for raw in &project.raw_fluids {
+        write_single_file(&root.join(&raw.relative_path), raw.content.as_bytes())?;
     }
 
     let mut ecs_script_files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -467,33 +466,6 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         )?;
     }
 
-    let worldgen_files: Vec<(String, Vec<u8>)> = project
-        .worldgen_scripts
-        .iter()
-        .filter(|s| !s.source.is_empty())
-        .map(|s| {
-            (
-                format!("worldgen/{}.slang", s.name),
-                s.source.as_bytes().to_vec(),
-            )
-        })
-        .collect();
-    if !worldgen_files.is_empty() || root.join("worldgen").exists() {
-        write_category_dir(root, "worldgen", &worldgen_files)?;
-    }
-
-    let graph_files: Vec<(String, Vec<u8>)> = project
-        .worldgen_graphs
-        .iter()
-        .map(|graph| {
-            let bytes = serde_json::to_vec_pretty(&graph.document).unwrap_or_default();
-            (format!("worldgen/graphs/{}.vgraph.json", graph.name), bytes)
-        })
-        .collect();
-    if !graph_files.is_empty() || root.join("worldgen/graphs").exists() {
-        write_category_dir(root, "worldgen/graphs", &graph_files)?;
-    }
-
     let mut mesh_files: Vec<(String, Vec<u8>)> = project
         .vmeshes
         .values()
@@ -537,24 +509,12 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         write_category_dir(root, "emitters", &files)?;
     }
 
-    if !project.vegetation.is_empty() {
-        let files: Vec<(String, Vec<u8>)> = project
-            .vegetation
-            .iter()
-            .map(|species| {
-                (species.relative_path().to_string(), species.content().as_bytes().to_vec())
-            })
-            .collect();
-        write_category_dir(root, "vegetation", &files)?;
-    }
-
-    if !project.mob_definitions.is_empty() || root.join("mobs").exists() {
+    if root.join("mobs").is_dir() {
         let files: Vec<(String, Vec<u8>)> = project
             .mob_definitions
             .iter()
             .map(|(name, json)| (format!("mobs/{name}.json"), json.as_bytes().to_vec()))
             .collect();
-        write_category_dir(root, "mobs", &files)?;
         prune_removed_mob_files(&root.join("mobs"), root, &files)?;
     }
     if !project.mob_rigs.is_empty() {
@@ -575,61 +535,6 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
     }
 
     Ok(())
-}
-
-pub fn save_single_block_file(root: &Path, block: &BlockAsset) -> Result<(), StudioIoError> {
-    let bytes = serde_json::to_vec_pretty(&block.to_json_value())?;
-    let path = root.join("blocks").join(format!("{}.json", block.name));
-    write_single_file(&path, &bytes)
-}
-
-pub fn save_single_biome_file(root: &Path, biome: &BiomeAsset) -> Result<(), StudioIoError> {
-    let bytes = serde_json::to_vec_pretty(&biome.to_json_value())?;
-    let path = root.join("biomes").join(format!("{}.json", biome.name));
-    write_single_file(&path, &bytes)
-}
-
-pub fn save_single_static_structure_file(
-    root: &Path,
-    structure: &StaticStructureAsset,
-) -> Result<(), StudioIoError> {
-    let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
-    let path = root
-        .join("structures")
-        .join(format!("{}.json", structure.name));
-    write_single_file(&path, &bytes)
-}
-
-pub fn save_single_procedural_structure_file(
-    root: &Path,
-    structure: &ProceduralStructureAsset,
-) -> Result<(), StudioIoError> {
-    let bytes = serde_json::to_vec_pretty(&structure.to_json_value())?;
-    let path = root
-        .join("structures")
-        .join(format!("{}.json", structure.name));
-    write_single_file(&path, &bytes)
-}
-
-pub fn save_single_wfc_structure_file(
-    root: &Path,
-    area: &WfcStructureAsset,
-) -> Result<(), StudioIoError> {
-    let bytes = serde_json::to_vec_pretty(&area.to_json_value())?;
-    let path = root.join("structures").join(format!("{}.json", area.name));
-    write_single_file(&path, &bytes)
-}
-
-pub(crate) fn save_single_vegetation_file(
-    root: &Path,
-    species: &VegetationAsset,
-) -> Result<(), StudioIoError> {
-    write_single_file(&root.join(species.relative_path()), species.content().as_bytes())
-}
-
-pub fn save_single_mob_file(root: &Path, name: &str, json: &str) -> Result<(), StudioIoError> {
-    let path = root.join("mobs").join(format!("{name}.json"));
-    write_single_file(&path, json.as_bytes())
 }
 
 pub fn save_single_ecs_component_file(
@@ -654,22 +559,7 @@ pub fn save_single_ecs_system_file(
     write_single_file(&path, &bytes)
 }
 
-pub fn save_single_script_file(root: &Path, script: &ScriptAsset) -> Result<(), StudioIoError> {
-    let path = root
-        .join("scripts")
-        .join(format!("{}.{}", script.name, script.language.extension()));
-    write_single_file(&path, script.source.as_bytes())
-}
-
-pub fn save_single_worldgen_script_file(
-    root: &Path,
-    script: &WorldgenScriptAsset,
-) -> Result<(), StudioIoError> {
-    let path = root.join("worldgen").join(format!("{}.slang", script.name));
-    write_single_file(&path, script.source.as_bytes())
-}
-
-fn write_single_file(path: &Path, bytes: &[u8]) -> Result<(), StudioIoError> {
+pub(crate) fn write_single_file(path: &Path, bytes: &[u8]) -> Result<(), StudioIoError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -702,6 +592,13 @@ fn prune_removed_mob_files(
         }
     }
     Ok(())
+}
+
+pub(crate) fn block_documents(value: &Value) -> Vec<&Value> {
+    match value.get("blocks").unwrap_or(value) {
+        Value::Array(documents) => documents.iter().collect(),
+        document => vec![document],
+    }
 }
 
 pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
@@ -739,6 +636,9 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
+        passthrough_files: Vec::new(),
+        dependency_assets: Default::default(),
+        disk_index: Default::default(),
         textures: BTreeMap::new(),
         vmeshes: BTreeMap::new(),
         dirty: false,
@@ -746,6 +646,14 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
     };
 
     for entry in archive.entries {
+        if is_passthrough_entry(entry.kind, &entry.path) {
+            project.passthrough_files.push(PassthroughFile {
+                kind: entry.kind,
+                relative_path: entry.path,
+                bytes: entry.data,
+            });
+            continue;
+        }
         match entry.kind {
             VmodEntryKind::Manifest => {}
             VmodEntryKind::WorldgenSlang => {
@@ -820,8 +728,11 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
             }
             VmodEntryKind::BlockJson => {
                 let value: Value = serde_json::from_slice(&entry.data)?;
-                let block = BlockAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
-                project.blocks.push(block);
+                for document in block_documents(&value) {
+                    let block =
+                        BlockAsset::from_json_value(document).map_err(StudioIoError::Message)?;
+                    project.blocks.push(block);
+                }
             }
             VmodEntryKind::BiomeJson => {
                 let value: Value = serde_json::from_slice(&entry.data)?;
@@ -1164,6 +1075,9 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
             raw.content.as_bytes().to_vec(),
         ));
     }
+    for file in &project.passthrough_files {
+        owned_entries.push((file.kind, file.relative_path.clone(), file.bytes.clone()));
+    }
     for mesh in project.vmeshes.values() {
         owned_entries.push((
             VmodEntryKind::MeshVmesh,
@@ -1288,6 +1202,49 @@ pub fn locate_vox2vmesh_executable() -> Option<PathBuf> {
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vox2vmesh/vox2vmesh.exe"));
     candidates.into_iter().find(|path| path.is_file())
+}
+
+fn is_passthrough_entry(kind: VmodEntryKind, path: &str) -> bool {
+    match kind {
+        VmodEntryKind::ScriptSource | VmodEntryKind::EcsScriptSource => path.ends_with(".h"),
+        VmodEntryKind::WasmModule => path.starts_with("wasm/"),
+        _ => false,
+    }
+}
+
+fn load_dependencies(project: &mut ModProject, root: &Path) -> Result<(), StudioIoError> {
+    let Some(mods_directory) = std::path::absolute(root)?.parent().map(Path::to_path_buf) else {
+        return Ok(());
+    };
+    for dependency in &project.manifest.dependencies {
+        let directory = mods_directory.join(dependency);
+        if !directory.is_dir() {
+            continue;
+        }
+        for (_rel, bytes) in collect_files(&directory, "ecs/components", ".component.json")? {
+            if let Ok(mut component) = serde_json::from_slice::<ComponentSchemaAsset>(&bytes) {
+                component.origin = ComponentOrigin::Dependency;
+                project.dependency_ecs_components.push(component);
+            }
+        }
+        let assets = &mut project.dependency_assets;
+        assets.available.insert(dependency.clone());
+        for (rel, bytes) in collect_files(&directory, "textures", ".png")? {
+            let logical = rel.trim_start_matches("textures/").trim_end_matches(".png");
+            let name = format!("{dependency}:{logical}");
+            let texture = decode_texture_bytes(name.clone(), bytes)?;
+            assets.textures.insert(name, texture);
+        }
+        for (rel, bytes) in collect_files(&directory, "meshes", ".vmesh")? {
+            let name = format!("{dependency}:{rel}");
+            let mesh = decode_vmesh_bytes(name.clone(), bytes)?;
+            assets.vmeshes.insert(name, mesh);
+        }
+    }
+    project
+        .dependency_ecs_components
+        .sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(())
 }
 
 fn decode_texture_bytes(
@@ -1540,12 +1497,12 @@ mod tests {
         .expect("gravar mod.json");
         std::fs::write(source_dir.join(species_path), species).expect("gravar espécie");
 
-        let project = load_mod_directory(&source_dir).expect("carregar mod");
+        let mut project = load_mod_directory(&source_dir).expect("carregar mod");
         let vmod_path = temp_dir.join("mod.vmod");
         export_vmod_file(&project, &vmod_path).expect("exportar .vmod");
-        let reloaded = load_vmod_file(&vmod_path).expect("reabrir .vmod");
-        save_mod_directory(&reloaded, &saved_dir).expect("salvar mod");
-        save_mod_directory(&project, &source_dir).expect("salvar sobre a origem");
+        let mut reloaded = load_vmod_file(&vmod_path).expect("reabrir .vmod");
+        save_mod_directory(&mut reloaded, &saved_dir).expect("salvar mod");
+        save_mod_directory(&mut project, &source_dir).expect("salvar sobre a origem");
 
         for directory in [&source_dir, &saved_dir] {
             let content = std::fs::read_to_string(directory.join(species_path)).expect("ler espécie");
@@ -1580,7 +1537,7 @@ mod tests {
         assert_eq!(project.ecs_scripts.len(), 1);
         assert_eq!(project.ecs_scripts[0].name, "torch");
 
-        save_mod_directory(&project, &temp_dir).expect("salvar mod");
+        save_mod_directory(&mut project, &temp_dir).expect("salvar mod");
         assert!(temp_dir.join("ecs/torch.rs").is_file());
         assert!(!temp_dir.join("ecs/ecs").exists());
 

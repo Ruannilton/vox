@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, Resource, With};
 use glam::Vec3;
@@ -35,6 +35,8 @@ use crate::wasm_ecs_runtime::{
 };
 use crate::world_conditions::{WorldConditionCatalog, parse_world_condition_json};
 
+const STRUCTURE_OWNER_PREFIX: &str = "structure:";
+const MOB_OWNER_PREFIX: &str = "mob:";
 const LEAF_DECAY_BFS_TAG: u64 = 0x4C45_4146_4445_4341;
 const STRUCTURE_RULE_PERIOD_TICKS: u64 = 30;
 const MOB_RULE_PERIOD_TICKS: u64 = 30;
@@ -157,6 +159,7 @@ pub struct NativeTickerCatalog {
     mob_rules: Vec<MobTickerRule>,
     chunk_spawners: Vec<ChunkMobSpawnerRule>,
     custom_ticker_descs: Vec<ChunkTickerDesc>,
+    tracked_structures: HashSet<u32>,
     growth_clock: GrowthClock,
     growth_rules: Option<GrowthRules>,
 }
@@ -336,202 +339,225 @@ impl NativeTickerCatalog {
             let Ok(root) = serde_json::from_str::<Value>(&ticker_entry.json_source) else {
                 continue;
             };
-            let Some(obj) = root.as_object() else {
-                continue;
+            let owner_structure = ticker_entry.ticker_name.strip_prefix(STRUCTURE_OWNER_PREFIX);
+            let owner_mob = ticker_entry.ticker_name.strip_prefix(MOB_OWNER_PREFIX);
+            let items = match &root {
+                Value::Array(items) => items.as_slice(),
+                single => std::slice::from_ref(single),
             };
-            let ticker_id = obj
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or(&ticker_entry.ticker_name);
-            let mean_interval_seconds = obj
-                .get("mean_interval_seconds")
-                .and_then(Value::as_f64)
-                .unwrap_or(60.0) as f32;
+            for item in items {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let ticker_id = obj
+                    .get("ticker")
+                    .or_else(|| obj.get("id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(&ticker_entry.ticker_name);
+                let mean_interval_seconds = obj
+                    .get("mean_interval_seconds")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(60.0) as f32;
 
-            match ticker_id {
-                "vox:surface_accumulation" => {
-                    if let (Some(base_tag), Some(place_name)) = (
-                        obj.get("base_tag").and_then(Value::as_str),
-                        obj.get("place_block").and_then(Value::as_str),
-                    ) && let Some(&place_block_id) = block_names.get(place_name)
-                    {
-                        let base_tag_hash = fnv1a_64_hash(base_tag.as_bytes());
-                        let base_block_ids =
-                            block_tags.get(&base_tag_hash).cloned().unwrap_or_default();
-                        catalog.add_surface_rule(SurfaceTickerRule {
-                            base_tag_hash,
-                            base_block_ids,
-                            mean_interval_seconds,
-                            kind: SurfaceTickerRuleKind::Accumulation { place_block_id },
-                        });
+                match ticker_id {
+                    "vox:surface_accumulation" => {
+                        if let (Some(base_tag), Some(place_name)) = (
+                            obj.get("base_tag").and_then(Value::as_str),
+                            obj.get("place_block").and_then(Value::as_str),
+                        ) && let Some(&place_block_id) = block_names.get(place_name)
+                        {
+                            let base_tag_hash = fnv1a_64_hash(base_tag.as_bytes());
+                            let base_block_ids =
+                                block_tags.get(&base_tag_hash).cloned().unwrap_or_default();
+                            catalog.add_surface_rule(SurfaceTickerRule {
+                                base_tag_hash,
+                                base_block_ids,
+                                mean_interval_seconds,
+                                kind: SurfaceTickerRuleKind::Accumulation { place_block_id },
+                            });
+                        }
                     }
-                }
-                "vox:surface_flora_regen" => {
-                    if let (Some(base_tag), Some(flora_name)) = (
-                        obj.get("base_tag").and_then(Value::as_str),
-                        obj.get("flora_block").and_then(Value::as_str),
-                    ) && let Some(&flora_block_id) = block_names.get(flora_name)
-                    {
-                        let base_tag_hash = fnv1a_64_hash(base_tag.as_bytes());
-                        let base_block_ids =
-                            block_tags.get(&base_tag_hash).cloned().unwrap_or_default();
-                        let radius = obj
-                            .get("radius")
-                            .and_then(json_as_i64)
-                            .unwrap_or(2)
-                            .clamp(1, MAX_SPREAD_RADIUS as i64) as i32;
-                        let max_neighbors_in_radius = obj
-                            .get("max_neighbors_in_radius")
-                            .and_then(json_as_u64)
-                            .unwrap_or(DEFAULT_MAX_NEIGHBORS_IN_RADIUS as u64)
-                            .max(1) as u32;
-                        catalog.add_surface_rule(SurfaceTickerRule {
-                            base_tag_hash,
-                            base_block_ids,
+                    "vox:surface_flora_regen" => {
+                        if let (Some(base_tag), Some(flora_name)) = (
+                            obj.get("base_tag").and_then(Value::as_str),
+                            obj.get("flora_block").and_then(Value::as_str),
+                        ) && let Some(&flora_block_id) = block_names.get(flora_name)
+                        {
+                            let base_tag_hash = fnv1a_64_hash(base_tag.as_bytes());
+                            let base_block_ids =
+                                block_tags.get(&base_tag_hash).cloned().unwrap_or_default();
+                            let radius = obj
+                                .get("radius")
+                                .and_then(json_as_i64)
+                                .unwrap_or(2)
+                                .clamp(1, MAX_SPREAD_RADIUS as i64) as i32;
+                            let max_neighbors_in_radius = obj
+                                .get("max_neighbors_in_radius")
+                                .and_then(json_as_u64)
+                                .unwrap_or(DEFAULT_MAX_NEIGHBORS_IN_RADIUS as u64)
+                                .max(1) as u32;
+                            catalog.add_surface_rule(SurfaceTickerRule {
+                                base_tag_hash,
+                                base_block_ids,
+                                mean_interval_seconds,
+                                kind: SurfaceTickerRuleKind::FloraRegen {
+                                    flora_block_id,
+                                    radius,
+                                    max_neighbors_in_radius,
+                                },
+                            });
+                        }
+                    }
+                    "vox:structure_seed_dispersal" => {
+                        if let (Some(struct_name), Some(sapling_name)) = (
+                            obj.get("structure").and_then(Value::as_str).or(owner_structure),
+                            obj.get("sapling_block").and_then(Value::as_str),
+                        ) && let (Some(&structure_id), Some(&sapling_block_id)) = (
+                            structure_names.get(struct_name),
+                            block_names.get(sapling_name),
+                        ) {
+                            let min_radius = obj
+                                .get("min_radius")
+                                .and_then(json_as_i64)
+                                .unwrap_or(4)
+                                .clamp(1, 32) as i32;
+                            let max_radius = obj
+                                .get("max_radius")
+                                .and_then(json_as_i64)
+                                .unwrap_or(9)
+                                .clamp(min_radius as i64, 32) as i32;
+                            let min_spacing_tag_hash = obj
+                                .get("min_spacing_tag")
+                                .and_then(Value::as_str)
+                                .map(|tag| fnv1a_64_hash(tag.as_bytes()))
+                                .unwrap_or(0);
+                            catalog.add_structure_rule(StructureTickerRule {
+                                structure_id,
+                                mean_interval_seconds,
+                                kind: StructureTickerRuleKind::SeedDispersal {
+                                    sapling_block_id,
+                                    min_radius,
+                                    max_radius,
+                                    min_spacing_tag_hash,
+                                },
+                            });
+                        }
+                    }
+                    "vox:structure_ambient_spawn" => {
+                        if let (Some(struct_name), Some(mob_name)) = (
+                            obj.get("structure").and_then(Value::as_str).or(owner_structure),
+                            obj.get("mob_species").and_then(Value::as_str).or(owner_mob),
+                        ) && let (Some(&structure_id), Some(&species_id)) =
+                            (structure_names.get(struct_name), mob_names.get(mob_name))
+                        {
+                            let max_nearby = obj
+                                .get("max_nearby")
+                                .and_then(json_as_u64)
+                                .unwrap_or(4) as usize;
+                            catalog.add_structure_rule(StructureTickerRule {
+                                structure_id,
+                                mean_interval_seconds,
+                                kind: StructureTickerRuleKind::AmbientSpawn {
+                                    mob_species_id: species_id as u16,
+                                    max_nearby,
+                                },
+                            });
+                        }
+                    }
+                    "vox:mob_ambient_trigger" => {
+                        let species_id = obj
+                            .get("mob_species")
+                            .and_then(Value::as_str)
+                            .or_else(|| owner_mob.filter(|_| !obj.contains_key("mob_tag")))
+                            .and_then(|name| mob_names.get(name).copied());
+                        let mob_tag_hash = obj
+                            .get("mob_tag")
+                            .and_then(Value::as_str)
+                            .map(|tag| fnv1a_64_hash(tag.as_bytes()));
+                        let energy_delta = obj
+                            .get("energy_delta")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.05) as f32;
+                        let hunger_delta = obj
+                            .get("hunger_delta")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0) as f32;
+                        catalog.add_mob_rule(MobTickerRule {
+                            species_id,
+                            mob_tag_hash,
                             mean_interval_seconds,
-                            kind: SurfaceTickerRuleKind::FloraRegen {
-                                flora_block_id,
-                                radius,
-                                max_neighbors_in_radius,
+                            kind: MobTickerRuleKind::AmbientTrigger {
+                                energy_delta,
+                                hunger_delta,
                             },
                         });
                     }
-                }
-                "vox:structure_seed_dispersal" => {
-                    if let (Some(struct_name), Some(sapling_name)) = (
-                        obj.get("structure").and_then(Value::as_str),
-                        obj.get("sapling_block").and_then(Value::as_str),
-                    ) && let (Some(&structure_id), Some(&sapling_block_id)) = (
-                        structure_names.get(struct_name),
-                        block_names.get(sapling_name),
-                    ) {
-                        let min_radius = obj
-                            .get("min_radius")
-                            .and_then(json_as_i64)
-                            .unwrap_or(4)
-                            .clamp(1, 32) as i32;
-                        let max_radius = obj
-                            .get("max_radius")
-                            .and_then(json_as_i64)
-                            .unwrap_or(9)
-                            .clamp(min_radius as i64, 32) as i32;
-                        let min_spacing_tag_hash = obj
-                            .get("min_spacing_tag")
+                    "vox:mob_environment_tick" => {
+                        let species_id = obj
+                            .get("mob_species")
+                            .and_then(Value::as_str)
+                            .or_else(|| owner_mob.filter(|_| !obj.contains_key("mob_tag")))
+                            .and_then(|name| mob_names.get(name).copied());
+                        let mob_tag_hash = obj
+                            .get("mob_tag")
+                            .and_then(Value::as_str)
+                            .map(|tag| fnv1a_64_hash(tag.as_bytes()));
+                        let hazard_block_tag_hash = obj
+                            .get("hazard_block_tag")
                             .and_then(Value::as_str)
                             .map(|tag| fnv1a_64_hash(tag.as_bytes()))
                             .unwrap_or(0);
-                        catalog.add_structure_rule(StructureTickerRule {
-                            structure_id,
+                        let damage = obj
+                            .get("damage")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.1) as f32;
+                        catalog.add_mob_rule(MobTickerRule {
+                            species_id,
+                            mob_tag_hash,
                             mean_interval_seconds,
-                            kind: StructureTickerRuleKind::SeedDispersal {
-                                sapling_block_id,
-                                min_radius,
-                                max_radius,
-                                min_spacing_tag_hash,
+                            kind: MobTickerRuleKind::EnvironmentTick {
+                                hazard_block_tag_hash,
+                                damage,
                             },
                         });
                     }
-                }
-                "vox:structure_ambient_spawn" => {
-                    if let (Some(struct_name), Some(mob_name)) = (
-                        obj.get("structure").and_then(Value::as_str),
-                        obj.get("mob_species").and_then(Value::as_str),
-                    ) && let (Some(&structure_id), Some(&species_id)) =
-                        (structure_names.get(struct_name), mob_names.get(mob_name))
-                    {
-                        let max_nearby = obj
-                            .get("max_nearby")
-                            .and_then(json_as_u64)
-                            .unwrap_or(4) as usize;
-                        catalog.add_structure_rule(StructureTickerRule {
-                            structure_id,
-                            mean_interval_seconds,
-                            kind: StructureTickerRuleKind::AmbientSpawn {
+                    "vox:chunk_mob_spawner" => {
+                        if let Some(mob_name) =
+                            obj.get("mob_species").and_then(Value::as_str).or(owner_mob)
+                            && let Some(&species_id) = mob_names.get(mob_name)
+                        {
+                            let max_active = obj
+                                .get("max_active")
+                                .and_then(json_as_u64)
+                                .unwrap_or(8) as usize;
+                            catalog.add_chunk_spawner(ChunkMobSpawnerRule {
                                 mob_species_id: species_id as u16,
-                                max_nearby,
-                            },
-                        });
+                                max_active,
+                                mean_interval_seconds,
+                            });
+                        }
                     }
-                }
-                "vox:mob_ambient_trigger" => {
-                    let species_id = obj
-                        .get("mob_species")
-                        .and_then(Value::as_str)
-                        .and_then(|name| mob_names.get(name).copied());
-                    let mob_tag_hash = obj
-                        .get("mob_tag")
-                        .and_then(Value::as_str)
-                        .map(|tag| fnv1a_64_hash(tag.as_bytes()));
-                    let energy_delta = obj
-                        .get("energy_delta")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.05) as f32;
-                    let hunger_delta = obj
-                        .get("hunger_delta")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.0) as f32;
-                    catalog.add_mob_rule(MobTickerRule {
-                        species_id,
-                        mob_tag_hash,
-                        mean_interval_seconds,
-                        kind: MobTickerRuleKind::AmbientTrigger {
-                            energy_delta,
-                            hunger_delta,
-                        },
-                    });
-                }
-                "vox:mob_environment_tick" => {
-                    let species_id = obj
-                        .get("mob_species")
-                        .and_then(Value::as_str)
-                        .and_then(|name| mob_names.get(name).copied());
-                    let mob_tag_hash = obj
-                        .get("mob_tag")
-                        .and_then(Value::as_str)
-                        .map(|tag| fnv1a_64_hash(tag.as_bytes()));
-                    let hazard_block_tag_hash = obj
-                        .get("hazard_block_tag")
-                        .and_then(Value::as_str)
-                        .map(|tag| fnv1a_64_hash(tag.as_bytes()))
-                        .unwrap_or(0);
-                    let damage = obj
-                        .get("damage")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.1) as f32;
-                    catalog.add_mob_rule(MobTickerRule {
-                        species_id,
-                        mob_tag_hash,
-                        mean_interval_seconds,
-                        kind: MobTickerRuleKind::EnvironmentTick {
-                            hazard_block_tag_hash,
-                            damage,
-                        },
-                    });
-                }
-                "vox:chunk_mob_spawner" => {
-                    if let Some(mob_name) = obj.get("mob_species").and_then(Value::as_str)
-                        && let Some(&species_id) = mob_names.get(mob_name)
-                    {
-                        let max_active = obj
-                            .get("max_active")
-                            .and_then(json_as_u64)
-                            .unwrap_or(8) as usize;
-                        catalog.add_chunk_spawner(ChunkMobSpawnerRule {
-                            mob_species_id: species_id as u16,
-                            max_active,
-                            mean_interval_seconds,
-                        });
-                    }
-                }
-                _ => {
-                    if let Some(desc) = parse_custom_ticker_desc(ticker_id, obj) {
-                        catalog.custom_ticker_descs.push(desc);
+                    _ => {
+                        if let Some(desc) = parse_custom_ticker_desc(ticker_id, obj) {
+                            if desc.domain == TICKER_DOMAIN_STRUCTURE
+                                && let Some(&structure_id) =
+                                    owner_structure.and_then(|name| structure_names.get(name))
+                            {
+                                catalog.tracked_structures.insert(structure_id);
+                            }
+                            catalog.custom_ticker_descs.push(desc);
+                        }
                     }
                 }
             }
         }
 
+        catalog.track_spacing_structures(assets, &structure_names);
         catalog
+    }
+
+    pub(crate) fn tracks_structure(&self, structure_id: u32) -> bool {
+        self.tracked_structures.contains(&structure_id)
     }
 
     pub fn add_voxel_rule(&mut self, rule: VoxelTickerRule) {
@@ -545,6 +571,7 @@ impl NativeTickerCatalog {
     }
 
     pub fn add_structure_rule(&mut self, rule: StructureTickerRule) {
+        self.tracked_structures.insert(rule.structure_id);
         self.structure_rules
             .entry(rule.structure_id)
             .or_default()
@@ -563,6 +590,31 @@ impl NativeTickerCatalog {
         for &desc in &self.custom_ticker_descs {
             registry.register_ticker(desc);
         }
+    }
+
+    fn track_spacing_structures(
+        &mut self,
+        assets: &VoxelAssets,
+        structure_names: &HashMap<String, u32>,
+    ) {
+        let spacing_tags: HashSet<u64> = self
+            .structure_rules
+            .values()
+            .flatten()
+            .filter_map(|rule| match rule.kind {
+                StructureTickerRuleKind::SeedDispersal { min_spacing_tag_hash, .. } => {
+                    Some(min_spacing_tag_hash)
+                }
+                StructureTickerRuleKind::AmbientSpawn { .. } => None,
+            })
+            .collect();
+        self.tracked_structures.extend(
+            assets
+                .structure_tags
+                .iter()
+                .filter(|entry| spacing_tags.contains(&fnv1a_64_hash(entry.tag_name.as_bytes())))
+                .filter_map(|entry| structure_names.get(&entry.structure_name).copied()),
+        );
     }
 
     fn collect_growth_firings(
@@ -1181,7 +1233,13 @@ mod tests {
     use parking_lot::RwLock;
 
     use super::*;
+    use crate::stateful_voxel::{
+        DormantStructureStore, StructureEntityIndex, capture_structure_records,
+        dehydrate_structure_entity, spawn_or_hydrate_structure_entity,
+    };
+    use crate::voxel_engine::StructureInstanceRef;
     use crate::voxel_mirror::MirrorChunkPage;
+    use vox_vpack::VpackWorldTicker;
 
     fn make_world_with_mirror(blocks: &[([i32; 3], u16)]) -> World {
         let mut world = World::new();
@@ -1364,5 +1422,126 @@ mod tests {
 
         let mut mob_query = world.query::<&MobSpeciesId>();
         assert_eq!(mob_query.iter(&world).count(), 1);
+    }
+
+    fn ticker_assets(world_tickers: &[(&str, &str)]) -> VoxelAssets {
+        VoxelAssets {
+            block_names: vec!["core:air".into(), "mod:sapling".into()],
+            structure_names: ["mod:tree", "mod:old_tree", "mod:hive", "mod:rock"]
+                .map(String::from)
+                .to_vec(),
+            structure_definitions: vec![Default::default(); 4],
+            structure_tags: vec![vox_vpack::VpackStructureTag {
+                tag_name: "tree".into(),
+                structure_name: "mod:old_tree".into(),
+            }],
+            mob_species: ["mod:sheep", "mod:wasp"]
+                .map(|name| vox_vpack::VpackMobSpecies {
+                    species_name: name.into(),
+                    json_source: "{}".into(),
+                })
+                .to_vec(),
+            world_tickers: world_tickers
+                .iter()
+                .map(|&(owner, json)| VpackWorldTicker {
+                    ticker_name: owner.into(),
+                    json_source: json.into(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn catalog_from(assets: &VoxelAssets) -> NativeTickerCatalog {
+        NativeTickerCatalog::from_assets(assets, &mut WorldConditionCatalog::default())
+    }
+
+    #[test]
+    fn ticker_lists_and_objects_produce_the_same_rules() {
+        let object = r#"{"id": "vox:structure_seed_dispersal", "structure": "mod:tree",
+            "sapling_block": "mod:sapling", "min_radius": 4.0, "mean_interval_seconds": 300.0}"#;
+        let list = r#"[{"ticker": "vox:structure_seed_dispersal",
+            "sapling_block": "mod:sapling", "min_radius": 4.0, "mean_interval_seconds": 300.0}]"#;
+        let from_object = catalog_from(&ticker_assets(&[("structure:mod:tree", object)]));
+        let from_list = catalog_from(&ticker_assets(&[("structure:mod:tree", list)]));
+        assert_eq!(from_object.structure_rules[&0].len(), 1);
+        assert_eq!(
+            format!("{:?}", from_object.structure_rules),
+            format!("{:?}", from_list.structure_rules)
+        );
+    }
+
+    #[test]
+    fn mob_ticker_list_registers_every_item_and_defaults_to_its_own_species() {
+        let list = r#"[
+            {"ticker": "vox:mob_ambient_trigger", "energy_delta": 0.1},
+            {"ticker": "vox:mob_ambient_trigger", "mob_tag": "prey"},
+            {"ticker": "vox:mob_environment_tick", "mob_species": "mod:sheep"},
+            {"ticker": "vox:chunk_mob_spawner", "max_active": 3},
+            {"id": "mod:storm", "domain": "chunk"}
+        ]"#;
+        let catalog = catalog_from(&ticker_assets(&[("mob:mod:wasp", list)]));
+        let species: Vec<Option<u32>> =
+            catalog.mob_rules.iter().map(|rule| rule.species_id).collect();
+        assert_eq!(species, [Some(1), None, Some(0)]);
+        assert_eq!(catalog.chunk_spawners[0].mob_species_id, 1);
+        assert_eq!(catalog.custom_ticker_descs.len(), 1);
+    }
+
+    #[test]
+    fn structures_without_components_are_tracked_only_when_tickers_need_them() {
+        let assets = ticker_assets(&[
+            (
+                "structure:mod:tree",
+                r#"[{"ticker": "vox:structure_seed_dispersal", "sapling_block": "mod:sapling",
+                    "min_spacing_tag": "tree", "mean_interval_seconds": 0.0}]"#,
+            ),
+            ("structure:mod:hive", r#"[{"ticker": "mod:buzz", "domain": "structure"}]"#),
+        ]);
+        let tracked = [true, true, true, false];
+        let catalog = catalog_from(&assets);
+        assert_eq!([0, 1, 2, 3].map(|id| catalog.tracks_structure(id)), tracked);
+        let view = crate::voxel_multiblock::MultiblockAssetsView::from_voxel_assets(&assets);
+        for (definition, expected) in view.structure_definitions.iter().zip(tracked) {
+            let emits_spawn = definition.event_mask & vox_vpack::STRUCTURE_EVENT_ON_SPAWN != 0;
+            assert_eq!(emits_spawn, expected);
+        }
+    }
+
+    #[test]
+    fn structure_without_components_disperses_seeds_and_leaves_no_saved_state() {
+        let ground: Vec<([i32; 3], u16)> = (0..32)
+            .flat_map(|x| (0..32).map(move |z| ([x, 3, z], 1u16)))
+            .collect();
+        let mut world = make_world_with_mirror(&ground);
+        world.insert_resource(StructureEntityIndex::default());
+        world.insert_resource(DormantStructureStore::default());
+        world.insert_resource(catalog_from(&ticker_assets(&[(
+            "structure:mod:tree",
+            r#"[{"ticker": "vox:structure_seed_dispersal", "sapling_block": "mod:sapling",
+                "mean_interval_seconds": 0.0}]"#,
+        )])));
+        let instance = |structure_id| StructureInstanceRef {
+            structure_id,
+            instance_index: structure_id,
+            instance_generation: 1,
+            rotation_yaw: 0,
+            anchor: [16, 4, 16],
+        };
+        assert!(spawn_or_hydrate_structure_entity(&mut world, instance(3), &[]).is_none());
+        assert!(spawn_or_hydrate_structure_entity(&mut world, instance(0), &[]).is_some());
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(flora_ticker_apply_system);
+        schedule.run(&mut world);
+        let edits = &world.resource::<PendingWorldCommands>().block_edit_requests;
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].1, 1);
+
+        assert!(capture_structure_records(&world).is_empty());
+        dehydrate_structure_entity(&mut world, instance(0));
+        assert!(capture_structure_records(&world).is_empty());
+        assert_eq!(world.query::<&StructureInstance>().iter(&world).count(), 0);
+        assert!(spawn_or_hydrate_structure_entity(&mut world, instance(0), &[]).is_some());
     }
 }

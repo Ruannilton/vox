@@ -15,7 +15,7 @@ O designer de mods cria e ajusta as espécies de `vegetation/*.json` no Vox Mod 
 ### Não escopo
 
 - Editar `overrides/vegetation/`, que continua preservado sem alteração.
-- Ler recursos das dependências (`BLK-74`): biomas de outros mods aparecem como terreno simulado.
+- Ler os biomas das dependências: biomas de outros mods aparecem como terreno simulado.
 - Executar geradores Slang do mod: o mapa usa os blocos declarados no bioma.
 
 ## 3. Contratos e Arquitetura
@@ -23,7 +23,7 @@ O designer de mods cria e ajusta as espécies de `vegetation/*.json` no Vox Mod 
 ### Documento (`vegetation_model.rs`)
 
 - `VegetationAsset` guarda o caminho, o texto original e o objeto JSON. Sem edição, o arquivo é gravado byte a byte igual; com edição, campos desconhecidos são mantidos.
-- As faixas `{min, max}` vêm da tabela `VEGETATION_RANGE_FIELDS`. Uma faixa nova no formato (`BLK-84`) é uma linha nessa tabela: formulário, gravação e validação saem dela.
+- As faixas `{min, max}` vêm da tabela `VEGETATION_RANGE_FIELDS`. Uma faixa nova no formato é uma linha nessa tabela: formulário, gravação e validação saem dela.
 
 ### Escolha das plantas (`vox-vpack`)
 
@@ -33,7 +33,7 @@ O designer de mods cria e ajusta as espécies de `vegetation/*.json` no Vox Mod 
 
 ### Mapa (`vegetation_preview.rs`)
 
-- Escopo `Bioma` (terreno só com o bioma escolhido) ou `Mundo` (biomas misturados pela seed).
+- O mapa abre no lugar mais próximo da origem com um bioma e uma altitude da espécie; o designer também escolhe outro bioma ou a origem do mundo. Bioma de outro mod, ou que não aparece com a seed, usa um terreno simulado.
 - Cálculo fora da thread da interface. Um cálculo por vez; edições feitas durante o cálculo geram um novo ao final.
 - O terreno fica em cache enquanto bioma, seed e grafos não mudam; mudar uma regra refaz só as plantas.
 - Referências a outros mods não bloqueiam o mapa: a condição que depende delas é ignorada e um aviso diz qual foi.

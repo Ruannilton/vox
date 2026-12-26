@@ -669,6 +669,7 @@ pub(crate) fn build_procedural_tree_preset(project: &ModProject) -> ProceduralSt
         palette,
         params,
         custom_components: BTreeMap::new(),
+        other_fields: Default::default(),
     }
 }
 

@@ -7,7 +7,7 @@ use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::*;
 
-use crate::io::save_single_vegetation_file;
+use crate::disk_index::{DiskCategory, save_single_item};
 use crate::model::{ModProject, strip_mod_prefix};
 use crate::presets::{VegetationPresetKind, build_vegetation_preset, next_unique_name};
 use crate::ui::app_shell::VoxModStudioApp;
@@ -337,13 +337,17 @@ impl VegetationEditorState {
 
     pub(crate) fn reset(&mut self, project: &ModProject) {
         let selected_name = self.saved.get(self.selected).map(|species| species.name().to_string());
-        self.saved = project.vegetation.clone();
-        self.saved_paths.clear();
+        self.mark_saved(project);
         self.selected = selected_name
             .and_then(|name| self.saved.iter().position(|species| species.name() == name))
             .unwrap_or(0);
         self.map.result = None;
         self.map.move_to(VegetationMapPlace::SpeciesBiome);
+    }
+
+    pub(crate) fn mark_saved(&mut self, project: &ModProject) {
+        self.saved = project.vegetation.clone();
+        self.saved_paths.clear();
     }
 
     pub(crate) fn input(&self, field: VegetationInput) -> &Entity<InputState> {
@@ -631,38 +635,22 @@ impl VoxModStudioApp {
     ) -> Option<Result<String, String>> {
         let species = self.project.vegetation.get(index)?.clone();
         if let Some(root) = root
-            && let Err(error) = save_single_vegetation_file(root, &species)
+            && let Err(error) = save_single_item(
+                &mut self.project,
+                root,
+                DiskCategory::Vegetation,
+                species.name(),
+            )
         {
             return Some(Err(error.to_string()));
         }
         let editor = &mut self.vegetation_editor;
         match editor.saved_counterpart(&species) {
-            Some(position) => {
-                let previous = std::mem::replace(&mut editor.saved[position], species.clone());
-                if previous.relative_path() != species.relative_path()
-                    && let Some(root) = root
-                {
-                    remove_unchanged_species(root, &previous);
-                }
-            }
+            Some(position) => editor.saved[position] = species.clone(),
             None => editor.saved.push(species.clone()),
         }
         editor.saved_paths.remove(species.relative_path());
         Some(Ok(format!("Espécie '{}' salva", species.name())))
-    }
-
-    pub(crate) fn remove_replaced_vegetation(&mut self, root: &Path) {
-        for saved in &self.vegetation_editor.saved {
-            let is_kept = self
-                .project
-                .vegetation
-                .iter()
-                .any(|species| species.relative_path() == saved.relative_path());
-            if !is_kept {
-                remove_unchanged_species(root, saved);
-            }
-        }
-        self.vegetation_editor.saved_paths.clear();
     }
 
     pub(crate) fn revert_vegetation_item(
@@ -682,7 +670,15 @@ impl VoxModStudioApp {
         self.vegetation_editor.saved_paths.remove(species.relative_path());
         match saved {
             Some(saved) => {
-                let _ = rename_vegetation(&mut self.project, index, saved.name());
+                if saved.name() != name && rename_vegetation(&mut self.project, index, saved.name()).is_ok()
+                {
+                    self.project.disk_index.rename(
+                        DiskCategory::Vegetation,
+                        index,
+                        &name,
+                        saved.name(),
+                    );
+                }
                 self.project.vegetation[index] = saved;
                 self.status_message = format!("Alterações da espécie '{name}' desfeitas");
             }
@@ -891,6 +887,7 @@ impl VoxModStudioApp {
             return;
         }
         let previous_path = species.relative_path().to_string();
+        let previous_name = species.name().to_string();
         match rename_vegetation(&mut self.project, index, text) {
             Ok(name) => {
                 let path = self.project.vegetation[index].relative_path().to_string();
@@ -899,6 +896,12 @@ impl VoxModStudioApp {
                 if saved_path != path {
                     saved_paths.insert(path, saved_path);
                 }
+                self.project.disk_index.rename(
+                    DiskCategory::Vegetation,
+                    index,
+                    &previous_name,
+                    &name,
+                );
                 self.mark_project_dirty();
                 self.sync_vegetation_controls(window, cx);
                 self.status_message = format!("Espécie renomeada para '{name}'");
@@ -1018,13 +1021,6 @@ fn subscribe_slider(
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
         this.apply_vegetation_number(number, value.start(), window, cx);
     })
-}
-
-fn remove_unchanged_species(root: &Path, saved: &VegetationAsset) {
-    let path = root.join(saved.relative_path());
-    if std::fs::read_to_string(&path).is_ok_and(|content| content == saved.content()) {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 fn parse_decimal(text: &str) -> Result<f32, std::num::ParseFloatError> {
