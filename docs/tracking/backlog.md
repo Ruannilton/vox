@@ -47,7 +47,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-18 | **Replay determinístico bit-exato** | Garantir determinismo estrito para regressão visual automatizada |
-| BLK-19 | **Console interativo na UI (`vox-ui`)** | Executar comandos em runtime sobre o `EventBus` / `EcsWorld` (teleporte, spawn de mobs, debug) |
+| BLK-19 | **Console interativo na UI (`vox-ui`)** | Executar comandos em runtime sobre o `EventBus` / `EcsWorld` (teleporte, spawn de mobs, debug); as consultas de leitura já existem em `debug-web-api` |
 | BLK-20 | **Gamepad e coalescência de `MouseMove` em gravações** | Reduzir volume de eventos gravados e adicionar suporte a controle |
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-22 | **Save/serialização persistente de mundo, estruturas e entidades** | Persistir edições E1, estruturas (`pending_chunk_mutations`), voxels dormentes (`DormantVoxelStore`) e mobs/entidades (`DormantEntityStore`) |

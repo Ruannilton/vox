@@ -316,6 +316,12 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Dependências entre crates**: `vox-launcher` → `vox-launcher-core` → `vox-vpack`; `vox-launcher` e `vox-engine` → `vox-config`; `vox-launcher` e `vox-mod-studio` → `vox-desktop-ui`. O launcher não depende da engine.
 - **Falhas**: um pacote que não monta ou não passa na conferência mantém o anterior; o jogo sai com código diferente de `0` quando não inicia, e o launcher mostra o fim do `log.txt`.
 
+## API de Consulta em Debug (`debug-web-api`)
+
+- **Módulo (`crates/vox-engine/src/debug/`)**: compilado só com `debug_assertions`. A thread `debug_api` aceita conexões em `127.0.0.1` e nunca lê o estado do jogo.
+- **`QueryMailbox`**: cada consulta é entregue à thread dona do dado e respondida por ela. `render_frame` responde sobre ECS, configuração e quadro; `worker_thread_process` responde sobre chunks, mirror, estruturas, fluidos e edições. Sem consulta pendente, o custo é uma leitura atômica por quadro e por volta da worker.
+- **Encerramento**: `shutdown` fecha as caixas de consulta antes de parar as workers; quem esperava recebe `503`.
+
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
 - `crates/vox-engine/src/wasm_runtime.rs` (`"env"`) executa exclusivamente `mod_on_generate` via `wasmtime` (`51.0`) em sandbox com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry` para geração procedural determinística. Todo comportamento de runtime de estruturas e blocos roda em `crates/vox-engine/src/wasm_ecs_runtime.rs` (`"engine"`) via `Structure*Message` e `resolve_structure_id`.

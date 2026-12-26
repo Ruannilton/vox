@@ -165,6 +165,8 @@ pub(crate) fn worker_thread_process(
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
+        #[cfg(debug_assertions)]
+        crate::debug::api::world_queries::service_world_queries(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
         let submitted_full = worker_try_submit_full_batch(
             &shared,
