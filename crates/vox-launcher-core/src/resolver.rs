@@ -147,6 +147,7 @@ pub fn enable_mod(profile: &mut Profile, library: &ModLibrary, id: &str) -> Enab
             pending.extend(installed.dependencies.iter().cloned());
         }
     }
+    place_dependencies_first(profile, library);
     outcome
 }
 
@@ -181,7 +182,7 @@ pub fn disable_mod(
     Ok(dependents)
 }
 
-pub fn select_version(profile: &mut Profile, id: &str, version: &str) {
+pub fn select_version(profile: &mut Profile, library: &ModLibrary, id: &str, version: &str) {
     match profile.mods.iter_mut().find(|entry| entry.id == id) {
         Some(entry) => entry.version = version.to_string(),
         None => profile.mods.push(ProfileMod {
@@ -190,26 +191,29 @@ pub fn select_version(profile: &mut Profile, id: &str, version: &str) {
             enabled: false,
         }),
     }
+    place_dependencies_first(profile, library);
 }
 
-pub fn move_mod(profile: &mut Profile, id: &str, direction: MoveDirection) -> bool {
-    if id == CORE_MOD_ID {
-        return false;
-    }
-    let Some(index) = profile.mods.iter().position(|entry| entry.id == id) else {
+pub fn can_move_mod(
+    profile: &Profile,
+    library: &ModLibrary,
+    id: &str,
+    direction: MoveDirection,
+) -> bool {
+    move_positions(profile, library, id, direction).is_some()
+}
+
+pub fn move_mod(
+    profile: &mut Profile,
+    library: &ModLibrary,
+    id: &str,
+    direction: MoveDirection,
+) -> bool {
+    let Some((index, target)) = move_positions(profile, library, id, direction) else {
         return false;
     };
-    let target = match direction {
-        MoveDirection::Up => index.checked_sub(1),
-        MoveDirection::Down => Some(index + 1),
-    };
-    match target {
-        Some(target) if target < profile.mods.len() && profile.mods[target].id != CORE_MOD_ID => {
-            profile.mods.swap(index, target);
-            true
-        }
-        _ => false,
-    }
+    profile.mods.swap(index, target);
+    true
 }
 
 pub fn profile_rows(profile: &Profile, library: &ModLibrary) -> Vec<ProfileModRow> {
@@ -232,6 +236,51 @@ pub fn profile_rows(profile: &Profile, library: &ModLibrary) -> Vec<ProfileModRo
     others.sort_by_key(|row| (row.name.to_lowercase(), row.id.clone()));
     rows.extend(others);
     rows
+}
+
+fn move_positions(
+    profile: &Profile,
+    library: &ModLibrary,
+    id: &str,
+    direction: MoveDirection,
+) -> Option<(usize, usize)> {
+    let index = profile.mods.iter().position(|entry| entry.id == id)?;
+    let target = match direction {
+        MoveDirection::Up => index.checked_sub(1)?,
+        MoveDirection::Down => index + 1,
+    };
+    let neighbor = profile.mods.get(target)?;
+    let moved = &profile.mods[index];
+    if moved.id == CORE_MOD_ID || neighbor.id == CORE_MOD_ID {
+        return None;
+    }
+    let (dependent, dependency) = match direction {
+        MoveDirection::Up => (moved, neighbor),
+        MoveDirection::Down => (neighbor, moved),
+    };
+    (!depends_on(library, dependent, &dependency.id)).then_some((index, target))
+}
+
+fn place_dependencies_first(profile: &mut Profile, library: &ModLibrary) {
+    let mut remaining = std::mem::take(&mut profile.mods);
+    remaining.sort_by_key(|entry| entry.id != CORE_MOD_ID);
+    while !remaining.is_empty() {
+        let ready = remaining
+            .iter()
+            .position(|candidate| {
+                !remaining
+                    .iter()
+                    .any(|other| depends_on(library, candidate, &other.id))
+            })
+            .unwrap_or(0);
+        profile.mods.push(remaining.remove(ready));
+    }
+}
+
+fn depends_on(library: &ModLibrary, entry: &ProfileMod, dependency: &str) -> bool {
+    library
+        .find(&entry.id, &entry.version)
+        .is_some_and(|installed| installed.dependencies.iter().any(|id| id == dependency))
 }
 
 fn profile_row(
@@ -451,17 +500,66 @@ mod tests {
             ("alpha", "1", true),
             ("beta", "1", true),
         ]);
-        assert!(!move_mod(&mut profile, "alpha", MoveDirection::Up));
-        assert!(!move_mod(&mut profile, "core", MoveDirection::Down));
+        assert!(!move_mod(
+            &mut profile,
+            &library,
+            "alpha",
+            MoveDirection::Up
+        ));
+        assert!(!move_mod(
+            &mut profile,
+            &library,
+            "core",
+            MoveDirection::Down
+        ));
         let rows = profile_rows(&profile, &library);
         assert_eq!(rows.len(), 4);
         assert!(rows[0].locked);
         assert_eq!(rows[1].newer_version.as_deref(), Some("2"));
         assert_eq!(rows[3].id, "zeta");
         assert!(!rows[3].enabled);
-        select_version(&mut profile, "alpha", "2");
+        select_version(&mut profile, &library, "alpha", "2");
         assert_eq!(profile.mods[1].version, "2");
-        assert!(move_mod(&mut profile, "alpha", MoveDirection::Down));
+        assert!(move_mod(
+            &mut profile,
+            &library,
+            "alpha",
+            MoveDirection::Down
+        ));
         assert_eq!(profile.mods[2].id, "alpha");
+    }
+
+    #[test]
+    fn launcher_resolver_shows_dependencies_above_dependents() {
+        let library = library(
+            "resolver-visible-order",
+            &[
+                ("core", "1", &[]),
+                ("alpha", "1", &["beta"]),
+                ("beta", "1", &["gamma"]),
+                ("gamma", "1", &[]),
+                ("zeta", "1", &[]),
+            ],
+        );
+        let mut profile = profile(&[("core", "1", true), ("zeta", "1", true)]);
+        enable_mod(&mut profile, &library, "alpha");
+        let shown: Vec<String> = profile.mods.iter().map(|entry| entry.id.clone()).collect();
+        assert_eq!(shown, ["core", "zeta", "gamma", "beta", "alpha"]);
+        let resolved = resolve_load_order(&profile, &library).expect("resolver");
+        assert_eq!(order(&resolved), shown);
+        assert!(!can_move_mod(
+            &profile,
+            &library,
+            "alpha",
+            MoveDirection::Up
+        ));
+        assert!(!move_mod(
+            &mut profile,
+            &library,
+            "gamma",
+            MoveDirection::Down
+        ));
+        assert!(move_mod(&mut profile, &library, "gamma", MoveDirection::Up));
+        assert_eq!(profile.mods[1].id, "gamma");
     }
 }

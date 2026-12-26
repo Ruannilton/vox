@@ -12,8 +12,8 @@ use vox_desktop_ui::theme::{
     studio_danger, studio_muted, studio_surface,
 };
 use vox_launcher_core::{
-    ModLibrary, MoveDirection, ProfileModRow, StoredProfile, disable_mod, enable_mod, move_mod,
-    profile_problems, profile_rows, select_version,
+    ModLibrary, MoveDirection, ProfileModRow, StoredProfile, can_move_mod, disable_mod, enable_mod,
+    move_mod, profile_problems, profile_rows, select_version,
 };
 
 use crate::app::{LauncherApp, TEXT_SMALL, render_note};
@@ -138,8 +138,8 @@ impl LauncherApp {
                     else {
                         return;
                     };
-                    this.edit_profile(&slug, window, cx, |stored, _| {
-                        select_version(&mut stored.profile, &identifier, &version);
+                    this.edit_profile(&slug, window, cx, |stored, library| {
+                        select_version(&mut stored.profile, library, &identifier, &version);
                         None
                     });
                 },
@@ -226,7 +226,6 @@ impl LauncherApp {
                     .child("sempre ativo"),
             );
         } else {
-            let in_profile = self.profile_position(&row.id);
             for (direction, icon, suffix, tooltip) in [
                 (
                     MoveDirection::Up,
@@ -241,10 +240,7 @@ impl LauncherApp {
                     "Mover para baixo",
                 ),
             ] {
-                let available = in_profile.is_some_and(|(position, length)| match direction {
-                    MoveDirection::Up => position > 1,
-                    MoveDirection::Down => position + 1 < length,
-                });
+                let available = self.can_move(&row.id, direction);
                 let identifier = row.id.clone();
                 line = line.child(
                     Button::new(SharedString::from(format!("mod-{suffix}-{}", row.id)))
@@ -257,8 +253,8 @@ impl LauncherApp {
                             let Some(slug) = this.selected_profile.clone() else {
                                 return;
                             };
-                            this.edit_profile(&slug, window, cx, |stored, _| {
-                                move_mod(&mut stored.profile, &identifier, direction);
+                            this.edit_profile(&slug, window, cx, |stored, library| {
+                                move_mod(&mut stored.profile, library, &identifier, direction);
                                 None
                             });
                         })),
@@ -318,11 +314,11 @@ impl LauncherApp {
         notes
     }
 
-    fn profile_position(&self, id: &str) -> Option<(usize, usize)> {
-        let slug = self.selected_profile.as_deref()?;
-        let mods = &self.store.find(slug)?.profile.mods;
-        let position = mods.iter().position(|entry| entry.id == id)?;
-        Some((position, mods.len()))
+    fn can_move(&self, id: &str, direction: MoveDirection) -> bool {
+        self.selected_profile
+            .as_deref()
+            .and_then(|slug| self.store.find(slug))
+            .is_some_and(|stored| can_move_mod(&stored.profile, &self.library, id, direction))
     }
 
     fn toggle_mod(&mut self, id: &str, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {

@@ -26,6 +26,6 @@ pub use profile::{
     LauncherPreferences, Profile, ProfileMod, ProfileStore, StoredProfile, UnreadableProfile,
 };
 pub use resolver::{
-    EnableOutcome, MoveDirection, ProfileModRow, ProfileProblem, disable_mod, enable_mod, move_mod,
+    EnableOutcome, MoveDirection, ProfileModRow, ProfileProblem, can_move_mod, disable_mod, enable_mod, move_mod,
     profile_problems, profile_rows, resolve_load_order, select_version,
 };

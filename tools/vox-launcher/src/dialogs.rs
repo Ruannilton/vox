@@ -205,7 +205,7 @@ impl LauncherApp {
     ) {
         self.modal = None;
         self.edit_profile(slug, window, cx, |stored, library| {
-            select_version(&mut stored.profile, &key.id, &key.version);
+            select_version(&mut stored.profile, library, &key.id, &key.version);
             let outcome = enable_mod(&mut stored.profile, library, &key.id);
             let mut message = format!("'{}' adicionado a '{}'.", key.id, stored.profile.name);
             if !outcome.missing_dependencies.is_empty() {
