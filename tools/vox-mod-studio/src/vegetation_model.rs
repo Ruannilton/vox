@@ -426,7 +426,7 @@ pub(crate) fn rename_vegetation(
         return Err("use um nome sem ':', '/' ou '\\'".to_string());
     }
     if project.vegetation.iter().any(|species| species.name() == name) {
-        return Err(format!("já existe uma espécie chamada '{name}'"));
+        return Err(format!("Já existe uma espécie chamada '{name}'"));
     }
     let mod_id = project.manifest.id.clone();
     for species in &mut project.vegetation {
