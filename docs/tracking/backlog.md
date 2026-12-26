@@ -24,6 +24,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | --- | --- | --- |
 | BLK-12 | **Reconfigurar raios de streaming em runtime** | Alterar raios sem reiniciar a aplicação (drenar/recarregar mundo) |
 | BLK-CPU-POST | **Pós-processamento 3D pós-voxels na CPU** | Etapa opcional `CpuPostProcessing` para regras que precisem inspecionar o volume 3D gerado antes da exposição ao render/física |
+| BLK-71 | **Buracos vistos de longe** | O LOD coarse mostra o terreno original onde o jogador cavou; exige resumo coarse por chunk alterado e remoção de células no shader |
+| BLK-73 | **Save lido do disco sob demanda** | Carregar regiões conforme o jogador se move, em vez de manter o save inteiro na RAM |
 
 *`BLK-10` (chunk editado até ficar 100% ar → `EMPTY` com aposentadoria B1, `CHUNK_GEN_FLAG_CLEAR_EMPTY` e `COARSE_SOURCE_EMPTY_SLOT`) foi implementado em `docs/obsidian/especificacoes/edited-chunk-to-empty/` (`ECE-01`..`ECE-06` validados; captura Tracy `ECE-07` pendente).*
 *`BLK-51` (pool de slots coarse LOD: `CoarseChunkState::Empty` virtual sem slot, cap `lod_radius_coarse` com banda de histerese real e recenter unload-first) foi concluído e validado em `docs/obsidian/especificacoes/coarse-lod-pool-recycling/` (`0` warnings de esgotamento, `slots_livres`: `0 → 46776`, `visíveis_publicados`: `46453 → 27585`).*
@@ -37,7 +39,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-66 | **Instalador e distribuição do launcher** | Entregar launcher, jogo, `slangc` e ferramentas do Mod Studio a jogadores sem o repositório |
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
-| BLK-69 | **Seed do mundo por perfil** | Hoje a seed vem do pacote |
+| BLK-72 | **Mais ações para mundos salvos** | Renomear, duplicar, exportar e mostrar miniatura no launcher |
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
@@ -50,7 +52,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-19 | **Console interativo na UI (`vox-ui`)** | Executar comandos em runtime sobre o `EventBus` / `EcsWorld` (teleporte, spawn de mobs, debug) |
 | BLK-20 | **Gamepad e coalescência de `MouseMove` em gravações** | Reduzir volume de eventos gravados e adicionar suporte a controle |
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
-| BLK-22 | **Save/serialização persistente de mundo, estruturas e entidades** | Persistir edições E1, estruturas (`pending_chunk_mutations`), voxels dormentes (`DormantVoxelStore`) e mobs/entidades (`DormantEntityStore`) |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 | BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
 | BLK-61 | **Água além de 1024 blocos da origem** | Gerar, assentar e enviar à GPU novas regiões hidrológicas conforme o jogador se afasta |
@@ -64,6 +65,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 ## Especificações com tasks em aberto
 
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
+- `world-saves` (`WSV-01`..`WSV-16` — especificada, não iniciada; absorve `BLK-22` e `BLK-69`).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
 - `wfc-structures` (`WFC-01`..`WFC-16` — solver, `.vpack` v12, geração no mundo, relevo por peça e editor no Mod Studio implementados e conferidos no jogo; falta o merge).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).
