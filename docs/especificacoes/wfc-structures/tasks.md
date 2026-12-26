@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3geiul`
-- **Atualizado em**: 2026-12-26 00:10 UTC
+- **Atualizado em**: 2026-12-26 03:10 UTC
 - **Próximo passo**: no Windows, percorrer a masmorra até o fundo e conferir o relevo (`WFC-11`, `WFC-13`) e capturar com o Tracy (`WFC-12`)
-- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. O primeiro teste no jogo mostrou o teto exposto onde o terreno desce; `WFC-13` corrige isso, e em uma amostra de 73 masmorras sorteadas 50 nascem sem teto exposto e 23 são descartadas por falta de espaço. A altura do solo não inclui os leitos de rio. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
+- **Bloqueios e achados**: a engine só roda no Windows com GPU. A masmorra de exemplo está ligada ao bioma planícies. Os testes no jogo mostraram o teto exposto em encostas, rente à grama e em leitos de rio, onde a masmorra alagava; `WFC-13` corrige os três casos. Em uma amostra de 73 masmorras sorteadas com o terreno real, 44 nascem (uma com 2 colunas do teto rentes ao chão) e 29 são descartadas por falta de espaço. As ferramentas Odin compilam no Linux; o Studio também, com `cargo build -p vox-mod-studio --target x86_64-pc-windows-gnu`, e foi conferido no Wine (criar, editar, gerar, testar seeds, salvar e reabrir). No Wine, só falham os 8 testes que chamam `cargo`, `rustc`, `clang` ou `slangc`.
 
 ## Regras de Execução
 

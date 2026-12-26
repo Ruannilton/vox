@@ -108,7 +108,7 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 | `pieces[].structure` | estrutura estática do mod com exatamente `piece_size`; sem o campo, a posição fica livre e o terreno não muda |
 | `pieces[].faces` | um rótulo por lado (`east`, `west`, `up`, `down`, `south`, `north`); duas peças ficam vizinhas quando os lados que se tocam têm o mesmo rótulo |
 | `pieces[].weight`, `min_count`, `max_count`, `layers` | frequência, quantidades e andares permitidos (`[primeiro, último]`, a partir de 0) |
-| `pieces[].terrain` | `"free"` (padrão) ignora o relevo; `"buried"` só usa a peça onde ela cabe inteira abaixo do chão; `"surface"` só onde o piso fica no nível do chão (diferença de até 1 voxel), como a entrada de uma masmorra |
+| `pieces[].terrain` | `"free"` (padrão) ignora o relevo; `"buried"` só usa a peça onde ela cabe inteira abaixo do chão, com ao menos 1 voxel de cobertura; `"surface"` só onde o piso fica no nível do chão (diferença de até 1 voxel) e fora da água, como a entrada de uma masmorra |
 | `pieces[].allow_rotation` | usa a peça nas 4 rotações; exige `piece_size` com `x = z` |
 | `border` | lista de rótulos aceitos em cada lado da área; vazia aceita qualquer um |
 | `passages` | rótulos por onde se anda; partes sem ligação com a área principal são descartadas |

@@ -12,7 +12,7 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
 - Peso, rotação permitida e quantidade mínima e máxima por peça; rótulo exigido na borda externa; rótulos de passagem, que descartam as áreas isoladas da maior área conectada.
 - Escavação opcional: o espaço vazio das peças vira ar, para masmorras dentro do terreno.
 - Áreas de até `128 × 64 × 128` voxels, com grade de posicionamento própria.
-- Relevo por peça: enterrada (cabe inteira abaixo do chão), superfície (piso no nível do chão) ou livre. A altura da área é a do terreno na âncora.
+- Relevo por peça: enterrada (cabe inteira abaixo do chão, com ao menos 1 voxel de cobertura), superfície (piso no nível do chão, fora da água) ou livre. A altura do chão inclui os leitos de rio. A área parte da altura do terreno na âncora e sobe ou desce até a altura de uma peça para caber.
 - No Studio: criar o conjunto, editar encaixes, gerar com outra semente, ver o motivo de uma falha e salvar um resultado como estrutura estática.
 
 ### Não escopo
@@ -20,7 +20,7 @@ O modder monta no Vox Mod Studio um conjunto de peças com regras de encaixe, v�
 - Geração contínua sem borda, que atravessa o mundo inteiro.
 - Regras aprendidas a partir de uma imagem ou de um modelo de exemplo.
 - Deformar o terreno ou as peças para acompanhar o relevo.
-- Considerar os leitos de rio: a altura usada é a do terreno antes da escavação dos rios.
+- Considerar mudanças feitas no terreno depois da geração (edições do jogador e outras estruturas).
 
 ## 3. Contratos e Arquitetura
 

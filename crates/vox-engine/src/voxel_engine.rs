@@ -380,6 +380,7 @@ impl VoxelEngine {
 
         let mut multiblock_registry =
             MultiblockRegistry::new(MultiblockAssetsView::from_voxel_assets(assets));
+        multiblock_registry.set_hydrology_tiles(&voxel_gpu.prewarmed_hydro_tiles);
         let registered_wasm = multiblock_registry.register_wasm_modules(&assets.wasm_modules);
         if registered_wasm > 0 {
             info!(

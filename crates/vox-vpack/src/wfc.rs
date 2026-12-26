@@ -29,11 +29,12 @@ const FACE_OFFSETS: [[i32; 3]; WFC_FACE_COUNT] = [
 ];
 const ROTATION_COUNT: u32 = 4;
 const DOMAIN_WORDS: usize = MAX_WFC_VARIANTS / 64;
-const BACKTRACKS_PER_CELL: usize = 4;
+const BACKTRACKS_PER_CELL: usize = 1;
 const BACKTRACKS_BEFORE_JUMP: usize = 8;
 const MAXIMUM_JUMP_SHIFT: usize = 6;
 const REQUIRED_PIECE_ODDS: u64 = 3;
 const MINIMUM_BACKTRACKS: usize = 256;
+const BURIED_PIECE_COVER: i32 = 1;
 const SURFACE_PIECE_SLACK: i32 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,7 @@ pub enum WfcTerrain {
 pub struct WfcGroundCell {
     pub lowest: i32,
     pub highest: i32,
+    pub is_flooded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,9 +241,10 @@ impl WfcTerrain {
     fn accepts(self, ground: WfcGroundCell, floor: i32, layer_height: i32) -> bool {
         match self {
             Self::Free => true,
-            Self::Buried => floor + layer_height - 1 <= ground.lowest,
+            Self::Buried => floor + layer_height - 1 + BURIED_PIECE_COVER <= ground.lowest,
             Self::Surface => {
-                ground.lowest >= floor - SURFACE_PIECE_SLACK
+                !ground.is_flooded
+                    && ground.lowest >= floor - SURFACE_PIECE_SLACK
                     && ground.highest <= floor + SURFACE_PIECE_SLACK
             }
         }
@@ -464,6 +467,7 @@ impl WfcSolver {
         let cell = WfcGroundCell {
             lowest: ground_level,
             highest: ground_level,
+            is_flooded: false,
         };
         self.solve(seed, |_| cell)
     }
@@ -1523,6 +1527,7 @@ mod tests {
         let split_by_valley = |[x, _]: [u32; 2]| WfcGroundCell {
             lowest: if x == 4 { 0 } else { 10 },
             highest: 10,
+            is_flooded: false,
         };
         assert!(solver.solve_on_flat_ground(3, 10).is_ok());
         assert!(solver.solve(3, split_by_valley).is_ok());
@@ -1706,6 +1711,7 @@ mod tests {
             let ground = |[x, _]: [u32; 2]| WfcGroundCell {
                 lowest: 24 + (x as i32 - 6) * rise,
                 highest: 25 + (x as i32 - 6) * rise,
+                is_flooded: false,
             };
             let solution = solver.solve(seed, ground).expect("solucao");
             let mut solid = BTreeMap::new();
@@ -1744,7 +1750,7 @@ mod tests {
                     assert!((*y as i32 - ground_cell.lowest).abs() <= SURFACE_PIECE_SLACK);
                 } else {
                     let top = *y + rules.piece_size[1] - 1;
-                    assert!(top as i32 <= ground_cell.lowest);
+                    assert!((top as i32) < ground_cell.lowest);
                 }
             }
             let reached = walkable_from(&solid, [x + 3, y + 1, z + 3]);

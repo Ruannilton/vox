@@ -11,10 +11,13 @@ use vox_vpack::{
     worldgen_column_topographic_cpu,
 };
 
-use crate::structure_wfc::WfcArea;
+use crate::structure_wfc::{GroundColumn, WfcArea};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::voxel_chunk_and_index;
 use crate::voxel_engine::{GenerationTask, StructureInstanceRef, WorldLifecycleEvent};
+use crate::voxel_hydrology::{
+    HydroTile, carve_generated_height, hydrology_region_coord, sample_generated_water,
+};
 use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_TRANSPARENT, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
     BlockDefinition, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH,
@@ -81,6 +84,7 @@ pub struct MultiblockAssetsView {
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
+    pub(crate) hydrology_tiles: HashMap<[i32; 2], Arc<HydroTile>>,
     pub structure_voxels: Vec<u32>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub biome_globals: BiomeGlobals,
@@ -101,6 +105,7 @@ impl MultiblockAssetsView {
             structure_palette_entries: assets.structure_palette_entries.clone(),
             structure_params: assets.structure_params.clone(),
             wfc_areas: assets.wfc_areas.clone(),
+            hydrology_tiles: HashMap::new(),
             structure_voxels: assets.structure_voxels.clone(),
             biome_structures: assets.biome_structures.clone(),
             biome_globals: assets.biomes.globals,
@@ -436,6 +441,13 @@ impl MultiblockRegistry {
             active_instance_count: 0,
             pending_mutation_count: 0,
         }
+    }
+
+    pub(crate) fn set_hydrology_tiles(&mut self, tiles: &[Arc<HydroTile>]) {
+        self.assets.hydrology_tiles = tiles
+            .iter()
+            .map(|tile| (tile.region_coord, Arc::clone(tile)))
+            .collect();
     }
 
     pub fn register_handler(
@@ -1737,9 +1749,12 @@ fn emit_wfc_voxels(
         instance_seed,
         |[world_x, world_z]| {
             if assets.can_use_cpu_worldgen_parity {
-                evaluate_column_cpu(assets, world_x, world_z).0 as i32
+                generated_ground_column(assets, world_x, world_z)
             } else {
-                anchor[1]
+                GroundColumn {
+                    height: anchor[1],
+                    is_flooded: false,
+                }
             }
         },
         destination,
@@ -1762,6 +1777,26 @@ fn emit_wfc_voxels(
                 error
             );
         }
+    }
+}
+
+fn generated_ground_column(
+    assets: &MultiblockAssetsView,
+    world_x: i32,
+    world_z: i32,
+) -> GroundColumn {
+    let sample_tile = |sample_x: i32, sample_z: i32| {
+        assets
+            .hydrology_tiles
+            .get(&hydrology_region_coord(sample_x, sample_z))
+            .map(|tile| tile.sample_at(sample_x, sample_z))
+    };
+    let base_height = evaluate_column_cpu(assets, world_x, world_z).0 as i32;
+    let height = carve_generated_height(world_x, world_z, base_height, sample_tile);
+    let water = sample_generated_water(world_x, world_z, sample_tile);
+    GroundColumn {
+        height,
+        is_flooded: water.is_some_and(|(surface_y, ..)| surface_y > height),
     }
 }
 
@@ -1918,6 +1953,7 @@ mod tests {
             structure_palette_entries: Vec::new(),
             structure_params: Vec::new(),
             wfc_areas: Vec::new(),
+            hydrology_tiles: HashMap::new(),
             structure_voxels: Vec::new(),
             biome_structures: Vec::new(),
             biome_globals: BiomeGlobals::default(),
