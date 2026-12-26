@@ -43,7 +43,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-71 | **`random_tickers` em lista ignorado em `structures/` e `mobs/`** | O `vox-pack` grava o valor como veio e `flora_tickers.rs` só aceita objeto com `id`; aceitar a lista descrita em `modding-standard-suite/plan.md` ou recusar no pacote |
 | BLK-72 | **ID da água instável com mais de um líquido** | O `builder.odin` percorre `resolved.fluids` (mapa sem ordem) ao numerar; `core:water` pode deixar de ser `GENERATED_WATER_FLUID_ID = 1`. Ordenar, fixar a água em 1 e guardar no idmap |
 | BLK-73 | **Exportação do Mod Studio perde conteúdo** | `export_vmod_file` não grava `fluids/*.json` nem `random_tickers` de `structures/*.json`; o `vox-mod` grava os dois |
-| BLK-82 | **Renomear item no Mod Studio deixa o arquivo antigo** | Em mod aberto como pasta, `save_mod_directory` grava o nome novo sem apagar o `.json` antigo, e o item antigo volta ao reabrir |
+| BLK-82 | **Renomear item no Mod Studio deixa o arquivo antigo** | Em mod aberto como pasta, `save_mod_directory` grava o nome novo sem apagar o `.json` antigo, e o item antigo volta ao reabrir. Componentes e sistemas ECS já apagam o antigo |
 | BLK-83 | **Editor de vegetação no Mod Studio** | Formulário das regras de `vegetation/*.json` e mapa visto de cima com o resultado; hoje o Studio só preserva os arquivos |
 | BLK-84 | **Plantas submersas** | `vegetation_candidates` descarta colunas cobertas por água; permitir algas e corais com faixa de profundidade |
 | BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |

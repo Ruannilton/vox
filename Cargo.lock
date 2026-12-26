@@ -8908,10 +8908,13 @@ dependencies = [
  "glow 0.18.0",
  "gpui-kit",
  "image",
+ "proc-macro2",
+ "quote",
  "rfd",
  "serde",
  "serde_json",
  "smallvec",
+ "syn 2.0.119",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
@@ -8989,7 +8992,7 @@ dependencies = [
 
 [[package]]
 name = "vulkan-engine"
-version = "0.1.133"
+version = "0.1.135"
 dependencies = [
  "ash",
  "egui",

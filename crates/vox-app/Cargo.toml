@@ -1,6 +1,6 @@
 [package]
 name = "vulkan-engine"
-version = "0.1.133"
+version = "0.1.135"
 edition.workspace = true
 rust-version.workspace = true
 

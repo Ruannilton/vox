@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use vox_vpack::vmod::has_wasm_magic;
 
+use crate::ecs_modules::EcsSourceFiles;
 use crate::model::ScriptLanguage;
 
 const VOX_MOD_SDK_C_HEADER: &str = include_str!("../../../sdk/c/vox_mod_sdk.h");
@@ -669,7 +670,7 @@ pub fn compile_ecs_script_to_wasm(
 pub fn compile_unified_mod_ecs_to_wasm(
     work_root: &Path,
     mod_id: &str,
-    source: &str,
+    sources: &EcsSourceFiles,
 ) -> CompileScriptResult {
     let sanitized = sanitize_stem(mod_id);
     let resolved_work_root = crate::ide_project::absolutize_path(work_root);
@@ -683,15 +684,22 @@ pub fn compile_unified_mod_ecs_to_wasm(
         };
     }
 
-    let source_path = ecs_dir.join(format!("{mod_id}.rs"));
-    if let Err(err) = std::fs::write(&source_path, source.as_bytes()) {
-        return CompileScriptResult {
-            wasm_bytes: None,
-            export_summary: None,
-            log: format!("Falha ao gravar '{}': {err}", source_path.display()),
-            success: false,
-        };
+    for (name, source) in sources {
+        let file_path = ecs_dir.join(format!("{name}.rs"));
+        let written = file_path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file_path, source.as_bytes()));
+        if let Err(err) = written {
+            return CompileScriptResult {
+                wasm_bytes: None,
+                export_summary: None,
+                log: format!("Falha ao gravar '{}': {err}", file_path.display()),
+                success: false,
+            };
+        }
     }
+    let source_path = ecs_dir.join(format!("{mod_id}.rs"));
 
     let rust_project_dir = resolved_work_root.join(".vox-projects").join("rust");
     let member_dir = rust_project_dir
@@ -849,10 +857,11 @@ mod tests {
         assert!(!relative_work_root.is_absolute());
         let _ = std::fs::remove_dir_all(&relative_work_root);
 
-        let source_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.rs");
-        let source = std::fs::read_to_string(source_path).expect("mods/core/ecs/core.rs");
-        let result = compile_unified_mod_ecs_to_wasm(&relative_work_root, "core", &source);
+        let core_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core");
+        let project = crate::io::load_mod_directory(&core_directory).expect("mods/core");
+        let sources = crate::ide_project::ecs_module_sources(&project);
+        assert!(sources.contains_key("systems/torch_fuel_tick"));
+        let result = compile_unified_mod_ecs_to_wasm(&relative_work_root, "core", &sources);
         let _ = std::fs::remove_dir_all(&relative_work_root);
 
         assert!(

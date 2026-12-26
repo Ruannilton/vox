@@ -12,8 +12,11 @@ path = "src/main.rs"
 gpui-kit = { version = "0.12.0", features = ["tree-sitter-c", "tree-sitter-rust"] }
 glow = "0.18"
 image = "0.25"
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+quote.workspace = true
 rfd = "0.18"
 smallvec = "1"
+syn.workspace = true
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true

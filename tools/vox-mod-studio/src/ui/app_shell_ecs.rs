@@ -1,21 +1,29 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::SearchableVec;
 use gpui_kit::{AppContext, Context, Window};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::ecs_codegen::{
-    EcsCodeGenerator, RustEcsGenerator, builtin_ecs_message_options, find_rust_fn_span,
-    fnv1a_64_str, generate_single_system_function, is_source_manually_edited,
-    regenerate_single_system_in_source, reload_single_system_from_disk_source,
+use crate::ecs_codegen::{builtin_ecs_message_options, sanitize_rust_ident};
+use crate::ecs_disk::EcsSourceLedger;
+use crate::ecs_modules::{
+    EcsSourceContext, EcsSourceFiles, EcsSourceKind, SHARED_DIRECTORY, component_module_name,
+    create_system_source, declares_function, is_system_signature_current, is_unified_source,
+    module_identifier, module_users, refresh_component_sources, refresh_system_source,
+    rename_identifier, rename_module, shared_module_template, split_unified_source,
+    synchronize_sources, system_module_name, uses_identifier,
 };
 use crate::ide_project::{
-    IdeLanguageProject, open_in_vscode, prepare_language_project, resolve_work_root,
+    IdeLanguageProject, ecs_module_sources, open_in_vscode, prepare_language_project,
+    resolve_work_root, store_ecs_module_sources, sync_ecs_sources_to_disk,
 };
 use crate::model::{
     ComponentFieldKind, ComponentFieldSpec, ComponentOrigin, ComponentSchemaAsset, ModProject,
-    QueryAccessMode, QueryColumnSpec, ScriptAsset, ScriptLanguage, SystemSchemaAsset,
+    QueryAccessMode, QueryColumnSpec, ScriptLanguage, SystemSchemaAsset,
     SystemStageSpec, native_component_catalog, parse_mob_custom_components,
     write_mob_custom_components,
 };
@@ -199,6 +207,7 @@ impl VoxModStudioApp {
         let new_id = component.id.clone();
         self.project.ecs_components.push(component);
         self.selected_ecs_component_id = Some(new_id.clone());
+        self.sync_system_init_registration();
         self.mark_project_dirty();
         self.revalidate();
         self.sync_ecs_component_inputs(window, cx);
@@ -243,6 +252,7 @@ impl VoxModStudioApp {
         let copy_id = copy.id.clone();
         self.project.ecs_components.push(copy);
         self.selected_ecs_component_id = Some(copy_id.clone());
+        self.sync_system_init_registration();
         self.mark_project_dirty();
         self.revalidate();
         self.sync_ecs_component_inputs(window, cx);
@@ -263,7 +273,8 @@ impl VoxModStudioApp {
             return;
         };
         let usages = self.project.component_usages(&selected_id);
-        self.project.ecs_components.remove(pos);
+        let removed = self.project.ecs_components.remove(pos);
+        self.remove_ecs_source(&component_module_name(&removed));
         self.selected_ecs_component_id = self
             .project
             .ecs_components
@@ -640,52 +651,543 @@ impl VoxModStudioApp {
         cx.notify();
     }
 
-    pub fn unified_ecs_script_source(&self) -> String {
-        let mod_id = &self.project.manifest.id;
-        self.project
-            .ecs_scripts
-            .iter()
-            .find(|script| script.name == *mod_id && script.language == ScriptLanguage::Rust)
-            .map(|script| script.source.clone())
-            .unwrap_or_default()
+    pub(crate) fn split_ecs_sources_on_load(&mut self) {
+        let sources = ecs_module_sources(&self.project);
+        self.ecs_ledger = match self.project.source_path.as_deref() {
+            Some(path) if path.is_dir() => {
+                EcsSourceLedger::new(&resolve_work_root(&self.project), sources.clone())
+            }
+            _ => EcsSourceLedger::default(),
+        };
+        self.ecs_wasm_stale = false;
+        self.ecs_last_compile_log = String::new();
+        self.selected_ecs_source = self.project.manifest.id.clone();
+        if self.is_ecs_source_unified() {
+            self.split_ecs_sources();
+        }
     }
 
-    pub fn set_unified_ecs_script_source(&mut self, source: String) {
-        self.ecs_wasm_stale = true;
+    pub(crate) fn split_ecs_sources(&mut self) {
         let mod_id = self.project.manifest.id.clone();
-        if let Some(script) = self
-            .project
-            .ecs_scripts
-            .iter_mut()
-            .find(|script| script.name == mod_id && script.language == ScriptLanguage::Rust)
-        {
-            script.source = source;
-        } else {
-            self.project.ecs_scripts.push(ScriptAsset {
-                name: mod_id,
-                language: ScriptLanguage::Rust,
-                source,
-                wasm_bytes: None,
-                last_compile_log: String::new(),
-                last_compile_ok: None,
-            });
+        let sources = ecs_module_sources(&self.project);
+        let split = split_unified_source(&sources, &ecs_context(&self.project, &native_component_catalog()));
+        match split {
+            Ok(files) => {
+                let created = files.len().saturating_sub(sources.len());
+                self.store_ecs_sources(files);
+                self.mark_project_dirty();
+                self.ecs_last_compile_log = format!(
+                    "ecs/{mod_id}.rs foi separado em mais {created} arquivos. Nada mudou no disco ainda: salve o mod para gravar, ou feche sem salvar para manter o arquivo único."
+                );
+                self.status_message = format!(
+                    "Código ECS separado em {created} arquivos; salve o mod para gravar"
+                );
+            }
+            Err(error) => {
+                self.ecs_last_compile_log = format!(
+                    "Não foi possível separar ecs/{mod_id}.rs em arquivos. O código continua como estava.\n{error}"
+                );
+                self.status_message = format!("ecs/{mod_id}.rs continua em um arquivo só");
+            }
         }
     }
 
-    pub fn is_unified_ecs_manually_edited(&self) -> bool {
-        let current = self.unified_ecs_script_source();
-        if current.trim().is_empty() {
-            return false;
+    pub(crate) fn is_ecs_source_unified(&self) -> bool {
+        is_unified_source(
+            &ecs_module_sources(&self.project),
+            &ecs_context(&self.project, &native_component_catalog()),
+        )
+    }
+
+    pub(crate) fn ecs_source_names(&self) -> Vec<String> {
+        let mod_id = &self.project.manifest.id;
+        let mut names: Vec<String> = ecs_module_sources(&self.project).into_keys().collect();
+        names.sort_by_key(|name| {
+            let position = match EcsSourceKind::of(name, mod_id) {
+                EcsSourceKind::ModuleRoot => 0,
+                EcsSourceKind::Shared => 1,
+                EcsSourceKind::Component => 2,
+                EcsSourceKind::System => 3,
+                EcsSourceKind::Standalone => 4,
+            };
+            (position, name.clone())
+        });
+        names
+    }
+
+    pub(crate) fn selected_ecs_system(&self) -> Option<SystemSchemaAsset> {
+        self.project
+            .all_system_catalog()
+            .get(self.selected_ecs_system_index)
+            .cloned()
+    }
+
+    pub(crate) fn active_ecs_source_name(&self) -> Option<String> {
+        let name = if self.ecs_sub_mode == 2 {
+            self.selected_ecs_source.clone()
+        } else {
+            self.selected_ecs_system()
+                .filter(|system| system.origin == ComponentOrigin::Local)
+                .map(|system| system_module_name(&system))?
+        };
+        ecs_module_sources(&self.project)
+            .contains_key(&name)
+            .then_some(name)
+    }
+
+    pub(crate) fn is_selected_ecs_signature_current(&self) -> bool {
+        let Some(system) = self.selected_ecs_system() else {
+            return true;
+        };
+        ecs_module_sources(&self.project)
+            .get(&system_module_name(&system))
+            .is_none_or(|source| {
+                is_system_signature_current(
+                    source,
+                    &system,
+                    &ecs_context(&self.project, &native_component_catalog()),
+                )
+            })
+    }
+
+    pub(crate) fn ecs_source_users(&self, name: &str) -> Vec<String> {
+        module_users(&ecs_module_sources(&self.project), name)
+    }
+
+    fn store_ecs_sources(&mut self, files: EcsSourceFiles) {
+        if files != ecs_module_sources(&self.project) {
+            store_ecs_module_sources(&mut self.project, files);
+            self.ecs_wasm_stale = true;
         }
-        let generated = RustEcsGenerator
-            .generate_mod_source(
-                &self.project.manifest.id,
-                &self.project.ecs_components,
-                &self.project.ecs_systems,
-                &native_component_catalog(),
-            )
-            .unwrap_or_default();
-        is_source_manually_edited(&current, self.ecs_codegen_last_hash, &generated)
+    }
+
+    fn synchronize_ecs_sources(&mut self) -> bool {
+        self.update_ecs_sources(synchronize_sources)
+    }
+
+    fn update_ecs_sources(
+        &mut self,
+        update: impl FnOnce(&EcsSourceFiles, &EcsSourceContext<'_>) -> Result<EcsSourceFiles, String>,
+    ) -> bool {
+        let updated = update(
+            &ecs_module_sources(&self.project),
+            &ecs_context(&self.project, &native_component_catalog()),
+        );
+        match updated {
+            Ok(files) => {
+                self.store_ecs_sources(files);
+                true
+            }
+            Err(error) => {
+                self.ecs_last_compile_log = format!("Falha ao atualizar o código ECS:\n{error}");
+                self.status_message = "Erro ao atualizar o código ECS (veja o console)".to_string();
+                false
+            }
+        }
+    }
+
+    fn has_ecs_sources(&self) -> bool {
+        !ecs_module_sources(&self.project).is_empty()
+    }
+
+    pub(crate) fn remove_ecs_source(&mut self, name: &str) {
+        let mut files = ecs_module_sources(&self.project);
+        if files.remove(name).is_some() {
+            self.store_ecs_sources(files);
+            self.synchronize_ecs_sources();
+        }
+    }
+
+    pub(crate) fn restore_saved_ecs_source(&mut self, name: &str) {
+        let saved = self
+            .saved_ecs_scripts
+            .iter()
+            .find(|script| script.name == name && script.language == ScriptLanguage::Rust)
+            .map(|script| script.source.clone());
+        let mut files = ecs_module_sources(&self.project);
+        match saved {
+            Some(source) => files.insert(name.to_string(), source),
+            None => files.remove(name),
+        };
+        self.store_ecs_sources(files);
+        if EcsSourceKind::of(name, &self.project.manifest.id) != EcsSourceKind::ModuleRoot {
+            self.synchronize_ecs_sources();
+        }
+    }
+
+    pub(crate) fn add_ecs_system(
+        &mut self,
+        system: SystemSchemaAsset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project.ecs_systems.push(system);
+        self.selected_ecs_system_index = self.project.ecs_systems.len().saturating_sub(1);
+        if !self.is_ecs_source_unified() {
+            self.create_selected_ecs_system_source();
+        }
+        self.mark_project_dirty();
+        self.sync_ecs_system_inputs(window, cx);
+        self.sync_ecs_unified_editor(window, cx);
+    }
+
+    pub(crate) fn create_selected_ecs_system_source(&mut self) -> bool {
+        let Some(system) = self.selected_ecs_system() else {
+            return false;
+        };
+        let name = system_module_name(&system);
+        self.update_ecs_sources(|files, context| {
+            let mut files = files.clone();
+            if !files.contains_key(&name) {
+                files.insert(name, create_system_source(&system, context)?);
+            }
+            synchronize_sources(&files, context)
+        })
+    }
+
+    pub(crate) fn duplicate_ecs_system(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(original) = self.project.ecs_systems.get(index).cloned() else {
+            return;
+        };
+        let mut copy = original.clone();
+        copy.id = self.unused_ecs_system_id(&format!("{}_copia", original.stem()));
+        copy.fn_name = format!("{}_system", copy.stem());
+        let mut files = ecs_module_sources(&self.project);
+        if let Some(source) = files.get(&system_module_name(&original)).cloned() {
+            let source = rename_identifier(
+                &source,
+                &sanitize_rust_ident(&original.fn_name, "custom_system"),
+                &sanitize_rust_ident(&copy.fn_name, "custom_system"),
+            );
+            files.insert(system_module_name(&copy), source);
+            self.store_ecs_sources(files);
+        }
+        self.status_message = format!("Sistema duplicado como '{}'", copy.id);
+        self.add_ecs_system(copy, window, cx);
+        cx.notify();
+    }
+
+    fn unused_ecs_system_id(&self, stem: &str) -> String {
+        let mod_id = &self.project.manifest.id;
+        let mut candidate = format!("{mod_id}:{stem}");
+        let mut suffix = 2usize;
+        while self
+            .project
+            .ecs_systems
+            .iter()
+            .any(|system| system.id == candidate)
+        {
+            candidate = format!("{mod_id}:{stem}_{suffix}");
+            suffix += 1;
+        }
+        candidate
+    }
+
+    pub(crate) fn rename_selected_ecs_system(&mut self, new_id: String, cx: &mut Context<Self>) {
+        let index = self.selected_ecs_system_index;
+        let Some(system) = self.project.ecs_systems.get(index).cloned() else {
+            return;
+        };
+        if new_id.is_empty() || system.id == new_id {
+            return;
+        }
+        let previous = system_module_name(&system);
+        let mut renamed = system;
+        renamed.id = new_id;
+        let current = system_module_name(&renamed);
+        let is_taken = self
+            .project
+            .ecs_systems
+            .iter()
+            .enumerate()
+            .any(|(other, item)| other != index && system_module_name(item) == current);
+        let mut files = ecs_module_sources(&self.project);
+        if is_taken || previous != current && files.contains_key(&current) {
+            self.status_message = format!("ecs/{current}.rs já é de outro sistema");
+            cx.notify();
+            return;
+        }
+        self.project.ecs_systems[index] = renamed;
+        if rename_module(&mut files, &previous, &current) {
+            self.store_ecs_sources(files);
+            self.synchronize_ecs_sources();
+        }
+        self.mark_project_dirty();
+        cx.notify();
+    }
+
+    pub(crate) fn rename_selected_ecs_function(
+        &mut self,
+        new_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.selected_ecs_system_index;
+        let Some(system) = self.project.ecs_systems.get(index).cloned() else {
+            return;
+        };
+        if new_name.is_empty() || system.fn_name == new_name {
+            return;
+        }
+        let previous = sanitize_rust_ident(&system.fn_name, "custom_system");
+        let current = sanitize_rust_ident(&new_name, "custom_system");
+        let module = system_module_name(&system);
+        let mut files = ecs_module_sources(&self.project);
+        let mut source_changed = false;
+        if let Some(source) = files.get_mut(&module)
+            && previous != current
+            && declares_function(source, &previous)
+        {
+            if uses_identifier(source, &current) {
+                self.status_message = format!("'{current}' já é usado em ecs/{module}.rs");
+                cx.notify();
+                return;
+            }
+            *source = rename_identifier(source, &previous, &current);
+            source_changed = true;
+        }
+        self.project.ecs_systems[index].fn_name = new_name;
+        if source_changed {
+            self.store_ecs_sources(files);
+        }
+        if self.has_ecs_sources() && !self.is_ecs_source_unified() {
+            self.synchronize_ecs_sources();
+        }
+        self.mark_project_dirty();
+        self.sync_ecs_unified_editor(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn rename_selected_ecs_component(&mut self, new_id: String, cx: &mut Context<Self>) {
+        let Some(current_id) = self.selected_ecs_component_id.clone() else {
+            return;
+        };
+        if new_id.is_empty() || new_id == current_id {
+            return;
+        }
+        let Some(index) = self
+            .project
+            .ecs_components
+            .iter()
+            .position(|item| item.id == current_id)
+        else {
+            return;
+        };
+        let previous = component_module_name(&self.project.ecs_components[index]);
+        let mut renamed = self.project.ecs_components[index].clone();
+        renamed.id = new_id.clone();
+        let current = component_module_name(&renamed);
+        let is_taken = self
+            .project
+            .ecs_components
+            .iter()
+            .enumerate()
+            .any(|(other, item)| other != index && component_module_name(item) == current);
+        let mut files = ecs_module_sources(&self.project);
+        if is_taken || previous != current && files.contains_key(&current) {
+            self.status_message = format!("ecs/{current}.rs já é de outro componente");
+            cx.notify();
+            return;
+        }
+        self.project.ecs_components[index] = renamed;
+        for system in &mut self.project.ecs_systems {
+            for column in &mut system.query {
+                if column.component == current_id {
+                    column.component.clone_from(&new_id);
+                }
+            }
+        }
+        self.selected_ecs_component_id = Some(new_id.clone());
+        let renamed_module = rename_module(&mut files, &previous, &current);
+        if let Some(source) = files.get_mut(&current) {
+            *source = source.replace(
+                &format!("#[component(name = \"{current_id}\")]"),
+                &format!("#[component(name = \"{new_id}\")]"),
+            );
+            self.store_ecs_sources(files);
+        }
+        if renamed_module {
+            self.synchronize_ecs_sources();
+        }
+        self.mark_project_dirty();
+        self.revalidate();
+        cx.notify();
+    }
+
+    pub(crate) fn create_shared_ecs_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut files = ecs_module_sources(&self.project);
+        let mut suffix = 1usize;
+        let name = loop {
+            let candidate = format!("{SHARED_DIRECTORY}/funcoes_{suffix}");
+            if !files.contains_key(&candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        files.insert(name.clone(), shared_module_template(&name));
+        self.store_ecs_sources(files);
+        self.synchronize_ecs_sources();
+        self.mark_project_dirty();
+        self.status_message = format!("Arquivo ecs/{name}.rs criado");
+        self.select_ecs_source(name, window, cx);
+    }
+
+    pub(crate) fn duplicate_shared_ecs_source(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !name.starts_with(&format!("{SHARED_DIRECTORY}/")) {
+            self.status_message =
+                "Duplique o sistema ou o componente na lista dele".to_string();
+            cx.notify();
+            return;
+        }
+        let mut files = ecs_module_sources(&self.project);
+        let Some(source) = files.get(name).cloned() else {
+            return;
+        };
+        let mut copy = format!("{name}_copia");
+        while files.contains_key(&copy) {
+            copy.push_str("_copia");
+        }
+        files.insert(copy.clone(), source);
+        self.store_ecs_sources(files);
+        self.synchronize_ecs_sources();
+        self.mark_project_dirty();
+        self.select_ecs_source(copy, window, cx);
+    }
+
+    pub(crate) fn delete_ecs_source(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_schema = self
+            .project
+            .ecs_systems
+            .iter()
+            .map(system_module_name)
+            .chain(self.project.ecs_components.iter().map(component_module_name))
+            .any(|module| module == name);
+        if has_schema || name == self.project.manifest.id {
+            self.status_message = if has_schema {
+                "Exclua o sistema ou o componente na lista dele".to_string()
+            } else {
+                "A raiz do módulo não pode ser excluída".to_string()
+            };
+            cx.notify();
+            return;
+        }
+        let users = self.ecs_source_users(name);
+        self.remove_ecs_source(name);
+        self.mark_project_dirty();
+        self.status_message = if users.is_empty() {
+            format!("Arquivo ecs/{name}.rs excluído")
+        } else {
+            format!("Arquivo ecs/{name}.rs excluído; ainda usado em {}", users.join(", "))
+        };
+        self.select_ecs_source(self.project.manifest.id.clone(), window, cx);
+    }
+
+    pub(crate) fn rename_selected_shared_source(
+        &mut self,
+        new_stem: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.selected_ecs_source.clone();
+        if new_stem.trim().is_empty()
+            || !previous.starts_with(&format!("{SHARED_DIRECTORY}/"))
+        {
+            return;
+        }
+        let current = format!("{SHARED_DIRECTORY}/{}", module_identifier(new_stem));
+        if current == previous {
+            return;
+        }
+        let mut files = ecs_module_sources(&self.project);
+        if !rename_module(&mut files, &previous, &current) {
+            self.status_message = format!("ecs/{current}.rs já existe");
+            cx.notify();
+            return;
+        }
+        self.store_ecs_sources(files);
+        self.selected_ecs_source = current;
+        self.synchronize_ecs_sources();
+        self.mark_project_dirty();
+        cx.notify();
+    }
+
+    pub(crate) fn select_ecs_source(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_ecs_source = name;
+        self.sync_ecs_unified_editor(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn pull_external_ecs_edits(&mut self) -> Vec<String> {
+        let work_root = resolve_work_root(&self.project);
+        let mut files = ecs_module_sources(&self.project);
+        let edits = self.ecs_ledger.pull_external_edits(&work_root, &mut files);
+        if !edits.updated.is_empty() {
+            self.store_ecs_sources(files);
+        }
+        edits.conflicts
+    }
+
+    pub(crate) fn remove_replaced_ecs_schemas(&self, root: &Path) {
+        let current_systems: BTreeSet<String> = self
+            .project
+            .ecs_systems
+            .iter()
+            .map(SystemSchemaAsset::stem)
+            .collect();
+        for system in &self.saved_ecs_systems {
+            if !current_systems.contains(&system.stem()) {
+                remove_unchanged_schema(
+                    &root.join(format!("ecs/systems/{}.system.json", system.stem())),
+                    system,
+                );
+            }
+        }
+        let current_components: BTreeSet<String> = self
+            .project
+            .ecs_components
+            .iter()
+            .map(ComponentSchemaAsset::stem)
+            .collect();
+        for component in &self.saved_ecs_components {
+            if !current_components.contains(&component.stem()) {
+                remove_unchanged_schema(
+                    &root.join(format!("ecs/components/{}.component.json", component.stem())),
+                    component,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn write_ecs_sources(&mut self, root: &Path) -> Result<(), String> {
+        sync_ecs_sources_to_disk(&self.project, root)?;
+        self.saved_ecs_scripts.clone_from(&self.project.ecs_scripts);
+        self.record_ecs_sources_written();
+        Ok(())
+    }
+
+    pub(crate) fn record_ecs_sources_written(&mut self) {
+        let work_root = resolve_work_root(&self.project);
+        self.ecs_ledger
+            .record_written(&work_root, &ecs_module_sources(&self.project));
     }
 
     pub fn sync_ecs_system_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -864,17 +1366,13 @@ impl VoxModStudioApp {
     }
 
     pub fn set_ecs_system_reactive_only(&mut self, reactive_only: bool, cx: &mut Context<Self>) {
-        let mut updated_id = None;
         if let Some(system) = self
             .project
             .ecs_systems
             .get_mut(self.selected_ecs_system_index)
         {
             system.reactive_only = reactive_only;
-            updated_id = Some(system.id.clone());
-        }
-        if let Some(system_id) = updated_id {
-            self.sync_system_init_registration(&system_id);
+            self.sync_system_init_registration();
             self.ecs_wasm_stale = true;
             self.mark_project_dirty();
             cx.notify();
@@ -902,7 +1400,7 @@ impl VoxModStudioApp {
         if trimmed.is_empty() {
             return;
         }
-        let system_id = {
+        {
             let Some(system) = self
                 .project
                 .ecs_systems
@@ -920,9 +1418,8 @@ impl VoxModStudioApp {
                     values: vec![trimmed.to_string()],
                 });
             }
-            system.id.clone()
-        };
-        self.sync_system_init_registration(&system_id);
+        }
+        self.sync_system_init_registration();
         self.ecs_wasm_stale = true;
         self.mark_project_dirty();
         cx.notify();
@@ -934,7 +1431,7 @@ impl VoxModStudioApp {
         value: &str,
         cx: &mut Context<Self>,
     ) {
-        let system_id = {
+        {
             let Some(system) = self
                 .project
                 .ecs_systems
@@ -946,32 +1443,16 @@ impl VoxModStudioApp {
                 spec.values.retain(|existing| existing != value);
             }
             system.event_filters.retain(|f| !f.values.is_empty());
-            system.id.clone()
-        };
-        self.sync_system_init_registration(&system_id);
+        }
+        self.sync_system_init_registration();
         self.ecs_wasm_stale = true;
         self.mark_project_dirty();
         cx.notify();
     }
 
-    fn sync_system_init_registration(&mut self, system_id: &str) {
-        let Some(system) = self
-            .project
-            .ecs_systems
-            .iter()
-            .find(|sys| sys.id == system_id)
-            .cloned()
-        else {
-            return;
-        };
-        let full = self.unified_ecs_script_source();
-        if full.trim().is_empty() {
-            return;
-        }
-        let catalog = self.project.all_component_catalog();
-        let updated = crate::ecs_codegen::sync_system_registration_in_init(&full, &system, &catalog);
-        if updated != full {
-            self.set_unified_ecs_script_source(updated);
+    pub(crate) fn sync_system_init_registration(&mut self) {
+        if self.has_ecs_sources() && !self.is_ecs_source_unified() {
+            self.synchronize_ecs_sources();
         }
     }
 
@@ -1099,13 +1580,9 @@ impl VoxModStudioApp {
         }];
         system.reactive_only = true;
         let new_id = system.id.clone();
-        self.project.ecs_systems.push(system);
-        self.selected_ecs_system_index = self.project.ecs_systems.len().saturating_sub(1);
         self.active_tab = StudioTab::Ecs;
         self.ecs_sub_mode = 1;
-        self.mark_project_dirty();
-        self.sync_ecs_system_inputs(window, cx);
-        self.sync_ecs_unified_editor(window, cx);
+        self.add_ecs_system(system, window, cx);
         self.status_message = format!("Sistema reativo '{new_id}' criado");
         cx.notify();
     }
@@ -1129,68 +1606,46 @@ impl VoxModStudioApp {
     }
 
     pub fn apply_ecs_editor_text_change(&mut self, edited_text: String) {
-        if self.ecs_code_view_mode == 1 {
-            self.set_unified_ecs_script_source(edited_text);
-            return;
-        }
-        let Some((start, end)) = self.ecs_focused_fn_span else {
+        let Some(name) = self.ecs_active_source.clone() else {
             return;
         };
-        let full = self.unified_ecs_script_source();
-        if start > end
-            || end > full.len()
-            || !full.is_char_boundary(start)
-            || !full.is_char_boundary(end)
-        {
-            return;
-        }
-        let mut updated = String::with_capacity(full.len() - (end - start) + edited_text.len());
-        updated.push_str(&full[..start]);
-        updated.push_str(&edited_text);
-        updated.push_str(&full[end..]);
-        self.ecs_focused_fn_span = Some((start, start + edited_text.len()));
-        self.set_unified_ecs_script_source(updated);
+        let mut files = ecs_module_sources(&self.project);
+        files.insert(name, edited_text);
+        self.store_ecs_sources(files);
     }
 
     pub fn sync_ecs_unified_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let full_source = self.unified_ecs_script_source();
-        let selected_system = self
-            .project
-            .all_system_catalog()
-            .get(self.selected_ecs_system_index)
-            .cloned();
-
-        let (display_text, focused_span) = match selected_system.as_ref() {
-            Some(sys) if sys.origin == ComponentOrigin::Native => (String::new(), None),
-            Some(sys) if self.ecs_code_view_mode == 0 => {
-                if let Some((start, end)) = find_rust_fn_span(&full_source, &sys.fn_name) {
-                    (full_source[start..end].to_string(), Some((start, end)))
-                } else {
-                    (String::new(), None)
-                }
-            }
-            _ => (full_source, None),
-        };
-
-        self.ecs_focused_fn_span = focused_span;
+        if !ecs_module_sources(&self.project).contains_key(&self.selected_ecs_source) {
+            self.selected_ecs_source = self.project.manifest.id.clone();
+        }
+        self.ecs_active_source = self.active_ecs_source_name();
+        let text = self
+            .ecs_active_source
+            .as_ref()
+            .and_then(|name| ecs_module_sources(&self.project).remove(name))
+            .unwrap_or_default();
         self.suppress_ecs_code_sync = true;
         self.ecs_unified_code_editor.update(cx, |editor, cx| {
-            editor.set_value(display_text, window, cx);
+            editor.set_value(text, window, cx);
         });
         self.suppress_ecs_code_sync = false;
+        let shared_name = self
+            .selected_ecs_source
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        self.ecs_source_name_input
+            .update(cx, |state, cx| state.set_value(shared_name, window, cx));
     }
 
     pub fn create_new_ecs_system(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_id = self.project.manifest.id.clone();
-        let next = self.project.ecs_systems.len() + 1;
-        let system = SystemSchemaAsset::default_new(&mod_id, &format!("sistema_{next}"));
-        let new_id = system.id.clone();
-        self.project.ecs_systems.push(system);
-        self.selected_ecs_system_index = self.project.ecs_systems.len().saturating_sub(1);
-        self.mark_project_dirty();
-        self.sync_ecs_system_inputs(window, cx);
-        self.sync_ecs_unified_editor(window, cx);
-        self.status_message = format!("Sistema '{new_id}' criado");
+        let id = self
+            .unused_ecs_system_id(&format!("sistema_{}", self.project.ecs_systems.len() + 1));
+        let stem = id.rsplit(':').next().unwrap_or(&id).to_string();
+        self.status_message = format!("Sistema '{id}' criado");
+        self.add_ecs_system(SystemSchemaAsset::default_new(&mod_id, &stem), window, cx);
         cx.notify();
     }
 
@@ -1214,6 +1669,7 @@ impl VoxModStudioApp {
             SystemStageSpec::FixedCustomInterval { .. } => SystemStageSpec::PostFixed,
             SystemStageSpec::PostFixed => SystemStageSpec::FixedEveryTick,
         };
+        self.sync_system_init_registration();
         self.mark_project_dirty();
         self.sync_ecs_system_inputs(window, cx);
         cx.notify();
@@ -1288,170 +1744,90 @@ impl VoxModStudioApp {
         }
     }
 
-    pub fn is_active_ecs_scope_manually_edited(&self) -> bool {
-        if self.ecs_code_view_mode == 1 {
-            return self.is_unified_ecs_manually_edited();
-        }
-        let Some(system) = self
-            .project
-            .all_system_catalog()
-            .get(self.selected_ecs_system_index)
-            .cloned()
-        else {
-            return false;
-        };
-        if system.origin == ComponentOrigin::Native {
-            return false;
-        }
-        let full = self.unified_ecs_script_source();
-        let Some((start, end)) = find_rust_fn_span(&full, &system.fn_name) else {
-            return false;
-        };
-        let current_fn = &full[start..end];
-        let catalog = self.project.all_component_catalog();
-        let fresh_fn = generate_single_system_function(&system, &catalog).unwrap_or_default();
-        is_source_manually_edited(
-            current_fn,
-            self.ecs_codegen_system_hashes.get(&system.id).copied(),
-            &fresh_fn,
-        )
-    }
-
     pub fn sync_ecs_components_to_code_action(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mod_id = self.project.manifest.id.clone();
-        let current_source = self.unified_ecs_script_source();
-        match crate::ecs_codegen::sync_ecs_components_in_source(
-            &current_source,
-            &mod_id,
-            &self.project.ecs_components,
-            &self.project.ecs_systems,
-            &native_component_catalog(),
-        ) {
-            Ok(updated) => {
-                self.set_unified_ecs_script_source(updated);
-                self.mark_project_dirty();
-                self.sync_ecs_unified_editor(window, cx);
-                self.ecs_last_compile_log =
-                    format!("Componentes sincronizados em ecs/{mod_id}.rs.");
-                self.status_message = format!("Componentes atualizados em ecs/{mod_id}.rs");
-            }
-            Err(err) => {
-                self.ecs_last_compile_log = format!("Falha ao atualizar componentes:\n{err}");
-                self.status_message = "Erro ao atualizar componentes no código ECS".to_string();
-            }
+        if self.is_ecs_source_unified() {
+            self.split_ecs_sources();
         }
+        if !self.is_ecs_source_unified() && self.update_ecs_sources(refresh_component_sources) {
+            self.mark_project_dirty();
+            self.ecs_last_compile_log =
+                "Componentes atualizados em ecs/components/ a partir das propriedades.".to_string();
+            self.status_message = "Componentes atualizados em ecs/components/".to_string();
+        }
+        self.sync_ecs_unified_editor(window, cx);
         cx.notify();
     }
 
-    pub fn request_regenerate_unified_ecs_code(
+    pub(crate) fn refresh_selected_ecs_signature(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.confirm_regenerate_unified_ecs_code(window, cx);
+        let Some(system) = self.selected_ecs_system() else {
+            return;
+        };
+        let name = system_module_name(&system);
+        let updated = self.update_ecs_sources(|files, context| {
+            let mut files = files.clone();
+            let source = match files.get(&name) {
+                Some(source) => refresh_system_source(source, &system, context)?,
+                None => create_system_source(&system, context)?,
+            };
+            files.insert(name.clone(), source);
+            synchronize_sources(&files, context)
+        });
+        if updated {
+            self.mark_project_dirty();
+            self.status_message = format!("Assinatura atualizada em ecs/{name}.rs");
+        }
+        self.sync_ecs_unified_editor(window, cx);
+        cx.notify();
     }
 
-    pub fn confirm_regenerate_unified_ecs_code(
+    pub fn compile_unified_ecs_wasm_action(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mod_id = self.project.manifest.id.clone();
-        if self.ecs_code_view_mode == 0
-            && let Some(system) = self
-                .project
-                .all_system_catalog()
-                .get(self.selected_ecs_system_index)
-                .cloned()
-            && system.origin == ComponentOrigin::Local
-        {
-            let full_source = self.unified_ecs_script_source();
-            match regenerate_single_system_in_source(
-                &full_source,
-                &mod_id,
-                &system,
-                &self.project.ecs_components,
-                &self.project.ecs_systems,
-                &native_component_catalog(),
-            ) {
-                Ok((updated_full, gen_fn)) => {
-                    self.ecs_codegen_system_hashes
-                        .insert(system.id.clone(), fnv1a_64_str(&gen_fn));
-                    self.set_unified_ecs_script_source(updated_full);
-                    self.ecs_confirm_regenerate = false;
-                    self.mark_project_dirty();
-                    self.sync_ecs_unified_editor(window, cx);
-                    self.ecs_last_compile_log = format!(
-                        "Boilerplate do sistema '{}' atualizado em ecs/{mod_id}.rs (implementação preservada).",
-                        system.id
-                    );
-                    self.status_message = format!(
-                        "Boilerplate de '{}' atualizado (implementação preservada)",
-                        system.id
-                    );
-                }
-                Err(err) => {
-                    self.ecs_confirm_regenerate = false;
-                    self.ecs_last_compile_log = format!("Falha ao regenerar sistema:\n{err}");
-                    self.status_message = "Erro ao regenerar sistema ECS".to_string();
-                }
-            }
+        let conflicts = self.pull_external_ecs_edits();
+        if !conflicts.is_empty() {
+            self.ecs_last_compile_log = format!(
+                "Estes arquivos mudaram no disco e também aqui no Studio:\n{}\nSalve o mod para ficar com a versão do Studio, ou use \"Recarregar do disco\" para ficar com a do disco, e compile de novo.",
+                conflicts
+                    .iter()
+                    .map(|name| format!("  ecs/{name}.rs"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            self.status_message = "Compilação parada: arquivos mudaram no disco".to_string();
             cx.notify();
             return;
         }
-
-        let current_source = self.unified_ecs_script_source();
-        match crate::ecs_codegen::regenerate_mod_source_preserving_user_code(
-            &current_source,
-            &mod_id,
-            &self.project.ecs_components,
-            &self.project.ecs_systems,
-            &native_component_catalog(),
-        ) {
-            Ok(code) => {
-                self.ecs_codegen_last_hash = Some(fnv1a_64_str(&code));
-                self.set_unified_ecs_script_source(code);
-                self.ecs_confirm_regenerate = false;
-                self.mark_project_dirty();
-                self.sync_ecs_unified_editor(window, cx);
-                self.ecs_last_compile_log = format!(
-                    "Boilerplate de ecs/{mod_id}.rs atualizado (código do usuário preservado)."
-                );
-                self.status_message =
-                    format!("Boilerplate de ecs/{mod_id}.rs atualizado (código preservado)");
-            }
-            Err(err) => {
-                self.ecs_confirm_regenerate = false;
-                self.ecs_last_compile_log = format!("Falha ao gerar código:\n{err}");
-                self.status_message = "Erro ao gerar código ECS".to_string();
-            }
+        if self.has_ecs_sources()
+            && !self.is_ecs_source_unified()
+            && !self.synchronize_ecs_sources()
+        {
+            cx.notify();
+            return;
         }
-        cx.notify();
-    }
-
-    pub fn cancel_regenerate_unified_ecs_code(&mut self, cx: &mut Context<Self>) {
-        self.ecs_confirm_regenerate = false;
-        self.status_message = "Regeneração cancelada — edições manuais preservadas".to_string();
-        cx.notify();
-    }
-
-    pub fn compile_unified_ecs_wasm_action(&mut self, cx: &mut Context<Self>) {
-        let mod_id = self.project.manifest.id.clone();
-        let source = self.unified_ecs_script_source();
-        if source.trim().is_empty() {
+        self.sync_ecs_unified_editor(window, cx);
+        let sources = ecs_module_sources(&self.project);
+        if !sources.contains_key(&mod_id) {
             self.ecs_last_compile_log =
-                "Gere o código ECS antes de compilar para WASM.".to_string();
+                "Crie um sistema ou componente antes de compilar para WASM.".to_string();
             self.status_message = "Código ECS vazio".to_string();
             cx.notify();
             return;
         }
         self.ecs_compiling = true;
         let work_root = resolve_work_root(&self.project);
-        let result = compile_unified_mod_ecs_to_wasm(&work_root, &mod_id, &source);
+        let result = compile_unified_mod_ecs_to_wasm(&work_root, &mod_id, &sources);
+        self.record_ecs_sources_written();
         self.ecs_compiling = false;
         self.ecs_last_compile_log = result.log.clone();
         if result.success
@@ -1477,10 +1853,22 @@ impl VoxModStudioApp {
     }
 
     pub fn open_unified_ecs_in_vscode(&mut self, cx: &mut Context<Self>) {
-        let mod_id = self.project.manifest.id.clone();
-        let rel = format!("ecs/{mod_id}.rs");
+        let name = self
+            .active_ecs_source_name()
+            .unwrap_or_else(|| self.project.manifest.id.clone());
+        let conflicts = self.pull_external_ecs_edits();
+        if !conflicts.is_empty() {
+            self.status_message = format!(
+                "Arquivos mudaram no disco e no Studio ({}); salve ou recarregue antes de abrir",
+                conflicts.join(", ")
+            );
+            cx.notify();
+            return;
+        }
+        let rel = format!("ecs/{name}.rs");
         match prepare_language_project(&self.project, IdeLanguageProject::Rust, Some(&rel)) {
             Ok(prepared) => {
+                self.record_ecs_sources_written();
                 self.last_ide_work_root = Some(prepared.work_root.clone());
                 self.last_ide_project_path = Some(prepared.project_dir.clone());
                 match open_in_vscode(&prepared) {
@@ -1498,49 +1886,32 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mod_id = self.project.manifest.id.clone();
-        let file_path = resolve_work_root(&self.project)
-            .join("ecs")
-            .join(format!("{mod_id}.rs"));
-        let disk_source = match std::fs::read_to_string(&file_path) {
-            Ok(content) => content,
-            Err(err) => {
-                self.status_message = format!("Falha ao ler '{}': {err}", file_path.display());
-                cx.notify();
-                return;
-            }
-        };
-
-        if self.ecs_code_view_mode == 0
-            && let Some(system) = self
-                .project
-                .all_system_catalog()
-                .get(self.selected_ecs_system_index)
-                .cloned()
-            && system.origin == ComponentOrigin::Local
-        {
-            let current_full = self.unified_ecs_script_source();
-            match reload_single_system_from_disk_source(
-                &current_full,
-                &disk_source,
-                &system.fn_name,
-            ) {
-                Ok(updated) => {
-                    self.set_unified_ecs_script_source(updated);
-                    self.sync_ecs_unified_editor(window, cx);
-                    self.status_message = format!("Sistema '{}' recarregado do disco", system.id);
-                }
-                Err(err) => {
-                    self.status_message = err;
-                }
-            }
-            cx.notify();
-            return;
+        let work_root = resolve_work_root(&self.project);
+        let mut files = ecs_module_sources(&self.project);
+        let updated = self.ecs_ledger.take_disk_version(&work_root, &mut files);
+        let disk_root: EcsSourceFiles = files
+            .iter()
+            .filter(|(name, _)| **name == self.project.manifest.id)
+            .map(|(name, source)| (name.clone(), source.clone()))
+            .collect();
+        let is_disk_unified = is_unified_source(
+            &disk_root,
+            &ecs_context(&self.project, &native_component_catalog()),
+        );
+        if is_disk_unified {
+            files = disk_root;
         }
-
-        self.set_unified_ecs_script_source(disk_source);
+        self.status_message = if updated.is_empty() {
+            "O código ECS já está igual ao disco".to_string()
+        } else {
+            self.store_ecs_sources(files);
+            self.mark_project_dirty();
+            format!("{} arquivos ECS recarregados do disco", updated.len())
+        };
+        if is_disk_unified {
+            self.split_ecs_sources();
+        }
         self.sync_ecs_unified_editor(window, cx);
-        self.status_message = format!("ecs/{mod_id}.rs recarregado do disco");
         cx.notify();
     }
 }
@@ -1714,6 +2085,41 @@ fn mutate_project_target_components(
             let updated = write_mob_custom_components(&raw, &map);
             project.mob_definitions.insert(name.clone(), updated);
         }
+    }
+}
+
+pub(crate) fn replaced_on_disk_note(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; a versão do Studio substituiu a do disco em: {}",
+        names.join(", ")
+    )
+}
+
+fn remove_unchanged_schema<Schema>(path: &Path, saved: &Schema)
+where
+    Schema: Serialize + DeserializeOwned,
+{
+    let is_unchanged = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Schema>(&bytes).ok())
+        .is_some_and(|on_disk| serde_json::to_value(on_disk).ok() == serde_json::to_value(saved).ok());
+    if is_unchanged {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn ecs_context<'a>(
+    project: &'a ModProject,
+    native_catalog: &'a [ComponentSchemaAsset],
+) -> EcsSourceContext<'a> {
+    EcsSourceContext {
+        mod_id: &project.manifest.id,
+        components: &project.ecs_components,
+        systems: &project.ecs_systems,
+        native_catalog,
     }
 }
 
