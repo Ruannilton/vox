@@ -539,7 +539,10 @@ impl FluidManager {
         }
     }
 
-    pub(crate) fn capture_chunks(&self) -> BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>> {
+    pub(crate) fn capture_chunks(
+        &self,
+        is_generated: impl Fn(ChunkCoordinate, &[DormantFluidRun]) -> bool,
+    ) -> BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>> {
         let mut chunks: BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>> = self
             .dormant_store
             .chunks
@@ -557,6 +560,7 @@ impl FluidManager {
                 FluidChunkStorage::Empty | FluidChunkStorage::UniformStatic { .. } => {}
             }
         }
+        chunks.retain(|&coord, runs| !is_generated(coord, runs));
         chunks
     }
 

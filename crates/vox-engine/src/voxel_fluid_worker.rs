@@ -28,6 +28,8 @@ const FLUID_SUBSTEPS_PER_TICK: usize = 4;
 const FLUID_PACK_TIME_SHARE_DIVISOR: u32 = 4;
 const FLUID_RESERVED_PAGE_DIVISOR: usize = 4;
 
+const GENERATED_STATE_MASS_TOLERANCE: u16 = FLUID_MASS_UNIT / 64;
+
 pub(crate) type FluidCapture = BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>>;
 
 #[derive(Default)]
@@ -434,7 +436,9 @@ pub(crate) fn spawn_fluid_worker(
                             }
                             FluidCommand::Capture { reply } => {
                                 let _zone = vox_tracy::zone_span("save_capture_fluids");
-                                let _ = reply.send(fluid.capture_chunks());
+                                let _ = reply.send(fluid.capture_chunks(|coord, runs| {
+                                    solid_sources.is_generated_state(coord, runs)
+                                }));
                             }
                         }
                     }
@@ -636,6 +640,41 @@ impl FluidSolidSources {
         let word = &mut solid_bits[local[2] | (local[0] << 5)];
         *word = (*word & !(1 << local[1])) | (u32::from(is_solid) << local[1]);
         self.edited_chunks.insert(chunk, solid_bits);
+    }
+
+    fn is_generated_state(&self, coord: ChunkCoordinate, runs: &[DormantFluidRun]) -> bool {
+        if self.edited_chunks.contains_key(&coord)
+            || runs.iter().any(|run| run.fluid_id != GENERATED_WATER_FLUID_ID)
+        {
+            return false;
+        }
+        let Some(solid_bits) = self.current_bits(&self.mirror.read(), coord) else {
+            return false;
+        };
+        let mut masses = vec![0u16; CHUNK_VOXEL_COUNT];
+        for run in runs {
+            let start = usize::from(run.start_index);
+            masses[start..start + usize::from(run.count)].fill(run.mass);
+        }
+        let axis = 0..CHUNK_SIZE as usize;
+        axis.clone().all(|local_x| {
+            axis.clone().all(|local_z| {
+                let column = self.generated_water.column_at(
+                    coord[0] * CHUNK_SIZE + local_x as i32,
+                    coord[2] * CHUNK_SIZE + local_z as i32,
+                );
+                let solid_column = solid_bits[local_z | (local_x << 5)];
+                axis.clone().all(|local_y| {
+                    let generated = column
+                        .filter(|_| solid_column & (1 << local_y) == 0)
+                        .map_or(0, |column| {
+                            column.mass_at(coord[1] * CHUNK_SIZE + local_y as i32)
+                        });
+                    masses[fluid_local_index(local_x, local_y, local_z)].abs_diff(generated)
+                        <= GENERATED_STATE_MASS_TOLERANCE
+                })
+            })
+        })
     }
 
     fn snapshot(&self, coords: &[ChunkCoordinate], solid_cache: &mut FluidSolidChunkCache) {
@@ -871,6 +910,48 @@ mod tests {
         assert_eq!(
             publish_interval(substep, step, Duration::from_millis(40), false),
             step
+        );
+    }
+
+    #[test]
+    fn save_fluids_skip_water_that_matches_generation() {
+        let generated_water = GeneratedWater::uniform([0, 0], 0, 40);
+        let mut sources = FluidSolidSources {
+            mirror: Arc::new(RwLock::new(MirrorManager::new(1, 1))),
+            generated_water: generated_water.clone(),
+            edited_chunks: HashMap::new(),
+        };
+        let mut fluid = FluidManager::new(8, 256);
+        let mut bodies = WaterBodyRegistry::new();
+        let coordinates = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0]];
+        for coord in coordinates {
+            assert!(fluid.hydrate_chunk_from_generation(
+                coord,
+                &generated_water,
+                &|world_voxel| world_voxel[1] <= 0,
+                &mut bodies,
+            ));
+        }
+        let captured = |fluid: &FluidManager, sources: &FluidSolidSources| {
+            fluid
+                .capture_chunks(|coord, runs| sources.is_generated_state(coord, runs))
+                .into_keys()
+                .collect::<Vec<_>>()
+        };
+        assert!(captured(&fluid, &sources).is_empty());
+
+        let index = fluid_local_index(4, 20, 4);
+        let page_index = fluid.ensure_dense_page([1, 0, 0]).expect("pagina densa");
+        fluid.pages[page_index].mass[index] += GENERATED_STATE_MASS_TOLERANCE;
+        assert!(captured(&fluid, &sources).is_empty());
+
+        fluid.pages[page_index].mass[index] = 0;
+        fluid.dehydrate_chunk([1, 0, 0]);
+        fluid.dormant_store.store_drained([3, 0, 0]);
+        sources.edited_chunks.insert([2, 0, 0], [1; 1024]);
+        assert_eq!(
+            captured(&fluid, &sources),
+            vec![[1, 0, 0], [2, 0, 0], [3, 0, 0]]
         );
     }
 }

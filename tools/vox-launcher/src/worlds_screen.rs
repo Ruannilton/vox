@@ -243,7 +243,7 @@ impl LauncherApp {
                 Button::new("world-menu-delete")
                     .ghost()
                     .label("Apagar")
-                    .text_color(studio_danger())
+                    .text_color(if open { studio_muted() } else { studio_danger() })
                     .disabled(open)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.world_menu = None;

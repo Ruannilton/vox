@@ -1165,7 +1165,7 @@ fn save_fluids_keep_total_mass_and_drained_chunks() {
         &mut session,
         EcsCapture::default(),
         &VoxelCapture::default(),
-        Some(filled_fluid().capture_chunks()),
+        Some(filled_fluid().capture_chunks(|_, _| false)),
     );
     drop(session);
 
@@ -1194,7 +1194,7 @@ fn save_fluids_keep_total_mass_and_drained_chunks() {
 
 #[test]
 fn save_fluids_round_trip_through_the_fluid_thread() {
-    let expected = filled_fluid().capture_chunks();
+    let expected = filled_fluid().capture_chunks(|_, _| false);
     let bridge = Arc::new(FluidBridge::new());
     let worker = spawn_fluid_worker(
         Arc::clone(&bridge),
@@ -1249,7 +1249,7 @@ fn save_world_controller_round_trips_every_living_section() {
         &mut session,
         captured,
         &VoxelCapture::default(),
-        Some(filled_fluid().capture_chunks()),
+        Some(filled_fluid().capture_chunks(|_, _| false)),
     );
     drop(session);
 

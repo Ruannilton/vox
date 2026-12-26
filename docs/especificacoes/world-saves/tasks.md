@@ -10,6 +10,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Próximo passo**: `WSV-16`: conferir no jogo, no PC, as tasks com código pronto (`WSV-05` a `WSV-15`) e medir com Tracy
 - **Decidido pelo Ruan (2026-12-26)**: os mundos ficam dentro de cada perfil
 - **Bloqueios e achados**:
+  - Conferido no PC em 9eed7ac: blocos, personagem, mobs, queda durante a gravação, recuperação, torre à distância, `untracked_frees=0`, 0 VUIDs, launcher e Lixeira.
+  - Uma edição perto do mar ativa páginas de água em volta; a captura agora ignora as que são iguais às geradas (`is_generated_state`), que antes faziam o save crescer a cada abertura.
   - `WSV-05` a `WSV-15` têm código e testes; continuam abertas até a conferência no jogo e na Lixeira do Windows.
   - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
   - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
