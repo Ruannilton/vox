@@ -73,7 +73,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 ## Especificações com tasks em aberto
 
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
-- `world-saves` (`WSV-01`..`WSV-16` — especificada, não iniciada; absorve `BLK-22` e `BLK-69`).
+- `world-saves` (`WSV-01`..`WSV-16` — implementada; falta só conferir o clique em `Salvar mundo` no jogo; absorve `BLK-22` e `BLK-69`).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).
 - `wfc-structures` (`WFC-01`..`WFC-16` — solver, `.vpack` v12, geração no mundo, relevo por peça e editor no Mod Studio implementados e conferidos no jogo; falta o merge).
 - `multiblock-events-ecs` (`MBE-10` — fechamento de validação final pendente).

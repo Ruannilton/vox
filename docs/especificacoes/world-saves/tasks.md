@@ -7,18 +7,19 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3ukqaq`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `WSV-16`: conferir no jogo, no PC, as tasks com código pronto (`WSV-05` a `WSV-15`) e medir com Tracy
+- **Próximo passo**: clicar em `Salvar mundo` no jogo (`WSV-07`); o restante está conferido
 - **Decidido pelo Ruan (2026-12-26)**: os mundos ficam dentro de cada perfil
 - **Bloqueios e achados**:
   - Conferido no PC em 9eed7ac: blocos, personagem, mobs, queda durante a gravação, recuperação, torre à distância, `untracked_frees=0`, 0 VUIDs, launcher e Lixeira.
   - Uma edição perto do mar ativa páginas de água em volta; a captura agora ignora as que são iguais às geradas (`is_generated_state`), que antes faziam o save crescer a cada abertura.
-  - Falta clicar em `Salvar mundo` no jogo (`WSV-07`) e medir com Tracy (`WSV-16`).
+  - Medido com Tracy (build de desenvolvimento, 0.1.131 contra 0.1.130): quadro médio +0,7%, dentro da variação; captura na thread principal até 0,86 ms; mundo com 1 milhão de blocos alterados grava 2,39 MB em até 0,2 s e abre em 5,0 s, sem RAM extra mensurável. 0 VUIDs e `untracked_frees=0`.
+  - `save_capture_fluids` ocupa a thread de líquidos por até 0,13 s quando há muitas páginas de mar ativas, sem afetar o quadro.
+  - `service_completions` subiu de 179 para 240 ms somados em 30 s de captura, sem efeito nos quadros. Depois da medição, a busca por estruturas criadas em jogo passou a ser indexada por chunk; a zona não foi medida de novo.
   - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
   - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
   - Antes, nenhuma alteração de bloco sobrevivia ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Corrigido em `WSV-05` e conferido no jogo.
   - O estágio de carimbo de estruturas já aceita blocos arbitrários por chunk, inclusive ar, e pode receber as alterações sem shader novo.
   - `ensure_cell_instance` recria a estrutura inteira a partir do modelo; sem as alterações, ela reapareceria completa no registro mesmo quebrada no mundo.
-  - `ProfileStore::delete` apaga a pasta do perfil em definitivo; `WSV-03` precisa mudar isso antes de existirem mundos dentro dela.
 
 ## Regras de Execução
 
@@ -121,7 +122,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: blocos opacos do `WorldEditStore` em `build_coarse_batch_stamps`, com a regra de `is_coarse_opaque_full_cube`; `tools/sim/lod_coarse_sim.py`.
   - **Validação**: `vox test world_edits_coarse`; `python tools/sim/lod_coarse_sim.py`; no PC, ver uma torre além do raio full.
 
-- [ ] **WSV-16 — Validar no Windows e atualizar a documentação**
+- [x] **WSV-16 — Validar no Windows e atualizar a documentação**
   - **Depende de**: `WSV-10`, `WSV-12`, `WSV-13`, `WSV-14`, `WSV-15`
   - **Escopo**: critérios de aceite; medir captura, gravação, leitura, RAM e disco com 1 milhão de blocos alterados; ADR do formato de save; `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md` e `--save` no `AGENTS.md`.
   - **Validação**: `vox test`; `vox test --tracy`; `vox perf -OutputName world_saves` com `0 VUIDs` e `untracked_frees = 0`; comparação com a versão anterior.

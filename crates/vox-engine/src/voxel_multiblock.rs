@@ -424,12 +424,12 @@ pub(crate) struct SpawnedStructure {
 
 struct SpawnedEntry {
     structure: SpawnedStructure,
-    chunks: HashSet<ChunkCoordinate>,
     handle: MultiblockHandle,
 }
 
 pub struct MultiblockRegistry {
     spawned_structures: BTreeMap<(u32, [i32; 3]), SpawnedEntry>,
+    spawned_by_chunk: HashMap<ChunkCoordinate, Vec<(u32, [i32; 3])>>,
     active_tiers: Vec<StructureTier>,
     pub assets: Arc<MultiblockAssetsView>,
     pub instances: Vec<MultiblockHeader>,
@@ -492,6 +492,7 @@ impl MultiblockRegistry {
     pub fn new(assets: MultiblockAssetsView) -> Self {
         Self {
             spawned_structures: BTreeMap::new(),
+            spawned_by_chunk: HashMap::new(),
             active_tiers: assets.active_tiers(),
             assets: Arc::new(assets),
             instances: Vec::new(),
@@ -656,18 +657,15 @@ impl MultiblockRegistry {
         let mut immediate_edits = Vec::new();
         if handle != MULTIBLOCK_HANDLE_INVALID {
             if !emitted_voxels.is_empty() {
-                self.spawned_structures.insert(
-                    (definition_index, anchor),
-                    SpawnedEntry {
-                        structure: SpawnedStructure {
-                            definition_index,
-                            anchor,
-                            rotation_yaw,
-                            instance_seed,
-                        },
-                        chunks: voxel_chunks(&emitted_voxels),
-                        handle,
+                self.track_spawned_structure(
+                    SpawnedStructure {
+                        definition_index,
+                        anchor,
+                        rotation_yaw,
+                        instance_seed,
                     },
+                    handle,
+                    &emitted_voxels,
                 );
             }
             for entry in &emitted_voxels {
@@ -701,14 +699,7 @@ impl MultiblockRegistry {
                 structure.instance_seed,
                 STRUCTURE_HANDLER_INVALID,
             );
-            self.spawned_structures.insert(
-                (structure.definition_index, structure.anchor),
-                SpawnedEntry {
-                    structure,
-                    chunks: voxel_chunks(&voxels),
-                    handle: MULTIBLOCK_HANDLE_INVALID,
-                },
-            );
+            self.track_spawned_structure(structure, MULTIBLOCK_HANDLE_INVALID, &voxels);
         }
     }
 
@@ -718,11 +709,12 @@ impl MultiblockRegistry {
         world_edits: &WorldEditStore,
     ) {
         let dormant: Vec<SpawnedStructure> = self
-            .spawned_structures
-            .values()
-            .filter(|entry| {
-                entry.chunks.contains(&coordinate) && !self.is_handle_valid(entry.handle)
-            })
+            .spawned_by_chunk
+            .get(&coordinate)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.spawned_structures.get(key))
+            .filter(|entry| !self.is_handle_valid(entry.handle))
             .map(|entry| entry.structure)
             .collect();
         for structure in dormant {
@@ -1672,6 +1664,23 @@ impl MultiblockRegistry {
             Some(cell),
             &voxels,
         );
+    }
+
+    fn track_spawned_structure(
+        &mut self,
+        structure: SpawnedStructure,
+        handle: MultiblockHandle,
+        voxels: &[MultiblockVoxelEntry],
+    ) {
+        let key = (structure.definition_index, structure.anchor);
+        for chunk in voxel_chunks(voxels) {
+            let keys = self.spawned_by_chunk.entry(chunk).or_default();
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        self.spawned_structures
+            .insert(key, SpawnedEntry { structure, handle });
     }
 
     fn emit_spawn_voxels(
