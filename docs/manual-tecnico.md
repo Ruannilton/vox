@@ -745,3 +745,15 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Mods**: o launcher avisa quando um mod do mundo sumiu ou mudou. O conteúdo ausente fica guardado e volta com o mod.
 - **IDs de blocos**: `vox-pack --previous-idmap` mantém os IDs entre montagens e reserva os de blocos ausentes.
 - **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, e os gráficos `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
+
+---
+
+## 28. Vegetação por regras (`vegetation-rules`)
+
+- **Arquivos**: um por espécie em `mods/<mod>/vegetation/`. Campos e exemplos em [estrutura-mod-vmod.md](sdk/estrutura-mod-vmod.md).
+- **`.vpack` v13**: seção `47 = VEGETATION_RULES`, com o JSON de cada espécie e os biomas já trocados por índices.
+- **GPU**: `vegetation_candidates.slang` recebe o endereço dos pedidos, das regras e do resultado por `VegetationGlobals` (binding `51`, `64 B`); cada regra é um `VegetationSiteRule` de `80 B`. Saída de `12 KB` por área, `64` áreas por lote, `3` lotes em voo.
+- **Limites**: `64` espécies por bioma, raio e `spacing` até `32`, `group.distance` até `512`, altura do bloco até `8`.
+- **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32. Só há rios e lagos até `1024` blocos da origem (`BLK-61`).
+- **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
+- **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose` e `vegetation_stage`.

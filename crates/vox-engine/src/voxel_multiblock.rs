@@ -1186,11 +1186,15 @@ impl MultiblockRegistry {
                 removed_mask = edit_cells.removed_mask;
             }
 
-            let mut cells = self.generated_cells(coordinate);
-            for structure in vegetation.get(task_index).into_iter().flatten() {
-                cells.push(self.ensure_vegetation_blueprint(structure));
-            }
-            for cell in cells {
+            let generated_cells = self.generated_cells(coordinate);
+            let vegetation_structures = vegetation.get(task_index).map_or(&[][..], Vec::as_slice);
+            for source_index in 0..generated_cells.len() + vegetation_structures.len() {
+                let cell = match generated_cells.get(source_index) {
+                    Some(&cell) => cell,
+                    None => self.ensure_vegetation_blueprint(
+                        &vegetation_structures[source_index - generated_cells.len()],
+                    ),
+                };
                 let Some(blueprint) = self
                     .cell_blueprints
                     .get(&cell)

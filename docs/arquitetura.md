@@ -334,6 +334,15 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **`QueryMailbox`**: cada consulta é entregue à thread dona do dado e respondida por ela. `render_frame` responde sobre ECS, configuração e quadro; `worker_thread_process` responde sobre chunks, mirror, estruturas, fluidos e edições. Sem consulta pendente, o custo é uma leitura atômica por quadro e por volta da worker.
 - **Encerramento**: `shutdown` fecha as caixas de consulta antes de parar as workers; quem esperava recebe `503`.
 
+## Vegetação por Regras do Mod (`vegetation-rules`)
+
+A vegetação é um detalhe aplicado depois do terreno. A GPU marca, em paralelo, quais espécies poderiam nascer em cada coluna: só ela conhece a altura e o bioma de geradores escritos em Slang pelo mod. A CPU recebe essas candidatas e decide as disputas, que dependem dos vizinhos.
+
+- **Decisão local e determinística**: uma candidata perde apenas para uma vencedora de ordem maior (`priority`, depois sorteio por hash) que esteja perto demais. A consulta é recursiva e guarda as respostas; quando falta a área vizinha, ela é pedida à GPU e a decisão continua depois.
+- **Dono**: `VegetationManager` vive na `voxel_worker`. A cada volta recolhe lotes prontos, resolve áreas da mais próxima para a mais distante em até 2 ms e envia novos pedidos, sem esperar a GPU.
+- **Um chunk depende de 3×3 áreas**, porque uma árvore ancorada ao lado o alcança. Ele recebe a vegetação inteira de uma vez, no stamp da geração ou pela fila de edições.
+- **Mesmos blocos nos dois caminhos**: `MultiblockRegistry` compõe a vegetação com a mesma função no stamp e na aplicação tardia.
+
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
 - `crates/vox-engine/src/wasm_runtime.rs` (`"env"`) executa exclusivamente `mod_on_generate` via `wasmtime` (`51.0`) em sandbox com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry` para geração procedural determinística. Todo comportamento de runtime de estruturas e blocos roda em `crates/vox-engine/src/wasm_ecs_runtime.rs` (`"engine"`) via `Structure*Message` e `resolve_structure_id`.

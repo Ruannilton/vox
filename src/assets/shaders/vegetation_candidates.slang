@@ -89,10 +89,12 @@ float vegetation_group_factor(VegetationSiteRule rule, uint seed, int2 position)
 float2 vegetation_climate(int2 position) {
     BiomeGlobals globals = biome_globals[0];
     float2 raw_position = float2(position) + globals.offset_mundial;
-    float2 warped_position = raw_position + globals.forca_distorcao * float2(
-        worldgen_noise_2d_default(int(biome_seed_warp_x(globals.semente)), WORLDGEN_NOISE_OPENSIMPLEX2, raw_position),
-        worldgen_noise_2d_default(int(biome_seed_warp_z(globals.semente)), WORLDGEN_NOISE_OPENSIMPLEX2, raw_position)
-    );
+    float2 warp = float2(0.0, 0.0);
+    for (uint axis = 0u; axis < 2u; axis++) {
+        uint warp_seed = (axis == 0u) ? biome_seed_warp_x(globals.semente) : biome_seed_warp_z(globals.semente);
+        warp[axis] = worldgen_noise_2d_default(int(warp_seed), WORLDGEN_NOISE_OPENSIMPLEX2, raw_position);
+    }
+    float2 warped_position = raw_position + globals.forca_distorcao * warp;
     GraphEvalContext context;
     context.raw_x = raw_position.x;
     context.raw_z = raw_position.y;
@@ -102,28 +104,40 @@ float2 vegetation_climate(int2 position) {
     context.eroded_height = 0.0;
     context.temperature = 0.0;
     context.humidity = 0.0;
-    context.base_height = eval_graph_value(globals.terrain_graph_id, globals.semente, context);
-    context.eroded_height = (globals.erosion_graph_id != NOISE_GRAPH_INVALID_ID)
-        ? eval_graph_value(globals.erosion_graph_id, globals.semente, context)
-        : context.base_height;
-    float altitude = max(context.eroded_height * globals.height_scale / max(globals.height_scale, 1.0), 0.0);
-    context.temperature = (globals.temperature_graph_id != NOISE_GRAPH_INVALID_ID)
-        ? eval_graph_value(globals.temperature_graph_id, globals.semente, context)
-        : worldgen_noise_2d_freq(
-            int(biome_seed_temperature(globals.semente)),
-            WORLDGEN_NOISE_OPENSIMPLEX2,
-            globals.frequencia_temperatura,
-            warped_position
-        );
-    context.temperature -= altitude * globals.lapse_rate;
-    context.humidity = (globals.humidity_graph_id != NOISE_GRAPH_INVALID_ID)
-        ? eval_graph_value(globals.humidity_graph_id, globals.semente, context)
-        : worldgen_noise_2d_freq(
-            int(biome_seed_humidity(globals.semente)),
-            WORLDGEN_NOISE_OPENSIMPLEX2,
-            globals.frequencia_umidade,
-            warped_position
-        );
+    uint graph_ids[4] = {
+        globals.terrain_graph_id,
+        globals.erosion_graph_id,
+        globals.temperature_graph_id,
+        globals.humidity_graph_id
+    };
+    for (uint stage = 0u; stage < 4u; stage++) {
+        float value = (stage == 1u) ? context.base_height : 0.0;
+        if (graph_ids[stage] != NOISE_GRAPH_INVALID_ID) {
+            value = eval_graph_value(graph_ids[stage], globals.semente, context);
+        } else if (stage >= 2u) {
+            value = worldgen_noise_2d_freq(
+                int((stage == 2u) ? biome_seed_temperature(globals.semente) : biome_seed_humidity(globals.semente)),
+                WORLDGEN_NOISE_OPENSIMPLEX2,
+                (stage == 2u) ? globals.frequencia_temperatura : globals.frequencia_umidade,
+                warped_position
+            );
+        }
+        switch (stage) {
+        case 0u:
+            context.base_height = value;
+            break;
+        case 1u:
+            context.eroded_height = value;
+            break;
+        case 2u:
+            float altitude = max(context.eroded_height * globals.height_scale / max(globals.height_scale, 1.0), 0.0);
+            context.temperature = value - altitude * globals.lapse_rate;
+            break;
+        default:
+            context.humidity = value;
+            break;
+        }
+    }
     return float2(context.temperature, context.humidity);
 }
 
