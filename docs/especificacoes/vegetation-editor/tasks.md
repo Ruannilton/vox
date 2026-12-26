@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-j832yq`
 - **Atualizado em**: 2026-12-26 16:35
-- **Próximo passo**: `VGE-01`
+- **Próximo passo**: `VGE-02`
 - **Bloqueios e achados**: `BLK-84` acrescenta uma faixa de profundidade ao mesmo formato em outra branch; conferir a `main` antes de integrar.
 
 ## Regras de Execução
@@ -19,7 +19,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Base
 
-- [ ] **VGE-01 — Compartilhar condições, clima e água com o Studio**
+- [x] **VGE-01 — Compartilhar condições, clima e água com o Studio**
   - **Depende de**: —
   - **Escopo**: `crates/vox-vpack/src/{vegetation,noise_graph,hydrology}.rs`, `crates/vox-engine/src/voxel_hydrology.rs`.
   - **Validação**: `cargo test -p vox-vpack -p vox-engine --lib`.

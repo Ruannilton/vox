@@ -519,86 +519,10 @@ pub fn worldgen_column_topographic_cpu(
         return (1, 0, 1.0);
     }
 
-    let raw_x = world_x as f32 + globals.offset_mundial[0];
-    let raw_z = world_z as f32 + globals.offset_mundial[1];
-
-    let mut warp_x_state = fnl_create_state((globals.semente ^ 0x9E37_79B9) as i32);
-    warp_x_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
-    let mut warp_z_state = fnl_create_state((globals.semente ^ 0x85EB_CA6B) as i32);
-    warp_z_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
-
-    let warped_x = raw_x + fnl_get_noise_2d(warp_x_state, raw_x, raw_z) * globals.forca_distorcao;
-    let warped_z = raw_z + fnl_get_noise_2d(warp_z_state, raw_x, raw_z) * globals.forca_distorcao;
-
-    let mut context = GraphEvalContext {
-        raw_x,
-        raw_z,
-        warped_x,
-        warped_z,
-        base_height: 0.0,
-        eroded_height: 0.0,
-        temperature: 0.0,
-        humidity: 0.0,
-    };
-
-    let base_height = if globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID {
-        eval_graph_value_cpu(
-            compiled_graphs,
-            globals.terrain_graph_id,
-            globals.semente,
-            context,
-        )
-    } else {
-        0.0
-    };
-    context.base_height = base_height;
-
-    let eroded_height = if globals.erosion_graph_id != NOISE_GRAPH_INVALID_ID {
-        eval_graph_value_cpu(
-            compiled_graphs,
-            globals.erosion_graph_id,
-            globals.semente,
-            context,
-        )
-    } else {
-        base_height
-    };
-    context.eroded_height = eroded_height;
-
-    let raw_height = globals.sea_level + eroded_height * globals.height_scale;
+    let context = topographic_context(globals, compiled_graphs, world_x, world_z);
+    let warped_position = [context.warped_x, context.warped_z];
+    let raw_height = globals.sea_level + context.eroded_height * globals.height_scale;
     let signed_altitude = (raw_height - globals.sea_level) / globals.height_scale.max(1.0);
-    let positive_altitude = signed_altitude.max(0.0);
-
-    let mut temperature = if globals.temperature_graph_id != NOISE_GRAPH_INVALID_ID {
-        eval_graph_value_cpu(
-            compiled_graphs,
-            globals.temperature_graph_id,
-            globals.semente,
-            context,
-        )
-    } else {
-        let mut temp_state = fnl_create_state(globals.semente.wrapping_add(101) as i32);
-        temp_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
-        temp_state.frequency = globals.frequencia_temperatura;
-        fnl_get_noise_2d(temp_state, warped_x, warped_z)
-    };
-    temperature -= positive_altitude * globals.lapse_rate;
-    context.temperature = temperature;
-
-    let humidity = if globals.humidity_graph_id != NOISE_GRAPH_INVALID_ID {
-        eval_graph_value_cpu(
-            compiled_graphs,
-            globals.humidity_graph_id,
-            globals.semente,
-            context,
-        )
-    } else {
-        let mut hum_state = fnl_create_state(globals.semente.wrapping_add(202) as i32);
-        hum_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
-        hum_state.frequency = globals.frequencia_umidade;
-        fnl_get_noise_2d(hum_state, warped_x, warped_z)
-    };
-    context.humidity = humidity;
 
     let is_submerged = raw_height < globals.sea_level;
     let has_domain_biome = biomes.iter().take(biome_count).any(|biome| {
@@ -638,7 +562,6 @@ pub fn worldgen_column_topographic_cpu(
     let best_distance = best_distance_sq.sqrt();
     let mut micro_accum: f32 = 0.0;
     let mut micro_weight: f32 = 0.0;
-    let warped_position = [warped_x, warped_z];
     for (index, biome) in biomes.iter().take(biome_count).enumerate() {
         if has_domain_biome {
             let matches_domain = if is_submerged {
@@ -683,6 +606,16 @@ pub fn worldgen_column_topographic_cpu(
         .floor()
         .clamp(0.0, max_world_height) as u32;
     (clamped_height, primary_biome, final_height)
+}
+
+pub fn worldgen_climate_cpu(
+    globals: BiomeGlobals,
+    compiled_graphs: &CompiledNoiseGraphs,
+    world_x: i32,
+    world_z: i32,
+) -> [f32; 2] {
+    let context = topographic_context(globals, compiled_graphs, world_x, world_z);
+    [context.temperature, context.humidity]
 }
 
 fn smoothstep_transition_cpu(threshold: f32, distance_delta: f32) -> f32 {
@@ -1011,6 +944,95 @@ fn allocate_registers_linear_scan(
     }
 
     Ok((assigned, max_register_used))
+}
+
+fn topographic_context(
+    globals: BiomeGlobals,
+    compiled_graphs: &CompiledNoiseGraphs,
+    world_x: i32,
+    world_z: i32,
+) -> GraphEvalContext {
+    let raw_x = world_x as f32 + globals.offset_mundial[0];
+    let raw_z = world_z as f32 + globals.offset_mundial[1];
+
+    let mut warp_x_state = fnl_create_state((globals.semente ^ 0x9E37_79B9) as i32);
+    warp_x_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
+    let mut warp_z_state = fnl_create_state((globals.semente ^ 0x85EB_CA6B) as i32);
+    warp_z_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
+
+    let warped_x = raw_x + fnl_get_noise_2d(warp_x_state, raw_x, raw_z) * globals.forca_distorcao;
+    let warped_z = raw_z + fnl_get_noise_2d(warp_z_state, raw_x, raw_z) * globals.forca_distorcao;
+
+    let mut context = GraphEvalContext {
+        raw_x,
+        raw_z,
+        warped_x,
+        warped_z,
+        base_height: 0.0,
+        eroded_height: 0.0,
+        temperature: 0.0,
+        humidity: 0.0,
+    };
+
+    let base_height = if globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID {
+        eval_graph_value_cpu(
+            compiled_graphs,
+            globals.terrain_graph_id,
+            globals.semente,
+            context,
+        )
+    } else {
+        0.0
+    };
+    context.base_height = base_height;
+
+    let eroded_height = if globals.erosion_graph_id != NOISE_GRAPH_INVALID_ID {
+        eval_graph_value_cpu(
+            compiled_graphs,
+            globals.erosion_graph_id,
+            globals.semente,
+            context,
+        )
+    } else {
+        base_height
+    };
+    context.eroded_height = eroded_height;
+
+    let raw_height = globals.sea_level + eroded_height * globals.height_scale;
+    let signed_altitude = (raw_height - globals.sea_level) / globals.height_scale.max(1.0);
+    let positive_altitude = signed_altitude.max(0.0);
+
+    let mut temperature = if globals.temperature_graph_id != NOISE_GRAPH_INVALID_ID {
+        eval_graph_value_cpu(
+            compiled_graphs,
+            globals.temperature_graph_id,
+            globals.semente,
+            context,
+        )
+    } else {
+        let mut temp_state = fnl_create_state(globals.semente.wrapping_add(101) as i32);
+        temp_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
+        temp_state.frequency = globals.frequencia_temperatura;
+        fnl_get_noise_2d(temp_state, warped_x, warped_z)
+    };
+    temperature -= positive_altitude * globals.lapse_rate;
+    context.temperature = temperature;
+
+    let humidity = if globals.humidity_graph_id != NOISE_GRAPH_INVALID_ID {
+        eval_graph_value_cpu(
+            compiled_graphs,
+            globals.humidity_graph_id,
+            globals.semente,
+            context,
+        )
+    } else {
+        let mut hum_state = fnl_create_state(globals.semente.wrapping_add(202) as i32);
+        hum_state.noise_type = FNL_NOISE_OPENSIMPLEX2;
+        hum_state.frequency = globals.frequencia_umidade;
+        fnl_get_noise_2d(hum_state, warped_x, warped_z)
+    };
+    context.humidity = humidity;
+    context
 }
 
 #[cfg(test)]
