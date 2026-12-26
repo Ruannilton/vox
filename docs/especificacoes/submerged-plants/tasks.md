@@ -6,9 +6,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-zsvx2w`
-- **Atualizado em**: 2026-12-26 19:45
-- **Próximo passo**: `SUB-06`, no PC
+- **Atualizado em**: 2026-12-26 20:35
+- **Próximo passo**: entrega concluída; o formulário no Mod Studio continua em `BLK-83`
 - **Bloqueios e achados**: no mundo padrão o fundo do oceano fica entre 50 e 80 blocos; a faixa de 3 a 20 é a encosta da costa. Boas áreas para olhar: perto de (-590, -340) e (-190, -200).
+- **Conferido no PC (RTX 3050, `299a49f`)**: algas e corais nos três pontos do mar; 893 blocos de planta lidos pela API, todos com água; nenhuma planta de terra submersa em 588 colunas de costa. 0 VUIDs, `untracked_frees` 0 e saída 0 no `--full-teardown`. A água leva 2,7 a 2,9 s para assentar.
+- **Medido no PC**: quadro médio de 4,35 / 3,99 ms (`main` 0.1.135: 4,45 / 4,36), p99 de 9,20 / 9,22 (10,85 / 9,90), p95 do teleporte distante de 5,96 / 5,27 (9,23 / 7,19), pico de RAM de 921 / 917 MiB (888 / 853). A segunda captura teve um quadro de 49,7 ms no carregamento inicial, sem causa investigada.
 
 ## Regras de Execução
 
@@ -48,7 +50,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: guia do modder, `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`.
   - **Validação**: revisão.
 
-- [ ] **SUB-06 — Medir e validar no PC**
+- [x] **SUB-06 — Medir e validar no PC**
   - **Depende de**: `SUB-04`
   - **Escopo**: jogo aberto, VUIDs, `--full-teardown` e captura Tracy.
   - **Validação**: `0 VUIDs`, `untracked_frees = 0` e comparação com a versão anterior.

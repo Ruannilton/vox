@@ -1705,11 +1705,15 @@ fn on_teleport_action(
     camera_rig.camera.target = camera_rig.camera.position + camera_rig.camera.direction;
 }
 
-fn on_look_at_action(event: On<LookAtAction>, mut players: Query<&mut CameraRig, With<PlayerTag>>) {
-    let Ok(mut camera_rig) = players.single_mut() else {
+fn on_look_at_action(
+    event: On<LookAtAction>,
+    mut players: Query<(&mut CameraRig, &mut Transform), With<PlayerTag>>,
+) {
+    let Ok((mut camera_rig, mut transform)) = players.single_mut() else {
         return;
     };
     camera_rig.camera.look_at(event.target);
+    transform.rotation = camera_rig.camera.rotation;
 }
 
 fn on_voxel_edit_action(event: On<VoxelEditAction>, mut pending: ResMut<PendingWorldCommands>) {
@@ -2170,6 +2174,27 @@ mod tests {
         ecs.post_fixed_schedule.run(&mut ecs.world);
         let pose_after_rotate = ecs.render_pose();
         assert_eq!(pose_after_move.rotation, pose_after_rotate.rotation);
+    }
+
+    #[test]
+    fn test_ecs_look_at_turns_walking_direction() {
+        let mut ecs = EcsWorld::new();
+        let player_entity = spawn_test_player(&mut ecs, Vec3::new(0.0, 40.0, 0.0));
+
+        ecs.world.trigger(LookAtAction {
+            target: Vec3::new(10.0, 40.0, 0.0),
+        });
+        ecs.world
+            .resource_mut::<InputState>()
+            .pressed_keys
+            .insert(GLFW_KEY_W);
+        ecs.pre_fixed_schedule.run(&mut ecs.world);
+
+        let velocity = ecs.world.get::<Velocity>(player_entity).unwrap();
+        assert!(velocity.linear.x > 0.0);
+        assert!(velocity.linear.z.abs() < 1e-4);
+        let transform = ecs.world.get::<Transform>(player_entity).unwrap();
+        assert!(transform.rotation.y.abs() < 1e-4);
     }
 
     #[test]

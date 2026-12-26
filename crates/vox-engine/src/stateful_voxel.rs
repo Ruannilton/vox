@@ -7,6 +7,7 @@ use bevy_ecs::prelude::{
 use bevy_ecs::world::EntityRef;
 use vox_vpack::VpackEntityPrefab;
 
+use crate::flora_tickers::NativeTickerCatalog;
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::voxel_chunk_and_index;
@@ -429,7 +430,11 @@ pub fn spawn_or_hydrate_structure_entity(
                 .records
                 .remove(&(instance.structure_id, instance.anchor))
         });
-    if prefabs.is_empty() && dormant.is_none() {
+    let has_state = !prefabs.is_empty() || dormant.is_some();
+    let has_tickers = world
+        .get_resource::<NativeTickerCatalog>()
+        .is_some_and(|catalog| catalog.tracks_structure(instance.structure_id));
+    if !has_state && !has_tickers {
         return None;
     }
     let current_tick = dormant
@@ -441,17 +446,19 @@ pub fn spawn_or_hydrate_structure_entity(
                 .map_or(0, |clock| clock.tick)
         });
     let entity = world
-        .spawn((
-            StructureInstance {
-                structure_id: instance.structure_id,
-                instance_index: instance.instance_index,
-                instance_generation: instance.instance_generation,
-                rotation_yaw: instance.rotation_yaw,
-                anchor: instance.anchor,
-            },
-            LastSimulatedTick(current_tick),
-        ))
+        .spawn(StructureInstance {
+            structure_id: instance.structure_id,
+            instance_index: instance.instance_index,
+            instance_generation: instance.instance_generation,
+            rotation_yaw: instance.rotation_yaw,
+            anchor: instance.anchor,
+        })
         .id();
+    if has_state {
+        world
+            .entity_mut(entity)
+            .insert(LastSimulatedTick(current_tick));
+    }
     if !prefabs.is_empty() {
         crate::wasm_ecs_runtime::apply_prefab_components(world, entity, prefabs);
     }
@@ -474,7 +481,9 @@ pub fn dehydrate_structure_entity(world: &mut World, instance: StructureInstance
     };
     let record = capture_structure_record(world, entity);
     let _ = world.despawn(entity);
-    if let Some(mut store) = world.get_resource_mut::<DormantStructureStore>() {
+    if let Some(record) = record
+        && let Some(mut store) = world.get_resource_mut::<DormantStructureStore>()
+    {
         store
             .records
             .insert((instance.structure_id, instance.anchor), record);
@@ -568,10 +577,9 @@ pub(crate) fn capture_structure_records(
             let Some(instance) = world.get::<StructureInstance>(entity) else {
                 continue;
             };
-            records.insert(
-                (instance.structure_id, instance.anchor),
-                capture_structure_record(world, entity),
-            );
+            if let Some(record) = capture_structure_record(world, entity) {
+                records.insert((instance.structure_id, instance.anchor), record);
+            }
         }
     }
     records
@@ -759,19 +767,21 @@ fn capture_voxel_record(world: &World, entity: Entity) -> Option<DormantVoxelRec
     })
 }
 
-fn capture_structure_record(world: &World, entity: Entity) -> DormantStructureRecord {
-    let Ok(entity_ref) = world.get_entity(entity) else {
-        return DormantStructureRecord {
-            last_simulated_tick: 0,
-            dynamic_components: Vec::new(),
-        };
-    };
-    DormantStructureRecord {
-        last_simulated_tick: entity_ref
-            .get::<LastSimulatedTick>()
-            .map_or(0, |value| value.0),
-        dynamic_components: capture_dynamic_components(world, entity_ref, &[]),
+fn capture_structure_record(world: &World, entity: Entity) -> Option<DormantStructureRecord> {
+    let entity_ref = world.get_entity(entity).ok()?;
+    let dynamic_components = capture_dynamic_components(world, entity_ref, &[]);
+    let last_simulated_tick = entity_ref.get::<LastSimulatedTick>().map(|value| value.0);
+    if last_simulated_tick.is_none() && dynamic_components.is_empty() {
+        return None;
     }
+    Some(DormantStructureRecord {
+        last_simulated_tick: last_simulated_tick.unwrap_or_else(|| {
+            world
+                .get_resource::<SimulationClock>()
+                .map_or(0, |clock| clock.tick)
+        }),
+        dynamic_components,
+    })
 }
 
 fn compute_dynamic_light_flicker(
