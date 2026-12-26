@@ -73,6 +73,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `voxel_multiblock.rs`, `voxel_worker.rs`, `voxel_lod.rs`, `wfc.rs`. A geração segurava o mutex do registro, e a thread principal esperava por ele. Em `wfc.rs`, a fronteira de corredores é incremental e o orçamento de retrocessos cresce a cada tentativa: em 51 terrenos reais, a média caiu de 37,9 para 4,6 ms e o pior caso de 390 para 72 ms.
   - **Validação**: `cargo test -p vox-engine --lib voxel_multiblock` e captura Tracy com masmorras surgindo no meio do jogo, sem aumento do pior quadro em relação à `main`.
 
+- [ ] **WFC-16 — Não congelar o jogador depois de um teleporte**
+  - **Depende de**: —
+  - **Escopo**: `voxel_worker.rs`. Um chunk descarregado ainda na fila de geração não devolvia a vaga do anel do mirror (`release_ring` nunca era chamado). Sem vagas, nenhuma colisão nova chega e a física deixa o jogador parado. O defeito já existia na `main`.
+  - **Validação**: `cargo test -p vox-engine --lib voxel_worker` e, no jogo, descer uma masmorra depois de vários teleportes seguidos.
+
 ## Fase 4 — Studio
 
 - [x] **WFC-08 — Modelo, leitura, gravação e validação do projeto**

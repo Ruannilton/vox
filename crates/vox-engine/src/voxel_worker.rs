@@ -14,7 +14,7 @@ use crate::voxel_engine::{
     task_matches, unpack_chunk_coordinate,
 };
 use crate::voxel_edit::{EditChunkTarget, SubmittedEditJobMeta};
-use crate::voxel_mirror::{MirrorPageState, VoxelEditRequest};
+use crate::voxel_mirror::{MirrorManager, MirrorPageState, VoxelEditRequest};
 use crate::voxel_multiblock::{StructureCell, prepare_large_areas};
 use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
@@ -688,7 +688,7 @@ fn streaming_unload_chunk(
         state.world_revision += 1;
     }
     if record.state == ChunkState::Generating {
-        retire_generating_slot(state, coordinate, &record);
+        retire_generating_slot(shared, state, coordinate, &record);
     } else if record.state != ChunkState::Empty {
         let completed_graphics = unsafe {
             handles
@@ -708,20 +708,18 @@ fn streaming_unload_chunk(
 }
 
 fn retire_generating_slot(
+    shared: &VoxelEngineShared,
     state: &mut WorkerState,
     coordinate: ChunkCoordinate,
     record: &ChunkRecord,
 ) {
-    for bucket in &mut state.task_buckets {
-        if let Some(index) = bucket
-            .iter()
-            .position(|task| task_matches(task, coordinate, record))
-        {
-            bucket.swap_remove(index);
-            state.pending_task_count -= 1;
-            state.free_storage_slots.push(record.storage_slot_index);
-            return;
+    if let Some(discarded) = take_queued_task(&mut state.task_buckets, coordinate, record) {
+        if discarded.mirror_ring_slot >= 0 {
+            release_discarded_ring(&mut shared.mirror.write(), &discarded);
         }
+        state.pending_task_count -= 1;
+        state.free_storage_slots.push(record.storage_slot_index);
+        return;
     }
 
     for batch in &state.submitted_batches {
@@ -739,6 +737,30 @@ fn retire_generating_slot(
     }
 
     state.free_storage_slots.push(record.storage_slot_index);
+}
+
+fn take_queued_task(
+    task_buckets: &mut [Vec<GenerationTask>],
+    coordinate: ChunkCoordinate,
+    record: &ChunkRecord,
+) -> Option<GenerationTask> {
+    task_buckets.iter_mut().find_map(|bucket| {
+        let index = bucket
+            .iter()
+            .position(|task| task_matches(task, coordinate, record))?;
+        Some(bucket.swap_remove(index))
+    })
+}
+
+fn release_discarded_ring(mirror: &mut MirrorManager, discarded: &GenerationTask) {
+    let ring_slot = discarded.mirror_ring_slot;
+    mirror.release_ring(ring_slot, discarded.coordinate, discarded.generation);
+    if let Some(&page_index) = mirror.pages.get(&discarded.coordinate)
+        && mirror.pool[page_index].ring_slot == ring_slot
+    {
+        mirror.pool[page_index].ring_slot = -1;
+        mirror.pending_retry_count.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 fn worker_try_submit_full_batch(
@@ -1629,4 +1651,45 @@ fn log_empty_stats(state: &mut WorkerState) {
         state.slots_saved_total,
         state.free_storage_slots.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discarding_queued_chunks_returns_their_mirror_slots() {
+        let ring_slot_count = 4;
+        let mut mirror = MirrorManager::new(1, ring_slot_count);
+        for generation in 0..ring_slot_count * 3 {
+            let coordinate = [generation as i32, 0, 0];
+            let record = ChunkRecord {
+                storage_slot_index: 7,
+                generation,
+                state: ChunkState::Generating,
+            };
+            let page_index = mirror.acquire_page(coordinate).unwrap();
+            let ring_slot = mirror.try_reserve_ring(coordinate, generation);
+            assert!(ring_slot >= 0);
+            mirror.pool[page_index].ring_slot = ring_slot;
+            let mut task_buckets = [Vec::new(), Vec::new()];
+            task_buckets[1].push(GenerationTask {
+                coordinate,
+                storage_slot_index: record.storage_slot_index,
+                generation,
+                mirror_ring_slot: ring_slot,
+                export_only: false,
+                clear_empty: false,
+                keep_slot_if_empty: false,
+                enqueued_instant: Instant::now(),
+            });
+
+            let discarded = take_queued_task(&mut task_buckets, coordinate, &record).unwrap();
+            release_discarded_ring(&mut mirror, &discarded);
+
+            assert_eq!(mirror.pool[page_index].ring_slot, -1);
+            assert!(mirror.ring.iter().all(|entry| !entry.used));
+            mirror.release_page(coordinate);
+        }
+    }
 }
