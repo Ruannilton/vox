@@ -303,6 +303,13 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Crash dumps GPU (`gpu_crash_dump.rs`)**: breadcrumbs `VK_NV_device_diagnostic_checkpoints` por passe no Frame Graph, sonda dinâmica de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
 - **Qualidade**: isolamento total de input live durante `--replay` (`EventBus::is_replay_active()`), `--validate-surface-readback` em chunk com sólidos + ar e guarda `MIN_SAFE_TEXTURE_DIMENSION = 16` em `texture_mips.rs`/`voxel_assets.rs`.
 
+## Níveis Gráficos e Escala Interna (`lighting-quality-levels`)
+
+- **Configuração (`config.rs`)**: `RenderQualityProfile` reúne o que cada nível define. `apply_distance_limit` reduz só os valores efetivos; `requested_distances` guarda os do jogador e é o que volta ao `vox.ini`. `fit_to_memory_budget` roda depois de criar o dispositivo e antes de reservar os pools.
+- **Escala interna**: `WorldFrameInput` separa `render_extent` de `swapchain_extent`. Com as duas iguais, o grafo não tem `scene_color` nem `upscale_scene`. Trocar a escala recria os recursos de tela por `recreate_render_resources`, o mesmo caminho do redimensionamento.
+- **Memória**: o pool transiente, os alvos, o Hi-Z e os reservatórios usam alocação dedicada com prioridade alta, para o driver não os mover para fora da placa.
+- **Espera pela GPU**: `GpuContext::wait_idle` trava as filas gráfica e de compute antes de `vkDeviceWaitIdle`, porque a worker envia trabalho em paralelo.
+
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
 - `crates/vox-engine/src/wasm_runtime.rs` (`"env"`) executa exclusivamente `mod_on_generate` via `wasmtime` (`51.0`) em sandbox com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry` para geração procedural determinística. Todo comportamento de runtime de estruturas e blocos roda em `crates/vox-engine/src/wasm_ecs_runtime.rs` (`"engine"`) via `Structure*Message` e `resolve_structure_id`.
@@ -310,7 +317,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 
 ## Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)
 
-A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).
+A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), com um processo `slangc -O1` por ponto de entrada, em paralelo, valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/worldgen_<hash>_<entrada>.spv`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).
 
 
 ## Voxels Stateful e Agendamento Multi-Taxa (`stateful-voxels-ecs`)

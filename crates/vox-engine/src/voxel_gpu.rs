@@ -7,6 +7,7 @@ use tracing::info;
 use vox_vpack::{ColumnTileSample, NoiseGraphHeader, NoiseNodeOp};
 
 use crate::config::Config;
+use crate::slang_linker::WorldgenEntryPoint;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_gpu_pipelines::{create_composite_pipeline, init_pipelines_and_descriptors};
 use crate::voxel_gpu_uploads::upload_initial_assets;
@@ -136,7 +137,7 @@ pub struct VoxelGpu {
     pub descriptor_pool: vk::DescriptorPool,
     pub descriptor_set: vk::DescriptorSet,
     pub shader_module: vk::ShaderModule,
-    pub worldgen_shader_module: vk::ShaderModule,
+    pub(crate) worldgen_shader_modules: [vk::ShaderModule; WorldgenEntryPoint::ALL.len()],
     pub edit_shader_module: vk::ShaderModule,
     pub render_shader_module: vk::ShaderModule,
     pub heavy_shader_module: vk::ShaderModule,
@@ -996,7 +997,7 @@ impl VoxelGpu {
             descriptor_pool: vk::DescriptorPool::null(),
             descriptor_set: vk::DescriptorSet::null(),
             shader_module: vk::ShaderModule::null(),
-            worldgen_shader_module: vk::ShaderModule::null(),
+            worldgen_shader_modules: [vk::ShaderModule::null(); WorldgenEntryPoint::ALL.len()],
             edit_shader_module: vk::ShaderModule::null(),
             render_shader_module: vk::ShaderModule::null(),
             heavy_shader_module: vk::ShaderModule::null(),
@@ -1075,7 +1076,7 @@ impl VoxelGpu {
             config,
             swapchain_format,
             shader_dir,
-            &linked_worldgen.spirv_bytes,
+            &linked_worldgen,
             &mut voxel_gpu,
         )?;
         info!("Recursos GPU do voxel engine inicializados");
@@ -1198,9 +1199,11 @@ impl VoxelGpu {
                 &mut self.heavy_shader_module,
                 &mut self.render_shader_module,
                 &mut self.edit_shader_module,
-                &mut self.worldgen_shader_module,
                 &mut self.shader_module,
-            ] {
+            ]
+            .into_iter()
+            .chain(self.worldgen_shader_modules.iter_mut())
+            {
                 if *module != vk::ShaderModule::null() {
                     gpu.device.destroy_shader_module(*module, None);
                     *module = vk::ShaderModule::null();

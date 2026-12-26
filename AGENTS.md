@@ -54,7 +54,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/Cargo.toml`.
 
 ## Recursos, skills e documentação
-- **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_shader_object`, `EXT_memory_budget`, `KHR_compute_shader_derivatives`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
+- **Stack Rust / Vulkan 1.4 da engine**: `ash` (Vulkan 1.4, `EXT_mesh_shader`, `EXT_memory_budget`; opcionais: `EXT_memory_priority`, `EXT_pageable_device_local_memory`), `ash-window`, `vk-mem`, `winit`, `raw-window-handle`, `bevy_ecs`, `rapier3d`, `glam`, `bytemuck`, `rspirv-reflect`, `egui`, `egui-winit`, `thiserror`, `tracing`, `tracing-subscriber`, `tracy-client` (feature `tracy`).
 - **Ferramentas auxiliares e testes (mantidos nas linguagens originais)**:
   - `tools/vox_mod/` e `tools/vox_pack/` (Odin — empacotamento `.vmod` e `.vpack`).
   - `tools/vox2vmesh/` (C++ + `meshoptimizer` + `vmesh_inspect.odin`).
@@ -79,5 +79,5 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
 - **Simulações e validadores Python**: `python tools/sim/<arquivo>.py` (ex.: `assets_check.py`, `events_check.py`, `entity_light_sim.py`, `hiz_sim.py`, `mipmap_sim.py`, `lod_coarse_sim.py`, `ui_sim.py`, `render_sim.py`, `pack_sim.py`, `edit_sim.py`, `mirror_sim.py`, `biomes_sim.py`, `physics_sim.py`, `light_sim.py`).
-- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`.
+- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`).
 - **Conversor MagicaVoxel (`.vox` → `.vmesh`)**: `tools\vox2vmesh\vox2vmesh.exe` (build: `tools\vox2vmesh\build.bat`; inspeção: `vmesh_inspect.exe`).

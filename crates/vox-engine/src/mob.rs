@@ -833,6 +833,74 @@ impl DormantEntityStore {
     }
 }
 
+#[derive(Default, Debug)]
+pub(crate) struct MobChunkIndex {
+    entities_by_chunk: HashMap<ChunkCoordinate, Vec<Entity>>,
+}
+
+impl MobChunkIndex {
+    pub(crate) fn build(world: &mut World) -> Self {
+        let _zone = vox_tracy::zone_span("mob_chunk_index_build");
+        let mut index = Self::default();
+        let mut query =
+            world.query::<(Entity, &MobSpeciesId, &Transform, &MobLocomotion, &MobVitals)>();
+        for (entity, _, transform, _, _) in query.iter(world) {
+            index.insert(entity, transform.position);
+        }
+        index
+    }
+
+    pub(crate) fn track(&mut self, world: &World, entity: Entity) {
+        if world.get::<MobSpeciesId>(entity).is_some()
+            && world.get::<MobLocomotion>(entity).is_some()
+            && world.get::<MobVitals>(entity).is_some()
+            && let Some(transform) = world.get::<Transform>(entity)
+        {
+            self.insert(entity, transform.position);
+        }
+    }
+
+    pub(crate) fn hydrate_chunk(&mut self, world: &mut World, chunk: ChunkCoordinate) {
+        for entity in hydrate_mobs_in_chunk(world, chunk) {
+            self.track(world, entity);
+        }
+    }
+
+    pub(crate) fn dehydrate_chunk(&mut self, world: &mut World, chunk: ChunkCoordinate) {
+        let Some(entities) = self.entities_by_chunk.remove(&chunk) else {
+            return;
+        };
+        let mut records = Vec::with_capacity(entities.len());
+        for entity in entities {
+            let Some(record) = dormant_record(world, entity) else {
+                continue;
+            };
+            if let Some(mut reservations) = world.get_resource_mut::<VoxelReservationTable>() {
+                reservations.release_owner(entity);
+            }
+            let _ = world.despawn(entity);
+            records.push(record);
+        }
+        if records.is_empty() {
+            return;
+        }
+        world
+            .resource_mut::<DormantEntityStore>()
+            .chunks
+            .insert(chunk, records);
+    }
+
+    fn insert(&mut self, entity: Entity, position: Vec3) {
+        let entities = self
+            .entities_by_chunk
+            .entry(chunk_coordinate_from_world(position.to_array()))
+            .or_default();
+        if !entities.contains(&entity) {
+            entities.push(entity);
+        }
+    }
+}
+
 #[derive(Resource, Default, Debug)]
 pub struct MobRenderProxyBuffer {
     pub instances: Vec<MobProxyInstance>,
@@ -1040,84 +1108,27 @@ fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
     }
 }
 
-pub fn dehydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
-    let mut matching: Vec<(Entity, DormantMobRecord)> = Vec::new();
-    let mut query = world.query::<(Entity, &MobSpeciesId, &Transform, &MobLocomotion, &MobVitals)>();
-    for (entity, &MobSpeciesId(species_id), transform, locomotion, vitals) in query.iter(world) {
-        let entity_chunk = chunk_coordinate_from_world(transform.position.to_array());
-        if entity_chunk == chunk {
-            let mut dynamic_components = Vec::new();
-            if let Ok(entity_ref) = world.get_entity(entity)
-                && let Some(registry) =
-                    world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
-            {
-                for &component_id in entity_ref.archetype().components() {
-                    if let Some(reg) = registry.get_by_id(component_id)
-                        && !reg.is_native
-                        && let Ok(ptr) = entity_ref.get_by_id(component_id)
-                    {
-                        let bytes = if reg.is_zst || reg.layout.size() == 0 {
-                            Vec::new()
-                        } else {
-                            unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
-                                .to_vec()
-                        };
-                        dynamic_components.push(
-                            crate::stateful_voxel::DormantDynamicComponent {
-                                component_name: reg.name.clone(),
-                                bytes,
-                            },
-                        );
-                    }
-                }
-            }
-            matching.push((
-                entity,
-                DormantMobRecord {
-                    species_id,
-                    position: transform.position,
-                    yaw_radians: locomotion.yaw_radians,
-                    vitals: *vitals,
-                    dynamic_components,
-                },
-            ));
-        }
-    }
-    if matching.is_empty() {
-        return;
-    }
-
-    let mut records = Vec::with_capacity(matching.len());
-    for (entity, record) in matching {
-        if let Some(mut reservations) = world.get_resource_mut::<VoxelReservationTable>() {
-            reservations.release_owner(entity);
-        }
-        let _ = world.despawn(entity);
-        records.push(record);
-    }
-    world
-        .resource_mut::<DormantEntityStore>()
-        .chunks
-        .insert(chunk, records);
-}
-
-pub fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
+pub(crate) fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) -> Vec<Entity> {
     let Some(records) = world
         .resource_mut::<DormantEntityStore>()
         .chunks
         .remove(&chunk)
     else {
-        return;
+        return Vec::new();
     };
+    let mut hydrated = Vec::with_capacity(records.len());
     for record in records {
-        if let Some(entity) = spawn_mob_entity(
+        let Some(entity) = spawn_mob_entity(
             world,
             record.species_id,
             record.position,
             record.yaw_radians,
             record.vitals,
-        ) && !record.dynamic_components.is_empty()
-        {
+        ) else {
+            continue;
+        };
+        hydrated.push(entity);
+        if !record.dynamic_components.is_empty() {
             let resolved: Vec<_> = world
                 .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
                 .map(|registry| {
@@ -1148,6 +1159,7 @@ pub fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) {
             }
         }
     }
+    hydrated
 }
 
 pub(crate) fn mob_locomotion_system(
@@ -1399,6 +1411,40 @@ fn parse_species_hex_rgba(input: &str) -> Option<u32> {
     Some((r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | 0xFF00_0000)
 }
 
+fn dormant_record(world: &World, entity: Entity) -> Option<DormantMobRecord> {
+    let entity_ref = world.get_entity(entity).ok()?;
+    let &MobSpeciesId(species_id) = entity_ref.get::<MobSpeciesId>()?;
+    let transform = entity_ref.get::<Transform>()?;
+    let locomotion = entity_ref.get::<MobLocomotion>()?;
+    let vitals = *entity_ref.get::<MobVitals>()?;
+    let mut dynamic_components = Vec::new();
+    if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
+        for &component_id in entity_ref.archetype().components() {
+            if let Some(reg) = registry.get_by_id(component_id)
+                && !reg.is_native
+                && let Ok(ptr) = entity_ref.get_by_id(component_id)
+            {
+                let bytes = if reg.is_zst || reg.layout.size() == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }.to_vec()
+                };
+                dynamic_components.push(crate::stateful_voxel::DormantDynamicComponent {
+                    component_name: reg.name.clone(),
+                    bytes,
+                });
+            }
+        }
+    }
+    Some(DormantMobRecord {
+        species_id,
+        position: transform.position,
+        yaw_radians: locomotion.yaw_radians,
+        vitals,
+        dynamic_components,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1507,7 +1553,7 @@ mod tests {
             .resource_mut::<VoxelReservationTable>()
             .try_reserve([5, 3, 6], mob, 1, 30);
 
-        dehydrate_mobs_in_chunk(&mut world, [0, 0, 0]);
+        MobChunkIndex::build(&mut world).dehydrate_chunk(&mut world, [0, 0, 0]);
         assert!(world.get_entity(mob).is_err());
         assert!(world.resource::<VoxelReservationTable>().is_empty());
         assert_eq!(
@@ -1524,5 +1570,107 @@ mod tests {
         assert_eq!(restored[0].0.0, MOB_SPECIES_HERBIVORE_ID);
         assert!((restored[0].2.hunger - 0.72).abs() < 1e-5);
         assert_eq!(restored[0].2.ai_phase, 3);
+    }
+
+    fn dormancy_world() -> World {
+        let mut world = World::new();
+        world.insert_resource(MobSpeciesCatalog::default());
+        world.insert_resource(VoxelReservationTable::default());
+        world.insert_resource(DormantEntityStore::default());
+        world
+    }
+
+    fn spawn_herbivore_at(world: &mut World, position: Vec3) -> Entity {
+        spawn_mob_entity(
+            world,
+            MOB_SPECIES_HERBIVORE_ID,
+            position,
+            0.0,
+            MobVitals::default(),
+        )
+        .unwrap()
+    }
+
+    fn dormant_count(world: &World, chunk: ChunkCoordinate) -> usize {
+        world
+            .resource::<DormantEntityStore>()
+            .chunk_record_count(chunk)
+    }
+
+    fn active_mob_count(world: &mut World) -> usize {
+        world.query::<&MobSpeciesId>().iter(world).count()
+    }
+
+    #[test]
+    fn mob_batch_unload_stores_each_chunk_and_keeps_mobs_outside_the_batch() {
+        let mut world = dormancy_world();
+        let first = spawn_herbivore_at(&mut world, Vec3::new(1.5, 4.0, 1.5));
+        let second = spawn_herbivore_at(&mut world, Vec3::new(2.5, 4.0, 2.5));
+        let third = spawn_herbivore_at(&mut world, Vec3::new(40.5, 4.0, 1.5));
+        let outside = spawn_herbivore_at(&mut world, Vec3::new(-40.5, 4.0, 1.5));
+
+        let mut index = MobChunkIndex::build(&mut world);
+        index.dehydrate_chunk(&mut world, [0, 0, 0]);
+        index.dehydrate_chunk(&mut world, [5, 0, 0]);
+        index.dehydrate_chunk(&mut world, [1, 0, 0]);
+
+        for mob in [first, second, third] {
+            assert!(world.get_entity(mob).is_err());
+        }
+        assert!(world.get_entity(outside).is_ok());
+        assert_eq!(dormant_count(&world, [0, 0, 0]), 2);
+        assert_eq!(dormant_count(&world, [1, 0, 0]), 1);
+        assert_eq!(dormant_count(&world, [5, 0, 0]), 0);
+        assert_eq!(dormant_count(&world, [-2, 0, 0]), 0);
+    }
+
+    #[test]
+    fn mob_batch_load_then_unload_stores_the_hydrated_mobs_again() {
+        let mut world = dormancy_world();
+        spawn_herbivore_at(&mut world, Vec3::new(1.5, 4.0, 1.5));
+        MobChunkIndex::build(&mut world).dehydrate_chunk(&mut world, [0, 0, 0]);
+
+        let mut index = MobChunkIndex::build(&mut world);
+        index.hydrate_chunk(&mut world, [0, 0, 0]);
+        assert_eq!(active_mob_count(&mut world), 1);
+        index.dehydrate_chunk(&mut world, [0, 0, 0]);
+
+        assert_eq!(active_mob_count(&mut world), 0);
+        assert_eq!(dormant_count(&world, [0, 0, 0]), 1);
+    }
+
+    #[test]
+    fn mob_batch_unload_then_reload_restores_the_mobs() {
+        let mut world = dormancy_world();
+        spawn_herbivore_at(&mut world, Vec3::new(1.5, 4.0, 1.5));
+
+        let mut index = MobChunkIndex::build(&mut world);
+        index.dehydrate_chunk(&mut world, [0, 0, 0]);
+        index.hydrate_chunk(&mut world, [0, 0, 0]);
+
+        assert_eq!(active_mob_count(&mut world), 1);
+        assert_eq!(dormant_count(&world, [0, 0, 0]), 0);
+        index.dehydrate_chunk(&mut world, [0, 0, 0]);
+        assert_eq!(active_mob_count(&mut world), 0);
+        assert_eq!(dormant_count(&world, [0, 0, 0]), 1);
+    }
+
+    #[test]
+    fn mob_batch_index_tracks_late_spawns_and_ignores_despawned_mobs() {
+        let mut world = dormancy_world();
+        let despawned = spawn_herbivore_at(&mut world, Vec3::new(1.5, 4.0, 1.5));
+        let mut index = MobChunkIndex::build(&mut world);
+
+        world.despawn(despawned);
+        let late = spawn_herbivore_at(&mut world, Vec3::new(2.5, 4.0, 2.5));
+        index.track(&world, late);
+        index.track(&world, late);
+        let not_a_mob = world.spawn_empty().id();
+        index.track(&world, not_a_mob);
+        index.dehydrate_chunk(&mut world, [0, 0, 0]);
+
+        assert!(world.get_entity(late).is_err());
+        assert!(world.get_entity(not_a_mob).is_ok());
+        assert_eq!(dormant_count(&world, [0, 0, 0]), 1);
     }
 }

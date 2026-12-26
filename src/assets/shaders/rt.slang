@@ -239,6 +239,11 @@ float3 rt_resolve_gi_reservoir(
     return unpack_rgb9e5(res.radiance_rgb9e5) * (weight_y * cos_theta);
 }
 
+bool rt_gi_reservoir_has_samples(GiReservoir* reservoirs, int2 pixel, uint half_width) {
+    uint half_index = uint(pixel.x >> 1) + uint(pixel.y) * half_width;
+    return ((reservoirs[half_index].weight_and_meta >> 16u) & 0xFFu) != 0u;
+}
+
 void rt_denoise_image_impl(
     RWTexture2D<float4> source,
     RWTexture2D<float4> destination,
@@ -353,10 +358,13 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     uint frame_index = uint(rt_globals.viewport_and_flags.z);
     bool traced_this_frame = (((uint(pixel.x) ^ uint(pixel.y) ^ frame_index) & 1u) == 0u);
-    float3 weighted_sum = traced_this_frame
+    bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
+    bool center_contributes = traced_this_frame
+        && (!reduced || rt_gi_reservoir_has_samples(curr_reservoirs, pixel, half_width));
+    float3 weighted_sum = center_contributes
         ? rt_resolve_gi_reservoir(curr_reservoirs, pixel, half_width, center_world_pos, center_normal)
         : float3(0.0);
-    float weight_sum = traced_this_frame ? 1.0 : 0.0;
+    float weight_sum = center_contributes ? 1.0 : 0.0;
     int tap_step = traced_this_frame ? 2 : 1;
 
     [unroll]
@@ -371,6 +379,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
             if (tap_block_id != center_block_id) continue;
+            if (reduced && !rt_gi_reservoir_has_samples(curr_reservoirs, tap, half_width)) continue;
             float tap_depth = depth_image.Load(int3(tap, 0));
             float3 tap_world_pos = reconstruct_world_position(tap, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
             if (!rt_within_radius(tap_world_pos)) continue;

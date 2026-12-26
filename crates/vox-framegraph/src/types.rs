@@ -259,6 +259,7 @@ pub struct TransientPoolConfig {
     pub compute_family: u32,
     pub has_async_compute: bool,
     pub enable_buffer_device_address: bool,
+    pub memory_priority: Option<f32>,
     pub on_vram_alloc: Option<MemoryAllocCallback>,
     pub on_vram_free: Option<MemoryFreeCallback>,
 }

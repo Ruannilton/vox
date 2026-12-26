@@ -408,6 +408,7 @@ mod tests {
             graphics_family: 0,
             compute_family: 2,
             has_async_compute: false,
+            memory_priority: None,
             enable_buffer_device_address: true,
             on_vram_alloc: None,
             on_vram_free: None,
@@ -654,7 +655,101 @@ mod tests {
         let (err, blocks, unaliased, aliased) = graph.compile_with_cpu_aliasing(None);
         assert_eq!(err, CompileError::None);
         assert_eq!(blocks.len(), 2);
-        assert_eq!(unaliased, ray_bytes + hit_bytes + shadow_bytes + gi_temp_bytes);
+        assert_eq!(
+            unaliased,
+            ray_bytes + hit_bytes + shadow_bytes + gi_temp_bytes
+        );
         assert_eq!(aliased, shadow_bytes + hit_bytes);
+    }
+
+    #[test]
+    fn test_scaled_scene_blit_barriers() {
+        let mut graph = FrameGraph::begin_frame(false);
+        let mut scene_description =
+            test_image_desc(vk::Format::B8G8R8A8_SRGB, vk::ImageAspectFlags::COLOR);
+        scene_description.usage =
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
+        let scene = graph.create_image("scene_color", scene_description, 0, 0);
+        let swapchain = graph.import_image(
+            "swapchain",
+            vk::Image::null(),
+            vk::ImageView::null(),
+            vk::Format::B8G8R8A8_SRGB,
+            scene_description.extent,
+            vk::ImageAspectFlags::COLOR,
+            vk::ImageLayout::UNDEFINED,
+            1,
+            1,
+            vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        );
+
+        let composite =
+            graph.add_graphics_pass("composite", vk::Extent2D::default(), None, false, 0);
+        let scene = graph.attach_color(
+            composite,
+            scene,
+            vk::AttachmentLoadOp::CLEAR,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            false,
+        );
+        let upscale = graph.add_pass("upscale_scene", QueueType::Graphics, None, false, 0);
+        let _ = graph.read(upscale, scene, ResourceUsage::TransferSrc);
+        let swapchain = graph.write(upscale, swapchain, ResourceUsage::TransferDst);
+        let ui = graph.add_graphics_pass("ui_overlay", vk::Extent2D::default(), None, true, 0);
+        let swapchain = graph.attach_color(
+            ui,
+            swapchain,
+            vk::AttachmentLoadOp::LOAD,
+            vk::AttachmentStoreOp::STORE,
+            vk::ClearValue::default(),
+            false,
+        );
+        let present = graph.add_pass("present_transition", QueueType::Graphics, None, true, 0);
+        let _ = graph.read(present, swapchain, ResourceUsage::Present);
+
+        assert_eq!(graph.compile_with_cpu_aliasing(None).0, CompileError::None);
+        assert_eq!(graph.execution_order, vec![composite, upscale, ui, present]);
+
+        let upscale_barriers = &graph.passes[upscale.0 as usize].image_barriers;
+        assert_eq!(upscale_barriers.len(), 2);
+        let source = upscale_barriers
+            .iter()
+            .find(|barrier| barrier.new_layout == vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .unwrap();
+        assert_eq!(source.old_layout, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        assert_eq!(
+            source.src_access_mask,
+            vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+        );
+        assert_eq!(source.dst_stage_mask, vk::PipelineStageFlags2::TRANSFER);
+        assert_eq!(source.dst_access_mask, vk::AccessFlags2::TRANSFER_READ);
+        let destination = upscale_barriers
+            .iter()
+            .find(|barrier| barrier.new_layout == vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .unwrap();
+        assert_eq!(destination.old_layout, vk::ImageLayout::UNDEFINED);
+        assert_eq!(
+            destination.src_stage_mask,
+            vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+        );
+        assert_eq!(
+            destination.dst_access_mask,
+            vk::AccessFlags2::TRANSFER_WRITE
+        );
+
+        let ui_barrier = graph.passes[ui.0 as usize].image_barriers[0];
+        assert_eq!(ui_barrier.old_layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+        assert_eq!(
+            ui_barrier.new_layout,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+        );
+        assert_eq!(ui_barrier.src_stage_mask, vk::PipelineStageFlags2::TRANSFER);
+        assert_eq!(ui_barrier.src_access_mask, vk::AccessFlags2::TRANSFER_WRITE);
+        assert!(
+            ui_barrier
+                .dst_access_mask
+                .contains(vk::AccessFlags2::COLOR_ATTACHMENT_READ)
+        );
     }
 }

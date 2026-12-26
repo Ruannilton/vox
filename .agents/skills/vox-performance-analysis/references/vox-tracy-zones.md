@@ -109,6 +109,6 @@ Controlados pelas flags `TRACY_MEMORY_ENABLE` (padrão `TRACY_ENABLE`) e `TRACY_
 3. **Saturação de relight (`block_edits` / streaming)**:
    - `light_relight` alto todo frame com `light_jobs_pending` crescente e `light_jobs_selected` pinado em `lighting.max_jobs_per_frame` (32 em `vox_profiling.ini`) indica backlog de iluminação saturando a fila gráfica.
 4. **Validation layers ativas e build sem `-o:speed`**:
-   - Por padrão, `src/engine/engine_vukan.odin` ativa `VK_LAYER_KHRONOS_validation` se disponível no sistema, e `run_perf_capture.ps1` compila sem `-o:speed` (com `-define:TRACY_CALLSTACK=10`). Para isolar overhead de validation/CPU não otimizada, compare com `-DisableValidation` e/ou `-OdinOptimization speed` e registre explicitamente o modo no relatório.
+   - A engine só ativa `VK_LAYER_KHRONOS_validation` com `--validation` (que `run_perf_capture.ps1` passa, exceto com `-DisableValidation`), e `run_perf_capture.ps1` compila sem `-o:speed` (com `-define:TRACY_CALLSTACK=10`). Para isolar overhead de validation/CPU não otimizada, compare com `-DisableValidation` e/ou `-OdinOptimization speed` e registre explicitamente o modo no relatório.
 5. **Fast-exit e teardown**:
    - Sem `--full-teardown`, o app encerra com `TracingShutdown(false)` e `os.exit(0)` (BLK-39) para evitar bloqueio de 30–60 s em `vkDestroyDevice` no driver NVIDIA; o flush CPU do Tracy ocorre normalmente e preserva as zonas até o fim do replay.

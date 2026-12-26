@@ -10,6 +10,7 @@ use crate::types::{
 };
 
 const ELEMENTS_PER_GROUP: u32 = 32;
+const DEFAULT_MEMORY_PRIORITY: f32 = 0.5;
 
 pub struct UiBackend {
     device: ash::Device,
@@ -71,6 +72,7 @@ impl UiBackend {
             flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
                 | vk_mem::AllocationCreateFlags::MAPPED,
             required_flags: vk::MemoryPropertyFlags::HOST_COHERENT,
+            priority: DEFAULT_MEMORY_PRIORITY,
             ..Default::default()
         };
         let (elements_buffer, elements_allocation) =
@@ -493,6 +495,7 @@ fn create_and_upload_atlas_r8(
         .initial_layout(vk::ImageLayout::UNDEFINED);
     let image_alloc_info = vk_mem::AllocationCreateInfo {
         usage: vk_mem::MemoryUsage::Auto,
+        priority: DEFAULT_MEMORY_PRIORITY,
         ..Default::default()
     };
     let (image, image_allocation) =
@@ -515,6 +518,7 @@ fn create_and_upload_atlas_r8(
         flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
             | vk_mem::AllocationCreateFlags::MAPPED,
         required_flags: vk::MemoryPropertyFlags::HOST_COHERENT,
+        priority: DEFAULT_MEMORY_PRIORITY,
         ..Default::default()
     };
     let (staging_buffer, mut staging_allocation) =
@@ -652,6 +656,7 @@ fn create_fallback_icon_array(
         .initial_layout(vk::ImageLayout::UNDEFINED);
     let image_alloc_info = vk_mem::AllocationCreateInfo {
         usage: vk_mem::MemoryUsage::Auto,
+        priority: DEFAULT_MEMORY_PRIORITY,
         ..Default::default()
     };
     let (image, image_allocation) =
@@ -674,6 +679,7 @@ fn create_fallback_icon_array(
         flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE
             | vk_mem::AllocationCreateFlags::MAPPED,
         required_flags: vk::MemoryPropertyFlags::HOST_COHERENT,
+        priority: DEFAULT_MEMORY_PRIORITY,
         ..Default::default()
     };
     let (staging_buffer, mut staging_allocation) =
