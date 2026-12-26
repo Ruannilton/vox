@@ -277,6 +277,8 @@ Duas camadas independentes e complementares, ambas aditivas ao pipeline (nenhuma
 
 Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime) e `src/engine/tracing_gpu.odin` (GPU); com o define desligado toda a API compila para no-op e nenhuma pool de tracing é criada.
 
+**Journal de estado (`state-journal`, só em debug):** as camadas acima medem tempo; o journal registra estado. Com `--journal`, cada thread entrega cópias do que possui (ECS na principal, chunks e estruturas na worker, água na worker de fluidos, buffers da GPU depois do fence do quadro) a um escritor em thread própria, que guarda apenas as diferenças em um arquivo por sujeito. Uma sequência global ordena os registros entre arquivos, e o leitor reaplica as diferenças para mostrar valor anterior, valor novo e o estado completo em qualquer tick. Guia: `docs/obsidian/journal-de-estado.md`.
+
 
 ## Sistema Geral de Multiblocos e Estruturas (VS-34 / ADR-MB1)
 

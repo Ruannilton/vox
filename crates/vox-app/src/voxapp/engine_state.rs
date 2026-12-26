@@ -5,6 +5,8 @@ use ash::vk::{self, Format};
 use tracing::{error, info, warn};
 use vox_engine::cli::CliOptions;
 use vox_engine::config::Config;
+#[cfg(debug_assertions)]
+use vox_engine::debug::journal::vram_capture::VramCapture;
 use vox_engine::gpu_crash_dump::GpuCrashDump;
 use vox_engine::render_graph_bridge::RenderTargets;
 use vox_engine::telemetry::Telemetry;
@@ -43,6 +45,8 @@ pub(crate) struct EngineState {
     pub(crate) render_targets: RenderTargets,
     pub(crate) transient_pool: TransientResourcePool,
     pub(crate) ui_system: UiSystem,
+    #[cfg(debug_assertions)]
+    pub(crate) vram_capture: Option<VramCapture>,
 }
 
 impl EngineState {
@@ -69,6 +73,8 @@ impl EngineState {
         let swapchain = Self::init_swapchain(&window, &gpu, event_loop)?;
 
         let mut voxel_assets = Self::init_voxel_assets(&vox_app.config, &vox_app.cli, event_loop)?;
+        #[cfg(debug_assertions)]
+        vox_engine::debug::journal::record_loaded_content(&vox_app.config, &voxel_assets);
 
         if let Some(loaded_world) = vox_app.loaded_world.as_ref() {
             loaded_world.apply_seed(&mut voxel_assets.biomes.globals);
@@ -158,6 +164,9 @@ impl EngineState {
             initial_edits,
         )?;
 
+        #[cfg(debug_assertions)]
+        let vram_capture = VramCapture::create(&gpu, gpu.frames.len() as u32)?;
+
         Ok(Self {
             window,
             gpu,
@@ -174,6 +183,8 @@ impl EngineState {
             render_targets,
             transient_pool,
             ui_system,
+            #[cfg(debug_assertions)]
+            vram_capture,
         })
     }
 

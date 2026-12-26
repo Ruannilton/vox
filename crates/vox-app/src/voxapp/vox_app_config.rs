@@ -84,6 +84,19 @@ impl VoxAppConfig {
             std::process::exit(1);
         }
 
+        #[cfg(debug_assertions)]
+        if cli.journal_enabled {
+            match vox_engine::debug::journal::start(
+                &cli,
+                &config,
+                ENGINE_VERSION,
+                &paths.version_directory,
+            ) {
+                Ok(session) => tracing::info!("Journal em {}", session.directory().display()),
+                Err(err) => error!("Falha ao abrir o journal: {}", err),
+            }
+        }
+
         Self {
             cli,
             config,

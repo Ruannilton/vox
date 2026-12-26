@@ -50,6 +50,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-77 | **`mean_interval_seconds` não é tempo médio nas regras em JSON** | `flora_tickers.rs::should_fire` usa `elapsed_ticks = 1` fora do catch-up, sem considerar a chance de o voxel ser sorteado; o intervalo real fica milhares de vezes maior. Passar o tempo esperado entre visitas (domínio, amostras, período e chunks carregados) |
 | BLK-78 | **Chunk só com plantas é ignorado pelos tickers** | `is_chunk_all_air` olha a máscara de sólidos; plantas não sólidas sobre um chão que está no chunk de baixo nunca são sorteadas |
 | BLK-79 | **Tickers de estrutura exigem componente ECS** | `spawn_or_hydrate_structure_entity` não cria entidade sem prefab, então `random_tickers` em estrutura sem `components` é ignorado sem aviso |
+| BLK-80 | **`LookAt` do replay não vira o jogador** | `Camera::look_at` muda `direction`, mas não `transform.rotation` nem `camera.rotation`; depois de um `LookAt`, a tecla W anda na direção antiga. Achado com o journal de estado |
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 
@@ -67,7 +68,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-62 | **Nivelamento de lagos com mais de 32.768 células** | Plano de equilíbrio por coluna para corpos grandes, hoje recusados por tamanho |
 | BLK-64 | **Ambientes fechados claros nos níveis sem luz indireta** | Low, Medium e High aplicam a luz ambiente do céu em salas e cavernas sem abertura; reduzir com uma oclusão do céu por voxel ou chunk |
 | BLK-65 | **Granulação da luz indireta reduzida e manchas do Surface Cache** | Em sala fechada com luz indireta, `gi_quality = reduced` mostra granulação e `surface_cache` mostra manchas |
-| BLK-63 | **Corrida em `realloc` no rastreio de RAM** | `TracingGlobalAllocator::realloc` registra a troca depois de liberar o ponteiro antigo, o que pode gerar `untracked_frees = 1` |
 
 *As Etapas 1 (`mob-ai-core`), 2 (`mob-visual-pipeline`) e 3 (`mob-hybrid-animation` — animação híbrida TRS + stop-motion 3D, ponte IA→Animação, listagem e reprodução de animações + texturas Blockbench 5.0 no `Vox Mod Studio` e ABI WASM) de mobs foram concluídas e validadas em `docs/obsidian/especificacoes/mob-ai-core/`, `docs/obsidian/especificacoes/mob-visual-pipeline/` e `docs/obsidian/especificacoes/mob-hybrid-animation/`.*
 

@@ -38,7 +38,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 
 - **Planejamento de feature (`plan.md` + `tasks.md`)**: subagente com o **modelo forte**; cada feature é um diretório em `docs/especificacoes/<slug>/` contendo apenas `plan.md` (modelo `docs/modelos/modelo-plan.md`) e `tasks.md` (modelo `docs/modelos/modelo-tasks.md`), com somente o conteúdo necessário para implementar e validar cada task.
 - **Desenvolvimento (implementação)**: subagente coder com o **modelo rápido**, executando as tasks de `docs/especificacoes/<slug>/tasks.md`.
-- **Debug**: subagente coder com o **modelo rápido**.
+- **Debug**: subagente coder com o **modelo rápido**. Em bug de estado do jogo (mundo, água, mobs, jogador, estruturas), reproduzir com replay e `--journal` antes de supor a causa (skill `vox-debug-journal`).
 - **Escalonamento**: escalar para o **modelo forte** quando o subagente estiver travado.
 - **Shaders**: mudança de shader Slang → escrever/estender simulação Python em `tools/sim/` antes de integrar e validar os `.spv` compilados com `spirv-val --target-env vulkan1.4` (e reflexão `rspirv-reflect` no Frame Graph).
 - **Pendências no código**: quando houver integração pendente, marcar com `TODO(BLK-XX)` ou `TODO(<slug>)` referenciando o backlog/feature correspondente.
@@ -49,7 +49,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - Só marcar task como `[x]` com validação reproduzível executada.
 - **Instrumentação e performance (Tracy)**:
   - Toda feature/etapa implementada deve ser instrumentada com zones Tracy (CPU e, quando aplicável, GPU) via crate oficial `tracy-client` (`--features tracy`, com `manual-lifetime` e `delayed-init` — nunca inicializar antes do Vulkan), além de paridade de memória (regra 14).
-  - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/` e `log.txt` (`debug_paths.rs`).
+  - Todos os arquivos de debug, telemetria, gravações e capturas ficam em `./bin/debug/<version>/`, nas subpastas `tracy/`, `events/`, `telemetry/`, `journal/` e `log.txt` (`debug_paths.rs`).
   - Ao finalizar cada implementação: rodar captura Tracy (via skill `vox-performance-analysis` / `vox perf`, ou `vox tracy` + `tools/tracy/tracy-capture.exe`), salvar em `bin/debug/<version>/tracy/<nome>.tracy`, validar `0 VUIDs` (incluindo `SYNCHRONIZATION_VALIDATION`) e `untracked_frees=0` (`--full-teardown` quando aplicável), e despachar um subagente coder (**modelo rápido**) para comparar a performance com a versão anterior.
 - **Commit**: ao fim de uma feature ou marco, realizar o commit referenciando o identificador na mensagem (`<slug> — ...` ou `<PREFIX>-XX — ...`). O hook `tools/git-hooks/pre-commit` automatiza o versionamento em `crates/vox-app/Cargo.toml`.
 
@@ -65,6 +65,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox-performance-analysis`: captura headless automatizada com Tracy (`vox_profiling.ini` + `benchmark_replay.jsonl`) e extração de CSVs/métricas por fase.
   - `vox-debug-api`: consulta o jogo aberto em build de debug (chunks, blocos, estruturas, jogador, mobs, configuração) e espera por condições em testes.
   - `tracy-docs`: consulta sob demanda à documentação oficial do Tracy em `docs/tracy/`.
+  - `vox-debug-journal`: gravar e ler o journal de estado (o que mudou, quando, em que ordem e por qual causa). Usar ao investigar bugs de estado do jogo, com replay.
 
 ## Comandos
 - **Estado do trabalho entre ferramentas**: `python tools/agent_sync/status.py`.
@@ -76,11 +77,12 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods).
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
   - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
+  - `vox journal list|text|timeline|state <pasta> [filtros]`: converte para texto uma gravação feita com `vox run --journal` (guia: `docs/obsidian/journal-de-estado.md`).
   - `vox clean [--days <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e caches incrementais sem uso há 7 dias) e pergunta antes de apagar. `--yes` só com autorização do Ruan.
   - `run`, `tracy` e `build` aceitam `--release` e `--shader-debug` (ou `VOX_SHADER_DEBUG=1`).
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
 - **Simulações e validadores Python**: `python tools/sim/<arquivo>.py` (ex.: `assets_check.py`, `events_check.py`, `entity_light_sim.py`, `hiz_sim.py`, `mipmap_sim.py`, `lod_coarse_sim.py`, `ui_sim.py`, `render_sim.py`, `pack_sim.py`, `edit_sim.py`, `mirror_sim.py`, `biomes_sim.py`, `physics_sim.py`, `light_sim.py`).
-- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--pack <arquivo.vpack>`, `--save <pasta do mundo>` (abre e grava um mundo salvo; não combina com `--replay`), `--check-content` (confere configuração e conteúdo sem abrir janela), `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`), `--debug-api-port <porta>` e `--no-debug-api` (só na build de debug).
+- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--pack <arquivo.vpack>`, `--save <pasta do mundo>` (abre e grava um mundo salvo; não combina com `--replay`), `--check-content` (confere configuração e conteúdo sem abrir janela), `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`), e só na build de debug `--debug-api-port <porta>`, `--no-debug-api`, `--journal`, `--journal-dir <pasta>`, `--journal-vram-mib <n>` (0 desliga a VRAM).
 - **Consultar o jogo aberto (build de debug)**: `http://127.0.0.1:8690/` lista as rotas de leitura (chunks, bloco por posição, estruturas, jogador, mobs, configuração). Usar a skill `vox-debug-api`; guia em `docs/obsidian/api-de-debug.md`.
 - **Conversor MagicaVoxel (`.vox` → `.vmesh`)**: `tools\vox2vmesh\vox2vmesh.exe` (build: `tools\vox2vmesh\build.bat`; inspeção: `vmesh_inspect.exe`).

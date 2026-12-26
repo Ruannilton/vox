@@ -593,6 +593,8 @@ impl EcsWorld {
 
         let mut actions = FrameEventActions::default();
         for event in drained {
+            #[cfg(debug_assertions)]
+            crate::debug::journal::ecs_capture::record_input_event(&event);
             match (event.event_type, event.payload) {
                 (EventType::CloseRequested, _) => {
                     actions.should_exit = true;
@@ -854,6 +856,8 @@ impl EcsWorld {
                 MobChunkIndex::default()
             };
             for event in lifecycle_events {
+                #[cfg(debug_assertions)]
+                crate::debug::journal::ecs_capture::record_lifecycle_event(&event);
                 match event {
                     WorldLifecycleEvent::VoxelEdited {
                         world_voxel,
@@ -1055,6 +1059,8 @@ impl EcsWorld {
                     clock.advance_tick();
                     clock.tick
                 };
+                #[cfg(debug_assertions)]
+                crate::debug::journal::set_current_tick(current_tick);
                 {
                     let mut frame_ctx = self.world.resource_mut::<WasmFrameContext>();
                     frame_ctx.dt = frame_delta_seconds;
@@ -1064,6 +1070,8 @@ impl EcsWorld {
                 }
                 self.step_player_character_controller(fixed_dt, voxel_engine);
                 self.fixed_schedule.run(&mut self.world);
+                #[cfg(debug_assertions)]
+                crate::debug::journal::ecs_capture::capture_fixed_tick(&mut self.world);
             }
         } else if rebuilt_chunks > 0 {
             let _ = self.world.resource_mut::<PhysicsWorld>().step(0.0);

@@ -8,6 +8,7 @@ param(
     [string]$BuildProfile = "dev",
     [switch]$KillExisting,
     [switch]$ShaderDebug,
+    [switch]$Journal,
     [int]$TimeoutSeconds = 90
 )
 
@@ -200,6 +201,9 @@ try {
     )
     if (-not $DisableValidation) {
         $applicationArguments += "--validation"
+    }
+    if ($Journal) {
+        $applicationArguments += "--journal"
     }
     Write-Output "[PERF] Executando vox_tracy.exe com --config $resolvedConfigPath --replay $resolvedReplayPath..."
     $applicationProcess = Start-Process -FilePath $voxTracyExecutable `

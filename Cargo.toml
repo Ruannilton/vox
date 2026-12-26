@@ -10,6 +10,7 @@ members = [
     "crates/vox-launcher-core",
     "crates/vox-tracy",
     "crates/vox-framegraph",
+    "crates/vox-journal",
     "crates/vox-ui",
     "crates/vox-engine",
     "crates/vox-app",
@@ -66,12 +67,16 @@ proc-macro2 = "1"
 vox-tracy = { path = "crates/vox-tracy" }
 vox-framegraph = { path = "crates/vox-framegraph" }
 vox-ui = { path = "crates/vox-ui" }
+vox-journal = { path = "crates/vox-journal" }
 vox-engine = { path = "crates/vox-engine" }
 
 [profile.dev]
 opt-level = 1
 
 [profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.vox-journal]
 opt-level = 3
 
 [profile.release]

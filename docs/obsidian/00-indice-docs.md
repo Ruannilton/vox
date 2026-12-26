@@ -48,6 +48,7 @@ Documentação de aprendizado: para quem nunca teve contato com o projeto. Três
 
 ### Guias de depuração
 - [[api-de-debug|API de consulta em debug]] — perguntar ao jogo aberto sobre chunks, blocos, árvores, jogador e configuração.
+- [[journal-de-estado|Journal de estado]] — gravar toda mudança de estado do jogo em debug e ler depois com `vox journal`.
 
 ## Como ler na primeira vez
 

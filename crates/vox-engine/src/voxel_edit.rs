@@ -229,6 +229,10 @@ impl EditManager {
         if self.ring_counts[frame_slot].edit_count > 0 || self.staged_edits.is_empty() {
             return 0;
         }
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::mark_changed_slots(
+            self.staged_jobs.iter().map(|job| job.storage_slot_index),
+        );
         let job_count = self.staged_jobs.len() as u32;
         let edit_count = self.staged_edits.len() as u32;
         let job_base = frame_slot * MAX_EDIT_JOBS_PER_FLUSH;

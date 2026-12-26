@@ -156,6 +156,8 @@ impl VoxApp {
         self.events.flush();
 
         let Some(engine_state) = self.engine_state.as_mut() else {
+            #[cfg(debug_assertions)]
+            vox_engine::debug::journal::finish();
             return;
         };
 
@@ -210,15 +212,29 @@ impl VoxApp {
             eprintln!("[ERROR] Falha ao gravar o mundo ao sair: {}", message);
             self.failed = true;
         }
+        #[cfg(debug_assertions)]
+        vox_engine::debug::journal::capture_final_state(&mut self.ecs.world);
 
         self.ecs.destroy_player(voxel_engine);
         self.ecs.shutdown_wasm_mods();
 
         voxel_engine.stop_workers();
         let _ = voxel_engine;
+        #[cfg(debug_assertions)]
+        {
+            if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
+                let _ = gpu.wait_idle();
+                vram_capture.collect_all(gpu, self.frame_index);
+            }
+            vox_engine::debug::journal::finish();
+        }
 
         if self.cli.full_teardown {
             let _ = gpu.wait_idle();
+            #[cfg(debug_assertions)]
+            if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
+                vram_capture.destroy(gpu);
+            }
             telemetry.destroy(gpu);
             engine_state.voxel_surface_cache.destroy(gpu);
             voxel_rt.destroy(gpu);
@@ -331,6 +347,10 @@ impl VoxApp {
             }
         }
         telemetry.collect_graphics(gpu, self.frame_index);
+        #[cfg(debug_assertions)]
+        if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
+            vram_capture.collect(gpu, self.frame_index);
+        }
         let (generate_us, pack_us) = voxel_engine.last_compute_times_us();
         telemetry.set_compute_times_us(generate_us, pack_us);
         telemetry.service(
@@ -1325,6 +1345,10 @@ impl VoxApp {
             return;
         }
         telemetry.timestamp_end(&gpu.device, frame.command_buffer, self.frame_index, 1);
+        #[cfg(debug_assertions)]
+        if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
+            vram_capture.record(gpu, frame.command_buffer, self.frame_index);
+        }
 
         unsafe {
             if let Err(err) = gpu.device.end_command_buffer(frame.command_buffer) {

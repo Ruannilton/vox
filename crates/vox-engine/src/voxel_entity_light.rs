@@ -66,12 +66,21 @@ impl EntityLightFrameBuffers {
             (MAX_ENTITY_LIGHT_GRID_INDICES as u64) * (size_of::<u32>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
-        Ok(Self {
+        let buffers = Self {
             instances,
             id_table,
             grid_headers,
             grid_indices,
-        })
+        };
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::name_buffers!(
+            buffers;
+            instances,
+            id_table,
+            grid_headers,
+            grid_indices,
+        );
+        Ok(buffers)
     }
 
     fn destroy(&mut self, gpu: &GpuContext) {

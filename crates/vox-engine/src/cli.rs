@@ -21,6 +21,12 @@ pub struct CliOptions {
     pub check_content: bool,
     pub save_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
+    pub journal_enabled: bool,
+    #[cfg(debug_assertions)]
+    pub journal_directory: Option<PathBuf>,
+    #[cfg(debug_assertions)]
+    pub journal_vram_mib: Option<u64>,
+    #[cfg(debug_assertions)]
     pub debug_api_enabled: bool,
     #[cfg(debug_assertions)]
     pub debug_api_port: u16,
@@ -43,6 +49,12 @@ impl Default for CliOptions {
             check_content: false,
             save_path: None,
             #[cfg(debug_assertions)]
+            journal_enabled: false,
+            #[cfg(debug_assertions)]
+            journal_directory: None,
+            #[cfg(debug_assertions)]
+            journal_vram_mib: None,
+            #[cfg(debug_assertions)]
             debug_api_enabled: true,
             #[cfg(debug_assertions)]
             debug_api_port: DEFAULT_DEBUG_API_PORT,
@@ -58,6 +70,9 @@ pub enum CliError {
         "Flags --save e --replay não podem ser usadas juntas: a repetição alteraria o mundo salvo"
     )]
     SaveWithReplay,
+    #[cfg(debug_assertions)]
+    #[error("Flag {flag} exige um numero inteiro nao negativo")]
+    InvalidNumberArgument { flag: &'static str },
     #[cfg(debug_assertions)]
     #[error("Flag --debug-api-port exige uma porta entre 1 e 65535")]
     InvalidDebugApiPort,
@@ -132,6 +147,31 @@ impl CliOptions {
                         .get(index)
                         .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
                     options.pack_path_override = Some(PathBuf::from(value));
+                }
+                #[cfg(debug_assertions)]
+                "--journal" => {
+                    options.journal_enabled = true;
+                }
+                #[cfg(debug_assertions)]
+                "--journal-dir" => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or(CliError::MissingPathArgument {
+                        flag: "--journal-dir",
+                    })?;
+                    options.journal_directory = Some(PathBuf::from(value));
+                    options.journal_enabled = true;
+                }
+                #[cfg(debug_assertions)]
+                "--journal-vram-mib" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .ok_or(CliError::InvalidNumberArgument {
+                            flag: "--journal-vram-mib",
+                        })?;
+                    options.journal_vram_mib = Some(value);
+                    options.journal_enabled = true;
                 }
                 #[cfg(debug_assertions)]
                 "--debug-api-port" => {
@@ -251,6 +291,53 @@ mod tests {
                 Err(CliError::SaveWithReplay)
             );
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn journal_flags_enable_the_journal() {
+        let plain = CliOptions::parse_from_args(vec!["--journal".to_owned()]).expect("parse");
+        assert!(plain.journal_enabled);
+        assert_eq!(plain.journal_directory, None);
+        assert_eq!(plain.journal_vram_mib, None);
+
+        let directory =
+            CliOptions::parse_from_args(["--journal-dir", "saida"].into_iter().map(String::from))
+                .expect("parse");
+        assert!(directory.journal_enabled);
+        assert_eq!(directory.journal_directory, Some(PathBuf::from("saida")));
+
+        let budget =
+            CliOptions::parse_from_args(["--journal-vram-mib", "0"].into_iter().map(String::from))
+                .expect("parse");
+        assert!(budget.journal_enabled);
+        assert_eq!(budget.journal_vram_mib, Some(0));
+        assert!(!CliOptions::default().journal_enabled);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn journal_flags_reject_bad_values() {
+        let missing = CliOptions::parse_from_args(vec!["--journal-dir".to_owned()])
+            .expect_err("esperado erro");
+        assert_eq!(
+            missing,
+            CliError::MissingPathArgument {
+                flag: "--journal-dir"
+            }
+        );
+        let invalid = CliOptions::parse_from_args(
+            ["--journal-vram-mib", "muito"]
+                .into_iter()
+                .map(String::from),
+        )
+        .expect_err("esperado erro");
+        assert_eq!(
+            invalid,
+            CliError::InvalidNumberArgument {
+                flag: "--journal-vram-mib"
+            }
+        );
     }
 
     #[cfg(debug_assertions)]

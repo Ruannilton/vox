@@ -101,7 +101,7 @@ impl HiZRejectedFrameBuffers {
             heavy_items.device_address(gpu),
         ];
 
-        Ok(Self {
+        let buffers = Self {
             full_chunks,
             full_bricks,
             coarse_chunks,
@@ -109,7 +109,18 @@ impl HiZRejectedFrameBuffers {
             heavy_chunks,
             heavy_items,
             addresses,
-        })
+        };
+        #[cfg(debug_assertions)]
+        crate::debug::journal::vram_capture::name_buffers!(
+            buffers;
+            full_chunks,
+            full_bricks,
+            coarse_chunks,
+            coarse_regions,
+            heavy_chunks,
+            heavy_items,
+        );
+        Ok(buffers)
     }
 
     fn destroy(&mut self, gpu: &GpuContext) {
