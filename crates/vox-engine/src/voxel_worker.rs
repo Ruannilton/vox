@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -20,8 +21,10 @@ use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
+use crate::voxel_vegetation::{ChunkVegetation, VegetationManager, WaitingChunk};
 use crate::world_save::collect_voxel_capture;
 
+const VEGETATION_APPLY_BUDGET_MS: f64 = 1.5;
 const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
 const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
 const COMPUTE_QUERY_COLUMNS_END: u32 = 1;
@@ -189,14 +192,26 @@ pub(crate) fn worker_thread_process(
             || !state.streaming_cursor.pending_unload.is_empty()
             || (state.streaming_cursor.position < state.streaming_cursor.offsets.len()
                 && !state.free_storage_slots.is_empty());
-        if submitted_full || full_cursor_active || state.coarse_lod.has_work(camera_chunk) {
+        let vegetation_has_work = state
+            .vegetation
+            .as_ref()
+            .is_some_and(VegetationManager::has_work);
+        if submitted_full
+            || full_cursor_active
+            || vegetation_has_work
+            || state.coarse_lod.has_work(camera_chunk)
+        {
             continue;
         }
         let has_full_in_flight = !state.submitted_batches.is_empty()
             || !state.retiring_compute_slots.is_empty()
             || !state.retiring_slots.is_empty();
         let has_coarse_in_flight = state.coarse_lod.has_in_flight_batches();
-        if has_full_in_flight {
+        let has_vegetation_in_flight = state
+            .vegetation
+            .as_ref()
+            .is_some_and(VegetationManager::has_in_flight);
+        if has_full_in_flight || has_vegetation_in_flight {
             worker_wait_for_work(&shared, Duration::from_millis(1), false, &state);
         } else if has_coarse_in_flight {
             worker_wait_for_work(&shared, Duration::from_millis(4), false, &state);
@@ -221,6 +236,9 @@ pub(crate) fn worker_thread_process(
     #[cfg(debug_assertions)]
     journal_capture.capture_final(&shared, &state);
     state.coarse_lod.wait_all_in_flight(&handles);
+    if let Some(vegetation) = &state.vegetation {
+        vegetation.wait_all_in_flight();
+    }
     compute_telemetry.destroy(&handles.gpu.device);
 }
 
@@ -284,6 +302,13 @@ fn worker_service_frame(
         streaming_cursor_advance(shared, handles, state, camera_chunk);
     }
 
+    if let Some(vegetation) = &mut state.vegetation {
+        vegetation.update(&shared.multiblock, camera_chunk);
+        for coordinate in vegetation.take_dirty_coarse() {
+            state.coarse_lod.mark_dirty(coordinate);
+        }
+    }
+
     {
         let _zone = vox_tracy::zone_span("mirror_service");
         #[cfg(debug_assertions)]
@@ -305,6 +330,7 @@ fn worker_service_frame(
         drain_physics_mirror_requests(shared, state);
     }
 
+    apply_ready_vegetation(shared, state);
     edit_service(shared, handles, state);
 
     if state.coarse_lod.should_update(handles, camera_chunk) {
@@ -315,6 +341,7 @@ fn worker_service_frame(
             frame_value,
             camera_chunk,
             &state.world_edits,
+            state.vegetation.as_mut(),
         );
     }
 
@@ -901,10 +928,12 @@ fn worker_try_submit_full_batch(
     }
 
     prepare_large_areas(&shared.multiblock, &batch_chunk_coords);
+    let batch_vegetation = claim_batch_vegetation(state, &claimed_tasks);
     let stamp_job_count = shared.multiblock.lock().build_full_batch_stamps(
         ring_index,
         state.config.chunks_per_batch as usize,
         &claimed_tasks,
+        &batch_vegetation,
         handles.full_stamp_jobs_ptr,
         handles.full_stamp_edits_ptr,
         &state.world_edits,
@@ -1460,6 +1489,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     };
     let mut rejected_items: Vec<(ChunkCoordinate, VoxelEditRequest)> = Vec::new();
     let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32, u8)> = Vec::new();
+    let mut staged_vegetation: Vec<(ChunkCoordinate, [i32; 3], u32)> = Vec::new();
     let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
     let mut applied_chunks: Vec<ChunkCoordinate> = Vec::new();
     {
@@ -1486,12 +1516,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             },
             |meta, packed_edit| {
                 let coord = meta.coordinate;
-                let voxel_index = packed_edit & 0x7FFF;
-                let world_voxel = [
-                    coord[0] * CHUNK_SIZE + (voxel_index & 31) as i32,
-                    coord[1] * CHUNK_SIZE + (voxel_index >> 10) as i32,
-                    coord[2] * CHUNK_SIZE + ((voxel_index >> 5) & 31) as i32,
-                ];
+                let world_voxel = edited_world_voxel(coord, packed_edit);
                 rejected_items.push((
                     coord,
                     VoxelEditRequest {
@@ -1527,19 +1552,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
         }
         if edit.flush_due() {
             let dirty = edit.stage_flush(
-                |coord| match state.active_chunks.get(&coord) {
-                    Some(rec)
-                        if rec.state == ChunkState::Cached
-                            || rec.state == ChunkState::Renderable =>
-                    {
-                        EditChunkTarget::Ready {
-                            storage_slot_index: rec.storage_slot_index,
-                            generation: rec.generation,
-                        }
-                    }
-                    Some(rec) if rec.state == ChunkState::Empty => EditChunkTarget::Empty,
-                    _ => EditChunkTarget::Unavailable,
-                },
+                |coordinate| edit_chunk_target(&state.active_chunks, coordinate),
                 |chunk, world_voxel, block_id, cause| {
                     staged_mirror_updates.push((chunk, world_voxel, block_id, cause));
                 },
@@ -1547,6 +1560,28 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             if !dirty.is_empty() {
                 for coord in dirty {
                     state.coarse_lod.mark_dirty(coord);
+                }
+                state.world_revision += 1;
+            }
+            let vegetation_dirty = edit.stage_vegetation(
+                |coordinate| edit_chunk_target(&state.active_chunks, coordinate),
+                |coordinate, voxel_index| {
+                    state
+                        .world_edits
+                        .chunk(coordinate)
+                        .is_some_and(|edits| edits.block(voxel_index).is_some())
+                },
+                |coordinate, packed_edit| {
+                    staged_vegetation.push((
+                        coordinate,
+                        edited_world_voxel(coordinate, packed_edit),
+                        packed_edit >> 16,
+                    ));
+                },
+            );
+            if !vegetation_dirty.is_empty() {
+                for coordinate in vegetation_dirty {
+                    state.coarse_lod.mark_dirty(coordinate);
                 }
                 state.world_revision += 1;
             }
@@ -1558,8 +1593,22 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     #[cfg(debug_assertions)]
     crate::debug::journal::world_capture::record_rejected_edits(&rejected_items);
 
-    if !staged_mirror_updates.is_empty() || !rejected_items.is_empty() {
+    if !staged_mirror_updates.is_empty()
+        || !staged_vegetation.is_empty()
+        || !rejected_items.is_empty()
+    {
         let mut mirror = shared.mirror.write();
+        for (chunk, world_voxel, block_id) in staged_vegetation {
+            mirror.journal_apply(chunk, world_voxel, block_id, &shared.solid_table);
+            let is_solid = shared
+                .solid_table
+                .get(block_id as usize)
+                .copied()
+                .unwrap_or(false);
+            shared
+                .fluid_bridge
+                .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+        }
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
             let old_block_id = mirror
@@ -1608,6 +1657,159 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     }
 }
 
+fn edit_chunk_target(
+    active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
+    coordinate: ChunkCoordinate,
+) -> EditChunkTarget {
+    match active_chunks.get(&coordinate) {
+        Some(record)
+            if record.state == ChunkState::Cached || record.state == ChunkState::Renderable =>
+        {
+            EditChunkTarget::Ready {
+                storage_slot_index: record.storage_slot_index,
+                generation: record.generation,
+            }
+        }
+        Some(record) if record.state == ChunkState::Empty => EditChunkTarget::Empty,
+        _ => EditChunkTarget::Unavailable,
+    }
+}
+
+fn edited_world_voxel(coordinate: ChunkCoordinate, packed_edit: u32) -> [i32; 3] {
+    let voxel_index = packed_edit & 0x7FFF;
+    [
+        coordinate[0] * CHUNK_SIZE + (voxel_index & 31) as i32,
+        coordinate[1] * CHUNK_SIZE + (voxel_index >> 10) as i32,
+        coordinate[2] * CHUNK_SIZE + ((voxel_index >> 5) & 31) as i32,
+    ]
+}
+
+fn claim_batch_vegetation(
+    state: &mut WorkerState,
+    tasks: &[GenerationTask],
+) -> Vec<Option<ChunkVegetation>> {
+    let Some(vegetation) = &mut state.vegetation else {
+        return Vec::new();
+    };
+    tasks
+        .iter()
+        .map(|task| {
+            let chunk_vegetation = if task.clear_empty {
+                None
+            } else {
+                vegetation.chunk_vegetation(task.coordinate)
+            };
+            if chunk_vegetation.is_none() && !task.export_only {
+                vegetation.wait_for_chunk(WaitingChunk {
+                    coordinate: task.coordinate,
+                    generation: task.generation,
+                });
+            }
+            chunk_vegetation
+        })
+        .collect()
+}
+
+fn apply_ready_vegetation(shared: &VoxelEngineShared, state: &mut WorkerState) {
+    let Some(ready_chunks) = state
+        .vegetation
+        .as_mut()
+        .map(VegetationManager::take_ready_chunks)
+        .filter(|chunks| !chunks.is_empty())
+    else {
+        return;
+    };
+    let _zone = vox_tracy::zone_span("vegetation_apply");
+    let mut postponed = Vec::new();
+    let start = Instant::now();
+    for chunk in ready_chunks {
+        let Some(&record) = state
+            .active_chunks
+            .get(&chunk.coordinate)
+            .filter(|record| record.generation == chunk.generation)
+        else {
+            continue;
+        };
+        if record.state == ChunkState::Generating
+            || start.elapsed().as_secs_f64() * 1000.0 >= VEGETATION_APPLY_BUDGET_MS
+        {
+            postponed.push(chunk);
+            continue;
+        }
+        let Some(chunk_vegetation) = state
+            .vegetation
+            .as_mut()
+            .and_then(|vegetation| vegetation.chunk_vegetation(chunk.coordinate))
+        else {
+            continue;
+        };
+        let vegetation_edits = shared.multiblock.lock().compose_vegetation_edits(
+            chunk.coordinate,
+            &chunk_vegetation,
+            &state.world_edits,
+        );
+        if vegetation_edits.is_empty() {
+            continue;
+        }
+        if record.state != ChunkState::Empty {
+            shared.edit.lock().enqueue_vegetation(
+                chunk.coordinate,
+                chunk.generation,
+                vegetation_edits,
+            );
+        } else if !regenerate_empty_chunk(shared, state, chunk.coordinate) {
+            postponed.push(chunk);
+        }
+    }
+    if let Some(vegetation) = &mut state.vegetation {
+        vegetation.return_ready_chunks(postponed);
+    }
+}
+
+fn regenerate_empty_chunk(
+    shared: &VoxelEngineShared,
+    state: &mut WorkerState,
+    coordinate: ChunkCoordinate,
+) -> bool {
+    let Some(record) = queue_empty_chunk(state, coordinate, false) else {
+        return false;
+    };
+    let mut mirror = shared.mirror.write();
+    if let Some(&page_index) = mirror.pages.get(&coordinate) {
+        mirror.pool[page_index].state = MirrorPageState::PendingReadback;
+        attach_or_schedule_mirror(&mut mirror, state, &shared.solid_table, coordinate, record);
+    }
+    true
+}
+
+fn queue_empty_chunk(
+    state: &mut WorkerState,
+    coordinate: ChunkCoordinate,
+    clear_empty: bool,
+) -> Option<ChunkRecord> {
+    let slot = state.free_storage_slots.pop()?;
+    state.slot_generations[slot as usize] = state.slot_generations[slot as usize].wrapping_add(1);
+    let record = ChunkRecord {
+        state: ChunkState::Generating,
+        storage_slot_index: slot,
+        generation: state.slot_generations[slot as usize],
+    };
+    state.active_chunks.insert(coordinate, record);
+    state.empty_chunks_active = state.empty_chunks_active.saturating_sub(1);
+    state.task_buckets[0].push(GenerationTask {
+        coordinate,
+        storage_slot_index: slot,
+        generation: record.generation,
+        mirror_ring_slot: -1,
+        export_only: false,
+        clear_empty,
+        keep_slot_if_empty: clear_empty,
+        enqueued_instant: Instant::now(),
+    });
+    state.pending_task_count += 1;
+    Some(record)
+}
+
 fn materialize_pending_empty_chunks(
     state: &mut WorkerState,
     edit: &mut crate::voxel_edit::EditManager,
@@ -1629,29 +1831,9 @@ fn materialize_pending_empty_chunks(
     }
     let _zone = vox_tracy::zone_span("edit_empty_materialize");
     for coord in coords_to_materialize {
-        let Some(slot) = state.free_storage_slots.pop() else {
+        if queue_empty_chunk(state, coord, true).is_none() {
             break;
-        };
-        state.slot_generations[slot as usize] =
-            state.slot_generations[slot as usize].wrapping_add(1);
-        let generation = state.slot_generations[slot as usize];
-        if let Some(record) = state.active_chunks.get_mut(&coord) {
-            record.state = ChunkState::Generating;
-            record.storage_slot_index = slot;
-            record.generation = generation;
         }
-        state.empty_chunks_active = state.empty_chunks_active.saturating_sub(1);
-        state.task_buckets[0].push(GenerationTask {
-            coordinate: coord,
-            storage_slot_index: slot,
-            generation,
-            mirror_ring_slot: -1,
-            export_only: false,
-            clear_empty: true,
-            keep_slot_if_empty: true,
-            enqueued_instant: Instant::now(),
-        });
-        state.pending_task_count += 1;
     }
 }
 

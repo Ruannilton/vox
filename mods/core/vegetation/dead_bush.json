@@ -1,0 +1,23 @@
+{
+  "name": "dead_bush",
+  "block": "dead_bush",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "deserto"
+  ],
+  "density": 0.012,
+  "soil": [
+    "sand"
+  ],
+  "spacing": 4,
+  "water_distance": {
+    "min": 12
+  },
+  "group": {
+    "radius": 22,
+    "distance": 70,
+    "outside": 0.2
+  }
+}

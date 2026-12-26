@@ -1,0 +1,21 @@
+{
+  "name": "oxeye_daisy",
+  "block": "oxeye_daisy",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies 2"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 12,
+    "distance": 110,
+    "outside": 0.0
+  }
+}

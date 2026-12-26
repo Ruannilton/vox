@@ -67,7 +67,7 @@ pub use vox_vpack::{
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BlockBehaviorDefinition,
 };
 
-pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 51;
+pub const DESCRIPTOR_SET_BINDING_COUNT: usize = 52;
 pub const PUSH_CONSTANTS_SIZE: u32 = 96;
 
 pub const FRAME_PUSH_DESCRIPTOR_BINDING_COUNT: usize = 16;
@@ -794,7 +794,7 @@ mod tests {
         assert_eq!(size_of::<MeshTemplate>(), 32);
         assert_eq!(size_of::<VisibleChunk>(), 48);
         assert_eq!(size_of::<EditChunkJob>(), 16);
-        assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 51);
+        assert_eq!(DESCRIPTOR_SET_BINDING_COUNT, 52);
         assert_eq!(size_of::<BiomeDefinition>(), 80);
         assert_eq!(size_of::<WorldgenProbeGlobals>(), 32);
         assert!(size_of::<VoxelPushConstants>() <= 128);

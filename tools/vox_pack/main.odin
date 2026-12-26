@@ -62,7 +62,7 @@ main :: proc() {
 	}
 
 	fmt.printfln(
-		"vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos)",
+		"vox-pack: gerado '{}' ({} bytes) — {} mods, {} blocos, {} malhas, {} texturas ({}x{}x{}, {} mips), {} emissores, {} biomas, {} estruturas ({} vínculos), {} espécies de vegetação",
 		options.output_path,
 		len(encoded_bytes),
 		len(pack_data.mods),
@@ -77,6 +77,7 @@ main :: proc() {
 		len(pack_data.biome_definitions),
 		len(pack_data.structure_definitions),
 		len(pack_data.biome_structures),
+		len(pack_data.vegetation_rules),
 	)
 }
 

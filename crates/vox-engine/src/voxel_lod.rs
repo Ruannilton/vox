@@ -15,6 +15,7 @@ use crate::voxel_types::{
     COARSE_SOURCE_EMPTY_SLOT, ChunkCoordinate, CoarseGenerationJob, NEIGHBOR_OFFSETS,
     NEIGHBOR_SLOT_INVALID, VisibleCoarseChunk, VoxelPushConstants,
 };
+use crate::voxel_vegetation::{VegetationManager, VegetationStructure};
 use crate::world_edits::WorldEditStore;
 
 const COARSE_STREAM_SLICE_BUDGET_MS: f64 = 2.0;
@@ -190,12 +191,13 @@ impl CoarseLodManager {
         requested_frame: u64,
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
+        vegetation: Option<&mut VegetationManager>,
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
         self.drain_dirty_retry(active_chunks);
         self.streaming_advance(handles, requested_frame, camera_chunk);
-        self.claim_and_submit(shared, handles, camera_chunk, world_edits);
+        self.claim_and_submit(shared, handles, camera_chunk, world_edits, vegetation);
         self.update_transitions(active_chunks, camera_chunk);
         self.report();
     }
@@ -869,6 +871,7 @@ impl CoarseLodManager {
         handles: &WorkerGpuHandles,
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
+        mut vegetation: Option<&mut VegetationManager>,
     ) {
         if self.priority_task_head >= self.priority_tasks.len() && self.pending_task_count == 0 {
             return;
@@ -990,9 +993,23 @@ impl CoarseLodManager {
                     .insert_probed_cell_columns(&probed_entries);
             }
             prepare_large_areas(&shared.multiblock, &coarse_chunk_coords);
+            let vegetation_structures: Vec<Vec<VegetationStructure>> = match &mut vegetation {
+                Some(vegetation) => tasks
+                    .iter()
+                    .map(|task| {
+                        if task.source_full_slot == SLOT_INDEX_INVALID {
+                            vegetation.coarse_structures(task.coordinate)
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             let coarse_stamp_job_count = shared.multiblock.lock().build_coarse_batch_stamps(
                 ring_index,
                 &stamp_inputs,
+                &vegetation_structures,
                 handles.coarse_stamp_jobs_ptr,
                 handles.coarse_stamp_cells_ptr,
                 world_edits,

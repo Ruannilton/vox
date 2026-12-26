@@ -1,0 +1,30 @@
+{
+  "name": "tall_taiga_pine",
+  "structure": "tall_taiga_pine",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "gelado"
+  ],
+  "density": 0.008,
+  "spacing": 8,
+  "altitude": {
+    "min": 150,
+    "max": 210
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 48,
+    "distance": 120,
+    "outside": 0.05
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 6
+    }
+  ]
+}

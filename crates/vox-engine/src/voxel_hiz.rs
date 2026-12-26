@@ -481,7 +481,7 @@ fn create_hiz_compute_pipeline(
         .layout(gpu.hiz_pipeline_layout);
     let pipelines = unsafe {
         gpu.device
-            .create_compute_pipelines(vk::PipelineCache::null(), &[create_info], None)
+            .create_compute_pipelines(gpu.pipeline_cache.handle, &[create_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])

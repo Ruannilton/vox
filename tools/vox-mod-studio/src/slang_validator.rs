@@ -251,6 +251,7 @@ public struct StudioStubBiomeGen : IBiomeGenerator {
         .arg(base_shaders_dir.join("worldgen_chunk.slang"))
         .arg(base_shaders_dir.join("worldgen_lod.slang"))
         .arg(base_shaders_dir.join("worldgen_probe.slang"))
+        .arg(base_shaders_dir.join("vegetation_candidates.slang"))
         .arg(&config_file)
         .arg("-I")
         .arg(&base_shaders_dir)
@@ -268,7 +269,9 @@ public struct StudioStubBiomeGen : IBiomeGenerator {
         .arg("-entry")
         .arg("lod_generate")
         .arg("-entry")
-        .arg("probe_worldgen_columns");
+        .arg("probe_worldgen_columns")
+        .arg("-entry")
+        .arg("vegetation_candidates");
 
     if has_dynamic {
         for (id, gen_name) in generators_for_link.iter().enumerate() {

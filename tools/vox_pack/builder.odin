@@ -385,6 +385,8 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		biome_structures,
 	)
 
+	vegetation_rules := build_vegetation_rules(resolved, built_structures)
+
 	texture_mip_chain := build_texture_mip_chain(&state, max_mip_levels)
 
 	mods_copy := make([]vpack.VpackModInfo, len(resolved.mods))
@@ -513,6 +515,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		structure_params          = built_structures.params,
 		biome_structures          = biome_structures,
 		wfc_rules                 = built_structures.wfc_rules,
+		vegetation_rules          = vegetation_rules,
 		wasm_modules              = wasm_modules_slice,
 		ecs_wasm_modules          = ecs_wasm_modules_slice,
 		worldgen_modules          = worldgen_modules_slice,
@@ -534,6 +537,177 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		world_tickers             = clone_string_pairs(resolved.world_tickers[:]),
 		fluid_names               = fluid_names,
 		fluid_definitions         = fluid_definitions,
+	}
+}
+
+@(private="file")
+build_vegetation_rules :: proc(resolved: ^ResolvedPack, built_structures: BuiltStructures) -> []vpack.VpackStringPair {
+	if len(resolved.vegetation) == 0 {
+		return nil
+	}
+
+	sorted_names := make([]string, len(resolved.vegetation), context.temp_allocator)
+	for entry, index in resolved.vegetation {
+		sorted_names[index] = entry.canonical_name
+	}
+	slice.sort(sorted_names)
+
+	rules := make([]vpack.VpackStringPair, len(sorted_names))
+	for canonical_name, index in sorted_names {
+		entry := resolved.vegetation[resolved.vegetation_index[canonical_name]]
+		context_label := fmt.tprintf("espécie de vegetação '{}'", canonical_name)
+
+		fields := make(json.Object, len(entry.fields) + 1, context.temp_allocator)
+		for key, value in entry.fields {
+			if _, is_null := value.(json.Null); is_null || value == nil {
+				continue
+			}
+			fields[key] = value
+		}
+		fields["name"] = canonical_name
+
+		validate_vegetation_target(resolved, built_structures, context_label, fields)
+		if biomes_value, has_biomes := fields["biomes"]; has_biomes {
+			fields["biomes"] = resolve_vegetation_biomes(resolved, context_label, biomes_value)
+		}
+		if soil_value, has_soil := fields["soil"]; has_soil {
+			validate_vegetation_soil(resolved, context_label, soil_value)
+		}
+		for relation_field in ([2]string{"avoid", "near"}) {
+			if relation_value, has_relation := fields[relation_field]; has_relation {
+				validate_vegetation_relations(resolved, context_label, relation_field, relation_value)
+			}
+		}
+
+		encoded, marshal_error := json.marshal(
+			vpack.json_integral_numbers(fields),
+			{sort_maps_by_key = true},
+			context.temp_allocator,
+		)
+		if marshal_error != nil {
+			fatal("{}: falha ao gravar as regras ({})", context_label, marshal_error)
+		}
+		rules[index] = vpack.VpackStringPair {
+			key   = strings.clone(canonical_name),
+			value = strings.clone(string(encoded)),
+		}
+	}
+	return rules
+}
+
+@(private="file")
+validate_vegetation_target :: proc(
+	resolved: ^ResolvedPack,
+	built_structures: BuiltStructures,
+	context_label: string,
+	fields: json.Object,
+) {
+	block_value, has_block := fields["block"]
+	structure_value, has_structure := fields["structure"]
+	if has_block == has_structure {
+		fatal("{}: deve declarar exatamente um entre 'block' ou 'structure'", context_label)
+	}
+
+	if has_block {
+		block_name, is_string := block_value.(string)
+		if !is_string || block_name == "" {
+			fatal("{}: campo 'block' deve ser string não vazia", context_label)
+		}
+		if !(block_name in resolved.block_index) {
+			fatal("{}: bloco '{}' não encontrado", context_label, block_name)
+		}
+		return
+	}
+
+	structure_name, is_string := structure_value.(string)
+	if !is_string || structure_name == "" {
+		fatal("{}: campo 'structure' deve ser string não vazia", context_label)
+	}
+	structure_index, found := built_structures.index_by_name[structure_name]
+	if !found {
+		fatal("{}: estrutura '{}' não encontrada", context_label, structure_name)
+	}
+	definition := built_structures.definitions[structure_index]
+	if definition.kind == vpack.STRUCTURE_KIND_WFC {
+		fatal("{}: estrutura '{}' do tipo 'wfc' não pode ser usada como vegetação", context_label, structure_name)
+	}
+	if definition.size[0] > vpack.MAX_STRUCTURE_EXTENT_XZ || definition.size[2] > vpack.MAX_STRUCTURE_EXTENT_XZ {
+		fatal(
+			"{}: estrutura '{}' tem dimensões {} acima do limite horizontal de {}",
+			context_label, structure_name, definition.size, vpack.MAX_STRUCTURE_EXTENT_XZ,
+		)
+	}
+}
+
+@(private="file")
+resolve_vegetation_biomes :: proc(resolved: ^ResolvedPack, context_label: string, value: json.Value) -> json.Array {
+	biomes_array, is_array := value.(json.Array)
+	if !is_array {
+		fatal("{}: 'biomes' deve ser array", context_label)
+	}
+	biome_indices := make(json.Array, len(biomes_array), context.temp_allocator)
+	for item, item_index in biomes_array {
+		biome_name, is_string := item.(string)
+		if !is_string || biome_name == "" {
+			fatal("{}: 'biomes[{}]' deve ser string não vazia", context_label, item_index)
+		}
+		biome_index, found := resolved.biome_index[biome_name]
+		if !found {
+			fatal("{}: bioma '{}' não encontrado", context_label, biome_name)
+		}
+		biome_indices[item_index] = i64(biome_index)
+	}
+	return biome_indices
+}
+
+@(private="file")
+validate_vegetation_soil :: proc(resolved: ^ResolvedPack, context_label: string, value: json.Value) {
+	soil_array, is_array := value.(json.Array)
+	if !is_array {
+		fatal("{}: 'soil' deve ser array", context_label)
+	}
+	for item, item_index in soil_array {
+		soil_name, is_string := item.(string)
+		if !is_string || soil_name == "" {
+			fatal("{}: 'soil[{}]' deve ser string não vazia", context_label, item_index)
+		}
+		if !strings.has_prefix(soil_name, "#") && !(soil_name in resolved.block_index) {
+			fatal("{}: bloco de solo '{}' não encontrado", context_label, soil_name)
+		}
+	}
+}
+
+@(private="file")
+validate_vegetation_relations :: proc(
+	resolved: ^ResolvedPack,
+	context_label: string,
+	field_name: string,
+	value: json.Value,
+) {
+	relations, is_array := value.(json.Array)
+	if !is_array {
+		fatal("{}: '{}' deve ser array", context_label, field_name)
+	}
+	for item, item_index in relations {
+		relation, is_object := item.(json.Object)
+		if !is_object {
+			fatal("{}: '{}[{}]' deve ser objeto", context_label, field_name, item_index)
+		}
+		species_value, has_species := relation["species"]
+		_, has_tag := relation["tag"]
+		if has_species == has_tag {
+			fatal("{}: '{}[{}]' deve declarar exatamente um entre 'species' ou 'tag'", context_label, field_name, item_index)
+		}
+		if !has_species {
+			continue
+		}
+		species_name, is_string := species_value.(string)
+		if !is_string || species_name == "" {
+			fatal("{}: '{}[{}].species' deve ser string não vazia", context_label, field_name, item_index)
+		}
+		if !(species_name in resolved.vegetation_index) {
+			fatal("{}: espécie '{}' citada em '{}' não encontrada", context_label, species_name, field_name)
+		}
 	}
 }
 

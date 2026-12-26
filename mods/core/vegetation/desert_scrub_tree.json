@@ -1,0 +1,31 @@
+{
+  "name": "desert_scrub_tree",
+  "structure": "desert_scrub_tree",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "deserto"
+  ],
+  "density": 0.0006,
+  "spacing": 20,
+  "soil": [
+    "sand"
+  ],
+  "altitude": {
+    "min": 138,
+    "max": 220
+  },
+  "slope": {
+    "max": 1.2
+  },
+  "water_distance": {
+    "min": 16
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 10
+    }
+  ]
+}

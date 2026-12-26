@@ -1,0 +1,29 @@
+{
+  "name": "ancient_oak",
+  "structure": "ancient_oak",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies 2"
+  ],
+  "density": 0.0006,
+  "spacing": 32,
+  "soil": [
+    "grama"
+  ],
+  "altitude": {
+    "min": 135,
+    "max": 200
+  },
+  "slope": {
+    "max": 1.0
+  },
+  "priority": 200,
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 14
+    }
+  ]
+}

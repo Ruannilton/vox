@@ -1,0 +1,27 @@
+{
+  "name": "lily_of_the_valley",
+  "block": "lily_of_the_valley",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies 2"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 7,
+    "distance": 90,
+    "outside": 0.0
+  },
+  "near": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ]
+}

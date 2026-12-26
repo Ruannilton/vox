@@ -15,6 +15,7 @@ RUNTIME_SHADERS = (
     "worldgen_chunk.slang",
     "worldgen_lod.slang",
     "worldgen_probe.slang",
+    "vegetation_candidates.slang",
 )
 LIBRARY_SHADERS = (*RUNTIME_SHADERS, "lighting.slang")
 COMMON_ARGUMENTS = ("-target", "spirv", "-profile", "spirv_1_6")

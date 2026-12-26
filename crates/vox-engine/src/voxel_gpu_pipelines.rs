@@ -51,6 +51,12 @@ pub(crate) fn init_pipelines_and_descriptors(
         voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::ProbeColumns as usize],
         c"probe_worldgen_columns",
     )?;
+    if let Some(vegetation) = &mut voxel_gpu.vegetation {
+        vegetation.compile_pipeline(
+            gpu,
+            voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::VegetationCandidates as usize],
+        );
+    }
     voxel_gpu.packing_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.shader_module, c"pack_chunk")?;
     voxel_gpu.stamp_pipeline =
@@ -252,7 +258,7 @@ pub(crate) fn init_pipelines_and_descriptors(
             .layout(voxel_gpu.mob_pipeline_layout);
         voxel_gpu.mob_cull_pipeline = unsafe {
             gpu.device
-                .create_compute_pipelines(vk::PipelineCache::null(), &[cull_info], None)
+                .create_compute_pipelines(gpu.pipeline_cache.handle, &[cull_info], None)
                 .map_err(|(_, err)| err)?[0]
         };
         voxel_gpu.mob_mesh_pipeline = create_mob_mesh_pipeline(
@@ -277,7 +283,7 @@ pub(crate) fn init_pipelines_and_descriptors(
                     .layout(gpu.compute_pipeline_layout);
                 unsafe {
                     gpu.device
-                        .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
+                        .create_compute_pipelines(gpu.pipeline_cache.handle, &[info], None)
                         .map_err(|(_, err)| err)
                         .map(|list| list[0])
                 }
@@ -323,7 +329,7 @@ pub(crate) fn init_pipelines_and_descriptors(
                 .layout(gpu.compute_pipeline_layout);
             voxel_gpu.fluid_micro_step_pipeline = unsafe {
                 gpu.device
-                    .create_compute_pipelines(vk::PipelineCache::null(), &[step_info], None)
+                    .create_compute_pipelines(gpu.pipeline_cache.handle, &[step_info], None)
                     .map_err(|(_, err)| err)?[0]
             };
             voxel_gpu.fluid_micro_mesh_pipeline = create_fluid_wboit_mesh_pipeline(
@@ -403,7 +409,7 @@ pub(crate) fn create_composite_pipeline(
 
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
@@ -449,17 +455,33 @@ pub(crate) fn create_compute_pipeline(
     shader_module: vk::ShaderModule,
     entry_point: &CStr,
 ) -> ash::prelude::VkResult<vk::Pipeline> {
+    create_device_compute_pipeline(
+        &gpu.device,
+        gpu.pipeline_cache.handle,
+        gpu.compute_pipeline_layout,
+        shader_module,
+        entry_point,
+    )
+}
+
+pub(crate) fn create_device_compute_pipeline(
+    device: &ash::Device,
+    pipeline_cache: vk::PipelineCache,
+    layout: vk::PipelineLayout,
+    shader_module: vk::ShaderModule,
+    entry_point: &CStr,
+) -> ash::prelude::VkResult<vk::Pipeline> {
     let stage = vk::PipelineShaderStageCreateInfo::default()
         .stage(vk::ShaderStageFlags::COMPUTE)
         .module(shader_module)
         .name(entry_point);
     let create_info = vk::ComputePipelineCreateInfo::default()
         .stage(stage)
-        .layout(gpu.compute_pipeline_layout);
+        .layout(layout);
     let pipelines = unsafe {
-        gpu.device
-            .create_compute_pipelines(vk::PipelineCache::null(), &[create_info], None)
-            .map_err(|(_, err)| err)?
+        device
+            .create_compute_pipelines(pipeline_cache, &[create_info], None)
+            .map_err(|(_, create_error)| create_error)?
     };
     Ok(pipelines[0])
 }
@@ -520,7 +542,7 @@ fn create_mob_mesh_pipeline(
         .layout(layout);
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
@@ -582,7 +604,7 @@ fn create_mob_proxy_pipeline(
         .layout(layout);
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
@@ -666,7 +688,7 @@ fn create_mesh_pipeline(
 
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
@@ -764,7 +786,7 @@ fn create_translucent_mesh_pipeline(
 
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])
@@ -857,6 +879,9 @@ fn create_and_update_descriptor_set(
     binding_buffers[48] = voxel_gpu.coarse_stamp_jobs.handle;
     binding_buffers[49] = voxel_gpu.coarse_stamp_cells.handle;
     binding_buffers[50] = voxel_gpu.worldgen_probe_globals.handle;
+    if let Some(vegetation) = &voxel_gpu.vegetation {
+        binding_buffers[51] = vegetation.globals.handle;
+    }
 
     let mut buffer_infos = [vk::DescriptorBufferInfo::default(); DESCRIPTOR_SET_BINDING_COUNT];
     for (index, &buffer_handle) in binding_buffers.iter().enumerate() {
@@ -992,7 +1017,7 @@ fn create_fluid_wboit_mesh_pipeline(
         .layout(gpu.graphics_pipeline_layout);
     let pipelines = unsafe {
         gpu.device
-            .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
+            .create_graphics_pipelines(gpu.pipeline_cache.handle, &[pipeline_info], None)
             .map_err(|(_, err)| err)?
     };
     Ok(pipelines[0])

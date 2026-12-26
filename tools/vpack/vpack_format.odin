@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 47
+VPACK_SECTION_COUNT :: 48
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -56,6 +56,7 @@ VpackSectionId :: enum u32 {
 	FLUID_NAMES               = 44,
 	FLUID_DEFINITIONS         = 45,
 	WFC_RULES                 = 46,
+	VEGETATION_RULES          = 47,
 }
 
 VpackSection :: struct #packed {
@@ -103,6 +104,7 @@ VpackHeader :: struct #packed {
 	world_ticker_count:         u32,
 	fluid_count:                u32,
 	wfc_rules_count:            u32,
+	vegetation_rule_count:      u32,
 	texture_width:              u32,
 	texture_height:             u32,
 	texture_layers:             u32,
@@ -170,10 +172,11 @@ VpackData :: struct {
 	fluid_names:               []string,
 	fluid_definitions:         []FluidDefinition,
 	wfc_rules:                 []VpackStringPair,
+	vegetation_rules:          []VpackStringPair,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1152)
+#assert(size_of(VpackHeader) == 1172)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -276,6 +279,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	section_payloads[VpackSectionId.FLUID_NAMES] = encode_string_table(data.fluid_names, context.temp_allocator)
 	section_payloads[VpackSectionId.FLUID_DEFINITIONS] = slice.to_bytes(data.fluid_definitions)
 	section_payloads[VpackSectionId.WFC_RULES] = encode_string_pairs(data.wfc_rules, context.temp_allocator)
+	section_payloads[VpackSectionId.VEGETATION_RULES] = encode_string_pairs(data.vegetation_rules, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -316,6 +320,7 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 		world_ticker_count        = u32(len(data.world_tickers)),
 		fluid_count               = u32(len(data.fluid_definitions)),
 		wfc_rules_count           = u32(len(data.wfc_rules)),
+		vegetation_rule_count     = u32(len(data.vegetation_rules)),
 		texture_width             = data.texture_mip_chain.width,
 		texture_height            = data.texture_mip_chain.height,
 		texture_layers            = data.texture_mip_chain.layers,
@@ -557,6 +562,10 @@ vpack_decode :: proc(
 	if wfc_rules_err != "" {
 		return {}, wfc_rules_err
 	}
+	vegetation_rules, vegetation_rules_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .VEGETATION_RULES), int(header.vegetation_rule_count), allocator)
+	if vegetation_rules_err != "" {
+		return {}, vegetation_rules_err
+	}
 	fluid_names, fluid_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .FLUID_NAMES), int(header.fluid_count), allocator)
 	if fluid_names_err != "" {
 		return {}, fluid_names_err
@@ -614,6 +623,7 @@ vpack_decode :: proc(
 		block_rules               = block_rules,
 		world_tickers             = world_tickers,
 		wfc_rules                 = wfc_rules,
+		vegetation_rules          = vegetation_rules,
 		fluid_names               = fluid_names,
 		fluid_definitions         = fluid_definitions,
 		texture_mip_chain         = Texture_Mip_Chain {
@@ -707,6 +717,7 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	destroy_string_pairs(data.block_rules, allocator)
 	destroy_string_pairs(data.world_tickers, allocator)
 	destroy_string_pairs(data.wfc_rules, allocator)
+	destroy_string_pairs(data.vegetation_rules, allocator)
 	for name in data.fluid_names {
 		if name != "" do delete(name, allocator)
 	}

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use tracing::info;
@@ -29,6 +29,13 @@ pub struct SubmittedEditJobMeta {
     pub coordinate: ChunkCoordinate,
     pub storage_slot_index: u32,
     pub generation: u32,
+    pub is_vegetation: bool,
+}
+
+struct VegetationEdits {
+    coordinate: ChunkCoordinate,
+    generation: u32,
+    packed_edits: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +68,7 @@ pub struct EditManager {
     pub stats_rejected: u64,
     pub stats_deferred: u64,
     ring_unconfirmed: [Vec<UnconfirmedEdit>; MAX_FRAMES_IN_FLIGHT as usize],
+    vegetation: VecDeque<VegetationEdits>,
 }
 
 impl Default for EditManager {
@@ -87,6 +95,7 @@ impl EditManager {
             stats_rejected: 0,
             stats_deferred: 0,
             ring_unconfirmed: std::array::from_fn(|_| Vec::new()),
+            vegetation: VecDeque::new(),
         }
     }
 
@@ -131,7 +140,7 @@ impl EditManager {
         if self.force_next_flush {
             return !self.queue.is_empty() || !self.pending.is_empty();
         }
-        if self.queue.is_empty() && self.pending.is_empty() {
+        if self.queue.is_empty() && self.pending.is_empty() && self.vegetation.is_empty() {
             return false;
         }
         if EDIT_FLUSH_INTERVAL_MS <= 0.0 {
@@ -141,7 +150,12 @@ impl EditManager {
     }
 
     pub fn has_unresolved_edits_for(&self, coordinate: ChunkCoordinate) -> bool {
-        if self.pending.contains_key(&coordinate) {
+        if self.pending.contains_key(&coordinate)
+            || self
+                .vegetation
+                .iter()
+                .any(|entry| entry.coordinate == coordinate)
+        {
             return true;
         }
         if self
@@ -204,6 +218,7 @@ impl EditManager {
         self.staged_jobs
             .iter()
             .zip(&self.staged_job_metas)
+            .filter(|(_, meta)| !meta.is_vegetation)
             .flat_map(|(job, meta)| {
                 let first = job.first_edit as usize;
                 self.staged_edits[first..first + job.edit_count as usize]
@@ -308,7 +323,7 @@ impl EditManager {
                     match raw & EDIT_RESULT_CODE_MASK {
                         EDIT_RESULT_APPLIED => {
                             applied += 1;
-                            if let Some(meta) = meta {
+                            if let Some(meta) = meta.filter(|meta| !meta.is_vegetation) {
                                 on_applied(meta, packed_edit);
                             }
                         }
@@ -426,6 +441,7 @@ impl EditManager {
                         coordinate: chunk,
                         storage_slot_index,
                         generation,
+                        is_vegetation: false,
                     },
                     Vec::new(),
                 )
@@ -467,6 +483,100 @@ impl EditManager {
         }
         self.last_flush = Instant::now();
         self.force_next_flush = false;
+        dirty_chunks
+    }
+
+    pub(crate) fn enqueue_vegetation(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        generation: u32,
+        packed_edits: Vec<u32>,
+    ) {
+        if !packed_edits.is_empty() {
+            self.vegetation.push_back(VegetationEdits {
+                coordinate,
+                generation,
+                packed_edits,
+            });
+        }
+    }
+
+    pub(crate) fn stage_vegetation(
+        &mut self,
+        lookup_slot: impl Fn(ChunkCoordinate) -> EditChunkTarget,
+        is_edited: impl Fn(ChunkCoordinate, u16) -> bool,
+        mut on_staged_edit: impl FnMut(ChunkCoordinate, u32),
+    ) -> HashSet<ChunkCoordinate> {
+        let mut dirty_chunks = HashSet::new();
+        if self.vegetation.is_empty() {
+            return dirty_chunks;
+        }
+        let _zone = vox_tracy::zone_span("vegetation_stage");
+        let mut busy_chunks: HashSet<ChunkCoordinate> = self
+            .staged_job_metas
+            .iter()
+            .map(|meta| meta.coordinate)
+            .collect();
+        let unconfirmed: HashSet<(ChunkCoordinate, u16)> = self
+            .ring_unconfirmed
+            .iter()
+            .flatten()
+            .map(|edit| (edit.coordinate, edit.voxel_index))
+            .collect();
+        let mut delayed = VecDeque::new();
+        while let Some(mut entry) = self.vegetation.pop_front() {
+            let EditChunkTarget::Ready {
+                storage_slot_index,
+                generation,
+            } = lookup_slot(entry.coordinate)
+            else {
+                continue;
+            };
+            if generation != entry.generation {
+                continue;
+            }
+            let capacity = (MAX_EDITS_PER_FLUSH - self.staged_edits.len())
+                .min(MAX_EDITS_PER_CHUNK_PER_FLUSH);
+            if capacity == 0 || self.staged_jobs.len() >= MAX_EDIT_JOBS_PER_FLUSH {
+                delayed.push_back(entry);
+                break;
+            }
+            if !busy_chunks.insert(entry.coordinate) {
+                delayed.push_back(entry);
+                continue;
+            }
+            entry.packed_edits.retain(|packed_edit| {
+                let voxel_index = (packed_edit & 0x7FFF) as u16;
+                !is_edited(entry.coordinate, voxel_index)
+                    && !unconfirmed.contains(&(entry.coordinate, voxel_index))
+            });
+            let staged_count = entry.packed_edits.len().min(capacity);
+            let first_edit = self.staged_edits.len() as u32;
+            for packed_edit in entry.packed_edits.drain(..staged_count) {
+                self.staged_edits.push(packed_edit);
+                on_staged_edit(entry.coordinate, packed_edit);
+            }
+            if staged_count > 0 {
+                self.staged_jobs.push(EditChunkJob {
+                    storage_slot_index,
+                    first_edit,
+                    edit_count: staged_count as u32,
+                    padding: 0,
+                });
+                self.staged_job_metas.push(SubmittedEditJobMeta {
+                    coordinate: entry.coordinate,
+                    storage_slot_index,
+                    generation,
+                    is_vegetation: true,
+                });
+                dirty_chunks.insert(entry.coordinate);
+            }
+            if !entry.packed_edits.is_empty() {
+                delayed.push_back(entry);
+            }
+        }
+        delayed.append(&mut self.vegetation);
+        self.vegetation = delayed;
         dirty_chunks
     }
 }
@@ -520,6 +630,7 @@ mod tests {
             coordinate: [2, 1, -1],
             storage_slot_index: 7,
             generation: 42,
+            is_vegetation: false,
         };
         let mut jobs = [EditChunkJob::default(); MAX_EDIT_JOBS_PER_FLUSH];
         let mut edits = [0u32; MAX_EDITS_PER_FLUSH];
@@ -713,5 +824,77 @@ mod tests {
         let mut staged = Vec::new();
         manager.stage_flush(ready, |_, _, block_id, _| staged.push(block_id));
         assert_eq!(staged, vec![9]);
+    }
+
+    fn ready_target(_: ChunkCoordinate) -> EditChunkTarget {
+        EditChunkTarget::Ready {
+            storage_slot_index: 3,
+            generation: 5,
+        }
+    }
+
+    #[test]
+    fn vegetation_is_staged_without_becoming_a_player_edit() {
+        let mut manager = EditManager::new();
+        manager.enqueue_vegetation([0, 0, 0], 5, vec![pack_voxel_edit(1, 9), pack_voxel_edit(2, 9)]);
+        assert!(manager.has_unresolved_edits_for([0, 0, 0]));
+
+        let mut applied = Vec::new();
+        let dirty = manager.stage_vegetation(
+            ready_target,
+            |_, voxel_index| voxel_index == 1,
+            |_, packed_edit| applied.push(packed_edit),
+        );
+        assert!(dirty.contains(&[0, 0, 0]));
+        assert_eq!(applied, [pack_voxel_edit(2, 9)]);
+
+        let mut jobs = [EditChunkJob::default(); MAX_EDIT_JOBS_PER_FLUSH];
+        let mut edits = [0u32; MAX_EDITS_PER_FLUSH];
+        let mut results = [0u32; MAX_EDITS_PER_FLUSH];
+        results[0] = EDIT_RESULT_APPLIED;
+        manager.write_ring(0, 2, 10, jobs.as_mut_ptr(), edits.as_mut_ptr());
+        assert!(manager.unconfirmed_edits().is_empty());
+        let mut recorded = Vec::new();
+        manager.collect_feedback(
+            2,
+            10,
+            results.as_ptr(),
+            jobs.as_ptr(),
+            edits.as_ptr(),
+            |_, packed_edit| recorded.push(packed_edit),
+            |_, _| {},
+            |_| {},
+        );
+        assert!(recorded.is_empty());
+    }
+
+    #[test]
+    fn vegetation_waits_for_the_player_edit_of_the_same_chunk() {
+        let mut manager = EditManager::new();
+        manager.enqueue([1, 0, 0], 4);
+        manager.enqueue_vegetation([0, 0, 0], 5, vec![pack_voxel_edit(1, 9), pack_voxel_edit(2, 9)]);
+        manager.stage_flush(ready_target, |_, _, _, _| {});
+        let dirty = manager.stage_vegetation(ready_target, |_, _| false, |_, _| {});
+        assert!(dirty.is_empty());
+
+        let mut jobs = [EditChunkJob::default(); MAX_EDIT_JOBS_PER_FLUSH];
+        let mut edits = [0u32; MAX_EDITS_PER_FLUSH];
+        manager.write_ring(0, 2, 10, jobs.as_mut_ptr(), edits.as_mut_ptr());
+        let mut applied = Vec::new();
+        manager.stage_vegetation(
+            ready_target,
+            |_, _| false,
+            |_, packed_edit| applied.push(packed_edit),
+        );
+        assert_eq!(applied, [pack_voxel_edit(2, 9)]);
+    }
+
+    #[test]
+    fn vegetation_of_a_reloaded_chunk_is_dropped() {
+        let mut manager = EditManager::new();
+        manager.enqueue_vegetation([0, 0, 0], 4, vec![pack_voxel_edit(1, 9)]);
+        let dirty = manager.stage_vegetation(ready_target, |_, _| false, |_, _| {});
+        assert!(dirty.is_empty());
+        assert!(!manager.has_unresolved_edits_for([0, 0, 0]));
     }
 }

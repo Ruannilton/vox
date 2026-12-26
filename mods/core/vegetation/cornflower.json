@@ -1,0 +1,21 @@
+{
+  "name": "cornflower",
+  "block": "cornflower",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 9,
+    "distance": 130,
+    "outside": 0.0
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "alpine_windswept",
+  "structure": "alpine_windswept",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "gelado",
+    "montanhoso"
+  ],
+  "density": 0.0015,
+  "spacing": 16,
+  "altitude": {
+    "min": 175,
+    "max": 235
+  },
+  "slope": {
+    "max": 2.5
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ]
+}

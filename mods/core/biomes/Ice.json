@@ -29,13 +29,5 @@
       "type": "simplex",
       "op": "subtract"
     }
-  ],
-  "structures": [
-    {
-      "structure": "dead_gnarled_tree",
-      "chance_per_mille": 4,
-      "min_terrain_y": 190,
-      "max_terrain_y": 245
-    }
   ]
 }

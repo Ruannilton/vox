@@ -1,0 +1,33 @@
+{
+  "name": "cana",
+  "block": "cana",
+  "tags": [
+    "junco"
+  ],
+  "biomes": [
+    "planicies",
+    "planicies 2",
+    "deserto"
+  ],
+  "density": 0.35,
+  "soil": [
+    "#soil",
+    "sand"
+  ],
+  "water_distance": {
+    "max": 3
+  },
+  "slope": {
+    "max": 1.0
+  },
+  "height": {
+    "min": 1,
+    "max": 3
+  },
+  "priority": 40,
+  "group": {
+    "radius": 12,
+    "distance": 32,
+    "outside": 0.05
+  }
+}

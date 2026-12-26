@@ -35,7 +35,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-17 | **Hot-reload de assets e mods em runtime** | Recarregar `.vmod`/`.vpack`, texturas, rigs/mobs e módulos WASM sem reiniciar a engine |
-| BLK-31 | **Probabilidade de spawn de plantas configurável** | Mover a constante `10%` (`hash_value % 1000u < 100u` em `worldgen_api.slang`) para configuração por bioma/`.vpack` |
 | BLK-66 | **Instalador e distribuição do launcher** | Entregar launcher, jogo, `slangc` e ferramentas do Mod Studio a jogadores sem o repositório |
 | BLK-67 | **Baixar e atualizar mods pela internet** | Origem de mods, verificação e atualização dentro do launcher |
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
@@ -45,6 +44,11 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-72 | **ID da água instável com mais de um líquido** | O `builder.odin` percorre `resolved.fluids` (mapa sem ordem) ao numerar; `core:water` pode deixar de ser `GENERATED_WATER_FLUID_ID = 1`. Ordenar, fixar a água em 1 e guardar no idmap |
 | BLK-73 | **Exportação do Mod Studio perde conteúdo** | `export_vmod_file` não grava `fluids/*.json` nem `random_tickers` de `structures/*.json`; o `vox-mod` grava os dois |
 | BLK-82 | **Renomear item no Mod Studio deixa o arquivo antigo** | Em mod aberto como pasta, `save_mod_directory` grava o nome novo sem apagar o `.json` antigo, e o item antigo volta ao reabrir. Componentes e sistemas ECS já apagam o antigo |
+| BLK-83 | **Editor de vegetação no Mod Studio** | Formulário das regras de `vegetation/*.json` e mapa visto de cima com o resultado; hoje o Studio só preserva os arquivos |
+| BLK-84 | **Plantas submersas** | `vegetation_candidates` descarta colunas cobertas por água; permitir algas e corais com faixa de profundidade |
+| BLK-85 | **Árvores distantes sem copa** | `is_coarse_opaque_full_cube` recusa blocos transparentes, e as folhas somem do LOD coarse; sobra o tronco |
+| BLK-86 | **Frestas entre o terreno perto e o distante** | Ao chegar de outro lugar, colunas a 6–8 chunks ficam sem desenho nenhum (cor do céu) e não se corrigem com a câmera parada; o chunk da superfície está `cached`. Medido na 0.1.134 em (0, 260, 0) depois de 10 s no pântano. Hipótese: o LOD coarse não volta a cobrir esses chunks |
+| BLK-87 | **Custo da vegetação no teleporte distante** | p95 do quadro de 9,2 / 7,2 ms contra 5,2 / 5,0 antes das regras; `vegetation_resolve` chega a 115 ms na worker quando gera uma masmorra WFC, e `wasm_on_generate` passou de 542 para 2.590 chamadas no replay. Ideia: gerar as masmorras fora do orçamento da vegetação e montar as árvores em lotes menores |
 | BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |
 | BLK-75 | **Páginas do mirror refeitas sem parar com mobs longe do jogador** | Após um teleporte, `materialized_total` sobe de 39 a 234 a cada 2 s com `live_pages` estável. Hipótese: a física dos mobs fora do raio de simulação pede páginas que `mirror_update_bubble` descarta. Não medido na versão anterior à API de debug |
 | BLK-78 | **Chunk só com plantas é ignorado pelos sorteios de mods** | `is_chunk_all_air` olha a máscara de sólidos; plantas não sólidas sobre um chão que está no chunk de baixo nunca geram `RandomVoxelTickMessage`. As regras em JSON não são afetadas (`growth_clock.rs`) |
@@ -73,6 +77,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 ## Especificações com tasks em aberto
 
+- `vegetation-rules` (`VEG-01`..`VEG-11` — implementada; falta medir e validar no PC, `VEG-11`).
 - `lighting-feature-toggles` (`LFT-01`..`LFT-11` — especificada, não iniciada).
 - `world-saves` (`WSV-01`..`WSV-16` — implementada; falta só conferir o clique em `Salvar mundo` no jogo; absorve `BLK-22` e `BLK-69`).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final pendente).

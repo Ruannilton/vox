@@ -61,6 +61,8 @@ pub(crate) mod voxel_river_terraces;
 pub mod voxel_rt;
 pub mod voxel_surface_cache;
 pub mod voxel_types;
+pub(crate) mod voxel_vegetation;
+pub mod voxel_vegetation_gpu;
 pub(crate) mod voxel_water_settlement;
 pub mod voxel_worker;
 pub mod vulkan;

@@ -930,6 +930,7 @@ fn stamp_chunk(registry: &mut MultiblockRegistry, edits: &WorldEditStore) {
         0,
         1,
         &tasks,
+        &[],
         jobs.as_mut_ptr(),
         packed_edits.as_mut_ptr(),
         edits,

@@ -150,6 +150,7 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "emitters", ".json", .EMITTER_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "fluids", ".json", .FLUID_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "structures", ".json", .STRUCTURE_JSON, &entries, &owned_buffers, &owned_paths)
+	collect_category(source_directory, "vegetation", ".json", .VEGETATION_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".json", .MESH_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".vmesh", .MESH_VMESH, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "textures", ".png", .TEXTURE_PNG, &entries, &owned_buffers, &owned_paths)
@@ -272,6 +273,8 @@ validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []
 		}
 	case .STRUCTURE_JSON:
 		validate_structure_json(logical_path, data)
+	case .VEGETATION_JSON:
+		validate_vegetation_json(logical_path, data)
 	case .MESH_VMESH:
 		_, parse_error := vpack.vmesh_parse_bytes(logical_path, data)
 		if parse_error != "" {
@@ -476,6 +479,37 @@ validate_structure_json :: proc(logical_path: string, data: []u8) {
 				logical_path, max_extents, vpack.MAX_STRUCTURE_EXTENT_XZ, vpack.MAX_STRUCTURE_EXTENT_Y, vpack.MAX_STRUCTURE_EXTENT_XZ,
 			)
 		}
+	}
+}
+
+@(private="file")
+validate_vegetation_json :: proc(logical_path: string, data: []u8) {
+	parsed_value, parse_error := json.parse(data, allocator = context.temp_allocator)
+	if parse_error != .None {
+		fatal("{}: JSON inválido ({})", logical_path, parse_error)
+	}
+	object, is_object := parsed_value.(json.Object)
+	if !is_object {
+		fatal("{}: espécie de vegetação deve ser um objeto JSON", logical_path)
+	}
+
+	species_name, is_name_string := object["name"].(string)
+	if !is_name_string || species_name == "" {
+		fatal("{}: espécie de vegetação deve declarar campo 'name' não vazio", logical_path)
+	}
+	if strings.contains_rune(species_name, ':') {
+		fatal("{}: 'name' de espécie ('{}') não pode conter ':' (use overrides/)", logical_path, species_name)
+	}
+
+	_, has_block := object["block"]
+	_, has_structure := object["structure"]
+	if has_block == has_structure {
+		fatal("{}: espécie deve declarar exatamente um entre 'block' ou 'structure'", logical_path)
+	}
+	target_field := "block" if has_block else "structure"
+	target_name, is_target_string := object[target_field].(string)
+	if !is_target_string || target_name == "" {
+		fatal("{}: campo '{}' deve ser string não vazia", logical_path, target_field)
 	}
 }
 

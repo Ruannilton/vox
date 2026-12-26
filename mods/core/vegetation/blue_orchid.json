@@ -1,0 +1,24 @@
+{
+  "name": "blue_orchid",
+  "block": "blue_orchid",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "pantano"
+  ],
+  "density": 0.2,
+  "soil": [
+    "podzol"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "water_distance": {
+    "max": 16
+  },
+  "group": {
+    "radius": 8,
+    "distance": 60,
+    "outside": 0.0
+  }
+}

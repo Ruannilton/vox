@@ -38,6 +38,7 @@ Atualizar quando a estrutura mudar.
 |---|---|
 | `crates/vox-app` | Binário `vox`: janela `winit` e laço principal (`voxapp/`) |
 | `crates/vox-engine/src` | Engine. Mundo e streaming: `voxel_engine.rs`, `voxel_worker.rs`, `voxel_lod.rs`, `voxel_mirror.rs`, `voxel_edit.rs` |
+| `crates/vox-engine/src` (cont.) | Vegetação e estruturas: `voxel_vegetation*.rs`, `voxel_multiblock.rs`, `structure_wfc.rs` |
 | `crates/vox-engine/src` (cont.) | Água: `voxel_fluid*.rs`, `voxel_hydrology.rs`, `voxel_river_terraces.rs`, `voxel_water_settlement.rs`. Luz e RT: `voxel_light.rs`, `voxel_entity_light.rs`, `voxel_rt.rs`, `voxel_surface_cache.rs` |
 | `crates/vox-engine/src` (cont.) | GPU: `voxel_gpu*.rs`, `voxel_hiz.rs`, `vulkan/`. Mobs: `mob*.rs`. Física e jogador: `physics*.rs`, `player.rs`, `camera.rs`, `gameplay.rs` |
 | `crates/vox-engine/src` (cont.) | Mods WASM: `wasm_*.rs`. Saves: `world_save/`. API de debug e journal: `debug/`. Eventos: `events.rs` |

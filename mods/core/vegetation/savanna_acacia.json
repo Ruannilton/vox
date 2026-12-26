@@ -1,0 +1,33 @@
+{
+  "name": "savanna_acacia",
+  "structure": "savanna_acacia",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "planicies"
+  ],
+  "density": 0.004,
+  "spacing": 14,
+  "soil": [
+    "grama"
+  ],
+  "altitude": {
+    "min": 132,
+    "max": 230
+  },
+  "slope": {
+    "max": 1.5
+  },
+  "group": {
+    "radius": 70,
+    "distance": 160,
+    "outside": 0.06
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ]
+}

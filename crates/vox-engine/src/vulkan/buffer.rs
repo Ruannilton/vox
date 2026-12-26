@@ -129,6 +129,42 @@ impl GpuBuffer {
         Ok(())
     }
 
+    pub(crate) fn non_coherent_range(
+        &self,
+        context: &GpuContext,
+    ) -> Option<vk::MappedMemoryRange<'static>> {
+        let allocator_guard = context.allocator.lock();
+        let info = allocator_guard
+            .as_ref()?
+            .get_allocation_info(self.allocation.as_ref()?);
+        let memory_properties = unsafe {
+            context
+                .instance
+                .get_physical_device_memory_properties(context.physical_device)
+        };
+        if memory_properties.memory_types[info.memory_type as usize]
+            .property_flags
+            .contains(vk::MemoryPropertyFlags::HOST_COHERENT)
+        {
+            return None;
+        }
+        let atom_size = unsafe {
+            context
+                .instance
+                .get_physical_device_properties(context.physical_device)
+        }
+        .limits
+        .non_coherent_atom_size
+        .max(1);
+        let offset = (info.offset / atom_size) * atom_size;
+        Some(
+            vk::MappedMemoryRange::default()
+                .memory(info.device_memory)
+                .offset(offset)
+                .size((info.offset + info.size - offset).div_ceil(atom_size) * atom_size),
+        )
+    }
+
     pub fn flush_allocation(&self, context: &GpuContext) -> ash::prelude::VkResult<()> {
         let Some(allocation) = self.allocation.as_ref() else {
             return Ok(());

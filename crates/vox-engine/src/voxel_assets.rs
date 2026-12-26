@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use thiserror::Error;
 use tracing::info;
+use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
@@ -94,6 +95,7 @@ pub struct VoxelAssets {
     pub structure_params: Vec<StructureParam>,
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
+    pub vegetation_rules: Arc<VegetationRules>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
@@ -151,6 +153,21 @@ impl VoxelAssets {
         .map_err(|message| AssetsError::Validation {
             path: target_path.clone(),
             message,
+        })?;
+
+        let vegetation_rules = VegetationRules::compile(
+            &decoded.vegetation_rules,
+            &VegetationCatalog {
+                block_names: &decoded.block_names,
+                block_tags: &decoded.block_tags,
+                structure_names: &decoded.structure_names,
+                biome_count: decoded.biome_definitions.len(),
+            },
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
         })?;
 
         if let Some(air_physics) = decoded.block_physics.first()
@@ -278,6 +295,7 @@ impl VoxelAssets {
             structure_params: decoded.structure_params,
             wfc_areas,
             biome_structures: decoded.biome_structures,
+            vegetation_rules,
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,

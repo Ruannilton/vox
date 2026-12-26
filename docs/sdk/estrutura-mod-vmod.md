@@ -16,6 +16,7 @@ meu_mod/
 ├── blocks/                      # Definições de blocos (*.json)
 ├── overrides/                   # Modificações explícitas em recursos de outros mods (*.json)
 ├── biomes/                      # Definições de biomas (*.json)
+├── vegetation/                  # Espécies de vegetação (*.json)
 ├── emitters/                    # Perfis reutilizáveis de luz (*.json)
 ├── fluids/                      # Líquidos (*.json)
 ├── structures/                  # Estruturas estáticas ou procedurais (*.json)
@@ -64,6 +65,7 @@ meu_mod/
 | `ecs/components/` | `.component.json` | `18` (`EcsComponentJson`) | Schema visual de componente ECS |
 | `ecs/systems/` | `.system.json` | `19` (`EcsSystemJson`) | Schema visual de sistema ECS |
 | `fluids/` | `.json` | `20` (`FluidJson`) | `<mod_id>:<fluid.name>` |
+| `vegetation/` | `.json` | `21` (`VegetationJson`) | `<mod_id>:<name>` |
 
 ---
 
@@ -98,6 +100,58 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `layers`: `[{"type": "simplex"|"perlin"|"cellular", "op": "add"|"subtract", "amplitude": 12.0, "frequency": 0.01, "octaves": 1..8}]`.
 - `structures`: `[{"structure": "ns:nome", "chance_per_mille": 0..1000, "min_terrain_y": 1, "max_terrain_y": 32767}]`.
 - `generator`, `custom_params` (`float[]`).
+
+### `vegetation/*.json`
+
+Um arquivo por espécie. Diz onde a planta nasce e como ela convive com as outras. Só `name` e `block` (ou `structure`) são obrigatórios.
+
+| Campo | O que faz | Padrão |
+| --- | --- | --- |
+| `block` ou `structure` | o que nasce: um bloco ou uma estrutura do mod | — |
+| `height` | `{min, max}`: quantos blocos empilhar, de 1 a 8 (só com `block`) | 1 |
+| `tags` | nomes de grupo usados por `avoid` e `near` | `[]` |
+| `biomes` | biomas onde nasce; vazio vale para todos | `[]` |
+| `soil` | blocos de chão aceitos, por nome ou `#tag` | todos |
+| `altitude`, `slope`, `temperature`, `humidity` | faixas `{min, max}`; cada lado é opcional | sem limite |
+| `water_distance` | faixa de distância até a água, de 0 a 32 blocos | sem limite |
+| `density` | chance por coluna, de 0 a 1 | 0.1 |
+| `spacing` | distância mínima entre plantas da mesma espécie, de 1 a 32 | 1 |
+| `group` | manchas: `radius` é o tamanho, `distance` o espaço entre centros, `outside` a fração da densidade fora delas | sem manchas |
+| `avoid` | não nasce a menos de `radius` blocos de uma `species` ou `tag` | `[]` |
+| `near` | só nasce a até `radius` blocos de uma `species` ou `tag` de `priority` maior | `[]` |
+| `priority` | quem fica com o lugar numa disputa; empate vai a sorteio com chance igual | 100 em `structure`, 0 em `block` |
+
+Junco em grupos na beira da água:
+
+```json
+{
+  "name": "junco",
+  "block": "junco",
+  "height": { "min": 1, "max": 3 },
+  "biomes": ["core:planicies"],
+  "soil": ["#soil", "core:sand"],
+  "water_distance": { "max": 3 },
+  "density": 0.35,
+  "group": { "radius": 12, "distance": 32, "outside": 0.05 }
+}
+```
+
+Cogumelo que nasce perto de árvores e longe de outro cogumelo:
+
+```json
+{
+  "name": "cogumelo_vermelho",
+  "block": "cogumelo_vermelho",
+  "density": 0.03,
+  "spacing": 3,
+  "near": [{ "tag": "arvore", "radius": 5 }],
+  "avoid": [{ "species": "cogumelo_marrom", "radius": 3 }]
+}
+```
+
+Nomes de bloco, estrutura, bioma e espécie sem `:` são do próprio mod. Tags não têm dono: `arvore` vale para as árvores de todos os mods.
+
+As plantas são colocadas depois que o terreno fica pronto. O mesmo mundo tem sempre as mesmas plantas, em qualquer ordem de exploração. Biomas ainda aceitam `structures` e `plant_block`, úteis para construções; para plantas, prefira esta pasta. Mais exemplos em `mods/core/vegetation/`.
 
 ### `structures/*.json`
 - `kind: "static"`: `size: [x,y,z]` (máx. `[32, 64, 32]`), `palette`, e exatamente um entre `layers_y` ou `voxels`.
@@ -185,7 +239,7 @@ Container sem compressão, **little-endian**, **alinhado a 16 bytes** na seção
 
 | Offset | Tamanho | Tipo | Campo | Descrição |
 | :--- | :--- | :--- | :--- | :--- |
-| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=20`) |
+| `+0x00` | 4 B | `u32` | `kind` | `VmodEntryKind` (`0..=21`) |
 | `+0x04` | 4 B | `u32` | `reserved` | `0` |
 | `+0x08` | 8 B | `u64` | `path_offset` | Offset absoluto do caminho lógico UTF-8 |
 | `+0x10` | 8 B | `u64` | `path_length` | Tamanho em bytes do caminho lógico |

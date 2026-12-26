@@ -1,0 +1,21 @@
+{
+  "name": "azure_bluet",
+  "block": "azure_bluet",
+  "tags": [
+    "flor"
+  ],
+  "biomes": [
+    "planicies 2"
+  ],
+  "density": 0.22,
+  "soil": [
+    "grama"
+  ],
+  "spacing": 2,
+  "priority": 20,
+  "group": {
+    "radius": 8,
+    "distance": 120,
+    "outside": 0.0
+  }
+}

@@ -79,6 +79,12 @@ ResolvedStructureEntry :: struct {
 	fields:         json.Object,
 }
 
+ResolvedVegetationEntry :: struct {
+	canonical_name: string,
+	owner_mod:      string,
+	fields:         json.Object,
+}
+
 ResolvedWasmEntry :: struct {
 	canonical_name: string,
 	owner_mod:      string,
@@ -126,6 +132,8 @@ ResolvedPack :: struct {
 	biome_index:                     map[string]int,
 	structures:                      [dynamic]ResolvedStructureEntry,
 	structure_index:                 map[string]int,
+	vegetation:                      [dynamic]ResolvedVegetationEntry,
+	vegetation_index:                map[string]int,
 	wasm_modules:                    [dynamic]ResolvedWasmEntry,
 	wasm_index:                      map[string]int,
 	ecs_wasm_modules:                [dynamic]ResolvedEcsWasmEntry,
@@ -215,6 +223,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 	resolved.biome_index = make(map[string]int, 16)
 	resolved.structures = make([dynamic]ResolvedStructureEntry, 0, 16)
 	resolved.structure_index = make(map[string]int, 16)
+	resolved.vegetation = make([dynamic]ResolvedVegetationEntry, 0, 16)
+	resolved.vegetation_index = make(map[string]int, 16)
 	resolved.wasm_modules = make([dynamic]ResolvedWasmEntry, 0, 8)
 	resolved.wasm_index = make(map[string]int, 8)
 	resolved.ecs_wasm_modules = make([dynamic]ResolvedEcsWasmEntry, 0, 8)
@@ -303,6 +313,8 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 				register_biomes(&resolved, mod_id, entry)
 			case .STRUCTURE_JSON:
 				register_structures(&resolved, mod_id, entry)
+			case .VEGETATION_JSON:
+				register_vegetation(&resolved, mod_id, entry)
 			}
 		}
 		for entry in mod_entry.archive.entries {
@@ -332,6 +344,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.biome_index)
 	delete(resolved.structures)
 	delete(resolved.structure_index)
+	delete(resolved.vegetation)
+	delete(resolved.vegetation_index)
 	delete(resolved.wasm_modules)
 	delete(resolved.wasm_index)
 	delete(resolved.ecs_wasm_modules)
@@ -859,6 +873,69 @@ register_structures :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpac
 }
 
 @(private="file")
+register_vegetation :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
+	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
+	if parse_error != .None {
+		fatal("{}:{}: JSON inválido", mod_id, entry.path)
+	}
+	object, is_object := parsed.(json.Object)
+	if !is_object {
+		fatal("{}:{}: espécie de vegetação deve ser objeto JSON", mod_id, entry.path)
+	}
+	species_name, is_string := object["name"].(string)
+	if !is_string || species_name == "" {
+		fatal("{}:{}: espécie de vegetação sem campo 'name'", mod_id, entry.path)
+	}
+	if strings.contains_rune(species_name, ':') {
+		fatal(
+			"{}:{}: nome de espécie '{}' não deve conter ':' (use pasta overrides/ para modificar outro mod)",
+			mod_id, entry.path, species_name,
+		)
+	}
+	canonical := vpack.canonicalize_resource_id(mod_id, species_name, context.temp_allocator)
+	if existing_index, exists := resolved.vegetation_index[canonical]; exists {
+		existing := resolved.vegetation[existing_index]
+		fatal(
+			"colisão acidental de espécie de vegetação '{}': definida por '{}' e novamente por '{}' (use override explícito em overrides/)",
+			canonical, existing.owner_mod, mod_id,
+		)
+	}
+
+	index := len(resolved.vegetation)
+	append(&resolved.vegetation, ResolvedVegetationEntry {
+		canonical_name = canonical,
+		owner_mod      = mod_id,
+		fields         = qualify_vegetation_object(mod_id, object),
+	})
+	resolved.vegetation_index[canonical] = index
+}
+
+@(private="file")
+apply_vegetation_override :: proc(
+	resolved: ^ResolvedPack,
+	mod_id: string,
+	vegetation_index: int,
+	mode: string,
+	object: json.Object,
+) {
+	qualified_patch := qualify_vegetation_object(mod_id, object)
+	delete_key(&qualified_patch, "override")
+	delete_key(&qualified_patch, "mode")
+	if mode == "replace" {
+		resolved.vegetation[vegetation_index].fields = qualified_patch
+		return
+	}
+	merged := merge_json_objects(resolved.vegetation[vegetation_index].fields, qualified_patch)
+	if "block" in qualified_patch && !("structure" in qualified_patch) {
+		delete_key(&merged, "structure")
+	}
+	if "structure" in qualified_patch && !("block" in qualified_patch) {
+		delete_key(&merged, "block")
+	}
+	resolved.vegetation[vegetation_index].fields = merged
+}
+
+@(private="file")
 apply_override :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.VmodLoadedEntry) {
 	parsed, parse_error := json.parse(entry.data, allocator = context.temp_allocator)
 	if parse_error != .None {
@@ -881,6 +958,15 @@ apply_override :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.Vmo
 			fatal("{}:{}: 'mode' de override inválido (esperado 'patch' ou 'replace')", mod_id, entry.path)
 		}
 		mode = mode_string
+	}
+
+	vegetation_index, is_vegetation := resolved.vegetation_index[target_name]
+	if strings.has_prefix(entry.path, "overrides/vegetation/") {
+		if !is_vegetation {
+			fatal("{}:{}: espécie de vegetação '{}' não encontrada em nenhum mod anterior", mod_id, entry.path, target_name)
+		}
+		apply_vegetation_override(resolved, mod_id, vegetation_index, mode, object)
+		return
 	}
 
 	if block_idx, is_block := resolved.block_index[target_name]; is_block {
@@ -927,6 +1013,11 @@ apply_override :: proc(resolved: ^ResolvedPack, mod_id: string, entry: vpack.Vmo
 				qualified_patch,
 			)
 		}
+		return
+	}
+
+	if is_vegetation {
+		apply_vegetation_override(resolved, mod_id, vegetation_index, mode, object)
 		return
 	}
 
@@ -1019,6 +1110,56 @@ qualify_biome_object :: proc(mod_id: string, source: json.Object) -> json.Object
 		}
 	}
 	return result
+}
+
+@(private="file")
+qualify_vegetation_object :: proc(mod_id: string, source: json.Object) -> json.Object {
+	result := make(json.Object, len(source), context.temp_allocator)
+	for key, value in source {
+		switch key {
+		case "name", "block", "structure":
+			result[key] = qualify_vegetation_reference(mod_id, value)
+		case "biomes", "soil":
+			if array, is_array := value.(json.Array); is_array {
+				qualified_array := make(json.Array, len(array), context.temp_allocator)
+				for item, item_index in array {
+					qualified_array[item_index] = qualify_vegetation_reference(mod_id, item)
+				}
+				result[key] = qualified_array
+			} else {
+				result[key] = value
+			}
+		case "avoid", "near":
+			if array, is_array := value.(json.Array); is_array {
+				qualified_array := make(json.Array, len(array), context.temp_allocator)
+				for item, item_index in array {
+					qualified_array[item_index] = item
+					if item_object, is_item_object := item.(json.Object); is_item_object {
+						qualified_item := make(json.Object, len(item_object), context.temp_allocator)
+						for item_key, item_value in item_object {
+							qualified_item[item_key] = qualify_vegetation_reference(mod_id, item_value) if item_key == "species" else item_value
+						}
+						qualified_array[item_index] = qualified_item
+					}
+				}
+				result[key] = qualified_array
+			} else {
+				result[key] = value
+			}
+		case:
+			result[key] = value
+		}
+	}
+	return result
+}
+
+@(private="file")
+qualify_vegetation_reference :: proc(mod_id: string, value: json.Value) -> json.Value {
+	reference, is_string := value.(string)
+	if !is_string || reference == "" || strings.has_prefix(reference, "#") {
+		return value
+	}
+	return vpack.canonicalize_resource_id(mod_id, reference, context.temp_allocator)
 }
 
 @(private="file")
