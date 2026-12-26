@@ -309,7 +309,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 
 ## Geração de Mundo Extensível via Slang (`worldgen-slang-mods`)
 
-A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).
+A engine separa o contrato de geração (`src/assets/shaders/worldgen_api.slang`, `worldgen_chunk.slang`, `worldgen_lod.slang`, `worldgen_probe.slang`) da implementação padrão, que reside no mod `core` (`mods/core/worldgen/{layered_biome,climate_pipeline}.slang`). No startup, `crates/vox-engine/src/slang_linker.rs` linka os módulos Slang do `.vpack` v4 via Link-Time Specialization (`ActiveWorldPipeline`, `HAS_DYNAMIC_BIOME_DISPATCH`) e `-conformance` (`IBiomeGenerator`), com um processo `slangc -O1` por ponto de entrada, em paralelo, valida com `rspirv-reflect` e cacheia o SPIR-V em `bin/cache/worldgen/worldgen_<hash>_<entrada>.spv`. A paridade de altura/bioma para spawn e estruturas é feita na GPU via `probe_worldgen_columns` (`binding 50`).
 
 
 ## Voxels Stateful e Agendamento Multi-Taxa (`stateful-voxels-ecs`)
