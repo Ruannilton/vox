@@ -405,6 +405,9 @@ pub(crate) fn spawn_fluid_worker(
                     pending_commands = Vec::new();
                 }
 
+                #[cfg(debug_assertions)]
+                journal_capture.capture_active(&fluid);
+
                 for coord in select_evictions(&fluid, &departed_chunks, &equilibrium_runner) {
                     departed_chunks.remove(&coord);
                     fluid.dehydrate_chunk(coord);

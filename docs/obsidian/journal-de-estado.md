@@ -109,7 +109,9 @@ vox journal <comando> <pasta|arquivo.vjl> [opções]
 
 ### Como ler uma linha
 
-<!--AMOSTRA-LINHA-->
+```
+tick 494 +20.253567s #41753 chunk/-2_4_-1 [voxel_worker] mirror.blocks (-55,134,-7): core:grama → core:air
+```
 
 - **tick**: passo fixo da simulação.
 - **+segundos**: tempo desde o início da gravação.
@@ -121,7 +123,57 @@ Blocos aparecem pelo nome, com a posição no mundo. Um chunk `x_y_z` cobre de `
 
 ## Exemplo: quebrar um bloco ao lado da água
 
-<!--AMOSTRA-POCA-->
+Neste replay, o jogador anda até a margem de um lago e quebra o bloco de grama que segura a água. `RemoveBlock` faz o mesmo pedido que o botão do mouse:
+
+```
+{"t": 0.5, "type": "Wait", "seconds": 5.0}
+{"t": 6.0, "type": "TeleportTo", "position": [-49.5, 137.0, -6.5]}
+{"t": 6.2, "type": "Wait", "seconds": 6.0}
+{"t": 12.5, "type": "KeyPress", "key": 87}
+{"t": 12.75, "type": "KeyRelease", "key": 87}
+{"t": 13.5, "type": "LookAt", "target": [-54.5, 134.5, -6.5]}
+{"t": 13.6, "type": "Wait", "seconds": 2.0}
+{"t": 15.7, "type": "RemoveBlock", "position": [-55, 134, -7]}
+{"t": 15.8, "type": "Wait", "seconds": 5.0}
+{"t": 20.9, "type": "CloseRequested"}
+```
+
+```bash
+vox run --replay poca.jsonl --exit-after-replay --journal-dir debug/poca
+vox journal timeline debug/poca --subject game/ --subject player/ --subject chunk/-2_4_-1 --subject vram/ --max-cells 4
+```
+
+Trechos da saída (o mundo muda com a versão do jogo e com os mods, então as posições podem variar). O jogador anda:
+
+```
+tick 300 +17.021595s #30725 game/game [main] evento input_KeyPress: timestamp_seconds=12.5205629, key=87
+tick 302 +17.023739s #30734 player/player [main] transform.position: (-49.5,136.80154,-6.5) → (-49.5,136.80165,-6.6)
+```
+
+O bloco é quebrado: a entrada, o pedido com a causa e o bloco trocado no chunk.
+
+```
+tick 491 +20.216942s #41639 game/game [main] evento input_RemoveBlock: timestamp_seconds=15.715931, vector=(-55,134,-7), block_id=0
+tick 493 +20.219640s #41656 chunk/-2_4_-1 [main] evento edit_requested: world_voxel=(-55,134,-7), block_id=0, cause=player
+tick 493 +20.252813s #41744 chunk/-2_4_-1 [main] evento voxel_edited: world_voxel=(-55,134,-7), old_block_id=1, new_block_id=0, cause=player
+tick 494 +20.253567s #41753 chunk/-2_4_-1 [voxel_worker] mirror.blocks (-55,134,-7): core:grama → core:air
+```
+
+A água começa a sair: a massa cai na borda do lago e surge água embaixo.
+
+```
+tick 495 +20.268682s #41839 chunk/-2_4_-1 [fluid_worker] fluid.id (-56,132,-5): 0 → 1
+tick 495 +20.268682s #41839 chunk/-2_4_-1 [fluid_worker] fluid.mass (-58,134,-9): 1024 → 1012
+tick 495 +20.274451s #41849 chunk/-2_4_-1 [fluid_worker] fluid.id (-55,130,-4): 0 → 1
+```
+
+E a edição chega à placa de vídeo, no slot do chunk:
+
+```
+tick 493 +20.293944s #41877 vram/occupancy_pool [gpu] bytes [13558332]: 0x000004f0 → 0x000004d0
+```
+
+A última linha tem tick 493 e aparece depois das de tick 495 porque os bytes da VRAM só podem ser lidos quando a GPU termina o quadro. O tick é o do quadro copiado; a sequência é a da leitura.
 
 ## Receitas
 
@@ -159,7 +211,7 @@ vox journal timeline <pasta> --subject chunk/ --field fluid.mass --from-tick 120
 
 ## Limites
 
-- **Tick das outras threads.** Chunks e água rodam em threads próprias. O tick gravado é o da simulação no momento da cópia, então o efeito pode aparecer alguns ticks depois da causa. Vários passos da água entre duas cópias aparecem como uma mudança só.
+- **Tick das outras threads.** Chunks e água rodam em threads próprias. O tick gravado é o da simulação no momento da cópia, então o efeito pode aparecer alguns ticks depois da causa. A água de um lago gerado com o mundo só ganha campos `fluid.*` quando algo mexe perto dela; antes disso ela está parada e não muda. Vários passos da água entre duas cópias aparecem como uma mudança só.
 - **VRAM em rodízio.** Copiar toda a VRAM a cada quadro não é possível. A cada quadro, dentro do limite de `--journal-vram-mib`, vão primeiro os slots dos chunks editados ou recém-gerados, depois os buffers de até 1 MiB e depois uma parte dos maiores, em rodízio. Uma mudança em um buffer grande pode aparecer quadros depois de acontecer.
 - **Fora da gravação:** imagens e buffers do tamanho da tela (G-buffer, reservatórios de luz), que mudam por inteiro a cada quadro.
 - **Buffers com o mesmo nome** recebem um número: `instances`, `instances_2`. O campo `origin` diz onde cada um foi criado.

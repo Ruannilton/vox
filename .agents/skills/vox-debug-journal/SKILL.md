@@ -51,6 +51,8 @@ python tools/vox_cli journal text <pasta> --output <pasta-de-texto>
 - Ordem entre arquivos: use `#sequência`, que é global. O `tick` das threads de chunk e de fluido é o tick da thread principal no momento da cópia; uma consequência pode aparecer alguns ticks depois da causa.
 - Causa: `edit_requested` traz `cause`; o chunk muda depois, em `mirror.blocks`, e a água em `fluid.mass`.
 - Chunk `x_y_z` cobre os blocos de `x*32` a `x*32+31` em cada eixo.
+- Linhas `[gpu]` trazem o tick do quadro copiado, mas saem depois, quando a GPU termina: não conclua que a VRAM mudou por último.
+- Chunk com água sem `fluid.*`: água gerada com o mundo e ainda parada. Os campos surgem quando algo mexe perto dela.
 - VRAM não é uma foto completa por quadro: o que mudou e os buffers pequenos vêm primeiro, os demais em rodízio. O valor de um trecho é o da última cópia dele, não necessariamente o do tick pedido.
 - Aviso de arquivo truncado: o jogo caiu durante a gravação. Tudo antes do ponto indicado vale.
 
