@@ -20,6 +20,7 @@ use crate::voxel_types::{
     CHUNK_FLAG_EMPTY, CHUNK_GEN_FLAG_CLEAR_EMPTY, CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate,
     ChunkGenerationJob, SLOT_INDEX_INVALID, VisibleChunk, VoxelPushConstants,
 };
+use crate::world_save::collect_voxel_capture;
 
 const COMPUTE_GPU_QUERY_COUNT: u32 = 8;
 const COMPUTE_QUERY_COLUMNS_START: u32 = 0;
@@ -167,6 +168,7 @@ pub(crate) fn worker_thread_process(
         if shared.worker_stop_requested.load(Ordering::Acquire) {
             break;
         }
+        service_capture_requests(&shared, &state);
         #[cfg(debug_assertions)]
         crate::debug::api::world_queries::service_world_queries(&shared, &state);
         worker_service_frame(&shared, &handles, &mut state, &mut compute_telemetry);
@@ -215,10 +217,22 @@ pub(crate) fn worker_thread_process(
                 .wait_semaphores(&wait_info, 5_000_000_000)
         };
     }
+    shared.capture_requests.lock().clear();
     #[cfg(debug_assertions)]
     journal_capture.capture_final(&shared, &state);
     state.coarse_lod.wait_all_in_flight(&handles);
     compute_telemetry.destroy(&handles.gpu.device);
+}
+
+fn service_capture_requests(shared: &VoxelEngineShared, state: &WorkerState) {
+    let requests = std::mem::take(&mut *shared.capture_requests.lock());
+    if requests.is_empty() {
+        return;
+    }
+    let capture = collect_voxel_capture(&state.world_edits, &shared.edit, &shared.multiblock);
+    for request in requests {
+        let _ = request.send(capture.clone());
+    }
 }
 
 fn worker_wait_for_work(
@@ -300,6 +314,7 @@ fn worker_service_frame(
             &state.active_chunks,
             frame_value,
             camera_chunk,
+            &state.world_edits,
         );
     }
 
@@ -509,6 +524,7 @@ fn service_completions(
                     let mut multiblock = shared.multiblock.lock();
                     for coordinate in activated_chunks {
                         pending_mutations.extend(multiblock.on_chunk_activated(coordinate));
+                        multiblock.reactivate_spawned_structures(coordinate, &state.world_edits);
                     }
                 }
                 if !pending_mutations.is_empty() {
@@ -891,6 +907,7 @@ fn worker_try_submit_full_batch(
         &claimed_tasks,
         handles.full_stamp_jobs_ptr,
         handles.full_stamp_edits_ptr,
+        &state.world_edits,
     );
 
     let task_count = claimed_tasks.len() as u32;
@@ -1307,6 +1324,9 @@ fn mirror_update_bubble(
                         coord,
                         record,
                     );
+                    if record.state == ChunkState::Empty {
+                        shared.fluid_bridge.enqueue_rehydrate(coord);
+                    }
                 }
             }
         }
@@ -1441,14 +1461,29 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     let mut rejected_items: Vec<(ChunkCoordinate, VoxelEditRequest)> = Vec::new();
     let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32, u8)> = Vec::new();
     let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
+    let mut applied_chunks: Vec<ChunkCoordinate> = Vec::new();
     {
         let mut edit = shared.edit.lock();
+        let recorded_before = (
+            state.world_edits.chunk_count(),
+            state.world_edits.voxel_count(),
+        );
         edit.collect_feedback(
             state.config.frames_in_flight,
             completed_graphics,
             handles.edit_results_ptr,
             handles.edit_jobs_ptr,
             handles.voxel_edits_ptr,
+            |meta, packed_edit| {
+                state.world_edits.record(
+                    meta.coordinate,
+                    (packed_edit & 0x7FFF) as u16,
+                    (packed_edit >> 16) as u16,
+                );
+                if applied_chunks.last() != Some(&meta.coordinate) {
+                    applied_chunks.push(meta.coordinate);
+                }
+            },
             |meta, packed_edit| {
                 let coord = meta.coordinate;
                 let voxel_index = packed_edit & 0x7FFF;
@@ -1470,6 +1505,17 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 emptied_metas.push(meta);
             },
         );
+        for coordinate in applied_chunks {
+            state.coarse_lod.mark_dirty(coordinate);
+        }
+        let recorded_after = (
+            state.world_edits.chunk_count(),
+            state.world_edits.voxel_count(),
+        );
+        if recorded_after != recorded_before {
+            vox_tracy::plot_f64("world_edits_chunks", recorded_after.0 as f64);
+            vox_tracy::plot_f64("world_edits_voxels", recorded_after.1 as f64);
+        }
         for meta in emptied_metas {
             if !state
                 .pending_empty_transitions

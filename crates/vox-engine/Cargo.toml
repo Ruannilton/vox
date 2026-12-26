@@ -12,6 +12,7 @@ glsl-runtime = ["dep:shaderc"]
 [dependencies]
 vox-config.workspace = true
 vox-mod-abi.workspace = true
+vox-save.workspace = true
 vox-vpack.workspace = true
 vox-tracy.workspace = true
 vox-framegraph.workspace = true

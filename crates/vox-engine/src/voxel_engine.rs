@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -13,7 +14,7 @@ use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
-use crate::voxel_fluid_worker::GeneratedWaterSource;
+use crate::voxel_fluid_worker::{FluidCapture, FluidRestore, GeneratedWaterSource};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::HydroTile;
 use crate::voxel_lod::CoarseLodManager;
@@ -26,6 +27,8 @@ use crate::voxel_types::{
 };
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
+use crate::world_edits::WorldEditStore;
+use crate::world_save::{InitialEdits, VoxelCapture};
 
 pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
 pub const STREAMING_TICK_INTERVAL: usize = 64;
@@ -291,6 +294,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) solid_table: Arc<Vec<bool>>,
     pub(crate) physics_chunk_requests: Mutex<Vec<ChunkCoordinate>>,
     pub(crate) lifecycle_events: Mutex<VecDeque<WorldLifecycleEvent>>,
+    pub(crate) capture_requests: Mutex<Vec<mpsc::Sender<VoxelCapture>>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
     #[cfg(debug_assertions)]
@@ -335,6 +339,7 @@ pub(crate) struct WorkerState {
     pub(crate) has_published: bool,
     pub(crate) consumed_publish_bump: u64,
     pub(crate) coarse_lod: CoarseLodManager,
+    pub(crate) world_edits: WorldEditStore,
 }
 
 pub struct VoxelEngine {
@@ -363,6 +368,7 @@ impl VoxelEngine {
         voxel_gpu: &VoxelGpu,
         config: &Config,
         assets: &VoxelAssets,
+        initial_edits: InitialEdits,
     ) -> Self {
         let visible_capacity = config.visible_capacity as usize;
         let coarse_visible_capacity = config.coarse_visible_capacity as usize;
@@ -396,6 +402,29 @@ impl VoxelEngine {
             );
         }
 
+        multiblock_registry.restore_spawned_structures(&initial_edits.spawned_structures);
+        let fluid_restore = FluidRestore {
+            chunks: initial_edits.fluids,
+            edited_solids: initial_edits
+                .store
+                .snapshot()
+                .into_iter()
+                .map(|(coordinate, edits)| {
+                    let solids = edits
+                        .iter()
+                        .map(|(voxel_index, block_id)| {
+                            let is_solid = solid_table
+                                .get(usize::from(block_id))
+                                .copied()
+                                .unwrap_or(false);
+                            (voxel_index, is_solid)
+                        })
+                        .collect();
+                    (coordinate, solids)
+                })
+                .collect(),
+        };
+
         let shared = Arc::new(VoxelEngineShared {
             requested_camera_packed: AtomicU64::new(pack_chunk_coordinate([
                 i16::MAX as i32,
@@ -418,6 +447,7 @@ impl VoxelEngine {
             solid_table,
             physics_chunk_requests: Mutex::new(Vec::new()),
             lifecycle_events: Mutex::new(VecDeque::new()),
+            capture_requests: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
             #[cfg(debug_assertions)]
@@ -585,6 +615,7 @@ impl VoxelEngine {
             has_published: false,
             consumed_publish_bump: 0,
             coarse_lod: CoarseLodManager::new(config),
+            world_edits: initial_edits.store,
         };
 
         let worker_shared = Arc::clone(&shared);
@@ -608,6 +639,7 @@ impl VoxelEngine {
                 config.fluid_max_dense_pages as usize,
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
+                fluid_restore,
             ))
         } else {
             None
@@ -623,6 +655,28 @@ impl VoxelEngine {
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
             frames_in_flight: config.frames_in_flight,
         }
+    }
+
+    pub(crate) fn request_world_capture(&self) -> mpsc::Receiver<VoxelCapture> {
+        let (sender, receiver) = mpsc::channel();
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            self.shared.capture_requests.lock().push(sender);
+            worker_wake(&self.shared);
+        }
+        receiver
+    }
+
+    pub(crate) fn request_fluid_capture(&self) -> Option<mpsc::Receiver<FluidCapture>> {
+        let worker = self.fluid_worker.as_ref()?;
+        Some(if worker.is_finished() {
+            mpsc::channel().1
+        } else {
+            self.shared.fluid_bridge.request_capture()
+        })
     }
 
     pub fn request_voxel_edit(&self, world_voxel: [i32; 3], block_id: u32) {

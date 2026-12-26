@@ -19,6 +19,7 @@ pub struct CliOptions {
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
     pub check_content: bool,
+    pub save_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
     #[cfg(debug_assertions)]
@@ -46,6 +47,7 @@ impl Default for CliOptions {
             pack_path_override: None,
             conflicting_record_flags: false,
             check_content: false,
+            save_path: None,
             #[cfg(debug_assertions)]
             journal_enabled: false,
             #[cfg(debug_assertions)]
@@ -64,6 +66,10 @@ impl Default for CliOptions {
 pub enum CliError {
     #[error("Flag {flag} exige um caminho")]
     MissingPathArgument { flag: &'static str },
+    #[error(
+        "Flags --save e --replay não podem ser usadas juntas: a repetição alteraria o mundo salvo"
+    )]
+    SaveWithReplay,
     #[cfg(debug_assertions)]
     #[error("Flag {flag} exige um numero inteiro nao negativo")]
     InvalidNumberArgument { flag: &'static str },
@@ -128,6 +134,13 @@ impl CliOptions {
                         .ok_or(CliError::MissingPathArgument { flag: "--config" })?;
                     options.config_path = Some(PathBuf::from(value));
                 }
+                "--save" => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or(CliError::MissingPathArgument { flag: "--save" })?;
+                    options.save_path = Some(PathBuf::from(value));
+                }
                 "--pack" => {
                     index += 1;
                     let value = arguments
@@ -176,6 +189,10 @@ impl CliOptions {
                 _ => {}
             }
             index += 1;
+        }
+
+        if options.save_path.is_some() && options.replay_path.is_some() {
+            return Err(CliError::SaveWithReplay);
         }
 
         if record_explicit {
@@ -249,6 +266,31 @@ mod tests {
         let err = CliOptions::parse_from_args(vec!["--config".to_owned()])
             .expect_err("esperado erro de argumento faltando");
         assert_eq!(err, CliError::MissingPathArgument { flag: "--config" });
+    }
+
+    #[test]
+    fn save_load_flag_is_parsed() {
+        let parsed =
+            CliOptions::parse_from_args(["--save", "saves/ilha"].map(String::from)).unwrap();
+        assert_eq!(parsed.save_path, Some(PathBuf::from("saves/ilha")));
+        assert_eq!(CliOptions::default().save_path, None);
+        assert_eq!(
+            CliOptions::parse_from_args(["--save".to_owned()]),
+            Err(CliError::MissingPathArgument { flag: "--save" })
+        );
+    }
+
+    #[test]
+    fn save_load_rejects_replay_together_with_save() {
+        for arguments in [
+            ["--save", "mundo", "--replay", "entrada.jsonl"],
+            ["--replay", "entrada.jsonl", "--save", "mundo"],
+        ] {
+            assert_eq!(
+                CliOptions::parse_from_args(arguments.map(String::from)),
+                Err(CliError::SaveWithReplay)
+            );
+        }
     }
 
     #[cfg(debug_assertions)]

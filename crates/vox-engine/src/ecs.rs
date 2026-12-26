@@ -56,6 +56,7 @@ pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
 pub const ECS_MAX_FIXED_STEPS_PER_FRAME: u32 = 5;
 pub const MAX_NEIGHBOR_CASCADE_DEPTH: u32 = 4;
 
+const RESTORED_BODY_OVERLAP_INSET: f32 = 0.05;
 const GLFW_KEY_SPACE: i32 = 32;
 const GLFW_KEY_A: i32 = 65;
 const GLFW_KEY_D: i32 = 68;
@@ -134,6 +135,9 @@ pub struct PlayerController {
     pub jump_base_y: f32,
     pub jump_apex_y: f32,
 }
+
+#[derive(Resource, Clone, Copy, Debug)]
+struct RestoredPlayerUnstuck;
 
 #[derive(Resource, Clone)]
 pub struct FluidHandle(pub Arc<crate::voxel_fluid_worker::FluidBridge>);
@@ -461,7 +465,6 @@ impl EcsWorld {
 
     pub fn spawn_player(
         &mut self,
-        _voxel_engine: &VoxelEngine,
         position: Vec3,
         width: u32,
         height: u32,
@@ -526,6 +529,42 @@ impl EcsWorld {
         self.player_entity = Some(entity);
         *self.world.resource_mut::<InterpolatedRenderPose>() = initial_pose;
         entity
+    }
+
+    pub(crate) fn restore_player_pose(&mut self, position: Vec3, rotation: Vec3) {
+        let Some(entity) = self.player_entity else {
+            return;
+        };
+        let Some(mut camera_rig) = self.world.get_mut::<CameraRig>(entity) else {
+            return;
+        };
+        camera_rig.camera.position = position;
+        camera_rig.camera.rotation = rotation;
+        camera_rig.camera.rotate(Vec3::ZERO);
+        let camera = camera_rig.camera.clone();
+        let body_min =
+            position - Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH);
+        if let Some(mut controller) = self.world.get_mut::<PlayerController>(entity) {
+            controller.body_min = body_min;
+            controller.previous_body_min = body_min;
+            controller.velocity = Vec3::ZERO;
+            controller.grounded = false;
+            controller.frozen = true;
+        }
+        if let Some(mut transform) = self.world.get_mut::<Transform>(entity) {
+            transform.position = position;
+            transform.rotation = camera.rotation;
+        }
+        if let Some(mut previous) = self.world.get_mut::<PreviousTransform>(entity) {
+            previous.position = position;
+            previous.rotation = camera.rotation;
+        }
+        let mut render_pose = self.world.resource_mut::<InterpolatedRenderPose>();
+        render_pose.position = position;
+        render_pose.rotation = camera.rotation;
+        render_pose.direction = camera.direction;
+        render_pose.view_projection = camera.get_view_projection();
+        self.world.insert_resource(RestoredPlayerUnstuck);
     }
 
     pub fn destroy_player(&mut self, _voxel_engine: &VoxelEngine) {
@@ -1342,6 +1381,24 @@ impl EcsWorld {
         );
     }
 
+    fn lift_player(&mut self, entity: Entity, mut controller: PlayerController) {
+        controller.body_min.y = controller.body_min.y.floor() + 1.0;
+        controller.previous_body_min = controller.body_min;
+        controller.velocity = Vec3::ZERO;
+        controller.frozen = true;
+        let eye = controller.body_min
+            + Vec3::new(PLAYER_HALF_WIDTH, PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH);
+        if let Some(mut stored) = self.world.get_mut::<PlayerController>(entity) {
+            *stored = controller;
+        }
+        if let Some(mut previous) = self.world.get_mut::<PreviousTransform>(entity) {
+            previous.position = eye;
+        }
+        if let Some(mut transform) = self.world.get_mut::<Transform>(entity) {
+            transform.position = eye;
+        }
+    }
+
     fn step_player_character_controller(&mut self, dt: f32, voxel_engine: &VoxelEngine) {
         let Some(entity) = self.player_entity else {
             return;
@@ -1394,6 +1451,20 @@ impl EcsWorld {
             }
             self.world.entity_mut(entity).insert(FrozenInUnknownChunk);
             return;
+        }
+
+        if self.world.contains_resource::<RestoredPlayerUnstuck>() {
+            let overlapping = {
+                let mirror = voxel_engine.mirror().read();
+                body_overlaps_solid(controller.body_min, |voxel| {
+                    mirror.voxel_get(voxel).is_some_and(|sample| sample.solid)
+                })
+            };
+            if overlapping {
+                self.lift_player(entity, controller);
+                return;
+            }
+            self.world.remove_resource::<RestoredPlayerUnstuck>();
         }
 
         if controller.frozen {
@@ -1495,6 +1566,16 @@ impl EcsWorld {
             transform.position = curr_eye;
         }
     }
+}
+
+fn body_overlaps_solid(body_min: Vec3, mut is_solid: impl FnMut([i32; 3]) -> bool) -> bool {
+    let inset = Vec3::splat(RESTORED_BODY_OVERLAP_INSET);
+    let first = (body_min + inset).floor().as_ivec3();
+    let last = (body_min + Vec3::from_array(PLAYER_SIZE) - inset)
+        .floor()
+        .as_ivec3();
+    (first.x..=last.x)
+        .any(|x| (first.y..=last.y).any(|y| (first.z..=last.z).any(|z| is_solid([x, y, z]))))
 }
 
 fn on_spawn_mob_action(
@@ -2389,6 +2470,16 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn save_player_overlap_ignores_floor_contact_and_detects_burial() {
+        let floor = |voxel: [i32; 3]| voxel[1] < 10;
+        assert!(!body_overlaps_solid(Vec3::new(0.2, 10.0, 0.2), floor));
+        assert!(!body_overlaps_solid(Vec3::new(0.2, 9.99, 0.2), floor));
+        assert!(body_overlaps_solid(Vec3::new(0.2, 9.0, 0.2), floor));
+        let ceiling = |voxel: [i32; 3]| voxel == [0, 11, 0];
+        assert!(body_overlaps_solid(Vec3::new(0.2, 10.0, 0.2), ceiling));
     }
 }
 

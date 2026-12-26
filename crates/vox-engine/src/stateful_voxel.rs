@@ -1,13 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::{
     Add, Component, Entity, On, Query, Remove, ResMut, Resource, World,
 };
+use bevy_ecs::world::EntityRef;
 use vox_vpack::VpackEntityPrefab;
 
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
+use crate::voxel_edit::voxel_chunk_and_index;
 use crate::voxel_engine::{StructureInstanceRef, chunk_coordinate_from_world};
 use crate::voxel_mirror::MirrorPageState;
 use crate::voxel_types::{
@@ -100,6 +102,9 @@ pub struct DormantVoxelRecord {
     pub dynamic_light: Option<DynamicVoxelLight>,
     pub dynamic_components: Vec<DormantDynamicComponent>,
 }
+
+#[derive(Component, Clone, Debug, Default)]
+pub(crate) struct PreservedComponents(pub(crate) Vec<DormantDynamicComponent>);
 
 #[derive(Resource, Default, Debug)]
 pub struct VoxelEntityIndex {
@@ -240,6 +245,22 @@ impl DormantVoxelStore {
 
     pub fn chunk_record_count(&self, chunk: ChunkCoordinate) -> usize {
         self.chunks.get(&chunk).map_or(0, Vec::len)
+    }
+
+    pub(crate) fn restore(&mut self, record: DormantVoxelRecord) {
+        let (chunk, _) = voxel_chunk_and_index(record.world_voxel);
+        self.chunks.entry(chunk).or_default().push(record);
+    }
+}
+
+impl DormantStructureStore {
+    pub(crate) fn restore(
+        &mut self,
+        structure_id: u32,
+        anchor: [i32; 3],
+        record: DormantStructureRecord,
+    ) {
+        self.records.insert((structure_id, anchor), record);
     }
 }
 
@@ -434,37 +455,8 @@ pub fn spawn_or_hydrate_structure_entity(
     if !prefabs.is_empty() {
         crate::wasm_ecs_runtime::apply_prefab_components(world, entity, prefabs);
     }
-    if let Some(record) = dormant
-        && !record.dynamic_components.is_empty()
-    {
-        let resolved: Vec<_> = world
-            .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
-            .map(|registry| {
-                record
-                    .dynamic_components
-                    .iter()
-                    .filter_map(|dyn_comp| {
-                        registry
-                            .get_by_name(&dyn_comp.component_name)
-                            .and_then(|reg| {
-                                if dyn_comp.bytes.len() == reg.layout.size() {
-                                    Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
-                                } else {
-                                    None
-                                }
-                            })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-            for (comp_id, layout, bytes) in resolved {
-                let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
-                unsafe {
-                    entity_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
-                }
-            }
-        }
+    if let Some(record) = dormant {
+        insert_dynamic_components(world, entity, &record.dynamic_components);
     }
     if let Some(mut index) = world.get_resource_mut::<StructureEntityIndex>() {
         index.insert(instance.instance_index, instance.instance_generation, entity);
@@ -480,41 +472,12 @@ pub fn dehydrate_structure_entity(world: &mut World, instance: StructureInstance
     else {
         return;
     };
-    let mut last_simulated_tick = 0u64;
-    let mut dynamic_components = Vec::new();
-    if let Ok(entity_ref) = world.get_entity(entity) {
-        last_simulated_tick = entity_ref
-            .get::<LastSimulatedTick>()
-            .map_or(0, |value| value.0);
-        if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
-            for &component_id in entity_ref.archetype().components() {
-                if let Some(reg) = registry.get_by_id(component_id)
-                    && !reg.is_native
-                    && let Ok(ptr) = entity_ref.get_by_id(component_id)
-                {
-                    let bytes = if reg.is_zst || reg.layout.size() == 0 {
-                        Vec::new()
-                    } else {
-                        unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
-                            .to_vec()
-                    };
-                    dynamic_components.push(DormantDynamicComponent {
-                        component_name: reg.name.clone(),
-                        bytes,
-                    });
-                }
-            }
-        }
-    }
+    let record = capture_structure_record(world, entity);
     let _ = world.despawn(entity);
     if let Some(mut store) = world.get_resource_mut::<DormantStructureStore>() {
-        store.records.insert(
-            (instance.structure_id, instance.anchor),
-            DormantStructureRecord {
-                last_simulated_tick,
-                dynamic_components,
-            },
-        );
+        store
+            .records
+            .insert((instance.structure_id, instance.anchor), record);
     }
 }
 
@@ -527,62 +490,10 @@ pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
         return;
     }
 
-    let mut records = Vec::with_capacity(entities.len());
-    for entity in &entities {
-        let Ok(entity_ref) = world.get_entity(*entity) else {
-            continue;
-        };
-        let Some(&VoxelPosition(world_voxel)) = entity_ref.get::<VoxelPosition>() else {
-            continue;
-        };
-        let block_id = entity_ref
-            .get::<VoxelBlockId>()
-            .map_or(0, |value| value.0);
-        let last_simulated_tick = entity_ref
-            .get::<LastSimulatedTick>()
-            .map_or(0, |value| value.0);
-        let dynamic_light = entity_ref.get::<DynamicVoxelLight>().copied();
-
-        let mut dynamic_components = Vec::new();
-        if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
-            let archetype = entity_ref.archetype();
-            for &component_id in archetype.components() {
-                if let Some(reg) = registry.get_by_id(component_id)
-                    && (!reg.is_native
-                        || matches!(
-                            reg.name.as_str(),
-                            vox_mod_abi::COMPONENT_FUEL_BURNER
-                                | vox_mod_abi::COMPONENT_LIGHT_ANIMATOR
-                                | vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE
-                        ))
-                    && let Ok(ptr) = entity_ref.get_by_id(component_id)
-                {
-                    let bytes = if reg.is_zst || reg.layout.size() == 0 {
-                        Vec::new()
-                    } else {
-                        unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }
-                            .to_vec()
-                    };
-                    dynamic_components.push(DormantDynamicComponent {
-                        component_name: reg.name.clone(),
-                        bytes,
-                    });
-                }
-            }
-        }
-
-        if dynamic_light.is_none() && dynamic_components.is_empty() {
-            continue;
-        }
-
-        records.push(DormantVoxelRecord {
-            world_voxel,
-            block_id,
-            last_simulated_tick,
-            dynamic_light,
-            dynamic_components,
-        });
-    }
+    let records: Vec<DormantVoxelRecord> = entities
+        .iter()
+        .filter_map(|&entity| capture_voxel_record(world, entity))
+        .collect();
 
     for entity in entities {
         let _ = world.despawn(entity);
@@ -621,34 +532,120 @@ pub fn hydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
             entity_mut.insert(light);
         }
         let spawned_entity = entity_mut.id();
-        if !record.dynamic_components.is_empty() {
-            let resolved: Vec<_> = world
-                .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
-                .map(|registry| {
-                    record
-                        .dynamic_components
-                        .iter()
-                        .filter_map(|dyn_comp| {
-                            registry.get_by_name(&dyn_comp.component_name).and_then(|reg| {
-                                if dyn_comp.bytes.len() == reg.layout.size() {
-                                    Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Ok(mut spawned_mut) = world.get_entity_mut(spawned_entity) {
-                for (comp_id, layout, bytes) in resolved {
-                    let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
+        insert_dynamic_components(world, spawned_entity, &record.dynamic_components);
+    }
+}
+
+pub(crate) fn capture_voxel_records(world: &World) -> Vec<DormantVoxelRecord> {
+    let mut records: BTreeMap<[i32; 3], DormantVoxelRecord> = world
+        .get_resource::<DormantVoxelStore>()
+        .into_iter()
+        .flat_map(|store| store.chunks.values().flatten())
+        .map(|record| (record.world_voxel, record.clone()))
+        .collect();
+    if let Some(index) = world.get_resource::<VoxelEntityIndex>() {
+        for (&world_voxel, &entity) in &index.by_voxel {
+            match capture_voxel_record(world, entity) {
+                Some(record) => records.insert(world_voxel, record),
+                None => records.remove(&world_voxel),
+            };
+        }
+    }
+    records.into_values().collect()
+}
+
+pub(crate) fn capture_structure_records(
+    world: &World,
+) -> BTreeMap<(u32, [i32; 3]), DormantStructureRecord> {
+    let mut records: BTreeMap<(u32, [i32; 3]), DormantStructureRecord> = world
+        .get_resource::<DormantStructureStore>()
+        .into_iter()
+        .flat_map(|store| &store.records)
+        .map(|(&key, record)| (key, record.clone()))
+        .collect();
+    if let Some(index) = world.get_resource::<StructureEntityIndex>() {
+        for &entity in index.by_instance.values() {
+            let Some(instance) = world.get::<StructureInstance>(entity) else {
+                continue;
+            };
+            records.insert(
+                (instance.structure_id, instance.anchor),
+                capture_structure_record(world, entity),
+            );
+        }
+    }
+    records
+}
+
+pub(crate) fn capture_dynamic_components(
+    world: &World,
+    entity: EntityRef,
+    persisted_native_components: &[&str],
+) -> Vec<DormantDynamicComponent> {
+    let mut components = Vec::new();
+    if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
+        for &component_id in entity.archetype().components() {
+            if let Some(registered) = registry.get_by_id(component_id)
+                && (!registered.is_native
+                    || persisted_native_components.contains(&registered.name.as_str()))
+                && let Ok(pointer) = entity.get_by_id(component_id)
+            {
+                let bytes = if registered.is_zst || registered.layout.size() == 0 {
+                    Vec::new()
+                } else {
                     unsafe {
-                        spawned_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
+                        std::slice::from_raw_parts(pointer.as_ptr(), registered.layout.size())
                     }
-                }
+                    .to_vec()
+                };
+                components.push(DormantDynamicComponent {
+                    component_name: registered.name.clone(),
+                    bytes,
+                });
             }
         }
+    }
+    if let Some(preserved) = entity.get::<PreservedComponents>() {
+        components.extend(preserved.0.iter().cloned());
+    }
+    components
+}
+
+pub(crate) fn insert_dynamic_components(
+    world: &mut World,
+    entity: Entity,
+    components: &[DormantDynamicComponent],
+) {
+    if components.is_empty() {
+        return;
+    }
+    let mut resolved = Vec::new();
+    let mut preserved = Vec::new();
+    let registry = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>();
+    for component in components {
+        match registry
+            .and_then(|registry| registry.get_by_name(&component.component_name))
+            .filter(|registered| registered.layout.size() == component.bytes.len())
+        {
+            Some(registered) => resolved.push((
+                registered.component_id,
+                registered.layout,
+                component.bytes.as_slice(),
+            )),
+            None => preserved.push(component.clone()),
+        }
+    }
+    let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+        return;
+    };
+    for (component_id, layout, bytes) in resolved {
+        let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, bytes);
+        unsafe {
+            entity_mut.insert_by_id(component_id, aligned.into_owning_ptr());
+        }
+    }
+    if !preserved.is_empty() {
+        entity_mut.insert(PreservedComponents(preserved));
     }
 }
 
@@ -732,6 +729,48 @@ pub fn collect_active_voxel_lights(
             emitter_voxel: world_voxel,
             packed_extra: 0,
         });
+    }
+}
+
+fn capture_voxel_record(world: &World, entity: Entity) -> Option<DormantVoxelRecord> {
+    let entity_ref = world.get_entity(entity).ok()?;
+    let &VoxelPosition(world_voxel) = entity_ref.get::<VoxelPosition>()?;
+    let dynamic_light = entity_ref.get::<DynamicVoxelLight>().copied();
+    let dynamic_components = capture_dynamic_components(
+        world,
+        entity_ref,
+        &[
+            vox_mod_abi::COMPONENT_FUEL_BURNER,
+            vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
+            vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE,
+        ],
+    );
+    if dynamic_light.is_none() && dynamic_components.is_empty() {
+        return None;
+    }
+    Some(DormantVoxelRecord {
+        world_voxel,
+        block_id: entity_ref.get::<VoxelBlockId>().map_or(0, |value| value.0),
+        last_simulated_tick: entity_ref
+            .get::<LastSimulatedTick>()
+            .map_or(0, |value| value.0),
+        dynamic_light,
+        dynamic_components,
+    })
+}
+
+fn capture_structure_record(world: &World, entity: Entity) -> DormantStructureRecord {
+    let Ok(entity_ref) = world.get_entity(entity) else {
+        return DormantStructureRecord {
+            last_simulated_tick: 0,
+            dynamic_components: Vec::new(),
+        };
+    };
+    DormantStructureRecord {
+        last_simulated_tick: entity_ref
+            .get::<LastSimulatedTick>()
+            .map_or(0, |value| value.0),
+        dynamic_components: capture_dynamic_components(world, entity_ref, &[]),
     }
 }
 

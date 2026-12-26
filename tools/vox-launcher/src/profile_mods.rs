@@ -47,6 +47,7 @@ impl LauncherApp {
                 self.pack_status = PackStatus::Unavailable;
             }
         }
+        self.refresh_worlds();
         self.sync_version_selects(window, cx);
     }
 

@@ -387,6 +387,13 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         integer(2, 4, 1),
     )
     .advanced(),
+    basic(
+        "save",
+        "autosave_minutes",
+        "Gravar o mundo a cada (minutos, 0 desliga)",
+        SettingGroup::World,
+        integer(0, 60, 1),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,6 +567,7 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("compute", "chunks_per_batch") => SettingValue::Integer(configuration.chunks_per_batch),
         ("compute", "batches_in_flight") => SettingValue::Integer(configuration.batches_in_flight),
         ("sync", "frames_in_flight") => SettingValue::Integer(configuration.frames_in_flight),
+        ("save", "autosave_minutes") => SettingValue::Integer(configuration.autosave_minutes),
         _ => SettingValue::Choice(String::new()),
     }
 }

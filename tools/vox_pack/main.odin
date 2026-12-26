@@ -58,7 +58,7 @@ main :: proc() {
 	}
 
 	if options.idmap_output_path != "" {
-		write_idmap_file(options.idmap_output_path, pack_data.block_names)
+		write_idmap_file(options.idmap_output_path, pack_data.block_names, resolved.absent_block_ids)
 	}
 
 	fmt.printfln(
@@ -171,14 +171,25 @@ parse_u32_simple :: proc(text: string) -> (u32, bool) {
 }
 
 @(private="file")
-write_idmap_file :: proc(output_path: string, block_names: []string) {
-	builder := strings.builder_make(context.temp_allocator)
-	strings.write_string(&builder, "{\n")
-	for name, block_id in block_names {
-		comma := "," if block_id + 1 < len(block_names) else ""
-		fmt.sbprintfln(&builder, "  \"%s\": %d%s", name, block_id, comma)
+write_idmap_file :: proc(output_path: string, block_names: []string, absent_block_ids: map[u32]string) {
+	highest_id := u32(len(block_names) - 1)
+	for block_id in absent_block_ids {
+		highest_id = max(highest_id, block_id)
 	}
-	strings.write_string(&builder, "}\n")
+
+	builder := strings.builder_make(context.temp_allocator)
+	strings.write_string(&builder, "{")
+	separator := "\n"
+	for block_id in 0 ..= highest_id {
+		name := block_names[block_id] if int(block_id) < len(block_names) else ""
+		if name == "" {
+			name = absent_block_ids[block_id]
+		}
+		if name == "" do continue
+		fmt.sbprintf(&builder, "%s  \"%s\": %d", separator, name, block_id)
+		separator = ",\n"
+	}
+	strings.write_string(&builder, "\n}\n")
 
 	parent_directory := filepath.dir(output_path)
 	if parent_directory != "" && parent_directory != "." {

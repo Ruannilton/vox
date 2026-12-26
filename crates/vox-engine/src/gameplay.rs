@@ -137,22 +137,12 @@ impl GameplayManager {
     }
 
     pub fn cycle_selected_block(&mut self, assets: &VoxelAssets, direction: i32) {
-        let mut max_block_id: i32 = 1;
-        if assets.loaded && assets.block_names.len() > 1 {
-            for index in (1..assets.block_names.len()).rev() {
-                if !assets.block_names[index].is_empty() {
-                    max_block_id = index as i32;
-                    break;
-                }
-            }
-        }
-        let mut next_id = self.selected_block as i32 + direction;
-        if next_id > max_block_id {
-            next_id = 1;
-        } else if next_id < 1 {
-            next_id = max_block_id;
-        }
-        self.selected_block = next_id as u32;
+        let block_names = if assets.loaded {
+            assets.block_names.as_slice()
+        } else {
+            &[]
+        };
+        self.selected_block = cycled_block(block_names, self.selected_block, direction);
     }
 
     pub fn mouse_press_at_body(
@@ -342,4 +332,47 @@ pub fn gameplay_aabb_intersects_voxel(
         }
     }
     true
+}
+
+fn cycled_block(block_names: &[String], selected_block: u32, direction: i32) -> u32 {
+    let available: Vec<u32> = block_names
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(block_id, _)| block_id as u32)
+        .collect();
+    let (Some(&first), Some(&last)) = (available.first(), available.last()) else {
+        return 1;
+    };
+    let mut selected = selected_block;
+    for _ in 0..direction.unsigned_abs() {
+        selected = if direction > 0 {
+            let next = available.partition_point(|&block_id| block_id <= selected);
+            available.get(next).copied().unwrap_or(first)
+        } else {
+            let position = available.partition_point(|&block_id| block_id < selected);
+            position
+                .checked_sub(1)
+                .map_or(last, |previous| available[previous])
+        };
+    }
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gameplay_cycle_skips_block_ids_without_content() {
+        let names = ["core:air", "a", "", "", "b", "c", ""].map(str::to_string);
+        assert_eq!(cycled_block(&names, 1, 1), 4);
+        assert_eq!(cycled_block(&names, 1, 2), 5);
+        assert_eq!(cycled_block(&names, 5, 1), 1);
+        assert_eq!(cycled_block(&names, 4, -1), 1);
+        assert_eq!(cycled_block(&names, 1, -1), 5);
+        assert_eq!(cycled_block(&names, 3, 1), 4);
+        assert_eq!(cycled_block(&[], 9, 1), 1);
+    }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy_ecs::prelude::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
@@ -11,6 +11,7 @@ use crate::physics_world::{
     CharacterControllerConfig, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y, PhysicsWorld,
     VoxelColliderCache,
 };
+use crate::stateful_voxel::{capture_dynamic_components, insert_dynamic_components};
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
@@ -825,11 +826,18 @@ pub struct DormantMobRecord {
 #[derive(Resource, Default, Debug)]
 pub struct DormantEntityStore {
     chunks: HashMap<ChunkCoordinate, Vec<DormantMobRecord>>,
+    awaiting_ground: HashSet<ChunkCoordinate>,
 }
 
 impl DormantEntityStore {
     pub fn chunk_record_count(&self, chunk: ChunkCoordinate) -> usize {
         self.chunks.get(&chunk).map_or(0, Vec::len)
+    }
+
+    pub(crate) fn restore(&mut self, record: DormantMobRecord) {
+        let chunk = chunk_coordinate_from_world(record.position.to_array());
+        self.awaiting_ground.insert(chunk);
+        self.chunks.entry(chunk).or_default().push(record);
     }
 }
 
@@ -861,7 +869,18 @@ impl MobChunkIndex {
     }
 
     pub(crate) fn hydrate_chunk(&mut self, world: &mut World, chunk: ChunkCoordinate) {
-        for entity in hydrate_mobs_in_chunk(world, chunk) {
+        let mut entities = hydrate_mobs_in_chunk(world, chunk);
+        let chunk_above = [chunk[0], chunk[1] + 1, chunk[2]];
+        let restored_above = world
+            .get_resource_mut::<DormantEntityStore>()
+            .is_some_and(|mut store| {
+                store.awaiting_ground.remove(&chunk);
+                store.awaiting_ground.remove(&chunk_above)
+            });
+        if restored_above {
+            entities.extend(hydrate_mobs_in_chunk(world, chunk_above));
+        }
+        for entity in entities {
             self.track(world, entity);
         }
     }
@@ -1128,38 +1147,28 @@ pub(crate) fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) -
             continue;
         };
         hydrated.push(entity);
-        if !record.dynamic_components.is_empty() {
-            let resolved: Vec<_> = world
-                .get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>()
-                .map(|registry| {
-                    record
-                        .dynamic_components
-                        .iter()
-                        .filter_map(|dyn_comp| {
-                            registry
-                                .get_by_name(&dyn_comp.component_name)
-                                .and_then(|reg| {
-                                    if dyn_comp.bytes.len() == reg.layout.size() {
-                                        Some((reg.component_id, reg.layout, dyn_comp.bytes.clone()))
-                                    } else {
-                                        None
-                                    }
-                                })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
-                for (comp_id, layout, bytes) in resolved {
-                    let aligned = crate::wasm_ecs_runtime::AlignedRawBytes::new(layout, &bytes);
-                    unsafe {
-                        entity_mut.insert_by_id(comp_id, aligned.into_owning_ptr());
-                    }
-                }
-            }
-        }
+        insert_dynamic_components(world, entity, &record.dynamic_components);
     }
     hydrated
+}
+
+pub(crate) fn capture_mob_records(world: &mut World) -> Vec<DormantMobRecord> {
+    let mut records: Vec<DormantMobRecord> = world
+        .get_resource::<DormantEntityStore>()
+        .into_iter()
+        .flat_map(|store| store.chunks.values().flatten())
+        .cloned()
+        .collect();
+    let entities: Vec<Entity> = world
+        .query_filtered::<Entity, With<MobSpeciesId>>()
+        .iter(world)
+        .collect();
+    records.extend(
+        entities
+            .into_iter()
+            .filter_map(|entity| dormant_record(world, entity)),
+    );
+    records
 }
 
 pub(crate) fn mob_locomotion_system(
@@ -1417,25 +1426,7 @@ fn dormant_record(world: &World, entity: Entity) -> Option<DormantMobRecord> {
     let transform = entity_ref.get::<Transform>()?;
     let locomotion = entity_ref.get::<MobLocomotion>()?;
     let vitals = *entity_ref.get::<MobVitals>()?;
-    let mut dynamic_components = Vec::new();
-    if let Some(registry) = world.get_resource::<crate::wasm_ecs_runtime::ComponentRegistry>() {
-        for &component_id in entity_ref.archetype().components() {
-            if let Some(reg) = registry.get_by_id(component_id)
-                && !reg.is_native
-                && let Ok(ptr) = entity_ref.get_by_id(component_id)
-            {
-                let bytes = if reg.is_zst || reg.layout.size() == 0 {
-                    Vec::new()
-                } else {
-                    unsafe { std::slice::from_raw_parts(ptr.as_ptr(), reg.layout.size()) }.to_vec()
-                };
-                dynamic_components.push(crate::stateful_voxel::DormantDynamicComponent {
-                    component_name: reg.name.clone(),
-                    bytes,
-                });
-            }
-        }
-    }
+    let dynamic_components = capture_dynamic_components(world, entity_ref, &[]);
     Some(DormantMobRecord {
         species_id,
         position: transform.position,

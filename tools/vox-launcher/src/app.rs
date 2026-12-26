@@ -10,7 +10,7 @@ use vox_desktop_ui::theme::{
 };
 use vox_launcher_core::{
     GameSession, LauncherPaths, LauncherPreferences, ModLibrary, ProfileModRow, ProfileProblem,
-    ProfileStore,
+    ProfileStore, WorldStore,
 };
 
 use crate::dialogs::{Modal, ProfileMenu};
@@ -18,6 +18,7 @@ use crate::mods_screen::ModsState;
 use crate::profile_mods::VersionSelect;
 use crate::profile_settings::SettingsState;
 use crate::runtime::PackStatus;
+use crate::worlds_screen::{WorldMenu, WorldRow};
 
 pub(crate) const TEXT_SMALL: f32 = 12.0;
 pub(crate) const TEXT_BODY: f32 = 13.0;
@@ -31,6 +32,7 @@ pub(crate) enum Screen {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProfileTab {
+    Worlds,
     Mods,
     Settings,
 }
@@ -78,6 +80,11 @@ pub(crate) struct LauncherApp {
     pub(crate) mods: ModsState,
     pub(crate) modal: Option<Modal>,
     pub(crate) profile_menu: Option<ProfileMenu>,
+    pub(crate) worlds: Option<WorldStore>,
+    pub(crate) world_rows: Vec<WorldRow>,
+    pub(crate) world_menu: Option<WorldMenu>,
+    pub(crate) world_name_input: Entity<InputState>,
+    pub(crate) seed_input: Entity<InputState>,
     pub(crate) profile_filter: Entity<InputState>,
     pub(crate) mod_filter: Entity<InputState>,
     pub(crate) content_filter: Entity<InputState>,
@@ -97,6 +104,9 @@ impl LauncherApp {
         let content_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Pesquisar no mod…"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nome do perfil"));
+        let world_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Nome do mundo"));
+        let seed_input = cx.new(|cx| InputState::new(window, cx).placeholder("Semente (opcional)"));
         let mut subscriptions = Vec::new();
         for filter in [&profile_filter, &mod_filter, &content_filter] {
             subscriptions.push(cx.subscribe_in(
@@ -109,17 +119,19 @@ impl LauncherApp {
                 },
             ));
         }
-        subscriptions.push(cx.subscribe_in(
-            &name_input,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. })
-                    && this.modal.as_ref().is_some_and(Modal::asks_name)
-                {
-                    this.confirm_modal(window, cx);
-                }
-            },
-        ));
+        for input in [&name_input, &world_name_input, &seed_input] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. })
+                        && this.modal.as_ref().is_some_and(Modal::asks_name)
+                    {
+                        this.confirm_modal(window, cx);
+                    }
+                },
+            ));
+        }
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.reload(window, cx);
@@ -137,7 +149,7 @@ impl LauncherApp {
             store: ProfileStore::default(),
             preferences,
             screen: Screen::Profiles,
-            profile_tab: ProfileTab::Mods,
+            profile_tab: ProfileTab::Worlds,
             rows: Vec::new(),
             problems: Vec::new(),
             pack_status: PackStatus::Unavailable,
@@ -149,6 +161,11 @@ impl LauncherApp {
             mods,
             modal: None,
             profile_menu: None,
+            worlds: None,
+            world_rows: Vec::new(),
+            world_menu: None,
+            world_name_input,
+            seed_input,
             profile_filter,
             mod_filter,
             content_filter,
@@ -200,6 +217,9 @@ impl LauncherApp {
         cx: &mut Context<Self>,
     ) {
         self.status = None;
+        if self.selected_profile.as_deref() != Some(slug.as_str()) {
+            self.profile_tab = ProfileTab::Worlds;
+        }
         self.selected_profile = Some(slug.clone());
         self.preferences.last_profile = Some(slug);
         self.save_preferences();
@@ -224,7 +244,7 @@ impl LauncherApp {
         });
     }
 
-    fn save_preferences(&mut self) {
+    pub(crate) fn save_preferences(&mut self) {
         if let Err(error) = self.preferences.save(&self.paths) {
             self.report_error(error.to_string());
         }
@@ -234,6 +254,7 @@ impl LauncherApp {
         self.screen = screen;
         self.status = None;
         self.profile_menu = None;
+        self.world_menu = None;
         self.settings.limits_popover = None;
         self.refresh_mod_selection(window, cx);
         cx.notify();
@@ -245,6 +266,7 @@ impl LauncherApp {
         if key.eq_ignore_ascii_case("escape") {
             self.close_modal(window, cx);
             self.profile_menu = None;
+            self.world_menu = None;
             self.settings.limits_popover = None;
             cx.notify();
             return;
@@ -533,18 +555,23 @@ pub(crate) fn counted(count: usize, singular: &str, plural: &str) -> String {
 
 pub(crate) fn render_tab_switch(active: ProfileTab, cx: &mut Context<LauncherApp>) -> AnyElement {
     let index = match active {
-        ProfileTab::Mods => 0,
-        ProfileTab::Settings => 1,
+        ProfileTab::Worlds => 0,
+        ProfileTab::Mods => 1,
+        ProfileTab::Settings => 2,
     };
     render_segmented(
         "profile-tab",
-        &[("mods", "Mods do perfil"), ("settings", "Configurações")],
+        &[
+            ("worlds", "Mundos"),
+            ("mods", "Mods do perfil"),
+            ("settings", "Configurações"),
+        ],
         index,
         |this: &mut LauncherApp, selected, _, cx| {
-            this.profile_tab = if selected == 0 {
-                ProfileTab::Mods
-            } else {
-                ProfileTab::Settings
+            this.profile_tab = match selected {
+                0 => ProfileTab::Worlds,
+                1 => ProfileTab::Mods,
+                _ => ProfileTab::Settings,
             };
             cx.notify();
         },

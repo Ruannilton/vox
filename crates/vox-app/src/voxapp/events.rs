@@ -11,6 +11,7 @@ use vox_engine::events::{
 };
 use vox_engine::player::PLAYER_EYE_HEIGHT;
 use vox_engine::vulkan::SwapchainState;
+use vox_engine::world_save::restore_ecs_state;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
@@ -38,6 +39,13 @@ impl ApplicationHandler for VoxApp {
             .load_wasm_mods(&engine_state.voxel_engine, &engine_state.voxel_assets);
         self.ecs.configure_mob_species(&engine_state.voxel_assets);
         self.spawn_player(&engine_state);
+        if let Some(restored) = self.restored_world.take() {
+            restore_ecs_state(
+                &mut self.ecs,
+                &restored,
+                &engine_state.voxel_assets.block_names,
+            );
+        }
 
         if self.cli.replay_path.is_none() {
             self.cursor_capture_desired = !self.ui_hud.ui_blocking_input();
@@ -341,11 +349,29 @@ impl VoxApp {
         self.handle_frame_event_actions(&actions, event_loop);
 
         self.render_frame(delta_seconds as f32);
+        self.update_world_save();
 
         if self.exit_requested || self.events.should_exit_after_replay() {
             self.shutdown();
             event_loop.exit();
         }
+    }
+
+    fn update_world_save(&mut self) {
+        if self.total_frames == 0 || self.shutting_down {
+            return;
+        }
+        let (Some(world_save), Some(engine_state)) =
+            (self.world_save.as_mut(), self.engine_state.as_ref())
+        else {
+            return;
+        };
+        world_save.update(
+            self.config.autosave_minutes,
+            &mut self.ecs,
+            &engine_state.voxel_engine,
+            &engine_state.voxel_assets.block_names,
+        );
     }
 
     fn spawn_player(&mut self, engine_state: &EngineState) {
@@ -359,7 +385,6 @@ impl VoxApp {
         let spawn_position = Vec3::new(0.5, surface_height as f32 + PLAYER_EYE_HEIGHT + 2.0, 0.5);
 
         self.ecs.spawn_player(
-            &engine_state.voxel_engine,
             spawn_position,
             engine_state.swapchain.extent.width,
             engine_state.swapchain.extent.height,

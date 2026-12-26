@@ -147,6 +147,7 @@ ResolvedPack :: struct {
 	block_rules:                     [dynamic]vpack.VpackStringPair,
 	world_tickers:                   [dynamic]vpack.VpackStringPair,
 	block_id_order:                  [dynamic]int,
+	absent_block_ids:                map[u32]string,
 }
 
 load_all_vmods :: proc(vmod_paths: []string) -> []LoadedMod {
@@ -382,6 +383,7 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	}
 	delete(resolved.world_tickers)
 	delete(resolved.block_id_order)
+	delete(resolved.absent_block_ids)
 	resolved^ = {}
 }
 
@@ -1196,28 +1198,7 @@ assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, prev
 	used_ids[0] = "core:air"
 
 	if previous_idmap_path != "" {
-		raw_bytes, read_error := os.read_entire_file_from_path(previous_idmap_path, context.temp_allocator)
-		if read_error != nil {
-			fatal("não foi possível ler --previous-idmap '{}': {}", previous_idmap_path, read_error)
-		}
-		parsed, parse_error := json.parse(raw_bytes, allocator = context.temp_allocator)
-		if parse_error != .None {
-			fatal("{}: JSON inválido no previous-idmap", previous_idmap_path)
-		}
-		idmap_object, is_object := parsed.(json.Object)
-		if !is_object {
-			fatal("{}: previous-idmap deve ser objeto JSON", previous_idmap_path)
-		}
-		for canonical_name, id_value in idmap_object {
-			id_integer, ok := id_value.(i64)
-			if !ok || id_integer <= 0 || id_integer > vpack.MAX_BLOCK_ID {
-				continue
-			}
-			if block_idx, found := resolved.block_index[canonical_name]; found {
-				resolved.blocks[block_idx].assigned_id = u32(id_integer)
-				used_ids[u32(id_integer)] = canonical_name
-			}
-		}
+		reserve_previous_ids(resolved, previous_idmap_path, &used_ids)
 	}
 
 	next_free_id: u32 = 1
@@ -1274,6 +1255,47 @@ assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, prev
 	}
 	for block, block_idx in resolved.blocks {
 		resolved.block_id_order[block.assigned_id] = block_idx
+	}
+}
+
+@(private="file")
+reserve_previous_ids :: proc(resolved: ^ResolvedPack, previous_idmap_path: string, used_ids: ^map[u32]string) {
+	raw_bytes, read_error := os.read_entire_file_from_path(previous_idmap_path, context.temp_allocator)
+	if read_error != nil {
+		fatal("não foi possível ler --previous-idmap '{}': {}", previous_idmap_path, read_error)
+	}
+	parsed, parse_error := json.parse(raw_bytes, parse_integers = true, allocator = context.temp_allocator)
+	if parse_error != .None {
+		fatal("{}: JSON inválido no previous-idmap", previous_idmap_path)
+	}
+	idmap_object, is_object := parsed.(json.Object)
+	if !is_object {
+		fatal("{}: previous-idmap deve ser objeto JSON", previous_idmap_path)
+	}
+
+	canonical_names := make([dynamic]string, 0, len(idmap_object), context.temp_allocator)
+	for canonical_name in idmap_object {
+		if canonical_name != "" && canonical_name != "core:air" {
+			append(&canonical_names, canonical_name)
+		}
+	}
+	slice.sort(canonical_names[:])
+
+	for reserve_present in ([2]bool{true, false}) {
+		for canonical_name in canonical_names {
+			block_index, present := resolved.block_index[canonical_name]
+			if present != reserve_present do continue
+			id_integer, is_integer := idmap_object[canonical_name].(i64)
+			if !is_integer || id_integer <= 0 || id_integer > i64(vpack.MAX_BLOCK_ID) do continue
+			block_id := u32(id_integer)
+			if block_id in used_ids^ do continue
+			used_ids^[block_id] = canonical_name
+			if present {
+				resolved.blocks[block_index].assigned_id = block_id
+			} else {
+				resolved.absent_block_ids[block_id] = canonical_name
+			}
+		}
 	}
 }
 

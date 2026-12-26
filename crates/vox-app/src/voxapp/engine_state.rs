@@ -18,6 +18,7 @@ use vox_engine::voxel_hiz::VoxelHiZ;
 use vox_engine::voxel_rt::VoxelRt;
 use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
+use vox_engine::world_save::InitialEdits;
 use vox_framegraph::{TransientPoolConfig, TransientResourcePool};
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
 use winit::dpi::LogicalSize;
@@ -74,6 +75,10 @@ impl EngineState {
         let mut voxel_assets = Self::init_voxel_assets(&vox_app.config, &vox_app.cli, event_loop)?;
         #[cfg(debug_assertions)]
         vox_engine::debug::journal::record_loaded_content(&vox_app.config, &voxel_assets);
+
+        if let Some(loaded_world) = vox_app.loaded_world.as_ref() {
+            loaded_world.apply_seed(&mut voxel_assets.biomes.globals);
+        }
 
         let voxel_gpu = Self::init_voxel_gpu(
             &gpu,
@@ -149,8 +154,15 @@ impl EngineState {
             voxel_gpu.albedo_palette.view,
         )?;
 
-        let voxel_engine =
-            Self::init_voxel_engine(&gpu, &voxel_gpu, &vox_app.config, &voxel_assets)?;
+        let initial_edits = Self::init_world_session(vox_app, &voxel_assets, event_loop)?;
+
+        let voxel_engine = Self::init_voxel_engine(
+            &gpu,
+            &voxel_gpu,
+            &vox_app.config,
+            &voxel_assets,
+            initial_edits,
+        )?;
 
         #[cfg(debug_assertions)]
         let vram_capture = VramCapture::create(&gpu, gpu.frames.len() as u32)?;
@@ -483,9 +495,34 @@ impl EngineState {
         voxel_gpu: &VoxelGpu,
         config: &Config,
         assets: &VoxelAssets,
+        initial_edits: InitialEdits,
     ) -> Result<VoxelEngine, Box<dyn std::error::Error>> {
-        let voxel_engine = VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets);
+        let voxel_engine =
+            VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, initial_edits);
         Ok(voxel_engine)
+    }
+
+    fn init_world_session(
+        vox_app: &mut VoxApp,
+        assets: &VoxelAssets,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<InitialEdits, Box<dyn std::error::Error>> {
+        let Some(loaded_world) = vox_app.loaded_world.take() else {
+            return Ok(InitialEdits::default());
+        };
+        match loaded_world.into_session(assets) {
+            Ok(session) => {
+                vox_app.restored_world = Some(session.restored);
+                vox_app.world_save = Some(session.controller);
+                Ok(session.edits)
+            }
+            Err(err) => {
+                error!("Falha ao carregar o mundo: {}", err);
+                eprintln!("[ERROR] Falha ao carregar o mundo: {}", err);
+                event_loop.exit();
+                Err(err.into())
+            }
+        }
     }
 
     fn init_voxel_assets(

@@ -731,3 +731,14 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Árvores**: contam só as de chunks em detalhe completo. As vistas apenas no LOD coarse não têm instância. `created_total` soma todas as estruturas criadas desde a abertura, inclusive as recriadas ao voltar a uma área.
 - **Erros**: `400` parâmetro inválido, `403` `Host` externo, `404` rota ou jogador ausente, `405` método diferente de `GET`, `503` jogo sem resposta em 2 s ou encerrando. O corpo é sempre `{"error": "..."}`.
 - **Nova rota**: um item em `ROUTES` (`debug/api/routes.rs`) e uma variante em `MainQuery` ou `WorldQuery`, conforme a thread dona do dado.
+
+---
+
+## 27. Mundos salvos (`world-saves`)
+
+- **Uso**: na aba `Mundos` do perfil, criar um mundo com nome e semente opcional e apertar `Jogar`. Direto no jogo: `vox.exe --save <pasta do mundo>`.
+- **Quando grava**: ao sair, pelo botão `Salvar mundo` do menu e a cada `[save] autosave_minutes`. Se a gravação falhar na saída, o jogo termina com código diferente de `0`.
+- **Apagar**: mundos e perfis vão para a Lixeira do Windows. Um mundo aberto não pode ser apagado.
+- **Mods**: o launcher avisa quando um mod do mundo sumiu ou mudou. O conteúdo ausente fica guardado e volta com o mod.
+- **IDs de blocos**: `vox-pack --previous-idmap` mantém os IDs entre montagens e reserva os de blocos ausentes.
+- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, e os gráficos `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
