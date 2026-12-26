@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -147,6 +147,7 @@ pub struct FluidBridge {
     wake_condvar: Condvar,
     gpu_deltas: Mutex<HashMap<ChunkCoordinate, FluidGpuDelta>>,
     settled_water: Mutex<Vec<Arc<SettledWaterTile>>>,
+    generated_water: OnceLock<GeneratedWater>,
     read_snapshot: Mutex<Arc<FluidReadSnapshot>>,
     stop_requested: AtomicBool,
 }
@@ -164,6 +165,7 @@ impl FluidBridge {
             wake_condvar: Condvar::new(),
             gpu_deltas: Mutex::new(HashMap::new()),
             settled_water: Mutex::new(Vec::new()),
+            generated_water: OnceLock::new(),
             read_snapshot: Mutex::new(Arc::new(FluidReadSnapshot::default())),
             stop_requested: AtomicBool::new(false),
         }
@@ -174,6 +176,14 @@ impl FluidBridge {
             .try_lock()
             .map(|mut tiles| std::mem::take(&mut *tiles))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn publish_generated_water(&self, generated_water: GeneratedWater) {
+        let _ = self.generated_water.set(generated_water);
+    }
+
+    pub(crate) fn generated_water(&self) -> Option<&GeneratedWater> {
+        self.generated_water.get()
     }
 
     pub fn enqueue_voxel_edit(
@@ -289,6 +299,7 @@ pub(crate) fn spawn_fluid_worker(
             };
             let generated_water = GeneratedWater::from_tiles(&settled_tiles);
             *bridge.settled_water.lock() = settled_tiles;
+            bridge.publish_generated_water(generated_water.clone());
             let mut snapshot_state = FluidReadSnapshot {
                 generated_water: generated_water.clone(),
                 ..FluidReadSnapshot::default()
