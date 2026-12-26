@@ -7,6 +7,11 @@ import "core:slice"
 import "core:strings"
 import vpack "../vpack"
 
+EMPTY_FLUID_NAME :: "core:empty"
+WATER_FLUID_NAME :: "core:water"
+WATER_FLUID_ID :: 1
+FLUID_IDMAP_PREFIX :: "fluid/"
+
 ModWorldgenConfig :: struct {
 	pipeline:                Maybe(string)  `json:"pipeline"`,
 	default_biome_generator: Maybe(string)  `json:"default_biome_generator"`,
@@ -156,6 +161,8 @@ ResolvedPack :: struct {
 	world_tickers:                   [dynamic]vpack.VpackStringPair,
 	block_id_order:                  [dynamic]int,
 	absent_block_ids:                map[u32]string,
+	fluid_id_order:                  [dynamic]string,
+	absent_fluid_ids:                map[u32]string,
 }
 
 load_all_vmods :: proc(vmod_paths: []string) -> []LoadedMod {
@@ -324,7 +331,9 @@ resolve_mods :: proc(loaded_mods: []LoadedMod, previous_idmap_path: string) -> R
 		}
 	}
 
-	assign_block_ids(&resolved, loaded_mods, previous_idmap_path)
+	previous_ids := read_previous_ids(previous_idmap_path)
+	assign_block_ids(&resolved, loaded_mods, previous_ids)
+	assign_fluid_ids(&resolved, previous_ids)
 	return resolved
 }
 
@@ -338,6 +347,8 @@ resolved_pack_destroy :: proc(resolved: ^ResolvedPack) {
 	delete(resolved.meshes)
 	delete(resolved.emitters)
 	delete(resolved.fluids)
+	delete(resolved.fluid_id_order)
+	delete(resolved.absent_fluid_ids)
 	delete(resolved.blocks)
 	delete(resolved.block_index)
 	delete(resolved.biomes)
@@ -1334,13 +1345,11 @@ merge_json_objects :: proc(base_object: json.Object, patch_object: json.Object) 
 }
 
 @(private="file")
-assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, previous_idmap_path: string) {
+assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, previous_ids: json.Object) {
 	used_ids := make(map[u32]string, len(resolved.blocks) + 1, context.temp_allocator)
 	used_ids[0] = "core:air"
 
-	if previous_idmap_path != "" {
-		reserve_previous_ids(resolved, previous_idmap_path, &used_ids)
-	}
+	reserve_previous_block_ids(resolved, previous_ids, &used_ids)
 
 	next_free_id: u32 = 1
 	allocate_next_id :: proc(used_ids: ^map[u32]string, next_free_id: ^u32, canonical_name: string) -> u32 {
@@ -1400,7 +1409,67 @@ assign_block_ids :: proc(resolved: ^ResolvedPack, loaded_mods: []LoadedMod, prev
 }
 
 @(private="file")
-reserve_previous_ids :: proc(resolved: ^ResolvedPack, previous_idmap_path: string, used_ids: ^map[u32]string) {
+assign_fluid_ids :: proc(resolved: ^ResolvedPack, previous_ids: json.Object) {
+	if len(resolved.fluids) == 0 do return
+
+	used_ids := make(map[u32]string, len(resolved.fluids) + 2, context.temp_allocator)
+	used_ids[0] = EMPTY_FLUID_NAME
+	used_ids[WATER_FLUID_ID] = WATER_FLUID_NAME
+
+	assigned := make(map[string]bool, len(resolved.fluids) + 1, context.temp_allocator)
+	assigned[WATER_FLUID_NAME] = true
+
+	previous_names := sorted_previous_names(previous_ids, is_fluid = true)
+	for reserve_present in ([2]bool{true, false}) {
+		for key in previous_names {
+			canonical_name := key[len(FLUID_IDMAP_PREFIX):]
+			if canonical_name == "" || canonical_name in assigned do continue
+			if (canonical_name in resolved.fluids) != reserve_present do continue
+			fluid_id, is_valid := previous_id(previous_ids, key, vpack.MAX_FLUID_ID)
+			if !is_valid || fluid_id in used_ids do continue
+			used_ids[fluid_id] = canonical_name
+			assigned[canonical_name] = true
+			if !reserve_present {
+				resolved.absent_fluid_ids[fluid_id] = strings.clone(canonical_name)
+			}
+		}
+	}
+
+	remaining := make([dynamic]string, 0, len(resolved.fluids), context.temp_allocator)
+	for canonical_name in resolved.fluids {
+		if !(canonical_name in assigned) {
+			append(&remaining, canonical_name)
+		}
+	}
+	slice.sort(remaining[:])
+	next_free_id: u32 = WATER_FLUID_ID + 1
+	for canonical_name in remaining {
+		for (next_free_id in used_ids) {
+			next_free_id += 1
+		}
+		if next_free_id > vpack.MAX_FLUID_ID {
+			fatal("limite de formato de {} fluidos excedido", vpack.MAX_FLUID_ID)
+		}
+		used_ids[next_free_id] = canonical_name
+	}
+
+	max_assigned_id: u32 = 0
+	for fluid_id in used_ids {
+		if !(fluid_id in resolved.absent_fluid_ids) {
+			max_assigned_id = max(max_assigned_id, fluid_id)
+		}
+	}
+	resize(&resolved.fluid_id_order, int(max_assigned_id) + 1)
+	for fluid_id, canonical_name in used_ids {
+		if fluid_id <= max_assigned_id && !(fluid_id in resolved.absent_fluid_ids) {
+			resolved.fluid_id_order[fluid_id] = canonical_name
+		}
+	}
+}
+
+@(private="file")
+read_previous_ids :: proc(previous_idmap_path: string) -> json.Object {
+	if previous_idmap_path == "" do return nil
 	raw_bytes, read_error := os.read_entire_file_from_path(previous_idmap_path, context.temp_allocator)
 	if read_error != nil {
 		fatal("não foi possível ler --previous-idmap '{}': {}", previous_idmap_path, read_error)
@@ -1409,27 +1478,42 @@ reserve_previous_ids :: proc(resolved: ^ResolvedPack, previous_idmap_path: strin
 	if parse_error != .None {
 		fatal("{}: JSON inválido no previous-idmap", previous_idmap_path)
 	}
-	idmap_object, is_object := parsed.(json.Object)
+	previous_ids, is_object := parsed.(json.Object)
 	if !is_object {
 		fatal("{}: previous-idmap deve ser objeto JSON", previous_idmap_path)
 	}
+	return previous_ids
+}
 
-	canonical_names := make([dynamic]string, 0, len(idmap_object), context.temp_allocator)
-	for canonical_name in idmap_object {
-		if canonical_name != "" && canonical_name != "core:air" {
-			append(&canonical_names, canonical_name)
+@(private="file")
+sorted_previous_names :: proc(previous_ids: json.Object, is_fluid: bool) -> []string {
+	names := make([dynamic]string, 0, len(previous_ids), context.temp_allocator)
+	for name in previous_ids {
+		if name != "" && strings.has_prefix(name, FLUID_IDMAP_PREFIX) == is_fluid {
+			append(&names, name)
 		}
 	}
-	slice.sort(canonical_names[:])
+	slice.sort(names[:])
+	return names[:]
+}
 
+@(private="file")
+previous_id :: proc(previous_ids: json.Object, name: string, highest_id: u32) -> (u32, bool) {
+	id_integer, is_integer := previous_ids[name].(i64)
+	if !is_integer || id_integer <= 0 || id_integer > i64(highest_id) do return 0, false
+	return u32(id_integer), true
+}
+
+@(private="file")
+reserve_previous_block_ids :: proc(resolved: ^ResolvedPack, previous_ids: json.Object, used_ids: ^map[u32]string) {
+	canonical_names := sorted_previous_names(previous_ids, is_fluid = false)
 	for reserve_present in ([2]bool{true, false}) {
 		for canonical_name in canonical_names {
+			if canonical_name == "core:air" do continue
 			block_index, present := resolved.block_index[canonical_name]
 			if present != reserve_present do continue
-			id_integer, is_integer := idmap_object[canonical_name].(i64)
-			if !is_integer || id_integer <= 0 || id_integer > i64(vpack.MAX_BLOCK_ID) do continue
-			block_id := u32(id_integer)
-			if block_id in used_ids^ do continue
+			block_id, is_valid := previous_id(previous_ids, canonical_name, vpack.MAX_BLOCK_ID)
+			if !is_valid || block_id in used_ids^ do continue
 			used_ids^[block_id] = canonical_name
 			if present {
 				resolved.blocks[block_index].assigned_id = block_id

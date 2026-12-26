@@ -92,11 +92,16 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 
 	fluid_names_dyn := make([dynamic]string, 0, len(resolved.fluids) + 1)
 	fluid_defs_dyn := make([dynamic]vpack.FluidDefinition, 0, len(resolved.fluids) + 1)
-	append(&fluid_names_dyn, strings.clone("core:empty"))
+	append(&fluid_names_dyn, strings.clone(EMPTY_FLUID_NAME))
 	append(&fluid_defs_dyn, vpack.FluidDefinition{})
-	for canonical_name, fluid_entry in resolved.fluids {
+	for fluid_id in 1 ..< len(resolved.fluid_id_order) {
+		canonical_name := resolved.fluid_id_order[fluid_id]
 		append(&fluid_names_dyn, strings.clone(canonical_name))
-		append(&fluid_defs_dyn, parse_fluid_definition(fluid_entry.fields))
+		if canonical_name == "" {
+			append(&fluid_defs_dyn, vpack.FluidDefinition{})
+		} else {
+			append(&fluid_defs_dyn, parse_fluid_definition(resolved.fluids[canonical_name].fields))
+		}
 	}
 	fluid_names := fluid_names_dyn[:]
 	fluid_definitions := fluid_defs_dyn[:]
