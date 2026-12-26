@@ -43,6 +43,10 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-72 | **ID da água instável com mais de um líquido** | O `builder.odin` percorre `resolved.fluids` (mapa sem ordem) ao numerar; `core:water` pode deixar de ser `GENERATED_WATER_FLUID_ID = 1`. Ordenar, fixar a água em 1 e guardar no idmap |
 | BLK-73 | **Exportação do Mod Studio perde conteúdo** | `export_vmod_file` não grava `fluids/*.json` nem `random_tickers` de `structures/*.json`; o `vox-mod` grava os dois |
 | BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |
+| BLK-75 | **Relógios padrão de bloco, superfície e estrutura nunca disparam** | `chunk_ticker_step_system` roda no conjunto `Fast` (`tick % 3 == 1`), mas exige `tick % period_ticks == 0` com períodos 3 e 30, e as duas condições nunca coincidem. Mudas, cana, cacto e cobre do `core` não evoluem. Mods contornam com ticker próprio de `period_ticks: 1`; a correção é comparar com a fase do conjunto |
+| BLK-76 | **`mean_interval_seconds` não é tempo médio nas regras em JSON** | `flora_tickers.rs::should_fire` usa `elapsed_ticks = 1` fora do catch-up, sem considerar a chance de o voxel ser sorteado; o intervalo real fica milhares de vezes maior. Passar o tempo esperado entre visitas (domínio, amostras, período e chunks carregados) |
+| BLK-77 | **Chunk só com plantas é ignorado pelos tickers** | `is_chunk_all_air` olha a máscara de sólidos; plantas não sólidas sobre um chão que está no chunk de baixo nunca são sorteadas |
+| BLK-78 | **Tickers de estrutura exigem componente ECS** | `spawn_or_hydrate_structure_entity` não cria entidade sem prefab, então `random_tickers` em estrutura sem `components` é ignorado sem aviso |
 
 *`BLK-43`, `BLK-WG-STUDIO`, `BLK-44` e `BLK-46` (shaders Slang de worldgen por mod/bioma e editor visual no Vox Mod Studio) foram concluídos em `docs/obsidian/especificacoes/worldgen-slang-mods/` e `docs/obsidian/especificacoes/vmod-studio/`.*
 

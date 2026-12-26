@@ -1250,7 +1250,7 @@
         </div>
 
         <div class="header-controls">
-          <div class="progress-badge" id="global-progress">Página 1 de 20 · 0/4 DIY</div>
+          <div class="progress-badge" id="global-progress">Página 1 de 25 · 0/4 DIY</div>
           <div class="control-pill" role="group" aria-label="Tamanho da fonte">
             <button type="button" class="font-btn" data-font-btn="sm" onclick="setFontSize('sm')" title="Fonte Menor">A-</button>
             <button type="button" class="font-btn is-active" data-font-btn="md" onclick="setFontSize('md')" title="Fonte Padrão">A</button>
@@ -1270,6 +1270,7 @@
         <button type="button" class="vision-btn" data-vision="v1" onclick="goToPage('v1-macro')">Arquitetura</button>
         <button type="button" class="vision-btn" data-vision="v2" onclick="goToPage('v2-pacotes')">Modding &amp; SDK</button>
         <button type="button" class="vision-btn" data-vision="v3" onclick="goToPage('v3-blocos')">Guia DIY</button>
+        <button type="button" class="vision-btn" data-vision="v4" onclick="goToPage('v4-mapa')">Avançado</button>
         <button type="button" class="vision-btn" data-vision="glossario" onclick="goToPage('glossario')">Glossário</button>
       </nav>
     </div>
@@ -1278,11 +1279,11 @@
   <!-- LAYOUT PRINCIPAL -->
   <div class="layout-grid">
     <!-- SIDEBAR DESKTOP -->
-    <aside class="sidebar" aria-label="Índice das 20 páginas">
+    <aside class="sidebar" aria-label="Índice das 25 páginas">
       <div>
         <p class="sidebar-group-title">Entrada</p>
         <ul class="sidebar-list">
-          <li><button type="button" class="nav-item-btn is-active" data-page="home" onclick="goToPage('home')"><span class="nav-num">0.0</span><span>Hub das 3 Visões</span></button></li>
+          <li><button type="button" class="nav-item-btn is-active" data-page="home" onclick="goToPage('home')"><span class="nav-num">0.0</span><span>Hub das 4 Visões</span></button></li>
         </ul>
       </div>
 
@@ -1323,9 +1324,20 @@
       </div>
 
       <div>
+        <p class="sidebar-group-title">Visão 4 · Modding Avançado</p>
+        <ul class="sidebar-list">
+          <li><button type="button" class="nav-item-btn" data-page="v4-mapa" onclick="goToPage('v4-mapa')"><span class="nav-num">4.1</span><span>Mapa do Possível</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="v4-terreno" onclick="goToPage('v4-terreno')"><span class="nav-num">4.2</span><span>Terreno: Relevo, Biomas e Camadas</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="v4-vegetacao" onclick="goToPage('v4-vegetacao')"><span class="nav-num">4.3</span><span>Vegetação e Árvores Vivas</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="v4-mobs" onclick="goToPage('v4-mobs')"><span class="nav-num">4.4</span><span>Mobs que Interagem</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="v4-eventos" onclick="goToPage('v4-eventos')"><span class="nav-num">4.5</span><span>Eventos e Reações em Cadeia</span></button></li>
+        </ul>
+      </div>
+
+      <div>
         <p class="sidebar-group-title">Referência</p>
         <ul class="sidebar-list">
-          <li><button type="button" class="nav-item-btn" data-page="glossario" onclick="goToPage('glossario')"><span class="nav-num">4.0</span><span>Glossário em 2 Camadas</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="glossario" onclick="goToPage('glossario')"><span class="nav-num">5.0</span><span>Glossário em 2 Camadas</span></button></li>
         </ul>
       </div>
     </aside>
@@ -1336,7 +1348,7 @@
       <div class="mobile-nav-box">
         <label for="mobile-page-select">Ir para página</label>
         <select id="mobile-page-select" class="mobile-select" onchange="goToPage(this.value)">
-          <option value="home">0.0 — Hub das 3 Visões</option>
+          <option value="home">0.0 — Hub das 4 Visões</option>
           <optgroup label="Visão 1 — Arquitetura da Engine">
             <option value="v1-macro">1.1 — Stack Rust, Threads e Dois Mundos</option>
             <option value="v1-chunks">1.2 — Chunks 32³, Ciclo de Vida e Mirror</option>
@@ -1361,20 +1373,27 @@
               <option value="v3-receitas">3.5 — Receitas Prontas</option>
               <option value="v3-launcher">3.6 — Launcher e Comando vox</option>
           </optgroup>
+          <optgroup label="Visão 4 — Modding Avançado">
+            <option value="v4-mapa">4.1 — Mapa do Possível</option>
+            <option value="v4-terreno">4.2 — Terreno: Relevo, Biomas e Camadas</option>
+            <option value="v4-vegetacao">4.3 — Vegetação e Árvores Vivas</option>
+            <option value="v4-mobs">4.4 — Mobs que Interagem</option>
+            <option value="v4-eventos">4.5 — Eventos e Reações em Cadeia</option>
+          </optgroup>
           <optgroup label="Referência">
-            <option value="glossario">4.0 — Glossário em 2 Camadas</option>
+            <option value="glossario">5.0 — Glossário em 2 Camadas</option>
           </optgroup>
         </select>
       </div>
 
       <!-- Breadcrumb + Contador -->
       <div class="stage-meta">
-        <span id="breadcrumb-label">Início · Hub das 3 Visões</span>
-        <span class="stage-pill" id="page-counter-pill">Página 1 de 20</span>
+        <span id="breadcrumb-label">Início · Hub das 4 Visões</span>
+        <span class="stage-pill" id="page-counter-pill">Página 1 de 25</span>
       </div>
 
       <!-- ===============================================================
-           0.0 — HUB DAS 3 VISÕES
+           0.0 — HUB DAS 4 VISÕES
       ================================================================ -->
       <article class="doc-page is-active" id="page-home">
         <span class="page-kicker">Portal de Documentação · Vox Engine</span>
@@ -1416,7 +1435,16 @@
 
           <div class="soft-card">
             <div>
-              <span class="badge">Referência · 53 termos</span>
+              <span class="badge is-positive">Visão 4 · 5 páginas</span>
+              <h3>Modding Avançado</h3>
+              <p>Para quem já fez o primeiro mod: relevo próprio, cavernas, floresta que se espalha, lobos que caçam, colmeias, circuitos e fogo em cadeia, com código pronto.</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="goToPage('v4-mapa')">Abrir Visão 4 →</button>
+          </div>
+
+          <div class="soft-card">
+            <div>
+              <span class="badge">Referência · 58 termos</span>
               <h3>Glossário em 2 Camadas</h3>
               <p>Cada termo diz primeiro <strong>o que é</strong> e depois <strong>como a Vox usa</strong>. Tem busca e um botão para voltar à página em que você estava.</p>
             </div>
@@ -3066,7 +3094,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
                 <tr><td><strong>Blocos</strong></td><td><code>Bloco luminoso (combustível)</code></td><td>Luz pontual dinâmica com cintilação, emissão, <code>fuel</code>, <code>vox:fuel_burner</code>, <code>vox:light_animator</code> e <code>vox:dynamic_voxel_light</code>.</td></tr>
                 <tr><td><strong>Blocos</strong></td><td><code>Bloco sólido em branco</code></td><td>Cubo padrão sem comportamentos adicionais.</td></tr>
                 <tr><td><strong>Estruturas</strong></td><td><code>Árvore estática</code></td><td>Grade <code>5×7×5</code> pré-montada com tronco e copa (auto-seleciona blocos de tronco/folha do projeto).</td></tr>
-                <tr><td><strong>Estruturas</strong></td><td><code>Árvore procedural</code></td><td>Handler <code>procedural_tree</code> com paleta <code>log</code>/<code>leaves</code> e parâmetros de altura, raio, galhos e copa.</td></tr>
+                <tr><td><strong>Estruturas</strong></td><td><code>Árvore procedural</code></td><td>Handler <code>core:procedural_tree</code> com paleta <code>log</code>/<code>leaves</code> e parâmetros de altura, raio, galhos e copa.</td></tr>
                 <tr><td><strong>Estruturas</strong></td><td><code>Árvore + Muda (kit completo)</code></td><td>Cria a árvore estática e já adiciona um bloco de muda com <code>vox:sapling_growth</code> vinculado diretamente a <code>&lt;mod_id&gt;:&lt;arvore&gt;</code>.</td></tr>
                 <tr><td><strong>Estruturas</strong></td><td><code>Área modular (WFC)</code></td><td>Área pronta com cinco peças de exemplo que se encaixam. Veja <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6</button>.</td></tr>
                 <tr><td>Estruturas</td><td><code>Estática vazia / Dinâmica vazia</code></td><td>Grades limpas para construção manual (<code>8×8×8</code>) ou associação a um script procedural WASM.</td></tr>
@@ -3220,7 +3248,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
               <tbody>
                 <tr><td><code>vox:stage_transform</code></td><td><code>blocks/*.json</code></td><td><code>next_block</code>, <code>condition?</code>, <code>mean_interval_seconds</code></td><td>Avança estágio de maturação/oxidação para outro bloco.</td></tr>
                 <tr><td><code>vox:column_growth</code></td><td><code>blocks/*.json</code></td><td><code>max_height</code> (1..32), <code>mean_interval_seconds</code></td><td>Cresce verticalmente se houver ar acima (cacto, cana, bambu).</td></tr>
-                <tr><td><code>vox:block_spread</code></td><td><code>blocks/*.json</code></td><td><code>radius</code> (1..3), <code>max_neighbors_in_radius</code>, <code>target_block?</code>, <code>target_tag?</code></td><td>Multiplica-se em células vizinhas respeitando densidade máxima.</td></tr>
+                <tr><td><code>vox:block_spread</code></td><td><code>blocks/*.json</code></td><td><code>radius</code> (1..3), <code>max_neighbors_in_radius</code>, <code>target_block?</code>, <code>target_tag?</code></td><td>Ocupa células vizinhas respeitando a densidade máxima. Sem alvo, ocupa ar. Com <code>target_tag</code>, <strong>substitui</strong> o bloco alvo.</td></tr>
                 <tr><td><code>vox:leaf_decay</code></td><td><code>blocks/*.json</code></td><td><code>log_tag</code> (padrão <code>"log"</code>), <code>max_distance</code> (1..7)</td><td>Decai via BFS orçado quando perde ligação com troncos próximos.</td></tr>
                 <tr><td><code>vox:phase_change</code></td><td><code>blocks/*.json</code></td><td><code>next_block</code>, <code>condition?</code>, <code>mean_interval_seconds</code></td><td>Mudança de estado físico/ambiental condicionada (ex.: gelo derretendo).</td></tr>
                 <tr><td><code>vox:sapling_growth</code></td><td><code>blocks/*.json</code></td><td><code>structure</code>, <code>replaceable_tag?</code>, <code>condition?</code></td><td>Substitui a muda por uma estrutura de árvore completa.</td></tr>
@@ -3236,6 +3264,11 @@ public struct CanyonBiomeGen : IBiomeGenerator {
           </div>
 
           <div class="callout is-amber">
+            <span class="callout-title">Estas regras precisam de um relógio próprio</span>
+            <p>Na versão 0.1.121, os relógios padrão de bloco, superfície e estrutura não disparam (<code>BLK-75</code>). Copie o arquivo <code>relogio_da_natureza.rs</code>, que está em <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 Vegetação</button>, para que os tickers em JSON funcionem.</p>
+          </div>
+
+          <div class="callout is-amber">
             <span class="callout-title">Bloco usa lista, estrutura e mob usam objeto</span>
             <p>Em <code>blocks/*.json</code>, <code>random_tickers</code> é uma lista e cada item tem <code>"ticker"</code>. Em <code>structures/*.json</code> e <code>mobs/*.json</code>, é um único objeto com <code>"id"</code>. Se você usar uma lista ali, o pacote é gerado sem erro, mas a engine ignora o ticker (<code>BLK-71</code>). Não existe uma pasta <code>tickers/</code>.</p>
           </div>
@@ -3243,7 +3276,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
           <div class="code-box">
             <div class="code-tabs">
               <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'suite-sapling-json')">Muda em JSON</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json')">Planta que se espalha</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json')">Bloco que se espalha</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json-cacto_alto')">Cacto que cresce</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json-folhas_que_caem')">Folha que cai</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-stage-json')">Oxidação</button>
@@ -3278,16 +3311,14 @@ public struct CanyonBiomeGen : IBiomeGenerator {
 }</pre>
             </div>
             <div id="suite-flora-json" class="code-tab-panel">
-              <div class="code-head"><span>mods/meu_mod/blocks/trevo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/blocks/musgo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
-  "name": "trevo",
-  "mesh": "builtin:cross",
-  "texture": "core:short_grass",
-  "transparent": true,
-  "solid": false,
-  "physics": { "blocking": false },
+  "name": "musgo",
+  "mesh": "builtin:cube",
+  "texture": "core:moss_block",
+  "tags": ["soil"],
   "random_tickers": [
-    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 4, "target_tag": "soil", "mean_interval_seconds": 180.0 }
+    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 0.05 }
   ]
 }</pre>
             </div>
@@ -3369,13 +3400,15 @@ public struct CanyonBiomeGen : IBiomeGenerator {
     ["FFF", "FTF", "FFF"],
     [" F ", "FFF", " F "]
   ],
+  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
+  "tags": ["arvore"],
   "random_tickers": {
     "id": "vox:structure_seed_dispersal",
     "structure": "meu_mod:arvore_1",
     "sapling_block": "meu_mod:muda_arvore_1",
     "min_radius": 4,
     "max_radius": 9,
-    "min_spacing_tag": "sapling",
+    "min_spacing_tag": "arvore",
     "mean_interval_seconds": 420.0
   }
 }</pre>
@@ -3400,7 +3433,7 @@ fn init(app: &amp;mut App) {
         catchup_policy: TICKER_CATCHUP_REALTIME_ONLY,
         radius_chunks: 4,
         samples_per_chunk: 1,
-        period_ticks: 60,
+        period_ticks: 20,
         mean_interval_seconds: 15.0,
         raw_probability: 0.0,
         max_events_per_tick: 8,
@@ -4524,6 +4557,12 @@ cd .\bin
             <span class="callout-title">O Studio mostra erros nesses blocos?</span>
             <p>A validação do Studio só procura texturas dentro do próprio mod, então marca <code>core:...</code> como não encontrada (<code>BLK-74</code>). O <code>vox-pack</code> junta os dois mods e encontra todas.</p>
           </div>
+          <div class="callout is-amber">
+            <span class="callout-title">Para o cobre envelhecer</span>
+            <p>A receita do cobre usa um ticker. Junte a ela o <button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">relógio da natureza</button>.</p>
+          </div>
+
+          <p>Quer ir além? A <button type="button" class="page-link" onclick="goToPage('v4-mapa')">Visão 4</button> tem exemplos maiores, que combinam terreno, plantas, mobs e reações em cadeia.</p>
         </section>
 
         <section class="section-block">
@@ -4771,10 +4810,2374 @@ export_mod!(init);</pre>
       </article>
 
       <!-- ===============================================================
-           4.0 — GLOSSÁRIO INTERATIVO EM 2 CAMADAS
+           4.1 — MAPA DO POSSÍVEL
+      ================================================================ -->
+      <article class="doc-page" id="page-v4-mapa">
+        <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.1</span>
+        <h2 class="page-title">Mapa do Possível</h2>
+        <p class="page-lede">Tudo o que dá para criar com a engine hoje, onde está o exemplo pronto e o que ainda não existe.</p>
+
+        <section class="section-block">
+          <h2>Como usar esta visão</h2>
+          <p>A Visão 3 ensina o primeiro mod. Aqui os exemplos se combinam: o fogo queima a floresta, o rebanho foge do fogo e a floresta volta a crescer. Todos fazem parte do mesmo mod <code>meu_mod</code> e podem ser copiados juntos ou separados.</p>
+
+          <div class="callout is-positive">
+            <span class="callout-title">Como estes exemplos foram conferidos</span>
+            <p>Cada arquivo foi compilado, empacotado com o <code>core</code> e executado com os sistemas reais da engine em um cenário pequeno, sem a janela do jogo. As imagens de antes e depois mostram os voxels que saíram dessas execuções.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>O que você quer criar?</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Ideia</th><th>Recurso usado</th><th>Exemplo</th><th>Limite de hoje</th></tr></thead>
+              <tbody>
+                <tr><td>Mudar o relevo do mundo inteiro</td><td><button type="button" class="glossary-link" data-term="noise-graph">Grafo de ruído</button> em <code>worldgen/graphs/</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · platôs e cânions</button></td><td>Um grafo de relevo por mundo</td></tr>
+                <tr><td>Bioma novo só com JSON</td><td><code>biomes/*.json</code> com camadas de ruído</td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · dunas e cerejeiras</button></td><td>O bioma aparece onde o clima combina</td></tr>
+                <tr><td>Camadas de rocha e cavernas</td><td>Gerador em <button type="button" class="glossary-link" data-term="slang">Slang</button></td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · serra listrada</button></td><td>A altura continua sendo uma por coluna</td></tr>
+                <tr><td>Marcos no mapa: arcos, torres, ruínas</td><td>Estrutura com script WASM</td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · arco de pedra</button></td><td>Até <code>max_extents</code> e 8.192 voxels no exemplo</td></tr>
+                <tr><td>Plantação que amadurece</td><td><code>vox:stage_transform</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · trigo</button></td><td>Exige o relógio da natureza</td></tr>
+                <tr><td>Floresta que se espalha</td><td>Muda + estrutura + dispersão</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · floresta viva</button></td><td>Exige o relógio da natureza</td></tr>
+                <tr><td>Cipó que cresce para baixo</td><td>Sistema ECS sobre sorteio de voxel</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · cipó</button></td><td>Exige o relógio da natureza</td></tr>
+                <tr><td>Árvore com formato próprio</td><td>Script WASM ou <code>tree_style</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · árvores</button></td><td>Oito estilos prontos no core</td></tr>
+                <tr><td>Predador e presa</td><td>Componente próprio + <code>MobBrainOverride</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · lobo e ovelha</button></td><td>Não há ação nativa de perseguir</td></tr>
+                <tr><td>Rebanho, enxame, companheiro</td><td>Consultas espaciais</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · grupos</button></td><td>Sem barra de vida do jogador</td></tr>
+                <tr><td>Dominó, fogo, circuito, gravidade</td><td>Eventos de bloco</td><td><button type="button" class="page-link" onclick="goToPage('v4-eventos')">4.5 · reações</button></td><td>256 blocos por busca</td></tr>
+                <tr><td>Explosões em cadeia</td><td><code>explosive</code> no JSON do bloco</td><td><button type="button" class="page-link" onclick="goToPage('v3-tnt')">3.3 · TNT</button></td><td>—</td></tr>
+                <tr><td>Masmorra que nunca se repete</td><td>Peças com <button type="button" class="glossary-link" data-term="wfc">WFC</button></td><td><button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6 · áreas modulares</button></td><td>—</td></tr>
+                <tr><td>Líquido novo</td><td><code>fluids/*.json</code></td><td><button type="button" class="page-link" onclick="goToPage('v3-receitas')">3.5 · receitas</button></td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Projeto completo: a floresta que pega fogo e renasce</h2>
+          <p>Este projeto junta terreno, vegetação, mobs e eventos. Nenhum arquivo conhece os outros pelo nome: eles conversam por <strong>tags</strong> e por eventos.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-incendio.webp" alt="Quatro momentos de um incêndio: três árvores inteiras, o tronco da primeira em chamas, o fogo nas copas e, no fim, só restos de duas árvores" width="1824" height="404" loading="lazy" decoding="async"></button>
+            <figcaption>O fogo começa no tronco da esquerda e passa de bloco em bloco. A árvore da direita escapa porque não encosta nas outras.</figcaption>
+          </figure>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Passo</th><th>O que acontece</th><th>Quem faz</th><th>Tag ou evento que liga</th></tr></thead>
+              <tbody>
+                <tr><td>1</td><td>A árvore nasce no bioma e solta mudas ao redor</td><td><code>arvore_da_floresta.json</code></td><td><code>arvore</code></td></tr>
+                <tr><td>2</td><td>Você coloca um bloco de fogo</td><td><code>fogo.rs</code></td><td><code>BlockPlacedMessage</code></td></tr>
+                <tr><td>3</td><td>O fogo passa para troncos e folhas vizinhos</td><td><code>fogo.rs</code></td><td><code>inflamavel</code></td></tr>
+                <tr><td>4</td><td>As ovelhas veem o fogo e fogem</td><td><code>ovelha.json</code>, sem código</td><td><code>hazard</code></td></tr>
+                <tr><td>5</td><td>O rebanho inteiro corre junto</td><td><code>manada.rs</code></td><td><code>prey</code></td></tr>
+                <tr><td>6</td><td>As mudas que sobraram crescem</td><td><code>muda_floresta.json</code></td><td><code>sapling_growth</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout">
+            <span class="callout-title">Tags valem mais que nomes</span>
+            <p>Se o seu fogo procurasse <code>core:oak_log</code>, ele só queimaria carvalho. Procurando a tag <code>inflamavel</code>, ele queima qualquer bloco que você, ou outro mod, marcar com ela.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>O que ainda não dá para fazer</h2>
+          <p>Vale saber antes de começar. Se o seu mod depende de um destes pontos, ele vai precisar de uma mudança na engine.</p>
+
+          <ul>
+            <li><strong>Vida do jogador, inventário e receitas de fabricação:</strong> não existem. Um mob pode empurrar o jogador, mas não ferir.</li>
+            <li><strong>Clicar em um bloco para usar:</strong> o jogador só coloca e quebra. Portas e alavancas precisam reagir a uma dessas duas ações.</li>
+            <li><strong>Criar um mob por código:</strong> <code>commands.spawn()</code> não monta um mob completo. Use <code>vox:structure_ambient_spawn</code> ou <code>vox:chunk_mob_spawner</code>.</li>
+            <li><strong>Morte automática:</strong> quando <code>health</code> chega a zero, nada acontece sozinho. O mod precisa remover a entidade, como faz <button type="button" class="page-link" onclick="goToPage('v4-mobs')"><code>morte.rs</code></button>.</li>
+            <li><strong>Sons e telas próprias:</strong> o SDK não tem funções para isso.</li>
+          </ul>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           4.2 — TERRENO
+      ================================================================ -->
+      <article class="doc-page" id="page-v4-terreno">
+        <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.2</span>
+        <h2 class="page-title">Terreno: Relevo, Biomas e Camadas</h2>
+        <p class="page-lede">Três níveis de controle sobre o mundo: o grafo desenha o relevo, o bioma escolhe os blocos e o gerador em Slang decide cada voxel.</p>
+
+        <section class="section-block">
+          <h2>Escolha o nível certo</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Nível</th><th>Você controla</th><th>Precisa programar?</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Grafo de relevo</strong></td><td>Onde ficam continentes, platôs, vales e cânions no mundo inteiro</td><td>Não. JSON ou editor visual do Studio</td></tr>
+                <tr><td><strong>Bioma</strong></td><td>Clima, blocos, ondulação local, plantas e estruturas</td><td>Não. JSON</td></tr>
+                <tr><td><strong>Gerador de bioma</strong></td><td>Cada voxel: listras de rocha, cavernas, minérios</td><td>Sim, em Slang</td></tr>
+                <tr><td><strong>Estrutura</strong></td><td>Marcos isolados sobre o terreno pronto</td><td>Só se a forma mudar a cada vez</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>A ordem ajuda a economizar trabalho: comece pelo bioma em JSON e só desça para o Slang quando precisar de algo que muda com a profundidade.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>1. Relevo: dois grafos prontos</h2>
+          <p>O grafo devolve um número por coluna: valores perto de <code>0</code> ficam no nível do mar e valores maiores viram montanha. Os três mapas abaixo usam a mesma semente e cobrem a mesma área de 2.048 × 2.048 blocos. Só o grafo muda.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-grafos.webp" alt="Três mapas de relevo coloridos: o padrão com continentes e oceano, o de platôs com degraus e lagos, e o de cânions com fendas sinuosas cheias de água" width="1608" height="568" loading="lazy" decoding="async"></button>
+            <figcaption>Mapas calculados com o mesmo código que a engine usa para gerar o mundo. A cor vem do bloco de superfície de cada bioma.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-1')">Platôs em degraus</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-2')">Cânions sinuosos</button>
+            </div>
+            <div id="av-1" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/worldgen/graphs/planalto_em_degraus.vgraph.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "id": "meu_mod:planalto_em_degraus",
+  "seed_salt": 501,
+  "default_value": 0.1,
+  "nodes": [
+    { "id": 1, "kind": "Noise2D", "position": [60, 60], "sub_op": 1, "seed_offset": 11, "octaves": 4, "param0": 0.0032, "param1": 2.0, "param2": 0.5 },
+    { "id": 2, "kind": "Remap", "position": [300, 60], "param0": -0.55, "param1": 0.6, "param2": -0.06, "param3": 0.62, "extra0": 1 },
+    { "id": 3, "kind": "Terrace", "position": [540, 60], "param0": 7.0, "param1": 0.3, "param2": -0.06, "param3": 0.62 },
+    { "id": 4, "kind": "Noise2D", "position": [60, 240], "sub_op": 1, "seed_offset": 12, "octaves": 2, "param0": 0.03, "param1": 2.0, "param2": 0.5 },
+    { "id": 5, "kind": "MathBinary", "position": [300, 240], "sub_op": 2, "param1": 0.012 },
+    { "id": 6, "kind": "MathBinary", "position": [780, 120], "sub_op": 0 },
+    { "id": 7, "kind": "Output", "position": [1000, 120] }
+  ],
+  "connections": [
+    { "from_node": 1, "to_node": 2, "to_slot": 0 },
+    { "from_node": 2, "to_node": 3, "to_slot": 0 },
+    { "from_node": 4, "to_node": 5, "to_slot": 0 },
+    { "from_node": 3, "to_node": 6, "to_slot": 0 },
+    { "from_node": 5, "to_node": 6, "to_slot": 1 },
+    { "from_node": 6, "to_node": 7, "to_slot": 0 }
+  ]
+}</pre>
+            </div>
+            <div id="av-2" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/worldgen/graphs/canions_sinuosos.vgraph.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "id": "meu_mod:canions_sinuosos",
+  "seed_salt": 733,
+  "default_value": 0.3,
+  "nodes": [
+    { "id": 1, "kind": "DomainWarp", "position": [60, 40], "sub_op": 1, "seed_offset": 21, "octaves": 2, "param0": 0.006, "param1": 60.0, "param2": 2.0, "param3": 0.5, "extra0": 0 },
+    { "id": 2, "kind": "DomainWarp", "position": [60, 200], "sub_op": 1, "seed_offset": 22, "octaves": 2, "param0": 0.006, "param1": 60.0, "param2": 2.0, "param3": 0.5, "extra0": 1 },
+    { "id": 3, "kind": "Noise2D", "position": [320, 120], "sub_op": 1, "seed_offset": 23, "octaves": 2, "param0": 0.0035, "param1": 2.0, "param2": 0.5 },
+    { "id": 4, "kind": "MathUnary", "position": [560, 120], "sub_op": 0 },
+    { "id": 5, "kind": "Noise2D", "position": [320, 320], "sub_op": 1, "seed_offset": 24, "octaves": 4, "param0": 0.005, "param1": 2.0, "param2": 0.5 },
+    { "id": 6, "kind": "Remap", "position": [560, 320], "param0": -0.6, "param1": 0.6, "param2": 0.26, "param3": 0.5, "extra0": 1 },
+    { "id": 7, "kind": "SmoothSelect", "position": [820, 200], "param0": 0.09, "param1": 0.05, "param2": -0.05 },
+    { "id": 8, "kind": "Output", "position": [1060, 200] }
+  ],
+  "connections": [
+    { "from_node": 1, "to_node": 3, "to_slot": 0 },
+    { "from_node": 2, "to_node": 3, "to_slot": 1 },
+    { "from_node": 3, "to_node": 4, "to_slot": 0 },
+    { "from_node": 5, "to_node": 6, "to_slot": 0 },
+    { "from_node": 4, "to_node": 7, "to_slot": 0 },
+    { "from_node": 6, "to_node": 7, "to_slot": 2 },
+    { "from_node": 7, "to_node": 8, "to_slot": 0 }
+  ]
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><strong>Platôs:</strong> o nó <code>Terrace</code> achata o ruído em 7 patamares. <code>param1</code> controla a inclinação da rampa entre eles. Um ruído fino multiplicado por <code>0.012</code> evita que o topo fique liso demais.</li>
+            <li><strong>Cânions:</strong> a linha onde um ruído cruza o zero é longa e sinuosa. O nó <code>MathUnary</code> com <code>sub_op 0</code> (valor absoluto) transforma essa linha em um vale, e o <code>SmoothSelect</code> rebaixa só quem está perto dela. Os dois nós <code>DomainWarp</code> (<button type="button" class="glossary-link" data-term="domain-warping">domain warping</button>) entortam o caminho.</li>
+          </ul>
+
+          <p>Para ativar um deles, aponte o grafo no <code>mod.json</code>:</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>Trecho do mod.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "worldgen": { "terrain_graph": "meu_mod:canions_sinuosos" }
+}</pre>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Crie um mundo novo</span>
+            <p>O grafo vale para terreno que ainda não foi gerado. E como só um grafo de relevo fica ativo, o último mod da lista que definir <code>terrain_graph</code> vence.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>2. Biomas em JSON</h2>
+          <p>Estes dois biomas não têm uma linha de código. As ondas saem das camadas de ruído em <code>layers</code>, e as árvores e arcos entram pela lista <code>structures</code>.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-3')">Dunas brancas</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-4')">Bosque de cerejeiras</button>
+            </div>
+            <div id="av-3" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/biomes/dunas_brancas.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "dunas_brancas",
+  "climate": { "temperature": 0.75, "humidity": -0.6 },
+  "base_height": 140.0,
+  "ideal_height": 0.1,
+  "height_weight": 0.6,
+  "surface_block": "core:sand",
+  "subsurface_block": "core:sandstone",
+  "deep_block": "core:sandstone",
+  "subsurface_depth": 5,
+  "layers": [
+    { "name": "Cristas das dunas", "amplitude": 9.0, "frequency": 0.02, "octaves": 1, "type": "cellular", "op": "add" },
+    { "name": "Ondas do vento", "amplitude": 1.5, "frequency": 0.09, "octaves": 1, "type": "simplex", "op": "add" }
+  ],
+  "structures": [
+    { "structure": "meu_mod:arco_de_pedra", "chance_per_mille": 60, "min_terrain_y": 130, "max_terrain_y": 200 }
+  ]
+}</pre>
+            </div>
+            <div id="av-4" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/biomes/bosque_de_cerejeiras.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "bosque_de_cerejeiras",
+  "climate": { "temperature": 0.15, "humidity": 0.55 },
+  "base_height": 142.0,
+  "ideal_height": 0.12,
+  "height_weight": 0.8,
+  "surface_block": "core:grama",
+  "subsurface_block": "core:terra",
+  "deep_block": "core:pedra",
+  "subsurface_depth": 4,
+  "plant_block": "meu_mod:flor_do_campo",
+  "layers": [
+    { "name": "Colinas largas", "amplitude": 7.0, "frequency": 0.008, "octaves": 3, "type": "simplex", "op": "add" },
+    { "name": "Clareiras rebaixadas", "amplitude": 3.0, "frequency": 0.02, "octaves": 2, "type": "perlin", "op": "subtract" }
+  ],
+  "structures": [
+    { "structure": "meu_mod:arvore_espiral", "chance_per_mille": 220, "min_terrain_y": 130, "max_terrain_y": 210 },
+    { "structure": "meu_mod:arvore_da_floresta", "chance_per_mille": 120, "min_terrain_y": 130, "max_terrain_y": 210 },
+    { "structure": "meu_mod:colmeia", "chance_per_mille": 40, "min_terrain_y": 130, "max_terrain_y": 210 }
+  ]
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><code>climate</code> decide onde o bioma aparece. Dois biomas com clima quase igual disputam o mesmo lugar, então afaste os valores.</li>
+            <li>O ruído <code>cellular</code> forma cristas marcadas, boas para dunas. O <code>simplex</code> forma colinas suaves.</li>
+            <li><code>chance_per_mille</code> é a chance em mil de cada ponto de sorteio receber a estrutura. Comece baixo, perto de <code>40</code>, e aumente.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>3. Gerador em Slang: listras e cavernas</h2>
+          <p>Quando o bloco depende da profundidade, o JSON não basta. O gerador implementa duas funções: <code>sample_height</code>, chamada uma vez por coluna, e <code>sample_block</code>, chamada para <strong>cada voxel</strong>. É essa segunda função que permite <button type="button" class="glossary-link" data-term="gerador-bioma">camadas inclinadas e cavernas</button>.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-serra.webp" alt="Recorte de terreno com listras brancas e vermelhas inclinadas, cristas no topo e buracos de cavernas nas paredes" width="880" height="946" loading="lazy" decoding="async"></button>
+            <figcaption>Recorte de 48 × 48 blocos calculado com as mesmas fórmulas do gerador. Os buracos nas paredes são as cavernas.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-5')">Gerador (Slang)</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-6')">Bioma (JSON)</button>
+            </div>
+            <div id="av-5" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/worldgen/camadas_biome.slang</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>import worldgen_api;
+
+static const float DEFAULT_STRATUM_THICKNESS = 4.0;
+static const float DEFAULT_RIDGE_HEIGHT = 26.0;
+static const int STRATUM_COUNT = 4;
+static const float CAVE_FREQUENCY = 0.045;
+static const float CAVE_THRESHOLD = 0.62;
+static const int CAVE_ROOF_THICKNESS = 5;
+
+public struct StrataBiomeGen : IBiomeGenerator {
+    public float sample_height(
+        BiomeDefinition definition, uint biome_index, uint seed, float2 sample_position
+    ) {
+        float ridge = 1.0 - abs(worldgen_noise_2d(
+            int(seed ^ (biome_index + 77u)), WORLDGEN_NOISE_OPENSIMPLEX2, 0.012, 3, sample_position
+        ));
+        return definition.altura_base + pow(ridge, 3.0) * read_param(definition, 1u, DEFAULT_RIDGE_HEIGHT);
+    }
+
+    public uint sample_block(
+        BiomeDefinition definition, ColumnSample column, int3 voxel_world_position, uint seed
+    ) {
+        int depth = int(column.height) - voxel_world_position.y;
+        if (depth &lt; 0 || is_cave(voxel_world_position, depth, seed)) {
+            return 0u;
+        }
+        if (depth == 0) {
+            return definition.bloco_superficie;
+        }
+        float bend = worldgen_noise_2d(
+            int(seed), WORLDGEN_NOISE_OPENSIMPLEX2, 0.02, 2, float2(voxel_world_position.xz)
+        ) * 3.0;
+        int thickness = max(int(read_param(definition, 0u, DEFAULT_STRATUM_THICKNESS)), 1);
+        int stratum = ((voxel_world_position.y + int(floor(bend))) / thickness) % STRATUM_COUNT;
+        return stratum == 0 ? definition.bloco_subsuperficie : definition.bloco_profundo;
+    }
+
+    float read_param(BiomeDefinition definition, uint index, float default_value) {
+        if (definition.custom_params_address == 0ull || definition.custom_params_size &lt; (index + 1u) * 4u) {
+            return default_value;
+        }
+        float* values = (float*)definition.custom_params_address;
+        return values[index];
+    }
+
+    bool is_cave(int3 position, int depth, uint seed) {
+        if (depth &lt; CAVE_ROOF_THICKNESS || position.y &lt; 4) {
+            return false;
+        }
+        float horizontal = worldgen_noise_2d(
+            int(seed ^ 0x51u), WORLDGEN_NOISE_OPENSIMPLEX2, CAVE_FREQUENCY, 2,
+            float2(position.x, position.z + position.y * 0.7)
+        );
+        float vertical = worldgen_noise_2d(
+            int(seed ^ 0x9Bu), WORLDGEN_NOISE_OPENSIMPLEX2, CAVE_FREQUENCY, 2,
+            float2(position.y * 1.6, position.x * 0.8 + position.z)
+        );
+        return horizontal * 0.5 + 0.5 + vertical * 0.25 &gt; CAVE_THRESHOLD + 0.2;
+    }
+};</pre>
+            </div>
+            <div id="av-6" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/biomes/serra_listrada.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "serra_listrada",
+  "climate": { "temperature": 0.6, "humidity": -0.1 },
+  "base_height": 150.0,
+  "ideal_height": 0.3,
+  "height_weight": 0.8,
+  "generator": "meu_mod:StrataBiomeGen",
+  "surface_block": "core:orange_terracotta",
+  "subsurface_block": "core:white_terracotta",
+  "deep_block": "core:red_terracotta",
+  "subsurface_depth": 6,
+  "custom_params": [4, 26]
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><strong>Listras:</strong> o resto da divisão da altura pela espessura diz em qual camada o voxel está. Somar um ruído à altura antes da conta faz a listra ondular.</li>
+            <li><strong>Cavernas:</strong> devolver <code>0</code> é devolver ar. <code>CAVE_ROOF_THICKNESS</code> garante um teto de 5 blocos para o chão não ficar furado.</li>
+            <li><strong>Parâmetros:</strong> os números de <code>custom_params</code> chegam na ordem em que estão no JSON. <code>read_param</code> usa o valor padrão quando faltar algum.</li>
+          </ul>
+
+          <div class="callout">
+            <span class="callout-title">Nome do gerador</span>
+            <p>O campo <code>generator</code> usa o nome da struct com o ID do mod na frente: <code>meu_mod:StrataBiomeGen</code>. Rode <code>vox.exe --check-content</code> para saber se o Slang compila antes de abrir o jogo.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>4. Marcos: um arco de pedra</h2>
+          <p>O script calcula, para cada ponto da caixa, a distância até uma meia elipse. Se estiver perto o bastante, vira pedra. A semente muda a largura e a altura, então dois arcos raramente ficam iguais.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-esculturas.webp" alt="À esquerda, árvore de tronco escuro com copas cor-de-rosa em espiral. À direita, arco de arenito com listras de terracota" width="920" height="547" loading="lazy" decoding="async"></button>
+            <figcaption>Resultado dos dois scripts desta visão. A árvore em espiral está na página 4.3.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-7')">Script</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-8')">Estrutura</button>
+            </div>
+            <div id="av-7" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/scripts/arco_de_pedra.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>const MAX_VOXELS: usize = 8192;
+const FOUNDATION_DEPTH: i32 = 6;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EmittedVoxel {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u16,
+    pub padding: u16,
+}
+
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn host_palette_block(key_ptr: *const u8, key_len: i32) -&gt; u32;
+    fn host_param(key_ptr: *const u8, key_len: i32, default_value: f32) -&gt; f32;
+    fn host_emit_voxels_batch(ptr: *const EmittedVoxel, count: i32);
+}
+
+#[no_mangle]
+pub extern "C" fn mod_on_generate(seed: u32, _yaw: u32, _ax: i32, _ay: i32, _az: i32) {
+    let rock = palette("rock");
+    let accent = palette("accent");
+    if rock == 0 || accent == 0 {
+        return;
+    }
+    let half_span = param("half_span", 11.0) + (seed % 3) as f32;
+    let height = param("height", 14.0) + (seed / 3 % 5) as f32;
+    let thickness = param("thickness", 2.4);
+
+    let reach_x = (half_span + thickness * 2.0) as i32;
+    let reach_y = (height + thickness * 2.0) as i32;
+    let reach_z = (thickness * 2.0) as i32;
+
+    let mut voxels: Vec&lt;EmittedVoxel&gt; = Vec::with_capacity(MAX_VOXELS);
+    for x in -reach_x..=reach_x {
+        for y in -FOUNDATION_DEPTH..=reach_y {
+            let angle = (y.max(0) as f32 / height).atan2(x as f32 / half_span);
+            let offset_x = x as f32 - angle.cos() * half_span;
+            let offset_y = y.max(0) as f32 - angle.sin() * height;
+            let radius = thickness * (1.35 - 0.5 * angle.sin());
+            for z in -reach_z..=reach_z {
+                let distance_squared = offset_x * offset_x + offset_y * offset_y + (z * z) as f32;
+                if distance_squared &lt;= radius * radius &amp;&amp; voxels.len() &lt; MAX_VOXELS {
+                    voxels.push(EmittedVoxel {
+                        x,
+                        y,
+                        z,
+                        block_id: stratum(y, rock, accent),
+                        padding: 0,
+                    });
+                }
+            }
+        }
+    }
+    unsafe { host_emit_voxels_batch(voxels.as_ptr(), voxels.len() as i32) };
+}
+
+fn stratum(y: i32, rock: u16, accent: u16) -&gt; u16 {
+    if y.rem_euclid(5) == 0 { accent } else { rock }
+}
+
+fn palette(key: &amp;str) -&gt; u16 {
+    unsafe { host_palette_block(key.as_ptr(), key.len() as i32) as u16 }
+}
+
+fn param(key: &amp;str, default_value: f32) -&gt; f32 {
+    unsafe { host_param(key.as_ptr(), key.len() as i32, default_value) }
+}</pre>
+            </div>
+            <div id="av-8" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/arco_de_pedra.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "arco_de_pedra",
+  "kind": "procedural",
+  "handler": "arco_de_pedra",
+  "random_yaw": true,
+  "max_extents": [31, 24, 9],
+  "palette": { "rock": "core:sandstone", "accent": "core:terracotta" },
+  "params": { "half_span": 11, "height": 14, "thickness": 2.4 }
+}</pre>
+            </div>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Cuidado com o combustível</span>
+            <p>O WASM tem um limite de instruções, o <button type="button" class="glossary-link" data-term="fuel">fuel</button>. A primeira versão deste arco comparava cada voxel novo com todos os anteriores e foi interrompida pela engine, que não gerou nada. Percorrer cada ponto da caixa uma única vez resolveu.</p>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           4.3 — VEGETAÇÃO
+      ================================================================ -->
+      <article class="doc-page" id="page-v4-vegetacao">
+        <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.3</span>
+        <h2 class="page-title">Vegetação e Árvores Vivas</h2>
+        <p class="page-lede">Plantação, cipó, floresta que se espalha e árvores com formato próprio. Tudo começa com um relógio.</p>
+
+        <section class="section-block">
+          <h2>Antes de tudo: o relógio da natureza</h2>
+          <p>Plantas crescem por sorteio: a cada passo, o <button type="button" class="glossary-link" data-term="chunk-ticker">ChunkTicker</button> escolhe alguns voxels, e quem for sorteado pode crescer.</p>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Limitação atual da engine</span>
+            <p>O relógio padrão de blocos, superfície e estruturas não chega a disparar na versão 0.1.121 (<code>BLK-75</code>). Ele espera um tick múltiplo de 3, mas o sistema que o consulta só roda em ticks que não são. Por isso, nada que use <code>random_tickers</code> nesses três domínios cresce sozinho, nem no <code>core</code>.</p>
+          </div>
+
+          <p>A solução é registrar relógios próprios com <code>period_ticks: 1</code>. Este arquivo basta para fazer funcionar <strong>todas</strong> as regras em JSON desta página, inclusive as do <code>core</code> e de outros mods:</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/ecs/relogio_da_natureza.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>use vox_mod_sdk::{
+    App, ChunkTickerDesc, Component, Pod, TICKER_DOMAIN_STRUCTURE, TICKER_DOMAIN_SURFACE,
+    TICKER_DOMAIN_VOXEL_3D, Zeroable, export_mod, fnv1a_64_hash,
+};
+
+const RADIUS_IN_CHUNKS: u16 = 6;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:estrutura_viva")]
+pub struct LivingStructure {
+    pub generation: u32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;LivingStructure&gt;();
+    app.register_chunk_ticker(clock(b"meu_mod:relogio_dos_blocos", TICKER_DOMAIN_VOXEL_3D, 256));
+    app.register_chunk_ticker(clock(b"meu_mod:relogio_da_superficie", TICKER_DOMAIN_SURFACE, 16));
+    app.register_chunk_ticker(clock(b"meu_mod:relogio_das_estruturas", TICKER_DOMAIN_STRUCTURE, 1));
+}
+
+fn clock(name: &amp;[u8], domain: u8, samples_per_chunk: u16) -&gt; ChunkTickerDesc {
+    ChunkTickerDesc {
+        ticker_id_hash: fnv1a_64_hash(name),
+        domain,
+        radius_chunks: RADIUS_IN_CHUNKS,
+        samples_per_chunk,
+        period_ticks: 1,
+        raw_probability: 1.0,
+        max_events_per_tick: 256,
+        ..Default::default()
+    }
+}
+
+export_mod!(init);</pre>
+          </div>
+
+          <p>O componente <code>meu_mod:estrutura_viva</code> não faz nada sozinho. Ele existe porque a engine só sorteia estruturas que têm pelo menos um componente.</p>
+
+          <strong>Como ajustar a velocidade.</strong> Com 256 sorteios por chunk e até 32 chunks carregados, cada bloco é visitado em média a cada 6,4 segundos. Com mais chunks, a visita demora mais, na mesma proporção. O campo <code>mean_interval_seconds</code> define a chance de a visita valer:
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th><code>mean_interval_seconds</code></th><th>Chance por visita</th><th>Uso sugerido</th></tr></thead>
+              <tbody>
+                <tr><td><code>0</code></td><td>100%</td><td>Testes e plantas rápidas</td></tr>
+                <tr><td><code>0.05</code></td><td>28%</td><td>Folhas que caem</td></tr>
+                <tr><td><code>0.5</code></td><td>3,3%</td><td>Flores e grama</td></tr>
+                <tr><td><code>10</code></td><td>0,17%</td><td>Sementes de árvore</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">O nome engana</span>
+            <p>Apesar de se chamar intervalo médio em segundos, hoje o valor é descontado a cada visita, e não pelo tempo que passou (<code>BLK-76</code>). Ajuste testando, e não pela conta em segundos.</p>
+          </div>
+
+          <div class="callout">
+            <span class="callout-title">Planta que não cresce em um lugar específico</span>
+            <p>Se o chão termina exatamente no limite de um chunk (alturas múltiplas de 32), a planta fica sozinha no chunk de cima, que é tratado como vazio (<code>BLK-77</code>). Um bloco sólido qualquer nesse chunk resolve.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>1. Plantação de trigo</h2>
+          <p>Cada estágio é um bloco. O ticker <code>vox:stage_transform</code> troca um pelo próximo. Ao colher o trigo maduro, um sistema de 20 linhas replanta sozinho.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-trigo.webp" alt="Três momentos do mesmo campo: brotos verdes, mistura de verde com dourado e campo quase todo dourado" width="1440" height="342" loading="lazy" decoding="async"></button>
+            <figcaption>Com intervalo zero, o campo amadurece em cerca de meio minuto (2.000 ticks a 60 por segundo).</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-9')">Broto</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-10')">Médio</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-11')">Maduro</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-12')">Colheita</button>
+            </div>
+            <div id="av-9" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/blocks/trigo_broto.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "trigo_broto",
+  "mesh": "builtin:cross",
+  "texture": "trigo_broto",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["plant"],
+  "placement_rules": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_medio", "mean_interval_seconds": 0.0 }
+  ]
+}</pre>
+            </div>
+            <div id="av-10" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/trigo_medio.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "trigo_medio",
+  "mesh": "builtin:cross",
+  "texture": "trigo_medio",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["plant"],
+  "placement_rules": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    { "ticker": "vox:stage_transform", "next_block": "meu_mod:trigo_maduro", "mean_interval_seconds": 0.0 }
+  ]
+}</pre>
+            </div>
+            <div id="av-11" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/trigo_maduro.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "trigo_maduro",
+  "mesh": "builtin:cross",
+  "texture": "trigo_maduro",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["plant", "edible_crop"],
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  }
+}</pre>
+            </div>
+            <div id="av-12" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/ecs/colheita.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{App, BlockBrokenMessage, EDIT_CAUSE_PLAYER, Query, Stage, export_mod, voxel};
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    let sprout = voxel::resolve_block("meu_mod:trigo_broto");
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:trigo_maduro")
+        .run(move |_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            let Some(sprout_id) = sprout else {
+                return;
+            };
+            for message in messages.iter() {
+                let event = message.0;
+                if event.cause == EDIT_CAUSE_PLAYER {
+                    commands.queue_set_block([event.x, event.y, event.z], sprout_id);
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+            </div>
+          </div>
+
+          <div class="texture-grid"><a class="texture-tile" href="imagens/texturas/trigo_broto.png" download="trigo_broto.png"><img src="imagens/texturas/trigo_broto.png" alt="Textura trigo_broto" width="64" height="64">trigo_broto.png</a><a class="texture-tile" href="imagens/texturas/trigo_medio.png" download="trigo_medio.png"><img src="imagens/texturas/trigo_medio.png" alt="Textura trigo_medio" width="64" height="64">trigo_medio.png</a><a class="texture-tile" href="imagens/texturas/trigo_maduro.png" download="trigo_maduro.png"><img src="imagens/texturas/trigo_maduro.png" alt="Textura trigo_maduro" width="64" height="64">trigo_maduro.png</a><a class="texture-tile" href="imagens/texturas/fogo.png" download="fogo.png"><img src="imagens/texturas/fogo.png" alt="Textura fogo" width="64" height="64">fogo.png</a></div>
+
+          <div class="callout">
+            <span class="callout-title">Suporte</span>
+            <p>O trigo tem <code>support_rules</code>. Se você cavar a terra embaixo dele, ele quebra na hora, sem precisar de código.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>2. Cipó que cresce para baixo</h2>
+          <p>Nenhum ticker pronto cresce para baixo, então este exemplo escuta o sorteio direto. Quando um cipó é sorteado e há ar embaixo, ele desce um bloco, até 8. Se a folha que o segura sumir, ele cai um bloco por vez, porque cada queda avisa o vizinho de baixo.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-cipos.webp" alt="Teto de folhas sobre dois troncos. No início só há pontas de cipó, depois eles descem quase até o chão" width="1254" height="530" loading="lazy" decoding="async"></button>
+            <figcaption>Oito cipós plantados embaixo das folhas.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-13')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-14')">Bloco</button>
+            </div>
+            <div id="av-13" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/cipo.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, NeighborChangedMessage, Query, RandomVoxelTickMessage, Stage, export_mod, voxel,
+};
+
+const MAX_LENGTH: i32 = 8;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;RandomVoxelTickMessage&gt;();
+    app.register_message::&lt;NeighborChangedMessage&gt;();
+
+    app.on_event::&lt;RandomVoxelTickMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:cipo")
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for event in messages.iter() {
+                let below = voxel::get_block(event.x, event.y - 1, event.z);
+                if below == Some(0) &amp;&amp; length_above([event.x, event.y, event.z], event.block_id) &lt; MAX_LENGTH {
+                    commands.queue_set_block([event.x, event.y - 1, event.z], event.block_id);
+                }
+            }
+        });
+
+    app.on_event::&lt;NeighborChangedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:cipo")
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for event in messages.iter() {
+                if voxel::get_block(event.x, event.y + 1, event.z) == Some(0) {
+                    commands.queue_set_block([event.x, event.y, event.z], 0);
+                }
+            }
+        });
+}
+
+fn length_above(origin: [i32; 3], vine_id: u32) -&gt; i32 {
+    (1..=MAX_LENGTH)
+        .take_while(|step| voxel::get_block(origin[0], origin[1] + step, origin[2]) == Some(vine_id))
+        .count() as i32
+        + 1
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-14" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/cipo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cipo",
+  "mesh": "builtin:cross",
+  "texture": "core:cave_vines_plant",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["plant", "inflamavel"]
+}</pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>3. Floresta viva</h2>
+          <p>O ciclo tem três peças: a muda vira árvore, a árvore solta mudas e a distância mínima impede que tudo vire um bloco só de folhas.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-floresta.webp" alt="Um campo vazio com uma muda, depois três árvores e por fim um bosque" width="2010" height="439" loading="lazy" decoding="async"></button>
+            <figcaption>Uma única muda, 10 minutos de jogo depois.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-15')">Muda</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-16')">Árvore</button>
+            </div>
+            <div id="av-15" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/blocks/muda_floresta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "muda_floresta",
+  "mesh": "builtin:cross",
+  "texture": "core:oak_sapling",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["sapling", "inflamavel"],
+  "placement_rules": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "meu_mod:arvore_da_floresta",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 0.0
+    }
+  ]
+}</pre>
+            </div>
+            <div id="av-16" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/arvore_da_floresta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "arvore_da_floresta",
+  "kind": "procedural",
+  "handler": "core:procedural_tree",
+  "tags": ["arvore"],
+  "random_yaw": true,
+  "max_extents": [15, 18, 15],
+  "palette": { "log": "core:oak_log", "leaves": "core:oak_leaves" },
+  "params": {
+    "tree_style": 0,
+    "min_height": 6,
+    "max_height": 10,
+    "min_branches": 2,
+    "max_branches": 5,
+    "leaf_cluster_radius": 2,
+    "max_offset_xz": 7,
+    "max_offset_y": 16
+  },
+  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
+  "random_tickers": {
+    "id": "vox:structure_seed_dispersal",
+    "structure": "meu_mod:arvore_da_floresta",
+    "sapling_block": "meu_mod:muda_floresta",
+    "min_radius": 6,
+    "max_radius": 14,
+    "min_spacing_tag": "arvore",
+    "mean_interval_seconds": 10.0
+  }
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><code>handler: "core:procedural_tree"</code> usa o gerador de árvores do core. O prefixo <code>core:</code> é obrigatório. Sem ele, a engine procura um script com esse nome no seu mod e a árvore sai vazia.</li>
+            <li><code>min_spacing_tag</code> compara a tag de <strong>estruturas</strong>. Por isso a árvore tem a tag <code>arvore</code>.</li>
+            <li>A muda só cresce se houver espaço. <code>replaceable_tag: "leaves"</code> deixa a copa nova atravessar folhas de outra árvore.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>4. Os oito estilos de árvore</h2>
+          <p>Mudar <code>tree_style</code> muda a silhueta inteira. Os outros parâmetros ajustam os detalhes.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-estilos-arvore.webp" alt="Galeria com oito árvores: carvalho, pinheiro, salgueiro, acácia, bétula, árvore torta pelo vento, palmeira e árvore seca" width="1600" height="860" loading="lazy" decoding="async"></button>
+            <figcaption>Uma árvore do core para cada valor de <code>tree_style</code>.</figcaption>
+          </figure>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Parâmetro</th><th>Efeito</th></tr></thead>
+              <tbody>
+                <tr><td><code>min_height</code>, <code>max_height</code></td><td>Faixa de altura do tronco. A semente escolhe o valor</td></tr>
+                <tr><td><code>min_branches</code>, <code>max_branches</code>, <code>sub_branch_chance</code></td><td>Quantidade de galhos e chance de um galho se dividir</td></tr>
+                <tr><td><code>leaf_cluster_radius</code>, <code>leaf_density</code></td><td>Tamanho e fechamento da copa</td></tr>
+                <tr><td><code>tier_spacing</code></td><td>Distância entre os andares do pinheiro</td></tr>
+                <tr><td><code>vine_length</code>, <code>vine_chance</code>, <code>use_vine_block</code></td><td>Ramos pendentes, como no salgueiro</td></tr>
+                <tr><td><code>root_chance</code></td><td>Raízes aparentes na base</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>5. Uma árvore só sua</h2>
+          <p>Quando nenhum estilo serve, escreva o seu. Este script sobe o tronco e gira cada galho 0,38 volta em relação ao anterior, perto do ângulo que plantas reais usam. Na ponta, uma bola de folhas com uma luz embaixo.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-17')">Script</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-18')">Estrutura</button>
+            </div>
+            <div id="av-17" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/scripts/arvore_espiral.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use std::f32::consts::TAU;
+
+const MAX_VOXELS: usize = 4096;
+const BRANCH_STEP: usize = 3;
+const BRANCH_TURN: f32 = 0.38;
+const BRANCH_LENGTH: i32 = 5;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EmittedVoxel {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub block_id: u16,
+    pub padding: u16,
+}
+
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn host_palette_block(key_ptr: *const u8, key_len: i32) -&gt; u32;
+    fn host_param(key_ptr: *const u8, key_len: i32, default_value: f32) -&gt; f32;
+    fn host_emit_voxels_batch(ptr: *const EmittedVoxel, count: i32);
+}
+
+#[no_mangle]
+pub extern "C" fn mod_on_generate(seed: u32, _yaw: u32, _ax: i32, _ay: i32, _az: i32) {
+    let log = palette("log");
+    let leaves = palette("leaves");
+    let glow = palette("glow");
+    if log == 0 || leaves == 0 {
+        return;
+    }
+    let min_height = param("min_height", 14.0) as u32;
+    let max_height = (param("max_height", 22.0) as u32).max(min_height);
+    let height = (min_height + seed % (max_height - min_height + 1)) as i32;
+    let start_angle = (seed % 628) as f32 / 100.0;
+
+    let mut voxels = Vec::with_capacity(MAX_VOXELS);
+    let mut leaf_centers = vec![([0, height, 0], 2)];
+
+    for (index, y) in (height / 3..height).step_by(BRANCH_STEP).enumerate() {
+        let angle = start_angle + index as f32 * BRANCH_TURN * TAU;
+        let mut tip = [0, y, 0];
+        for distance in 1..=BRANCH_LENGTH {
+            tip = [
+                (angle.cos() * distance as f32).round() as i32,
+                y + distance / 3,
+                (angle.sin() * distance as f32).round() as i32,
+            ];
+            voxels.push(voxel(tip, log));
+        }
+        leaf_centers.push((tip, 2));
+        if glow != 0 {
+            voxels.push(voxel([tip[0], tip[1] - 1, tip[2]], glow));
+        }
+    }
+    for y in 0..height {
+        voxels.push(voxel([0, y, 0], log));
+    }
+    for (center, radius) in leaf_centers {
+        push_leaf_ball(center, radius, leaves, &amp;mut voxels);
+    }
+    unsafe { host_emit_voxels_batch(voxels.as_ptr(), voxels.len() as i32) };
+}
+
+fn push_leaf_ball(center: [i32; 3], radius: i32, leaves: u16, voxels: &amp;mut Vec&lt;EmittedVoxel&gt;) {
+    for x in -radius..=radius {
+        for y in -1..=radius {
+            for z in -radius..=radius {
+                let position = [center[0] + x, center[1] + y, center[2] + z];
+                let is_inside = x * x + y * y + z * z &lt;= radius * radius + 1;
+                let is_free = !voxels
+                    .iter()
+                    .any(|placed| [placed.x, placed.y, placed.z] == position);
+                if is_inside &amp;&amp; is_free &amp;&amp; voxels.len() &lt; MAX_VOXELS {
+                    voxels.push(voxel(position, leaves));
+                }
+            }
+        }
+    }
+}
+
+fn voxel(position: [i32; 3], block_id: u16) -&gt; EmittedVoxel {
+    EmittedVoxel { x: position[0], y: position[1], z: position[2], block_id, padding: 0 }
+}
+
+fn palette(key: &amp;str) -&gt; u16 {
+    unsafe { host_palette_block(key.as_ptr(), key.len() as i32) as u16 }
+}
+
+fn param(key: &amp;str, default_value: f32) -&gt; f32 {
+    unsafe { host_param(key.as_ptr(), key.len() as i32, default_value) }
+}</pre>
+            </div>
+            <div id="av-18" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/arvore_espiral.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "arvore_espiral",
+  "kind": "procedural",
+  "handler": "arvore_espiral",
+  "random_yaw": true,
+  "max_extents": [15, 26, 15],
+  "palette": { "log": "core:cherry_wood", "leaves": "core:cherry_leaves", "glow": "core:shroomlight" },
+  "params": { "min_height": 14, "max_height": 22 }
+}</pre>
+            </div>
+          </div>
+
+          <p>O script pede blocos pelo papel (<code>log</code>, <code>leaves</code>, <code>glow</code>), e a paleta do JSON diz quais são. O mesmo código serve para uma cerejeira ou para um cogumelo brilhante.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>6. Derrubar a árvore inteira</h2>
+          <p>Cortar um tronco derruba tudo o que está acima dele. A busca parte do bloco quebrado, segue os troncos ligados e guarda a lista. Depois, dois blocos caem por tick, de baixo para cima, para não travar o jogo.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-corte.webp" alt="À esquerda, árvore inteira. À direita, a mesma árvore sem o tronco, só com o toco e a copa no ar" width="896" height="436" loading="lazy" decoding="async"></button>
+            <figcaption>Vinte ticks depois do corte. A copa some em seguida pelo ticker de folhas.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-19')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-20')">Tag nos troncos</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-21')">Folhas que caem</button>
+            </div>
+            <div id="av-19" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/derrubar_arvore.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use std::cell::RefCell;
+use std::rc::Rc;
+
+use vox_mod_sdk::{
+    App, BFS_FILTER_BLOCK_TAG, BlockBrokenMessage, EDIT_CAUSE_PLAYER, Query, Stage,
+    VoxelCoordBatchEntry, export_mod, fnv1a_64_hash, voxel,
+};
+
+const MAX_LOGS: usize = 256;
+const LOGS_PER_STEP: usize = 2;
+const NEIGHBOR_REACH: i32 = 1;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    let falling_logs = Rc::new(RefCell::new(Vec::&lt;[i32; 3]&gt;::new()));
+
+    let discovered_logs = Rc::clone(&amp;falling_logs);
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block_tag("log")
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                let event = message.0;
+                if event.cause == EDIT_CAUSE_PLAYER {
+                    let mut logs = discovered_logs.borrow_mut();
+                    collect_trunk([event.x, event.y, event.z], &amp;mut logs);
+                    logs.sort_by_key(|coordinate| -coordinate[1]);
+                }
+            }
+        });
+
+    app.add_system(
+        Stage::PostFixed,
+        move |_query: Query&lt;()&gt;, mut commands, _time, _world| {
+            let mut logs = falling_logs.borrow_mut();
+            for _ in 0..LOGS_PER_STEP {
+                let Some(coordinate) = logs.pop() else {
+                    break;
+                };
+                commands.queue_set_block(coordinate, 0);
+            }
+        },
+    );
+}
+
+fn collect_trunk(origin: [i32; 3], logs: &amp;mut Vec&lt;[i32; 3]&gt;) {
+    let mut connected = [VoxelCoordBatchEntry::default(); MAX_LOGS];
+    let mut pending = vec![origin];
+    while let Some(start) = pending.pop() {
+        for offset_x in -NEIGHBOR_REACH..=NEIGHBOR_REACH {
+            for offset_y in 0..=NEIGHBOR_REACH {
+                for offset_z in -NEIGHBOR_REACH..=NEIGHBOR_REACH {
+                    let coordinate = [start[0] + offset_x, start[1] + offset_y, start[2] + offset_z];
+                    if logs.len() &gt;= MAX_LOGS || logs.contains(&amp;coordinate) || !is_log(coordinate) {
+                        continue;
+                    }
+                    let found = voxel::bfs_connected(
+                        coordinate,
+                        MAX_LOGS as u32,
+                        BFS_FILTER_BLOCK_TAG,
+                        fnv1a_64_hash(b"log"),
+                        &amp;mut connected,
+                    );
+                    for entry in &amp;connected[..found] {
+                        let connected_log = [entry.x, entry.y, entry.z];
+                        if connected_log[1] &gt;= origin[1] &amp;&amp; !logs.contains(&amp;connected_log) {
+                            logs.push(connected_log);
+                            pending.push(connected_log);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn is_log(coordinate: [i32; 3]) -&gt; bool {
+    voxel::get_block(coordinate[0], coordinate[1], coordinate[2])
+        .is_some_and(|block_id| voxel::block_has_tag(block_id, "log"))
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-20" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/overrides/tronco_carvalho.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{ "override": "core:oak_log", "mode": "patch", "tags": ["log", "inflamavel"] }</pre>
+            </div>
+            <div id="av-21" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/overrides/folhas_carvalho.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "override": "core:oak_leaves",
+  "mode": "patch",
+  "tags": ["leaves", "inflamavel"],
+  "random_tickers": [
+    { "ticker": "vox:leaf_decay", "log_tag": "log", "max_distance": 6, "mean_interval_seconds": 0.05 }
+  ]
+}</pre>
+            </div>
+          </div>
+
+          <div class="callout">
+            <span class="callout-title">Por que os overrides?</span>
+            <p>Os troncos do <code>core</code> não têm a tag <code>log</code>, e é ela que a busca e o <code>vox:leaf_decay</code> procuram. Um <button type="button" class="glossary-link" data-term="override">override</button> em modo <code>patch</code> acrescenta a tag sem copiar o bloco inteiro.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>7. Trevo e musgo: duas formas de espalhar</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Você quer</th><th>Ticker</th><th>Cuidado</th></tr></thead>
+              <tbody>
+                <tr><td>Um bloco que <strong>toma o lugar</strong> de outro, como musgo</td><td><code>vox:block_spread</code> com <code>target_tag</code></td><td>O alvo é substituído, não coberto</td></tr>
+                <tr><td>Uma planta que <strong>nasce em cima</strong> do solo</td><td><code>vox:surface_flora_regen</code></td><td>Fica no JSON de uma estrutura ou de um mob</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-22')">Musgo invasor</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-23')">Trevo</button>
+            </div>
+            <div id="av-22" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/blocks/musgo_invasor.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "musgo_invasor",
+  "mesh": "builtin:cube",
+  "texture": "core:moss_block",
+  "tags": ["soil"],
+  "random_tickers": [
+    { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 12, "target_tag": "soil", "mean_interval_seconds": 0.0 }
+  ]
+}</pre>
+            </div>
+            <div id="av-23" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/trevo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "trevo",
+  "mesh": "builtin:cross",
+  "texture": "core:short_grass",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["plant", "inflamavel"],
+  "placement_rules": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  }
+}</pre>
+            </div>
+          </div>
+
+          <p>O trevo não tem ticker próprio. Quem o planta é a regra <code>random_tickers</code> da <button type="button" class="page-link" onclick="goToPage('v4-mobs')">ovelha</button>, que vale para qualquer bloco com a tag <code>edible_grass</code>.</p>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           4.4 — MOBS
+      ================================================================ -->
+      <article class="doc-page" id="page-v4-mobs">
+        <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.4</span>
+        <h2 class="page-title">Mobs que Interagem</h2>
+        <p class="page-lede">Caça, pânico em grupo, vingança, cooperação com plantas e um companheiro que segue você.</p>
+
+        <section class="section-block">
+          <h2>O que a IA já faz sozinha</h2>
+          <p>Todo mob tem quatro ações: parar, passear, pastar e fugir. Com os <button type="button" class="glossary-link" data-term="mob-modular">componentes</button> certos no JSON, ele come o que tiver a tag da dieta e foge de quem tiver a tag do medo. O que falta é <strong>perseguir</strong>, e é isso que o código abaixo acrescenta.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-rotas.webp" alt="Três gráficos vistos de cima: o lobo alcança uma ovelha, quatro ovelhas se afastam de uma árvore em chamas e duas vespas voam até o jogador" width="1572" height="556" loading="lazy" decoding="async"></button>
+            <figcaption>Trajetos reais, vistos de cima. Círculo vazio é o início e círculo cheio é o fim. Cada quadrado tem 8 blocos.</figcaption>
+          </figure>
+        </section>
+
+        <section class="section-block">
+          <h2>O truque para perseguir</h2>
+          <p>O componente <button type="button" class="glossary-link" data-term="mob-brain-override"><code>MobBrainOverride</code></button> assume o controle da IA por um tempo. Ele aceita uma ação e um ponto de perigo. A ação <code>3</code> é fugir <em>para longe</em> do ponto. Então, para correr <em>até</em> um alvo, basta fugir do ponto espelhado:</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>A conta</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>ponto_de_perigo = 2 × posição_do_mob − posição_do_alvo</pre>
+          </div>
+
+          <ul>
+            <li><code>ttl_ticks</code> conta passos da IA, que roda 20 vezes por segundo. Um valor curto, renovado a cada passo, faz o mob voltar ao normal logo que perde o alvo.</li>
+            <li>Registre o componente em <code>init</code> com <code>app.register_component::&lt;MobBrainOverride&gt;()</code>. Sem isso, o comando é ignorado e o log mostra <code>chamado fora de mod_init</code>.</li>
+            <li>O corpo corre para o lado certo, mas a cabeça olha para o ponto espelhado.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>1. Lobo e ovelha</h2>
+          <p>O lobo procura a presa mais próxima quando está com fome, corre e morde. Cada mordida tira vida da ovelha e mata a fome do lobo. Quando a fome acaba, ele para, e o rebanho respira.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-24')">Lobo</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-25')">Ovelha</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-26')">Caçada</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-27')">Morte</button>
+            </div>
+            <div id="av-24" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/mobs/lobo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "lobo",
+  "rig": "core:herbivore_pilot",
+  "tags": ["predator"],
+  "base_color_hex": "#5A5F6B",
+  "animation_map": { "idle": "idle", "wander": "walk", "graze": "graze", "flee": "flee" },
+  "components": {
+    "vox:mob_ground_locomotion": { "walk_speed": 2.6, "flee_speed": 5.4, "half_extents": [0.45, 0.55, 0.45], "max_step_up": 1, "max_safe_drop": 4 },
+    "vox:mob_perception": { "vision_radius": 20.0, "hearing_radius": 10.0, "block_scan_radius": 6, "fov_cos": -1.0, "require_los": 0 },
+    "vox:mob_fear": { "fear_block_tag_hashes": "hazard", "fear_block_tag_count": 1, "trigger_distance": 4.0, "safe_distance": 8.0, "fear_flags": 4 },
+    "meu_mod:cacador": { "vision_radius": 20.0, "bite_damage": 0.35, "bite_interval_seconds": 0.8, "bite_cooldown": 0.0 }
+  }
+}</pre>
+            </div>
+            <div id="av-25" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/mobs/ovelha.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "ovelha",
+  "rig": "core:herbivore_pilot",
+  "tags": ["herbivore", "prey"],
+  "base_color_hex": "#E8E2D0",
+  "animation_map": { "idle": "idle", "wander": "walk", "graze": "graze", "flee": "flee" },
+  "random_tickers": {
+    "id": "vox:surface_flora_regen",
+    "base_tag": "edible_grass",
+    "flora_block": "meu_mod:trevo",
+    "radius": 3,
+    "max_neighbors_in_radius": 2,
+    "mean_interval_seconds": 0.5
+  },
+  "components": {
+    "vox:mob_perception": { "vision_radius": 14.0, "hearing_radius": 7.0, "block_scan_radius": 6, "fov_cos": -1.0, "require_los": 0 },
+    "vox:mob_diet": {
+      "edible_block_tag_hashes": "edible_grass",
+      "edible_block_tag_count": 1,
+      "search_radius": 12,
+      "hunger_decay_per_second": 0.03,
+      "graze_duration_seconds": 2.0,
+      "satiety_gain": 0.55,
+      "grazed_replacement_block_id": "core:terra",
+      "hysteresis_bonus": 0.28
+    },
+    "vox:mob_fear": {
+      "fear_mob_tag_hashes": "predator",
+      "fear_block_tag_hashes": "hazard",
+      "fear_mob_tag_count": 1,
+      "fear_block_tag_count": 1,
+      "trigger_distance": 6.0,
+      "safe_distance": 12.0,
+      "fear_flags": 6
+    },
+    "vox:mob_ground_locomotion": { "walk_speed": 2.4, "flee_speed": 4.4, "half_extents": [0.45, 0.55, 0.45], "max_step_up": 1, "max_safe_drop": 3 }
+  }
+}</pre>
+            </div>
+            <div id="av-26" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/ecs/cacada.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use std::cell::RefCell;
+use std::rc::Rc;
+
+use vox_mod_sdk::{
+    App, Component, EntityId, MobBrainOverride, MobVitals, Pod, Query, SPATIAL_FILTER_MOB_TAG,
+    Stage, Transform, Zeroable, export_mod, fnv1a_64_hash, spatial,
+};
+
+const FLEE_ACTION: u8 = 3;
+const CHASE_AI_STEPS: u32 = 10;
+const HUNGER_TO_HUNT: f32 = 0.4;
+const HUNGER_PER_BITE: f32 = 0.2;
+const BITE_REACH: f32 = 1.8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:cacador")]
+pub struct Hunter {
+    pub vision_radius: f32,
+    pub bite_damage: f32,
+    pub bite_interval_seconds: f32,
+    pub bite_cooldown: f32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;MobBrainOverride&gt;();
+    app.register_component::&lt;Hunter&gt;();
+    let bites = Rc::new(RefCell::new(Vec::&lt;(u64, f32)&gt;::new()));
+    let prey_tag = fnv1a_64_hash(b"prey");
+
+    let new_bites = Rc::clone(&amp;bites);
+    app.add_system(
+        Stage::FixedFast,
+        move |mut query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static mut MobVitals, &amp;'static mut Hunter)&gt;,
+              mut commands,
+              time,
+              _world| {
+            for (entity, transform, vitals, hunter) in query.iter_mut() {
+                hunter.bite_cooldown = (hunter.bite_cooldown - time.fixed_delta_seconds() * 3.0).max(0.0);
+                if vitals.hunger &lt; HUNGER_TO_HUNT {
+                    continue;
+                }
+                let Some(prey) = spatial::find_nearest_entity(
+                    transform.position,
+                    hunter.vision_radius,
+                    SPATIAL_FILTER_MOB_TAG,
+                    prey_tag,
+                ) else {
+                    continue;
+                };
+                if prey.distance_sq &gt; BITE_REACH * BITE_REACH {
+                    commands
+                        .entity(entity)
+                        .insert(run_towards(transform.position, prey.position));
+                } else if hunter.bite_cooldown &lt;= 0.0 {
+                    hunter.bite_cooldown = hunter.bite_interval_seconds;
+                    vitals.hunger = (vitals.hunger - HUNGER_PER_BITE).max(0.0);
+                    new_bites.borrow_mut().push((prey.entity_bits, hunter.bite_damage));
+                }
+            }
+        },
+    );
+
+    app.add_system(
+        Stage::PostFixed,
+        move |mut query: Query&lt;(EntityId, &amp;'static mut MobVitals)&gt;, _commands, _time, _world| {
+            let mut pending_bites = bites.borrow_mut();
+            if pending_bites.is_empty() {
+                return;
+            }
+            for (entity, vitals) in query.iter_mut() {
+                for (_, damage) in pending_bites.iter().filter(|(target, _)| *target == entity.0) {
+                    vitals.health = (vitals.health - damage).max(0.0);
+                }
+            }
+            pending_bites.clear();
+        },
+    );
+}
+
+fn run_towards(origin: [f32; 3], target: [f32; 3]) -&gt; MobBrainOverride {
+    MobBrainOverride {
+        override_action: FLEE_ACTION,
+        active: 1,
+        ttl_ticks: CHASE_AI_STEPS,
+        has_target_pos: 1,
+        target_pos: [
+            origin[0] * 2.0 - target[0],
+            origin[1],
+            origin[2] * 2.0 - target[2],
+        ],
+        ..Default::default()
+    }
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-27" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/ecs/morte.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, EntityId, MobVitals, ModMessage, Pod, Query, Stage, Transform, Zeroable, export_mod, voxel,
+};
+
+const SURFACE_SEARCH_HEIGHT: i32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, ModMessage)]
+#[message(name = "meu_mod:mob_morreu")]
+pub struct MobDiedMessage {
+    pub position: [f32; 3],
+    pub reserved: u32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;MobDiedMessage&gt;();
+    let remains_id = voxel::resolve_block("core:bone_block");
+
+    app.add_system(
+        Stage::PostFixed,
+        move |query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static MobVitals)&gt;, mut commands, _time, _world| {
+            for (entity, transform, vitals) in query.iter() {
+                if vitals.health &gt; 0.0 {
+                    continue;
+                }
+                commands.despawn(entity);
+                commands.emit_message(MobDiedMessage { position: transform.position, reserved: 0 });
+                let [x, y, z] = transform.position.map(|value| value.floor() as i32);
+                if let (Some(block_id), Some(surface_y)) =
+                    (remains_id, voxel::get_surface_y(x, z, y + SURFACE_SEARCH_HEIGHT))
+                {
+                    commands.queue_set_block([x, surface_y + 1, z], block_id);
+                }
+            }
+        },
+    );
+}
+
+export_mod!(init);</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><strong>Qualquer mob pode caçar.</strong> O componente <code>meu_mod:cacador</code> está no JSON do lobo. Copie a linha para uma coruja e ela também caça.</li>
+            <li><strong>Por que dois sistemas?</strong> A mordida acontece no lobo, mas a vida está na ovelha. O primeiro sistema anota as mordidas e o segundo aplica o dano.</li>
+            <li><strong>Ajuste o equilíbrio pela velocidade.</strong> O lobo corre a 5,4 e a ovelha a 4,4. Com valores iguais, ele nunca alcança.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>2. Rebanho em pânico</h2>
+          <p>Uma ovelha assustada avisa as vizinhas num raio de 8 blocos, e cada uma avisa as próximas. Se alguém morrer, o raio sobe para 20 e o pânico dura mais.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/ecs/manada.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>use vox_mod_sdk::{
+    App, Commands, EntityId, MobBrainOverride, MobBrainState, MobPerception, ModMessage, Pod, Query,
+    SPATIAL_FILTER_MOB_TAG, SpatialEntityHit, Stage, THREAT_KIND_NONE, Transform, Zeroable,
+    export_mod, fnv1a_64_hash, spatial,
+};
+
+const FLEE_ACTION: u8 = 3;
+const ALARM_RADIUS: f32 = 8.0;
+const PANIC_RADIUS: f32 = 20.0;
+const ALARM_AI_STEPS: u32 = 20;
+const PANIC_AI_STEPS: u32 = 80;
+const MAX_HERD: usize = 32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, ModMessage)]
+#[message(name = "meu_mod:mob_morreu")]
+pub struct MobDiedMessage {
+    pub position: [f32; 3],
+    pub reserved: u32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;MobBrainOverride&gt;();
+    app.register_message::&lt;MobDiedMessage&gt;();
+
+    app.add_system(
+        Stage::FixedFast,
+        |query: Query&lt;(&amp;'static Transform, &amp;'static MobBrainState, &amp;'static MobPerception)&gt;,
+         mut commands,
+         _time,
+         _world| {
+            for (transform, brain, perception) in query.iter() {
+                if brain.active_action == FLEE_ACTION &amp;&amp; perception.threat_kind != THREAT_KIND_NONE {
+                    scare_herd(
+                        transform.position,
+                        ALARM_RADIUS,
+                        perception.nearest_threat_pos,
+                        ALARM_AI_STEPS,
+                        &amp;mut commands,
+                    );
+                }
+            }
+        },
+    );
+
+    app.on_event::&lt;MobDiedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for event in messages.iter() {
+                scare_herd(event.position, PANIC_RADIUS, event.position, PANIC_AI_STEPS, &amp;mut commands);
+            }
+        });
+}
+
+fn scare_herd(
+    center: [f32; 3],
+    radius: f32,
+    danger: [f32; 3],
+    ai_steps: u32,
+    commands: &amp;mut Commands,
+) {
+    let mut herd = [SpatialEntityHit::default(); MAX_HERD];
+    let count = spatial::query_entities_in_sphere(
+        center,
+        radius,
+        SPATIAL_FILTER_MOB_TAG,
+        fnv1a_64_hash(b"prey"),
+        &amp;mut herd,
+    );
+    for member in &amp;herd[..count] {
+        commands.entity(EntityId(member.entity_bits)).insert(MobBrainOverride {
+            override_action: FLEE_ACTION,
+            active: 1,
+            ttl_ticks: ai_steps,
+            has_target_pos: 1,
+            target_pos: danger,
+            ..Default::default()
+        });
+    }
+}
+
+export_mod!(init);</pre>
+          </div>
+
+          <p>Repare que <code>morte.rs</code> e <code>manada.rs</code> não se conhecem. O primeiro emite a <button type="button" class="glossary-link" data-term="mensagem-propria">mensagem própria</button> <code>meu_mod:mob_morreu</code> e o segundo escuta. Um terceiro mod pode escutar também, por exemplo para contar pontos.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>3. Colmeia e vespas vingativas</h2>
+          <p>A colmeia é uma estrutura que cria vespas, até 6 por vez. Quebre o ninho e todas num raio de 24 blocos voam até você por 12 segundos.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-28')">Fúria</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-29')">Colmeia</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-30')">Vespa</button>
+            </div>
+            <div id="av-28" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/colmeia.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, BlockBrokenMessage, Component, EDIT_CAUSE_PLAYER, EntityId, MobBrainOverride, Pod, Query,
+    SPATIAL_FILTER_MOB_TAG, SPATIAL_FILTER_PLAYER, SpatialEntityHit, Stage, Transform, Zeroable,
+    export_mod, fnv1a_64_hash, spatial,
+};
+
+const FLEE_ACTION: u8 = 3;
+const SWARM_RADIUS: f32 = 24.0;
+const SIGHT_RADIUS: f32 = 48.0;
+const FURY_SECONDS: f32 = 12.0;
+const STING_REACH: f32 = 2.5;
+const STING_IMPULSE: f32 = 3.0;
+const MAX_SWARM: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:furia")]
+pub struct Fury {
+    pub seconds_left: f32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;MobBrainOverride&gt;();
+    app.register_component::&lt;Fury&gt;();
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("core:bee_nest")
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                let event = message.0;
+                if event.cause != EDIT_CAUSE_PLAYER {
+                    continue;
+                }
+                let mut swarm = [SpatialEntityHit::default(); MAX_SWARM];
+                let count = spatial::query_entities_in_sphere(
+                    [event.x as f32, event.y as f32, event.z as f32],
+                    SWARM_RADIUS,
+                    SPATIAL_FILTER_MOB_TAG,
+                    fnv1a_64_hash(b"vespa"),
+                    &amp;mut swarm,
+                );
+                for wasp in &amp;swarm[..count] {
+                    commands
+                        .entity(EntityId(wasp.entity_bits))
+                        .insert(Fury { seconds_left: FURY_SECONDS });
+                }
+            }
+        });
+
+    app.add_system(
+        Stage::FixedFast,
+        |mut query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static mut Fury)&gt;, mut commands, time, _world| {
+            for (entity, transform, fury) in query.iter_mut() {
+                fury.seconds_left -= time.fixed_delta_seconds() * 3.0;
+                if fury.seconds_left &lt;= 0.0 {
+                    commands.entity(entity).remove::&lt;Fury&gt;();
+                    continue;
+                }
+                let Some(player) = spatial::find_nearest_entity(
+                    transform.position,
+                    SIGHT_RADIUS,
+                    SPATIAL_FILTER_PLAYER,
+                    0,
+                ) else {
+                    continue;
+                };
+                if player.distance_sq &lt; STING_REACH * STING_REACH {
+                    spatial::apply_radial_impulse(transform.position, STING_REACH, STING_IMPULSE, 0.0);
+                }
+                commands
+                    .entity(entity)
+                    .insert(run_towards(transform.position, player.position));
+            }
+        },
+    );
+}
+
+fn run_towards(origin: [f32; 3], target: [f32; 3]) -&gt; MobBrainOverride {
+    MobBrainOverride {
+        override_action: FLEE_ACTION,
+        active: 1,
+        ttl_ticks: 5,
+        has_target_pos: 1,
+        target_pos: [
+            origin[0] * 2.0 - target[0],
+            origin[1],
+            origin[2] * 2.0 - target[2],
+        ],
+        ..Default::default()
+    }
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-29" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/colmeia.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "colmeia",
+  "kind": "static",
+  "tags": ["colmeia"],
+  "size": [1, 4, 1],
+  "anchor_offset": [0, 0, 0],
+  "palette": { "T": "core:oak_log", "C": "core:bee_nest" },
+  "layers_y": [["T"], ["T"], ["T"], ["C"]],
+  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
+  "random_tickers": {
+    "id": "vox:structure_ambient_spawn",
+    "structure": "meu_mod:colmeia",
+    "mob_species": "meu_mod:vespa",
+    "max_nearby": 6,
+    "mean_interval_seconds": 20.0
+  }
+}</pre>
+            </div>
+            <div id="av-30" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/mobs/vespa.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "vespa",
+  "rig": "core:morcego",
+  "tags": ["aerial", "vespa", "polinizador"],
+  "base_color_hex": "#E0B030",
+  "animation_map": { "idle": "pairar", "wander": "voar", "flee": "voar_rapido" },
+  "components": {
+    "vox:mob_aerial_locomotion": {
+      "cruise_speed": 3.0,
+      "flee_speed": 7.0,
+      "min_agl": 1.5,
+      "max_agl": 5.0,
+      "vertical_speed": 2.5,
+      "obstacle_avoid_radius": 2.0,
+      "perch_chance": 0.0,
+      "perch_timer": 0.0,
+      "aerial_flags": 2,
+      "target_altitude": 3.0
+    },
+    "vox:mob_movement_config": { "walk_speed": 3.0, "flee_speed": 7.0, "half_extents": [0.3, 0.25, 0.3], "max_step_up": 1, "max_safe_drop": 10 }
+  }
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><strong>Estado temporário:</strong> <code>meu_mod:furia</code> é um componente que entra quando o ninho quebra e sai quando o tempo acaba. Enquanto ele existe, a vespa persegue.</li>
+            <li><strong>Ferroada:</strong> como o jogador não tem vida, o contato empurra com <code>apply_radial_impulse</code>.</li>
+            <li><code>max_nearby</code> conta todos os mobs ativos no mundo, e não só os que estão perto da colmeia. Com muitos mobs em volta, a colmeia para de criar vespas.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>4. Mob que planta</h2>
+          <p>De tempos em tempos, um mob com a tag <code>polinizador</code> é sorteado. Se houver flores por perto, mas não demais, nasce outra embaixo dele. Sem flores não há polinização, então proteger a primeira importa.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-31')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-32')">Flor</button>
+            </div>
+            <div id="av-31" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/polinizador.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, EntityId, Query, RandomMobTickMessage, Stage, Transform, export_mod, voxel,
+};
+
+const FLOWER_SEARCH_RADIUS: i32 = 6;
+const MAX_FLOWERS_NEARBY: u32 = 8;
+const GROUND_SEARCH_OFFSET: i32 = 1;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;RandomMobTickMessage&gt;();
+    let flower = voxel::resolve_block("meu_mod:flor_do_campo");
+
+    app.on_event::&lt;RandomMobTickMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_mob_tag("polinizador")
+        .run(move |query: Query&lt;(EntityId, &amp;'static Transform)&gt;, mut commands, messages, _writer, _time| {
+            let Some(flower_id) = flower else {
+                return;
+            };
+            for event in messages.iter() {
+                let Some((_, transform)) =
+                    query.iter().find(|(entity, _)| entity.0 == event.entity_bits)
+                else {
+                    continue;
+                };
+                let [x, y, z] = transform.position.map(|value| value.floor() as i32);
+                let Some(ground_y) = voxel::get_surface_y(x, z, y + GROUND_SEARCH_OFFSET) else {
+                    continue;
+                };
+                let grows_here = voxel::get_block(x, ground_y, z)
+                    .is_some_and(|block_id| voxel::block_has_tag(block_id, "soil"));
+                let flowers_nearby = voxel::count_with_tag_in_box(
+                    [x - FLOWER_SEARCH_RADIUS, ground_y - 2, z - FLOWER_SEARCH_RADIUS],
+                    [x + FLOWER_SEARCH_RADIUS, ground_y + 3, z + FLOWER_SEARCH_RADIUS],
+                    "flor",
+                );
+                if grows_here
+                    &amp;&amp; (1..MAX_FLOWERS_NEARBY).contains(&amp;flowers_nearby)
+                    &amp;&amp; voxel::get_block(x, ground_y + 1, z) == Some(0)
+                {
+                    commands.queue_set_block([x, ground_y + 1, z], flower_id);
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-32" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/flor_do_campo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "flor_do_campo",
+  "mesh": "builtin:cross",
+  "texture": "core:cornflower",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["flor", "plant"],
+  "support_rules": {
+    "condition": { "block_at_offset": [0, -1, 0], "tag": "soil" },
+    "on_lost": "break"
+  }
+}</pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>5. Um companheiro</h2>
+          <p>O cão segue o jogador quando passa de 6 blocos e para quando chega a 3. As duas distâncias diferentes evitam que ele fique tremendo entre andar e parar.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-33')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-34')">Cão</button>
+            </div>
+            <div id="av-33" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/companheiro.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, Component, EntityId, MobBrainOverride, Pod, Query, SPATIAL_FILTER_PLAYER, Stage, Transform,
+    Zeroable, export_mod, spatial,
+};
+
+const IDLE_ACTION: u8 = 0;
+const FLEE_ACTION: u8 = 3;
+const SEARCH_RADIUS: f32 = 64.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Component)]
+#[component(name = "meu_mod:companheiro")]
+pub struct Companion {
+    pub start_distance: f32,
+    pub stop_distance: f32,
+    pub is_following: u32,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_component::&lt;MobBrainOverride&gt;();
+    app.register_component::&lt;Companion&gt;();
+    app.add_system(
+        Stage::FixedFast,
+        |mut query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static mut Companion)&gt;, mut commands, _time, _world| {
+            for (entity, transform, companion) in query.iter_mut() {
+                let Some(player) = spatial::find_nearest_entity(
+                    transform.position,
+                    SEARCH_RADIUS,
+                    SPATIAL_FILTER_PLAYER,
+                    0,
+                ) else {
+                    continue;
+                };
+                let distance = player.distance_sq.sqrt();
+                if distance &gt; companion.start_distance {
+                    companion.is_following = 1;
+                } else if distance &lt; companion.stop_distance {
+                    companion.is_following = 0;
+                }
+                let origin = transform.position;
+                let opposite_point = [
+                    origin[0] * 2.0 - player.position[0],
+                    origin[1],
+                    origin[2] * 2.0 - player.position[2],
+                ];
+                commands.entity(entity).insert(MobBrainOverride {
+                    override_action: if companion.is_following == 1 { FLEE_ACTION } else { IDLE_ACTION },
+                    active: 1,
+                    ttl_ticks: 5,
+                    has_target_pos: 1,
+                    target_pos: opposite_point,
+                    ..Default::default()
+                });
+            }
+        },
+    );
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-34" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/mobs/cao.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cao",
+  "rig": "core:herbivore_pilot",
+  "tags": ["companheiro"],
+  "base_color_hex": "#B98146",
+  "animation_map": { "idle": "idle", "wander": "walk", "flee": "flee" },
+  "components": {
+    "vox:mob_perception": { "vision_radius": 1.0, "hearing_radius": 1.0, "block_scan_radius": 1, "fov_cos": -1.0, "require_los": 0 },
+    "vox:mob_ground_locomotion": { "walk_speed": 3.0, "flee_speed": 5.0, "half_extents": [0.45, 0.55, 0.45], "max_step_up": 1, "max_safe_drop": 4 },
+    "meu_mod:companheiro": { "start_distance": 6.0, "stop_distance": 3.0, "is_following": 0 }
+  }
+}</pre>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <span class="step-label">Desafio</span>
+            <h3>Junte tudo: um cão pastor</h3>
+            <p>Dê ao cão a tag <code>predator</code>. As ovelhas passam a fugir dele e <code>manada.rs</code> espalha o susto pelo grupo. Você ganhou um cão que conduz o rebanho sem escrever código.</p>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           4.5 — EVENTOS
+      ================================================================ -->
+      <article class="doc-page" id="page-v4-eventos">
+        <span class="page-kicker">Visão 4 · Modding Avançado · Página 4.5</span>
+        <h2 class="page-title">Eventos e Reações em Cadeia</h2>
+        <p class="page-lede">Um bloco muda, o vizinho percebe e reage, e o vizinho dele também. Quatro mecânicas com a mesma base.</p>
+
+        <section class="section-block">
+          <h2>Quais eventos existem</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Evento</th><th>Quando chega</th><th>Bom para</th></tr></thead>
+              <tbody>
+                <tr><td><code>BlockPlacedMessage</code></td><td>Depois que um bloco foi colocado, por qualquer causa</td><td>Acender fogo, ligar circuito</td></tr>
+                <tr><td><code>BlockBrokenMessage</code></td><td>Depois que um bloco virou ar</td><td>Colheita, vingança, derrubar árvore</td></tr>
+                <tr><td><code>NeighborChangedMessage</code></td><td>Quando um dos 6 vizinhos mudou</td><td>Dominó, gravidade, suporte</td></tr>
+                <tr><td><code>RandomVoxelTickMessage</code> e semelhantes</td><td>Quando o bloco, mob ou estrutura é sorteado</td><td>Crescimento, desgaste, polinização</td></tr>
+                <tr><td><code>StructureSpawnedMessage</code> e semelhantes</td><td>Quando uma estrutura nasce ou perde um bloco</td><td>Alarmes, armadilhas</td></tr>
+                <tr><td><code>on_before_block_place</code> e <code>on_before_block_break</code></td><td><strong>Antes</strong> da mudança, com poder de impedir (<button type="button" class="glossary-link" data-term="edit-guard">Edit Guard</button>)</td><td>Áreas protegidas, trocar o bloco</td></tr>
+                <tr><td>Mensagem própria</td><td>Quando outro sistema chama <code>emit_message</code></td><td>Ligar sistemas e mods diferentes</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>O campo <code>cause</code> diz quem causou a mudança. Use-o para não reagir às mudanças do próprio mod: a colheita, por exemplo, só replanta quando <code>cause == EDIT_CAUSE_PLAYER</code>.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>1. Dominó: reação com atraso</h2>
+          <p>É a <button type="button" class="glossary-link" data-term="cascata-vizinhos">cascata</button> mais simples. A peça em pé percebe que a vizinha caiu, espera 10 ticks e cai também.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-domino.webp" alt="Fileira de oito peças: todas brancas em pé, metade preta caída e todas caídas" width="1044" height="254" loading="lazy" decoding="async"></button>
+            <figcaption>Cada peça só conhece as vizinhas. Ninguém controla a fileira.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-35')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-36')">Em pé</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-37')">Caído</button>
+            </div>
+            <div id="av-35" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/domino.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use std::cell::RefCell;
+use std::rc::Rc;
+
+use vox_mod_sdk::{
+    App, INVALID_BLOCK_ID, NeighborChangedMessage, Query, Stage, export_mod, voxel,
+};
+
+const DELAY_TICKS: u64 = 10;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;NeighborChangedMessage&gt;();
+    let fallen_id = voxel::resolve_block("meu_mod:domino_caido").unwrap_or(INVALID_BLOCK_ID);
+    let standing_id = voxel::resolve_block("meu_mod:domino_em_pe").unwrap_or(INVALID_BLOCK_ID);
+    let scheduled = Rc::new(RefCell::new(Vec::&lt;(u64, [i32; 3])&gt;::new()));
+
+    let touched = Rc::clone(&amp;scheduled);
+    app.on_event::&lt;NeighborChangedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:domino_em_pe")
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, time| {
+            for event in messages.iter() {
+                if event.source_new_block_id == fallen_id {
+                    let due_tick = time.tick() + DELAY_TICKS;
+                    touched.borrow_mut().push((due_tick, [event.x, event.y, event.z]));
+                }
+            }
+        });
+
+    app.add_system(
+        Stage::PostFixed,
+        move |_query: Query&lt;()&gt;, mut commands, time, _world| {
+            let current_tick = time.tick();
+            scheduled.borrow_mut().retain(|(due_tick, coordinate)| {
+                if *due_tick &gt; current_tick {
+                    return true;
+                }
+                if voxel::get_block(coordinate[0], coordinate[1], coordinate[2]) == Some(standing_id) {
+                    commands.queue_set_block(*coordinate, fallen_id);
+                }
+                false
+            });
+        },
+    );
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-36" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/domino_em_pe.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "domino_em_pe",
+  "mesh": { "builtin": "inset_cube", "inset": 0.2 },
+  "texture": "core:quartz_pillar_side",
+  "solid": false,
+  "tags": ["domino"]
+}</pre>
+            </div>
+            <div id="av-37" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/domino_caido.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "domino_caido",
+  "mesh": { "builtin": "inset_cube", "inset": 0.05 },
+  "texture": "core:polished_blackstone",
+  "solid": false,
+  "tags": ["domino"]
+}</pre>
+            </div>
+          </div>
+
+          <p>O atraso usa uma lista de tarefas com o tick em que cada uma vence. Esse padrão serve para qualquer efeito com espera: pavio, porta que fecha, ponte que desmorona.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>2. Gravidade para blocos</h2>
+          <p>Quando o apoio some, o bloco desce um passo por tick. O lugar que ele deixa vazio avisa quem está em cima, e a coluna inteira desce em fila.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-queda.webp" alt="Parede de pedras sobre uma laje. Depois de quebrar o meio da laje, as pedras do meio estão empilhadas no chão" width="752" height="436" loading="lazy" decoding="async"></button>
+            <figcaption>Só a parte sem apoio caiu.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-38')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-39')">Bloco</button>
+            </div>
+            <div id="av-38" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/gravidade.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, BlockPlacedMessage, Commands, NeighborChangedMessage, Query, Stage, export_mod, voxel,
+};
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    app.register_message::&lt;NeighborChangedMessage&gt;();
+
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block_tag("cai")
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                let event = message.0;
+                fall_one_step([event.x, event.y, event.z], event.new_block_id, &amp;mut commands);
+            }
+        });
+
+    app.on_event::&lt;NeighborChangedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block_tag("cai")
+        .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for event in messages.iter() {
+                fall_one_step([event.x, event.y, event.z], event.block_id, &amp;mut commands);
+            }
+        });
+}
+
+fn fall_one_step(coordinate: [i32; 3], block_id: u32, commands: &amp;mut Commands) {
+    let below = [coordinate[0], coordinate[1] - 1, coordinate[2]];
+    let is_still_there =
+        voxel::get_block(coordinate[0], coordinate[1], coordinate[2]) == Some(block_id);
+    if is_still_there &amp;&amp; voxel::get_block(below[0], below[1], below[2]) == Some(0) {
+        commands.queue_set_block(coordinate, 0);
+        commands.queue_set_block(below, block_id);
+    }
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-39" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/pedra_solta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "pedra_solta",
+  "mesh": "builtin:cube",
+  "texture": "core:cobblestone",
+  "tags": ["cai"]
+}</pre>
+            </div>
+          </div>
+
+          <p>Qualquer bloco com a tag <code>cai</code> ganha gravidade. Um override em <code>core:sand</code> faz a areia do mundo inteiro se comportar assim.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>3. Circuito com bateria e lâmpadas</h2>
+          <p>Em vez de passar o sinal de fio em fio, o sistema olha a rede inteira de uma vez. Se houver uma bateria ligada em qualquer ponto, tudo acende. Ao cortar um fio, cada lado é avaliado de novo.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-circuito.webp" alt="Fio de cobre com três lâmpadas: apagado, aceso com a bateria e com o trecho depois do corte apagado" width="1320" height="298" loading="lazy" decoding="async"></button>
+            <figcaption>Depois do corte, só o lado da bateria continua aceso.</figcaption>
+          </figure>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-40')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-41')">Bateria</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-42')">Fio apagado</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-43')">Fio aceso</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-44')">Lâmpada apagada</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-45')">Lâmpada acesa</button>
+            </div>
+            <div id="av-40" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/circuito.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, BFS_FILTER_BLOCK_TAG, BlockBrokenMessage, BlockPlacedMessage, Commands, INVALID_BLOCK_ID,
+    Query, Stage, VoxelCoordBatchEntry, export_mod, fnv1a_64_hash, voxel,
+};
+
+const MAX_NETWORK_SIZE: usize = 256;
+
+#[derive(Clone, Copy)]
+struct CircuitBlocks {
+    wire_off: u32,
+    wire_on: u32,
+    lamp_off: u32,
+    lamp_on: u32,
+}
+
+impl CircuitBlocks {
+    fn resolve() -&gt; Self {
+        let resolve = |name: &amp;str| voxel::resolve_block(name).unwrap_or(INVALID_BLOCK_ID);
+        Self {
+            wire_off: resolve("meu_mod:fio_apagado"),
+            wire_on: resolve("meu_mod:fio_aceso"),
+            lamp_off: resolve("meu_mod:lampada_apagada"),
+            lamp_on: resolve("meu_mod:lampada_acesa"),
+        }
+    }
+
+    fn desired_state(&amp;self, block_id: u32, powered: bool) -&gt; u32 {
+        if block_id == self.wire_off || block_id == self.wire_on {
+            if powered { self.wire_on } else { self.wire_off }
+        } else if block_id == self.lamp_off || block_id == self.lamp_on {
+            if powered { self.lamp_on } else { self.lamp_off }
+        } else {
+            block_id
+        }
+    }
+}
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    let blocks = CircuitBlocks::resolve();
+
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block_tag("circuito")
+        .run(move |_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                update_network([message.0.x, message.0.y, message.0.z], &amp;blocks, &amp;mut commands);
+            }
+        });
+
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block_tag("circuito")
+        .run(move |_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                let [x, y, z] = [message.0.x, message.0.y, message.0.z];
+                for neighbor in [
+                    [x + 1, y, z],
+                    [x - 1, y, z],
+                    [x, y + 1, z],
+                    [x, y - 1, z],
+                    [x, y, z + 1],
+                    [x, y, z - 1],
+                ] {
+                    update_network(neighbor, &amp;blocks, &amp;mut commands);
+                }
+            }
+        });
+}
+
+fn update_network(origin: [i32; 3], blocks: &amp;CircuitBlocks, commands: &amp;mut Commands) {
+    if !has_tag(origin, "circuito") {
+        return;
+    }
+    let mut network = [VoxelCoordBatchEntry::default(); MAX_NETWORK_SIZE];
+    let size = voxel::bfs_connected(
+        origin,
+        MAX_NETWORK_SIZE as u32,
+        BFS_FILTER_BLOCK_TAG,
+        fnv1a_64_hash(b"circuito"),
+        &amp;mut network,
+    );
+    let powered = network[..size]
+        .iter()
+        .any(|entry| has_tag([entry.x, entry.y, entry.z], "energia"));
+    for entry in &amp;network[..size] {
+        let Some(block_id) = voxel::get_block(entry.x, entry.y, entry.z) else {
+            continue;
+        };
+        let desired = blocks.desired_state(block_id, powered);
+        if desired != block_id {
+            commands.queue_set_block([entry.x, entry.y, entry.z], desired);
+        }
+    }
+}
+
+fn has_tag(coordinate: [i32; 3], tag: &amp;str) -&gt; bool {
+    voxel::get_block(coordinate[0], coordinate[1], coordinate[2])
+        .is_some_and(|block_id| voxel::block_has_tag(block_id, tag))
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-41" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/bateria.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "bateria",
+  "mesh": "builtin:cube",
+  "texture": "core:lodestone_top",
+  "tags": ["circuito", "energia"]
+}</pre>
+            </div>
+            <div id="av-42" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/fio_apagado.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "fio_apagado",
+  "mesh": "builtin:cube",
+  "texture": "core:copper_block",
+  "tags": ["circuito"]
+}</pre>
+            </div>
+            <div id="av-43" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/fio_aceso.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "fio_aceso",
+  "mesh": "builtin:cube",
+  "texture": "core:redstone_block",
+  "emission": [0.6, 0.05, 0.02],
+  "tags": ["circuito"]
+}</pre>
+            </div>
+            <div id="av-44" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/lampada_apagada.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "lampada_apagada",
+  "mesh": "builtin:cube",
+  "texture": "core:redstone_lamp",
+  "tags": ["circuito"]
+}</pre>
+            </div>
+            <div id="av-45" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/lampada_acesa.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "lampada_acesa",
+  "mesh": "builtin:cube",
+  "texture": "core:glowstone",
+  "emission": [1.0, 0.8, 0.4],
+  "tags": ["circuito"]
+}</pre>
+            </div>
+          </div>
+
+          <p>A busca <code>bfs_connected</code> segue blocos com a tag <code>circuito</code>, no máximo 256 por rede. Para uma porta elétrica, crie os dois estados com essa tag e acrescente-os em <code>desired_state</code>.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>4. Fogo que se espalha</h2>
+          <p>Cada chama dura entre 40 e 99 ticks. Ao apagar, tenta acender os seis vizinhos inflamáveis, com 70% de chance em cada um. Água encostada apaga a chama sem espalhar.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-46')">Sistema</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-47')">Bloco</button>
+            </div>
+            <div id="av-46" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/fogo.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use std::cell::RefCell;
+use std::rc::Rc;
+
+use vox_mod_sdk::{
+    App, BlockPlacedMessage, INVALID_BLOCK_ID, Query, Stage, export_mod, fluid_get, sim, voxel,
+};
+
+const MAX_ACTIVE_FIRES: usize = 256;
+const MIN_BURN_TICKS: u64 = 40;
+const BURN_TICKS_VARIATION: u64 = 60;
+const SPREAD_CHANCE: f32 = 0.7;
+const NEIGHBORS: [[i32; 3]; 6] = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+];
+
+struct ActiveFire {
+    coordinate: [i32; 3],
+    due_tick: u64,
+}
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    let fire_id = voxel::resolve_block("meu_mod:fogo").unwrap_or(INVALID_BLOCK_ID);
+    let fires = Rc::new(RefCell::new(Vec::&lt;ActiveFire&gt;::new()));
+
+    let started_fires = Rc::clone(&amp;fires);
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_block("meu_mod:fogo")
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, time| {
+            for message in messages.iter() {
+                let event = message.0;
+                let seed = sim::rng_hash(0, time.tick(), event.x, event.y, event.z, 1);
+                started_fires.borrow_mut().push(ActiveFire {
+                    coordinate: [event.x, event.y, event.z],
+                    due_tick: time.tick() + MIN_BURN_TICKS + seed % BURN_TICKS_VARIATION,
+                });
+            }
+        });
+
+    app.add_system(
+        Stage::PostFixed,
+        move |_query: Query&lt;()&gt;, mut commands, time, _world| {
+            let current_tick = time.tick();
+            let mut active_fires = fires.borrow_mut();
+            let mut free_slots = MAX_ACTIVE_FIRES.saturating_sub(active_fires.len());
+            active_fires.retain(|fire| {
+                if fire.due_tick &gt; current_tick {
+                    return true;
+                }
+                let [x, y, z] = fire.coordinate;
+                if voxel::get_block(x, y, z) != Some(fire_id) {
+                    return false;
+                }
+                commands.queue_set_block(fire.coordinate, 0);
+                if touches_water(fire.coordinate) {
+                    return false;
+                }
+                for (index, target) in flammable_neighbors(fire.coordinate).enumerate() {
+                    let mut random_state =
+                        sim::rng_hash(1, current_tick, target[0], target[1], target[2], index as u64);
+                    if free_slots &gt; 0 &amp;&amp; sim::next_f32(&amp;mut random_state) &lt; SPREAD_CHANCE {
+                        commands.queue_set_block(target, fire_id);
+                        free_slots -= 1;
+                    }
+                }
+                false
+            });
+        },
+    );
+}
+
+fn flammable_neighbors(origin: [i32; 3]) -&gt; impl Iterator&lt;Item = [i32; 3]&gt; {
+    neighbors(origin).filter(|[x, y, z]| {
+        voxel::get_block(*x, *y, *z)
+            .is_some_and(|block_id| voxel::block_has_tag(block_id, "inflamavel"))
+    })
+}
+
+fn touches_water(origin: [i32; 3]) -&gt; bool {
+    neighbors(origin).any(|[x, y, z]| fluid_get(x, y, z).is_some_and(|sample| sample.mass &gt; 0))
+}
+
+fn neighbors(origin: [i32; 3]) -&gt; impl Iterator&lt;Item = [i32; 3]&gt; {
+    NEIGHBORS
+        .iter()
+        .map(move |offset| [origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2]])
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="av-47" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/fogo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "fogo",
+  "mesh": "builtin:cross",
+  "texture": "fogo",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "physics": { "blocking": false },
+  "tags": ["hazard", "heat"],
+  "emission": [1.0, 0.45, 0.08],
+  "light": {
+    "type": "point",
+    "color": [1.0, 0.55, 0.2],
+    "intensity": 2.2,
+    "range": 9.0,
+    "pulse": 0.35,
+    "pulse_hz": 3.0,
+    "dynamic": true
+  }
+}</pre>
+            </div>
+          </div>
+
+          <ul>
+            <li><strong>Sempre tenha um teto.</strong> <code>MAX_ACTIVE_FIRES</code> impede que uma floresta inteira queime no mesmo tick e trave o jogo.</li>
+            <li><strong>Sorteio repetível:</strong> <code>rng_hash</code> usa tick e posição. O mesmo incêndio acontece igual em uma repetição gravada.</li>
+            <li><strong>O bloco faz mais do que queimar:</strong> a tag <code>hazard</code> assusta mobs e a luz <code>dynamic</code> ilumina a cena.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>Limites que protegem o jogo</h2>
+          <p>Uma reação em cadeia sem freio pode nunca terminar. A engine tem alguns limites, e vale desenhar o mod pensando neles.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Limite</th><th>Valor</th><th>O que acontece ao passar</th></tr></thead>
+              <tbody>
+                <tr><td>Blocos por <code>bfs_connected</code></td><td>256</td><td>A busca para e devolve o que encontrou</td></tr>
+                <tr><td>Eventos de sorteio por tick</td><td>256</td><td>O resto fica para outro sorteio</td></tr>
+                <tr><td>Chunks sorteados por tick</td><td>32</td><td>Os demais esperam a vez</td></tr>
+                <tr><td>Profundidade da cascata de vizinhos no mesmo tick</td><td>4 níveis</td><td>O excedente continua no tick seguinte</td></tr>
+                <tr><td>Instruções de um módulo WASM</td><td><button type="button" class="glossary-link" data-term="fuel">Fuel</button></td><td>O sistema é interrompido</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="step-card">
+            <span class="step-label">Checklist</span>
+            <h3>Antes de publicar uma reação em cadeia</h3>
+            <ul>
+            <li>A reação tem um fim? Um bloco que volta ao estado inicial pode criar um ciclo.</li>
+            <li>Ela ignora as próprias mudanças quando precisa, olhando <code>cause</code>?</li>
+            <li>Há um teto para a quantidade de itens ativos?</li>
+            <li>O bloco ainda é o mesmo quando o atraso termina? Confira com <code>get_block</code>.</li>
+          </ul>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           5.0 — GLOSSÁRIO INTERATIVO EM 2 CAMADAS
       ================================================================ -->
       <article class="doc-page" id="page-glossario">
-        <span class="page-kicker">Referência Completa · 53 Termos</span>
+        <span class="page-kicker">Referência Completa · 58 Termos</span>
         <h2 class="page-title">Glossário de Termos e Técnicas</h2>
         <p class="page-lede">Cada verbete explica primeiro <strong>O que é</strong> (conceito geral) e depois <strong>Na Vox Engine</strong> (como o projeto aplica na prática).</p>
 
@@ -4799,7 +7202,7 @@ export_mod!(init);</pre>
             <button type="button" class="chip-btn" data-gcat="Formatos & Ferramentas" onclick="setGlossCat('Formatos & Ferramentas', this)">Formatos &amp; Ferramentas</button>
           </div>
 
-          <div class="gloss-count-bar" id="gloss-count-bar">Exibindo 53 de 53 termos</div>
+          <div class="gloss-count-bar" id="gloss-count-bar">Exibindo 58 de 58 termos</div>
           <div class="glossary-grid" id="glossary-grid"></div>
         </div>
       </article>
@@ -4828,10 +7231,10 @@ export_mod!(init);</pre>
 
   <script>
     /* =====================================================================
-       METADADOS DAS 20 PÁGINAS
+       METADADOS DAS 25 PÁGINAS
     ===================================================================== */
     const PAGES = [
-      { id: 'home', vision: 'home', title: '0.0 Hub das 3 Visões', crumb: 'Início · Hub das 3 Visões' },
+      { id: 'home', vision: 'home', title: '0.0 Hub das 4 Visões', crumb: 'Início · Hub das 4 Visões' },
       { id: 'v1-macro', vision: 'v1', title: '1.1 Stack Rust, Threads e Dois Mundos', crumb: 'Visão 1 (Arquitetura) · 1.1 Stack Rust e Threads' },
       { id: 'v1-chunks', vision: 'v1', title: '1.2 Chunks 32³, Ciclo de Vida e Mirror', crumb: 'Visão 1 (Arquitetura) · 1.2 Chunks e Mirror' },
       { id: 'v1-render', vision: 'v1', title: '1.3 Frame Graph, Render e Path Tracing', crumb: 'Visão 1 (Arquitetura) · 1.3 Renderização e Luz' },
@@ -4850,7 +7253,12 @@ export_mod!(init);</pre>
       { id: 'v3-empacotar', vision: 'v3', title: '3.4 Empacotar, Testar & Erros Comuns', crumb: 'Visão 3 (Guia DIY) · 3.4 Empacotar e Erros Comuns' },
       { id: 'v3-receitas', vision: 'v3', title: '3.5 Receitas Prontas', crumb: 'Visão 3 (Guia DIY) · 3.5 Receitas Prontas' },
       { id: 'v3-launcher', vision: 'v3', title: '3.6 Launcher e Comando vox', crumb: 'Visão 3 (Guia DIY) · 3.6 Launcher e Comandos' },
-      { id: 'glossario', vision: 'glossario', title: '4.0 Glossário em 2 Camadas', crumb: 'Referência · 4.0 Glossário de Termos e Técnicas' }
+      { id: 'v4-mapa', vision: 'v4', title: '4.1 Mapa do Possível', crumb: 'Visão 4 (Modding Avançado) · 4.1 Mapa do Possível' },
+      { id: 'v4-terreno', vision: 'v4', title: '4.2 Terreno: Relevo, Biomas e Camadas', crumb: 'Visão 4 (Modding Avançado) · 4.2 Terreno: Relevo, Biomas e Camadas' },
+      { id: 'v4-vegetacao', vision: 'v4', title: '4.3 Vegetação e Árvores Vivas', crumb: 'Visão 4 (Modding Avançado) · 4.3 Vegetação e Árvores Vivas' },
+      { id: 'v4-mobs', vision: 'v4', title: '4.4 Mobs que Interagem', crumb: 'Visão 4 (Modding Avançado) · 4.4 Mobs que Interagem' },
+      { id: 'v4-eventos', vision: 'v4', title: '4.5 Eventos e Reações em Cadeia', crumb: 'Visão 4 (Modding Avançado) · 4.5 Eventos e Reações em Cadeia' },
+      { id: 'glossario', vision: 'glossario', title: '5.0 Glossário em 2 Camadas', crumb: 'Referência · 5.0 Glossário de Termos e Técnicas' }
     ];
 
     /* =====================================================================
@@ -5134,7 +7542,27 @@ export_mod!(init);</pre>
       { id: 'idmap', title: 'Mapa de IDs (idmap)', cat: 'Formatos & Ferramentas',
         what: 'Tabela que liga o nome de cada item ao número usado internamente.',
         vox: 'O vox-pack grava game.idmap.json e, com --previous-idmap, mantém os mesmos números entre um pacote e outro.',
-        pages: ['v2-pacotes', 'v3-empacotar'] }
+        pages: ['v2-pacotes', 'v3-empacotar'] },
+      { id: 'cascata-vizinhos', title: 'Cascata de Vizinhos', cat: 'Modding & ECS',
+        what: 'Reação em que cada bloco que muda avisa os vizinhos, e eles podem mudar também.',
+        vox: 'A mensagem NeighborChangedMessage chega aos 6 vizinhos. Depois de 4 níveis no mesmo tick, o resto da cascata continua no tick seguinte.',
+        pages: ['v4-eventos', 'v2-suite'] },
+      { id: 'mob-brain-override', title: 'MobBrainOverride', cat: 'Modding & ECS',
+        what: 'Componente que assume o controle da IA de um mob por um tempo.',
+        vox: 'Define ação, ponto de perigo e duração em passos da IA (20 por segundo). Com a ação fugir e o ponto espelhado, o mob persegue o alvo.',
+        pages: ['v4-mobs'] },
+      { id: 'mensagem-propria', title: 'Mensagem Própria', cat: 'Modding & ECS',
+        what: 'Evento criado por um mod para avisar outros sistemas, sem que um precise conhecer o outro.',
+        vox: 'Uma struct com ModMessage e nome mod:evento. Quem emite usa commands.emit_message, e quem escuta usa app.on_event.',
+        pages: ['v4-mobs', 'v4-eventos'] },
+      { id: 'gerador-bioma', title: 'Gerador de Bioma', cat: 'Mundo & Voxels',
+        what: 'Código que decide a altura e o bloco de cada voxel de um bioma.',
+        vox: 'Uma struct Slang que implementa IBiomeGenerator, com sample_height por coluna e sample_block por voxel. O bioma a escolhe no campo generator.',
+        pages: ['v4-terreno', 'v2-worldgen'] },
+      { id: 'relogio-natureza', title: 'Relógio da Natureza', cat: 'Modding & ECS',
+        what: 'Nome dado neste guia ao mod que faz os sorteios de crescimento acontecerem.',
+        vox: 'Registra ChunkTickers próprios com period_ticks 1. É necessário na versão 0.1.121, porque os relógios padrão de bloco, superfície e estrutura não disparam (BLK-75).',
+        pages: ['v4-vegetacao', 'v2-suite'] }
     ];
 
     const BIOMES = [
