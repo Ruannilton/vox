@@ -511,9 +511,10 @@ cd .\bin; .\vox.exe</pre>
 ├── mobs/                        # Definições de espécies de mobs (*.json)
 │   ├── rigs/                    # Rigs declarativos (*.rig.json)
 │   └── models/                  # Modelos Blockbench (*.bbmodel)
-├── ecs/                         # Componentes (*.component.json), sistemas (*.system.json), *.rs e *.wasm
-│   ├── components/
-│   └── systems/
+├── ecs/                         # &lt;mod&gt;.rs (raiz do módulo) e &lt;mod&gt;.wasm
+│   ├── components/              # Um *.component.json e um *.rs por componente
+│   ├── systems/                 # Um *.system.json e um *.rs por sistema
+│   └── shared/                  # Funções e constantes usadas por vários arquivos (*.rs)
 ├── scripts/                     # Scripts e binários de estruturas (*.rs, *.c, *.h, *.wasm)
 ├── wasm/                        # Pasta alternativa para *.wasm de estruturas (mesmo tipo de scripts/*.wasm)
 └── worldgen/                    # Shaders Slang (*.slang) e grafos de ruído
@@ -719,7 +720,8 @@ cd .\bin; .\vox.exe</pre>
     <div class="step-card">
       <span class="step-badge">Etapa 1 de 5</span>
       <h4>Olá Mundo mínimo em ECS</h4>
-      <p>No Vox Mod Studio, abra a aba dedicada <strong>ECS</strong>. Em <strong>ECS → Sistemas</strong>, clique em <strong>Novo sistema</strong>, configure a periodicidade e clique em <strong>Regenerar código</strong> (ou use o <strong>VS Code</strong>). Um módulo mínimo tem esta cara:</p>
+      <p>No Vox Mod Studio, abra a aba dedicada <strong>ECS</strong>. Em <strong>ECS → Sistemas</strong>, clique em <strong>Novo sistema</strong>, e configure a periodicidade. O Studio cria <code>ecs/systems/&lt;sistema&gt;.rs</code> e o registra em <code>ecs/&lt;mod&gt;.rs</code>. Se você mudar a consulta ou as mensagens depois, clique em <strong>Atualizar assinatura</strong>.</p>
+      <p>Para usar o mesmo código em vários sistemas, crie um arquivo compartilhado em <strong>ECS → Arquivos</strong> e importe com <code>use crate::shared::nome::funcao;</code>. Todos os arquivos são compilados juntos em um único <code>.wasm</code>. Um módulo mínimo tem esta cara:</p>
       <div class="code-wrap">
         <div class="code-header"><span>mods/meu_mod/ecs/hello_ecs.rs</span><button class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
         <pre>use vox_mod_sdk::{App, export_mod, log};

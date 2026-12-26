@@ -15,6 +15,7 @@ use crate::ui::controls::{
     render_searchable_select, render_segmented, render_vertical_resize_handle,
     render_workspace_toolbar,
 };
+use crate::ui::ecs_files_tab::render_ecs_files;
 use crate::ui::theme::{
     RADIUS_CONTROL, RADIUS_PANEL, SPACE_1, SPACE_2, SPACE_3, studio_accent, studio_border,
     studio_control_border, studio_danger, studio_field, studio_muted, studio_ok, studio_raised,
@@ -28,14 +29,20 @@ pub fn render_ecs_tab(
 ) -> impl IntoElement {
     let sub_mode_bar = render_segmented(
         "ecs-sub-mode",
-        &[("comps", "Componentes"), ("sys", "Sistemas")],
+        &[
+            ("comps", "Componentes"),
+            ("sys", "Sistemas"),
+            ("files", "Arquivos"),
+        ],
         app.ecs_sub_mode,
         |this, idx, window, cx| {
             this.ecs_sub_mode = idx;
             if idx == 0 {
                 this.sync_ecs_component_inputs(window, cx);
             } else {
-                this.sync_ecs_system_inputs(window, cx);
+                if idx == 1 {
+                    this.sync_ecs_system_inputs(window, cx);
+                }
                 this.sync_ecs_unified_editor(window, cx);
             }
             cx.notify();
@@ -43,6 +50,10 @@ pub fn render_ecs_tab(
         cx,
     )
     .into_any_element();
+
+    if app.ecs_sub_mode == 2 {
+        return render_ecs_files(app, window, sub_mode_bar, cx).into_any_element();
+    }
 
     if app.ecs_sub_mode == 1 {
         return render_ecs_systems_overview(app, window, sub_mode_bar, cx).into_any_element();
@@ -661,23 +672,11 @@ fn render_ecs_systems_overview(
     let nav_width = app.layout_prefs.nav_width;
     let inspector_width = app.layout_prefs.inspector_width;
     let inspector_collapsed = app.effective_inspector_collapsed(window);
-    let dock_height = app.effective_dock_height(window);
-    let dock_collapsed = app.layout_prefs.dock_collapsed;
-    let is_manual = app.is_active_ecs_scope_manually_edited();
-    let status_label = if is_manual {
-        "Editado manualmente"
+    let is_signature_current = app.is_selected_ecs_signature_current();
+    let (status_label, status_color) = if is_signature_current {
+        ("Assinatura em dia", studio_ok())
     } else {
-        "Sincronizado"
-    };
-    let status_color = if is_manual {
-        studio_accent()
-    } else {
-        studio_ok()
-    };
-    let compile_log = if app.ecs_last_compile_log.is_empty() {
-        "Clique em 'Regenerar código' e depois 'Compilar WASM'.".to_string()
-    } else {
-        app.ecs_last_compile_log.clone()
+        ("Assinatura desatualizada", studio_accent())
     };
     let selected_system = system_catalog
         .get(app.selected_ecs_system_index)
@@ -691,27 +690,9 @@ fn render_ecs_systems_overview(
     let is_native_system = selected_system
         .as_ref()
         .is_some_and(|sys| sys.origin == ComponentOrigin::Native);
-    let mod_id = app.project.manifest.id.clone();
-    let code_view_label = match (app.ecs_code_view_mode, selected_system.as_ref()) {
-        (0, Some(sys)) => format!("ecs/{mod_id}.rs · fn {}", sys.fn_name),
-        _ => format!("ecs/{mod_id}.rs (arquivo completo)"),
-    };
-    let code_view_toggle = if is_native_system {
-        div().into_any_element()
-    } else {
-        render_segmented(
-            "ecs-code-view",
-            &[("sys", "Sistema"), ("file", "Arquivo completo")],
-            app.ecs_code_view_mode,
-            |this, idx, window, cx| {
-                this.ecs_code_view_mode = idx;
-                this.sync_ecs_unified_editor(window, cx);
-                cx.notify();
-            },
-            cx,
-        )
-        .into_any_element()
-    };
+    let is_unified = app.is_ecs_source_unified();
+    let active_source = app.ecs_active_source.clone();
+    let has_source = active_source.is_some();
     let center_body: AnyElement = if is_native_system {
         let sys = selected_system.as_ref().unwrap();
         let preview = format_native_system_signature_preview(sys, &catalog);
@@ -762,11 +743,23 @@ fn render_ecs_systems_overview(
                     .child(preview),
             )
             .into_any_element()
-    } else if app.ecs_code_view_mode == 0 && app.ecs_focused_fn_span.is_none() {
-        let missing_fn = selected_system
-            .as_ref()
-            .map(|sys| sys.fn_name.clone())
-            .unwrap_or_default();
+    } else if let Some(name) = active_source {
+        render_ecs_source_editor(app, &name, cx).into_any_element()
+    } else {
+        let (message, action) = match selected_system.as_ref() {
+            Some(system) if is_unified => (
+                format!(
+                    "O código de {} ainda está em ecs/{}.rs, junto com o resto do mod.",
+                    system.id, app.project.manifest.id
+                ),
+                Some("Separar em arquivos"),
+            ),
+            Some(system) => (
+                format!("{} ainda não tem código.", system.id),
+                Some("Criar arquivo"),
+            ),
+            None => ("Nenhum sistema selecionado.".to_string(), None),
+        };
         div()
             .flex()
             .flex_col()
@@ -776,58 +769,23 @@ fn render_ecs_systems_overview(
             .justify_center()
             .gap(px(SPACE_2))
             .p(px(SPACE_3))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(studio_muted())
-                    .child(format!(
-                        "A função '{missing_fn}' ainda não existe em ecs/{mod_id}.rs."
-                    )),
-            )
-            .child(
-                Button::new("ecs-show-full-file")
-                    .label("Ver arquivo completo")
-                    .h(px(28.0))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.ecs_code_view_mode = 1;
-                        this.sync_ecs_unified_editor(window, cx);
-                        cx.notify();
-                    })),
-            )
-            .into_any_element()
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px(px(SPACE_3))
-                    .py(px(SPACE_1))
-                    .bg(studio_surface())
-                    .border_b_1()
-                    .border_color(studio_border())
-                    .font_family(mono.clone())
-                    .text_xs()
-                    .text_color(studio_muted())
-                    .child(code_view_label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .font_family(mono.clone())
-                    .child(
-                        Editor::new(&app.ecs_unified_code_editor)
-                            .h(relative(1.0))
-                            .w_full(),
-                    ),
-            )
+            .child(div().text_sm().text_color(studio_muted()).child(message))
+            .when_some(action, |el, label| {
+                el.child(
+                    Button::new("ecs-create-source")
+                        .label(label)
+                        .h(px(28.0))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if is_unified {
+                                this.split_ecs_sources();
+                                this.sync_ecs_unified_editor(window, cx);
+                                cx.notify();
+                            } else {
+                                this.refresh_selected_ecs_signature(window, cx);
+                            }
+                        })),
+                )
+            })
             .into_any_element()
     };
 
@@ -906,8 +864,7 @@ fn render_ecs_systems_overview(
                                 .items_center()
                                 .gap(px(SPACE_2))
                                 .child(sub_mode_bar)
-                                .child(code_view_toggle)
-                                .when(!is_native_system, |el| {
+                                .when(has_source, |el| {
                                     el.child(
                                         div()
                                             .text_xs()
@@ -915,16 +872,6 @@ fn render_ecs_systems_overview(
                                             .text_color(status_color)
                                             .whitespace_nowrap()
                                             .child(status_label),
-                                    )
-                                })
-                                .when(!is_native_system && app.ecs_wasm_stale, |el| {
-                                    el.child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(studio_danger())
-                                            .whitespace_nowrap()
-                                            .child("WASM desatualizado"),
                                     )
                                 }),
                         )
@@ -934,133 +881,21 @@ fn render_ecs_systems_overview(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(SPACE_2))
-                                .when(!is_native_system, |el| {
+                                .when(has_source && !is_signature_current, |el| {
                                     el.child(
                                         Button::new("ecs-regen-code")
-                                            .label("Regenerar código")
+                                            .label("Atualizar assinatura")
                                             .h(px(28.0))
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.request_regenerate_unified_ecs_code(window, cx);
+                                                this.refresh_selected_ecs_signature(window, cx);
                                             })),
                                     )
                                 })
-                                .child(
-                                    Button::new("ecs-compile-wasm")
-                                        .label(if app.ecs_compiling {
-                                            "Compilando…"
-                                        } else {
-                                            "Compilar WASM"
-                                        })
-                                        .h(px(28.0))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.compile_unified_ecs_wasm_action(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("ecs-open-vscode")
-                                        .label("VS Code")
-                                        .h(px(28.0))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.open_unified_ecs_in_vscode(cx);
-                                        })),
-                                )
-                                .when(!is_native_system, |el| {
-                                    el.child(
-                                        Button::new("ecs-reload-disk")
-                                            .label("Recarregar")
-                                            .h(px(28.0))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.reload_unified_ecs_from_disk(window, cx);
-                                            })),
-                                    )
-                                }),
+                                .child(render_ecs_build_actions(app, cx)),
                         ),
                 ))
-                .when(app.ecs_confirm_regenerate, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .px(px(SPACE_3))
-                            .py(px(SPACE_2))
-                            .bg(studio_raised())
-                            .border_b_1()
-                            .border_color(studio_danger())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(studio_text())
-                                    .child(if app.ecs_code_view_mode == 0 {
-                                        let sys_id = selected_system
-                                            .as_ref()
-                                            .map(|s| s.id.as_str())
-                                            .unwrap_or("sistema");
-                                        format!(
-                                            "O sistema '{sys_id}' foi editado manualmente. Regenerar atualizará apenas a assinatura e o registro, preservando o corpo."
-                                        )
-                                    } else {
-                                        format!(
-                                            "O arquivo ecs/{mod_id}.rs foi editado manualmente. Regenerar atualizará apenas o boilerplate, preservando seu código."
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap(px(SPACE_2))
-                                    .child(
-                                        Button::new("ecs-regen-cancel")
-                                            .label("Cancelar")
-                                            .h(px(24.0))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.cancel_regenerate_unified_ecs_code(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("ecs-regen-confirm")
-                                            .label("Confirmar regeneração")
-                                            .h(px(24.0))
-                                            .text_color(studio_danger())
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.confirm_regenerate_unified_ecs_code(window, cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                })
                 .child(center_body)
-                .child(render_bottom_dock(
-                    "ecs-console",
-                    "Console ECS",
-                    dock_height,
-                    dock_collapsed,
-                    div(),
-                    div()
-                        .id("ecs-console-scroll")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .p(px(SPACE_2))
-                        .rounded(px(RADIUS_CONTROL))
-                        .bg(studio_field())
-                        .border_1()
-                        .border_color(studio_border())
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(mono.clone())
-                                .text_color(studio_text())
-                                .child(compile_log),
-                        ),
-                    |this, start_y, _, _| this.start_dock_resize(start_y),
-                    |this, _, cx| this.toggle_dock_collapsed(cx),
-                    cx,
-                )),
+                .child(render_ecs_console(app, window, cx)),
         );
 
     if !inspector_collapsed {
@@ -1529,7 +1364,129 @@ fn render_ecs_systems_overview(
     root
 }
 
-fn labeled_flex_input(
+pub(crate) fn render_ecs_source_editor(
+    app: &VoxModStudioApp,
+    name: &str,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    let mono = cx.theme().mono_font_family.clone();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(
+            div()
+                .px(px(SPACE_3))
+                .py(px(SPACE_1))
+                .bg(studio_surface())
+                .border_b_1()
+                .border_color(studio_border())
+                .font_family(mono.clone())
+                .text_xs()
+                .text_color(studio_muted())
+                .child(format!("ecs/{name}.rs")),
+        )
+        .child(
+            div().flex_1().min_h_0().font_family(mono).child(
+                Editor::new(&app.ecs_unified_code_editor)
+                    .h(relative(1.0))
+                    .w_full(),
+            ),
+        )
+}
+
+pub(crate) fn render_ecs_build_actions(
+    app: &VoxModStudioApp,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(SPACE_2))
+        .when(app.ecs_wasm_stale, |el| {
+            el.child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(studio_danger())
+                    .whitespace_nowrap()
+                    .child("WASM desatualizado"),
+            )
+        })
+        .child(
+            Button::new("ecs-compile-wasm")
+                .label(if app.ecs_compiling {
+                    "Compilando…"
+                } else {
+                    "Compilar WASM"
+                })
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.compile_unified_ecs_wasm_action(window, cx);
+                })),
+        )
+        .child(
+            Button::new("ecs-open-vscode")
+                .label("VS Code")
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_unified_ecs_in_vscode(cx);
+                })),
+        )
+        .child(
+            Button::new("ecs-reload-disk")
+                .label("Recarregar do disco")
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.reload_unified_ecs_from_disk(window, cx);
+                })),
+        )
+}
+
+pub(crate) fn render_ecs_console(
+    app: &VoxModStudioApp,
+    window: &mut Window,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    let compile_log = if app.ecs_last_compile_log.is_empty() {
+        "O resultado de 'Compilar WASM' aparece aqui.".to_string()
+    } else {
+        app.ecs_last_compile_log.clone()
+    };
+    render_bottom_dock(
+        "ecs-console",
+        "Console ECS",
+        app.effective_dock_height(window),
+        app.layout_prefs.dock_collapsed,
+        div(),
+        div()
+            .id("ecs-console-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p(px(SPACE_2))
+            .rounded(px(RADIUS_CONTROL))
+            .bg(studio_field())
+            .border_1()
+            .border_color(studio_border())
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(studio_text())
+                    .child(compile_log),
+            ),
+        |this, start_y, _, _| this.start_dock_resize(start_y),
+        |this, _, cx| this.toggle_dock_collapsed(cx),
+        cx,
+    )
+}
+
+pub(crate) fn labeled_flex_input(
     label: &'static str,
     input: &Entity<gpui_kit::component::input::InputState>,
 ) -> impl IntoElement {

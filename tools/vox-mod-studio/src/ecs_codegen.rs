@@ -46,205 +46,8 @@ pub fn generate_edit_guard_snippet(event_kind: &str, fn_name: &str) -> String {
     )
 }
 
-pub struct RustEcsGenerator;
-
-pub trait EcsCodeGenerator {
-    fn language_id(&self) -> &'static str;
-    fn file_extension(&self) -> &'static str;
-    fn generate_mod_source(
-        &self,
-        mod_id: &str,
-        components: &[ComponentSchemaAsset],
-        systems: &[SystemSchemaAsset],
-        native_catalog: &[ComponentSchemaAsset],
-    ) -> Result<String, String>;
-}
-
-impl EcsCodeGenerator for RustEcsGenerator {
-    fn language_id(&self) -> &'static str {
-        "rust"
-    }
-
-    fn file_extension(&self) -> &'static str {
-        "rs"
-    }
-
-    fn generate_mod_source(
-        &self,
-        mod_id: &str,
-        components: &[ComponentSchemaAsset],
-        systems: &[SystemSchemaAsset],
-        native_catalog: &[ComponentSchemaAsset],
-    ) -> Result<String, String> {
-        let mut catalog: Vec<ComponentSchemaAsset> = Vec::new();
-        catalog.extend(native_catalog.iter().cloned());
-        catalog.extend(components.iter().cloned());
-
-        let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-        for schema in &catalog {
-            catalog_by_id.insert(schema.id.as_str(), schema);
-        }
-
-        let mut errors = Vec::new();
-        for component in components {
-            let (_, total_size, _, _) = component.sorted_fields_and_layout();
-            if total_size > MAX_ECS_COMPONENT_SIZE_BYTES {
-                errors.push(format!(
-                    "Componente '{}' excede {} bytes ({} bytes).",
-                    component.id, MAX_ECS_COMPONENT_SIZE_BYTES, total_size
-                ));
-            }
-        }
-        for system in systems {
-            for issue in validate_system_query(system, &catalog) {
-                errors.push(format!("Sistema '{}': {}", system.id, issue));
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
-        }
-
-        let mut imports: BTreeSet<String> = BTreeSet::new();
-        imports.insert("export_mod".to_string());
-        imports.insert("log".to_string());
-        imports.insert("App".to_string());
-        imports.insert("Commands".to_string());
-        imports.insert("Component".to_string());
-        imports.insert("Pod".to_string());
-        imports.insert("Query".to_string());
-        imports.insert("Res".to_string());
-        imports.insert("Stage".to_string());
-        imports.insert("Time".to_string());
-        imports.insert("Zeroable".to_string());
-
-        let mut registered_components: BTreeSet<String> = BTreeSet::new();
-        let mut registered_messages: BTreeSet<String> = BTreeSet::new();
-        let mut needs_world_info = false;
-        let mut needs_entity_id = false;
-        let mut needs_vox_bool = false;
-        let mut needs_with = false;
-        let mut needs_without = false;
-        let mut needs_msg_reader = false;
-        let mut needs_msg_writer = false;
-
-        for component in components {
-            let struct_name = resolve_struct_name(component);
-            registered_components.insert(struct_name);
-            for field in &component.fields {
-                if field.kind == ComponentFieldKind::Bool {
-                    needs_vox_bool = true;
-                }
-            }
-        }
-
-        for system in systems {
-            if system.include_entity_id {
-                needs_entity_id = true;
-            }
-            let message_type = resolve_system_message_type(system);
-            if let Some(msg_ty) = message_type {
-                imports.insert(msg_ty.to_string());
-                registered_messages.insert(msg_ty.to_string());
-                needs_msg_reader = true;
-                needs_msg_writer = true;
-            } else {
-                needs_world_info = true;
-            }
-            for col in &system.query {
-                let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
-                    continue;
-                };
-                let struct_name = resolve_struct_name(schema);
-                let is_local = components.iter().any(|c| c.id == schema.id);
-                if !is_local {
-                    imports.insert(struct_name.clone());
-                }
-                registered_components.insert(struct_name);
-                match col.access {
-                    QueryAccessMode::With => needs_with = true,
-                    QueryAccessMode::Without => needs_without = true,
-                    QueryAccessMode::Read | QueryAccessMode::Write => {}
-                }
-            }
-        }
-
-        if needs_world_info {
-            imports.insert("WorldInfo".to_string());
-        }
-        if needs_entity_id {
-            imports.insert("EntityId".to_string());
-        }
-        if needs_vox_bool {
-            imports.insert("VoxBool".to_string());
-        }
-        if needs_with {
-            imports.insert("With".to_string());
-        }
-        if needs_without {
-            imports.insert("Without".to_string());
-        }
-        if needs_msg_reader {
-            imports.insert("MessageReader".to_string());
-        }
-        if needs_msg_writer {
-            imports.insert("MessageWriter".to_string());
-        }
-
-        let mut out = String::new();
-        let imports_list: Vec<String> = imports.into_iter().collect();
-        out.push_str(&format!("use vox_mod_sdk::{{{}}};\n\n", imports_list.join(", ")));
-
-        for component in components {
-            write_component_definition(&mut out, component);
-        }
-
-        for system in systems {
-            write_system_function(&mut out, system, &catalog_by_id);
-        }
-
-        out.push_str("fn init(app: &mut App) {\n");
-        for comp_name in &registered_components {
-            out.push_str(&format!("    app.register_component::<{comp_name}>();\n"));
-        }
-        for msg_name in &registered_messages {
-            out.push_str(&format!("    app.register_message::<{msg_name}>();\n"));
-        }
-        for system in systems {
-            out.push_str(&format_system_registration_stmt(system, &catalog_by_id));
-        }
-        out.push_str(&format!(
-            "    log::info(\"{mod_id}: modulo ECS inicializado\");\n"
-        ));
-        out.push_str("}\n\nexport_mod!(init);\n");
-
-        Ok(out)
-    }
-}
-
-pub fn fnv1a_64_bytes(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
-    }
-    hash
-}
-
-pub fn fnv1a_64_str(source: &str) -> u64 {
-    fnv1a_64_bytes(source.as_bytes())
-}
-
-pub fn is_source_manually_edited(
-    current_source: &str,
-    last_generated_hash: Option<u64>,
-    freshly_generated: &str,
-) -> bool {
-    if current_source.trim().is_empty() {
-        return false;
-    }
-    let current_hash = fnv1a_64_str(current_source);
-    let expected_hash = last_generated_hash.unwrap_or_else(|| fnv1a_64_str(freshly_generated));
-    current_hash != expected_hash
+pub(crate) fn builtin_message_rust_types() -> impl Iterator<Item = &'static str> {
+    BUILTIN_ECS_MESSAGES.iter().map(|(_, rust_name)| *rust_name)
 }
 
 pub fn builtin_ecs_message_options() -> Vec<(String, String)> {
@@ -254,7 +57,7 @@ pub fn builtin_ecs_message_options() -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn generate_single_system_function(
+pub(crate) fn generate_single_system_function(
     system: &SystemSchemaAsset,
     catalog: &[ComponentSchemaAsset],
 ) -> Result<String, String> {
@@ -262,115 +65,43 @@ pub fn generate_single_system_function(
     if !issues.is_empty() {
         return Err(format!("Sistema '{}': {}", system.id, issues.join("\n")));
     }
-    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-    for schema in catalog {
-        catalog_by_id.insert(schema.id.as_str(), schema);
-    }
     let mut out = String::new();
-    write_system_function(&mut out, system, &catalog_by_id);
+    write_system_function(&mut out, system, catalog);
     Ok(out.trim_end().to_string())
 }
 
-pub fn regenerate_mod_source_preserving_user_code(
-    full_source: &str,
-    mod_id: &str,
-    components: &[ComponentSchemaAsset],
-    systems: &[SystemSchemaAsset],
-    native_catalog: &[ComponentSchemaAsset],
-) -> Result<String, String> {
-    if full_source.trim().is_empty() {
-        return RustEcsGenerator.generate_mod_source(
-            mod_id,
-            components,
-            systems,
-            native_catalog,
-        );
-    }
-
-    let (catalog, imports, registered_components, registered_messages) =
-        collect_mod_requirements(components, systems, native_catalog)?;
-
-    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-    for schema in &catalog {
-        catalog_by_id.insert(schema.id.as_str(), schema);
-    }
-
-    let mut updated = merge_vox_mod_sdk_imports(full_source, &imports);
-    updated = sync_components_in_source(&updated, components);
-
-    for system in systems {
-        let new_signature = format_system_signature(system, &catalog_by_id);
-        if let Some((fn_start, body_brace_start, _)) = find_rust_fn_parts(&updated, &system.fn_name)
-        {
-            let replacement = format!("{new_signature} ");
-            updated = replace_span(&updated, fn_start, body_brace_start, &replacement);
-        } else {
-            let mut stub = String::new();
-            write_system_function(&mut stub, system, &catalog_by_id);
-            updated = insert_before_init_or_export(&updated, stub.trim_end());
-        }
-    }
-
-    let mut new_init = String::from("fn init(app: &mut App) {\n");
-    for comp_name in &registered_components {
-        new_init.push_str(&format!("    app.register_component::<{comp_name}>();\n"));
-    }
-    for msg_name in &registered_messages {
-        new_init.push_str(&format!("    app.register_message::<{msg_name}>();\n"));
-    }
-    for system in systems {
-        new_init.push_str(&format_system_registration_stmt(system, &catalog_by_id));
-    }
-    new_init.push_str(&format!(
-        "    log::info(\"{mod_id}: modulo ECS inicializado\");\n"
-    ));
-    new_init.push('}');
-
-    if let Some((init_start, init_end)) = find_rust_fn_span(&updated, "init") {
-        updated = replace_span(&updated, init_start, init_end, &new_init);
-    } else if let Some(export_pos) = updated.rfind("export_mod!(") {
-        updated.insert_str(export_pos, &format!("{new_init}\n\n"));
-    } else {
-        updated.push_str(&format!("\n\n{new_init}\n\nexport_mod!(init);\n"));
-    }
-
-    if !updated.contains("export_mod!(") {
-        updated.push_str("\n\nexport_mod!(init);\n");
-    }
-
-    Ok(updated)
+pub(crate) fn generate_component_definition(component: &ComponentSchemaAsset) -> String {
+    let mut definition = String::new();
+    write_component_definition(&mut definition, component);
+    definition.trim_end().to_string()
 }
 
-pub fn sync_ecs_components_in_source(
-    full_source: &str,
-    mod_id: &str,
-    components: &[ComponentSchemaAsset],
-    systems: &[SystemSchemaAsset],
-    native_catalog: &[ComponentSchemaAsset],
-) -> Result<String, String> {
-    if full_source.trim().is_empty() {
-        return RustEcsGenerator.generate_mod_source(mod_id, components, systems, native_catalog);
-    }
-    let mut required_imports: BTreeSet<String> = BTreeSet::new();
-    required_imports.insert("Component".to_string());
-    required_imports.insert("Pod".to_string());
-    required_imports.insert("Zeroable".to_string());
-    let mut required_components: BTreeSet<String> = BTreeSet::new();
-    for component in components {
-        required_components.insert(resolve_struct_name(component));
-        for field in &component.fields {
-            if field.kind == ComponentFieldKind::Bool {
-                required_imports.insert("VoxBool".to_string());
-            }
-        }
-    }
-    let mut updated = merge_vox_mod_sdk_imports(full_source, &required_imports);
-    updated = sync_components_in_source(&updated, components);
-    updated = ensure_init_registrations(&updated, &required_components, &BTreeSet::new());
-    Ok(updated)
+pub(crate) fn component_enum_constant_names(component: &ComponentSchemaAsset) -> Vec<String> {
+    format_component_enum_consts(component)
+        .iter()
+        .filter_map(|line| line.strip_prefix("pub const ")?.split(':').next())
+        .map(str::to_string)
+        .collect()
 }
 
-fn sync_components_in_source(source: &str, components: &[ComponentSchemaAsset]) -> String {
+pub(crate) fn replace_system_signature(
+    source: &str,
+    system: &SystemSchemaAsset,
+    catalog: &[ComponentSchemaAsset],
+) -> Result<Option<String>, String> {
+    let issues = validate_system_query(system, catalog);
+    if !issues.is_empty() {
+        return Err(format!("Sistema '{}': {}", system.id, issues.join("\n")));
+    }
+    let function_name = sanitize_rust_ident(&system.fn_name, "custom_system");
+    let Some((start, body_start, _)) = find_rust_fn_parts(source, &function_name) else {
+        return Ok(None);
+    };
+    let signature = format!("{} ", format_system_signature(system, catalog));
+    Ok(Some(replace_span(source, start, body_start, &signature)))
+}
+
+pub(crate) fn sync_components_in_source(source: &str, components: &[ComponentSchemaAsset]) -> String {
     let mut updated = source.to_string();
     for component in components {
         let struct_name = resolve_struct_name(component);
@@ -417,173 +148,16 @@ fn sync_components_in_source(source: &str, components: &[ComponentSchemaAsset]) 
     updated
 }
 
-pub fn regenerate_single_system_in_source(
-    full_source: &str,
-    mod_id: &str,
-    system: &SystemSchemaAsset,
-    components: &[ComponentSchemaAsset],
-    systems: &[SystemSchemaAsset],
-    native_catalog: &[ComponentSchemaAsset],
-) -> Result<(String, String), String> {
-    let mut catalog: Vec<ComponentSchemaAsset> = Vec::new();
-    catalog.extend(native_catalog.iter().cloned());
-    catalog.extend(components.iter().cloned());
-
-    let issues = validate_system_query(system, &catalog);
-    if !issues.is_empty() {
-        return Err(format!("Sistema '{}': {}", system.id, issues.join("\n")));
+fn fnv1a_64_str(source: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in source.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
     }
-
-    if full_source.trim().is_empty() {
-        let generated_full = RustEcsGenerator.generate_mod_source(
-            mod_id,
-            components,
-            systems,
-            native_catalog,
-        )?;
-        let generated_fn = generate_single_system_function(system, &catalog)?;
-        return Ok((generated_full, generated_fn));
-    }
-
-    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-    for schema in &catalog {
-        catalog_by_id.insert(schema.id.as_str(), schema);
-    }
-
-    let mut required_imports: BTreeSet<String> = BTreeSet::new();
-    required_imports.insert("App".to_string());
-    required_imports.insert("Commands".to_string());
-    required_imports.insert("Query".to_string());
-    required_imports.insert("Res".to_string());
-    required_imports.insert("Stage".to_string());
-    required_imports.insert("Time".to_string());
-    let mut required_components: BTreeSet<String> = BTreeSet::new();
-    let mut required_messages: BTreeSet<String> = BTreeSet::new();
-
-    if system.include_entity_id {
-        required_imports.insert("EntityId".to_string());
-    }
-    if let Some(msg_ty) = resolve_system_message_type(system) {
-        required_imports.insert(msg_ty.to_string());
-        required_imports.insert("MessageReader".to_string());
-        required_imports.insert("MessageWriter".to_string());
-        required_messages.insert(msg_ty.to_string());
-    } else {
-        required_imports.insert("WorldInfo".to_string());
-    }
-    for col in &system.query {
-        let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
-            continue;
-        };
-        let struct_name = resolve_struct_name(schema);
-        if !components.iter().any(|c| c.id == schema.id) {
-            required_imports.insert(struct_name.clone());
-        }
-        required_components.insert(struct_name);
-        match col.access {
-            QueryAccessMode::With => {
-                required_imports.insert("With".to_string());
-            }
-            QueryAccessMode::Without => {
-                required_imports.insert("Without".to_string());
-            }
-            QueryAccessMode::Read | QueryAccessMode::Write => {}
-        }
-    }
-
-    for component in components {
-        required_imports.insert("Component".to_string());
-        required_imports.insert("Pod".to_string());
-        required_imports.insert("Zeroable".to_string());
-        required_components.insert(resolve_struct_name(component));
-        for field in &component.fields {
-            if field.kind == ComponentFieldKind::Bool {
-                required_imports.insert("VoxBool".to_string());
-            }
-        }
-    }
-
-    let mut updated = merge_vox_mod_sdk_imports(full_source, &required_imports);
-    updated = sync_components_in_source(&updated, components);
-    let updated_fn = if let Some((fn_start, body_brace_start, fn_end)) =
-        find_rust_fn_parts(&updated, &system.fn_name)
-    {
-        let new_signature = format_system_signature(system, &catalog_by_id);
-        let preserved_body = updated[body_brace_start..fn_end].to_string();
-        let replacement = format!("{new_signature} {preserved_body}");
-        updated = replace_span(&updated, fn_start, fn_end, &replacement);
-        replacement
-    } else {
-        let generated_fn = generate_single_system_function(system, &catalog)?;
-        updated = insert_before_init_or_export(&updated, &generated_fn);
-        generated_fn
-    };
-
-    updated = ensure_init_registrations(&updated, &required_components, &required_messages);
-    let synced = sync_system_registration_in_init(&updated, system, &catalog);
-    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
-    let final_source = if let Some((init_start, init_end)) = find_rust_fn_span(&synced, "init")
-        && !synced[init_start..init_end].contains(&fn_name)
-    {
-        let register_stmt = format_system_registration_stmt(system, &catalog_by_id);
-        let insert_pos = synced[init_start..init_end]
-            .find("    log::info(")
-            .map(|rel| init_start + rel)
-            .unwrap_or_else(|| init_end.saturating_sub(1));
-        let mut with_reg = synced;
-        with_reg.insert_str(insert_pos, &register_stmt);
-        with_reg
-    } else {
-        synced
-    };
-
-    Ok((final_source, updated_fn))
+    hash
 }
 
-pub fn reload_single_system_from_disk_source(
-    current_full_source: &str,
-    disk_full_source: &str,
-    fn_name: &str,
-) -> Result<String, String> {
-    let Some((disk_start, disk_end)) = find_rust_fn_span(disk_full_source, fn_name) else {
-        return Err(format!(
-            "A função '{fn_name}' não foi encontrada no arquivo do disco."
-        ));
-    };
-    let disk_fn = &disk_full_source[disk_start..disk_end];
-    if let Some((cur_start, cur_end)) = find_rust_fn_span(current_full_source, fn_name) {
-        let mut updated =
-            String::with_capacity(current_full_source.len() - (cur_end - cur_start) + disk_fn.len());
-        updated.push_str(&current_full_source[..cur_start]);
-        updated.push_str(disk_fn);
-        updated.push_str(&current_full_source[cur_end..]);
-        return Ok(updated);
-    }
-    if current_full_source.trim().is_empty() {
-        return Ok(disk_full_source.to_string());
-    }
-    if let Some(export_pos) = current_full_source.rfind("export_mod!(") {
-        let mut buf = String::with_capacity(current_full_source.len() + disk_fn.len() + 4);
-        buf.push_str(&current_full_source[..export_pos]);
-        if !buf.ends_with("\n\n") {
-            if !buf.ends_with('\n') {
-                buf.push('\n');
-            }
-            buf.push('\n');
-        }
-        buf.push_str(disk_fn);
-        buf.push_str("\n\n");
-        buf.push_str(&current_full_source[export_pos..]);
-        return Ok(buf);
-    }
-    Ok(format!("{}\n\n{}\n", current_full_source.trim_end(), disk_fn))
-}
-
-pub fn find_rust_fn_span(source: &str, fn_name: &str) -> Option<(usize, usize)> {
-    find_rust_fn_parts(source, fn_name).map(|(start, _, end)| (start, end))
-}
-
-pub fn find_rust_fn_parts(source: &str, fn_name: &str) -> Option<(usize, usize, usize)> {
+fn find_rust_fn_parts(source: &str, fn_name: &str) -> Option<(usize, usize, usize)> {
     if fn_name.is_empty() {
         return None;
     }
@@ -809,7 +383,7 @@ fn find_rust_impl_default_span(source: &str, struct_name: &str) -> Option<(usize
     None
 }
 
-fn merge_vox_mod_sdk_imports(source: &str, required: &BTreeSet<String>) -> String {
+pub(crate) fn merge_vox_mod_sdk_imports(source: &str, required: &BTreeSet<String>) -> String {
     let needle = "use vox_mod_sdk::";
     let Some(start) = source.find(needle) else {
         let list: Vec<String> = required.iter().cloned().collect();
@@ -835,43 +409,7 @@ fn merge_vox_mod_sdk_imports(source: &str, required: &BTreeSet<String>) -> Strin
     replace_span(source, start, end, &replacement)
 }
 
-fn ensure_init_registrations(
-    source: &str,
-    components: &BTreeSet<String>,
-    messages: &BTreeSet<String>,
-) -> String {
-    let Some((init_start, body_brace_start, init_end)) = find_rust_fn_parts(source, "init") else {
-        return source.to_string();
-    };
-    let init_slice = &source[init_start..init_end];
-    let mut missing = String::new();
-    for comp in components {
-        let stmt = format!("    app.register_component::<{comp}>();\n");
-        if !init_slice.contains(&format!("register_component::<{comp}>")) {
-            missing.push_str(&stmt);
-        }
-    }
-    for msg in messages {
-        let stmt = format!("    app.register_message::<{msg}>();\n");
-        if !init_slice.contains(&format!("register_message::<{msg}>")) {
-            missing.push_str(&stmt);
-        }
-    }
-    if missing.is_empty() {
-        return source.to_string();
-    }
-    let insert_pos = body_brace_start + 1;
-    let prefix = if source.as_bytes().get(insert_pos) == Some(&b'\n') {
-        insert_pos + 1
-    } else {
-        insert_pos
-    };
-    let mut updated = source.to_string();
-    updated.insert_str(prefix, &missing);
-    updated
-}
-
-fn collect_mod_requirements(
+pub(crate) fn collect_mod_requirements(
     components: &[ComponentSchemaAsset],
     systems: &[SystemSchemaAsset],
     native_catalog: &[ComponentSchemaAsset],
@@ -880,18 +418,12 @@ fn collect_mod_requirements(
         Vec<ComponentSchemaAsset>,
         BTreeSet<String>,
         BTreeSet<String>,
-        BTreeSet<String>,
     ),
     String,
 > {
     let mut catalog: Vec<ComponentSchemaAsset> = Vec::new();
     catalog.extend(native_catalog.iter().cloned());
     catalog.extend(components.iter().cloned());
-
-    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-    for schema in &catalog {
-        catalog_by_id.insert(schema.id.as_str(), schema);
-    }
 
     let mut errors = Vec::new();
     for component in components {
@@ -912,68 +444,24 @@ fn collect_mod_requirements(
         return Err(errors.join("\n"));
     }
 
-    let mut imports: BTreeSet<String> = BTreeSet::new();
-    for base in [
-        "export_mod",
-        "log",
-        "App",
-        "Commands",
-        "Component",
-        "Pod",
-        "Query",
-        "Res",
-        "Stage",
-        "Time",
-        "Zeroable",
-    ] {
-        imports.insert(base.to_string());
-    }
-
-    let mut registered_components: BTreeSet<String> = BTreeSet::new();
+    let mut registered_components: BTreeSet<String> =
+        components.iter().map(resolve_struct_name).collect();
     let mut registered_messages: BTreeSet<String> = BTreeSet::new();
-
-    for component in components {
-        registered_components.insert(resolve_struct_name(component));
-        for field in &component.fields {
-            if field.kind == ComponentFieldKind::Bool {
-                imports.insert("VoxBool".to_string());
-            }
-        }
-    }
     for system in systems {
-        if system.include_entity_id {
-            imports.insert("EntityId".to_string());
+        if let Some(message_type) = resolve_system_message_type(system) {
+            registered_messages.insert(message_type.to_string());
         }
-        if let Some(msg_ty) = resolve_system_message_type(system) {
-            imports.insert(msg_ty.to_string());
-            imports.insert("MessageReader".to_string());
-            imports.insert("MessageWriter".to_string());
-            registered_messages.insert(msg_ty.to_string());
-        } else {
-            imports.insert("WorldInfo".to_string());
-        }
-        for col in &system.query {
-            let Some(schema) = catalog_by_id.get(col.component.as_str()) else {
-                continue;
-            };
-            let struct_name = resolve_struct_name(schema);
-            if !components.iter().any(|c| c.id == schema.id) {
-                imports.insert(struct_name.clone());
-            }
-            registered_components.insert(struct_name);
-            match col.access {
-                QueryAccessMode::With => {
-                    imports.insert("With".to_string());
-                }
-                QueryAccessMode::Without => {
-                    imports.insert("Without".to_string());
-                }
-                QueryAccessMode::Read | QueryAccessMode::Write => {}
+        for column in &system.query {
+            if let Some(schema) = catalog
+                .iter()
+                .find(|schema| schema.id == column.component)
+            {
+                registered_components.insert(resolve_struct_name(schema));
             }
         }
     }
 
-    Ok((catalog, imports, registered_components, registered_messages))
+    Ok((catalog, registered_components, registered_messages))
 }
 
 fn replace_span(source: &str, start: usize, end: usize, replacement: &str) -> String {
@@ -996,25 +484,6 @@ fn insert_before_first_fn_or_export(source: &str, snippet: &str) -> String {
     let pos = source
         .find("\nfn ")
         .map(|i| i + 1)
-        .or_else(|| source.rfind("export_mod!("))
-        .unwrap_or(source.len());
-    let mut out = String::with_capacity(source.len() + snippet.len() + 4);
-    out.push_str(&source[..pos]);
-    if !out.is_empty() && !out.ends_with("\n\n") {
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push('\n');
-    }
-    out.push_str(snippet.trim_end());
-    out.push_str("\n\n");
-    out.push_str(&source[pos..]);
-    out
-}
-
-fn insert_before_init_or_export(source: &str, snippet: &str) -> String {
-    let pos = find_rust_fn_span(source, "init")
-        .map(|(start, _)| start)
         .or_else(|| source.rfind("export_mod!("))
         .unwrap_or(source.len());
     let mut out = String::with_capacity(source.len() + snippet.len() + 4);
@@ -1177,89 +646,11 @@ pub fn validate_system_query(
     issues
 }
 
-pub fn sync_system_registration_in_init(
-    source: &str,
-    system: &SystemSchemaAsset,
-    catalog: &[ComponentSchemaAsset],
-) -> String {
-    let Some((init_start, init_end)) = find_rust_fn_span(source, "init") else {
-        return source.to_string();
-    };
-    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
-    let mut catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = BTreeMap::new();
-    for schema in catalog {
-        catalog_by_id.insert(schema.id.as_str(), schema);
-    }
-    let replacement = format_system_registration_stmt(system, &catalog_by_id);
-    let init_body = &source[init_start..init_end];
-    let bytes = init_body.as_bytes();
-    let mut cursor = 0usize;
-    while let Some(rel) = init_body[cursor..].find("app.") {
-        let stmt_start = cursor + rel;
-        let line_start = init_body[..stmt_start]
-            .rfind('\n')
-            .map(|idx| idx + 1)
-            .unwrap_or(0);
-        let mut scan = stmt_start;
-        let mut in_string = false;
-        let mut stmt_end = None;
-        while scan < bytes.len() {
-            let b = bytes[scan];
-            if in_string {
-                if b == b'\\' {
-                    scan += 2;
-                    continue;
-                }
-                if b == b'"' {
-                    in_string = false;
-                }
-                scan += 1;
-                continue;
-            }
-            if b == b'"' {
-                in_string = true;
-                scan += 1;
-                continue;
-            }
-            if b == b';' {
-                stmt_end = Some(scan + 1);
-                break;
-            }
-            scan += 1;
-        }
-        let Some(end_pos) = stmt_end else {
-            break;
-        };
-        let stmt = &init_body[stmt_start..end_pos];
-        let is_system_stmt = stmt.contains(".run(")
-            || stmt.contains("add_system(")
-            || stmt.contains("add_message_system(");
-        let matches_fn = stmt.contains(&format!("({fn_name})"))
-            || stmt.contains(&format!(", {fn_name})"))
-            || stmt.contains(&format!(",{fn_name})"));
-        if is_system_stmt && matches_fn {
-            let abs_start = init_start + line_start;
-            let mut abs_end = init_start + end_pos;
-            if source.as_bytes().get(abs_end) == Some(&b'\n') {
-                abs_end += 1;
-            }
-            let mut updated =
-                String::with_capacity(source.len() - (abs_end - abs_start) + replacement.len());
-            updated.push_str(&source[..abs_start]);
-            updated.push_str(&replacement);
-            updated.push_str(&source[abs_end..]);
-            return updated;
-        }
-        cursor = end_pos;
-    }
-    source.to_string()
-}
-
-pub fn format_system_registration_stmt(
+pub(crate) fn format_system_registration_stmt(
     system: &SystemSchemaAsset,
     catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
+    callable: &str,
 ) -> String {
-    let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
     let stage_expr = format_stage_expr(system.stage);
     let read_msg_type = system
         .message_read
@@ -1341,13 +732,13 @@ pub fn format_system_registration_stmt(
                 EventFilterKind::MobSpecies => {}
             }
         }
-        chain.push_str(&format!(".run({fn_name});\n"));
+        chain.push_str(&format!(".run({callable});\n"));
         return chain;
     }
     if resolve_system_message_type(system).is_some() {
-        format!("    app.add_message_system({stage_expr}, {fn_name});\n")
+        format!("    app.add_message_system({stage_expr}, {callable});\n")
     } else {
-        format!("    app.add_system({stage_expr}, {fn_name});\n")
+        format!("    app.add_system({stage_expr}, {callable});\n")
     }
 }
 
@@ -1427,10 +818,14 @@ fn write_component_definition(out: &mut String, component: &ComponentSchemaAsset
     }
 }
 
-fn format_system_signature(
+pub(crate) fn format_system_signature(
     system: &SystemSchemaAsset,
-    catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
+    catalog: &[ComponentSchemaAsset],
 ) -> String {
+    let catalog_by_id: BTreeMap<&str, &ComponentSchemaAsset> = catalog
+        .iter()
+        .map(|schema| (schema.id.as_str(), schema))
+        .collect();
     let fn_name = sanitize_rust_ident(&system.fn_name, "custom_system");
     let mut query_types: Vec<String> = Vec::new();
     let mut filter_types: Vec<String> = Vec::new();
@@ -1468,7 +863,7 @@ fn format_system_signature(
         format!("Query<'_, {query_tuple}, {filter_tuple}>")
     };
 
-    let mut out = format!("fn {fn_name}(\n");
+    let mut out = format!("pub(crate) fn {fn_name}(\n");
     out.push_str(&format!("    mut query: {query_param_type},\n"));
     out.push_str("    mut commands: Commands,\n");
     if let Some(msg_ty) = resolve_system_message_type(system) {
@@ -1486,7 +881,7 @@ fn format_system_signature(
 fn write_system_function(
     out: &mut String,
     system: &SystemSchemaAsset,
-    catalog_by_id: &BTreeMap<&str, &ComponentSchemaAsset>,
+    catalog: &[ComponentSchemaAsset],
 ) {
     let mut query_bindings: Vec<String> = Vec::new();
     let mut has_mutable_col = false;
@@ -1496,7 +891,7 @@ fn write_system_function(
     }
 
     for (idx, col) in system.query.iter().enumerate() {
-        if !catalog_by_id.contains_key(col.component.as_str()) {
+        if !catalog.iter().any(|schema| schema.id == col.component) {
             continue;
         }
         match col.access {
@@ -1521,7 +916,7 @@ fn write_system_function(
         }
     }
 
-    out.push_str(&format_system_signature(system, catalog_by_id));
+    out.push_str(&format_system_signature(system, catalog));
     out.push_str(" {\n");
 
     if resolve_system_message_type(system).is_some() {
@@ -1700,7 +1095,7 @@ fn message_rust_type(message_id: &str) -> Option<&'static str> {
         .map(|(_, rust_ty)| *rust_ty)
 }
 
-fn resolve_struct_name(component: &ComponentSchemaAsset) -> String {
+pub(crate) fn resolve_struct_name(component: &ComponentSchemaAsset) -> String {
     if component.struct_name.trim().is_empty() {
         "CustomComponent".to_string()
     } else {
@@ -1708,7 +1103,7 @@ fn resolve_struct_name(component: &ComponentSchemaAsset) -> String {
     }
 }
 
-fn sanitize_rust_ident(raw: &str, fallback: &str) -> String {
+pub(crate) fn sanitize_rust_ident(raw: &str, fallback: &str) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -1729,8 +1124,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::ecs_model::{QueryColumnSpec, native_component_catalog};
-    use crate::wasm_compiler::{compile_unified_mod_ecs_to_wasm, inspect_wasm_exports};
+    use crate::ecs_model::QueryColumnSpec;
 
     #[test]
     fn codegen_orders_pod_fields_adds_explicit_padding_and_enum_constants() {
@@ -1754,10 +1148,7 @@ mod tests {
             },
         ];
 
-        let generator = RustEcsGenerator;
-        let code = generator
-            .generate_mod_source("demo", &[comp], &[], &native_component_catalog())
-            .expect("codegen deve suceder");
+        let code = generate_component_definition(&comp);
 
         assert!(code.contains("pub const MIXEDSTATE_MODE_IDLE: u32 = 0;"));
         assert!(code.contains("pub const MIXEDSTATE_MODE_ACTIVE: u32 = 1;"));
@@ -1765,7 +1156,10 @@ mod tests {
         assert!(code.contains("pub _pad: [u8; 2],"));
         assert!(code.contains("impl Default for MixedState"));
         assert!(code.contains("mode: 1u32,"));
-        assert!(code.contains("export_mod!(init);"));
+        assert_eq!(
+            component_enum_constant_names(&comp),
+            ["MIXEDSTATE_MODE_IDLE", "MIXEDSTATE_MODE_ACTIVE"]
+        );
     }
 
     #[test]
@@ -1802,357 +1196,6 @@ mod tests {
     }
 
     #[test]
-    fn manual_edit_detection_uses_fnv1a_hash() {
-        let generated = "fn init(app: &mut App) {}\n";
-        let hash = fnv1a_64_str(generated);
-        assert!(!is_source_manually_edited("", Some(hash), generated));
-        assert!(!is_source_manually_edited(generated, Some(hash), generated));
-        assert!(is_source_manually_edited(
-            "fn init(app: &mut App) { let _ = app; }\n",
-            Some(hash),
-            generated
-        ));
-    }
-
-    #[test]
-    fn generated_mod_with_filters_and_messages_compiles_to_wasm32() {
-        let mut comp = ComponentSchemaAsset::default_new("demo", "burn_state");
-        comp.struct_name = "BurnState".to_string();
-        comp.fields = vec![
-            ComponentFieldSpec::default_new("fuel".to_string(), ComponentFieldKind::F32),
-            ComponentFieldSpec::default_new("lit".to_string(), ComponentFieldKind::Bool),
-            ComponentFieldSpec::default_new("flags".to_string(), ComponentFieldKind::U8),
-            ComponentFieldSpec::default_new("tag_hash".to_string(), ComponentFieldKind::U64),
-        ];
-
-        let mut tick_sys = SystemSchemaAsset::default_new("demo", "burn_tick");
-        tick_sys.include_entity_id = true;
-        tick_sys.stage = SystemStageSpec::FixedCustomInterval {
-            period: 15,
-            phase: 2,
-        };
-        tick_sys.query = vec![
-            QueryColumnSpec {
-                component: comp.id.clone(),
-                access: QueryAccessMode::Write,
-                binding: "burn".to_string(),
-            },
-            QueryColumnSpec {
-                component: "vox:dynamic_voxel_light".to_string(),
-                access: QueryAccessMode::With,
-                binding: String::new(),
-            },
-        ];
-
-        let mut msg_sys = SystemSchemaAsset::default_new("demo", "on_break");
-        msg_sys.message_read = Some("vox:block_broken".to_string());
-        msg_sys.query = vec![QueryColumnSpec {
-            component: comp.id.clone(),
-            access: QueryAccessMode::Read,
-            binding: "burn".to_string(),
-        }];
-
-        let code = RustEcsGenerator
-            .generate_mod_source(
-                "demo",
-                &[comp],
-                &[tick_sys, msg_sys],
-                &native_component_catalog(),
-            )
-            .expect("codegen deve suceder");
-
-        let work_root = std::env::temp_dir().join(format!(
-            "vox_ecs_codegen_test_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&work_root);
-        let result = compile_unified_mod_ecs_to_wasm(&work_root, "demo", &code);
-        assert!(result.success, "falha build wasm32: {}", result.log);
-
-        let wasm_bytes = result.wasm_bytes.expect("bytes wasm");
-        let summary = inspect_wasm_exports(&wasm_bytes).expect("exports validos");
-        assert!(summary.has_memory);
-        assert!(summary.has_mod_init);
-        assert!(summary.has_run_system);
-
-        let reflected = vox_vpack::wasm_reflect::parse_wasm_reflection(&wasm_bytes);
-        assert!(reflected.iter().any(|s| s.name == "demo:burn_state"));
-        let _ = std::fs::remove_dir_all(&work_root);
-    }
-
-    #[test]
-    fn find_rust_fn_span_extracts_and_replaces_exact_function() {
-        let source_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.rs");
-        let source = std::fs::read_to_string(source_path).expect("mods/core/ecs/core.rs");
-
-        for fn_name in [
-            "torch_fuel_tick_system",
-            "cacto_structure_break_system",
-            "cacto_block_break_system",
-        ] {
-            let (start, end) = find_rust_fn_span(&source, fn_name).expect("funcao encontrada");
-            let slice = &source[start..end];
-            assert!(slice.starts_with(&format!("fn {fn_name}(")));
-            assert!(slice.ends_with('}'));
-        }
-
-        let synthetic = "fn alpha() {\n    let s = \"}\";\n    let _ = s;\n}\n\nfn beta() {\n    let _ = 1;\n}\n";
-        let (start, end) = find_rust_fn_span(synthetic, "alpha").expect("alpha");
-        let replaced = format!("{}fn alpha() {{\n    let _ = 2;\n}}{}", &synthetic[..start], &synthetic[end..]);
-        assert!(replaced.contains("fn alpha() {\n    let _ = 2;\n}"));
-        assert!(replaced.contains("fn beta() {\n    let _ = 1;\n}"));
-    }
-
-    #[test]
-    fn regenerate_single_system_preserves_other_systems_and_helpers() {
-        let source_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core/ecs/core.rs");
-        let original = std::fs::read_to_string(source_path).expect("mods/core/ecs/core.rs");
-        let (ts, te) =
-            find_rust_fn_span(&original, "torch_fuel_tick_system").expect("torch span");
-        let original_torch = original[ts..te].to_string();
-        let (hs, he) =
-            find_rust_fn_span(&original, "compute_fuel_light_scale").expect("helper span");
-        let original_helper = original[hs..he].to_string();
-
-        let mut cacto_sys = SystemSchemaAsset::default_new("core", "cacto_block_break");
-        cacto_sys.fn_name = "cacto_block_break_system".to_string();
-        cacto_sys.message_read = Some("vox:block_broken".to_string());
-
-        let (updated, gen_fn) = regenerate_single_system_in_source(
-            &original,
-            "core",
-            &cacto_sys,
-            &[],
-            &[cacto_sys.clone()],
-            &native_component_catalog(),
-        )
-        .expect("regenerar apenas um sistema");
-
-        assert!(gen_fn.starts_with("fn cacto_block_break_system("));
-        let (uts, ute) =
-            find_rust_fn_span(&updated, "torch_fuel_tick_system").expect("torch atualizado");
-        assert_eq!(&updated[uts..ute], original_torch.as_str());
-        let (uhs, uhe) =
-            find_rust_fn_span(&updated, "compute_fuel_light_scale").expect("helper atualizado");
-        assert_eq!(&updated[uhs..uhe], original_helper.as_str());
-    }
-
-    #[test]
-    fn reload_single_system_from_disk_only_updates_selected_function() {
-        let disk = "fn torch_fuel_tick_system() {\n    let _ = 1;\n}\n\nfn cacto_block_break_system() {\n    let _ = 99;\n}\n";
-        let memory = "fn torch_fuel_tick_system() {\n    let _ = 42;\n}\n\nfn cacto_block_break_system() {\n    let _ = 0;\n}\n";
-
-        let reloaded = reload_single_system_from_disk_source(
-            memory,
-            disk,
-            "cacto_block_break_system",
-        )
-        .expect("recarregar sistema");
-        assert!(reloaded.contains("let _ = 42;"));
-        assert!(reloaded.contains("let _ = 99;"));
-    }
-
-    #[test]
-    fn regenerate_single_system_updates_signature_and_preserves_user_body() {
-        let original = r#"use vox_mod_sdk::{App, Commands, Component, MessageReader, MessageWriter, Pod, Query, Res, Stage, Time, Zeroable, voxel, BlockBrokenMessage, INVALID_BLOCK_ID};
-
-const USER_CONST: i32 = 42;
-
-fn cacto_block_break_system(
-    mut query: Query<'_, ()>,
-    mut commands: Commands,
-    reader: MessageReader<BlockBrokenMessage>,
-    mut writer: MessageWriter<BlockBrokenMessage>,
-    time: Res<Time>,
-) {
-    let _ = (&mut query, &mut writer, &time, USER_CONST, INVALID_BLOCK_ID);
-    let _ = voxel::get_block(0, 0, 0);
-}
-
-fn init(app: &mut App) {
-    app.register_message::<BlockBrokenMessage>();
-    app.on_event::<BlockBrokenMessage>().for_block("core:grama").run(cacto_block_break_system);
-    log::info("core: modulo ECS inicializado");
-}
-
-export_mod!(init);
-"#;
-
-        let mut sys = SystemSchemaAsset::default_new("core", "cacto_block_break");
-        sys.fn_name = "cacto_block_break_system".to_string();
-        sys.stage = SystemStageSpec::PostFixed;
-        sys.message_read = Some("vox:block_broken".to_string());
-        sys.query = vec![QueryColumnSpec {
-            component: "vox:voxel_position".to_string(),
-            access: QueryAccessMode::Read,
-            binding: "position".to_string(),
-        }];
-        sys.event_filters = vec![crate::ecs_model::EventFilterSpec {
-            kind: EventFilterKind::Block,
-            values: vec!["core:cactus_bottom".to_string()],
-        }];
-
-        let (updated, updated_fn) = regenerate_single_system_in_source(
-            original,
-            "core",
-            &sys,
-            &[],
-            &[sys.clone()],
-            &native_component_catalog(),
-        )
-        .expect("regenerar sistema preservando corpo");
-
-        assert!(updated_fn.contains("&'static VoxelPosition"));
-        assert!(updated_fn.contains("voxel::get_block(0, 0, 0)"));
-        assert!(updated.contains("USER_CONST"));
-        assert!(updated.contains("INVALID_BLOCK_ID"));
-        assert!(updated.contains("VoxelPosition"));
-        assert!(updated.contains(".for_block(\"core:cactus_bottom\").run(cacto_block_break_system);"));
-        assert!(updated.contains("app.register_component::<VoxelPosition>();"));
-    }
-
-    #[test]
-    fn regenerate_full_mod_preserves_bodies_helpers_constants_and_updates_boilerplate() {
-        let original = r#"use vox_mod_sdk::{App, Commands, Component, Pod, Query, Res, Stage, Time, WorldInfo, Zeroable, export_mod, log, voxel};
-
-const MY_CUSTOM_CONST: f32 = 9.5;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Component)]
-#[component(name = "core:torch_fuel")]
-pub struct TorchFuel {
-    pub remaining: f32,
-}
-
-impl Default for TorchFuel {
-    fn default() -> Self {
-        Self { remaining: 10.0f32 }
-    }
-}
-
-fn torch_fuel_tick_system(
-    mut query: Query<'_, &'static mut TorchFuel>,
-    mut commands: Commands,
-    time: Res<Time>,
-    world: Res<WorldInfo>,
-) {
-    let _ = (&mut commands, &time, &world);
-    let _ = my_helper(MY_CUSTOM_CONST);
-}
-
-fn my_helper(value: f32) -> f32 {
-    value * 2.0
-}
-
-fn init(app: &mut App) {
-    app.register_component::<TorchFuel>();
-    app.add_system(Stage::FixedSlow, torch_fuel_tick_system);
-    log::info("core: modulo ECS inicializado");
-}
-
-export_mod!(init);
-"#;
-
-        let mut comp = ComponentSchemaAsset::default_new("core", "torch_fuel");
-        comp.struct_name = "TorchFuel".to_string();
-        comp.fields = vec![
-            ComponentFieldSpec::default_new("remaining".to_string(), ComponentFieldKind::F32),
-            ComponentFieldSpec::default_new("capacity".to_string(), ComponentFieldKind::F32),
-        ];
-
-        let mut existing_sys = SystemSchemaAsset::default_new("core", "torch_fuel_tick");
-        existing_sys.fn_name = "torch_fuel_tick_system".to_string();
-        existing_sys.stage = SystemStageSpec::FixedSlow;
-        existing_sys.include_entity_id = true;
-        existing_sys.query = vec![QueryColumnSpec {
-            component: comp.id.clone(),
-            access: QueryAccessMode::Write,
-            binding: "fuel".to_string(),
-        }];
-
-        let mut new_sys = SystemSchemaAsset::default_new("core", "on_break");
-        new_sys.fn_name = "on_break_system".to_string();
-        new_sys.stage = SystemStageSpec::PostFixed;
-        new_sys.message_read = Some("vox:block_broken".to_string());
-
-        let updated = regenerate_mod_source_preserving_user_code(
-            original,
-            "core",
-            &[comp],
-            &[existing_sys, new_sys],
-            &native_component_catalog(),
-        )
-        .expect("regenerar modulo completo preservando codigo");
-
-        assert!(updated.contains("const MY_CUSTOM_CONST: f32 = 9.5;"));
-        assert!(updated.contains("fn my_helper(value: f32) -> f32"));
-        assert!(updated.contains("let _ = my_helper(MY_CUSTOM_CONST);"));
-        assert!(updated.contains("voxel"));
-        assert!(updated.contains("pub capacity: f32,"));
-        assert!(updated.contains("EntityId, &'static mut TorchFuel"));
-        assert!(updated.contains("fn on_break_system("));
-        assert!(updated.contains("app.on_event::<BlockBrokenMessage>().run(on_break_system);"));
-    }
-
-    #[test]
-    fn regenerate_adds_new_component_flight_ai_in_both_single_and_full_modes() {
-        let original = r#"use vox_mod_sdk::{App, Commands, Component, Pod, Query, Res, Stage, Time, WorldInfo, Zeroable, export_mod, log};
-
-fn tick_system(
-    mut query: Query<'_, ()>,
-    mut commands: Commands,
-    time: Res<Time>,
-    world: Res<WorldInfo>,
-) {
-    let _ = (&mut query, &mut commands, &time, &world);
-}
-
-fn init(app: &mut App) {
-    app.add_system(Stage::FixedSlow, tick_system);
-    log::info("core: modulo ECS inicializado");
-}
-
-export_mod!(init);
-"#;
-
-        let mut flight = ComponentSchemaAsset::default_new("core", "bat_flight_ai");
-        flight.struct_name = "FlightAi".to_string();
-        flight.fields = vec![
-            ComponentFieldSpec::default_new("target_altitude".to_string(), ComponentFieldKind::F32),
-            ComponentFieldSpec::default_new("mode".to_string(), ComponentFieldKind::I32),
-        ];
-        let mut sys = SystemSchemaAsset::default_new("core", "tick");
-        sys.fn_name = "tick_system".to_string();
-
-        let (single_updated, _) = regenerate_single_system_in_source(
-            original,
-            "core",
-            &sys,
-            &[flight.clone()],
-            &[sys.clone()],
-            &native_component_catalog(),
-        )
-        .expect("single mode sync component");
-        assert!(single_updated.contains("pub struct FlightAi {"));
-        assert!(single_updated.contains("impl Default for FlightAi"));
-        assert!(single_updated.contains("app.register_component::<FlightAi>();"));
-
-        let full_updated = regenerate_mod_source_preserving_user_code(
-            original,
-            "core",
-            &[flight],
-            &[sys],
-            &native_component_catalog(),
-        )
-        .expect("full mode sync component");
-        assert!(full_updated.contains("pub struct FlightAi {"));
-        assert!(full_updated.contains("impl Default for FlightAi"));
-        assert!(full_updated.contains("app.register_component::<FlightAi>();"));
-    }
-
-    #[test]
     fn codegen_supports_new_events_mob_tag_and_edit_guards() {
         let mut sys = SystemSchemaAsset::default_new("core", "on_mob_tick");
         sys.message_read = Some("vox:random_mob_tick".to_string());
@@ -2160,11 +1203,14 @@ export_mod!(init);
             kind: EventFilterKind::MobTag,
             values: vec!["herbivore".to_string()],
         });
-        let source = RustEcsGenerator
-            .generate_mod_source("core", &[], &[sys], &native_component_catalog())
-            .expect("generate mod source");
-        assert!(source.contains("RandomMobTickMessage"));
-        assert!(source.contains(".for_mob_tag(\"herbivore\")"));
+        let registration = format_system_registration_stmt(
+            &sys,
+            &BTreeMap::new(),
+            "systems::on_mob_tick::on_mob_tick_system",
+        );
+        assert!(registration.contains("on_event::<RandomMobTickMessage>()"));
+        assert!(registration.contains(".for_mob_tag(\"herbivore\")"));
+        assert!(registration.contains(".run(systems::on_mob_tick::on_mob_tick_system);"));
 
         let guard = generate_edit_guard_snippet("before_block_place", "guard_sapling");
         assert!(guard.contains("on_before_block_place().run(guard_sapling)"));

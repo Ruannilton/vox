@@ -5,6 +5,7 @@ pub mod biomes_tab;
 pub mod blocks_tab;
 pub mod component_attachments;
 pub mod controls;
+mod ecs_files_tab;
 pub mod ecs_tab;
 pub mod event_bindings;
 mod folder_list;

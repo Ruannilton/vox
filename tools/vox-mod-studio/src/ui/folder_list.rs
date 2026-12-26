@@ -383,6 +383,7 @@ pub(crate) fn folder_collection_of(kind: ListCollectionKind) -> Option<FolderCol
         ListCollectionKind::WfcPieces
         | ListCollectionKind::EcsComponents
         | ListCollectionKind::EcsSystems
+        | ListCollectionKind::EcsSources
         | ListCollectionKind::Scripts => None,
     }
 }

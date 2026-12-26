@@ -6,6 +6,9 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use crate::ecs_modules::{
+    COMPONENTS_DIRECTORY, EcsSourceFiles, EcsSourceKind, SHARED_DIRECTORY, SYSTEMS_DIRECTORY,
+};
 use crate::model::{ModProject, ScriptAsset, ScriptLanguage, WorldgenScriptAsset};
 
 const IDE_PROJECTS_DIR_NAME: &str = ".vox-projects";
@@ -90,16 +93,7 @@ pub fn sync_scripts_to_disk(project: &ModProject, work_root: &Path) -> Result<()
         }
     }
 
-    if !project.ecs_scripts.is_empty() {
-        let ecs_dir = work_root.join("ecs");
-        fs::create_dir_all(&ecs_dir)
-            .map_err(|err| format!("falha ao criar '{}': {err}", ecs_dir.display()))?;
-        for script in &project.ecs_scripts {
-            let file_path = ecs_dir.join(format!("{}.{}", script.name, script.language.extension()));
-            fs::write(&file_path, script.source.as_bytes())
-                .map_err(|err| format!("falha ao gravar '{}': {err}", file_path.display()))?;
-        }
-    }
+    sync_ecs_sources_to_disk(project, work_root)?;
 
     if !project.worldgen_scripts.is_empty() {
         let worldgen_dir = work_root.join("worldgen");
@@ -113,6 +107,72 @@ pub fn sync_scripts_to_disk(project: &ModProject, work_root: &Path) -> Result<()
     }
 
     Ok(())
+}
+
+pub(crate) fn sync_ecs_sources_to_disk(
+    project: &ModProject,
+    work_root: &Path,
+) -> Result<(), String> {
+    let ecs_dir = work_root.join("ecs");
+    for script in &project.ecs_scripts {
+        if script.source.is_empty() {
+            continue;
+        }
+        let file_path = ecs_dir.join(format!("{}.{}", script.name, script.language.extension()));
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("falha ao criar '{}': {err}", parent.display()))?;
+        }
+        fs::write(&file_path, script.source.as_bytes())
+            .map_err(|err| format!("falha ao gravar '{}': {err}", file_path.display()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ecs_module_sources(project: &ModProject) -> EcsSourceFiles {
+    project
+        .ecs_scripts
+        .iter()
+        .filter(|script| {
+            script.language == ScriptLanguage::Rust
+                && !script.source.is_empty()
+                && EcsSourceKind::of(&script.name, &project.manifest.id)
+                    != EcsSourceKind::Standalone
+        })
+        .map(|script| (script.name.clone(), script.source.clone()))
+        .collect()
+}
+
+pub(crate) fn store_ecs_module_sources(project: &mut ModProject, files: EcsSourceFiles) {
+    let mod_id = project.manifest.id.clone();
+    project.ecs_scripts.retain(|script| {
+        script.language != ScriptLanguage::Rust
+            || files.contains_key(&script.name)
+            || matches!(
+                EcsSourceKind::of(&script.name, &mod_id),
+                EcsSourceKind::ModuleRoot | EcsSourceKind::Standalone
+            )
+    });
+    for (name, source) in files {
+        match project
+            .ecs_scripts
+            .iter_mut()
+            .find(|script| script.name == name && script.language == ScriptLanguage::Rust)
+        {
+            Some(script) => script.source = source,
+            None => project.ecs_scripts.push(ScriptAsset {
+                name,
+                language: ScriptLanguage::Rust,
+                source,
+                wasm_bytes: None,
+                last_compile_log: String::new(),
+                last_compile_ok: None,
+            }),
+        }
+    }
+    project
+        .ecs_scripts
+        .sort_by(|left, right| left.name.cmp(&right.name));
 }
 
 pub fn prepare_language_project(
@@ -191,12 +251,22 @@ pub fn reload_scripts_from_disk(
 
     let scripts_dir = work_root.join("scripts");
     if scripts_dir.is_dir() {
-        updated += reload_wasm_script_dir(&scripts_dir, &mut project.scripts)?;
+        updated += reload_wasm_script_dir(&scripts_dir, "", &mut project.scripts)?;
     }
 
     let ecs_dir = work_root.join("ecs");
     if ecs_dir.is_dir() {
-        updated += reload_wasm_script_dir(&ecs_dir, &mut project.ecs_scripts)?;
+        updated += reload_wasm_script_dir(&ecs_dir, "", &mut project.ecs_scripts)?;
+        for directory in [COMPONENTS_DIRECTORY, SHARED_DIRECTORY, SYSTEMS_DIRECTORY] {
+            let module_dir = ecs_dir.join(directory);
+            if module_dir.is_dir() {
+                updated += reload_wasm_script_dir(
+                    &module_dir,
+                    &format!("{directory}/"),
+                    &mut project.ecs_scripts,
+                )?;
+            }
+        }
     }
 
     let worldgen_dir = work_root.join("worldgen");
@@ -238,7 +308,11 @@ pub fn reload_scripts_from_disk(
     Ok(updated)
 }
 
-fn reload_wasm_script_dir(dir: &Path, target: &mut Vec<ScriptAsset>) -> Result<usize, String> {
+fn reload_wasm_script_dir(
+    dir: &Path,
+    name_prefix: &str,
+    target: &mut Vec<ScriptAsset>,
+) -> Result<usize, String> {
     let mut updated = 0usize;
     let entries =
         fs::read_dir(dir).map_err(|err| format!("falha ao ler '{}': {err}", dir.display()))?;
@@ -253,10 +327,11 @@ fn reload_wasm_script_dir(dir: &Path, target: &mut Vec<ScriptAsset>) -> Result<u
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
+        let name = format!("{name_prefix}{stem}");
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        if let Some(existing) = target.iter_mut().find(|s| s.name == stem) {
+        if let Some(existing) = target.iter_mut().find(|s| s.name == name) {
             if existing.source != content || existing.language != language {
                 existing.source = content;
                 existing.language = language;
@@ -264,7 +339,7 @@ fn reload_wasm_script_dir(dir: &Path, target: &mut Vec<ScriptAsset>) -> Result<u
             }
         } else {
             target.push(ScriptAsset {
-                name: stem.to_string(),
+                name,
                 language,
                 source: content,
                 wasm_bytes: None,
@@ -321,7 +396,7 @@ fn generate_rust_project(
     }
 
     for script in &project.ecs_scripts {
-        if script.language != ScriptLanguage::Rust {
+        if script.language != ScriptLanguage::Rust || script.name.contains('/') {
             continue;
         }
         let crate_dir_name = format!("ecs_{}", sanitize_ident(&script.name));
