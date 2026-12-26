@@ -342,7 +342,7 @@ Todo input (teclado/mouse/fechamento) e todo comando (`TeleportTo`, `LookAt`, `A
 | Fila | 4.096 eventos (anel); overflow descarta com contador + warning único |
 | Timestamp | `t = glfw.GetTime() − t0` (t0 no fim da init); dreno compartilha o `t` |
 | Replay | `--replay <jsonl>` (fatal pré-janela se inválido), cursor ordenado por `t`, `Wait` hold-until, skips contados, `--exit-after-replay` |
-| Flags | `--record <caminho>` / `--no-record` (default grava em `bin/events/`); `--full-teardown` força teardown Vulkan completo |
+| Flags | `--record <caminho>` / `--no-record` (default grava em `bin/events/`); `--full-teardown` força teardown Vulkan completo; `--validation` ativa a `VK_LAYER_KHRONOS_validation` (desligada por padrão) |
 | Validação | `tools/sim/events_check.py` — schema por tipo, `t` monotônico, exit 0/1 |
 
 ## 11. Tracy profiler (CPU zones) — VS-15
@@ -643,7 +643,8 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Estrutura de um mod de worldgen**: coloque arquivos `.slang` em `mods/<id>/worldgen/` importando `worldgen_api` e implementando `IBiomeGenerator` e/ou `IWorldPipeline`.
 - **Manifesto (`mod.json`)**: campos opcionais `worldgen.pipeline` e `worldgen.default_biome_generator` (ordem de carga no `vox-pack` define prioridade).
 - **Biomas (`biomes/*.json`)**: campos opcionais `generator` (`"mod:StructName"`) e `custom_params` (array numérico `f32` exposto via BDA em `BiomeDefinition.custom_params_address`).
-- **Cache**: `bin/cache/worldgen/worldgen_<hash>.spv` é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.
+- **Compilação**: um `slangc -O1` por ponto de entrada (`worldgen_columns_2d`, `generate_voxels`, `lod_generate`, `probe_worldgen_columns`), em paralelo (`VOX_SHADER_DEBUG=1` usa `-g2 -O0`).
+- **Cache**: `bin/cache/worldgen/worldgen_<hash>_<ponto de entrada>.spv`; só o que falta é compilado, e o conjunto é invalidado automaticamente quando mudam shaders base, módulos Slang dos mods ou versão do `slangc`.
 
 
 ## Voxels Stateful (`stateful-voxels-ecs`, `.vpack` V6)

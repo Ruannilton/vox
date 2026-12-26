@@ -554,6 +554,7 @@ def run_vox_replay(
     if pack_path is not None:
         cmd.extend(["--pack", str(pack_path)])
     cmd.extend(["--replay", str(replay_path)])
+    cmd.append("--validation")
     if exit_after_replay:
         cmd.append("--exit-after-replay")
     if no_record:

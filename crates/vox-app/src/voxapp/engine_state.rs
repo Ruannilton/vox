@@ -174,15 +174,19 @@ impl EngineState {
         cli: &CliOptions,
         event_loop: &ActiveEventLoop,
     ) -> Result<Arc<GpuContext>, Box<dyn std::error::Error>> {
-        let gpu =
-            match GpuContext::create(window, config.frames_in_flight, cli.disable_async_compute) {
-                Ok(context) => Arc::new(context),
-                Err(err) => {
-                    error!("Falha ao inicializar Vulkan 1.4: {}", err);
-                    event_loop.exit();
-                    return Err(err.into());
-                }
-            };
+        let gpu = match GpuContext::create(
+            window,
+            config.frames_in_flight,
+            cli.disable_async_compute,
+            cli.validation,
+        ) {
+            Ok(context) => Arc::new(context),
+            Err(err) => {
+                error!("Falha ao inicializar Vulkan 1.4: {}", err);
+                event_loop.exit();
+                return Err(err.into());
+            }
+        };
 
         vox_tracy::tracing_startup();
 

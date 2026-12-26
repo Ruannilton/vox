@@ -23,7 +23,7 @@ Reduzir o tempo de abertura depois de mudanças no worldgen (22,5 s de ligação
   - `WorldgenLinkOutput::spirv_modules`: SPIR-V de cada `WorldgenEntryPoint`, no lugar de `spirv_bytes`.
   - Cache: `bin/cache/worldgen/worldgen_<hash>_<ponto de entrada>.spv`; só o que faltar é compilado.
   - `CliOptions::validation: bool` (`--validation`) e parâmetro correspondente em `GpuContext::create`.
-  - `dehydrate_mobs_in_chunks(world, chunks)`: uma consulta para o lote.
+  - `MobChunkIndex`: mobs por chunk, montado com uma consulta quando o lote tem chunk descarregado e atualizado conforme o lote cria mobs.
 - **Invariantes e limites**:
   - O linker continua sendo executado na abertura, porque os mods trazem geradores Slang próprios.
   - `VOX_SHADER_DEBUG=1` continua usando `-g2 -O0`.

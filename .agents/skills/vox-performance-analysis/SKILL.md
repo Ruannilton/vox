@@ -38,7 +38,7 @@ Execute `vox perf` a partir da raiz do repositório; ele compila o que mudou e r
 
 Parâmetros úteis:
 - `-OutputName <nome>`: nome da captura (salva em `bin/debug/<VERSION_STRING>/tracy/<nome>.tracy`; padrão `perf_YYYYMMDD_HHMMSS.tracy`).
-- `-DisableValidation`: define `VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation` durante a captura para isolar custo real da GPU/CPU sem overhead da layer de validação.
+- `-DisableValidation`: a captura passa `--validation` ao `vox_tracy.exe` por padrão; com esta opção ela omite a flag e define `VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation`, para isolar o custo real da GPU/CPU sem a layer de validação.
 - `-BuildProfile dev|release`: perfil do Cargo (padrão `dev`).
 - `-ShaderDebug`: compila os shaders com `-g2 -O0`.
 - `-SkipBuild`: reutiliza `bin/vox_tracy.exe` já compilado.

@@ -6,6 +6,7 @@ use ash::vk;
 use tracing::info;
 
 use crate::config::Config;
+use crate::slang_linker::{WorldgenEntryPoint, WorldgenLinkOutput};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_types::DESCRIPTOR_SET_BINDING_COUNT;
 use crate::vulkan::GpuContext;
@@ -20,12 +21,14 @@ pub(crate) fn init_pipelines_and_descriptors(
     config: &Config,
     swapchain_format: vk::Format,
     shader_dir: &Path,
-    worldgen_spirv_bytes: &[u8],
+    linked_worldgen: &WorldgenLinkOutput,
     voxel_gpu: &mut VoxelGpu,
 ) -> ash::prelude::VkResult<()> {
     voxel_gpu.shader_module = load_shader_module(&gpu.device, &shader_dir.join("voxel.spv"))?;
-    voxel_gpu.worldgen_shader_module =
-        create_shader_module_from_bytes(&gpu.device, worldgen_spirv_bytes)?;
+    for entry_point in WorldgenEntryPoint::ALL {
+        voxel_gpu.worldgen_shader_modules[entry_point as usize] =
+            create_shader_module_from_bytes(&gpu.device, linked_worldgen.spirv(entry_point))?;
+    }
     voxel_gpu.edit_shader_module = load_shader_module(&gpu.device, &shader_dir.join("edit.spv"))?;
     voxel_gpu.render_shader_module =
         load_shader_module(&gpu.device, &shader_dir.join("render.spv"))?;
@@ -35,14 +38,17 @@ pub(crate) fn init_pipelines_and_descriptors(
 
     voxel_gpu.worldgen_columns_pipeline = create_compute_pipeline(
         gpu,
-        voxel_gpu.worldgen_shader_module,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::Columns2d as usize],
         c"worldgen_columns_2d",
     )?;
-    voxel_gpu.generation_pipeline =
-        create_compute_pipeline(gpu, voxel_gpu.worldgen_shader_module, c"generate_voxels")?;
+    voxel_gpu.generation_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::GenerateVoxels as usize],
+        c"generate_voxels",
+    )?;
     voxel_gpu.worldgen_probe_pipeline = create_compute_pipeline(
         gpu,
-        voxel_gpu.worldgen_shader_module,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::ProbeColumns as usize],
         c"probe_worldgen_columns",
     )?;
     voxel_gpu.packing_pipeline =
@@ -91,8 +97,11 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"finalize_heavy_queue_p2",
     )?;
 
-    voxel_gpu.lod_generate_pipeline =
-        create_compute_pipeline(gpu, voxel_gpu.worldgen_shader_module, c"lod_generate")?;
+    voxel_gpu.lod_generate_pipeline = create_compute_pipeline(
+        gpu,
+        voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::LodGenerate as usize],
+        c"lod_generate",
+    )?;
     voxel_gpu.coarse_stamp_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.lod_shader_module, c"lod_stamp_cells")?;
     voxel_gpu.coarse_build_queue_pipeline =
