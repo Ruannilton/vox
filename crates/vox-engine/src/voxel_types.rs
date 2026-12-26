@@ -799,6 +799,7 @@ mod tests {
         assert_eq!(offset_of!(BlockDefinition, albedo_faces), 12);
         assert_eq!(offset_of!(BlockDefinition, emitter_def_index), 40);
         assert_eq!(offset_of!(BlockDefinition, emission_color), 48);
+        assert_eq!(offset_of!(BlockDefinition, volume_absorption), 68);
         assert_eq!(size_of::<LightEmitterDefinition>(), 80);
         assert_eq!(size_of::<LightInstance>(), 64);
         assert_eq!(size_of::<MeshTemplate>(), 32);

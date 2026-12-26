@@ -341,6 +341,7 @@ void shade_translucent_surface(
     float3 normal,
     float3 albedo,
     float base_alpha,
+    float thickness,
     float roughness,
     float metallic,
     uint block_id,
@@ -354,8 +355,11 @@ void shade_translucent_surface(
     float fresnel_grazing = pbr_fresnel_schlick(ndotv, float3(0.04)).r;
     out_effective_alpha = saturate(base_alpha + fresnel_grazing * (1.0 - base_alpha));
 
+    float depth_body_factor = translucent_depth_body_factor(thickness);
+    float3 body_albedo = albedo * depth_body_factor;
+
     if ((render_flags & RENDER_FLAG_LIT) == 0u) {
-        out_color = min(albedo + emission, float3(32.0));
+        out_color = min(body_albedo + emission, float3(32.0));
         return;
     }
 
@@ -380,7 +384,7 @@ void shade_translucent_surface(
         view_dir,
         sun_direction,
         light_globals.sun_color.rgb * (sun_visibility * 1.4),
-        albedo,
+        body_albedo,
         safe_roughness,
         safe_metallic,
         f0);
@@ -410,7 +414,7 @@ void shade_translucent_surface(
     }
     float3 fresnel_ibl = pbr_fresnel_schlick_roughness(ndotv, f0, safe_roughness);
     float3 kd_ibl = (1.0 - fresnel_ibl) * (1.0 - safe_metallic);
-    float3 ambient_diffuse = kd_ibl * albedo * (indirect_ambient + block_light);
+    float3 ambient_diffuse = kd_ibl * body_albedo * (indirect_ambient + block_light);
     float3 reflect_dir = reflect(-view_dir, normal);
     float3 sky_environment = pbr_sky_environment_reflection(
         reflect_dir,
@@ -428,7 +432,7 @@ void shade_translucent_surface(
             world_position,
             normal,
             view_dir,
-            albedo,
+            body_albedo,
             safe_roughness,
             safe_metallic,
             f0,

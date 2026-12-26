@@ -19,7 +19,7 @@ smallvec = "1"
 syn.workspace = true
 glam.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 bytemuck.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -1,5 +1,6 @@
 pub mod bbmodel;
 pub mod format;
+pub mod hydrology;
 pub mod noise_graph;
 pub mod types;
 pub mod vegetation;

@@ -333,6 +333,13 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			base_opacity = clamp(f32(opacity_num), 0.0, 1.0)
 		}
 
+		volume_absorption: f32 = 0.0
+		if absorption_val, has_absorption := fields["absorption"]; has_absorption {
+			absorption_num, ok_absorption := json_number(absorption_val)
+			if !ok_absorption do fatal("{}: 'absorption' deve ser numero", context_label)
+			volume_absorption = clamp(f32(absorption_num), 0.0, 16.0)
+		}
+
 		block_registry[block_id] = vpack.BlockDefinition {
 			mesh_template_index = template_index,
 			pbr_texture_index   = 0,
@@ -343,6 +350,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 			emission_color      = emission_color,
 			base_roughness      = base_roughness,
 			base_metallic       = base_metallic,
+			volume_absorption   = volume_absorption,
 		}
 		block_names[block_id] = strings.clone(block_entry.canonical_name)
 

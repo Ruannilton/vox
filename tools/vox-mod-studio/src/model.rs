@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vox_vpack::vmod::{has_wasm_magic, is_valid_mod_id};
+use vox_vpack::vmod::{VmodEntryKind, has_wasm_magic, is_valid_mod_id};
 use vox_vpack::{
     BIOME_DEFAULT_DISTORTION, BIOME_DEFAULT_HUMIDITY_FREQUENCY, BIOME_DEFAULT_SEED,
     BIOME_DEFAULT_SUBSURFACE_DEPTH, BIOME_DEFAULT_TEMPERATURE_FREQUENCY,
@@ -13,10 +13,41 @@ use vox_vpack::{
     PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
+use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
+use crate::vegetation_model::VegetationAsset;
+use crate::vegetation_rules::validate_vegetation;
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
+
+const STATIC_STRUCTURE_FIELDS: [&str; 12] = [
+    "name",
+    "kind",
+    "handler",
+    "random_yaw",
+    "size",
+    "anchor_offset",
+    "events",
+    "tick_interval_ms",
+    "components",
+    "palette",
+    "layers_y",
+    "voxels",
+];
+const PROCEDURAL_STRUCTURE_FIELDS: [&str; 11] = [
+    "name",
+    "kind",
+    "handler",
+    "random_yaw",
+    "events",
+    "tick_interval_ms",
+    "components",
+    "max_extents",
+    "anchor_offset",
+    "palette",
+    "params",
+];
 
 pub const STRUCTURE_EVENTS: [&str; 4] = ["on_spawn", "on_broken", "on_replaced", "on_tick"];
 
@@ -78,7 +109,9 @@ pub struct ModManifest {
     pub id: String,
     pub name: String,
     pub version: String,
+    #[serde(default)]
     pub dependencies: Vec<String>,
+    #[serde(default)]
     pub block_order: Vec<String>,
     pub worldgen: Option<WorldgenConfig>,
 }
@@ -402,6 +435,7 @@ pub struct BlockAsset {
     pub roughness: f32,
     pub metallic: f32,
     pub opacity: f32,
+    pub absorption: f32,
     pub emission: [f32; 3],
     pub physics: BlockPhysicsSpec,
     pub light: Option<BlockLightSpec>,
@@ -432,6 +466,7 @@ impl BlockAsset {
             roughness: 0.85,
             metallic: 0.0,
             opacity: 1.0,
+            absorption: 0.0,
             emission: [0.0, 0.0, 0.0],
             physics: BlockPhysicsSpec::default(),
             light: None,
@@ -514,6 +549,9 @@ impl BlockAsset {
         }
         if (self.opacity - 1.0).abs() > 1e-4 {
             object.insert("opacity".to_string(), json!(self.opacity));
+        }
+        if self.absorption > 1e-4 {
+            object.insert("absorption".to_string(), json!(self.absorption));
         }
         if !self.tags.is_empty() {
             object.insert("tags".to_string(), json!(self.tags));
@@ -785,6 +823,11 @@ impl BlockAsset {
             .and_then(Value::as_f64)
             .map(|value| (value as f32).clamp(0.0, 1.0))
             .unwrap_or(1.0);
+        let absorption = obj
+            .get("absorption")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.0, 16.0))
+            .unwrap_or(0.0);
         let emission = parse_vec3_opt(obj.get("emission")).unwrap_or([0.0, 0.0, 0.0]);
 
         let mut physics = BlockPhysicsSpec {
@@ -1038,6 +1081,7 @@ impl BlockAsset {
             roughness,
             metallic,
             opacity,
+            absorption,
             emission,
             physics,
             light,
@@ -1453,6 +1497,7 @@ pub struct StaticStructureAsset {
     pub serialization_mode: StructureSerializationMode,
     pub voxels: Vec<Option<String>>,
     pub custom_components: BTreeMap<String, Value>,
+    pub other_fields: Map<String, Value>,
 }
 
 impl StaticStructureAsset {
@@ -1474,6 +1519,7 @@ impl StaticStructureAsset {
             serialization_mode: StructureSerializationMode::LayersY,
             voxels: vec![None; total],
             custom_components: BTreeMap::new(),
+            other_fields: Map::new(),
         }
     }
 
@@ -1541,7 +1587,7 @@ impl StaticStructureAsset {
     }
 
     pub fn to_json_value(&self) -> Value {
-        let mut obj = Map::new();
+        let mut obj = self.other_fields.clone();
         obj.insert("name".to_string(), json!(self.name));
         obj.insert("kind".to_string(), json!("static"));
         if let Some(handler) = self
@@ -1672,6 +1718,12 @@ impl StaticStructureAsset {
         }
 
         let mut asset = Self::default_new(name, size);
+        asset.other_fields = unknown_fields(obj, &STATIC_STRUCTURE_FIELDS);
+        asset.custom_components = obj
+            .get("components")
+            .and_then(Value::as_object)
+            .map(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
         asset.handler = handler;
         asset.anchor_offset = anchor_offset;
         asset.random_yaw = random_yaw;
@@ -1823,6 +1875,7 @@ pub struct ProceduralStructureAsset {
     pub palette: BTreeMap<String, String>,
     pub params: BTreeMap<String, f32>,
     pub custom_components: BTreeMap<String, Value>,
+    pub other_fields: Map<String, Value>,
 }
 
 impl ProceduralStructureAsset {
@@ -1842,11 +1895,12 @@ impl ProceduralStructureAsset {
             palette,
             params,
             custom_components: BTreeMap::new(),
+            other_fields: Map::new(),
         }
     }
 
     pub fn to_json_value(&self) -> Value {
-        let mut obj = Map::new();
+        let mut obj = self.other_fields.clone();
         obj.insert("name".to_string(), json!(self.name));
         obj.insert("kind".to_string(), json!("procedural"));
         obj.insert("handler".to_string(), json!(self.handler));
@@ -1949,6 +2003,7 @@ impl ProceduralStructureAsset {
             palette,
             params,
             custom_components,
+            other_fields: unknown_fields(obj, &PROCEDURAL_STRUCTURE_FIELDS),
         })
     }
 }
@@ -1966,6 +2021,20 @@ pub struct WorldgenGraphAsset {
     pub name: String,
     pub document: NoiseGraphDocument,
     pub dirty: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PassthroughFile {
+    pub kind: VmodEntryKind,
+    pub relative_path: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DependencyAssets {
+    pub available: BTreeSet<String>,
+    pub textures: BTreeMap<String, TextureAsset>,
+    pub vmeshes: BTreeMap<String, MeshAsset>,
 }
 
 #[derive(Clone, Debug)]
@@ -1991,8 +2060,11 @@ pub struct ModProject {
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
     pub raw_fluids: Vec<RawJsonFile>,
-    pub raw_vegetation: Vec<RawJsonFile>,
+    pub(crate) vegetation: Vec<VegetationAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
+    pub passthrough_files: Vec<PassthroughFile>,
+    pub dependency_assets: DependencyAssets,
+    pub(crate) disk_index: DiskIndex,
     pub textures: BTreeMap<String, TextureAsset>,
     pub vmeshes: BTreeMap<String, MeshAsset>,
     pub dirty: bool,
@@ -2152,8 +2224,11 @@ impl ModProject {
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
             raw_fluids: Vec::new(),
-            raw_vegetation: Vec::new(),
+            vegetation: Vec::new(),
             raw_json_meshes: Vec::new(),
+            passthrough_files: Vec::new(),
+            dependency_assets: DependencyAssets::default(),
+            disk_index: DiskIndex::default(),
             textures,
             vmeshes: BTreeMap::new(),
             dirty: false,
@@ -2209,10 +2284,61 @@ impl ModProject {
         self.blocks.iter().find(|b| b.name == stripped)
     }
 
+    pub fn find_texture(&self, reference: &str) -> Option<&TextureAsset> {
+        match reference.split_once(':') {
+            Some((namespace, name)) if namespace != self.manifest.id => {
+                let short = name
+                    .trim_start_matches("textures/")
+                    .trim_end_matches(".png");
+                self.dependency_assets
+                    .textures
+                    .get(&format!("{namespace}:{short}"))
+            }
+            qualified => {
+                let name = qualified.map_or(reference, |(_, name)| name);
+                self.textures.get(name).or_else(|| {
+                    self.textures.get(
+                        name.trim_start_matches("textures/")
+                            .trim_end_matches(".png"),
+                    )
+                })
+            }
+        }
+    }
+
+    pub fn find_mesh(&self, reference: &str) -> Option<&MeshAsset> {
+        let (namespace, name) = match reference.split_once(':') {
+            Some((namespace, name)) => (Some(namespace), name),
+            None => (None, reference),
+        };
+        let path = if name.ends_with(".vmesh") {
+            name.to_string()
+        } else {
+            format!("meshes/{name}.vmesh")
+        };
+        match namespace {
+            Some(namespace) if namespace != self.manifest.id => self
+                .dependency_assets
+                .vmeshes
+                .get(&format!("{namespace}:{path}")),
+            _ => self.vmeshes.get(&path),
+        }
+    }
+
+    fn is_unverifiable_reference(&self, reference: &str) -> bool {
+        reference.split_once(':').is_some_and(|(namespace, _)| {
+            self.manifest
+                .dependencies
+                .iter()
+                .any(|dependency| dependency == namespace)
+                && !self.dependency_assets.available.contains(namespace)
+        })
+    }
+
     pub fn block_preview_color(&self, block_name: &str) -> [f32; 4] {
         if let Some(block) = self.find_block(block_name) {
             let tex_name = block.texture.primary_name();
-            if let Some(tex) = self.textures.get(tex_name) {
+            if let Some(tex) = self.find_texture(tex_name) {
                 return tex.average_rgba;
             }
         }
@@ -2292,21 +2418,13 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
             });
         }
         if let BlockMeshSpec::Vmesh(path) = &block.mesh
-            && !project.vmeshes.contains_key(path)
+            && project.find_mesh(path).is_none()
         {
-            issues.push(ValidationIssue {
-                severity: ValidationSeverity::Error,
-                scope: format!("block:{}", block.name),
-                message: format!("malha '{}' nao encontrada no mod", path),
-            });
+            issues.push(missing_resource_issue(project, block, "malha", path));
         }
         for face_tex in block.texture.face_textures() {
-            if !face_tex.is_empty() && !project.textures.contains_key(face_tex) {
-                issues.push(ValidationIssue {
-                    severity: ValidationSeverity::Error,
-                    scope: format!("block:{}", block.name),
-                    message: format!("textura '{}' nao encontrada no mod", face_tex),
-                });
+            if !face_tex.is_empty() && project.find_texture(face_tex).is_none() {
+                issues.push(missing_resource_issue(project, block, "textura", face_tex));
             }
         }
     }
@@ -2698,6 +2816,7 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         }
     }
 
+    issues.extend(validate_vegetation(project));
     issues
 }
 
@@ -2832,6 +2951,40 @@ fn parse_vec3_opt(value: Option<&Value>) -> Option<[f32; 3]> {
         arr[1].as_f64()? as f32,
         arr[2].as_f64()? as f32,
     ])
+}
+
+fn missing_resource_issue(
+    project: &ModProject,
+    block: &BlockAsset,
+    resource: &str,
+    reference: &str,
+) -> ValidationIssue {
+    let (severity, message) = if project.is_unverifiable_reference(reference) {
+        (
+            ValidationSeverity::Warning,
+            format!(
+                "{resource} '{reference}' nao conferida: a dependencia nao esta ao lado do mod"
+            ),
+        )
+    } else {
+        (
+            ValidationSeverity::Error,
+            format!("{resource} '{reference}' nao encontrada no mod nem nas dependencias"),
+        )
+    };
+    ValidationIssue {
+        severity,
+        scope: format!("block:{}", block.name),
+        message,
+    }
+}
+
+fn unknown_fields(object: &Map<String, Value>, known_fields: &[&str]) -> Map<String, Value> {
+    object
+        .iter()
+        .filter(|(key, _)| !known_fields.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 fn parse_uvec3(value: Option<&Value>) -> Option<[u32; 3]> {

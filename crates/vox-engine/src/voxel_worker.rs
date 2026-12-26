@@ -1611,15 +1611,20 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     {
         let mut mirror = shared.mirror.write();
         for (chunk, world_voxel, block_id) in staged_vegetation {
+            let was_solid = mirror
+                .voxel_get(world_voxel)
+                .is_some_and(|sample| sample.solid);
             mirror.journal_apply(chunk, world_voxel, block_id, &shared.solid_table);
             let is_solid = shared
                 .solid_table
                 .get(block_id as usize)
                 .copied()
                 .unwrap_or(false);
-            shared
-                .fluid_bridge
-                .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+            if is_solid != was_solid {
+                shared
+                    .fluid_bridge
+                    .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+            }
         }
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {

@@ -113,10 +113,14 @@ impl Camera {
     }
 
     pub fn look_at(&mut self, target_position: Vec3) {
-        self.target = target_position;
-        self.direction = (self.target - self.position).normalize();
-        self.right = self.direction.cross(Vec3::Y).normalize();
-        self.up = self.right.cross(self.direction);
+        let Some(direction) = (target_position - self.position).try_normalize() else {
+            return;
+        };
+        self.rotation.x = direction.y.clamp(-1.0, 1.0).asin().to_degrees();
+        if direction.x != 0.0 || direction.z != 0.0 {
+            self.rotation.y = direction.z.atan2(direction.x).to_degrees();
+        }
+        self.rotate(Vec3::ZERO);
     }
 }
 
@@ -196,5 +200,35 @@ mod tests {
 
         camera.rotate(Vec3::new(0.0, 10.0, 0.0));
         assert!(camera.direction.x > 0.0);
+    }
+
+    #[test]
+    fn test_look_at_updates_rotation_and_survives_rotate() {
+        let config = Config::default();
+        let mut camera = Camera::create(
+            Vec3::new(0.0, 40.0, 0.0),
+            Vec3::new(0.0, -90.0, 0.0),
+            45.0,
+            1280,
+            720,
+            &config,
+        );
+
+        camera.look_at(Vec3::new(10.0, 40.0, 10.0));
+        assert!(camera.rotation.x.abs() < 1e-4);
+        assert!((camera.rotation.y - 45.0).abs() < 1e-4);
+
+        let direction = camera.direction;
+        camera.rotate(Vec3::ZERO);
+        assert!((camera.direction - direction).length() < 1e-4);
+
+        camera.look_at(Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(camera.rotation.x, -89.0);
+        assert!((camera.rotation.y - 45.0).abs() < 1e-4);
+        assert!(camera.right.is_finite());
+
+        let rotation = camera.rotation;
+        camera.look_at(camera.position);
+        assert_eq!(camera.rotation, rotation);
     }
 }
