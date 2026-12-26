@@ -435,6 +435,7 @@ pub struct BlockAsset {
     pub roughness: f32,
     pub metallic: f32,
     pub opacity: f32,
+    pub absorption: f32,
     pub emission: [f32; 3],
     pub physics: BlockPhysicsSpec,
     pub light: Option<BlockLightSpec>,
@@ -465,6 +466,7 @@ impl BlockAsset {
             roughness: 0.85,
             metallic: 0.0,
             opacity: 1.0,
+            absorption: 0.0,
             emission: [0.0, 0.0, 0.0],
             physics: BlockPhysicsSpec::default(),
             light: None,
@@ -547,6 +549,9 @@ impl BlockAsset {
         }
         if (self.opacity - 1.0).abs() > 1e-4 {
             object.insert("opacity".to_string(), json!(self.opacity));
+        }
+        if self.absorption > 1e-4 {
+            object.insert("absorption".to_string(), json!(self.absorption));
         }
         if !self.tags.is_empty() {
             object.insert("tags".to_string(), json!(self.tags));
@@ -818,6 +823,11 @@ impl BlockAsset {
             .and_then(Value::as_f64)
             .map(|value| (value as f32).clamp(0.0, 1.0))
             .unwrap_or(1.0);
+        let absorption = obj
+            .get("absorption")
+            .and_then(Value::as_f64)
+            .map(|value| (value as f32).clamp(0.0, 16.0))
+            .unwrap_or(0.0);
         let emission = parse_vec3_opt(obj.get("emission")).unwrap_or([0.0, 0.0, 0.0]);
 
         let mut physics = BlockPhysicsSpec {
@@ -1071,6 +1081,7 @@ impl BlockAsset {
             roughness,
             metallic,
             opacity,
+            absorption,
             emission,
             physics,
             light,
