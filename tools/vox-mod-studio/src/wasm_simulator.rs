@@ -500,6 +500,11 @@ pub fn build_structure_table(project: &ModProject) -> SimStructureTable {
         name_to_id.insert(format!("{}:{}", project.manifest.id, structure.name), next_id);
         next_id += 1;
     }
+    for area in &project.wfc_structures {
+        name_to_id.insert(area.name.clone(), next_id);
+        name_to_id.insert(format!("{}:{}", project.manifest.id, area.name), next_id);
+        next_id += 1;
+    }
     SimStructureTable { name_to_id }
 }
 

@@ -352,7 +352,8 @@ pub fn render_manifest_tab(
                             .child(info_row(
                                 "Estruturas",
                                 &(app.project.static_structures.len()
-                                    + app.project.procedural_structures.len())
+                                    + app.project.procedural_structures.len()
+                                    + app.project.wfc_structures.len())
                                 .to_string(),
                                 mono.clone(),
                             ))

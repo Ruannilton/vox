@@ -1,0 +1,84 @@
+{
+  "name": "masmorra_cruzamento",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks"
+  },
+  "layers_y": [
+    [
+      "BBBKKBBB",
+      "BBBKKBBB",
+      "BBBKKCBB",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "BBBKKBBB",
+      "BBBKKBBB",
+      "BBBKKBCB"
+    ],
+    [
+      "BBM..BBB",
+      "BMB..MBB",
+      "BCB..CBC",
+      "........",
+      "........",
+      "CBB..BBB",
+      "BBB..CBM",
+      "BMB..BCC"
+    ],
+    [
+      "BBM..BBB",
+      "BBB..BBB",
+      "BBC..BBC",
+      "........",
+      "........",
+      "BBB..BBB",
+      "BBB..BMB",
+      "BBB..BBB"
+    ],
+    [
+      "BMM..CBM",
+      "BBB..BMB",
+      "BBB..BBB",
+      "........",
+      "........",
+      "MBM..MBM",
+      "MMB..MCB",
+      "BBB..BBB"
+    ],
+    [
+      "BBBBBCCB",
+      "BBBMMBMB",
+      "CBBBBCBM",
+      "BBMMBBBM",
+      "BBBBBBMB",
+      "BBMCBBBB",
+      "BBBBMCMM",
+      "BMBBBBBB"
+    ],
+    [
+      "BBBBBCBB",
+      "BMBCMMBB",
+      "CBBBBBBB",
+      "BCBBBBBB",
+      "BBBCBCCB",
+      "BBMMCBMM",
+      "BBBBMCCM",
+      "MBBBCBBB"
+    ]
+  ]
+}

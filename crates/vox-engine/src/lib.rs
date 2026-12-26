@@ -28,6 +28,7 @@ pub mod render_graph_bridge;
 pub mod slang_linker;
 pub mod spatial_index;
 pub mod stateful_voxel;
+pub(crate) mod structure_wfc;
 pub mod telemetry;
 pub mod texture_mips;
 pub mod tick_schedule;

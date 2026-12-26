@@ -66,6 +66,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - **Paridade CPU**: `MultiblockRegistry` avalia colunas de célula diretamente via `worldgen_column_topographic_cpu` quando o pipeline usa grafos padrão (sem stall de fence), com fallback para `probe_worldgen_columns` em pipelines Slang customizados.
 - **`pack_chunk`** (dispatch `(N, 1, 1)`): 4 fases (ocupação/custo, coarse/prefixo, paleta com índice `rank + 1` mantendo slot `0` = AR e até `255` sólidos, planos e subdivisão de bricks em `1`/`2`/`4` grupos). Excedentes recebem `CHUNK_FLAG_PALETTE_OVERFLOW` (chunk somente-leitura) + `SpecialVoxelRecord`.
 - **Multiblocos e Estruturas**: `MultiblockRegistry` em CPU, `worldgen_cpu` bit-exato ao Slang, Stamp Buffer unificado (`stamp_chunk_voxels` no full e `lod_stamp_cells` no coarse `8³`), ativação *any-chunk*, emissão de `WorldLifecycleEvent::Structure*` para o `EcsWorld` (`DynamicMessageBus`) em estruturas com `event_mask != 0`, rastreamento espacial `voxel_to_mb`, cache `pending_chunk_mutations` e desconexão via BFS-6 na `voxel_worker`.
+- **Áreas por Wave Function Collapse (`kind: "wfc"`, `.vpack` v12)**: `vox_vpack::wfc` monta uma grade de até `4096` peças (estruturas estáticas do mod) a partir de rótulos por face, com aritmética só inteira: a mesma semente dá o mesmo resultado no Mod Studio e na engine. `structure_wfc.rs` gera a área na `voxel_worker` (zonas Tracy `wfc_generate_area`, `wfc_sample_ground`, `wfc_solve` e `wfc_build_blueprint`) e a entrega ao Stamp Buffer. Áreas de até `32` voxels em `x`/`z` usam a célula de `16`; as maiores (até `128 × 64 × 128`) usam regiões de `256 × 256`, `chance_per_mille` por região, e suprimem estruturas pequenas ancoradas dentro delas. Peças com `terrain: buried` ou `surface` só entram onde a altura do terreno permite; sem espaço para os mínimos, a área não nasce. O buffer de stamps comporta `32³` edições por chunk do lote.
 
 ---
 
@@ -122,7 +123,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - `VoxelColliderCache`: extração bitwise de *surface voxels* de `MirrorChunkPage.solid` → `ColliderBuilder::voxels` por chunk (sem *ghost collisions*), rebuild por `edit_seq` sob orçamento de `4` chunks/frame, remoção no unload do mirror.
   - Guarda `FrozenInUnknownChunk`: corpos congelam e requisitam chunks à `voxel_worker` quando sua AABB intersecta chunks não materializados ou sem colisor pronto.
 - **Jogador e Gameplay**:
-  - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
+  - `KinematicCharacterController` (`PLAYER_SIZE = [0.6, 2.0, 0.6]`, `PLAYER_EYE_HEIGHT = 2.0`, `autostep 1.05 / 0.25`, com nova tentativa a `0.1` quando bloqueado, `snap_to_ground 0.5`, wall sliding, gravidade `-24.0 u/s²`, pulo `1.5` voxels).
   - Mira, seleção, colocação e remoção de blocos usam raycast 3D DDA tri-state (`physics_raycast_with_mirror`, `hittable` vs `blocking`, retorno `Hit`/`Miss`/`Unknown`).
 - **Mobs — Etapa 1 Comportamental (`mob-ai-core`, `mob.rs`, `mob_nav.rs`, `mob_ai.rs`)**:
   - `MirrorManager` compartilhado via `Arc<parking_lot::RwLock<MirrorManager>>` permitindo leituras concorrentes.

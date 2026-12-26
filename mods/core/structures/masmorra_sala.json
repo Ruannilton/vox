@@ -1,0 +1,86 @@
+{
+  "name": "masmorra_sala",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "D": "chiseled_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks",
+    "T": "tocha"
+  },
+  "layers_y": [
+    [
+      "CBBKKBBB",
+      "BKKKKKKB",
+      "BKKKKKKB",
+      "KKKKKKKK",
+      "KKKKKKKK",
+      "BKKKKKKB",
+      "MKKKKKKB",
+      "BBBKKCCB"
+    ],
+    [
+      "BBB..BCB",
+      "BDT...DB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "CD...TDB",
+      "BBB..BCB"
+    ],
+    [
+      "CBC..BBB",
+      "BD....DB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "BD....DB",
+      "BBB..MBM"
+    ],
+    [
+      "BCM..BBB",
+      "BD....DB",
+      "B......B",
+      "........",
+      "........",
+      "B......B",
+      "MD....DM",
+      "CCC..BBB"
+    ],
+    [
+      "CBBBBBBC",
+      "BD....DM",
+      "B......B",
+      "B......B",
+      "M......B",
+      "B......B",
+      "BD....DB",
+      "BBBBBBBB"
+    ],
+    [
+      "CBBMBBBB",
+      "BBBBBBBC",
+      "MBMBBBBM",
+      "CCBBBBBB",
+      "BBMBBBBB",
+      "BMBBBBBB",
+      "BBBBBBBB",
+      "MBBBBBMC"
+    ]
+  ]
+}

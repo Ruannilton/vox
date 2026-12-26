@@ -14,6 +14,7 @@ use crate::model::{
     StaticStructureAsset, SystemSchemaAsset, TextureAsset, WorldgenGraphAsset, WorldgenScriptAsset,
     compute_average_rgba,
 };
+use crate::wfc_structure::WfcStructureAsset;
 
 #[derive(Debug, Error)]
 pub enum StudioIoError {
@@ -42,6 +43,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         biomes: Vec::new(),
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
+        wfc_structures: Vec::new(),
         scripts: Vec::new(),
         ecs_scripts: Vec::new(),
         ecs_components: Vec::new(),
@@ -121,6 +123,10 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
             let structure = ProceduralStructureAsset::from_json_value(&value)
                 .map_err(StudioIoError::Message)?;
             project.procedural_structures.push(structure);
+        } else if kind == "wfc" {
+            let area =
+                WfcStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+            project.wfc_structures.push(area);
         } else {
             project.raw_other_structures.push(RawJsonFile {
                 relative_path: rel,
@@ -374,6 +380,10 @@ pub fn save_mod_directory(project: &ModProject, root: &Path) -> Result<(), Studi
         let bytes = serde_json::to_vec_pretty(&structure.to_json_value()).unwrap_or_default();
         structure_files.push((format!("structures/{}.json", structure.name), bytes));
     }
+    for area in &project.wfc_structures {
+        let bytes = serde_json::to_vec_pretty(&area.to_json_value()).unwrap_or_default();
+        structure_files.push((format!("structures/{}.json", area.name), bytes));
+    }
     for raw in &project.raw_other_structures {
         structure_files.push((raw.relative_path.clone(), raw.content.as_bytes().to_vec()));
     }
@@ -580,6 +590,15 @@ pub fn save_single_procedural_structure_file(
     write_single_file(&path, &bytes)
 }
 
+pub fn save_single_wfc_structure_file(
+    root: &Path,
+    area: &WfcStructureAsset,
+) -> Result<(), StudioIoError> {
+    let bytes = serde_json::to_vec_pretty(&area.to_json_value())?;
+    let path = root.join("structures").join(format!("{}.json", area.name));
+    write_single_file(&path, &bytes)
+}
+
 pub fn save_single_mob_file(root: &Path, name: &str, json: &str) -> Result<(), StudioIoError> {
     let path = root.join("mobs").join(format!("{name}.json"));
     write_single_file(&path, json.as_bytes())
@@ -674,6 +693,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         biomes: Vec::new(),
         static_structures: Vec::new(),
         procedural_structures: Vec::new(),
+        wfc_structures: Vec::new(),
         scripts: Vec::new(),
         ecs_scripts: Vec::new(),
         ecs_components: Vec::new(),
@@ -782,6 +802,10 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
                     let structure = ProceduralStructureAsset::from_json_value(&value)
                         .map_err(StudioIoError::Message)?;
                     project.procedural_structures.push(structure);
+                } else if kind == "wfc" {
+                    let area =
+                        WfcStructureAsset::from_json_value(&value).map_err(StudioIoError::Message)?;
+                    project.wfc_structures.push(area);
                 } else {
                     project.raw_other_structures.push(RawJsonFile {
                         relative_path: entry.path,
@@ -985,6 +1009,14 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
         owned_entries.push((
             VmodEntryKind::StructureJson,
             format!("structures/{}.json", structure.name),
+            bytes,
+        ));
+    }
+    for area in &project.wfc_structures {
+        let bytes = serde_json::to_vec_pretty(&area.to_json_value())?;
+        owned_entries.push((
+            VmodEntryKind::StructureJson,
+            format!("structures/{}.json", area.name),
             bytes,
         ));
     }
@@ -1414,6 +1446,8 @@ mod tests {
             reloaded.static_structures.len(),
             project.static_structures.len()
         );
+        assert_eq!(reloaded.wfc_structures, project.wfc_structures);
+        assert!(!project.wfc_structures.is_empty());
         assert_eq!(reloaded.textures.len(), project.textures.len());
         assert_eq!(reloaded.vmeshes.len(), project.vmeshes.len());
         assert!(project.worldgen_scripts.len() >= 2);

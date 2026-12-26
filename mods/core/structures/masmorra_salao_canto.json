@@ -1,0 +1,85 @@
+{
+  "name": "masmorra_salao_canto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks",
+    "T": "tocha"
+  },
+  "layers_y": [
+    [
+      "BMBBBBCB",
+      "BKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKK",
+      "MKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKK"
+    ],
+    [
+      "MBCBMCCB",
+      "BT......",
+      "M.......",
+      "B.......",
+      "B.......",
+      "M.......",
+      "M.......",
+      "B......."
+    ],
+    [
+      "MBBBMCBB",
+      "M.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "B.......",
+      "C......."
+    ],
+    [
+      "BBBBBBBB",
+      "B.......",
+      "B.......",
+      "B.......",
+      "M.......",
+      "B.......",
+      "B.......",
+      "C......."
+    ],
+    [
+      "BBBBBBMB",
+      "B.......",
+      "B.......",
+      "M.......",
+      "B.......",
+      "B.......",
+      "M.......",
+      "B......."
+    ],
+    [
+      "BBBCBBBC",
+      "BMBBBBBB",
+      "CBBBBBBC",
+      "BCMMBBBB",
+      "BCBMBBCC",
+      "BBBBMMMB",
+      "BBBBMBBB",
+      "BMBMBMBM"
+    ]
+  ]
+}

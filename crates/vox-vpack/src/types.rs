@@ -102,7 +102,8 @@ pub const VPCK_VERSION_V7: u32 = 7;
 pub const VPCK_VERSION_V8: u32 = 8;
 pub const VPCK_VERSION_V9: u32 = 9;
 pub const VPCK_VERSION_V10: u32 = 10;
-pub const VPCK_VERSION: u32 = 11;
+pub const VPCK_VERSION_V11: u32 = 11;
+pub const VPCK_VERSION: u32 = 12;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -114,7 +115,8 @@ pub const VPACK_SECTION_COUNT_V7: usize = 35;
 pub const VPACK_SECTION_COUNT_V8: usize = 39;
 pub const VPACK_SECTION_COUNT_V9: usize = 40;
 pub const VPACK_SECTION_COUNT_V10: usize = 44;
-pub const VPACK_SECTION_COUNT: usize = 46;
+pub const VPACK_SECTION_COUNT_V11: usize = 46;
+pub const VPACK_SECTION_COUNT: usize = 47;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
@@ -124,7 +126,8 @@ pub const VPACK_HEADER_BYTES_V7: usize = 916;
 pub const VPACK_HEADER_BYTES_V8: usize = 996;
 pub const VPACK_HEADER_BYTES_V9: usize = 1016;
 pub const VPACK_HEADER_BYTES_V10: usize = 1096;
-pub const VPACK_HEADER_BYTES: usize = 1132;
+pub const VPACK_HEADER_BYTES_V11: usize = 1132;
+pub const VPACK_HEADER_BYTES: usize = 1152;
 
 pub const MAX_FLUID_ID: usize = 255;
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
@@ -167,10 +170,13 @@ pub fn default_water_fluid_definition() -> FluidDefinition {
 pub const STRUCTURE_CELL_SIZE: i32 = 16;
 pub const MAX_STRUCTURE_EXTENT_XZ: u32 = 32;
 pub const MAX_STRUCTURE_EXTENT_Y: u32 = 64;
+pub const MAX_WFC_EXTENT_XZ: u32 = 128;
+pub const MAX_WFC_EXTENT_Y: u32 = 64;
 pub const STRUCTURE_KEY_CAPACITY: usize = 56;
 
 pub const STRUCTURE_KIND_STATIC: u32 = 0;
 pub const STRUCTURE_KIND_PROCEDURAL: u32 = 1;
+pub const STRUCTURE_KIND_WFC: u32 = 2;
 
 pub const STRUCTURE_EVENT_NONE: u32 = 0;
 pub const STRUCTURE_EVENT_ON_SPAWN: u32 = 1 << 0;

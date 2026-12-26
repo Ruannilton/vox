@@ -1,0 +1,85 @@
+{
+  "name": "masmorra_escada_base",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "B": "stone_bricks",
+    "C": "cracked_stone_bricks",
+    "K": "cobblestone",
+    "M": "mossy_stone_bricks",
+    "T": "tocha"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "BKKKKKKB",
+      "BKKKKKKB",
+      "MKKKKKKK",
+      "BKKKKKKK",
+      "BKKKKKKB",
+      "CKKKKKKB",
+      "MBBBBBCB"
+    ],
+    [
+      "BMBBBCMB",
+      "B.KKKKKB",
+      "B.KKKKKB",
+      "B.......",
+      "M.......",
+      "M......B",
+      "BT.....M",
+      "BBBBMMCM"
+    ],
+    [
+      "CBBMCBMM",
+      "B.KKKK.M",
+      "M.KKKK.M",
+      "C.......",
+      "B.......",
+      "B......B",
+      "B......M",
+      "BMMBBBBB"
+    ],
+    [
+      "MMCBBBCM",
+      "B.KKK..B",
+      "B.KKK..B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......M",
+      "CMMBBCBM"
+    ],
+    [
+      "CBBBBBBB",
+      "B.KK...B",
+      "B.KK...B",
+      "B......M",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBCMCBBB"
+    ],
+    [
+      "BMBBBBMB",
+      "BBK....B",
+      "BCK....M",
+      "BBBMMBBB",
+      "BBBBBBBB",
+      "MBBBBBMC",
+      "CBBBCBBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

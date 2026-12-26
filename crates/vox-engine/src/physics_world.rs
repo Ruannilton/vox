@@ -20,6 +20,8 @@ pub const PHYSICS_GRAVITY_Y: f32 = -24.0;
 pub const PHYSICS_TERMINAL_VELOCITY_Y: f32 = -60.0;
 pub const VOXEL_COLLIDER_REBUILD_BUDGET_PER_FRAME: usize = 4;
 const CHUNK_SIZE_I32: i32 = 32;
+const FLOOR_SEAM_STEP_UP: f32 = 0.1;
+const BLOCKED_MOVEMENT_FRACTION: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterControllerConfig {
@@ -253,21 +255,6 @@ impl PhysicsWorld {
         exclude_collider: Option<ColliderHandle>,
         config: CharacterControllerConfig,
     ) -> CharacterMoveResult {
-        let mut controller = KinematicCharacterController::default();
-        controller.offset = CharacterLength::Absolute(0.01);
-        controller.autostep = Some(CharacterAutostep {
-            max_height: CharacterLength::Absolute(config.max_step_up),
-            min_width: CharacterLength::Absolute(config.min_step_width),
-            include_dynamic_bodies: false,
-        });
-        controller.snap_to_ground = if jumping_this_step {
-            None
-        } else {
-            Some(CharacterLength::Absolute(config.snap_to_ground))
-        };
-        controller.slide = true;
-        controller.up = Vector::Y;
-
         let filter = match exclude_collider {
             Some(handle) => QueryFilter::default().exclude_collider(handle),
             None => QueryFilter::default(),
@@ -275,17 +262,45 @@ impl PhysicsWorld {
         let queries = self.query_pipeline(filter);
         let shape = Cuboid::new(vec3_to_rapier(half_extents));
         let pose = translation_to_pose(center);
-        let movement = controller.move_shape(
-            delta_seconds,
-            &queries,
-            &shape,
-            &pose,
-            vec3_to_rapier(desired_translation),
-            |_| {},
-        );
-        CharacterMoveResult {
-            translation: rapier_to_vec3(movement.translation),
-            grounded: movement.grounded,
+        let move_with_step = |max_step_up: f32| {
+            let mut controller = KinematicCharacterController::default();
+            controller.offset = CharacterLength::Absolute(0.01);
+            controller.autostep = Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(max_step_up),
+                min_width: CharacterLength::Absolute(config.min_step_width),
+                include_dynamic_bodies: false,
+            });
+            controller.snap_to_ground =
+                (!jumping_this_step).then_some(CharacterLength::Absolute(config.snap_to_ground));
+            controller.slide = true;
+            controller.up = Vector::Y;
+            let movement = controller.move_shape(
+                delta_seconds,
+                &queries,
+                &shape,
+                &pose,
+                vec3_to_rapier(desired_translation),
+                |_| {},
+            );
+            CharacterMoveResult {
+                translation: rapier_to_vec3(movement.translation),
+                grounded: movement.grounded,
+            }
+        };
+
+        let full_step = move_with_step(config.max_step_up);
+        let desired_horizontal = Vec3::new(desired_translation.x, 0.0, desired_translation.z);
+        let progress = |result: &CharacterMoveResult| result.translation.dot(desired_horizontal);
+        let is_blocked =
+            progress(&full_step) < desired_horizontal.length_squared() * BLOCKED_MOVEMENT_FRACTION;
+        if !is_blocked || config.max_step_up <= FLOOR_SEAM_STEP_UP {
+            return full_step;
+        }
+        let seam_step = move_with_step(FLOOR_SEAM_STEP_UP);
+        if progress(&seam_step) > progress(&full_step) {
+            seam_step
+        } else {
+            full_step
         }
     }
 
@@ -584,6 +599,7 @@ pub(crate) fn on_remove_physics_handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::{PLAYER_HALF_WIDTH, PLAYER_SIZE};
     use crate::voxel_mirror::MirrorChunkPage;
 
     fn set_solid_voxel(page: &mut MirrorChunkPage, x: usize, y: usize, z: usize) {
@@ -781,6 +797,52 @@ mod tests {
             "expected player to autostep onto y=2 surface, got {}",
             center.y
         );
+    }
+
+    fn crossings_through_doorway(opening_height: usize) -> usize {
+        let mut wall_voxels = Vec::new();
+        for z in 0..16usize {
+            for y in 1..=6usize {
+                let is_opening = (4..6).contains(&z) && y <= opening_height;
+                if !is_opening {
+                    wall_voxels.push((8, y, z));
+                }
+            }
+        }
+        let physics_world = build_flat_floor_world(&wall_voxels);
+        let half_extents = Vec3::new(PLAYER_HALF_WIDTH, PLAYER_SIZE[1] * 0.5, PLAYER_HALF_WIDTH);
+        let dt = 1.0 / 60.0;
+        (0..16)
+            .filter(|&attempt| {
+                let mut center = Vec3::new(
+                    4.0 + attempt as f32 * 0.037,
+                    1.02 + half_extents.y,
+                    4.4 + attempt as f32 * 0.08,
+                );
+                let mut velocity_y = 0.0f32;
+                for _ in 0..180 {
+                    velocity_y += PHYSICS_GRAVITY_Y * dt;
+                    let result = physics_world.move_character_cuboid(
+                        dt,
+                        center,
+                        half_extents,
+                        Vec3::new(5.0 * dt, velocity_y * dt, 0.0),
+                        false,
+                        None,
+                    );
+                    center += result.translation;
+                    if result.grounded {
+                        velocity_y = 0.0;
+                    }
+                }
+                center.x > 10.0
+            })
+            .count()
+    }
+
+    #[test]
+    fn test_character_controller_crosses_low_doorways() {
+        assert_eq!([3, 4].map(crossings_through_doorway), [16, 16]);
     }
 
     #[test]

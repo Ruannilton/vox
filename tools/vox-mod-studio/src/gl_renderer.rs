@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
@@ -192,7 +192,7 @@ impl OrbitCamera {
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let view = Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y);
-        let proj = Mat4::perspective_rh_gl(self.fov_y_radians, aspect.max(0.1), 0.05, 400.0);
+        let proj = Mat4::perspective_rh_gl(self.fov_y_radians, aspect.max(0.1), 0.05, 640.0);
         proj * view
     }
 
@@ -213,6 +213,12 @@ struct BiomeChunkMeshCache {
     lines: Vec<GlLineVertex>,
 }
 
+#[derive(Default)]
+struct StructureMeshCache {
+    key: Option<(u64, Option<u32>)>,
+    batches: BTreeMap<Option<String>, Vec<GlMeshVertex>>,
+}
+
 pub struct GlSceneRenderer {
     context: OffscreenGlContext,
     mesh_program: glow::Program,
@@ -224,6 +230,7 @@ pub struct GlSceneRenderer {
     texture_handle: glow::Texture,
     biome_chunk_cache: BiomeChunkMeshCache,
     graph_chunk_cache: BiomeChunkMeshCache,
+    structure_mesh_cache: StructureMeshCache,
 }
 
 impl GlSceneRenderer {
@@ -296,6 +303,7 @@ impl GlSceneRenderer {
             texture_handle,
             biome_chunk_cache: BiomeChunkMeshCache::default(),
             graph_chunk_cache: BiomeChunkMeshCache::default(),
+            structure_mesh_cache: StructureMeshCache::default(),
         })
     }
 
@@ -524,6 +532,7 @@ impl GlSceneRenderer {
         hover_voxel: Option<[i32; 3]>,
         hover_place: Option<[i32; 3]>,
         box_preview: Option<([i32; 3], [i32; 3])>,
+        mesh_revision: Option<u64>,
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
@@ -577,12 +586,18 @@ impl GlSceneRenderer {
             );
         }
 
-        let batches = build_structure_textured_batches(structure, project, active_slice_y);
-        for (tex_name_opt, verts) in batches {
+        let mesh_key = mesh_revision.map(|revision| (revision, active_slice_y));
+        if mesh_key.is_none() || self.structure_mesh_cache.key != mesh_key {
+            self.structure_mesh_cache = StructureMeshCache {
+                key: mesh_key,
+                batches: build_structure_textured_batches(structure, project, active_slice_y),
+            };
+        }
+        for (tex_name_opt, verts) in &self.structure_mesh_cache.batches {
             let tex_asset = tex_name_opt
                 .as_deref()
                 .and_then(|name| project.textures.get(name));
-            self.draw_mesh(&verts, mvp, tex_asset, [0.0, 0.0, 0.0]);
+            self.draw_mesh(verts, mvp, tex_asset, [0.0, 0.0, 0.0]);
         }
 
         if let Some(v) = hover_voxel {
@@ -1309,6 +1324,7 @@ fn build_structure_textured_batches(
         ),
     ];
     let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    let mut known_blocks: HashMap<&str, (Option<&BlockAsset>, [f32; 4])> = HashMap::new();
 
     for y in 0..max_y {
         for z in 0..structure.size[2] {
@@ -1317,7 +1333,13 @@ fn build_structure_textured_batches(
                     continue;
                 };
                 let base = [x as f32, y as f32, z as f32];
-                let block_opt = project.find_block(block_name);
+                let (block_opt, fallback_color) =
+                    *known_blocks.entry(block_name).or_insert_with(|| {
+                        (
+                            project.find_block(block_name),
+                            project.block_preview_color(block_name),
+                        )
+                    });
 
                 if let Some(block) = block_opt
                     && let BlockMeshSpec::Vmesh(path) = &block.mesh
@@ -1341,7 +1363,6 @@ fn build_structure_textured_batches(
                 }
 
                 let face_textures = block_opt.map(|b| b.texture.face_textures());
-                let fallback_color = project.block_preview_color(block_name);
 
                 for (face_idx, &(neighbor, normal, corners)) in face_defs.iter().enumerate() {
                     let nx = x as i32 + neighbor[0];
@@ -1627,6 +1648,7 @@ mod tests {
                 &project.static_structures[0],
                 &project,
                 &struct_cam,
+                None,
                 None,
                 None,
                 None,

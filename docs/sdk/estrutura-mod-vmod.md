@@ -100,6 +100,23 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 ### `structures/*.json`
 - `kind: "static"`: `size: [x,y,z]` (máx. `[32, 64, 32]`), `palette`, e exatamente um entre `layers_y` ou `voxels`.
 - `kind: "procedural"`: `max_extents: [x,y,z]` (máx. `[32, 64, 32]`), `handler` (obrigatório), `palette`, `params`.
+- `kind: "wfc"`: monta masmorras, cidades e cenários encaixando peças (Wave Function Collapse). Área máxima `[128, 64, 128]` voxels.
+
+| Campo | Conteúdo |
+| --- | --- |
+| `piece_size`, `grid` | tamanho de cada peça em voxels e quantidade de peças por eixo; a área é o produto dos dois (máx. 4096 peças) |
+| `pieces[].structure` | estrutura estática do mod com exatamente `piece_size`; sem o campo, a posição fica livre e o terreno não muda |
+| `pieces[].faces` | um rótulo por lado (`east`, `west`, `up`, `down`, `south`, `north`); duas peças ficam vizinhas quando os lados que se tocam têm o mesmo rótulo |
+| `pieces[].weight`, `min_count`, `max_count`, `layers` | frequência, quantidades e andares permitidos (`[primeiro, último]`, a partir de 0) |
+| `pieces[].terrain` | `"free"` (padrão) ignora o relevo; `"buried"` só usa a peça onde ela cabe inteira abaixo do chão, com ao menos 1 voxel de cobertura; `"surface"` só onde o piso fica no nível do chão (diferença de até 1 voxel) e fora da água, como a entrada de uma masmorra |
+| `pieces[].allow_rotation` | usa a peça nas 4 rotações; exige `piece_size` com `x = z` |
+| `border` | lista de rótulos aceitos em cada lado da área; vazia aceita qualquer um |
+| `passages` | rótulos por onde se anda; partes sem ligação com a área principal são descartadas |
+| `oriented` | rótulos de `up`/`down` que só encaixam com a mesma rotação, como as metades de uma escada |
+| `carve_air` | `true` transforma em ar o espaço vazio das peças, para masmorras dentro do terreno |
+| `max_attempts` | tentativas antes de desistir da semente (1 a 64, padrão 16) |
+
+  No bioma, uma área com mais de 32 voxels em `x` ou `z` é sorteada uma vez por região de `256 × 256` blocos: `chance_per_mille` vale por região, não por célula de 16. Exemplo completo em `mods/core/structures/masmorra.json`.
 - Comuns: `anchor_offset`, `random_yaw`, `events` (`on_spawn`, `on_broken`, `on_replaced`, `on_tick` com `tick_interval_ms > 0`).
 
 ### `mobs/*.json`
