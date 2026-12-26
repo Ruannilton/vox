@@ -12,10 +12,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Bloqueios e achados**:
   - Conferido no PC em 9eed7ac: blocos, personagem, mobs, queda durante a gravação, recuperação, torre à distância, `untracked_frees=0`, 0 VUIDs, launcher e Lixeira.
   - Uma edição perto do mar ativa páginas de água em volta; a captura agora ignora as que são iguais às geradas (`is_generated_state`), que antes faziam o save crescer a cada abertura.
-  - `WSV-05` a `WSV-15` têm código e testes; continuam abertas até a conferência no jogo e na Lixeira do Windows.
+  - Falta clicar em `Salvar mundo` no jogo (`WSV-07`) e medir com Tracy (`WSV-16`).
   - `--previous-idmap` nunca funcionou: o `json.parse` do Odin lia os números como float. Corrigido com `parse_integers`.
   - O `.vpack` não traz a soma de verificação dos mods; o launcher grava a lista de mods no mundo antes de iniciar o jogo e a engine a preserva.
-  - Hoje nenhuma alteração de bloco sobrevive ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Lido no código, ainda não reproduzido no jogo.
+  - Antes, nenhuma alteração de bloco sobrevivia ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Corrigido em `WSV-05` e conferido no jogo.
   - O estágio de carimbo de estruturas já aceita blocos arbitrários por chunk, inclusive ar, e pode receber as alterações sem shader novo.
   - `ensure_cell_instance` recria a estrutura inteira a partir do modelo; sem as alterações, ela reapareceria completa no registro mesmo quebrada no mundo.
   - `ProfileStore::delete` apaga a pasta do perfil em definitivo; `WSV-03` precisa mudar isso antes de existirem mundos dentro dela.
@@ -54,12 +54,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 2 — Blocos e personagem
 
-- [ ] **WSV-05 — Manter as alterações de blocos ao descarregar chunks**
+- [x] **WSV-05 — Manter as alterações de blocos ao descarregar chunks**
   - **Depende de**: —
   - **Escopo**: `WorldEditStore` em `world_edits.rs`, na worker; registro na confirmação da GPU; aplicação antes das estruturas em `build_full_batch_stamps`, mesmo sem estruturas no pacote; `tools/sim/edit_sim.py` com descarregar e recarregar.
   - **Validação**: `vox test world_edits`; `python tools/sim/edit_sim.py`; no PC, construir e cavar, afastar-se, voltar e conferir.
 
-- [ ] **WSV-06 — Abrir um mundo com `--save`**
+- [x] **WSV-06 — Abrir um mundo com `--save`**
   - **Depende de**: `WSV-02`, `WSV-05`
   - **Escopo**: flag em `cli.rs` e conflito com `--replay`; trava; semente aplicada antes de `VoxelGpu`; paletas de nomes para IDs do pacote; alterações entregues à worker antes do primeiro chunk; conteúdo ausente preservado; falha de leitura sai com código diferente de `0`.
   - **Validação**: `vox test save_load`; no PC, duas sementes geram terrenos diferentes.
@@ -69,7 +69,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: captura por thread dona, thread `world_save`, gravação automática, `Salvar mundo` no menu com estado e erro, gravação ao sair antes de `stop_workers` e do encerramento rápido, `[save] autosave_minutes` no catálogo, zones e plots Tracy.
   - **Validação**: `vox test save_capture`, incluindo edições em fila e pedidos simultâneos; `vox test settings_catalog`.
 
-- [ ] **WSV-08 — Salvar personagem e relógio**
+- [x] **WSV-08 — Salvar personagem e relógio**
   - **Depende de**: `WSV-07`
   - **Escopo**: campos `player` e `simulation` do manifesto; restauração em `spawn_player`, sem cair antes de o chão carregar; ticks por chunk e `MobSpawnerState`.
   - **Validação**: `vox test save_player`; no PC, sair dentro de uma caverna e voltar ao mesmo ponto.
@@ -78,12 +78,12 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Launcher
 
-- [ ] **WSV-09 — Criar e carregar mundos no launcher**
+- [x] **WSV-09 — Criar e carregar mundos no launcher**
   - **Depende de**: `WSV-03`, `WSV-08`
   - **Escopo**: aba `Mundos` como primeira do perfil; `Novo mundo…`; seleção lembrada em `launcher.json`; `Jogar` com o mundo selecionado; aviso de mods ausentes ou diferentes; releitura ao fechar o jogo.
   - **Validação**: `vox test launcher_worlds_screen`; `vox-launcher --smoke-test`; roteiro manual de criar dois mundos e alternar entre eles.
 
-- [ ] **WSV-10 — Apagar mundos no launcher**
+- [x] **WSV-10 — Apagar mundos no launcher**
   - **Depende de**: `WSV-09`
   - **Escopo**: confirmação com o nome; bloqueio com o mundo aberto; diálogo de excluir perfil com a quantidade de mundos.
   - **Validação**: `vox test launcher_worlds_screen`; no PC, apagar e restaurar um mundo pela Lixeira.
@@ -92,22 +92,22 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 4 — Mundo vivo
 
-- [ ] **WSV-11 — Salvar componentes de blocos**
+- [x] **WSV-11 — Salvar componentes de blocos**
   - **Depende de**: `WSV-07`
   - **Escopo**: separar a captura de `dehydrate_chunk` da remoção; unir ativos e dormentes; descartar registro de bloco que mudou; preservar componente desconhecido.
   - **Validação**: `vox test save_voxel_entities`, com componente nativo, de mod e de tamanho diferente.
 
-- [ ] **WSV-12 — Salvar estruturas**
+- [x] **WSV-12 — Salvar estruturas**
   - **Depende de**: `WSV-11`
   - **Escopo**: `DormantStructureStore`; alterações aplicadas em `ensure_cell_instance` sem eventos; registro e reativação de estruturas criadas durante o jogo; mutações pendentes incluídas nos blocos.
   - **Validação**: `vox test save_structures`: estrutura gerada e parcialmente quebrada, e estrutura criada durante o jogo, voltam com os mesmos blocos no registro.
 
-- [ ] **WSV-13 — Salvar mobs**
+- [x] **WSV-13 — Salvar mobs**
   - **Depende de**: `WSV-11`
   - **Escopo**: captura por `dormant_record` sem remover a entidade; espécie por nome; mobs iniciais não são criados de novo.
   - **Validação**: `vox test save_mobs`; carregar duas vezes seguidas mantém a quantidade.
 
-- [ ] **WSV-14 — Salvar líquidos**
+- [x] **WSV-14 — Salvar líquidos**
   - **Depende de**: `WSV-07`
   - **Escopo**: comando de captura em `FluidBridge`; páginas ativas, dormentes e drenadas; restauração antes do primeiro passo; `edited_chunks` a partir das alterações; corpos rotulados de novo; seção preservada com líquidos desligados.
   - **Validação**: `vox test save_fluids`: a massa total é igual antes e depois, e um lago drenado continua drenado.
@@ -116,7 +116,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Fechamento
 
-- [ ] **WSV-15 — Mostrar construções à distância**
+- [x] **WSV-15 — Mostrar construções à distância**
   - **Depende de**: `WSV-05`
   - **Escopo**: blocos opacos do `WorldEditStore` em `build_coarse_batch_stamps`, com a regra de `is_coarse_opaque_full_cube`; `tools/sim/lod_coarse_sim.py`.
   - **Validação**: `vox test world_edits_coarse`; `python tools/sim/lod_coarse_sim.py`; no PC, ver uma torre além do raio full.
