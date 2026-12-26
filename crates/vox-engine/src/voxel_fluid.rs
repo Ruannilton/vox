@@ -214,8 +214,8 @@ impl FluidSolidChunkCache {
         self.chunks.insert(coord, solid_bits);
     }
 
-    pub fn contains_chunk(&self, coord: ChunkCoordinate) -> bool {
-        self.chunks.contains_key(&coord)
+    pub(crate) fn chunk_columns(&self, coord: ChunkCoordinate) -> Option<&[u32; 1024]> {
+        self.chunks.get(&coord)
     }
 
     pub fn clear(&mut self) {
@@ -304,15 +304,6 @@ impl FluidManager {
         })
     }
 
-    pub(crate) fn is_brick_active(&self, world_voxel: [i32; 3]) -> bool {
-        let (coord, local) = fluid_chunk_and_local(world_voxel);
-        let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord) else {
-            return false;
-        };
-        let brick = fluid_brick_index(local[0], local[1], local[2]);
-        (self.pages[*page_index].active_bricks[brick >> 5] >> (brick & 31)) & 1 != 0
-    }
-
     pub(crate) fn take_settled_water_cells(&mut self) -> Vec<[i32; 3]> {
         let mut cells = Vec::new();
         for (coord, brick) in std::mem::take(&mut self.settled_bricks) {
@@ -339,17 +330,26 @@ impl FluidManager {
         cells
     }
 
-    pub(crate) fn set_resting_mass(&mut self, world_voxel: [i32; 3], fluid_id: u8, mass: i32) {
-        let (coord, local) = fluid_chunk_and_local(world_voxel);
-        let Some(FluidChunkStorage::Dense(page_index)) = self.chunks.get(&coord).copied() else {
-            return;
-        };
-        let index = fluid_local_index(local[0], local[1], local[2]);
+    pub(crate) fn dense_page(&self, coord: ChunkCoordinate) -> Option<&FluidDensePage> {
+        match self.chunks.get(&coord) {
+            Some(FluidChunkStorage::Dense(page_index)) => Some(&self.pages[*page_index]),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_resting_mass(
+        &mut self,
+        page_index: usize,
+        voxel_index: usize,
+        fluid_id: u8,
+        mass: i32,
+    ) {
         let page = &mut self.pages[page_index];
-        page.mass[index] = mass.clamp(0, FLUID_MASS_HARD_CAP as i32) as u16;
-        page.fluid_id[index] = if mass > 0 { fluid_id } else { 0 };
-        page.flow_xz[index] = [0, 0];
-        page.drain_dist[index] = FLUID_DRAIN_NONE;
+        page.mass[voxel_index] = mass.clamp(0, FLUID_MASS_HARD_CAP as i32) as u16;
+        page.fluid_id[voxel_index] = if mass > 0 { fluid_id } else { 0 };
+        page.flow_xz[voxel_index] = [0, 0];
+        page.drain_dist[voxel_index] = FLUID_DRAIN_NONE;
+        let coord = page.coord;
         self.mark_dirty(coord, page_index);
     }
 

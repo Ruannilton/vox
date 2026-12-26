@@ -498,10 +498,7 @@ pub(crate) fn spawn_fluid_worker(
                     let survey_coords = collect_dense_and_neighbors(&fluid);
                     solid_sources.snapshot(&survey_coords, &mut solid_cache);
                     let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
-                    let is_known_chunk = |coord| solid_cache.contains_chunk(coord);
-                    for coord in
-                        equilibrium_runner.start_next_plan(&fluid, &is_solid, &is_known_chunk)
-                    {
+                    for coord in equilibrium_runner.start_next_plan(&fluid, &solid_cache) {
                         hydrate_or_reserve_chunk(
                             &mut fluid,
                             &generated_water,
@@ -542,9 +539,8 @@ pub(crate) fn spawn_fluid_worker(
                     && let Some(plan) = equilibrium_runner.active_plan()
                 {
                     solid_sources.snapshot(plan.chunks(), &mut solid_cache);
-                    let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
                     for _ in 0..due_substeps {
-                        equilibrium_runner.step_plan(&mut fluid, &is_solid);
+                        equilibrium_runner.step_plan(&mut fluid, &solid_cache);
                     }
                 }
 
