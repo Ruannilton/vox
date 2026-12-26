@@ -208,6 +208,8 @@ impl CliOptions {
 
 #[cfg(test)]
 mod tests {
+    use vox_launcher_core::{FlagKind, flag_catalog};
+
     use super::*;
 
     #[test]
@@ -244,6 +246,27 @@ mod tests {
             parsed.pack_path_override,
             Some(PathBuf::from("custom.vpack"))
         );
+    }
+
+    #[test]
+    fn launcher_flags_are_known_by_the_game() {
+        for descriptor in flag_catalog() {
+            if descriptor.debug_only && !cfg!(debug_assertions) {
+                continue;
+            }
+            let value = match descriptor.kind {
+                FlagKind::Toggle => None,
+                FlagKind::Number {
+                    minimum,
+                    maximum,
+                    default,
+                } => Some(if default == maximum { minimum } else { maximum }.to_string()),
+                FlagKind::Directory => Some("pasta".to_owned()),
+            };
+            let arguments = std::iter::once(descriptor.flag.to_owned()).chain(value);
+            let parsed = CliOptions::parse_from_args(arguments).expect(descriptor.flag);
+            assert_ne!(parsed, CliOptions::default(), "{}", descriptor.flag);
+        }
     }
 
     #[test]

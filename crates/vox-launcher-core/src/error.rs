@@ -32,6 +32,18 @@ pub enum LauncherError {
     InvalidProfileName,
     #[error("o nome do mundo não pode ficar vazio. Digite um nome.")]
     InvalidWorldName,
+    #[error("a pasta '{}' não pode guardar os mundos: {reason}.", path.display())]
+    InvalidSavesDirectory { path: PathBuf, reason: String },
+    #[error(
+        "a pasta dos mundos '{}' não foi encontrada. Reconecte o disco ou escolha outra pasta.",
+        path.display()
+    )]
+    SavesDirectoryMissing { path: PathBuf },
+    #[error(
+        "a mudança falhou e parte dos mundos ficou em '{}': {reason}",
+        path.display()
+    )]
+    MoveIncomplete { path: PathBuf, reason: String },
     #[error("mundo '{folder}' não encontrado. Atualize a lista de mundos.")]
     WorldNotFound { folder: String },
     #[error("o mundo '{name}' está aberto. Feche o jogo antes de continuar.")]

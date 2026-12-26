@@ -8,8 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::error::LauncherError;
 use crate::files::{io_error, write_atomic};
+use crate::launch::LaunchSettings;
 use crate::paths::LauncherPaths;
 use crate::profile::is_single_directory_name;
+use crate::worlds::WorldLocation;
 
 const LOG_TAIL_LINES: usize = 20;
 const LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -17,7 +19,8 @@ const FILE_TIME_TOLERANCE: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameLaunchOptions {
-    pub slug: String,
+    pub worlds: WorldLocation,
+    pub launch: LaunchSettings,
     pub record_events: bool,
     pub world: Option<String>,
 }
@@ -35,6 +38,7 @@ pub enum GameStatus {
 #[derive(Debug)]
 pub struct GameSession {
     paths: LauncherPaths,
+    executable: PathBuf,
     slug: String,
     world: Option<String>,
     child: Child,
@@ -52,14 +56,15 @@ impl GameSession {
         paths: &LauncherPaths,
         options: &GameLaunchOptions,
     ) -> Result<Self, LauncherError> {
-        let executable = paths.game_executable();
+        let executable = paths.game_executable(options.launch.build);
         if !executable.is_file() {
             return Err(LauncherError::ToolMissing { path: executable });
         }
-        ensure_profile_config(paths, &options.slug)?;
+        let slug = options.worlds.slug();
+        ensure_profile_config(paths, slug)?;
         if let Some(world) = &options.world
             && (!is_single_directory_name(world)
-                || !paths.world_directory(&options.slug, world).is_dir())
+                || !options.worlds.world_directory(world).is_dir())
         {
             return Err(LauncherError::WorldNotFound {
                 folder: world.clone(),
@@ -76,7 +81,8 @@ impl GameSession {
             .map_err(io_error(&executable))?;
         Ok(Self {
             paths: paths.clone(),
-            slug: options.slug.clone(),
+            executable,
+            slug: slug.to_string(),
             world: options.world.clone(),
             child,
             started,
@@ -87,7 +93,7 @@ impl GameSession {
         let status = self
             .child
             .try_wait()
-            .map_err(io_error(&self.paths.game_executable()))?;
+            .map_err(io_error(&self.executable))?;
         Ok(match status {
             None => GameStatus::Running,
             Some(status) if status.success() => GameStatus::Finished,
@@ -108,7 +114,7 @@ impl GameSession {
 }
 
 pub fn game_arguments(paths: &LauncherPaths, options: &GameLaunchOptions) -> Vec<OsString> {
-    let slug = options.slug.as_str();
+    let slug = options.worlds.slug();
     let _ = ensure_profile_config(paths, slug);
     let mut arguments = vec![
         OsString::from("--config"),
@@ -119,9 +125,10 @@ pub fn game_arguments(paths: &LauncherPaths, options: &GameLaunchOptions) -> Vec
     if !options.record_events {
         arguments.push(OsString::from("--no-record"));
     }
+    arguments.extend(options.launch.arguments());
     if let Some(world) = &options.world {
         arguments.push(OsString::from("--save"));
-        arguments.push(paths.world_directory(slug, world).into_os_string());
+        arguments.push(options.worlds.world_directory(world).into_os_string());
     }
     arguments
 }
@@ -213,13 +220,15 @@ fn log_tail(paths: &LauncherPaths, started: SystemTime) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::files::test_support::TemporaryDirectory;
+    use crate::launch::{FlagValue, GameBuild};
 
     #[test]
     fn launcher_game_arguments_use_profile_files() {
         let directory = TemporaryDirectory::new("game-arguments");
         let paths = directory.paths();
         let options = |record_events, world: Option<&str>| GameLaunchOptions {
-            slug: "teste".to_string(),
+            worlds: WorldLocation::profile_default(&paths, "teste"),
+            launch: LaunchSettings::default(),
             record_events,
             world: world.map(str::to_string),
         };
@@ -233,7 +242,34 @@ mod tests {
         assert_eq!(arguments[4], OsString::from("--save"));
         let world = PathBuf::from(&arguments[5]);
         assert!(world.is_absolute());
-        assert_eq!(world, paths.world_directory("teste", "ilha"));
+        assert_eq!(world, paths.profile_saves_directory("teste").join("ilha"));
+    }
+
+    #[test]
+    fn launcher_game_arguments_add_profile_flags_before_the_world() {
+        let directory = TemporaryDirectory::new("game-flags");
+        let paths = directory.paths();
+        let mut launch = LaunchSettings {
+            build: GameBuild::Debug,
+            ..LaunchSettings::default()
+        };
+        for flag in ["--validation", "--journal"] {
+            launch
+                .flags
+                .insert(flag.to_string(), FlagValue::Enabled(true));
+        }
+        let options = GameLaunchOptions {
+            worlds: WorldLocation::profile_default(&paths, "teste"),
+            launch,
+            record_events: true,
+            world: Some("ilha".to_string()),
+        };
+        let arguments = game_arguments(&paths, &options);
+        assert_eq!(arguments[4..7], ["--validation", "--journal", "--save"]);
+        assert!(matches!(
+            GameSession::start(&paths, &options),
+            Err(LauncherError::ToolMissing { path }) if path == paths.game_executable(GameBuild::Debug)
+        ));
     }
 
     #[test]
@@ -250,7 +286,8 @@ mod tests {
     #[cfg(unix)]
     fn run_to_end(paths: &LauncherPaths) -> GameStatus {
         let options = GameLaunchOptions {
-            slug: "teste".to_string(),
+            worlds: WorldLocation::profile_default(paths, "teste"),
+            launch: LaunchSettings::default(),
             record_events: false,
             world: None,
         };
@@ -270,7 +307,7 @@ mod tests {
         let directory = TemporaryDirectory::new("game-failure");
         let paths = directory.paths();
         crate::files::test_support::write_script(
-            &paths.game_executable(),
+            &paths.game_executable(GameBuild::Standard),
             "mkdir -p debug/1\nseq 1 30 > debug/1/log.txt\nexit 3",
         );
         let GameStatus::Failed { code, log_tail } = run_to_end(&paths) else {
@@ -295,7 +332,8 @@ mod tests {
             .expect("abrir")
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .expect("datar");
-        crate::files::test_support::write_script(&paths.game_executable(), "exit 1");
+        let executable = paths.game_executable(GameBuild::Standard);
+        crate::files::test_support::write_script(&executable, "exit 1");
         assert_eq!(
             run_to_end(&paths),
             GameStatus::Failed {

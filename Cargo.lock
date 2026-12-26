@@ -8816,6 +8816,7 @@ dependencies = [
  "vox-config",
  "vox-framegraph",
  "vox-journal",
+ "vox-launcher-core",
  "vox-mod-abi",
  "vox-save",
  "vox-tracy",

@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::LauncherError;
 use crate::files::{io_error, write_atomic};
+use crate::launch::LaunchSettings;
 use crate::library::ModLibrary;
 use crate::paths::LauncherPaths;
 use crate::worlds::{TrashBin, open_world_name};
@@ -32,6 +33,10 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub record_events: bool,
+    #[serde(default, skip_serializing_if = "LaunchSettings::is_default")]
+    pub launch: LaunchSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saves_directory: Option<PathBuf>,
     pub mods: Vec<ProfileMod>,
 }
 
@@ -115,6 +120,8 @@ impl ProfileStore {
             format_version: FORMAT_VERSION,
             name,
             record_events: false,
+            launch: LaunchSettings::default(),
+            saves_directory: None,
             mods: Vec::new(),
         };
         normalize(&mut profile, &self.core_version)?;
@@ -425,6 +432,7 @@ fn is_reserved_name(slug: &str) -> bool {
 mod tests {
     use super::*;
     use crate::files::test_support::{FakeTrash, TemporaryDirectory, install};
+    use crate::launch::{FlagValue, GameBuild};
 
     fn open(paths: &LauncherPaths) -> ProfileStore {
         let library = ModLibrary::scan(paths).expect("varrer");
@@ -503,12 +511,40 @@ mod tests {
                 format_version: 1,
                 name: "Outro".to_string(),
                 record_events: false,
+                launch: LaunchSettings::default(),
+                saves_directory: None,
                 mods: Vec::new(),
             },
         };
         assert!(store.save(&paths, &replacement).is_err());
         let kept = fs::read_to_string(paths.profile_file("futuro")).expect("ler");
         assert_eq!(kept, future);
+    }
+
+    #[test]
+    fn launcher_launch_profile_omits_defaults() {
+        let directory = TemporaryDirectory::new("profile-launch");
+        let paths = directory.paths();
+        let mut store = open(&paths);
+        let slug = store.create(&paths, "Um").expect("criar");
+        let plain = fs::read_to_string(paths.profile_file(&slug)).expect("ler");
+        assert!(!plain.contains("launch") && !plain.contains("saves_directory"));
+        let mut stored = store.find(&slug).expect("perfil").clone();
+        stored.profile.launch.build = GameBuild::Debug;
+        stored
+            .profile
+            .launch
+            .flags
+            .insert("--journal".to_string(), FlagValue::Enabled(true));
+        stored.profile.saves_directory = Some(directory.path().join("mundos"));
+        store.save(&paths, &stored).expect("salvar");
+        let copy = store.duplicate(&paths, &slug, "Dois").expect("duplicar");
+        let reopened = open(&paths);
+        for slug in [&slug, &copy] {
+            let profile = &reopened.find(slug).expect("perfil").profile;
+            assert_eq!(profile.launch, stored.profile.launch);
+            assert_eq!(profile.saves_directory, stored.profile.saves_directory);
+        }
     }
 
     #[test]
