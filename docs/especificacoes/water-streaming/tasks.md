@@ -48,4 +48,5 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - [ ] **WST-07 — Conferir no PC com GPU**
   - **Depende de**: `WST-06`
   - **Escopo**: água além de 1024 colunas, nas emendas, depois de teleporte e em lago grande; captura Tracy comparada com a `main`.
+  - **Roteiro**: `vox run --replay ../tests/e2e_vs34/fixtures/water_streaming_replay.jsonl`; passa pela divisa em `x = 1024`, pelo lago em `(1728, 576)`, nível 152, e pelo lago em `(11200, -5824)`, nível 153, e volta ao primeiro.
   - **Validação**: `--validation` com `0 VUIDs`, `--full-teardown` com `untracked_frees=0` e captura em `bin/debug/<versão>/tracy/`.
