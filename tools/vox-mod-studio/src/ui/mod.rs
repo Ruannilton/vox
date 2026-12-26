@@ -1,5 +1,6 @@
 pub mod app_shell;
 mod app_shell_ecs;
+mod app_shell_vegetation;
 mod app_shell_wfc;
 pub mod biomes_tab;
 pub mod blocks_tab;
@@ -15,5 +16,7 @@ pub mod mobs_tab;
 pub mod scripts_tab;
 pub mod structures_tab;
 pub mod theme;
+mod vegetation_form;
+mod vegetation_tab;
 pub mod viewport_image;
 mod wfc_inspector;

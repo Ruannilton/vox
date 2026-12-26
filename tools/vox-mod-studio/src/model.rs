@@ -14,6 +14,8 @@ use vox_vpack::{
 };
 
 use crate::item_folders::ProjectFolders;
+use crate::vegetation_model::VegetationAsset;
+use crate::vegetation_rules::validate_vegetation;
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
@@ -1991,7 +1993,7 @@ pub struct ModProject {
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
     pub raw_fluids: Vec<RawJsonFile>,
-    pub raw_vegetation: Vec<RawJsonFile>,
+    pub(crate) vegetation: Vec<VegetationAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
     pub textures: BTreeMap<String, TextureAsset>,
     pub vmeshes: BTreeMap<String, MeshAsset>,
@@ -2152,7 +2154,7 @@ impl ModProject {
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
             raw_fluids: Vec::new(),
-            raw_vegetation: Vec::new(),
+            vegetation: Vec::new(),
             raw_json_meshes: Vec::new(),
             textures,
             vmeshes: BTreeMap::new(),
@@ -2698,6 +2700,7 @@ pub fn validate_project(project: &ModProject) -> Vec<ValidationIssue> {
         }
     }
 
+    issues.extend(validate_vegetation(project));
     issues
 }
 

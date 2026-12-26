@@ -5,6 +5,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 
 use crate::item_folders::{FolderCollection, ItemFolders, collection_item_names};
+use crate::ui::app_shell_vegetation::VegetationInput;
 use crate::ui::app_shell::{
     ActivePopover, ListCollectionKind, ListContextMenu, StudioTab, VoxModStudioApp,
 };
@@ -364,6 +365,7 @@ impl VoxModStudioApp {
             FolderCollection::Biomes => &self.biome_filter_input,
             FolderCollection::Structures => &self.structure_filter_input,
             FolderCollection::Mobs => &self.mob_filter_input,
+            FolderCollection::Vegetation => self.vegetation_editor.input(VegetationInput::Filter),
         };
         input.read(cx).value().to_lowercase()
     }
@@ -380,6 +382,7 @@ pub(crate) fn folder_collection_of(kind: ListCollectionKind) -> Option<FolderCol
         ListCollectionKind::Biomes => Some(FolderCollection::Biomes),
         ListCollectionKind::Structures => Some(FolderCollection::Structures),
         ListCollectionKind::Mobs => Some(FolderCollection::Mobs),
+        ListCollectionKind::Vegetation => Some(FolderCollection::Vegetation),
         ListCollectionKind::WfcPieces
         | ListCollectionKind::EcsComponents
         | ListCollectionKind::EcsSystems
@@ -394,6 +397,7 @@ pub(crate) fn folder_collection_of_tab(tab: StudioTab) -> Option<FolderCollectio
         StudioTab::Biomes => Some(FolderCollection::Biomes),
         StudioTab::Structures => Some(FolderCollection::Structures),
         StudioTab::Mobs => Some(FolderCollection::Mobs),
+        StudioTab::Vegetation => Some(FolderCollection::Vegetation),
         _ => None,
     }
 }

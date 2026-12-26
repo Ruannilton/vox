@@ -7,6 +7,7 @@ use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
     BlockRandomTickerSpec, LightKind, ModProject, ProceduralStructureAsset, StaticStructureAsset,
 };
+use crate::vegetation_model::VegetationAsset;
 use crate::wfc_structure::WfcStructureAsset;
 
 pub(crate) const MOB_PRESETS: &[PresetDescriptor<MobPresetKind>] = &[
@@ -140,6 +141,39 @@ pub(crate) const STRUCTURE_PRESETS: &[PresetDescriptor<StructurePresetKind>] = &
     },
 ];
 
+pub(crate) const VEGETATION_PRESETS: &[PresetDescriptor<VegetationPresetKind>] = &[
+    PresetDescriptor {
+        kind: VegetationPresetKind::FlowerPatch,
+        title: "Flor em manchas",
+        description: "Muitas flores juntas em alguns pontos e quase nenhuma fora deles.",
+    },
+    PresetDescriptor {
+        kind: VegetationPresetKind::Tree,
+        title: "Árvore",
+        description: "Estrutura espaçada, longe de outras árvores e fora de encostas.",
+    },
+    PresetDescriptor {
+        kind: VegetationPresetKind::Shore,
+        title: "Planta de beira d'água",
+        description: "Pilha de blocos, como junco ou cana, a até 3 blocos da água.",
+    },
+    PresetDescriptor {
+        kind: VegetationPresetKind::Underwater,
+        title: "Planta submersa",
+        description: "Alga que cresce do fundo e para na superfície da água.",
+    },
+    PresetDescriptor {
+        kind: VegetationPresetKind::NearTrees,
+        title: "Planta perto de árvores",
+        description: "Cogumelo ou samambaia que só nasce perto de espécies com a tag 'arvore'.",
+    },
+    PresetDescriptor {
+        kind: VegetationPresetKind::Blank,
+        title: "Espécie em branco",
+        description: "Só o bloco e a densidade; nasce em qualquer lugar seco.",
+    },
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PresetDescriptor<K> {
     pub(crate) kind: K,
@@ -174,6 +208,16 @@ pub(crate) enum StructurePresetKind {
     StaticEmpty,
     ProceduralEmpty,
     WfcArea,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VegetationPresetKind {
+    FlowerPatch,
+    Tree,
+    Shore,
+    Underwater,
+    NearTrees,
+    Blank,
 }
 
 struct WfcAreaPiece {
@@ -691,6 +735,80 @@ pub(crate) fn build_wfc_area_preset(
     (area, structures)
 }
 
+pub(crate) fn build_vegetation_preset(
+    project: &ModProject,
+    kind: VegetationPresetKind,
+    biome_index: usize,
+) -> VegetationAsset {
+    let biome = project.biomes.get(biome_index).or_else(|| project.biomes.first());
+    let biomes: Vec<&str> = biome.iter().map(|biome| biome.name.as_str()).collect();
+    let soil: Vec<&str> = biome.iter().map(|biome| biome.surface_block.as_str()).collect();
+    let block = |keywords: &[&str]| {
+        find_block_name(project, keywords)
+            .or_else(|| project.blocks.first().map(|block| block.name.clone()))
+            .unwrap_or_default()
+    };
+    let (prefix, fields) = match kind {
+        VegetationPresetKind::FlowerPatch => (
+            "flor",
+            json!({
+                "name": "", "block": block(&["flor", "flower", "poppy", "tulip", "daisy"]),
+                "tags": ["flor"], "biomes": biomes, "soil": soil,
+                "density": 0.22, "spacing": 2, "priority": 20,
+                "group": {"radius": 10, "distance": 80, "outside": 0.0}
+            }),
+        ),
+        VegetationPresetKind::Tree => (
+            "arvore",
+            json!({
+                "name": "", "structure": tree_structure_name(project),
+                "tags": ["arvore"], "biomes": biomes, "soil": soil,
+                "density": 0.01, "spacing": 8, "slope": {"max": 1.5},
+                "avoid": [{"tag": "arvore", "radius": 6}]
+            }),
+        ),
+        VegetationPresetKind::Shore => (
+            "junco",
+            json!({
+                "name": "", "block": block(&["junco", "cana", "reed", "sugar"]),
+                "tags": ["junco"], "biomes": biomes, "height": {"min": 1, "max": 3},
+                "density": 0.35, "water_distance": {"max": 3}, "slope": {"max": 1.0},
+                "priority": 40
+            }),
+        ),
+        VegetationPresetKind::Underwater => (
+            "alga",
+            json!({
+                "name": "", "block": block(&["kelp", "alga", "seagrass", "coral"]),
+                "tags": ["aquatica"], "height": {"min": 2, "max": 6},
+                "density": 0.2, "water_depth": {"min": 3},
+                "group": {"radius": 16, "distance": 48, "outside": 0.02}
+            }),
+        ),
+        VegetationPresetKind::NearTrees => (
+            "cogumelo",
+            json!({
+                "name": "", "block": block(&["cogumelo", "mushroom", "fern", "samambaia"]),
+                "tags": ["cogumelo"], "biomes": biomes, "soil": soil,
+                "density": 0.05, "spacing": 3, "priority": 15,
+                "near": [{"tag": "arvore", "radius": 5}]
+            }),
+        ),
+        VegetationPresetKind::Blank => (
+            "especie",
+            json!({
+                "name": "", "block": block(&["grass", "planta", "flor"]), "biomes": biomes,
+                "density": 0.1
+            }),
+        ),
+    };
+    let name = next_unique_name(prefix, |candidate| {
+        project.vegetation.iter().any(|species| species.name() == candidate)
+    });
+    let fields = fields.as_object().cloned().unwrap_or_default();
+    VegetationAsset::from_fields(&name, fields)
+}
+
 pub(crate) fn next_unique_name(prefix: &str, exists: impl Fn(&str) -> bool) -> String {
     let mut index = 1usize;
     loop {
@@ -770,16 +888,35 @@ fn pick_project_texture(project: &ModProject, keywords: &[&str]) -> String {
 }
 
 fn pick_project_block_ref(project: &ModProject, keywords: &[&str], fallback: &str) -> String {
-    for keyword in keywords {
-        if let Some(found) = project
+    find_block_name(project, keywords).map_or_else(
+        || fallback.to_string(),
+        |name| format!("{}:{name}", project.manifest.id),
+    )
+}
+
+fn find_block_name(project: &ModProject, keywords: &[&str]) -> Option<String> {
+    keywords.iter().find_map(|keyword| {
+        project
             .blocks
             .iter()
             .find(|block| block.name.to_lowercase().contains(keyword))
-        {
-            return format!("{}:{}", project.manifest.id, found.name);
-        }
-    }
-    fallback.to_string()
+            .map(|block| block.name.clone())
+    })
+}
+
+fn tree_structure_name(project: &ModProject) -> String {
+    let names: Vec<&String> = project
+        .static_structures
+        .iter()
+        .map(|structure| &structure.name)
+        .chain(project.procedural_structures.iter().map(|structure| &structure.name))
+        .collect();
+    ["arvore", "tree", "oak", "pine"]
+        .iter()
+        .find_map(|keyword| names.iter().find(|name| name.to_lowercase().contains(keyword)))
+        .or(names.first())
+        .map(|name| name.to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -787,6 +924,18 @@ mod tests {
     use super::*;
     use crate::wfc_structure::{WfcPreviewSource, connection_warnings};
     use crate::model::{ValidationSeverity, validate_project};
+
+    #[test]
+    fn vegetation_presets_build_valid_species() {
+        let mut project = ModProject::new_starter();
+        for preset in VEGETATION_PRESETS {
+            let species = build_vegetation_preset(&project, preset.kind, 0);
+            project.vegetation.push(species);
+        }
+        assert_no_validation_errors(&project);
+        let names: Vec<_> = project.vegetation.iter().map(|species| species.name()).collect();
+        assert_eq!(names, ["flor_1", "arvore_1", "junco_1", "alga_1", "cogumelo_1", "especie_1"]);
+    }
 
     fn assert_no_validation_errors(project: &ModProject) {
         let errors: Vec<_> = validate_project(project)

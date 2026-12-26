@@ -514,12 +514,24 @@ pub fn worldgen_column_topographic_cpu(
     world_x: i32,
     world_z: i32,
 ) -> (u32, u32, f32) {
+    worldgen_column_and_climate_cpu(globals, biomes, layers, compiled_graphs, world_x, world_z).0
+}
+
+pub fn worldgen_column_and_climate_cpu(
+    globals: BiomeGlobals,
+    biomes: &[BiomeDefinition],
+    layers: &[BiomeNoiseLayer],
+    compiled_graphs: &CompiledNoiseGraphs,
+    world_x: i32,
+    world_z: i32,
+) -> ((u32, u32, f32), [f32; 2]) {
+    let context = topographic_context(globals, compiled_graphs, world_x, world_z);
+    let climate = [context.temperature, context.humidity];
     let biome_count = (globals.num_biomas as usize).min(biomes.len());
     if biome_count == 0 {
-        return (1, 0, 1.0);
+        return ((1, 0, 1.0), climate);
     }
 
-    let context = topographic_context(globals, compiled_graphs, world_x, world_z);
     let warped_position = [context.warped_x, context.warped_z];
     let raw_height = globals.sea_level + context.eroded_height * globals.height_scale;
     let signed_altitude = (raw_height - globals.sea_level) / globals.height_scale.max(1.0);
@@ -605,7 +617,7 @@ pub fn worldgen_column_topographic_cpu(
     let clamped_height = (final_height + 0.5)
         .floor()
         .clamp(0.0, max_world_height) as u32;
-    (clamped_height, primary_biome, final_height)
+    ((clamped_height, primary_biome, final_height), climate)
 }
 
 pub fn worldgen_climate_cpu(

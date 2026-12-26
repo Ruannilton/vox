@@ -375,7 +375,7 @@ pub fn render_biomes_tab(
     root
 }
 
-fn next_preview_seed(seed: u32) -> u32 {
+pub(crate) fn next_preview_seed(seed: u32) -> u32 {
     seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
 }
 

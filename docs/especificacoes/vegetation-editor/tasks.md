@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-j832yq`
 - **Atualizado em**: 2026-12-26 16:35
-- **Próximo passo**: `VGE-02`
+- **Próximo passo**: conferir a janela no Wine (`VGE-04` e `VGE-05`)
 - **Bloqueios e achados**: `BLK-84` acrescenta uma faixa de profundidade ao mesmo formato em outra branch; conferir a `main` antes de integrar.
 
 ## Regras de Execução
@@ -24,17 +24,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `crates/vox-vpack/src/{vegetation,noise_graph,hydrology}.rs`, `crates/vox-engine/src/voxel_hydrology.rs`.
   - **Validação**: `cargo test -p vox-vpack -p vox-engine --lib`.
 
-- [ ] **VGE-02 — Editar o documento da espécie sem perder conteúdo**
+- [x] **VGE-02 — Editar o documento da espécie sem perder conteúdo**
   - **Depende de**: `VGE-01`
   - **Escopo**: `tools/vox-mod-studio/src/{vegetation_model,model,io,item_folders,presets}.rs`.
   - **Validação**: testes de ida e volta, de campo desconhecido, de renomear e de validação.
 
 ## Fase 2 — Mapa
 
-- [ ] **VGE-03 — Calcular e desenhar o mapa**
+- [x] **VGE-03 — Calcular e desenhar o mapa**
   - **Depende de**: `VGE-02`
   - **Escopo**: `tools/vox-mod-studio/src/{vegetation_preview,noise_preview}.rs`.
-  - **Validação**: teste que compara o mapa com `VegetationField` e testes com as espécies de `mods/core`.
+  - **Validação**: testes com as espécies de `mods/core` (todas nascem no próprio mapa), com bioma de outro mod e com o mapa deslocado.
 
 ## Fase 3 — Interface
 
