@@ -8,7 +8,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::*;
 
 use crate::io::save_single_vegetation_file;
-use crate::model::ModProject;
+use crate::model::{ModProject, strip_mod_prefix};
 use crate::presets::{VegetationPresetKind, build_vegetation_preset, next_unique_name};
 use crate::ui::app_shell::VoxModStudioApp;
 use crate::ui::controls::{
@@ -829,7 +829,7 @@ impl VoxModStudioApp {
     }
 
     fn local_vegetation_name(&self, name: &str) -> String {
-        crate::model::strip_mod_prefix(name, &self.project.manifest.id).to_string()
+        strip_mod_prefix(name, &self.project.manifest.id).to_string()
     }
 
     fn handle_vegetation_input(

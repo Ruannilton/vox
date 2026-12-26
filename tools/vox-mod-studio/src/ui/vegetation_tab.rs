@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::item_folders::FolderCollection;
+use crate::model::strip_mod_prefix;
 use crate::ui::app_shell::{
     ActivePopover, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
@@ -472,10 +473,19 @@ fn result_summary(app: &VoxModStudioApp) -> String {
 fn describe_column(app: &VoxModStudioApp, map: &VegetationMap, local: [i32; 2]) -> Option<String> {
     let ([world_x, world_z], column) = map.column_at(local)?;
     let mut parts = vec![format!("X {world_x} · Z {world_z} · chão em Y {}", column.height)];
-    parts.extend(map.biome_names.get(column.biome_index).cloned());
-    parts.extend(map.block_names.get(column.surface_block).cloned());
+    let mod_id = &app.project.manifest.id;
+    let names = [
+        map.biome_names.get(column.biome_index),
+        map.block_names.get(column.surface_block),
+    ];
+    parts.extend(
+        names
+            .into_iter()
+            .flatten()
+            .map(|name| strip_mod_prefix(name, mod_id).to_string()),
+    );
     if column.water_depth > 0.0 {
-        parts.push(format!("{:.1} de água", column.water_depth));
+        parts.push(format_decimal(f64::from(column.water_depth)) + " de água");
     }
     if let Some(species) = column.plant.and_then(|plant| app.project.vegetation.get(plant)) {
         parts.push(format!("planta: {}", species.name()));
@@ -491,5 +501,9 @@ fn describe_column(app: &VoxModStudioApp, map: &VegetationMap, local: [i32; 2]) 
 }
 
 fn format_percent(count: usize, total: usize) -> String {
-    format!("{:.1}%", count as f64 * 100.0 / total as f64).replace('.', ",")
+    format_decimal(count as f64 * 100.0 / total as f64) + "%"
+}
+
+fn format_decimal(value: f64) -> String {
+    format!("{value:.1}").replace('.', ",")
 }

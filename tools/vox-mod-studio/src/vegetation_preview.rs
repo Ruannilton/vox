@@ -28,6 +28,8 @@ pub(crate) const VEGETATION_MAP_PIXELS: u32 = 1024;
 pub(crate) const SELECTED_PLANT_COLOR: [u8; 3] = [0xF2, 0xB5, 0x44];
 
 const WATER_FLUID_ID: u8 = 1;
+const MIN_PLANT_MARKER_PIXELS: i32 = 4;
+const MIN_STRUCTURE_MARKER_PIXELS: i32 = 10;
 const HEIGHT_SIDE: i32 = VEGETATION_TILE_SIZE + 2;
 const WET_SIDE: i32 = 24;
 const WET_MARGIN: i32 = 32;
@@ -458,7 +460,11 @@ impl VegetationMapSource {
                 placement.ground[0] - map.origin[0],
                 placement.ground[2] - map.origin[1],
             ];
-            canvas.mark(local);
+            let marker = match self.plant_sprites[usize::from(placement.species_index)] {
+                PlantSprite::Dot(_) => MIN_PLANT_MARKER_PIXELS,
+                PlantSprite::Canopy { .. } => MIN_STRUCTURE_MARKER_PIXELS,
+            };
+            canvas.mark(local, marker);
         }
         canvas.into_bgra()
     }
@@ -906,12 +912,12 @@ impl MapCanvas {
         );
     }
 
-    fn mark(&mut self, block: [i32; 2]) {
+    fn mark(&mut self, block: [i32; 2], minimum: i32) {
         if !block.iter().all(|cell| (0..self.side).contains(cell)) {
             return;
         }
         let size = self.pixels_per_block;
-        let marker = size.max(4);
+        let marker = size.max(minimum);
         let origin = block.map(|cell| cell * size + (size - marker) / 2);
         self.blend_pixels(origin.map(|pixel| pixel - 1), marker + 2, [0.05; 3], 1.0);
         let color = SELECTED_PLANT_COLOR.map(|channel| f32::from(channel) / 255.0);
@@ -943,7 +949,7 @@ impl MapCanvas {
 pub(crate) fn condition_label(condition: VegetationCondition) -> &'static str {
     match condition {
         VegetationCondition::Biome => "Outro bioma",
-        VegetationCondition::WaterDepth => "Água sobre o chão",
+        VegetationCondition::WaterDepth => "Profundidade da água",
         VegetationCondition::Soil => "Solo",
         VegetationCondition::Altitude => "Altitude",
         VegetationCondition::Slope => "Inclinação",
