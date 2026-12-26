@@ -742,6 +742,90 @@
       max-width: 60ch;
     }
 
+    .figure-card {
+      margin: 1.35rem 0 1.85rem;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .figure-card.is-narrow { max-width: 620px; }
+
+    .figure-zoom {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: none;
+      background: #181c20;
+      cursor: zoom-in;
+    }
+
+    .figure-zoom img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .figure-card figcaption {
+      font-size: 0.85rem;
+      line-height: 1.55;
+      color: var(--text-muted);
+      padding: 0.8rem 1.1rem 0.9rem;
+    }
+
+    .texture-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 0.8rem;
+      margin: 1.1rem 0 1.6rem;
+    }
+
+    .texture-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.8rem 0.5rem;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--accent);
+      text-align: center;
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+
+    .texture-tile:hover { border-color: var(--accent); }
+    .texture-tile img { width: 64px; height: 64px; image-rendering: pixelated; }
+
+    .page-link {
+      font: inherit;
+      color: var(--accent);
+      background: none;
+      border: none;
+      padding: 0;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+    }
+
+    .image-dialog {
+      width: min(96vw, 1600px);
+      max-width: none;
+      max-height: 94vh;
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      background: #181c20;
+      cursor: zoom-out;
+    }
+
+    .image-dialog::backdrop { background: rgba(10, 12, 14, 0.82); }
+    .image-dialog img { display: block; width: 100%; height: auto; }
+
     .btn {
       font-family: var(--font-body);
       font-size: 0.89rem;
@@ -1134,7 +1218,13 @@
       .mobile-nav-box { display: block; }
     }
 
+    :not(pre) > code { overflow-wrap: break-word; }
+    .glossary-link { text-align: left; }
+    .code-head span { min-width: 0; overflow-wrap: anywhere; }
+
     @media (max-width: 600px) {
+      .diagram-card svg { max-width: none; }
+      .table-wrap table { min-width: 520px; }
       .site-header { padding: 1rem; }
       .page-footer-nav .btn { width: 100%; }
     }
@@ -1156,11 +1246,11 @@
       <div class="header-top">
         <div class="brand-block">
           <h1>Vox Engine — Portal de Arquitetura, SDK e Guia de Modding</h1>
-          <p>Documentação confortável, simples e 100% completa em Rust, Vulkan 1.4, Slang e bevy_ecs.</p>
+          <p>Como a engine funciona, como criar mods e o que copiar para começar. Atualizado para a versão 0.1.121.</p>
         </div>
 
         <div class="header-controls">
-          <div class="progress-badge" id="global-progress">Página 1 de 15 · 0/4 DIY</div>
+          <div class="progress-badge" id="global-progress">Página 1 de 20 · 0/4 DIY</div>
           <div class="control-pill" role="group" aria-label="Tamanho da fonte">
             <button type="button" class="font-btn" data-font-btn="sm" onclick="setFontSize('sm')" title="Fonte Menor">A-</button>
             <button type="button" class="font-btn is-active" data-font-btn="md" onclick="setFontSize('md')" title="Fonte Padrão">A</button>
@@ -1188,7 +1278,7 @@
   <!-- LAYOUT PRINCIPAL -->
   <div class="layout-grid">
     <!-- SIDEBAR DESKTOP -->
-    <aside class="sidebar" aria-label="Índice das 15 páginas">
+    <aside class="sidebar" aria-label="Índice das 20 páginas">
       <div>
         <p class="sidebar-group-title">Entrada</p>
         <ul class="sidebar-list">
@@ -1202,7 +1292,9 @@
           <li><button type="button" class="nav-item-btn" data-page="v1-macro" onclick="goToPage('v1-macro')"><span class="nav-num">1.1</span><span>Stack Rust, Threads e Dois Mundos</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v1-chunks" onclick="goToPage('v1-chunks')"><span class="nav-num">1.2</span><span>Chunks 32³, Ciclo de Vida e Mirror</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v1-render" onclick="goToPage('v1-render')"><span class="nav-num">1.3</span><span>Frame Graph, Render e Path Tracing</span></button></li>
-          <li><button type="button" class="nav-item-btn" data-page="v1-fisica" onclick="goToPage('v1-fisica')"><span class="nav-num">1.4</span><span>Física, ECS, Edições e Estudos Futuros</span></button></li>
+          <li><button type="button" class="nav-item-btn" data-page="v1-fisica" onclick="goToPage('v1-fisica')"><span class="nav-num">1.4</span><span>Física, ECS e Fila de Edições</span></button></li>
+            <li><button type="button" class="nav-item-btn" data-page="v1-fluidos" onclick="goToPage('v1-fluidos')"><span class="nav-num">1.5</span><span>Fluidos: Água que Conserva Volume</span></button></li>
+            <li><button type="button" class="nav-item-btn" data-page="v1-qualidade" onclick="goToPage('v1-qualidade')"><span class="nav-num">1.6</span><span>Níveis de Qualidade e vox.ini</span></button></li>
         </ul>
       </div>
 
@@ -1214,6 +1306,7 @@
           <li><button type="button" class="nav-item-btn" data-page="v2-estruturas" onclick="goToPage('v2-estruturas')"><span class="nav-num">2.3</span><span>Estruturas WASM &amp; Multiblocos</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v2-worldgen" onclick="goToPage('v2-worldgen')"><span class="nav-num">2.4</span><span>Worldgen Slang &amp; Grafos de Ruído</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v2-suite" onclick="goToPage('v2-suite')"><span class="nav-num">2.5</span><span>Suíte Padrão &amp; Presets do Studio</span></button></li>
+            <li><button type="button" class="nav-item-btn" data-page="v2-wfc" onclick="goToPage('v2-wfc')"><span class="nav-num">2.6</span><span>Áreas Modulares (WFC)</span></button></li>
         </ul>
       </div>
 
@@ -1224,6 +1317,8 @@
           <li><button type="button" class="nav-item-btn" data-page="v3-biomas" onclick="goToPage('v3-biomas')"><span class="nav-num">3.2</span><span>Mundos &amp; Bioma de Gelo</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v3-tnt" onclick="goToPage('v3-tnt')"><span class="nav-num">3.3</span><span>TNT Explosiva &amp; Morcego Voador</span></button></li>
           <li><button type="button" class="nav-item-btn" data-page="v3-empacotar" onclick="goToPage('v3-empacotar')"><span class="nav-num">3.4</span><span>Empacotar, Testar &amp; Erros Comuns</span></button></li>
+            <li><button type="button" class="nav-item-btn" data-page="v3-receitas" onclick="goToPage('v3-receitas')"><span class="nav-num">3.5</span><span>Receitas Prontas</span></button></li>
+            <li><button type="button" class="nav-item-btn" data-page="v3-launcher" onclick="goToPage('v3-launcher')"><span class="nav-num">3.6</span><span>Launcher e Comando vox</span></button></li>
         </ul>
       </div>
 
@@ -1246,7 +1341,9 @@
             <option value="v1-macro">1.1 — Stack Rust, Threads e Dois Mundos</option>
             <option value="v1-chunks">1.2 — Chunks 32³, Ciclo de Vida e Mirror</option>
             <option value="v1-render">1.3 — Frame Graph, Render e Path Tracing</option>
-            <option value="v1-fisica">1.4 — Física, ECS, Edições e Estudos Futuros</option>
+            <option value="v1-fisica">1.4 — Física, ECS e Fila de Edições</option>
+              <option value="v1-fluidos">1.5 — Fluidos: Água que Conserva Volume</option>
+              <option value="v1-qualidade">1.6 — Níveis de Qualidade e vox.ini</option>
           </optgroup>
           <optgroup label="Visão 2 — Modding &amp; Referência SDK">
             <option value="v2-pacotes">2.1 — Pastas, Esquemas JSON, CLI e Binários</option>
@@ -1254,12 +1351,15 @@
             <option value="v2-estruturas">2.3 — Estruturas WASM &amp; Multiblocos</option>
             <option value="v2-worldgen">2.4 — Worldgen Slang &amp; Grafos de Ruído</option>
             <option value="v2-suite">2.5 — Suíte Padrão &amp; Presets do Studio</option>
+              <option value="v2-wfc">2.6 — Áreas Modulares (WFC)</option>
           </optgroup>
           <optgroup label="Visão 3 — Guia Faça Você Mesmo">
             <option value="v3-blocos">3.1 — Primeiros Passos &amp; Primeiro Bloco</option>
             <option value="v3-biomas">3.2 — Mundos &amp; Bioma de Gelo</option>
             <option value="v3-tnt">3.3 — TNT Explosiva &amp; Morcego Voador</option>
             <option value="v3-empacotar">3.4 — Empacotar, Testar &amp; Erros Comuns</option>
+              <option value="v3-receitas">3.5 — Receitas Prontas</option>
+              <option value="v3-launcher">3.6 — Launcher e Comando vox</option>
           </optgroup>
           <optgroup label="Referência">
             <option value="glossario">4.0 — Glossário em 2 Camadas</option>
@@ -1270,7 +1370,7 @@
       <!-- Breadcrumb + Contador -->
       <div class="stage-meta">
         <span id="breadcrumb-label">Início · Hub das 3 Visões</span>
-        <span class="stage-pill" id="page-counter-pill">Página 1 de 15</span>
+        <span class="stage-pill" id="page-counter-pill">Página 1 de 20</span>
       </div>
 
       <!-- ===============================================================
@@ -1279,48 +1379,53 @@
       <article class="doc-page is-active" id="page-home">
         <span class="page-kicker">Portal de Documentação · Vox Engine</span>
         <h2 class="page-title">Escolha seu caminho na Vox Engine</h2>
-        <p class="page-lede">Esta documentação foi dividida em páginas curtas e completas. Sempre que encontrar um termo com sublinhado pontilhado, passe o mouse (ou foque com o teclado) para ver o conceito geral, ou clique para abrir o verbete completo no Glossário.</p>
+        <p class="page-lede">Quer entender o motor, programar um mod ou só colocar seu primeiro bloco no mundo? Escolha uma das visões abaixo. Termos com sublinhado pontilhado mostram uma explicação curta ao passar o mouse, e um clique abre o verbete no Glossário.</p>
+
+        <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/mundo-lago-e-oceano.webp" alt="Vista aérea do mundo da Vox: montanhas de neve com um lago, uma colina verde com árvores e o oceano ao fundo" width="640" height="360" loading="lazy" decoding="async"></button>
+            <figcaption>Captura da engine: bioma nevado, lago em repouso e oceano, tudo gerado na placa de vídeo.</figcaption>
+          </figure>
 
         <div class="card-grid">
           <div class="soft-card">
             <div>
-              <span class="badge">Visão 1 · 4 páginas</span>
+              <span class="badge">Visão 1 · 6 páginas</span>
               <h3>Arquitetura da Engine</h3>
-              <p>Para desenvolvedores: 9 crates em Rust, Vulkan 1.4, <button type="button" class="glossary-link" data-term="slang">Slang</button>, <button type="button" class="glossary-link" data-term="ecs">bevy_ecs</button>, chunks na GPU, física na CPU e iluminação em tempo real.</p>
+              <p>Para quem quer entender ou alterar o motor: 11 crates em Rust, Vulkan 1.4, <button type="button" class="glossary-link" data-term="slang">Slang</button>, <button type="button" class="glossary-link" data-term="ecs">bevy_ecs</button>, chunks na GPU, física na CPU, água, iluminação e níveis de qualidade.</p>
             </div>
             <button type="button" class="btn btn-primary" onclick="goToPage('v1-macro')">Abrir Visão 1 →</button>
           </div>
 
           <div class="soft-card">
             <div>
-              <span class="badge is-positive">Visão 2 · 5 páginas</span>
+              <span class="badge is-positive">Visão 2 · 6 páginas</span>
               <h3>Modding &amp; Referência SDK</h3>
-              <p>Para programadores de mods: pastas, JSON, CLI sem Studio, <button type="button" class="glossary-link" data-term="vmod-vpack">.vmod e .vpack</button>, <button type="button" class="glossary-link" data-term="wasm">WASM</button> ECS, Suíte Padrão, <button type="button" class="glossary-link" data-term="chunk-ticker">ChunkTicker</button> e <button type="button" class="glossary-link" data-term="studio-presets">Presets do Studio</button>.</p>
+              <p>Para quem escreve mods: pastas, JSON, terminal, <button type="button" class="glossary-link" data-term="vmod-vpack">.vmod e .vpack</button>, <button type="button" class="glossary-link" data-term="wasm">WASM</button> ECS, Suíte Padrão, <button type="button" class="glossary-link" data-term="chunk-ticker">ChunkTicker</button> e <button type="button" class="glossary-link" data-term="studio-presets">Presets do Studio</button> e masmorras modulares.</p>
             </div>
             <button type="button" class="btn btn-primary" onclick="goToPage('v2-pacotes')">Abrir Visão 2 →</button>
           </div>
 
           <div class="soft-card">
             <div>
-              <span class="badge is-amber">Visão 3 · 4 páginas</span>
+              <span class="badge is-amber">Visão 3 · 6 páginas</span>
               <h3>Guia Faça Você Mesmo</h3>
-              <p>Para iniciantes e criadores: projetos 100% completos do zero — primeiro bloco, bioma de gelo, TNT explosiva em cadeia e morcego voador.</p>
+              <p>Para quem está começando: primeiro bloco, bioma de gelo, TNT em cadeia, morcego voador, receitas prontas e o launcher.</p>
             </div>
             <button type="button" class="btn btn-primary" onclick="goToPage('v3-blocos')">Abrir Visão 3 →</button>
           </div>
 
           <div class="soft-card">
             <div>
-              <span class="badge">Referência · 47 termos</span>
+              <span class="badge">Referência · 53 termos</span>
               <h3>Glossário em 2 Camadas</h3>
-              <p>Cada termo explica primeiro <strong>O que é</strong> (conceito geral) e depois <strong>Na Vox Engine</strong> (aplicação prática), com busca instantânea e retorno automático.</p>
+              <p>Cada termo diz primeiro <strong>o que é</strong> e depois <strong>como a Vox usa</strong>. Tem busca e um botão para voltar à página em que você estava.</p>
             </div>
             <button type="button" class="btn" onclick="goToPage('glossario')">Abrir Glossário →</button>
           </div>
         </div>
 
         <section class="section-block">
-          <h2>Escala do motor em 4 números</h2>
+          <h2>O motor em 4 números</h2>
           <div class="stats-grid">
             <div class="stat-tile">
               <span class="stat-label">Tamanho do Chunk</span>
@@ -1346,7 +1451,7 @@
         </section>
 
         <section class="section-block">
-          <h2>Qual dos 3 SDKs de código devo usar?</h2>
+          <h2>Preciso programar? O que usar em cada caso</h2>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1358,7 +1463,7 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Criar mobs herbívoros/terrestres/voadores, vegetais, árvores, TNT explosiva e blocos luminosos em 1 clique (sem programar)</td>
+                  <td>Criar mobs, plantas, árvores, explosivos, luzes, líquidos e masmorras sem programar</td>
                   <td><strong>Zero-Code</strong> (<button type="button" class="glossary-link" data-term="studio-presets">Presets do Studio</button> + Suíte Padrão JSON)</td>
                   <td><code>blocks/*.json</code>, <code>mobs/*.json</code>, <code>structures/*.json</code></td>
                 </tr>
@@ -1389,16 +1494,16 @@
       <article class="doc-page" id="page-v1-macro">
         <span class="page-kicker">Visão 1 · Arquitetura da Engine · Página 1.1</span>
         <h2 class="page-title">Stack Rust, Threads e Dois Mundos</h2>
-        <p class="page-lede">Como as 9 crates em Rust se organizam, por que o mundo existe em duas cópias sincronizadas e como as 3 frentes de execução evitam travamentos.</p>
+        <p class="page-lede">Quais são as 11 crates, por que o mundo existe em duas cópias e como três frentes de execução dividem o trabalho sem travar o jogo.</p>
 
         <section class="section-block">
           <h2>Motor GPU-Driven e Data-Driven em Rust</h2>
-          <p>A Vox Engine é escrita 100% em <strong>Rust</strong> com <strong>Vulkan 1.4</strong>, shaders modularizados em <button type="button" class="glossary-link" data-term="slang">Slang</button> (<code>src/assets/shaders/lib/</code>) e gerenciamento de entidades com <code>bevy_ecs</code> (<button type="button" class="glossary-link" data-term="ecs">ECS</button>). O ponto de entrada da aplicação fica em <code>crates/vox-app/src/main.rs</code> e <code>voxapp.rs</code>.</p>
+          <p>A Vox Engine é escrita em <strong>Rust</strong> com <strong>Vulkan 1.4</strong>, shaders modularizados em <button type="button" class="glossary-link" data-term="slang">Slang</button> (<code>src/assets/shaders/lib/</code>) e gerenciamento de entidades com <code>bevy_ecs</code> (<button type="button" class="glossary-link" data-term="ecs">ECS</button>). O ponto de entrada da aplicação fica em <code>crates/vox-app/src/main.rs</code> e <code>voxapp.rs</code>.</p>
           <p>Por ser <button type="button" class="glossary-link" data-term="gpu-driven">GPU-Driven</button>, a placa de vídeo decide o que está visível e constrói os triângulos do terreno a cada quadro. E por ser <button type="button" class="glossary-link" data-term="data-driven">Data-Driven</button>, nenhum bloco, bioma ou estrutura nasce fixo no código — todo o conteúdo oficial vive em <code>mods/core/</code>.</p>
         </section>
 
         <section class="section-block">
-          <h2>Mapa das 9 crates Rust e pastas principais</h2>
+          <h2>Mapa das 11 crates e pastas principais</h2>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1409,14 +1514,17 @@
               </thead>
               <tbody>
                 <tr><td><code>crates/vox-app</code></td><td>Ponto de entrada (<code>main.rs</code>, <code>voxapp.rs</code>), janela, eventos e loop principal.</td></tr>
+                <tr><td><code>crates/vox-config</code></td><td>Leitura do <code>vox.ini</code>, catálogo de opções e estimativa de consumo.</td></tr>
                 <tr><td><code>crates/vox-engine</code></td><td>Núcleo do motor: Vulkan 1.4, streaming, Mirror CPU, física, iluminação, ECS e runtime WASM.</td></tr>
                 <tr><td><code>crates/vox-framegraph</code></td><td><button type="button" class="glossary-link" data-term="frame-graph">Frame Graph</button> declarativo que organiza passes, barreiras e memória temporária na GPU.</td></tr>
+                <tr><td><code>crates/vox-launcher-core</code></td><td>Regras do launcher, sem interface: perfis, mods, dependências e montagem do pacote.</td></tr>
                 <tr><td><code>crates/vox-mod-abi</code></td><td>Contrato binário compartilhado entre a engine e módulos de mods em WASM.</td></tr>
                 <tr><td><code>crates/vox-mod-macros</code></td><td>Macros Rust (<code>#[derive(Component)]</code>) que validam layouts e geram reflexão de campos.</td></tr>
-                <tr><td><code>crates/vox-mod-sdk</code></td><td>SDK em Rust 100% seguro usado por modders para criar componentes e sistemas ECS.</td></tr>
+                <tr><td><code>crates/vox-mod-sdk</code></td><td>SDK em Rust seguro para criar componentes e sistemas ECS em mods.</td></tr>
                 <tr><td><code>crates/vox-tracy</code></td><td>Instrumentação de desempenho CPU/GPU integrada ao Tracy Profiler.</td></tr>
                 <tr><td><code>crates/vox-ui</code></td><td>Camada de interface de usuário da engine.</td></tr>
                 <tr><td><code>crates/vox-vpack</code></td><td>Empacotamento <code>.vmod</code>/<code>.vpack</code>, reflexão WASM e <button type="button" class="glossary-link" data-term="noise-graph">grafos de ruído</button> (<code>noise_graph.rs</code>).</td></tr>
+                <tr><td><code>tools/</code></td><td>Vox Mod Studio, launcher, empacotadores <code>vox-mod</code> e <code>vox-pack</code>, conversor <code>vox2vmesh</code>, comando <code>vox</code> e simuladores em Python.</td></tr>
                 <tr><td><code>src/assets/shaders/lib/</code></td><td>Biblioteca modular de shaders Slang compartilhados (iluminação, interseção, bindings).</td></tr>
                 <tr><td><code>mods/core/</code></td><td>Conteúdo dirigido a dados oficial (blocos, biomas, estruturas, texturas e scripts base).</td></tr>
               </tbody>
@@ -1426,7 +1534,7 @@
 
         <section class="section-block">
           <h2>Os dois mundos nascidos de uma única verdade</h2>
-          <p>Placa de vídeo e processador consultam o terreno de formas opostas. Por isso, a engine mantém duas cópias especializadas alimentadas pela mesma fonte de verdade:</p>
+          <p>A placa de vídeo quer desenhar milhões de blocos por quadro. O processador quer responder rápido a “tem chão aqui?”. Como um único formato não serve bem aos dois, a engine mantém duas cópias, sempre alimentadas pela mesma fonte:</p>
           <p>Na <strong>VRAM (GPU Packed)</strong>, os <button type="button" class="glossary-link" data-term="voxel">voxels</button> ficam compactados em bitmasks e paletas para o renderizador e o path tracer desenharem milhões de blocos em alta velocidade. Na <strong>RAM</strong>, vive o <button type="button" class="glossary-link" data-term="mirror-ram">Mirror (Espelho CPU)</button>: uma grade direta com solidez e mapa de alturas para física, raycasts e mods.</p>
           <p>Para impedir dessincronia, ninguém altera um bloco diretamente. Todo pedido passa pela <button type="button" class="glossary-link" data-term="fila-edicoes">Fila Única de Edições</button>, que aplica as mesmas mudanças na mesma ordem nas duas visões.</p>
 
@@ -1542,7 +1650,7 @@
       <article class="doc-page" id="page-v1-render">
         <span class="page-kicker">Visão 1 · Arquitetura da Engine · Página 1.3</span>
         <h2 class="page-title">Frame Graph, Renderização e Path Tracing</h2>
-        <p class="page-lede">Como o Frame Graph automatiza barreiras Vulkan 1.4, como os Mesh Shaders fabricam triângulos na hora e como o Wavefront Path Tracing ilumina a cena.</p>
+        <p class="page-lede">O caminho de um quadro: quem organiza os passes, como os triângulos nascem na placa de vídeo e como a luz é calculada.</p>
 
         <section class="section-block">
           <h2>Frame Graph declarativo (<code>crates/vox-framegraph</code>)</h2>
@@ -1563,7 +1671,7 @@
             <svg viewBox="0 0 780 124" width="780" height="124" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Pipeline de iluminação em 4 etapas">
               <rect x="10" y="22" width="165" height="76" rx="8" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.3"/>
               <text x="92" y="50" fill="var(--accent)" font-size="13" font-weight="600" text-anchor="middle" font-family="var(--font-heading)">1. Thin G-Buffer</text>
-              <text x="92" y="71" fill="var(--text-muted)" font-size="11.5" text-anchor="middle" font-family="var(--font-body)">Albedo, normal, block_id</text>
+              <text x="92" y="71" fill="var(--text-muted)" font-size="11.5" text-anchor="middle" font-family="var(--font-body)">Profundidade, normal, cor</text>
 
               <line x1="175" y1="60" x2="205" y2="60" stroke="var(--border-strong)" stroke-width="2"/>
 
@@ -1583,25 +1691,26 @@
               <text x="692" y="50" fill="var(--text)" font-size="13" font-weight="600" text-anchor="middle" font-family="var(--font-heading)">4. Denoise (SVGF)</text>
               <text x="692" y="71" fill="var(--text-muted)" font-size="11.5" text-anchor="middle" font-family="var(--font-body)">Temporal + Composição</text>
             </svg>
-            <p class="diagram-caption">Pipeline completo: Thin G-Buffer, Light Grid 3D com ReSTIR DI, Wavefront Path Tracing com ReSTIR GI e Denoise SVGF.</p>
+            <p class="diagram-caption">Pipeline do nível Ultra. Níveis mais leves pulam a etapa 3 ou a trocam pelo Surface Cache.</p>
           </div>
 
-          <p>O <button type="button" class="glossary-link" data-term="thin-gbuffer">Thin G-Buffer</button> grava os dados mínimos da superfície. A <strong>Light Grid 3D + <button type="button" class="glossary-link" data-term="restir">ReSTIR DI</button></strong> escala centenas de luzes dinâmicas (Point, Spot e Aura). Em seguida, o <button type="button" class="glossary-link" data-term="path-tracing">Wavefront Path Tracing</button> roda em meia resolução <em>checkerboard</em> com <strong>ReSTIR GI</strong> e passa pelo filtro temporal (SVGF) para limpar o ruído sem borrar quinas.</p>
+          <p>O <button type="button" class="glossary-link" data-term="thin-gbuffer">Thin G-Buffer</button> grava o mínimo sobre cada superfície: profundidade, normal com o bloco e cor com rugosidade. A <strong>Light Grid 3D + <button type="button" class="glossary-link" data-term="restir">ReSTIR DI</button></strong> escala centenas de luzes dinâmicas (Point, Spot e Aura). Em seguida, o <button type="button" class="glossary-link" data-term="path-tracing">Wavefront Path Tracing</button> roda em meia resolução <em>checkerboard</em> com <strong>ReSTIR GI</strong> e passa pelo filtro temporal (SVGF) para limpar o ruído sem borrar quinas.</p>
+          <p>Placas mais simples não precisam do pipeline inteiro. O nível Alto + GI leve usa o <button type="button" class="glossary-link" data-term="surface-cache">Surface Cache</button> no lugar do path tracing, e os níveis Baixo e Médio usam só luz direta. Os custos medidos estão em <button type="button" class="page-link" onclick="goToPage('v1-qualidade')">1.6 Níveis de Qualidade</button>.</p>
         </section>
       </article>
 
       <!-- ===============================================================
-           1.4 — FÍSICA, ECS, FILA DE EDIÇÕES E ESTUDOS FUTUROS
+           1.4 — FÍSICA, ECS E FILA DE EDIÇÕES
       ================================================================ -->
       <article class="doc-page" id="page-v1-fisica">
         <span class="page-kicker">Visão 1 · Arquitetura da Engine · Página 1.4</span>
-        <h2 class="page-title">Física, ECS, Fila de Edições e Estudos Futuros</h2>
-        <p class="page-lede">Como o solver de colisões opera na CPU, como a Fila Única de Edições mantém tudo em sincronia e o que é confirmado no código vs. estudo conceitual.</p>
+        <h2 class="page-title">Física, ECS e Fila de Edições</h2>
+        <p class="page-lede">Como os corpos colidem com os blocos, como toda mudança no mundo passa por uma fila só e o que já existe ou ainda é estudo.</p>
 
         <section class="section-block">
-          <h2>Solver de física CPU autoritativo</h2>
-          <p>A física roda na CPU em passo fixo de <code>1/60 s</code> sobre o <button type="button" class="glossary-link" data-term="mirror-ram">Mirror CPU</button>. Cada corpo usa uma caixa <button type="button" class="glossary-link" data-term="aabb">AABB</button>, dividindo deslocamentos em subpassos de no máximo <code>0,4</code> voxel (<button type="button" class="glossary-link" data-term="anti-tunneling">anti-tunneling</button>) e resolvendo colisões eixo a eixo na ordem <code>X → Y → Z</code>.</p>
-          <p>Em terreno aberto, a verificação de apoio no chão usa um caminho rápido em <code>O(1)</code> consultando o mapa de alturas (<em>heightmap</em>) do Mirror, caindo para a varredura completa apenas em cavernas ou bordas de chunks.</p>
+          <h2>Física na CPU com <code>rapier3d</code></h2>
+          <p>A física roda na CPU, em passo fixo de <code>1/60 s</code>, com a biblioteca <code>rapier3d</code>. Cada chunk próximo vira um colisor de voxels, montado a partir do <button type="button" class="glossary-link" data-term="mirror-ram">Mirror CPU</button>. Quando um bloco muda, o colisor daquele chunk é atualizado.</p>
+          <p>O jogador é uma caixa (<button type="button" class="glossary-link" data-term="aabb">AABB</button>) de <code>0,6 × 2,0 × 0,6</code> voxel, movida por um controlador de personagem que sobe degraus de um bloco sozinho. O pulo alcança cerca de <code>1,5</code> voxel. Se um corpo encostar em um chunk que ainda não carregou, ele congela por um instante em vez de cair pelo chão.</p>
         </section>
 
         <section class="section-block">
@@ -1610,7 +1719,7 @@
         </section>
 
         <section class="section-block">
-          <h2>Confirmado no Repositório vs. Estudos Conceituais</h2>
+          <h2>O que já existe e o que ainda é estudo</h2>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1627,7 +1736,7 @@
                   <td>Crates <code>vox-mod-abi</code>, <code>vox-mod-macros</code>, <code>vox-mod-sdk</code>, <code>wasm_ecs_runtime.rs</code> e <code>wasm_aot_cache.rs</code>.</td>
                 </tr>
                 <tr>
-                  <td>Suíte Padrão de Modding (<code>.vpack</code> v10, <code>ChunkTicker</code>, Explosões DDA &amp; Presets do Studio)</td>
+                  <td>Suíte Padrão de Modding (<code>ChunkTicker</code>, regras de blocos, explosões e presets do Studio)</td>
                   <td><span class="badge is-positive" style="margin:0;">Confirmado</span></td>
                   <td>Módulos <code>chunk_ticker.rs</code>, <code>block_rules.rs</code>, <code>block_behaviors.rs</code>, <code>voxel_explosion.rs</code>, <code>mob_perception.rs</code>, <code>mob_ai.rs</code>, <code>mob_aerial.rs</code> e <code>tools/vox-mod-studio/src/presets.rs</code>.</td>
                 </tr>
@@ -1647,10 +1756,255 @@
                   <td>Thin G-Buffer, Light Grid 3D, ReSTIR DI/GI e denoise temporal.</td>
                 </tr>
                 <tr>
-                  <td>Grama procedural, Magia voxel, Fluidos e Horizonte estendido (estilo Distant Horizons)</td>
+                  <td>Fluidos conservadores</td>
+                  <td><span class="badge is-positive" style="margin:0;">Confirmado</span></td>
+                  <td><code>voxel_fluid.rs</code> e módulos <code>voxel_fluid_*</code>. Veja <button type="button" class="page-link" onclick="goToPage('v1-fluidos')">1.5</button>.</td>
+                </tr>
+                <tr>
+                  <td>Níveis de qualidade e Surface Cache</td>
+                  <td><span class="badge is-positive" style="margin:0;">Confirmado</span></td>
+                  <td>Seis níveis com escolha automática. Veja <button type="button" class="page-link" onclick="goToPage('v1-qualidade')">1.6</button>.</td>
+                </tr>
+                <tr>
+                  <td>Áreas modulares (WFC)</td>
+                  <td><span class="badge is-positive" style="margin:0;">Confirmado</span></td>
+                  <td><code>structures/*.json</code> com <code>kind: "wfc"</code>. Veja <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6</button>.</td>
+                </tr>
+                <tr>
+                  <td>Launcher com perfis e mods</td>
+                  <td><span class="badge is-positive" style="margin:0;">Confirmado</span></td>
+                  <td><code>tools/vox-launcher</code> e <code>crates/vox-launcher-core</code>. Veja <button type="button" class="page-link" onclick="goToPage('v3-launcher')">3.6</button>.</td>
+                </tr>
+                <tr>
+                  <td>Grama procedural, magia voxel e horizonte estendido (estilo Distant Horizons)</td>
                   <td><span class="badge is-amber" style="margin:0;">Estudo Conceitual</span></td>
                   <td>Estudos de design e exploração futura, fora do conjunto confirmado no repositório atual.</td>
                 </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           1.5 — FLUIDOS
+      ================================================================ -->
+      <article class="doc-page" id="page-v1-fluidos">
+        <span class="page-kicker">Visão 1 · Arquitetura da Engine · Página 1.5</span>
+        <h2 class="page-title">Fluidos: Água que Conserva Volume</h2>
+        <p class="page-lede">Como a água é guardada, como ela escorre sem surgir nem sumir do nada e quais limites valem hoje.</p>
+
+        <section class="section-block">
+          <h2>Três camadas para um mesmo líquido</h2>
+          <p>Simular cada gota de um oceano seria caro demais. Por isso, a engine divide o líquido em três camadas e só gasta processamento onde existe movimento.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Camada</th><th>O que representa</th><th>Onde roda</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Macro</strong></td><td>Oceanos e lagos parados. Guardam nível e volume, sem calcular célula por célula.</td><td>CPU, custo quase nulo</td></tr>
+                <tr><td><strong>Meso</strong></td><td>Água em movimento perto do jogador. Cada célula tem uma massa inteira, de <code>0</code> a <code>1024</code> (<code>1024</code> = voxel cheio).</td><td>Thread própria, a <code>20 Hz</code> por padrão</td></tr>
+                <tr><td><strong>Micro</strong></td><td>Gotículas e respingos. São só visuais e não alteram o volume.</td><td>Partículas</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/rios-em-degraus.webp" alt="Duas vistas aéreas de rios que descem o relevo em patamares de água plana separados por degraus de pedra" width="640" height="720" loading="lazy" decoding="async"></button>
+            <figcaption>Rios em encosta descem em patamares. Cada trecho fica nivelado e segura a água na borda de pedra. A queda entre um patamar e outro ainda não é desenhada.</figcaption>
+          </figure>
+        </section>
+
+        <section class="section-block">
+          <h2>Por que a água não some nem se multiplica</h2>
+          <p>A camada Meso é um solver <button type="button" class="glossary-link" data-term="fluido-conservador">conservador</button>: tudo o que sai de uma célula entra em outra. Como a massa é um número inteiro, não há erro de arredondamento acumulando com o tempo.</p>
+
+          <ul>
+            <li><strong>Cavar a margem de um lago:</strong> o nível do lago baixa na mesma medida em que o buraco enche.</li>
+            <li><strong>Ligar dois poços por baixo:</strong> os níveis se igualam, como em vasos comunicantes.</li>
+            <li><strong>Entrar em um mundo novo:</strong> a água gerada já nasce em repouso. Nada escorre até alguém mexer no terreno.</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>Limites atuais</h2>
+          <p>Estes pontos são conhecidos e estão no backlog do projeto:</p>
+
+          <ul>
+            <li>A água gerada existe até <code>1.024</code> blocos da origem do mundo (<code>BLK-61</code>).</li>
+            <li>Corpos com mais de <code>32.768</code> células não passam pelo nivelamento automático (<code>BLK-62</code>).</li>
+            <li>A queda-d'água entre os patamares de um rio ainda não aparece (<code>BLK-60</code>).</li>
+          </ul>
+        </section>
+
+        <section class="section-block">
+          <h2>Definir um líquido em JSON</h2>
+          <p>Os líquidos ficam em <code>fluids/*.json</code>. Só <code>name</code> é obrigatório. Os outros campos têm valor padrão.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Campo</th><th>Padrão</th><th>Para que serve</th></tr></thead>
+              <tbody>
+                <tr><td><code>absorption_rgb</code></td><td><code>[0.42, 0.14, 0.06]</code></td><td>Quanto de cada cor a profundidade absorve. Valor alto em R deixa o fundo azulado.</td></tr>
+                <tr><td><code>scattering_tint</code> / <code>alpha</code></td><td><code>[0.06, 0.24, 0.34]</code> / <code>0.78</code></td><td>Cor própria do líquido e o quanto ele encobre o fundo.</td></tr>
+                <tr><td><code>viscosity</code>, <code>density</code>, <code>flow_drag</code></td><td><code>0.05</code>, <code>1000</code>, <code>0.35</code></td><td>Características físicas do líquido.</td></tr>
+                <tr><td><code>roughness</code>, <code>ior</code></td><td><code>0.04</code>, <code>1.333</code></td><td>Brilho do reflexo e desvio da luz na superfície.</td></tr>
+                <tr><td><code>emission_rgb</code></td><td><code>[0, 0, 0]</code></td><td>Luz própria, útil para lava.</td></tr>
+                <tr><td><code>ocean_default</code>, <code>wave_animation</code>, <code>extinguish_fire</code>, <code>damaging</code></td><td><code>false</code></td><td>Marcadores gravados no pacote. Os dois últimos ainda não têm efeito na engine.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/fluids/lava.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "lava",
+  "absorption_rgb": [0.05, 0.6, 0.9],
+  "scattering_tint": [0.95, 0.32, 0.06],
+  "alpha": 0.97,
+  "viscosity": 0.6,
+  "density": 3100.0,
+  "flow_drag": 0.8,
+  "roughness": 0.55,
+  "emission_rgb": [1.0, 0.38, 0.08],
+  "damaging": true
+}</pre>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Cuidado ao adicionar um segundo líquido</span>
+            <p>A geração do mundo sempre usa o líquido de número <code>1</code>, e hoje o <code>vox-pack</code> não garante que esse número seja da água quando o pacote tem outros líquidos. No pacote usado para testar os exemplos deste guia, a lava ficou com o número <code>1</code> e a água com o <code>2</code>. Use líquidos próprios só para experimentar, até o <code>BLK-72</code> ser resolvido.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Ler e adicionar água por código</h2>
+          <p>No SDK, <code>fluid_get</code> lê uma célula e <code>fluid_add_mass</code> pede para somar massa. A soma entra na fila da simulação e aparece em um passo seguinte. Este exemplo cria uma nascente: ao colocar o bloco <code>core:sponge</code>, jorra um voxel de água acima dele.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/ecs/nascente.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>use vox_mod_sdk::{
+    App, BlockPlacedMessage, INVALID_BLOCK_ID, Query, Stage, export_mod, fluid_add_mass, fluid_get,
+    voxel,
+};
+
+const WATER_FLUID_ID: u32 = 1;
+const FULL_VOXEL_MASS: i32 = 1024;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    let spring_block_id = voxel::resolve_block("core:sponge").unwrap_or(INVALID_BLOCK_ID);
+
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, _time| {
+            for message in messages.iter() {
+                let event = message.0;
+                if event.new_block_id != spring_block_id {
+                    continue;
+                }
+                let above = event.y + 1;
+                let current_mass = fluid_get(event.x, above, event.z)
+                    .map_or(0, |sample| sample.mass as i32);
+                let missing_mass = FULL_VOXEL_MASS - current_mass;
+                if missing_mass &gt; 0 {
+                    fluid_add_mass(event.x, above, event.z, WATER_FLUID_ID, missing_mass);
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+          </div>
+
+          <p>Os ajustes de desempenho ficam em <code>[fluids]</code> no <code>vox.ini</code>: <code>enabled</code>, <code>sim_hz</code> (1 a 60), <code>max_dense_pages</code> (16 a 2048) e <code>gpu_fluid_slots</code> (64 a 4096). A decisão de projeto está em <code>docs/decisoes/ADR-FL1-sistema-fluidos-conservadores.md</code>.</p>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           1.6 — NÍVEIS DE QUALIDADE
+      ================================================================ -->
+      <article class="doc-page" id="page-v1-qualidade">
+        <span class="page-kicker">Visão 1 · Arquitetura da Engine · Página 1.6</span>
+        <h2 class="page-title">Níveis de Qualidade e <code>vox.ini</code></h2>
+        <p class="page-lede">Do modo sem iluminação ao path tracing: o que cada nível liga, quanto custa e como escolher.</p>
+
+        <section class="section-block">
+          <h2>Quanto custa cada nível</h2>
+          <div class="diagram-card">
+            <svg viewBox="0 0 760 300" width="760" height="300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tempo de GPU por nível de qualidade em 1080p, de 0,9 a 12,2 milissegundos">
+              <text x="172" y="29" fill="var(--text)" font-size="13" text-anchor="end">Sem iluminação</text><rect x="184" y="14" width="27" height="20" rx="4" fill="var(--accent)"/><text x="219" y="29" fill="var(--text)" font-size="13">0,9 ms</text>
+              <text x="172" y="61" fill="var(--text)" font-size="13" text-anchor="end">Baixo</text><rect x="184" y="46" width="48" height="20" rx="4" fill="var(--accent)"/><text x="240" y="61" fill="var(--text)" font-size="13">1,6 ms</text>
+              <text x="172" y="93" fill="var(--text)" font-size="13" text-anchor="end">Médio</text><rect x="184" y="78" width="84" height="20" rx="4" fill="var(--accent)"/><text x="276" y="93" fill="var(--text)" font-size="13">2,8 ms</text>
+              <text x="172" y="125" fill="var(--text)" font-size="13" text-anchor="end">Alto</text><rect x="184" y="110" width="174" height="20" rx="4" fill="var(--accent)"/><text x="366" y="125" fill="var(--text)" font-size="13">5,8 ms</text>
+              <text x="172" y="157" fill="var(--text)" font-size="13" text-anchor="end">Alto + GI leve</text><rect x="184" y="142" width="231" height="20" rx="4" fill="var(--accent)"/><text x="423" y="157" fill="var(--text)" font-size="13">7,7 ms</text>
+              <text x="172" y="189" fill="var(--text)" font-size="13" text-anchor="end">Ultra, escala 75%</text><rect x="184" y="174" width="222" height="20" rx="4" fill="var(--accent)"/><text x="414" y="189" fill="var(--text)" font-size="13">7,4 ms</text>
+              <text x="172" y="221" fill="var(--text)" font-size="13" text-anchor="end">Ultra, luz reduzida</text><rect x="184" y="206" width="290" height="20" rx="4" fill="var(--accent)"/><text x="482" y="221" fill="var(--text)" font-size="13">9,7 ms</text>
+              <text x="172" y="253" fill="var(--text)" font-size="13" text-anchor="end">Ultra</text><rect x="184" y="238" width="365" height="20" rx="4" fill="var(--accent)"/><text x="557" y="253" fill="var(--text)" font-size="13">12,2 ms</text>
+              <line x1="684" y1="6" x2="684" y2="270" stroke="var(--amber)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="684" y="288" fill="var(--text-muted)" font-size="12" text-anchor="middle">16,7 ms = 60 FPS</text>
+            </svg>
+            <p class="diagram-caption">Tempo de GPU por quadro em 1080p. RTX 3050 Laptop (4 GB), visão de 16 chunks. Quanto menor, melhor.</p>
+          </div>
+
+          <p>Em 720p os tempos caem para algo entre <code>0,7 ms</code> (sem iluminação) e <code>6,0 ms</code> (Ultra). São medições de uma única placa: use como comparação entre níveis, não como promessa para outro computador.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>O que muda em cada nível</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Nível</th><th>Luz</th><th>Escala de imagem</th><th>Distância de sombra</th><th>Limite de visão</th></tr></thead>
+              <tbody>
+                <tr><td>Sem iluminação</td><td>Nenhuma, só a cor do bloco</td><td>75%</td><td>4</td><td>10</td></tr>
+                <tr><td>Baixo</td><td>Luz direta simples</td><td>100%</td><td>4</td><td>10</td></tr>
+                <tr><td>Médio</td><td>Direta com sombra do sol</td><td>100%</td><td>4</td><td>12</td></tr>
+                <tr><td>Alto</td><td>Sombras completas e <button type="button" class="glossary-link" data-term="restir">ReSTIR DI</button></td><td>100%</td><td>6</td><td>sem limite</td></tr>
+                <tr><td>Alto + GI leve</td><td>Alto, mais luz indireta por <button type="button" class="glossary-link" data-term="surface-cache">Surface Cache</button></td><td>100%</td><td>6</td><td>sem limite</td></tr>
+                <tr><td>Ultra</td><td>Luz indireta por <button type="button" class="glossary-link" data-term="path-tracing">Wavefront Path Tracing</button></td><td>100%</td><td>6</td><td>sem limite</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>Na primeira abertura, o jogo escolhe o nível pela memória da placa dedicada: menos de 1,5 GiB usa Sem iluminação; até 2,5, Baixo; até 3, Médio; até 7, Alto; até 11, Alto + GI leve; acima disso, Ultra. Placas integradas ficam em Sem iluminação ou Baixo.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>Compare na mesma cena</h2>
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/niveis-de-qualidade.webp" alt="Oito capturas da mesma sala fechada, uma por nível de qualidade, do modo sem iluminação ao Ultra com luz reduzida" width="1400" height="1750" loading="lazy" decoding="async"></button>
+            <figcaption>A mesma sala fechada em oito configurações. “Unlit” é o nível Sem iluminação. Clique para ampliar.</figcaption>
+          </figure>
+
+          <p>Uma sala sem janelas é o caso mais difícil, e por isso foi escolhida. Baixo, Médio e Alto não calculam luz indireta e deixam o ambiente claro demais (<code>BLK-64</code>). Alto + GI leve mostra manchas, e Ultra com luz reduzida mostra granulação (<code>BLK-65</code>).</p>
+        </section>
+
+        <section class="section-block">
+          <h2>Ajustar à mão no <code>vox.ini</code></h2>
+          <p>O arquivo fica em <code>bin/vox.ini</code>. Com o <button type="button" class="glossary-link" data-term="launcher">launcher</button>, cada perfil tem o seu. Altere uma opção por vez e compare com <code>F1</code>, que mostra as métricas na tela.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>bin/vox.ini (trecho)</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>[lighting]
+render_scale = 75
+gi_quality = reduced
+
+[streaming]
+vision_limit = 12
+auto_fit_memory = true
+
+[fluids]
+enabled = true
+sim_hz = 20</pre>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Chave</th><th>Valores</th><th>Efeito</th></tr></thead>
+              <tbody>
+                <tr><td><code>render_scale</code></td><td><code>50</code> a <code>100</code></td><td>Desenha a cena em resolução menor e amplia no fim. Costuma ser o ganho mais fácil no Ultra.</td></tr>
+                <tr><td><code>gi_quality</code></td><td><code>full</code> ou <code>reduced</code></td><td>Reduz o trabalho da luz indireta, com mais granulação.</td></tr>
+                <tr><td><code>vision_limit</code></td><td><code>0</code> ou <code>4</code> a <code>25</code></td><td>Limita a distância de visão em chunks. <code>0</code> desliga o limite.</td></tr>
+                <tr><td><code>auto_fit_memory</code></td><td><code>true</code> ou <code>false</code></td><td>Encurta a visão quando a memória de vídeo não basta.</td></tr>
               </tbody>
             </table>
           </div>
@@ -1663,7 +2017,7 @@
       <article class="doc-page" id="page-v2-pacotes">
         <span class="page-kicker">Visão 2 · Modding &amp; Referência SDK · Página 2.1</span>
         <h2 class="page-title">Pastas, Esquemas JSON, CLI e Formatos Binários</h2>
-        <p class="page-lede">Referência completa de empacotamento em dois estágios, árvore de pastas, esquemas JSON, comandos de terminal sem Studio e especificações binárias <code>.vmod</code> e <code>.vmesh</code>.</p>
+        <p class="page-lede">Onde vai cada arquivo de um mod, o que cada JSON aceita e como transformar a pasta em um pacote que o jogo abre.</p>
 
         <section class="section-block">
           <h2>Compilação antecipada em dois estágios, Namespaces e Overrides</h2>
@@ -1685,7 +2039,8 @@
 ├── overrides/                   # Modificações explícitas em outros mods (*.json)
 ├── biomes/                      # Definições de biomas (*.json)
 ├── emitters/                    # Perfis reutilizáveis de luz (*.json)
-├── structures/                  # Estruturas estáticas ou procedurais (*.json)
+├── fluids/                      # Líquidos (*.json)
+├── structures/                  # Estruturas estáticas, procedurais ou WFC (*.json)
 ├── meshes/                      # Malhas customizadas (*.json) e MagicaVoxel (*.vmesh)
 ├── textures/                    # Texturas PNG (1..=256 px, mesma dimensão no vpack)
 ├── mobs/                        # Fichas de mobs (*.json)
@@ -1702,9 +2057,9 @@
         </section>
 
         <section class="section-block">
-          <h2>Tabela de Pastas → <code>VmodEntryKind</code> (0..19)</h2>
+          <h2>Tabela de Pastas → <code>VmodEntryKind</code> (0..20)</h2>
           <div class="filter-chips">
-            <button type="button" class="chip-btn is-active" onclick="filterVmodKinds('all', this)">Todos (20)</button>
+            <button type="button" class="chip-btn is-active" onclick="filterVmodKinds('all', this)">Todos (21)</button>
             <button type="button" class="chip-btn" onclick="filterVmodKinds('dados', this)">Dados &amp; Assets</button>
             <button type="button" class="chip-btn" onclick="filterVmodKinds('codigo', this)">WASM &amp; Slang</button>
             <button type="button" class="chip-btn" onclick="filterVmodKinds('mobs', this)">Mobs &amp; ECS Visual</button>
@@ -1740,6 +2095,7 @@
                 <tr data-cat="mobs"><td><code>17</code></td><td><code>mobs/models/</code></td><td><code>.bbmodel</code></td><td><code>&lt;mod_id&gt;:&lt;stem&gt;</code></td></tr>
                 <tr data-cat="mobs"><td><code>18</code></td><td><code>ecs/components/</code></td><td><code>.component.json</code></td><td>Schema visual de componente ECS</td></tr>
                 <tr data-cat="mobs"><td><code>19</code></td><td><code>ecs/systems/</code></td><td><code>.system.json</code></td><td>Schema visual de sistema ECS</td></tr>
+                <tr data-cat="dados"><td><code>20</code></td><td><code>fluids/</code></td><td><code>.json</code></td><td><code>&lt;mod_id&gt;:&lt;fluid.name&gt;</code></td></tr>
               </tbody>
             </table>
           </div>
@@ -1759,14 +2115,14 @@
 
           <details>
             <summary><code>blocks/*.json</code> — Definição de blocos + exemplo <code>lanterna_magica.json</code></summary>
-            <p>Aceita um objeto único, um array <code>[...]</code> ou <code>{"blocks": [...]}</code>.</p>
+            <p>Use um bloco por arquivo. O <code>vox-mod</code> também aceita uma lista <code>[...]</code> ou <code>{"blocks": [...]}</code>, mas o Vox Mod Studio só abre arquivos com um único objeto.</p>
             <ul>
               <li><code>name</code> (obrigatório, sem <code>:</code>) e <code>mesh</code> (<code>"builtin:cube"</code>, <code>"builtin:cross"</code>, <code>{"builtin": "inset_cube", "inset": 0.0625}</code> ou malha <code>.json</code>/<code>.vmesh</code>).</li>
               <li><code>texture</code>: string única ou objeto com <code>all</code>, <code>sides</code>, <code>top</code>, <code>bottom</code>, <code>front</code>, <code>back</code>, <code>left</code>, <code>right</code>.</li>
               <li>Flags e material: <code>transparent</code>, <code>translucent</code>, <code>opacity</code>, <code>roughness</code>, <code>cast_shadows</code>, <code>solid</code>, <code>dynamic_light</code>, <code>tags</code>, <code>cull_neighbors</code> (padrão <code>!transparent &amp;&amp; solid</code>), <code>render_inner_faces</code> (padrão <code>false</code>), <code>cull_same_block</code> (padrão <code>false</code>), <code>emission: [r, g, b]</code>.</li>
               <li><code>light</code>: nome de emissor em <code>emitters/</code> ou objeto inline (<code>type: point|spot|directional|aura</code>, <code>color</code>, <code>intensity</code>, <code>range</code>, <code>offset</code>, <code>direction</code>, <code>cast_shadows</code>, <code>flicker</code>, <code>flicker_hz</code>, <code>pulse</code>, <code>pulse_hz</code>, <code>dynamic</code>).</li>
               <li><code>physics</code>: <code>blocking</code>, <code>hittable</code>, <code>friction</code> (<code>&gt;= 0</code>), <code>restitution</code> (<code>[0, 1]</code>).</li>
-              <li><strong>Suíte Padrão (<code>.vpack</code> v10 — zero-code):</strong> <code>blast_resistance</code>, <code>placement_rules</code>, <code>support_rules</code>, <code>explosive</code> (<code>power</code>, <code>radius</code>, <code>fuse_ticks</code>, <code>chain_delay_ticks</code>, <code>knockback_impulse</code>, <code>entity_damage</code>, <code>fire_chance</code>, <code>trigger_on_broken</code>), <code>fuel</code> (<code>capacity</code>, <code>burn_rate_per_tick</code>, <code>depleted_block</code>, <code>modulate_light</code>, <code>low_fuel_threshold</code>, <code>min_light_scale</code>, <code>tick_period</code>), <code>random_tickers</code> (<code>ticker</code>, <code>mean_interval_seconds</code> + extras como <code>structure</code>, <code>radius</code>, <code>max_height</code>, <code>next_block</code>) e <code>components</code>.</li>
+              <li><strong>Comportamentos sem código:</strong> <code>blast_resistance</code>, <code>placement_rules</code>, <code>support_rules</code>, <code>explosive</code> (<code>power</code>, <code>radius</code>, <code>fuse_ticks</code>, <code>chain_delay_ticks</code>, <code>knockback_impulse</code>, <code>entity_damage</code>, <code>fire_chance</code>, <code>trigger_on_broken</code>), <code>fuel</code> (<code>capacity</code>, <code>burn_rate_per_tick</code>, <code>depleted_block</code>, <code>modulate_light</code>, <code>low_fuel_threshold</code>, <code>min_light_scale</code>, <code>tick_period</code>), <code>random_tickers</code> (<code>ticker</code>, <code>mean_interval_seconds</code> + extras como <code>structure</code>, <code>radius</code>, <code>max_height</code>, <code>next_block</code>) e <code>components</code>.</li>
             </ul>
             <div class="code-box" style="margin-bottom:0;">
               <div class="code-head"><span>mods/meu_mod/blocks/lanterna_magica.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
@@ -1788,6 +2144,14 @@
   "physics": { "blocking": true, "hittable": true, "friction": 0.6, "restitution": 0.0 }
 }</pre>
             </div>
+              <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/blocks/lanterna_apagada.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "lanterna_apagada",
+  "mesh": "builtin:cube",
+  "texture": "lanterna_topo"
+}</pre>
+          </div>
           </details>
 
           <details>
@@ -1808,15 +2172,17 @@
             <ul>
               <li><strong><code>biomes/*.json</code>:</strong> <code>name</code>, <code>climate</code> (<code>temperature</code>/<code>humidity</code> em <code>[-1, 1]</code>), <code>base_height</code>, <code>ideal_height</code>, <code>height_weight</code>, <code>surface_block</code>, <code>subsurface_block</code>, <code>deep_block</code>, <code>subsurface_depth</code>, <code>plant_block</code>, <code>layers</code> (<code>simplex|perlin|cellular</code>, <code>op: add|subtract</code>, <code>amplitude</code>, <code>frequency</code>, <code>octaves: 1..8</code>), <code>structures</code> (<code>structure</code>, <code>chance_per_mille: 0..1000</code>, <code>min_terrain_y</code>, <code>max_terrain_y</code>), <code>generator</code>, <code>custom_params</code>.</li>
               <li><strong><code>emitters/*.json</code>:</strong> objeto único, array ou <code>{"emitters": [...]}</code> com <code>name</code> e <code>type</code> (<code>point|spot|directional|aura</code>) para reutilizar em vários blocos via <code>"light": "meu_mod:fogo_suave"</code>.</li>
-              <li><strong><code>structures/*.json</code>:</strong> <code>kind: "static"</code> (<code>size</code> até <code>[32, 64, 32]</code>, <code>palette</code>, <code>layers_y</code> ou <code>voxels</code>) ou <code>kind: "procedural"</code> (<code>max_extents</code> até <code>[32, 64, 32]</code>, <code>handler</code>, <code>palette</code>, <code>params</code>); comuns: <code>anchor_offset</code>, <code>random_yaw</code>, <code>events</code> (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> com <code>tick_interval_ms &gt; 0</code>).</li>
+              <li><strong><code>structures/*.json</code>:</strong> <code>kind: "static"</code> (<code>size</code> até <code>[32, 64, 32]</code>, <code>palette</code>, <code>layers_y</code> ou <code>voxels</code>) ou <code>kind: "procedural"</code> (<code>max_extents</code> até <code>[32, 64, 32]</code>, <code>handler</code>, <code>palette</code>, <code>params</code>) ou <code>kind: "wfc"</code> (peças que se encaixam, em <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6</button>); comuns: <code>anchor_offset</code>, <code>random_yaw</code>, <code>events</code> (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> com <code>tick_interval_ms &gt; 0</code>).</li>
               <li><strong><code>mobs/*.json</code>:</strong> <code>name</code>, <code>rig</code> (<code>.rig.json</code> ou <code>.bbmodel</code>), <code>tags</code> (usadas por <code>vox:mob_fear</code>, filtros de eventos e tickers), <code>base_color_hex</code>, <code>animation_map</code> (<code>idle</code>, <code>wander</code>/<code>walk</code>, <code>graze</code>, <code>flee</code>) e <code>components</code> (composição modular com <code>vox:mob_perception</code>, <code>vox:mob_diet</code>, <code>vox:mob_fear</code>, <code>vox:mob_ground_locomotion</code>, <code>vox:mob_aerial_locomotion</code>, <code>vox:mob_movement_config</code> ou componentes WASM customizados).</li>
+              <li><strong><code>fluids/*.json</code>:</strong> cor, transparência, viscosidade e brilho de um líquido. Os campos estão em <button type="button" class="page-link" onclick="goToPage('v1-fluidos')">1.5</button>.</li>
               <li><strong><code>textures/*.png</code> e <code>meshes/*</code>:</strong> PNG válido de <code>1..=256 px</code> com a <strong>mesma dimensão</strong> em todos os blocos do <code>.vpack</code>. Em <code>meshes/*.json</code>: <code>name</code>, <code>vertices</code> em <code>[0,1]³</code>, <code>triangles</code>, <code>cull_tags</code> (<code>0..=5</code> para faces ou <code>7</code> = <code>CULL_FACE_NEVER</code>; nota: <code>255</code> em versões anteriores do schema JSON) e <code>uvs</code> em <code>[0,1]²</code>. Malhas <code>.vmesh</code> são geradas de <code>.vox</code> com <code>vox2vmesh.exe</code>.</li>
             </ul>
           </details>
         </section>
 
         <section class="section-block">
-          <h2>Fluxo completo sem Vox Mod Studio (CLI)</h2>
+          <h2>Fluxo pelo terminal, sem o Vox Mod Studio</h2>
+          <p>Primeiro compile os scripts, se houver. Depois empacote o mod e gere um pacote só para testes. Assim o <code>game.vpack</code> original fica intacto.</p>
           <div class="code-box">
             <div class="code-tabs">
               <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'cli-ecs-rs')">ECS Rust</button>
@@ -1848,17 +2214,31 @@ Copy-Item .\meu_projeto_ecs\target\wasm32-unknown-unknown\release\meu_ecs.wasm .
           </div>
 
           <div class="code-box">
-            <div class="code-head"><span>PowerShell — Converter .vmesh, inspecionar .vmod e empacotar game.vpack</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-            <pre># Converter .vox (MagicaVoxel) para .vmesh v3 e inspecionar
-.\tools\vox2vmesh\vox2vmesh.exe modelo.vox .\mods\meu_mod\meshes\modelo 3
-.\tools\vox2vmesh\vmesh_inspect.exe .\mods\meu_mod\meshes\modelo.vmesh --verbose
-
-# Empacotar e validar integridade do .vmod
-.\bin\vox-mod.exe .\mods\meu_mod -o .\bin\mods\meu_mod.vmod
+            <div class="code-head"><span>PowerShell — Empacotar, conferir e abrir o mod</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>.\bin\vox-mod.exe .\mods\meu_mod -o .\bin\mods\meu_mod.vmod
 .\bin\vox-mod.exe --inspect .\bin\mods\meu_mod.vmod
+.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\meu_teste.vpack --previous-idmap .\bin\game.idmap.json --idmap-out .\bin\meu_teste.idmap.json
+cd .\bin
+.\vox.exe --check-content --pack meu_teste.vpack
+.\vox.exe --pack meu_teste.vpack</pre>
+          </div>
 
-# Gerar game.vpack preservando IDs (ou usando --mods mods.json)
-.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\game.vpack --previous-idmap .\bin\game.idmap.json --idmap-out .\bin\game.idmap.json</pre>
+          <div class="callout is-amber">
+            <span class="callout-title">Por que não usar <code>game.vpack</code> direto</span>
+            <p>O comando <code>vox run</code> monta o <code>game.vpack</code> só com o <code>core</code>. Se você gravar seu mod nele, a próxima execução apaga a mudança. Com um pacote separado, ou com um perfil do <button type="button" class="page-link" onclick="goToPage('v3-launcher')">launcher</button>, isso não acontece.</p>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">O que o Studio ainda não exporta</span>
+            <p>O botão <strong>Exportar .vmod</strong> deixa de fora a pasta <code>fluids/</code> e o <code>random_tickers</code> das estruturas (<code>BLK-73</code>). Se o seu mod usa um dos dois, gere o arquivo com <code>vox-mod</code>.</p>
+          </div>
+
+          <h3>Modelos do MagicaVoxel</h3>
+          <p>O <code>vox2vmesh</code> converte um <code>.vox</code> para <code>.vmesh</code>, e o <code>vmesh_inspect</code> confere o resultado:</p>
+          <div class="code-box">
+            <div class="code-head"><span>PowerShell — Converter e inspecionar um modelo</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>.\tools\vox2vmesh\vox2vmesh.exe modelo.vox .\mods\meu_mod\meshes\modelo 3
+.\tools\vox2vmesh\vmesh_inspect.exe .\mods\meu_mod\meshes\modelo.vmesh --verbose</pre>
           </div>
         </section>
 
@@ -1899,7 +2279,7 @@ Copy-Item .\meu_projeto_ecs\target\wasm32-unknown-unknown\release\meu_ecs.wasm .
               <table>
                 <thead><tr><th>Offset (TOC 48 B)</th><th>Tipo</th><th>Campo</th><th>Descrição</th></tr></thead>
                 <tbody>
-                  <tr><td><code>+0x00 / +0x04</code></td><td><code>u32 × 2</code></td><td><code>kind, reserved</code></td><td><code>VmodEntryKind (0..=19)</code> e <code>0</code></td></tr>
+                  <tr><td><code>+0x00 / +0x04</code></td><td><code>u32 × 2</code></td><td><code>kind, reserved</code></td><td><code>VmodEntryKind (0..=20)</code> e <code>0</code></td></tr>
                   <tr><td><code>+0x08..+0x20</code></td><td><code>u64 × 4</code></td><td><code>path_off/len, data_off/size</code></td><td>Offsets absolutos e tamanhos em bytes</td></tr>
                   <tr><td><code>+0x28</code></td><td><code>u64</code></td><td><code>content_hash</code></td><td>FNV-1a 64-bit (basis <code>0xCBF29CE484222325</code>, prime <code>0x100000001B3</code>)</td></tr>
                 </tbody>
@@ -1964,7 +2344,7 @@ print(f"VMSH v{ver}: {lod_n} LODs, {meshlet_n} meshlets, {vert_n} verts, {tri_n}
       <article class="doc-page" id="page-v2-sdk">
         <span class="page-kicker">Visão 2 · Modding &amp; Referência SDK · Página 2.2</span>
         <h2 class="page-title">Referência <code>vox-mod-sdk</code> (ECS em WASM)</h2>
-        <p class="page-lede">Como programar componentes e sistemas em Rust 100% seguro, rodando em sandbox dentro do <code>bevy_ecs</code> da engine.</p>
+        <p class="page-lede">Como dar comportamento a blocos e mobs com Rust seguro, dentro de uma sandbox ligada ao <code>bevy_ecs</code> da engine.</p>
 
         <section class="section-block">
           <h2>Por que WASM + AOT em vez de DLLs nativas?</h2>
@@ -2108,31 +2488,35 @@ print(f"VMSH v{ver}: {lod_n} LODs, {meshlet_n} meshlets, {vert_n} verts, {tri_n}
         </section>
 
         <section class="section-block">
-          <h2>Catch-up Analítico &amp; 7 Exemplos Completos</h2>
+          <h2>Catch-up Analítico e 9 Exemplos Completos</h2>
           <p>Quando o jogador se afasta, chunks descarregam e seus sistemas pausam. Ao voltar, usamos <button type="button" class="glossary-link" data-term="catch-up">Catch-up Analítico</button>: calculamos <code>let elapsed = current_tick.saturating_sub(last_tick.tick);</code> (ou <code>sim::catch_up_binomial</code> para eventos probabilísticos) para aplicar de uma só vez todo o tempo que passou enquanto o chunk estava dormindo.</p>
+
+          <p>O primeiro exemplo guarda o combustível em um componente próprio, para mostrar o ciclo inteiro. Se você só quer uma luz que apaga, use o componente nativo <code>vox:fuel_burner</code>, sem código, como faz a <code>core:tocha</code>.</p>
 
           <div class="code-box">
             <div class="code-tabs">
-              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'ex-torch')">Tocha Completa</button>
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'ex-torch')">Lanterna com combustível</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-cacto')">Cacto Reativo</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-batch')">Leitura em Lote</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-vein')">Mineração em Veia (BFS)</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-mob-override')">Override IA (Nav+Spatial)</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-ray-detonate')">Raycast &amp; Detonação</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-sim-sampler')">Sampler &amp; Catch-up Binomial</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-fluid')">Medir a profundidade da água</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'ex-spawn-structure')">Plantar uma estrutura</button>
             </div>
             <div id="ex-torch" class="code-tab-panel is-active">
-              <div class="code-head"><span>mods/core/ecs/torch.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/ecs/lanterna.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>use vox_mod_sdk::{
     App, BlockPlacedMessage, Commands, Component, DynamicVoxelLight, EntityId,
-    INVALID_BLOCK_ID, LastSimulatedTick, MessageReader, Pod, Query, Res, Stage,
+    INVALID_BLOCK_ID, LastSimulatedTick, Pod, Query, Res, Stage,
     Time, VoxelBlockId, VoxelPosition, WorldInfo, Zeroable, export_mod, voxel,
 };
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Component)]
-#[component(name = "core:torch_fuel")]
-pub struct TorchFuel {
+#[component(name = "meu_mod:lantern_fuel")]
+pub struct LanternFuel {
     pub remaining: f32,
     pub capacity: f32,
     pub burn_rate_per_tick: f32,
@@ -2144,32 +2528,32 @@ fn init(app: &amp;mut App) {
     app.register_component::&lt;VoxelBlockId&gt;();
     app.register_component::&lt;LastSimulatedTick&gt;();
     app.register_component::&lt;DynamicVoxelLight&gt;();
-    app.register_component::&lt;TorchFuel&gt;();
+    app.register_component::&lt;LanternFuel&gt;();
     app.register_message::&lt;BlockPlacedMessage&gt;();
 
-    let torch_id = voxel::resolve_block("core:tocha").unwrap_or(INVALID_BLOCK_ID);
-    let depleted_id = voxel::resolve_block("core:tocha_apagada").unwrap_or(INVALID_BLOCK_ID);
+    let lantern_id = voxel::resolve_block("meu_mod:lanterna_magica").unwrap_or(INVALID_BLOCK_ID);
+    let depleted_id = voxel::resolve_block("meu_mod:lanterna_apagada").unwrap_or(INVALID_BLOCK_ID);
 
     app.add_message_system::&lt;(), (), BlockPlacedMessage, _&gt;(
         Stage::PostFixed,
         move |_q, mut commands, msgs, _w, time| {
             for msg in msgs.iter() {
-                if msg.0.new_block_id == torch_id {
+                if msg.0.new_block_id == lantern_id {
                     commands.spawn()
                         .insert(VoxelPosition { coord: [msg.0.x, msg.0.y, msg.0.z] })
-                        .insert(VoxelBlockId { block_id: torch_id })
+                        .insert(VoxelBlockId { block_id: lantern_id })
                         .insert(LastSimulatedTick { tick: time.tick() })
                         .insert(DynamicVoxelLight { intensity_scale: 1.0, range_scale: 1.0, flicker_boost: 0.0, active: 1 })
-                        .insert(TorchFuel { remaining: 3600.0, capacity: 3600.0, burn_rate_per_tick: 1.0, depleted_block_id: depleted_id });
+                        .insert(LanternFuel { remaining: 3600.0, capacity: 3600.0, burn_rate_per_tick: 1.0, depleted_block_id: depleted_id });
                 }
             }
         },
     );
-    app.add_system(Stage::FixedSlow, tick_torch);
+    app.add_system(Stage::FixedSlow, tick_lantern);
 }
 
-fn tick_torch(
-    mut query: Query&lt;'_, (EntityId, &amp;'static VoxelPosition, &amp;'static mut TorchFuel, &amp;'static mut LastSimulatedTick, &amp;'static mut DynamicVoxelLight)&gt;,
+fn tick_lantern(
+    mut query: Query&lt;'_, (EntityId, &amp;'static VoxelPosition, &amp;'static mut LanternFuel, &amp;'static mut LastSimulatedTick, &amp;'static mut DynamicVoxelLight)&gt;,
     mut commands: Commands,
     time: Res&lt;Time&gt;,
     _world: Res&lt;WorldInfo&gt;,
@@ -2191,10 +2575,10 @@ fn tick_torch(
 export_mod!(init);</pre>
             </div>
             <div id="ex-cacto" class="code-tab-panel">
-              <div class="code-head"><span>mods/core/ecs/cacto.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/ecs/cacto.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>use vox_mod_sdk::{
-    App, Commands, INVALID_BLOCK_ID, INVALID_STRUCTURE_ID,
-    MessageReader, Stage, StructureVoxelBrokenMessage, export_mod, voxel,
+    App, INVALID_BLOCK_ID, INVALID_STRUCTURE_ID,
+    Stage, StructureVoxelBrokenMessage, export_mod, voxel,
 };
 
 fn init(app: &amp;mut App) {
@@ -2233,7 +2617,7 @@ let mut ids = [0u32; 2];
 let read_count = voxel::get_blocks_batch(&amp;coords, &amp;mut ids);</pre>
             </div>
             <div id="ex-vein" class="code-tab-panel">
-              <div class="code-head"><span>on_event + voxel::bfs_connected (quebrar veia de minério inteira)</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/ecs/veia.rs (dê a tag "ore" aos seus minérios)</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>use vox_mod_sdk::{
     App, BFS_FILTER_SAME_BLOCK, BlockBrokenMessage, Query, Stage,
     VoxelCoordBatchEntry, export_mod, voxel,
@@ -2267,12 +2651,15 @@ export_mod!(init);</pre>
             <div id="ex-mob-override" class="code-tab-panel">
               <div class="code-head"><span>spatial::find_nearest_entity + nav::request_path / compute_context_flee + MobBrainOverride</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>use vox_mod_sdk::{
-    App, EntityId, MobBrainOverride, Query, SPATIAL_FILTER_PLAYER, Stage,
-    Transform, export_mod, nav, spatial,
+    App, Commands, EntityId, MobBrainOverride, Query, Res, SPATIAL_FILTER_PLAYER, Stage, Time,
+    Transform, WorldInfo, export_mod, nav, spatial,
 };
 
 fn guard_mob_system(
     mut query: Query&lt;'_, (EntityId, &amp;'static Transform, &amp;'static mut MobBrainOverride)&gt;,
+    _commands: Commands,
+    _time: Res&lt;Time&gt;,
+    _world: Res&lt;WorldInfo&gt;,
 ) {
     for (entity, transform, brain) in query.iter_mut() {
         let Some(player) = spatial::find_nearest_entity(
@@ -2367,6 +2754,52 @@ pub fn simulate_offline_growth(chunk: [i32; 3], world_seed: u64, last_tick: u64,
     }
 }</pre>
             </div>
+            <div id="ex-fluid" class="code-tab-panel">
+              <div class="code-head"><span>fluid_get: quantos voxels de água há abaixo de um ponto</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::fluid_get;
+
+const MAX_PROBE_DEPTH: i32 = 64;
+const HALF_VOXEL_MASS: u32 = 512;
+
+pub fn water_depth_below(x: i32, surface_y: i32, z: i32) -&gt; i32 {
+    (0..MAX_PROBE_DEPTH)
+        .take_while(|depth| {
+            fluid_get(x, surface_y - depth, z)
+                .is_some_and(|sample| sample.mass &gt;= HALF_VOXEL_MASS)
+        })
+        .count() as i32
+}</pre>
+            </div>
+            <div id="ex-spawn-structure" class="code-tab-panel">
+              <div class="code-head"><span>world::spawn_structure: transformar um bloco em estrutura</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, BlockPlacedMessage, INVALID_BLOCK_ID, INVALID_STRUCTURE_ID, Query, Stage, export_mod,
+    fnv1a_64_hash, voxel, world,
+};
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    let seed_block_id = voxel::resolve_block("meu_mod:cristal_azul").unwrap_or(INVALID_BLOCK_ID);
+    let pillar_id = voxel::resolve_structure("meu_mod:pilar_cristal").unwrap_or(INVALID_STRUCTURE_ID);
+
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, _time| {
+            if pillar_id == INVALID_STRUCTURE_ID {
+                return;
+            }
+            for message in messages.iter() {
+                let event = message.0;
+                if event.new_block_id == seed_block_id {
+                    let anchor = [event.x + 2, event.y, event.z];
+                    world::spawn_structure(pillar_id, anchor, 0, fnv1a_64_hash(b"leaves"));
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+            </div>
           </div>
 
           <details>
@@ -2382,7 +2815,7 @@ pub fn simulate_offline_growth(chunk: [i32; 3], world_seed: u64, last_tick: u64,
       <article class="doc-page" id="page-v2-estruturas">
         <span class="page-kicker">Visão 2 · Modding &amp; Referência SDK · Página 2.3</span>
         <h2 class="page-title">Estruturas WASM &amp; Multiblocos</h2>
-        <p class="page-lede">Como gerar construções determinísticas em <code>scripts/*.wasm</code> e reagir a eventos em tempo de execução no ECS.</p>
+        <p class="page-lede">Como gerar construções por código, com o mesmo resultado para a mesma seed, e reagir quando alguém mexe nelas.</p>
 
         <section class="section-block">
           <h2>Contrato Atual: Geração vs. Eventos em Tempo de Execução</h2>
@@ -2460,6 +2893,11 @@ pub extern "C" fn mod_on_generate(_seed: u32, _yaw: u32, _ax: i32, _ay: i32, _az
             <p>No seu módulo <code>ecs/*.rs</code>, resolva <code>voxel::resolve_structure("meu_mod:pilar_cristal")</code> e ouça <code>StructureVoxelBrokenMessage</code> em <code>Stage::PostFixed</code> para derrubar o bloco acima com <code>commands.queue_set_block([event.voxel_x, event.voxel_y + 1, event.voxel_z], 0)</code>.</p>
             <p style="margin-bottom:0;">Para testar sem abrir o jogo: vá na aba <strong>Estruturas</strong> do Vox Mod Studio, clique em <strong>on_generate</strong> para ver o 3D, e use <strong>on_spawn</strong>, os controles de tick e o modo <strong>Gameplay</strong> para validar sua reação ECS na hora.</p>
           </div>
+        <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/estruturas-exemplo.webp" alt="Três estruturas em desenho isométrico: o pilar de cristal com altura 6 e com altura 10 e o pico de gelo" width="960" height="470" loading="lazy" decoding="async"></button>
+            <figcaption>O mesmo script com dois valores de <code>altura</code> e, à direita, o <code>pico_gelo</code> da página 3.2, que é uma estrutura estática. Ilustração feita com as texturas do guia.</figcaption>
+          </figure>
+          <p>Quer combinar várias estruturas em um lugar maior, como uma masmorra? Veja <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6 Áreas Modulares</button>.</p>
         </section>
 
         <section class="section-block">
@@ -2513,6 +2951,10 @@ pub extern "C" fn mod_on_generate(_seed: u32, _yaw: u32, _ax: i32, _ay: i32, _az
             </svg>
           </div>
           <p>Um <button type="button" class="glossary-link" data-term="noise-graph">Grafo de Ruído</button> básico segue <code>Noise2D → Remap → Output</code>, pode reutilizar outros grafos com <code>SubGraph</code>, é compilado em <code>crates/vox-vpack/src/noise_graph.rs</code> para até <strong>16 registradores</strong> na GPU e avaliado via <code>eval_graph_value(graph_id, seed, ctx)</code>. Para divisas naturais, o motor aplica <button type="button" class="glossary-link" data-term="domain-warping">Domain Warping</button> e suaviza as fronteiras entre biomas (ecótonos).</p>
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/studio-grafos.webp" alt="Aba Grafos do Vox Mod Studio com nós de ruído ligados por fios e, à direita, a prévia do relevo em 3D, o mapa e o corte" width="1440" height="880" loading="lazy" decoding="async"></button>
+            <figcaption>O grafo <code>core:base_terrain</code> na aba <strong>Grafos</strong>. O resultado aparece à direita em 3D, em mapa e em corte.</figcaption>
+          </figure>
         </section>
 
         <section class="section-block">
@@ -2592,11 +3034,16 @@ public struct CanyonBiomeGen : IBiomeGenerator {
       <article class="doc-page" id="page-v2-suite">
         <span class="page-kicker">Visão 2 · Modding &amp; Referência SDK · Página 2.5</span>
         <h2 class="page-title">Suíte Padrão &amp; Presets do Studio</h2>
-        <p class="page-lede">Como criar mobs modulares, vegetação viva, árvores, explosivos e luzes dinâmicas com poucos cliques usando os <button type="button" class="glossary-link" data-term="studio-presets">Presets do Vox Mod Studio</button> e os sistemas nativos da suíte padrão (<code>.vpack</code> v10).</p>
+        <p class="page-lede">Mobs, plantas que crescem, explosivos e luzes que apagam, tudo em JSON. Comece pelos <button type="button" class="glossary-link" data-term="studio-presets">Presets do Vox Mod Studio</button> e ajuste os valores.</p>
 
         <section class="section-block">
           <h2>1. Presets em 1 Clique no Vox Mod Studio</h2>
           <p>Ao clicar no botão <strong><code>+</code></strong> das abas <strong>Mobs</strong>, <strong>Blocos</strong> e <strong>Estruturas</strong>, o Studio abre um menu de presets (<code>tools/vox-mod-studio/src/presets.rs</code>). Cada preset gera um nome único sem colisão, escolhe automaticamente texturas, blocos ou rigs existentes no projeto e já preenche regras, tickers e componentes para você apenas ajustar os detalhes no inspetor.</p>
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/studio-presets.webp" alt="Aba Blocos do Vox Mod Studio com o menu de presets aberto, a prévia em 3D do bloco de grama, a grade de texturas e o painel de propriedades" width="1440" height="880" loading="lazy" decoding="async"></button>
+            <figcaption>Menu de presets da aba <strong>Blocos</strong>. À esquerda fica a lista, no centro a prévia e as texturas, e à direita as propriedades.</figcaption>
+          </figure>
+
           <div class="table-wrap">
             <table>
               <thead>
@@ -2621,7 +3068,8 @@ public struct CanyonBiomeGen : IBiomeGenerator {
                 <tr><td><strong>Estruturas</strong></td><td><code>Árvore estática</code></td><td>Grade <code>5×7×5</code> pré-montada com tronco e copa (auto-seleciona blocos de tronco/folha do projeto).</td></tr>
                 <tr><td><strong>Estruturas</strong></td><td><code>Árvore procedural</code></td><td>Handler <code>procedural_tree</code> com paleta <code>log</code>/<code>leaves</code> e parâmetros de altura, raio, galhos e copa.</td></tr>
                 <tr><td><strong>Estruturas</strong></td><td><code>Árvore + Muda (kit completo)</code></td><td>Cria a árvore estática e já adiciona um bloco de muda com <code>vox:sapling_growth</code> vinculado diretamente a <code>&lt;mod_id&gt;:&lt;arvore&gt;</code>.</td></tr>
-                <tr><td><strong>Estruturas</strong></td><td><code>Estática vazia / Dinâmica vazia</code></td><td>Grades limpas para construção manual (<code>8×8×8</code>) ou associação a um script procedural WASM.</td></tr>
+                <tr><td><strong>Estruturas</strong></td><td><code>Área modular (WFC)</code></td><td>Área pronta com cinco peças de exemplo que se encaixam. Veja <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6</button>.</td></tr>
+                <tr><td>Estruturas</td><td><code>Estática vazia / Dinâmica vazia</code></td><td>Grades limpas para construção manual (<code>8×8×8</code>) ou associação a um script procedural WASM.</td></tr>
               </tbody>
             </table>
           </div>
@@ -2631,6 +3079,11 @@ public struct CanyonBiomeGen : IBiomeGenerator {
         <section class="section-block">
           <h2>2. Mobs Modulares por Composição</h2>
           <p>Em vez de acoplar toda a IA em um único componente rígido, os <button type="button" class="glossary-link" data-term="mob-modular">Mobs Modulares</button> permitem combinar capacidades independentes em <code>mobs/*.json</code>. O compilador <code>vox-pack</code> converte nomes de tags em hashes FNV-1a automaticamente.</p>
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/studio-mobs.webp" alt="Aba Mobs do Vox Mod Studio com o modelo do herbívoro, a lista de animações e os componentes ECS à direita" width="1440" height="880" loading="lazy" decoding="async"></button>
+            <figcaption>Aba <strong>Mobs</strong>. As animações do rig ficam embaixo e tocam na prévia. Os componentes da tabela a seguir aparecem à direita.</figcaption>
+          </figure>
+
           <div class="table-wrap">
             <table>
               <thead>
@@ -2657,10 +3110,10 @@ public struct CanyonBiomeGen : IBiomeGenerator {
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-mob-ground')">Mob Terrestre (evita perigos)</button>
             </div>
             <div id="suite-mob-herb" class="code-tab-panel is-active">
-              <div class="code-head"><span>Exemplo JSON gerado pelo preset “Mob herbívoro”</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/mobs/herbivoro_1.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
   "name": "herbivoro_1",
-  "rig": "meu_mod:cervo",
+  "rig": "core:herbivore_pilot",
   "tags": ["herbivore", "prey"],
   "animation_map": { "idle": "idle", "wander": "walk", "graze": "graze", "flee": "flee" },
   "components": {
@@ -2692,7 +3145,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
               <div class="code-head"><span>mods/meu_mod/mobs/coruja.json — voo AGL com pouso em folhas</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
   "name": "coruja",
-  "rig": "meu_mod:coruja",
+  "rig": "core:morcego",
   "tags": ["aerial", "ambient"],
   "animation_map": { "idle": "pairar", "wander": "voar", "flee": "voar_rapido" },
   "components": {
@@ -2719,7 +3172,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
               <div class="code-head"><span>mods/meu_mod/mobs/cabra_montanha.json — terrestre que evita perigos</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
   "name": "cabra_montanha",
-  "rig": "meu_mod:cabra",
+  "rig": "core:herbivore_pilot",
   "tags": ["ground", "herbivore"],
   "animation_map": { "idle": "idle", "wander": "walk", "flee": "flee" },
   "components": {
@@ -2771,23 +3224,32 @@ public struct CanyonBiomeGen : IBiomeGenerator {
                 <tr><td><code>vox:leaf_decay</code></td><td><code>blocks/*.json</code></td><td><code>log_tag</code> (padrão <code>"log"</code>), <code>max_distance</code> (1..7)</td><td>Decai via BFS orçado quando perde ligação com troncos próximos.</td></tr>
                 <tr><td><code>vox:phase_change</code></td><td><code>blocks/*.json</code></td><td><code>next_block</code>, <code>condition?</code>, <code>mean_interval_seconds</code></td><td>Mudança de estado físico/ambiental condicionada (ex.: gelo derretendo).</td></tr>
                 <tr><td><code>vox:sapling_growth</code></td><td><code>blocks/*.json</code></td><td><code>structure</code>, <code>replaceable_tag?</code>, <code>condition?</code></td><td>Substitui a muda por uma estrutura de árvore completa.</td></tr>
-                <tr><td><code>vox:surface_accumulation</code></td><td><code>tickers/*.json</code></td><td><code>base_tag</code>, <code>place_block</code>, <code>mean_interval_seconds</code></td><td>Acumula camadas sobre blocos da superfície (ex.: neve).</td></tr>
-                <tr><td><code>vox:surface_flora_regen</code></td><td><code>tickers/*.json</code></td><td><code>base_tag</code>, <code>flora_block</code>, <code>radius</code>, <code>max_neighbors_in_radius</code></td><td>Regenera vegetação esparsa sobre solo exposto.</td></tr>
-                <tr><td><code>vox:structure_seed_dispersal</code></td><td><code>tickers/*.json</code></td><td><code>structure</code>, <code>sapling_block</code>, <code>min_radius</code>, <code>max_radius</code>, <code>min_spacing_tag?</code></td><td>Árvores/estruturas dispersam mudas ao redor respeitando espaçamento.</td></tr>
-                <tr><td><code>vox:structure_ambient_spawn</code></td><td><code>tickers/*.json</code></td><td><code>structure</code>, <code>mob_species</code>, <code>max_nearby</code></td><td>Gera fauna ambiente perto de estruturas específicas (ex.: ninhos).</td></tr>
-                <tr><td><code>vox:mob_ambient_trigger</code></td><td><code>tickers/*.json</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>energy_delta</code>, <code>hunger_delta</code></td><td>Dispara ajustes periódicos em mobs sorteados no chunk.</td></tr>
-                <tr><td><code>vox:mob_environment_tick</code></td><td><code>tickers/*.json</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>hazard_block_tag</code>, <code>damage</code></td><td>Aplica efeito/dano ambiental a mobs sobre blocos perigosos.</td></tr>
-                <tr><td><code>vox:chunk_mob_spawner</code></td><td><code>tickers/*.json</code></td><td><code>mob_species</code>, <code>max_active</code>, <code>mean_interval_seconds</code></td><td>Spawna mobs aleatoriamente em chunks elegíveis respeitando limite ativo.</td></tr>
+                <tr><td><code>vox:surface_accumulation</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>base_tag</code>, <code>place_block</code>, <code>mean_interval_seconds</code></td><td>Acumula camadas sobre blocos da superfície (ex.: neve).</td></tr>
+                <tr><td><code>vox:surface_flora_regen</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>base_tag</code>, <code>flora_block</code>, <code>radius</code>, <code>max_neighbors_in_radius</code></td><td>Regenera vegetação esparsa sobre solo exposto.</td></tr>
+                <tr><td><code>vox:structure_seed_dispersal</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>structure</code>, <code>sapling_block</code>, <code>min_radius</code>, <code>max_radius</code>, <code>min_spacing_tag?</code></td><td>Árvores/estruturas dispersam mudas ao redor respeitando espaçamento.</td></tr>
+                <tr><td><code>vox:structure_ambient_spawn</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>structure</code>, <code>mob_species</code>, <code>max_nearby</code></td><td>Gera fauna ambiente perto de estruturas específicas (ex.: ninhos).</td></tr>
+                <tr><td><code>vox:mob_ambient_trigger</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>energy_delta</code>, <code>hunger_delta</code></td><td>Dispara ajustes periódicos em mobs sorteados no chunk.</td></tr>
+                <tr><td><code>vox:mob_environment_tick</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species?</code>, <code>mob_tag?</code>, <code>hazard_block_tag</code>, <code>damage</code></td><td>Aplica efeito/dano ambiental a mobs sobre blocos perigosos.</td></tr>
+                <tr><td><code>vox:chunk_mob_spawner</code></td><td><code>structures/</code> ou <code>mobs/</code></td><td><code>mob_species</code>, <code>max_active</code>, <code>mean_interval_seconds</code></td><td>Spawna mobs aleatoriamente em chunks elegíveis respeitando limite ativo.</td></tr>
               </tbody>
             </table>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">Bloco usa lista, estrutura e mob usam objeto</span>
+            <p>Em <code>blocks/*.json</code>, <code>random_tickers</code> é uma lista e cada item tem <code>"ticker"</code>. Em <code>structures/*.json</code> e <code>mobs/*.json</code>, é um único objeto com <code>"id"</code>. Se você usar uma lista ali, o pacote é gerado sem erro, mas a engine ignora o ticker (<code>BLK-71</code>). Não existe uma pasta <code>tickers/</code>.</p>
           </div>
 
           <div class="code-box">
             <div class="code-tabs">
               <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'suite-sapling-json')">Muda em JSON</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json')">Spread / Colunar / Folhas</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-stage-json')">Estágio &amp; Fase</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-world-tickers-json')">Tickers de Mundo</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json')">Planta que se espalha</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json-cacto_alto')">Cacto que cresce</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-flora-json-folhas_que_caem')">Folha que cai</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-stage-json')">Oxidação</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-stage-json-gelo_que_derrete')">Gelo que derrete</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-stage-json-brasa')">Fonte de calor</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-world-tickers-json')">Ticker em estrutura</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-mob-ticker-rs')">Ticker de Mob (Rust)</button>
             </div>
             <div id="suite-sapling-json" class="code-tab-panel is-active">
@@ -2795,7 +3257,7 @@ public struct CanyonBiomeGen : IBiomeGenerator {
               <pre>{
   "name": "muda_arvore_1",
   "mesh": "builtin:cross",
-  "texture": "oak_sapling",
+  "texture": "core:oak_sapling",
   "transparent": true,
   "solid": false,
   "cast_shadows": false,
@@ -2816,26 +3278,63 @@ public struct CanyonBiomeGen : IBiomeGenerator {
 }</pre>
             </div>
             <div id="suite-flora-json" class="code-tab-panel">
-              <div class="code-head"><span>Exemplos de vox:block_spread, vox:column_growth e vox:leaf_decay</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/blocks/trevo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
-  "planta_espalha": [
+  "name": "trevo",
+  "mesh": "builtin:cross",
+  "texture": "core:short_grass",
+  "transparent": true,
+  "solid": false,
+  "physics": { "blocking": false },
+  "random_tickers": [
     { "ticker": "vox:block_spread", "radius": 2, "max_neighbors_in_radius": 4, "target_tag": "soil", "mean_interval_seconds": 180.0 }
-  ],
-  "cacto_colunar": [
+  ]
+}</pre>
+            </div>
+            <div id="suite-flora-json-cacto_alto" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/cacto_alto.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cacto_alto",
+  "mesh": { "builtin": "inset_cube", "inset": 0.0625 },
+  "texture": { "sides": "core:cactus_side", "top": "core:cactus_top", "bottom": "core:cactus_bottom" },
+  "transparent": true,
+  "random_tickers": [
     { "ticker": "vox:column_growth", "max_height": 4, "mean_interval_seconds": 120.0 }
-  ],
-  "folha_decaimento": [
+  ]
+}</pre>
+            </div>
+            <div id="suite-flora-json-folhas_que_caem" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/folhas_que_caem.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "folhas_que_caem",
+  "mesh": "builtin:cube",
+  "texture": "core:oak_leaves",
+  "transparent": true,
+  "tags": ["leaves"],
+  "random_tickers": [
     { "ticker": "vox:leaf_decay", "log_tag": "log", "max_distance": 5, "mean_interval_seconds": 45.0 }
   ]
 }</pre>
             </div>
             <div id="suite-stage-json" class="code-tab-panel">
-              <div class="code-head"><span>Oxidação (stage_transform) e derretimento condicional (phase_change)</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/blocks/cobre_polido.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
-  "cobre_oxida": [
-    { "ticker": "vox:stage_transform", "next_block": "meu_mod:cobre_exposto", "mean_interval_seconds": 300.0 }
-  ],
-  "gelo_derrete": [
+  "name": "cobre_polido",
+  "mesh": "builtin:cube",
+  "texture": "core:copper_block",
+  "random_tickers": [
+    { "ticker": "vox:stage_transform", "next_block": "core:exposed_copper", "mean_interval_seconds": 300.0 }
+  ]
+}</pre>
+            </div>
+            <div id="suite-stage-json-gelo_que_derrete" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/gelo_que_derrete.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "gelo_que_derrete",
+  "mesh": "builtin:cube",
+  "texture": "core:ice",
+  "transparent": true,
+  "random_tickers": [
     {
       "ticker": "vox:phase_change",
       "next_block": "core:air",
@@ -2845,16 +3344,40 @@ public struct CanyonBiomeGen : IBiomeGenerator {
   ]
 }</pre>
             </div>
-            <div id="suite-world-tickers-json" class="code-tab-panel">
-              <div class="code-head"><span>mods/meu_mod/tickers/ecossistema.json — tickers globais por domínio</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <div id="suite-stage-json-brasa" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/brasa.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
-  "id": "vox:structure_seed_dispersal",
-  "structure": "meu_mod:arvore_1",
-  "sapling_block": "meu_mod:muda_arvore_1",
-  "min_radius": 4,
-  "max_radius": 9,
-  "min_spacing_tag": "sapling",
-  "mean_interval_seconds": 420.0
+  "name": "brasa",
+  "mesh": "builtin:cube",
+  "texture": "core:shroomlight",
+  "emission": [0.8, 0.3, 0.05],
+  "tags": ["heat", "hazard"]
+}</pre>
+            </div>
+            <div id="suite-world-tickers-json" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/arvore_1.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "arvore_1",
+  "kind": "static",
+  "size": [3, 5, 3],
+  "anchor_offset": [-1, 0, -1],
+  "palette": { "T": "core:oak_log", "F": "core:oak_leaves" },
+  "layers_y": [
+    ["   ", " T ", "   "],
+    ["   ", " T ", "   "],
+    ["FFF", "FTF", "FFF"],
+    ["FFF", "FTF", "FFF"],
+    [" F ", "FFF", " F "]
+  ],
+  "random_tickers": {
+    "id": "vox:structure_seed_dispersal",
+    "structure": "meu_mod:arvore_1",
+    "sapling_block": "meu_mod:muda_arvore_1",
+    "min_radius": 4,
+    "max_radius": 9,
+    "min_spacing_tag": "sapling",
+    "mean_interval_seconds": 420.0
+  }
 }</pre>
             </div>
             <div id="suite-mob-ticker-rs" class="code-tab-panel">
@@ -2890,7 +3413,7 @@ fn init(app: &amp;mut App) {
         .where_field_u64(0, ticker_hash)
         .run(|_q: Query&lt;()&gt;, _cmd, msgs, _w, _t| {
             for msg in msgs.iter() {
-                log::info(&amp;format!("Mob sorteado no chunk: {}", msg.0.entity_bits));
+                log::info(&amp;format!("Mob sorteado no chunk: {}", msg.entity_bits));
             }
         });
 }</pre>
@@ -2929,18 +3452,25 @@ fn init(app: &amp;mut App) {
             <div class="code-tabs">
               <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'suite-cond-json')">Condição Composta</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-guard-rs')">Edit Guards (Rust)</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-support-json')">Suporte c/ Troca</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-support-json')">Suporte com troca</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-support-json-areia_solta')">Areia solta</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-tnt-json')">Bloco Explosivo</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'suite-fuel-json')">Luz c/ Combustível</button>
             </div>
             <div id="suite-cond-json" class="code-tab-panel is-active">
-              <div class="code-head"><span>placement_rules combinando solo, céu, clearance_box, altitude e not</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/blocks/muda_gigante.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
+  "name": "muda_gigante",
+  "mesh": "builtin:cross",
+  "texture": "core:oak_sapling",
+  "transparent": true,
+  "solid": false,
+  "physics": { "blocking": false },
   "placement_rules": {
     "all": [
       { "block_at_offset": [0, -1, 0], "tag": "soil" },
       { "has_sky_access": 32 },
-      { "altitude_range": { "min_y": 16, "max_y": 96 } },
+      { "altitude_range": { "min_y": 16, "max_y": 220 } },
       { "clearance_box": { "min": [-2, 1, -2], "max": [2, 6, 2], "replaceable_tag": "leaves" } },
       { "not": { "neighbor_count": { "radius": 2, "tag": "hazard", "min": 1 } } }
     ]
@@ -2972,8 +3502,11 @@ fn init(app: &amp;mut App) {
 }</pre>
             </div>
             <div id="suite-support-json" class="code-tab-panel">
-              <div class="code-head"><span>support_rules com on_lost: "replace"</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <div class="code-head"><span>mods/meu_mod/blocks/areia_firme.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
+  "name": "areia_firme",
+  "mesh": "builtin:cube",
+  "texture": "core:sandstone",
   "support_rules": {
     "condition": { "is_solid_at_offset": [0, -1, 0], "expected": true },
     "on_lost": "replace",
@@ -2981,12 +3514,20 @@ fn init(app: &amp;mut App) {
   }
 }</pre>
             </div>
+            <div id="suite-support-json-areia_solta" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/areia_solta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "areia_solta",
+  "mesh": "builtin:cube",
+  "texture": "core:sand"
+}</pre>
+            </div>
             <div id="suite-tnt-json" class="code-tab-panel">
               <div class="code-head"><span>mods/meu_mod/blocks/bloco_explosivo_1.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
   "name": "bloco_explosivo_1",
   "mesh": "builtin:cube",
-  "texture": "tnt_side",
+  "texture": "core:tnt_side",
   "blast_resistance": 0.5,
   "explosive": {
     "power": 4.0,
@@ -3005,7 +3546,7 @@ fn init(app: &amp;mut App) {
               <pre>{
   "name": "bloco_luminoso_1",
   "mesh": "builtin:cube",
-  "texture": "torch",
+  "texture": "core:glowstone",
   "emission": [1.0, 0.72, 0.35],
   "light": { "type": "point", "color": [1.0, 0.82, 0.5], "intensity": 3.5, "range": 9.0, "flicker": 0.15, "flicker_hz": 6.0, "dynamic": true },
   "fuel": { "capacity": 3600.0, "burn_rate_per_tick": 1.0, "depleted_block": "core:stone", "modulate_light": true, "low_fuel_threshold": 0.25, "min_light_scale": 0.2, "tick_period": 30 },
@@ -3038,15 +3579,200 @@ fn init(app: &amp;mut App) {
       </article>
 
       <!-- ===============================================================
+           2.6 — ÁREAS MODULARES (WFC)
+      ================================================================ -->
+      <article class="doc-page" id="page-v2-wfc">
+        <span class="page-kicker">Visão 2 · Modding &amp; Referência SDK · Página 2.6</span>
+        <h2 class="page-title">Áreas Modulares: Masmorras e Cidades com WFC</h2>
+        <p class="page-lede">Monte peças pequenas, diga quais lados se encaixam e deixe a engine gerar um lugar diferente a cada ponto do mundo.</p>
+
+        <section class="section-block">
+          <h2>A ideia em um minuto</h2>
+          <button type="button" class="glossary-link" data-term="wfc">WFC</button> (<em>Wave Function Collapse</em>) funciona como um quebra-cabeça que se monta sozinho. Cada peça é uma estrutura estática pequena, com um rótulo em cada um dos seis lados. Duas peças só ficam vizinhas quando os rótulos que se tocam são iguais.
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/studio-masmorra-wfc.webp" alt="Aba Estruturas do Vox Mod Studio com a prévia em 3D de uma masmorra montada com 235 peças e, à direita, os campos da peça selecionada" width="1440" height="900" loading="lazy" decoding="async"></button>
+            <figcaption>A masmorra do pacote <code>core</code> no Vox Mod Studio. À direita ficam os rótulos de cada lado e o peso da peça. Abaixo da prévia ficam a seed e o teste em lote.</figcaption>
+          </figure>
+
+          <p>A mesma seed sempre gera o mesmo resultado, tanto no Studio quanto no jogo.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>Exemplo completo: ruínas com corredores e salas</h2>
+          <p>São quatro arquivos: a área e três peças de <code>5×5×5</code> voxels. O corredor liga leste a oeste, a sala abre para os quatro lados e a ponta fecha um caminho.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'wfc-area')">Área (WFC)</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'wfc-corredor')">Peça: corredor</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'wfc-sala')">Peça: sala</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'wfc-ponta')">Peça: ponta</button>
+            </div>
+            <div id="wfc-area" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/structures/ruinas.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "ruinas",
+  "kind": "wfc",
+  "anchor_offset": [-15, 0, -15],
+  "piece_size": [5, 5, 5],
+  "grid": [6, 1, 6],
+  "carve_air": true,
+  "max_attempts": 24,
+  "border": {
+    "east": ["vazio"], "west": ["vazio"],
+    "south": ["vazio"], "north": ["vazio"],
+    "up": ["vazio"], "down": ["vazio"]
+  },
+  "passages": ["porta"],
+  "pieces": [
+    {
+      "weight": 30,
+      "faces": { "east": "vazio", "west": "vazio", "up": "vazio", "down": "vazio", "south": "vazio", "north": "vazio" }
+    },
+    {
+      "structure": "ruinas_corredor",
+      "weight": 20,
+      "allow_rotation": true,
+      "faces": { "east": "porta", "west": "porta", "up": "vazio", "down": "vazio", "south": "vazio", "north": "vazio" }
+    },
+    {
+      "structure": "ruinas_sala",
+      "weight": 10,
+      "min_count": 2,
+      "max_count": 8,
+      "faces": { "east": "porta", "west": "porta", "up": "vazio", "down": "vazio", "south": "porta", "north": "porta" }
+    },
+    {
+      "structure": "ruinas_ponta",
+      "weight": 12,
+      "allow_rotation": true,
+      "faces": { "east": "porta", "west": "vazio", "up": "vazio", "down": "vazio", "south": "vazio", "north": "vazio" }
+    }
+  ]
+}</pre>
+            </div>
+            <div id="wfc-corredor" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/ruinas_corredor.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "ruinas_corredor",
+  "kind": "static",
+  "size": [5, 5, 5],
+  "palette": { ".": "core:air", "B": "core:stone_bricks", "M": "core:mossy_stone_bricks" },
+  "layers_y": [
+    ["BBMBB", "BBBBB", "MBBBM", "BBBBB", "BBMBB"],
+    ["BMBBB", ".....", ".....", ".....", "BBBMB"],
+    ["BBBBM", ".....", ".....", ".....", "MBBBB"],
+    ["BBMBB", ".....", ".....", ".....", "BBBBB"],
+    ["BBBBB", "BMBBB", "BBBBB", "BBBMB", "BBBBB"]
+  ]
+}</pre>
+            </div>
+            <div id="wfc-sala" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/ruinas_sala.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "ruinas_sala",
+  "kind": "static",
+  "size": [5, 5, 5],
+  "palette": { ".": "core:air", "B": "core:stone_bricks", "L": "core:glowstone" },
+  "layers_y": [
+    ["BBBBB", "BBBBB", "BBLBB", "BBBBB", "BBBBB"],
+    ["B...B", ".....", ".....", ".....", "B...B"],
+    ["B...B", ".....", ".....", ".....", "B...B"],
+    ["B...B", ".....", ".....", ".....", "B...B"],
+    ["BBBBB", "BBBBB", "BBBBB", "BBBBB", "BBBBB"]
+  ]
+}</pre>
+            </div>
+            <div id="wfc-ponta" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/structures/ruinas_ponta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "ruinas_ponta",
+  "kind": "static",
+  "size": [5, 5, 5],
+  "palette": { ".": "core:air", "B": "core:stone_bricks", "C": "core:cracked_stone_bricks" },
+  "layers_y": [
+    ["BBBBB", "BBCBB", "BBBBB", "BCBBB", "BBBBB"],
+    ["BBBBB", "B....", "C....", "B....", "BBBBB"],
+    ["BCBBB", "B....", "B....", "C....", "BBCBB"],
+    ["BBBBB", "C....", "B....", "B....", "BBBBB"],
+    ["BBBBB", "BBBBB", "BBCBB", "BBBBB", "BBBBB"]
+  ]
+}</pre>
+            </div>
+          </div>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/ruinas-wfc.webp" alt="Duas ruínas geradas com os mesmos arquivos e seeds diferentes, vistas em desenho isométrico sem o teto" width="1400" height="440" loading="lazy" decoding="async"></button>
+            <figcaption>Resultado destes mesmos arquivos com duas seeds, calculado pelo resolvedor da engine. Em um teste com 200 seeds, todas funcionaram.</figcaption>
+          </figure>
+
+          <p>Para a área nascer no mundo, inclua a estrutura em <code>structures</code> do bioma, como qualquer outra. Áreas com mais de 32 voxels de largura sorteiam <code>chance_per_mille</code> uma vez por região de <code>256×256</code> blocos, e não por ponto do terreno.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/biomes/campo_ruinas.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "campo_ruinas",
+  "climate": { "temperature": 0.55, "humidity": 0.3 },
+  "base_height": 140.0,
+  "surface_block": "core:grama",
+  "subsurface_block": "core:terra",
+  "deep_block": "core:pedra",
+  "subsurface_depth": 3,
+  "structures": [
+    { "structure": "meu_mod:ruinas", "chance_per_mille": 20 }
+  ]
+}</pre>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Referência dos campos</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Campo</th><th>Onde</th><th>O que faz</th></tr></thead>
+              <tbody>
+                <tr><td><code>piece_size</code>, <code>grid</code></td><td>área</td><td>Tamanho de cada peça e quantas cabem em X, Y e Z. Máximo de <code>128×64×128</code> voxels e <code>4.096</code> peças.</td></tr>
+                <tr><td><code>border</code></td><td>área</td><td>Rótulos aceitos em cada lado externo. É o que fecha a área nas bordas.</td></tr>
+                <tr><td><code>passages</code></td><td>área</td><td>Rótulos por onde se anda. Serve para manter as salas ligadas entre si.</td></tr>
+                <tr><td><code>oriented</code></td><td>área</td><td>Rótulos que não podem girar em relação ao vizinho, como o vão de uma escada.</td></tr>
+                <tr><td><code>carve_air</code></td><td>área</td><td>Faz o ar das peças escavar o terreno.</td></tr>
+                <tr><td><code>max_attempts</code></td><td>área</td><td>Tentativas antes de desistir, de <code>1</code> a <code>64</code>. O padrão é <code>16</code>.</td></tr>
+                <tr><td><code>structure</code></td><td>peça</td><td>Estrutura estática usada. Sem este campo, a peça é um espaço livre.</td></tr>
+                <tr><td><code>weight</code>, <code>min_count</code>, <code>max_count</code></td><td>peça</td><td>Peso maior aparece mais. Os outros dois limitam a quantidade.</td></tr>
+                <tr><td><code>allow_rotation</code>, <code>layers</code></td><td>peça</td><td>Permite girar em passos de 90° e restringe a peça a certos andares.</td></tr>
+                <tr><td><code>terrain</code></td><td>peça</td><td><code>free</code> (padrão), <code>buried</code> (só enterrada) ou <code>surface</code> (na superfície).</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Criar pelo Vox Mod Studio</h2>
+          <ol>
+            <li>Na aba <strong>Estruturas</strong>, clique em <strong>+</strong> e escolha <strong>Área modular (WFC)</strong>. O Studio cria a área com cinco peças de exemplo.</li>
+            <li>Selecione uma peça e ajuste os rótulos dos lados e o peso.</li>
+            <li>Use <strong>Outra seed</strong> para ver variações e <strong>Testar 20 seeds</strong> para descobrir se alguma combinação falha.</li>
+            <li>Se gostar de um resultado específico, <strong>Salvar como estática</strong> congela aquela versão.</li>
+          </ol>
+
+          <div class="callout is-positive">
+            <span class="callout-title">Se muitas seeds falharem</span>
+            <p>Quase sempre falta uma peça para um encaixe. Crie uma ponta (um lado com <code>porta</code> e os outros fechados) ou aumente o peso do espaço livre. Uma entrada na superfície precisa de uma porta com pelo menos 4 voxels de altura.</p>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
            3.1 — PRIMEIROS PASSOS & SEU PRIMEIRO BLOCO
       ================================================================ -->
       <article class="doc-page" id="page-v3-blocos">
         <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.1</span>
         <h2 class="page-title">Primeiros Passos &amp; Seu Primeiro Bloco</h2>
-        <p class="page-lede">Crie seu primeiro mod e o bloco brilhante <code>cristal_azul</code> do zero, com todos os arquivos prontos para copiar.</p>
+        <p class="page-lede">Em dois arquivos JSON e uma textura, você coloca o bloco brilhante <code>cristal_azul</code> dentro do jogo.</p>
 
         <section class="section-block">
-          <h2>As 3 regras básicas &amp; os 5 controles do jogo</h2>
+          <h2>Antes de começar: 3 regras e os controles</h2>
           <div class="callout is-positive">
             <span class="callout-title">As 3 regras básicas</span>
             <ul>
@@ -3057,7 +3783,7 @@ fn init(app: &amp;mut App) {
           </div>
           <ul>
             <li><strong><code>WASD</code> + Mouse + <code>Espaço</code>:</strong> anda, olha ao redor e pula.</li>
-            <li><strong><code>Tab</code> ou Scroll:</strong> troca o bloco selecionado na mão.</li>
+            <li><strong><code>Tab</code> ou Scroll:</strong> <code>Tab</code> abre o seletor com todos os blocos; o scroll passa para o próximo.</li>
             <li><strong>Botão Esquerdo:</strong> coloca o bloco na mira.</li>
             <li><strong>Botão Direito:</strong> quebra o bloco na mira.</li>
             <li><strong><code>E</code> / <code>Esc</code>:</strong> <code>E</code> invoca um mob na mira; <code>Esc</code> alterna entre mover a câmera e liberar o cursor.</li>
@@ -3094,7 +3820,7 @@ fn init(app: &amp;mut App) {
           <div class="step-card">
             <span class="step-label">Passo 2</span>
             <h3>Importe a textura 16×16 e crie <code>blocks/cristal_azul.json</code></h3>
-            <p>Salve uma imagem <code>16×16</code> em <code>mods/meu_mod/textures/cristal_azul.png</code> (todas as texturas de blocos no pacote devem ter a mesma dimensão) e crie:</p>
+            <p>Salve uma imagem <code>16×16</code> em <code>mods/meu_mod/textures/cristal_azul.png</code> (há uma pronta no fim da página). Todas as texturas do pacote precisam ter o mesmo tamanho. Depois crie:</p>
             <div class="code-box" style="margin-bottom:0;">
               <div class="code-head"><span>mods/meu_mod/blocks/cristal_azul.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
@@ -3114,6 +3840,44 @@ fn init(app: &amp;mut App) {
             <p style="margin-bottom:0;">Na aba <strong>Blocos</strong> do Vox Mod Studio você também pode importar modelos <code>.vox</code> do MagicaVoxel, ativar <em>Transparente</em> + <em>Renderiza faces internas</em> + <em>Une blocos iguais</em> (para vidro/gelo), adicionar luzes <em>Point/Aura/Spot</em> (inclusive <em>Luz dinâmica</em>) e colocar <em>Tags</em> como <code>edible_grass</code>.</p>
           </div>
         </section>
+        <section class="section-block">
+          <h2>Que forma seu bloco vai ter?</h2>
+          <p>O campo <code>mesh</code> escolhe o formato. Três já vêm prontos:</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/malhas-prontas.webp" alt="Os três formatos prontos: cubo inteiro, duas faces cruzadas para plantas e cubo com recuo para cactos" width="1080" height="310" loading="lazy" decoding="async"></button>
+            <figcaption><code>builtin:cube</code> para blocos cheios, <code>builtin:cross</code> para plantas e cristais, e <code>inset_cube</code> para blocos um pouco menores que o voxel. Ilustração com as texturas reais.</figcaption>
+          </figure>
+
+          <p>Precisa de outra forma? Modele no MagicaVoxel e converta para <code>.vmesh</code>, como em <button type="button" class="page-link" onclick="goToPage('v2-pacotes')">2.1</button>.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>Blocos do <code>core</code> que você já pode usar</h2>
+          <p>São mais de 450. Use o nome completo em paletas, biomas e receitas:</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/blocos-core.webp" alt="Doze blocos do pacote core em desenho isométrico: grama, terra, pedra, tronco, areia, neve, tijolos, minério de cobre, diamante, glowstone, TNT e abóbora" width="1200" height="400" loading="lazy" decoding="async"></button>
+            <figcaption>Doze exemplos. A lista completa está em <code>mods/core/blocks/</code> e na aba Blocos do Studio.</figcaption>
+          </figure>
+        </section>
+
+        <section class="section-block" id="texturas-prontas">
+          <h2>Texturas prontas para os projetos do guia</h2>
+          <p>Clique para baixar e salve em <code>mods/meu_mod/textures/</code> com o mesmo nome. Todas têm <code>16×16</code> pixels e foram desenhadas para este guia.</p>
+          <div class="texture-grid">
+            <a class="texture-tile" href="imagens/texturas/cristal_azul.png" download="cristal_azul.png"><img src="imagens/texturas/cristal_azul.png" alt="Textura cristal_azul" width="64" height="64">cristal_azul.png</a>
+            <a class="texture-tile" href="imagens/texturas/gelo_glacial.png" download="gelo_glacial.png"><img src="imagens/texturas/gelo_glacial.png" alt="Textura gelo_glacial" width="64" height="64">gelo_glacial.png</a>
+            <a class="texture-tile" href="imagens/texturas/gelo_profundo.png" download="gelo_profundo.png"><img src="imagens/texturas/gelo_profundo.png" alt="Textura gelo_profundo" width="64" height="64">gelo_profundo.png</a>
+            <a class="texture-tile" href="imagens/texturas/cristal_gelo.png" download="cristal_gelo.png"><img src="imagens/texturas/cristal_gelo.png" alt="Textura cristal_gelo" width="64" height="64">cristal_gelo.png</a>
+            <a class="texture-tile" href="imagens/texturas/tnt_topo.png" download="tnt_topo.png"><img src="imagens/texturas/tnt_topo.png" alt="Textura tnt_topo" width="64" height="64">tnt_topo.png</a>
+            <a class="texture-tile" href="imagens/texturas/tnt_lado.png" download="tnt_lado.png"><img src="imagens/texturas/tnt_lado.png" alt="Textura tnt_lado" width="64" height="64">tnt_lado.png</a>
+            <a class="texture-tile" href="imagens/texturas/tnt_base.png" download="tnt_base.png"><img src="imagens/texturas/tnt_base.png" alt="Textura tnt_base" width="64" height="64">tnt_base.png</a>
+            <a class="texture-tile" href="imagens/texturas/lanterna_lado.png" download="lanterna_lado.png"><img src="imagens/texturas/lanterna_lado.png" alt="Textura lanterna_lado" width="64" height="64">lanterna_lado.png</a>
+            <a class="texture-tile" href="imagens/texturas/lanterna_topo.png" download="lanterna_topo.png"><img src="imagens/texturas/lanterna_topo.png" alt="Textura lanterna_topo" width="64" height="64">lanterna_topo.png</a>
+          </div>
+          <p>Com os arquivos no lugar, siga para <button type="button" class="page-link" onclick="goToPage('v3-empacotar')">3.4 Empacotar e Testar</button> e veja o bloco no jogo.</p>
+        </section>
       </article>
 
       <!-- ===============================================================
@@ -3122,7 +3886,7 @@ fn init(app: &amp;mut App) {
       <article class="doc-page" id="page-v3-biomas">
         <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.2</span>
         <h2 class="page-title">Como o Mundo Nasce &amp; Bioma de Gelo</h2>
-        <p class="page-lede">Veja como o clima escolhe os biomas e monte o projeto completo <code>geleira_cristalina</code> sem escrever shaders.</p>
+        <p class="page-lede">Entenda como o clima escolhe cada bioma e crie a <code>geleira_cristalina</code>, um bioma completo sem escrever shaders.</p>
 
         <section class="section-block">
           <h2>As 4 etapas de geração do mundo</h2>
@@ -3154,25 +3918,29 @@ fn init(app: &amp;mut App) {
                 <line x1="55" y1="98" x2="615" y2="98" stroke="var(--border)" stroke-dasharray="4 4"/>
                 <text x="335" y="206" fill="var(--text-muted)" font-size="11.5" text-anchor="middle">← Frio (-1) · Temperatura · Quente (+1) →</text>
                 <text x="18" y="98" fill="var(--text-muted)" font-size="11.5" text-anchor="middle" transform="rotate(-90 18 98)">Seco (-1) · Umidade · Úmido (+1)</text>
-                <circle cx="77" cy="69" r="21" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.8"/>
-                <text x="77" y="72" fill="var(--text)" font-size="10.5" font-weight="600" text-anchor="middle">geleira</text>
-                <circle cx="189" cy="85" r="19" fill="var(--surface-2)" stroke="var(--border-strong)"/>
-                <text x="189" y="89" fill="var(--text)" font-size="10.5" text-anchor="middle">gelado</text>
-                <circle cx="293" cy="113" r="19" fill="var(--surface-2)" stroke="var(--border-strong)"/>
-                <text x="293" y="117" fill="var(--text)" font-size="10" text-anchor="middle">montanhoso</text>
-                <circle cx="408" cy="90" r="19" fill="var(--positive-soft)" stroke="var(--positive)"/>
-                <text x="408" y="94" fill="var(--text)" font-size="10.5" text-anchor="middle">planicies</text>
-                <circle cx="542" cy="149" r="19" fill="var(--amber-soft)" stroke="var(--amber)"/>
-                <text x="542" y="153" fill="var(--text)" font-size="10.5" text-anchor="middle">deserto</text>
-                <circle id="biome-dot" cx="77" cy="69" r="7" fill="var(--amber)" stroke="var(--text)" stroke-width="2"/>
+                <circle cx="77" cy="69" r="7" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="77" y="58" fill="var(--text)" font-size="11" text-anchor="middle" font-weight="600">geleira</text>
+              <circle cx="97" cy="106" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="97" y="95" fill="var(--text)" font-size="11" text-anchor="middle">Ice</text>
+              <circle cx="181" cy="86" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="181" y="75" fill="var(--text)" font-size="11" text-anchor="middle">gelado</text>
+              <circle cx="293" cy="115" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="293" y="104" fill="var(--text)" font-size="11" text-anchor="middle">montanha</text>
+              <circle cx="335" cy="98" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="335" y="87" fill="var(--text)" font-size="11" text-anchor="middle">oceano</text>
+              <circle cx="349" cy="69" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="349" y="58" fill="var(--text)" font-size="11" text-anchor="middle">planicies 2</text>
+              <circle cx="405" cy="91" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="405" y="80" fill="var(--text)" font-size="11" text-anchor="middle">planicies</text>
+              <circle cx="433" cy="38" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="433" y="27" fill="var(--text)" font-size="11" text-anchor="middle">pantano</text>
+              <circle cx="537" cy="149" r="7" fill="var(--surface-2)" stroke="var(--border-strong)"/><text x="537" y="138" fill="var(--text)" font-size="11" text-anchor="middle">deserto</text>
+                <circle id="biome-dot" cx="77" cy="69" r="5" fill="var(--amber)" stroke="var(--text)" stroke-width="2"/>
               </svg>
-            </div>
+            <p class="diagram-caption">O simulador considera só o clima. No jogo, a altitude do terreno também pesa na escolha: é assim que o oceano fica nas partes baixas.</p>
+          </div>
           </div>
         </section>
 
         <section class="section-block">
-          <h2>Projeto #1: Bioma <code>geleira_cristalina</code> (arquivos completos)</h2>
-          <p>Salve as 3 texturas 16×16 (<code>gelo_glacial.png</code>, <code>gelo_profundo.png</code>, <code>cristal_gelo.png</code>) em <code>mods/meu_mod/textures/</code> e crie os 5 arquivos abaixo:</p>
+          <h2>Projeto #1: Bioma <code>geleira_cristalina</code></h2>
+          <figure class="figure-card is-narrow">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/geleira-cristalina.webp" alt="Pedaço de terreno do bioma em desenho isométrico: gelo claro na superfície, gelo escuro abaixo, pedra na base, cristais e três picos de gelo" width="828" height="706" loading="lazy" decoding="async"></button>
+            <figcaption>O que os cinco arquivos produzem: superfície, subsolo, pedra, cristais e picos. É uma ilustração com as texturas do guia; no jogo, o relevo vem da seed.</figcaption>
+          </figure>
+          <p>Baixe as três texturas na <button type="button" class="page-link" onclick="goToPage('v3-blocos')">página 3.1</button> (<code>gelo_glacial.png</code>, <code>gelo_profundo.png</code>, <code>cristal_gelo.png</code>) em <code>mods/meu_mod/textures/</code> e crie os 5 arquivos abaixo:</p>
 
           <div class="code-box">
             <div class="code-tabs">
@@ -3242,7 +4010,7 @@ fn init(app: &amp;mut App) {
               <pre>{
   "name": "geleira_cristalina",
   "climate": { "temperature": -0.92, "humidity": 0.35 },
-  "base_height": 134.0,
+  "base_height": 168.0,
   "surface_block": "meu_mod:gelo_glacial",
   "subsurface_block": "meu_mod:gelo_profundo",
   "deep_block": "core:pedra",
@@ -3263,7 +4031,7 @@ fn init(app: &amp;mut App) {
       <article class="doc-page" id="page-v3-tnt">
         <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.3</span>
         <h2 class="page-title">TNT Explosiva &amp; Morcego Voador</h2>
-        <p class="page-lede">Dois projetos 100% completos e executáveis do zero — mostrando exatamente onde vai cada arquivo e de onde vem cada variável.</p>
+        <p class="page-lede">Dois projetos do zero: uma TNT que detona as vizinhas e um morcego com voo próprio. Cada passo diz onde salvar o arquivo.</p>
 
         <!-- PROJETO #2: TNT EXPLOSIVA -->
         <section class="section-block">
@@ -3290,6 +4058,10 @@ fn init(app: &amp;mut App) {
           <div class="step-card">
             <span class="step-label">Passo 1</span>
             <h3>Crie <code>mods/meu_mod/blocks/tnt_explosiva.json</code></h3>
+            <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/tnt-texturas.webp" alt="As três texturas da TNT, topo, lado e base, e o cubo pronto com elas aplicadas" width="1120" height="300" loading="lazy" decoding="async"></button>
+            <figcaption>Cada chave de <code>texture</code> cobre um grupo de faces. As imagens estão na página 3.1.</figcaption>
+          </figure>
             <div class="code-box" style="margin-bottom:0;">
               <div class="code-head"><span>mods/meu_mod/blocks/tnt_explosiva.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
               <pre>{
@@ -3318,30 +4090,27 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-vox-mod-sdk = { path = "../crates/vox-mod-sdk" }</pre>
+vox-mod-sdk = { path = "../crates/vox-mod-sdk" }
+bytemuck = { version = "1.19", features = ["derive"] }</pre>
             </div>
           </div>
 
           <div class="step-card">
             <span class="step-label">Passo 3</span>
-            <h3>Código Rust 100% completo de <code>mods/meu_mod/ecs/tnt_explosiva.rs</code></h3>
+            <h3>Código de <code>mods/meu_mod/ecs/tnt_explosiva.rs</code></h3>
             <p>Usa <code>voxel::resolve_block</code> para descobrir <code>tnt_id</code> e <code>bedrock_id</code>, e <code>voxel::get_blocks_batch</code> para ler toda a esfera de raio 3 em uma única chamada:</p>
             <div class="code-box" style="margin-bottom:0;">
               <div class="code-head"><span>mods/meu_mod/ecs/tnt_explosiva.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar código completo</button></div>
               <pre>use vox_mod_sdk::{
-    App, BlockBrokenMessage, Commands, INVALID_BLOCK_ID, MessageReader,
-    Stage, VoxelCoordBatchEntry, export_mod, voxel,
+    App, BlockBrokenMessage, INVALID_BLOCK_ID, Stage, VoxelCoordBatchEntry, export_mod, voxel,
 };
 
 fn init(app: &amp;mut App) {
-    // 1. Registra a mensagem de quebra de bloco
     app.register_message::&lt;BlockBrokenMessage&gt;();
 
-    // 2. Descobre os IDs numéricos no game.vpack pelo nome com namespace
     let tnt_id = voxel::resolve_block("meu_mod:tnt_explosiva").unwrap_or(INVALID_BLOCK_ID);
     let bedrock_id = voxel::resolve_block("core:bedrock").unwrap_or(INVALID_BLOCK_ID);
 
-    // 3. Sistema reativo em Stage::PostFixed
     app.add_message_system::&lt;(), (), BlockBrokenMessage, _&gt;(
         Stage::PostFixed,
         move |_query, mut commands, messages, _writer, _time| {
@@ -3351,11 +4120,7 @@ fn init(app: &amp;mut App) {
                 if msg.0.old_block_id != tnt_id {
                     continue;
                 }
-                let bx = msg.0.x;
-                let by = msg.0.y;
-                let bz = msg.0.z;
-
-                // Monta a lista de coordenadas dentro da esfera de raio 3 (dx²+dy²+dz² &lt;= 9)
+                
                 let mut coords = [VoxelCoordBatchEntry { x: 0, y: 0, z: 0, padding: 0 }; 128];
                 let mut count = 0usize;
                 for dx in -3..=3 {
@@ -3363,7 +4128,7 @@ fn init(app: &amp;mut App) {
                         for dz in -3..=3 {
                             if dx * dx + dy * dy + dz * dz &lt;= 9 {
                                 coords[count] = VoxelCoordBatchEntry {
-                                    x: bx + dx, y: by + dy, z: bz + dz, padding: 0,
+                                    x: msg.0.x + dx, y: msg.0.y + dy, z: msg.0.z + dz, padding: 0,
                                 };
                                 count += 1;
                             }
@@ -3371,11 +4136,9 @@ fn init(app: &amp;mut App) {
                     }
                 }
 
-                // Lê todos os blocos da esfera em uma única chamada ao Mirror CPU
                 let mut ids = [0u32; 128];
                 let read = voxel::get_blocks_batch(&amp;coords[..count], &amp;mut ids[..count]);
 
-                // Troca tudo por ar (0), preservando ar e bedrock (gera reação em cadeia!)
                 for i in 0..read {
                     let id = ids[i];
                     if id != 0 &amp;&amp; id != bedrock_id {
@@ -3397,9 +4160,9 @@ export_mod!(init);</pre>
           <h2>Projeto #3: Morcego Voador com IA Própria</h2>
           <div class="callout is-positive">
             <span class="callout-title">Atalho sem código (Presets do Studio)</span>
-            <p style="margin-bottom:0;">Para criar rapidamente um mob voador com altitude AGL, desvio de obstáculos e pouso opcional, abra a aba <strong>Mobs</strong> no Vox Mod Studio e clique em <strong><code>+</code> → Mob voador</strong> (<button type="button" class="btn" style="padding:0.2rem 0.55rem;font-size:0.85rem;" onclick="goToPage('v2-suite')">2.5 Suíte Padrão</button>). Os passos abaixo mostram como programar uma IA de voo 100% personalizada em Rust/WASM.</p>
+            <p style="margin-bottom:0;">Para criar rapidamente um mob voador com altitude AGL, desvio de obstáculos e pouso opcional, abra a aba <strong>Mobs</strong> no Vox Mod Studio e clique em <strong><code>+</code> → Mob voador</strong> (<button type="button" class="btn" style="padding:0.2rem 0.55rem;font-size:0.85rem;" onclick="goToPage('v2-suite')">2.5 Suíte Padrão</button>). Os passos abaixo mostram como programar uma IA de voo própria em Rust/WASM.</p>
           </div>
-          <p>Todo mob une 3 peças: o <button type="button" class="glossary-link" data-term="rig-animation">Rig / Modelo</button>, a ficha <code>mobs/morcego.json</code> e a IA no ECS que atualiza <code>MobAnimationIntent</code> (a engine faz o crossfade suave automaticamente).</p>
+          <p>Todo mob junta três peças: o <button type="button" class="glossary-link" data-term="rig-animation">Rig / Modelo</button>, a ficha <code>mobs/morcego.json</code> e a IA no ECS que atualiza <code>MobAnimationIntent</code> (a engine faz o crossfade suave automaticamente).</p>
           <div class="code-box">
             <div class="code-head"><span>Árvore exata dos arquivos do Morcego</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
             <pre>mods/meu_mod/
@@ -3424,7 +4187,7 @@ export_mod!(init);</pre>
   "base_color_hex": "#3a3248",
   "animation_map": {
     "idle": "pairar",
-    "walk": "voar",
+    "wander": "voar",
     "flee": "voar_rapido"
   },
   "components": {
@@ -3443,7 +4206,12 @@ export_mod!(init);</pre>
 
           <div class="step-card">
             <span class="step-label">Passo 2</span>
-            <h3>Rig pronto para testar sem abrir o Blockbench</h3>
+            <h3>Crie o rig, sem abrir o Blockbench</h3>
+            <p>Um rig tem três partes: <code>bones</code> (ossos e quem se liga a quem), <code>parts</code> (caixas coloridas presas aos ossos) e <code>animations</code> (giros no tempo).</p>
+            <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/morcego-poses.webp" alt="O morcego em três poses, uma para cada animação: pairar, voar e voar rápido" width="990" height="310" loading="lazy" decoding="async"></button>
+            <figcaption>Poses calculadas a partir deste mesmo arquivo. A legenda mostra a ação ligada a cada clipe no <code>animation_map</code>.</figcaption>
+          </figure>
             <details style="margin-bottom:0;">
               <summary>Clique para expandir e copiar <code>mods/meu_mod/mobs/rigs/morcego.rig.json</code></summary>
               <div class="code-box" style="margin-bottom:0;">
@@ -3451,16 +4219,42 @@ export_mod!(init);</pre>
                 <pre>{
   "name": "morcego",
   "bones": [
-    { "name": "body", "parent": null, "pivot": [0.0, 0.5, 0.0], "size": [0.4, 0.3, 0.5] },
-    { "name": "head", "parent": "body", "pivot": [0.0, 0.55, 0.25], "size": [0.3, 0.3, 0.3] },
-    { "name": "wing_left", "parent": "body", "pivot": [-0.2, 0.55, 0.0], "size": [0.6, 0.08, 0.35] },
-    { "name": "wing_right", "parent": "body", "pivot": [0.2, 0.55, 0.0], "size": [0.6, 0.08, 0.35] }
+    {"name": "body", "parent": null, "rest_translation": [0.0, 0.35, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.35, 0.0]},
+    {"name": "head", "parent": "body", "rest_translation": [0.0, 0.14, 0.2], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, -0.05]},
+    {"name": "wing_left", "parent": "body", "rest_translation": [-0.14, 0.06, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, 0.0]},
+    {"name": "wing_right", "parent": "body", "rest_translation": [0.14, 0.06, 0.0], "rest_rotation": [0.0, 0.0, 0.0, 1.0], "pivot": [0.0, 0.0, 0.0]}
   ],
-  "animations": {
-    "pairar": { "loop": true, "duration": 0.6 },
-    "voar": { "loop": true, "duration": 0.42 },
-    "voar_rapido": { "loop": true, "duration": 0.26 }
-  }
+  "parts": [
+    {"bone": "body", "from": [-0.12, -0.1, -0.16], "to": [0.12, 0.1, 0.16], "color": "#2E2638"},
+    {"bone": "head", "from": [-0.11, -0.09, -0.09], "to": [0.11, 0.09, 0.1], "color": "#3C314A"},
+    {"bone": "wing_left", "from": [-0.46, -0.02, -0.12], "to": [0.0, 0.04, 0.12], "color": "#1E1826"},
+    {"bone": "wing_right", "from": [0.0, -0.02, -0.12], "to": [0.46, 0.04, 0.12], "color": "#1E1826"}
+  ],
+  "animations": [
+    {
+      "name": "pairar", "duration": 0.5, "loop": "loop",
+      "tracks": [
+        {"bone": "wing_left", "rotations": [{"time": 0.0, "deg": [0, 0, -28]}, {"time": 0.25, "deg": [0, 0, 32]}, {"time": 0.5, "deg": [0, 0, -28]}]},
+        {"bone": "wing_right", "rotations": [{"time": 0.0, "deg": [0, 0, 28]}, {"time": 0.25, "deg": [0, 0, -32]}, {"time": 0.5, "deg": [0, 0, 28]}]}
+      ]
+    },
+    {
+      "name": "voar", "duration": 0.36, "loop": "loop",
+      "tracks": [
+        {"bone": "body", "positions": [{"time": 0.0, "value": [0, 0, 0]}, {"time": 0.18, "value": [0, 0.06, 0]}, {"time": 0.36, "value": [0, 0, 0]}]},
+        {"bone": "wing_left", "rotations": [{"time": 0.0, "deg": [0, 0, -40]}, {"time": 0.18, "deg": [0, 0, 46]}, {"time": 0.36, "deg": [0, 0, -40]}]},
+        {"bone": "wing_right", "rotations": [{"time": 0.0, "deg": [0, 0, 40]}, {"time": 0.18, "deg": [0, 0, -46]}, {"time": 0.36, "deg": [0, 0, 40]}]}
+      ]
+    },
+    {
+      "name": "voar_rapido", "duration": 0.22, "loop": "loop",
+      "tracks": [
+        {"bone": "body", "rotations": [{"time": 0.0, "deg": [14, 0, 0]}, {"time": 0.22, "deg": [14, 0, 0]}]},
+        {"bone": "wing_left", "rotations": [{"time": 0.0, "deg": [0, 0, -48]}, {"time": 0.11, "deg": [0, 0, 52]}, {"time": 0.22, "deg": [0, 0, -48]}]},
+        {"bone": "wing_right", "rotations": [{"time": 0.0, "deg": [0, 0, 48]}, {"time": 0.11, "deg": [0, 0, -52]}, {"time": 0.22, "deg": [0, 0, 48]}]}
+      ]
+    }
+  ]
 }</pre>
               </div>
             </details>
@@ -3468,13 +4262,17 @@ export_mod!(init);</pre>
 
           <div class="step-card">
             <span class="step-label">Passo 3</span>
-            <h3>Código Rust 100% completo de <code>mods/meu_mod/ecs/morcego_ai.rs</code></h3>
+            <h3>Código de <code>mods/meu_mod/ecs/morcego_ai.rs</code></h3>
             <div class="code-box" style="margin-bottom:0;">
               <div class="code-head"><span>mods/meu_mod/ecs/morcego_ai.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar código completo</button></div>
               <pre>use vox_mod_sdk::{
-    App, Component, MobAnimationIntent, Pod, Query, Res, Stage, Time,
+    App, Commands, Component, MobAnimationIntent, Pod, Query, Res, Stage, Time,
     Transform, WorldInfo, Zeroable, export_mod,
 };
+
+const IDLE_ACTION: u8 = 0;
+const WANDER_ACTION: u8 = 1;
+const FLEE_ACTION: u8 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Component)]
@@ -3488,42 +4286,33 @@ pub struct BatFlightAI {
     pub rng_state: u32,
 }
 
-fn next_rand_signed(state: &amp;mut u32) -&gt; f32 {
-    let mut x = if *state == 0 { 0x9E37_79B9 } else { *state };
-    x ^= x &lt;&lt; 13;
-    x ^= x &gt;&gt; 17;
-    x ^= x &lt;&lt; 5;
-    *state = x;
-    ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
-}
-
 fn bat_flight_system(
     mut query: Query&lt;'_, (&amp;'static mut Transform, &amp;'static mut BatFlightAI, &amp;'static mut MobAnimationIntent)&gt;,
+    _commands: Commands,
     time: Res&lt;Time&gt;,
     _world: Res&lt;WorldInfo&gt;,
 ) {
-    let dt = time.dt();
-    for (transform, ai, anim) in query.iter_mut() {
-        ai.wave_phase += dt * 3.5;
-        ai.change_timer -= dt;
+    let delta_seconds = time.dt();
+    for (transform, flight, animation) in query.iter_mut() {
+        flight.wave_phase += delta_seconds * 3.5;
+        flight.change_timer -= delta_seconds;
 
-        if ai.change_timer &lt;= 0.0 {
-            ai.change_timer = 1.6 + next_rand_signed(&amp;mut ai.rng_state).abs() * 1.5;
-            let rx = next_rand_signed(&amp;mut ai.rng_state);
-            let rz = next_rand_signed(&amp;mut ai.rng_state);
-            let len = (rx * rx + rz * rz).sqrt().max(0.001);
-            ai.dir_x = rx / len;
-            ai.dir_z = rz / len;
+        if flight.change_timer &lt;= 0.0 {
+            flight.change_timer = 1.6 + next_random_signed(&amp;mut flight.rng_state).abs() * 1.5;
+            let random_x = next_random_signed(&amp;mut flight.rng_state);
+            let random_z = next_random_signed(&amp;mut flight.rng_state);
+            let length = (random_x * random_x + random_z * random_z).sqrt().max(0.001);
+            flight.dir_x = random_x / length;
+            flight.dir_z = random_z / length;
         }
 
-        // Voo horizontal + ondulação suave em Y
-        transform.position[0] += ai.dir_x * ai.speed * dt;
-        transform.position[1] += ai.wave_phase.sin() * 1.2 * dt;
-        transform.position[2] += ai.dir_z * ai.speed * dt;
-        transform.rotation[1] = ai.dir_x.atan2(ai.dir_z);
+        transform.position[0] += flight.dir_x * flight.speed * delta_seconds;
+        transform.position[1] += flight.wave_phase.sin() * 1.2 * delta_seconds;
+        transform.position[2] += flight.dir_z * flight.speed * delta_seconds;
+        transform.rotation[1] = flight.dir_x.atan2(flight.dir_z);
 
-        // Atualiza a intenção de animação (0 = pairar, 1 = voar, 3 = voar_rapido)
-        anim.intent = if ai.speed &gt; 5.0 { 3 } else if ai.speed &gt; 0.5 { 1 } else { 0 };
+        animation.action_id = if flight.speed &gt; 5.0 { FLEE_ACTION } else if flight.speed &gt; 0.5 { WANDER_ACTION } else { IDLE_ACTION };
+        animation.speed_ratio = (flight.speed / 6.0).min(1.0);
     }
 }
 
@@ -3534,6 +4323,15 @@ fn init(app: &amp;mut App) {
     app.add_system(Stage::FixedFast, bat_flight_system);
 }
 
+fn next_random_signed(state: &amp;mut u32) -&gt; f32 {
+    let mut x = if *state == 0 { 0x9E37_79B9 } else { *state };
+    x ^= x &lt;&lt; 13;
+    x ^= x &gt;&gt; 17;
+    x ^= x &lt;&lt; 5;
+    *state = x;
+    ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
+}
+
 export_mod!(init);</pre>
             </div>
           </div>
@@ -3541,12 +4339,12 @@ export_mod!(init);</pre>
       </article>
 
       <!-- ===============================================================
-           3.4 — EMPACOTAR, TESTAR & 10 ERROS COMUNS
+           3.4 — EMPACOTAR, TESTAR & ERROS COMUNS
       ================================================================ -->
       <article class="doc-page" id="page-v3-empacotar">
         <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.4</span>
         <h2 class="page-title">Empacotar, Testar &amp; Resolver Erros Comuns</h2>
-        <p class="page-lede">Checklist salvo automaticamente, comandos PowerShell completos e soluções diretas para os 10 erros mais frequentes.</p>
+        <p class="page-lede">Uma lista de conferência que fica salva no navegador, os comandos para empacotar e o que fazer nos 12 erros mais comuns.</p>
 
         <section class="section-block">
           <h2>Checklist antes de abrir o <code>vox.exe</code></h2>
@@ -3555,7 +4353,7 @@ export_mod!(init);</pre>
               <input type="checkbox" id="diy-chk-0" onclick="event.stopPropagation(); toggleChecklist(0)">
               <div>
                 <strong>1. Salvar e Revalidar no Studio</strong>
-                <div style="font-size:0.88rem;color:var(--text-muted);">Pressione <code>Ctrl+S</code> e confirme <code>0 erros</code> na validação do mod.</div>
+                <div style="font-size:0.88rem;color:var(--text-muted);">Pressione <code>Ctrl+S</code> e leia os avisos da validação. Textura do <code>core</code> marcada como não encontrada é um aviso falso.</div>
               </div>
             </li>
             <li class="check-row" onclick="toggleChecklist(1)">
@@ -3575,8 +4373,8 @@ export_mod!(init);</pre>
             <li class="check-row" onclick="toggleChecklist(3)">
               <input type="checkbox" id="diy-chk-3" onclick="event.stopPropagation(); toggleChecklist(3)">
               <div>
-                <strong>4. Gerar <code>game.vpack</code> e testar no <code>vox.exe</code></strong>
-                <div style="font-size:0.88rem;color:var(--text-muted);">Preserve IDs com <code>--previous-idmap</code> e confira logs em <code>bin/debug/&lt;versao&gt;/log.txt</code>.</div>
+                <strong>4. Gerar um pacote de teste e abrir no <code>vox.exe</code></strong>
+                <div style="font-size:0.88rem;color:var(--text-muted);">Rode <code>--check-content</code> primeiro e, se algo falhar, confira os logs em <code>bin/debug/&lt;versao&gt;/log.txt</code>.</div>
               </div>
             </li>
           </ul>
@@ -3585,19 +4383,22 @@ export_mod!(init);</pre>
             <div class="code-head"><span>PowerShell (na raiz do projeto)</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar comandos</button></div>
             <pre>.\bin\vox-mod.exe .\mods\meu_mod -o .\bin\mods\meu_mod.vmod
 .\bin\vox-mod.exe --inspect .\bin\mods\meu_mod.vmod
-.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\game.vpack --previous-idmap .\bin\game.idmap.json --idmap-out .\bin\game.idmap.json
-cd .\bin; .\vox.exe</pre>
+.\bin\vox-pack.exe .\bin\mods\core.vmod .\bin\mods\meu_mod.vmod -o .\bin\meu_teste.vpack --previous-idmap .\bin\game.idmap.json --idmap-out .\bin\meu_teste.idmap.json
+cd .\bin
+.\vox.exe --check-content --pack meu_teste.vpack
+.\vox.exe --pack meu_teste.vpack</pre>
           </div>
+          <p>Se <code>bin\vox-mod.exe</code> ainda não existir, rode <code>.\vox build</code> uma vez. Prefere uma janela? Importe o <code>.vmod</code> no <button type="button" class="page-link" onclick="goToPage('v3-launcher')">launcher</button> e clique em <strong>Jogar</strong>.</p>
         </section>
 
         <section class="section-block">
-          <h2>10 Erros Comuns e Como Resolver</h2>
+          <h2>12 erros comuns e como resolver</h2>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Sintoma / Erro</th><th>Solução direta</th></tr></thead>
               <tbody>
                 <tr><td>Erro de textura no <code>vox-pack</code></td><td>Todas as texturas PNG de blocos precisam ter a <strong>mesma resolução</strong> (ex.: todas <code>16×16</code>).</td></tr>
-                <tr><td>Alteração no código não aparece no jogo</td><td>Recompile o <code>.wasm</code>, exporte o <code>.vmod</code> e gere o <code>game.vpack</code> novamente.</td></tr>
+                <tr><td>Alteração no código não aparece no jogo</td><td>Recompile o <code>.wasm</code>, exporte o <code>.vmod</code> e gere o pacote de novo.</td></tr>
                 <tr><td>Erro de compilação com <code>bool</code> em <code>Pod</code></td><td>Substitua <code>bool</code> por <code>u32</code> (<code>0</code>/<code>1</code>) ou <code>VoxBool</code> em structs <code>#[derive(Pod)]</code>.</td></tr>
                 <tr><td>Componente nativo ignorado ao spawnar</td><td>Registre explicitamente em <code>init(app)</code> com <code>app.register_component::&lt;T&gt;()</code>.</td></tr>
                 <tr><td><code>commands.spawn()</code> não cria bloco visível</td><td><code>spawn()</code> cria só estado na memória ECS; use <code>commands.queue_set_block(pos, id)</code> para mudar blocos.</td></tr>
@@ -3606,6 +4407,363 @@ cd .\bin; .\vox.exe</pre>
                 <tr><td>Mob desliza sem animar</td><td>Confira se os nomes em <code>animation_map</code> batem letra por letra com os clipes do rig/modelo.</td></tr>
                 <tr><td>Muitas leituras de bloco lentas</td><td>Troque loops de <code>voxel::get_block</code> por uma única chamada de <code>voxel::get_blocks_batch</code> (até 1.024 posições).</td></tr>
                 <tr><td>Módulo <code>.wasm</code> não carrega na engine</td><td>Confira se a última linha do arquivo tem <code>export_mod!(init);</code> e confira <code>bin/debug/&lt;versao&gt;/log.txt</code>.</td></tr>
+                <tr><td>O mod sumiu depois de <code>vox run</code></td><td><code>vox run</code> monta o <code>game.vpack</code> só com o <code>core</code>. Use um pacote separado com <code>--pack</code> ou um perfil do launcher.</td></tr>
+                <tr><td>Ticker em estrutura ou mob nunca dispara</td><td>Em <code>structures/</code> e <code>mobs/</code>, <code>random_tickers</code> é um objeto com <code>"id"</code>, não uma lista.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           3.5 — RECEITAS PRONTAS
+      ================================================================ -->
+      <article class="doc-page" id="page-v3-receitas">
+        <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.5</span>
+        <h2 class="page-title">Receitas Prontas para Copiar</h2>
+        <p class="page-lede">Exemplos curtos e completos. Copie os arquivos para <code>mods/meu_mod/</code>, troque os nomes e empacote.</p>
+
+        <section class="section-block">
+          <h2>Blocos só com JSON</h2>
+          <p>Todos usam texturas do <code>core</code> ou as da <button type="button" class="page-link" onclick="goToPage('v3-blocos')">página 3.1</button>, então funcionam sem desenhar nada.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'rec-vidro')">Vidro azul</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-piso')">Piso escorregadio</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-trampolim')">Trampolim</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-cobre')">Cobre que envelhece</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-cobre-cobre_velho')">Cobre velho</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-resistente')">Parede à prova de explosão</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-vagalume')">Luz de vaga-lume</button>
+            </div>
+            <div id="rec-vidro" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/blocks/vidro_azul.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "vidro_azul",
+  "mesh": "builtin:cube",
+  "texture": "core:tinted_glass",
+  "transparent": true,
+  "translucent": true,
+  "opacity": 0.35,
+  "roughness": 0.05,
+  "solid": true,
+  "cull_same_block": true,
+  "cast_shadows": false
+}</pre>
+            </div>
+            <div id="rec-piso" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/piso_encerado.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "piso_encerado",
+  "mesh": "builtin:cube",
+  "texture": "core:polished_andesite",
+  "roughness": 0.1,
+  "physics": { "blocking": true, "friction": 0.02, "restitution": 0.0 }
+}</pre>
+            </div>
+            <div id="rec-trampolim" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/trampolim.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "trampolim",
+  "mesh": "builtin:cube",
+  "texture": "core:moss_block",
+  "physics": { "blocking": true, "friction": 0.6, "restitution": 0.9 }
+}</pre>
+            </div>
+            <div id="rec-cobre" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/cobre_novo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cobre_novo",
+  "mesh": "builtin:cube",
+  "texture": "core:copper_block",
+  "random_tickers": [
+    { "ticker": "vox:stage_transform", "next_block": "meu_mod:cobre_velho", "mean_interval_seconds": 300.0 }
+  ]
+}</pre>
+            </div>
+            <div id="rec-cobre-cobre_velho" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/cobre_velho.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "cobre_velho",
+  "mesh": "builtin:cube",
+  "texture": "core:oxidized_copper"
+}</pre>
+            </div>
+            <div id="rec-resistente" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/parede_reforcada.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "parede_reforcada",
+  "mesh": "builtin:cube",
+  "texture": "core:reinforced_deepslate_side",
+  "blast_resistance": 1200.0
+}</pre>
+            </div>
+            <div id="rec-vagalume" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/blocks/pote_vagalumes.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "name": "pote_vagalumes",
+  "mesh": { "builtin": "inset_cube", "inset": 0.25 },
+  "texture": "core:glowstone",
+  "solid": false,
+  "emission": [0.35, 0.6, 0.1],
+  "light": {
+    "type": "point",
+    "color": [0.7, 1.0, 0.35],
+    "intensity": 1.4,
+    "range": 6.0,
+    "pulse": 0.5,
+    "pulse_hz": 0.4,
+    "dynamic": true
+  }
+}</pre>
+            </div>
+          </div>
+
+          <div class="callout is-amber">
+            <span class="callout-title">O Studio mostra erros nesses blocos?</span>
+            <p>A validação do Studio só procura texturas dentro do próprio mod, então marca <code>core:...</code> como não encontrada (<code>BLK-74</code>). O <code>vox-pack</code> junta os dois mods e encontra todas.</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Mudar o jogo base sem copiar arquivos</h2>
+          <p>Um <button type="button" class="glossary-link" data-term="override">override</button> em modo <code>patch</code> altera só os campos que você escrever. O restante continua vindo do <code>core</code>.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'rec-ov1')">Areia que brilha</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-ov2')">Gelo sem atrito</button>
+            </div>
+            <div id="rec-ov1" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/overrides/areia.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "override": "core:sand",
+  "mode": "patch",
+  "emission": [0.12, 0.09, 0.03]
+}</pre>
+            </div>
+            <div id="rec-ov2" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/overrides/gelo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>{
+  "override": "core:ice",
+  "mode": "patch",
+  "physics": { "blocking": true, "friction": 0.01 }
+}</pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Comportamentos em Rust</h2>
+          <p>Cada arquivo é um módulo independente. Compile e coloque o <code>.wasm</code> com o mesmo nome em <code>ecs/</code>, como na página <button type="button" class="page-link" onclick="goToPage('v3-tnt')">3.3</button>.</p>
+
+          <div class="code-box">
+            <div class="code-tabs">
+              <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'rec-ponte')">Ponte automática</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-dominio')">Proteger uma área</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'rec-contador')">Contar blocos quebrados</button>
+            </div>
+            <div id="rec-ponte" class="code-tab-panel is-active">
+              <div class="code-head"><span>mods/meu_mod/ecs/ponte.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{
+    App, BlockPlacedMessage, INVALID_BLOCK_ID, Query, Stage, export_mod, voxel,
+};
+
+const BRIDGE_LENGTH: i32 = 8;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockPlacedMessage&gt;();
+    let trigger_block_id = voxel::resolve_block("core:lodestone").unwrap_or(INVALID_BLOCK_ID);
+    let plank_block_id = voxel::resolve_block("core:oak_planks").unwrap_or(INVALID_BLOCK_ID);
+
+    app.on_event::&lt;BlockPlacedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .run(move |_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            if trigger_block_id == INVALID_BLOCK_ID || plank_block_id == INVALID_BLOCK_ID {
+                return;
+            }
+            for message in messages.iter() {
+                let event = message.0;
+                if event.new_block_id != trigger_block_id {
+                    continue;
+                }
+                for distance in 1..=BRIDGE_LENGTH {
+                    let x = event.x + distance;
+                    if voxel::get_block(x, event.y, event.z) != Some(0) {
+                        break;
+                    }
+                    commands.queue_set_block([x, event.y, event.z], plank_block_id);
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="rec-dominio" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/ecs/area_protegida.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{App, EditGuardVerdict, export_mod};
+
+const PROTECTED_CENTER: [i32; 2] = [0, 0];
+const PROTECTED_RADIUS: i32 = 16;
+
+fn init(app: &amp;mut App) {
+    app.on_before_block_break().run(|event| {
+        if is_protected(event.x, event.z) {
+            EditGuardVerdict::deny()
+        } else {
+            EditGuardVerdict::allow()
+        }
+    });
+}
+
+fn is_protected(x: i32, z: i32) -&gt; bool {
+    let offset_x = x - PROTECTED_CENTER[0];
+    let offset_z = z - PROTECTED_CENTER[1];
+    offset_x * offset_x + offset_z * offset_z &lt;= PROTECTED_RADIUS * PROTECTED_RADIUS
+}
+
+export_mod!(init);</pre>
+            </div>
+            <div id="rec-contador" class="code-tab-panel">
+              <div class="code-head"><span>mods/meu_mod/ecs/contador.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{App, BlockBrokenMessage, Query, Stage, export_mod, log};
+
+const REPORT_INTERVAL: u32 = 10;
+
+fn init(app: &amp;mut App) {
+    app.register_message::&lt;BlockBrokenMessage&gt;();
+    let mut broken_count = 0u32;
+
+    app.on_event::&lt;BlockBrokenMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .run(move |_query: Query&lt;()&gt;, _commands, messages, _writer, _time| {
+            for _message in messages.iter() {
+                broken_count += 1;
+                if broken_count % REPORT_INTERVAL == 0 {
+                    log::info(&amp;format!("Blocos quebrados: {broken_count}"));
+                }
+            }
+        });
+}
+
+export_mod!(init);</pre>
+            </div>
+          </div>
+
+          <p>As mensagens de <code>log::info</code> aparecem em <code>bin/debug/&lt;versão&gt;/log.txt</code>. O contador vale só enquanto o jogo está aberto.</p>
+        </section>
+      </article>
+
+      <!-- ===============================================================
+           3.6 — LAUNCHER E COMANDO VOX
+      ================================================================ -->
+      <article class="doc-page" id="page-v3-launcher">
+        <span class="page-kicker">Visão 3 · Guia Faça Você Mesmo · Página 3.6</span>
+        <h2 class="page-title">Launcher e Comando <code>vox</code></h2>
+        <p class="page-lede">Duas formas de rodar tudo: pela janela do launcher, com perfis e mods, ou pelo terminal, com um comando só.</p>
+
+        <section class="section-block">
+          <h2>O launcher em três telas</h2>
+          <p>Abra com <code>vox launcher</code>. Cada <button type="button" class="glossary-link" data-term="launcher">perfil</button> guarda os próprios mods, configurações e pacote, então dá para testar um mod sem mexer no perfil em que você joga.</p>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/launcher-perfil.webp" alt="Tela Perfis do launcher com a lista de mods ativos, a escolha de versão e o botão Jogar" width="1440" height="900" loading="lazy" decoding="async"></button>
+            <figcaption><strong>Mods do perfil.</strong> Quando dois mods alteram a mesma coisa, vale o que estiver mais abaixo. O launcher avisa quando falta uma dependência.</figcaption>
+          </figure>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/launcher-configuracoes.webp" alt="Tela Configurações do launcher com opções de iluminação, imagem e mundo e o consumo estimado à direita" width="1440" height="900" loading="lazy" decoding="async"></button>
+            <figcaption><strong>Configurações.</strong> Cada opção mostra o peso medido, e o painel da direita estima memória e tempo de GPU. Opções sem medição aparecem como “Sem medição”.</figcaption>
+          </figure>
+
+          <figure class="figure-card">
+            <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/launcher-mods.webp" alt="Tela Mods do launcher com o conteúdo de um mod: blocos e uma grade de texturas" width="1440" height="900" loading="lazy" decoding="async"></button>
+            <figcaption><strong>Mods.</strong> Veja o que há dentro de um <code>.vmod</code> antes de ativá-lo. As telas usam mods de teste.</figcaption>
+          </figure>
+        </section>
+
+        <section class="section-block">
+          <h2>Do <code>.vmod</code> ao jogo pelo launcher</h2>
+          <ol>
+            <li>Exporte o <code>.vmod</code> no Vox Mod Studio ou gere com <code>vox-mod</code>.</li>
+            <li>Em <strong>Importar mod...</strong>, escolha o arquivo. Ele é copiado para <code>bin/mods/&lt;id&gt;-&lt;versão&gt;.vmod</code>.</li>
+            <li>Marque o mod no perfil e escolha a versão.</li>
+            <li>Clique em <strong>Montar pacote</strong> ou direto em <strong>Jogar</strong>. O pacote novo só substitui o anterior depois de passar pela conferência.</li>
+          </ol>
+
+          <div class="code-box">
+            <div class="code-head"><span>Pastas usadas pelo launcher</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>bin/
+├── mods/
+│   └── meu_mod-0.1.0.vmod
+└── profiles/
+    └── padrao/
+        ├── profile.json
+        ├── vox.ini
+        ├── game.vpack
+        ├── game.idmap.json
+        └── build.json</pre>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Todos os comandos <code>vox</code></h2>
+          <p>No <code>cmd</code>, escreva <code>vox</code>. No PowerShell, <code>.\vox</code>. Em outros terminais, <code>python tools/vox_cli</code>. O comando recompila só o que mudou.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Comando</th><th>O que faz</th></tr></thead>
+              <tbody>
+                <tr><td><code>vox run</code></td><td>Compila shaders, mods e engine, e abre o jogo com <code>bin/vox.ini</code>.</td></tr>
+                <tr><td><code>vox launcher</code></td><td>Compila tudo e abre o launcher.</td></tr>
+                <tr><td><code>vox studio</code></td><td>Compila e abre o Vox Mod Studio.</td></tr>
+                <tr><td><code>vox build</code></td><td>Só compila. Aceita <code>--tracy</code> e <code>--output &lt;nome&gt;</code>.</td></tr>
+                <tr><td><code>vox tracy</code></td><td>Abre o Tracy Profiler e executa a engine com instrumentação.</td></tr>
+                <tr><td><code>vox test &lt;filtro&gt;</code></td><td>Roda os testes Rust que combinam com o filtro.</td></tr>
+                <tr><td><code>vox perf -OutputName &lt;nome&gt;</code></td><td>Faz uma captura de desempenho automática.</td></tr>
+                <tr><td><code>vox clean</code></td><td>Mostra o que pode sair da pasta <code>target</code> e pergunta antes de apagar.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <code>run</code>, <code>tracy</code> e <code>build</code> aceitam <code>--release</code>, que demora mais para compilar e roda mais rápido.
+        </section>
+
+        <section class="section-block">
+          <h2>Opções do <code>vox.exe</code></h2>
+          <p>Execute dentro de <code>bin/</code>. Também dá para passá-las ao fim de <code>vox run</code>.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Opção</th><th>Uso</th></tr></thead>
+              <tbody>
+                <tr><td><code>--pack &lt;arquivo.vpack&gt;</code></td><td>Abre outro pacote no lugar de <code>game.vpack</code>. É o jeito mais seguro de testar um mod.</td></tr>
+                <tr><td><code>--check-content</code></td><td>Confere configuração e conteúdo sem abrir a janela.</td></tr>
+                <tr><td><code>--config &lt;caminho&gt;</code></td><td>Usa outro <code>vox.ini</code>.</td></tr>
+                <tr><td><code>--replay &lt;arquivo.jsonl&gt;</code>, <code>--exit-after-replay</code></td><td>Repete uma sessão gravada e, se pedido, fecha no fim.</td></tr>
+                <tr><td><code>--record</code>, <code>--no-record</code></td><td>Liga ou desliga a gravação de eventos.</td></tr>
+                <tr><td><code>--validation</code></td><td>Liga a validação do Vulkan. Deixa o jogo mais lento.</td></tr>
+                <tr><td><code>--full-teardown</code></td><td>Libera toda a memória ao sair, para conferir vazamentos.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Teclas de diagnóstico</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tecla</th><th>Função</th></tr></thead>
+              <tbody>
+                <tr><td><code>F1</code></td><td>Mostra as métricas na tela.</td></tr>
+                <tr><td><code>F3</code> / <code>F4</code></td><td>Alterna ReSTIR DI / Hi-Z.</td></tr>
+                <tr><td><code>F5</code> / <code>F12</code></td><td>Modos de visualização da luz / da luz indireta.</td></tr>
+                <tr><td><code>F6</code></td><td>Liga a lanterna do jogador.</td></tr>
+                <tr><td><code>F8</code> / <code>F9</code></td><td>Grava telemetria / salva uma amostra.</td></tr>
+                <tr><td><code>F10</code></td><td>Alterna o modo de luz indireta.</td></tr>
+                <tr><td><code>F11</code></td><td>Tela cheia.</td></tr>
               </tbody>
             </table>
           </div>
@@ -3616,7 +4774,7 @@ cd .\bin; .\vox.exe</pre>
            4.0 — GLOSSÁRIO INTERATIVO EM 2 CAMADAS
       ================================================================ -->
       <article class="doc-page" id="page-glossario">
-        <span class="page-kicker">Referência Completa · 47 Termos</span>
+        <span class="page-kicker">Referência Completa · 53 Termos</span>
         <h2 class="page-title">Glossário de Termos e Técnicas</h2>
         <p class="page-lede">Cada verbete explica primeiro <strong>O que é</strong> (conceito geral) e depois <strong>Na Vox Engine</strong> (como o projeto aplica na prática).</p>
 
@@ -3633,7 +4791,7 @@ cd .\bin; .\vox.exe</pre>
           </div>
 
           <div class="filter-chips" id="gloss-filter-chips">
-            <button type="button" class="chip-btn is-active" data-gcat="all" onclick="setGlossCat('all', this)">Todos (47)</button>
+            <button type="button" class="chip-btn is-active" data-gcat="all" onclick="setGlossCat('all', this)">Todos (53)</button>
             <button type="button" class="chip-btn" data-gcat="Motor & Hardware" onclick="setGlossCat('Motor & Hardware', this)">Motor &amp; Hardware</button>
             <button type="button" class="chip-btn" data-gcat="Mundo & Voxels" onclick="setGlossCat('Mundo & Voxels', this)">Mundo &amp; Voxels</button>
             <button type="button" class="chip-btn" data-gcat="Renderização & Luz" onclick="setGlossCat('Renderização & Luz', this)">Renderização &amp; Luz</button>
@@ -3641,7 +4799,7 @@ cd .\bin; .\vox.exe</pre>
             <button type="button" class="chip-btn" data-gcat="Formatos & Ferramentas" onclick="setGlossCat('Formatos & Ferramentas', this)">Formatos &amp; Ferramentas</button>
           </div>
 
-          <div class="gloss-count-bar" id="gloss-count-bar">Exibindo 47 de 47 termos</div>
+          <div class="gloss-count-bar" id="gloss-count-bar">Exibindo 53 de 53 termos</div>
           <div class="glossary-grid" id="glossary-grid"></div>
         </div>
       </article>
@@ -3658,6 +4816,8 @@ cd .\bin; .\vox.exe</pre>
     Vox Engine — Portal de Arquitetura, SDK e Guia de Modding (Rust · Vulkan 1.4 · Slang · bevy_ecs).
   </footer>
 
+  <dialog class="image-dialog" id="image-dialog" aria-label="Imagem ampliada" onclick="this.close()"><img id="image-dialog-picture" src="data:," alt=""></dialog>
+
   <!-- TOOLTIP FLUTUANTE -->
   <div class="gloss-tooltip" id="gloss-tooltip" role="tooltip" aria-hidden="true">
     <span class="gloss-tooltip-kicker">O que é</span>
@@ -3668,23 +4828,28 @@ cd .\bin; .\vox.exe</pre>
 
   <script>
     /* =====================================================================
-       METADADOS DAS 14 PÁGINAS
+       METADADOS DAS 20 PÁGINAS
     ===================================================================== */
     const PAGES = [
       { id: 'home', vision: 'home', title: '0.0 Hub das 3 Visões', crumb: 'Início · Hub das 3 Visões' },
       { id: 'v1-macro', vision: 'v1', title: '1.1 Stack Rust, Threads e Dois Mundos', crumb: 'Visão 1 (Arquitetura) · 1.1 Stack Rust e Threads' },
       { id: 'v1-chunks', vision: 'v1', title: '1.2 Chunks 32³, Ciclo de Vida e Mirror', crumb: 'Visão 1 (Arquitetura) · 1.2 Chunks e Mirror' },
       { id: 'v1-render', vision: 'v1', title: '1.3 Frame Graph, Render e Path Tracing', crumb: 'Visão 1 (Arquitetura) · 1.3 Renderização e Luz' },
-      { id: 'v1-fisica', vision: 'v1', title: '1.4 Física, ECS, Edições e Estudos Futuros', crumb: 'Visão 1 (Arquitetura) · 1.4 Física, ECS e Futuro' },
+      { id: 'v1-fisica', vision: 'v1', title: '1.4 Física, ECS e Fila de Edições', crumb: 'Visão 1 (Arquitetura) · 1.4 Física, ECS e Edições' },
+      { id: 'v1-fluidos', vision: 'v1', title: '1.5 Fluidos: Água que Conserva Volume', crumb: 'Visão 1 (Arquitetura) · 1.5 Fluidos' },
+      { id: 'v1-qualidade', vision: 'v1', title: '1.6 Níveis de Qualidade e vox.ini', crumb: 'Visão 1 (Arquitetura) · 1.6 Níveis de Qualidade' },
       { id: 'v2-pacotes', vision: 'v2', title: '2.1 Pastas, Esquemas JSON, CLI e Binários', crumb: 'Visão 2 (Modding & SDK) · 2.1 Pastas, JSON e Binários' },
       { id: 'v2-sdk', vision: 'v2', title: '2.2 Referência vox-mod-sdk (WASM ECS)', crumb: 'Visão 2 (Modding & SDK) · 2.2 Referência vox-mod-sdk' },
       { id: 'v2-estruturas', vision: 'v2', title: '2.3 Estruturas WASM & Multiblocos', crumb: 'Visão 2 (Modding & SDK) · 2.3 Estruturas e Multiblocos' },
       { id: 'v2-worldgen', vision: 'v2', title: '2.4 Worldgen Slang & Grafos de Ruído', crumb: 'Visão 2 (Modding & SDK) · 2.4 Worldgen e Grafos' },
       { id: 'v2-suite', vision: 'v2', title: '2.5 Suíte Padrão & Presets do Studio', crumb: 'Visão 2 (Modding & SDK) · 2.5 Suíte Padrão & Presets' },
+      { id: 'v2-wfc', vision: 'v2', title: '2.6 Áreas Modulares (WFC)', crumb: 'Visão 2 (Modding & SDK) · 2.6 Áreas Modulares' },
       { id: 'v3-blocos', vision: 'v3', title: '3.1 Primeiros Passos & Primeiro Bloco', crumb: 'Visão 3 (Guia DIY) · 3.1 Primeiros Passos e Bloco' },
       { id: 'v3-biomas', vision: 'v3', title: '3.2 Mundos & Bioma de Gelo', crumb: 'Visão 3 (Guia DIY) · 3.2 Mundos e Bioma de Gelo' },
       { id: 'v3-tnt', vision: 'v3', title: '3.3 TNT Explosiva & Morcego Voador', crumb: 'Visão 3 (Guia DIY) · 3.3 TNT e Morcego Voador' },
       { id: 'v3-empacotar', vision: 'v3', title: '3.4 Empacotar, Testar & Erros Comuns', crumb: 'Visão 3 (Guia DIY) · 3.4 Empacotar e Erros Comuns' },
+      { id: 'v3-receitas', vision: 'v3', title: '3.5 Receitas Prontas', crumb: 'Visão 3 (Guia DIY) · 3.5 Receitas Prontas' },
+      { id: 'v3-launcher', vision: 'v3', title: '3.6 Launcher e Comando vox', crumb: 'Visão 3 (Guia DIY) · 3.6 Launcher e Comandos' },
       { id: 'glossario', vision: 'glossario', title: '4.0 Glossário em 2 Camadas', crumb: 'Referência · 4.0 Glossário de Termos e Técnicas' }
     ];
 
@@ -3730,6 +4895,8 @@ cd .\bin; .\vox.exe</pre>
       { sym: 'voxel::check_clearance(origin, size, replaceable_tag) -> bool', cat: 'Mundo Voxel (voxel)', desc: 'Valida se um volume está livre (aceitando uma tag substituível opcional).' },
       { sym: 'voxel::raycast(origin, dir, max_dist) -> Option<VoxelRaycastHit>', cat: 'Mundo Voxel (voxel)', desc: 'Lança raio DDA no Mirror retornando voxel, normal e block_id atingido.' },
       { sym: 'voxel::bfs_connected(origin, max_nodes, filter_kind, filter_val, out) -> usize', cat: 'Mundo Voxel (voxel)', desc: 'Percorre blocos conectados em BFS usando BFS_FILTER_SAME_BLOCK, BLOCK_ID ou BLOCK_TAG.' },
+      { sym: 'fluid_get(x, y, z) -> Option<AbiFluidSample>', cat: 'Mundo Voxel (voxel)', desc: 'Lê o líquido de uma célula: fluid_id, mass (1024 = voxel cheio), body_id e flow_packed. Fica na raiz do crate.' },
+      { sym: 'fluid_add_mass(x, y, z, fluid_id, delta_mass) -> i32', cat: 'Mundo Voxel (voxel)', desc: 'Pede para somar massa de líquido. A soma é aplicada em um passo seguinte da simulação.' },
       { sym: 'spatial::query_entities_in_sphere(center, radius, filter_kind, filter_val, out) -> usize', cat: 'Espacial & Navegação (spatial/nav)', desc: 'Preenche hits de entidades dentro de uma esfera usando SpatialEntityGrid.' },
       { sym: 'spatial::find_nearest_entity(center, radius, filter_kind, filter_val) -> Option<SpatialEntityHit>', cat: 'Espacial & Navegação (spatial/nav)', desc: 'Retorna a entidade mais próxima dentro do raio e filtro.' },
       { sym: 'spatial::apply_radial_impulse(center, radius, impulse, damage) -> u32', cat: 'Espacial & Navegação (spatial/nav)', desc: 'Aplica impulso físico e dano radial às entidades na área.' },
@@ -3753,7 +4920,7 @@ cd .\bin; .\vox.exe</pre>
     ];
 
     /* =====================================================================
-       40 TERMOS DO GLOSSÁRIO EM 2 CAMADAS ("O QUE É" + "NA VOX ENGINE")
+       TERMOS DO GLOSSÁRIO EM 2 CAMADAS ("O QUE É" + "NA VOX ENGINE")
     ===================================================================== */
     const GLOSSARY_TERMS = [
       { id: 'gpu-driven', title: 'GPU-Driven', cat: 'Motor & Hardware',
@@ -3922,7 +5089,7 @@ cd .\bin; .\vox.exe</pre>
         pages: ['v2-pacotes'] },
       { id: 'chunk-ticker', title: 'Chunk Random Tick (ChunkTicker)', cat: 'Modding & ECS',
         what: 'Sistema que sorteia amostras aleatórias por chunk ao longo do tempo para simular fenômenos raros (crescimento, oxidação, clima) com custo constante.',
-        vox: 'Generalizado em 5 domínios (Voxel3D, Surface, Mob, Structure e Chunk) com MTTH, catch-up analítico e 5 tickers nativos prontos em JSON.',
+        vox: 'Generalizado em 5 domínios (Voxel3D, Surface, Mob, Structure e Chunk) com MTTH, catch-up analítico e 13 tickers nativos prontos em JSON.',
         pages: ['home', 'v1-fisica', 'v2-sdk', 'v2-suite'] },
       { id: 'edit-guard', title: 'Edit Guard (Guarda Pré-Edição)', cat: 'Modding & ECS',
         what: 'Interceptador síncrono executado antes de uma edição ser gravada no mundo, decidindo se ela deve ser permitida, bloqueada ou modificada.',
@@ -3943,15 +5110,43 @@ cd .\bin; .\vox.exe</pre>
       { id: 'studio-presets', title: 'Presets do Vox Mod Studio', cat: 'Formatos & Ferramentas',
         what: 'Modelos prontos em 1 clique que criam entidades já configuradas com valores seguros para o criador apenas ajustar detalhes.',
         vox: 'Disponíveis no botão + das abas Mobs, Blocos e Estruturas (tools/vox-mod-studio/src/presets.rs), incluindo kit Árvore + Muda vinculada.',
-        pages: ['home', 'v2-suite', 'v3-tnt'] }
+        pages: ['home', 'v2-suite', 'v3-tnt'] },
+      { id: 'fluido-conservador', title: 'Fluido Conservador', cat: 'Mundo & Voxels',
+        what: 'Simulação em que o volume total de líquido nunca muda: o que sai de uma célula entra em outra.',
+        vox: 'Cada célula guarda massa inteira (1024 = voxel cheio) e o solver roda em thread própria, a 20 Hz por padrão.',
+        pages: ['v1-fluidos'] },
+      { id: 'wfc', title: 'WFC (Wave Function Collapse)', cat: 'Mundo & Voxels',
+        what: 'Algoritmo que monta um cenário escolhendo peças uma a uma, sempre respeitando quais lados podem se encostar.',
+        vox: 'Estruturas com kind "wfc" combinam peças estáticas com rótulos nos seis lados. A mesma seed gera o mesmo lugar no Studio e no jogo.',
+        pages: ['v2-wfc'] },
+      { id: 'surface-cache', title: 'Surface Cache', cat: 'Renderização & Luz',
+        what: 'Técnica que guarda a luz já calculada nas superfícies e a reaproveita nos quadros seguintes, em vez de recalcular tudo.',
+        vox: 'É a luz indireta do nível Alto + GI leve, uma opção mais barata que o path tracing.',
+        pages: ['v1-render', 'v1-qualidade'] },
+      { id: 'escala-render', title: 'Escala de Resolução', cat: 'Renderização & Luz',
+        what: 'Desenhar a cena com menos pixels e ampliar a imagem no fim, trocando nitidez por velocidade.',
+        vox: 'Chave render_scale, de 50 a 100, na seção [lighting] do vox.ini.',
+        pages: ['v1-qualidade'] },
+      { id: 'launcher', title: 'Launcher e Perfis', cat: 'Formatos & Ferramentas',
+        what: 'Janela que prepara o jogo antes de abrir: escolhe mods, versões e configurações.',
+        vox: 'Cada perfil tem mods, vox.ini e pacote próprios em bin/profiles/. Abre com o comando vox launcher.',
+        pages: ['v1-qualidade', 'v3-launcher'] },
+      { id: 'idmap', title: 'Mapa de IDs (idmap)', cat: 'Formatos & Ferramentas',
+        what: 'Tabela que liga o nome de cada item ao número usado internamente.',
+        vox: 'O vox-pack grava game.idmap.json e, com --previous-idmap, mantém os mesmos números entre um pacote e outro.',
+        pages: ['v2-pacotes', 'v3-empacotar'] }
     ];
 
     const BIOMES = [
-      { name: 'geleira_cristalina', t: -0.92, h: 0.35, desc: 'Novo bioma do Projeto #1 (gelo glacial + cristais)' },
-      { name: 'gelado', t: -0.52, h: 0.16, desc: 'Neve e pinheiros do pacote core' },
-      { name: 'montanhoso', t: -0.15, h: -0.18, desc: 'Terreno elevado e rochoso' },
-      { name: 'planicies', t: 0.26, h: 0.10, desc: 'Grama, flores e árvores' },
-      { name: 'deserto', t: 0.74, h: -0.61, desc: 'Areia quente e cactos' }
+      { name: 'geleira_cristalina', t: -0.92, h: 0.35, desc: 'Seu bioma novo: gelo glacial e cristais' },
+      { name: 'Ice', t: -0.85, h: -0.1, desc: 'Placas de gelo e árvores mortas' },
+      { name: 'gelado', t: -0.55, h: 0.15, desc: 'Neve e pinheiros' },
+      { name: 'montanhoso', t: -0.15, h: -0.2, desc: 'Terreno alto de pedra' },
+      { name: 'oceano', t: 0, h: 0, desc: 'Fundo de cascalho; depende também da altitude' },
+      { name: 'planicies 2', t: 0.05, h: 0.35, desc: 'Grama com muitas árvores' },
+      { name: 'planicies', t: 0.25, h: 0.08, desc: 'Grama, acácias e masmorras' },
+      { name: 'pantano', t: 0.35, h: 0.72, desc: 'Podzol, salgueiros e mangues' },
+      { name: 'deserto', t: 0.72, h: -0.62, desc: 'Areia, cactos e oásis' }
     ];
 
     /* =====================================================================
@@ -3963,6 +5158,14 @@ cd .\bin; .\vox.exe</pre>
     let checklistState = [false, false, false, false];
     const termMap = new Map(GLOSSARY_TERMS.map(t => [t.id, t]));
     const pageMap = new Map(PAGES.map(p => [p.id, p]));
+
+    function openImage(button) {
+      const source = button.querySelector('img');
+      const picture = document.getElementById('image-dialog-picture');
+      picture.src = source.currentSrc || source.src;
+      picture.alt = source.alt;
+      document.getElementById('image-dialog').showModal();
+    }
 
     function applyTheme(theme) {
       document.documentElement.setAttribute('data-theme', theme);
