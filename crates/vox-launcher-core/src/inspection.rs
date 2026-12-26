@@ -87,5 +87,6 @@ fn content_label(kind: VmodEntryKind) -> &'static str {
         VmodEntryKind::EcsComponentJson => "Componentes ECS",
         VmodEntryKind::EcsSystemJson => "Sistemas ECS",
         VmodEntryKind::FluidJson => "Fluidos",
+        VmodEntryKind::VegetationJson => "Vegetação",
     }
 }

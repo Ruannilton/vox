@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-aoo5sr`
 - **Atualizado em**: 2026-12-26 12:40
-- **Próximo passo**: `VEG-01`
-- **Bloqueios e achados**: `VEG-11` exige o PC com GPU.
+- **Próximo passo**: `VEG-03`, `VEG-05`
+- **Bloqueios e achados**: `VEG-11` exige o PC com GPU. O teste de ida e volta do Studio (`VEG-02`) compila, falta rodar no Windows ou no Wine.
 
 ## Regras de Execução
 
@@ -19,7 +19,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Formato
 
-- [ ] **VEG-01 — Levar `vegetation/*.json` do mod ao `.vpack`**
+- [x] **VEG-01 — Levar `vegetation/*.json` do mod ao `.vpack`**
   - **Depende de**: —
   - **Escopo**: `VmodEntryKind::VegetationJson`, `vox_mod`, `vox_pack` (registro, nomes qualificados, overrides, validação de referências), seção `VEGETATION_RULES` e versão 13 em `tools/vpack` e `crates/vox-vpack`.
   - **Validação**: `odin test tools/vpack`, `cargo test -p vox-vpack` e pacote gerado de `mods/core`.
@@ -36,7 +36,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `tools/sim/vegetation_sim.py`.
   - **Validação**: `python tools/sim/vegetation_sim.py`.
 
-- [ ] **VEG-04 — Compilar regras e escolher vencedoras**
+- [x] **VEG-04 — Compilar regras e escolher vencedoras**
   - **Depende de**: `VEG-01`
   - **Escopo**: `crates/vox-vpack/src/vegetation.rs`.
   - **Validação**: testes de `spacing`, `avoid`, `near`, prioridade, empate e independência da ordem.
