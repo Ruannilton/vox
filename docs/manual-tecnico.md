@@ -690,3 +690,11 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Compatibilidade JSON Odin → Rust**: `tools/vox_pack/builder.odin` serializa números via `core:encoding/json` como `f64`; `world_conditions.rs` e `flora_tickers.rs` usam helpers `json_as_i64`/`json_as_u64`.
 - **Orçamentos e limites**: `MAX_TICKER_CHUNKS_PER_TICK = 32`, `MAX_RANDOM_TICK_EVENTS_PER_TICK = 256`, `MAX_BFS_EXPANSIONS_PER_TICK = 512`, `MAX_EXPLOSION_EDITS_PER_TICK = 512`, `MAX_NEIGHBOR_CASCADE_DEPTH = 4`, `MAX_GUARD_FUEL_PER_CALL = 50_000`.
 - **Captura Tracy verificada (`modding_standard_suite.tracy`, dev+tracy, validation ON)**: `5170` frames (`178.8 FPS` mediano), `mean = 5.698 ms`, `median = 5.592 ms`, `p95 = 8.364 ms`, `p99 = 11.486 ms`, `>16.67ms = 0.15%`, `>33.33ms = 0.08%`; `ecs_fixed_tick` inclusive `0.7465 ms`; nenhum dos novos sistemas entrou no Top 15 CPU; `--full-teardown` validado com `0 VUIDs` e `untracked_frees ram=0 vram=0 vram_blocks=0`.
+
+## 25. Launcher (`game-launcher`)
+
+- **Uso**: `vox launcher` compila tudo e abre a janela; `vox run` continua abrindo o jogo direto com `bin/vox.ini`.
+- **Arquivos do perfil**: `profile.json` (nome, mods e ordem, `format_version = 1`), `vox.ini`, `game.vpack`, `game.idmap.json` e `build.json` (impressão digital da última montagem).
+- **Configuração nova**: adicionar a chave em `crates/vox-config/src/config.rs` e um `SettingDescriptor` em `catalog.rs`, ou incluí-la na lista de chaves internas. A tela não precisa de código novo.
+- **Custo de uma opção**: medir com Tracy e registrar em `crates/vox-config/cost_table.json`. Sem registro, a tela mostra `Sem medição`. GPU e CPU são estimativas da máquina de referência; a memória de vídeo é calculada pela mesma função da engine e comparada com a placa do jogador.
+- **Conferência de conteúdo**: `vox.exe --check-content --config <vox.ini> --pack <arquivo.vpack>` preenche os caches de Slang e WASM usados na abertura do jogo.

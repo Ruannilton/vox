@@ -310,6 +310,12 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Memória**: o pool transiente, os alvos, o Hi-Z e os reservatórios usam alocação dedicada com prioridade alta, para o driver não os mover para fora da placa.
 - **Espera pela GPU**: `GpuContext::wait_idle` trava as filas gráfica e de compute antes de `vkDeviceWaitIdle`, porque a worker envia trabalho em paralelo.
 
+## Launcher, Perfis e Configurações (`game-launcher`, ADR-GL1)
+
+- **Processos**: `vox-launcher.exe` executa `vox-pack.exe` para montar, `vox.exe --check-content` para conferir, `vox.exe --config <perfil>/vox.ini --pack <perfil>/game.vpack` para jogar e `vox-mod-studio.exe --new --library bin/mods` para criar mods.
+- **Dependências entre crates**: `vox-launcher` → `vox-launcher-core` → `vox-vpack`; `vox-launcher` e `vox-engine` → `vox-config`; `vox-launcher` e `vox-mod-studio` → `vox-desktop-ui`. O launcher não depende da engine.
+- **Falhas**: um pacote que não monta ou não passa na conferência mantém o anterior; o jogo sai com código diferente de `0` quando não inicia, e o launcher mostra o fim do `log.txt`.
+
 ## Scripts WebAssembly em Mods (`wasm-mods`)
 - `.vmod` inclui `WasmModule = 9` (`scripts/*.wasm`) e `ScriptSource = 10` (`scripts/*.c`/`.rs`); `.vpack` v3 adiciona a seção `WasmModules = 27` (header `792 B`).
 - `crates/vox-engine/src/wasm_runtime.rs` (`"env"`) executa exclusivamente `mod_on_generate` via `wasmtime` (`51.0`) em sandbox com *fuel metering*, limite de memória (16 MiB) e despacho unificado `StructureHandler::Native | Wasm` no `MultiblockRegistry` para geração procedural determinística. Todo comportamento de runtime de estruturas e blocos roda em `crates/vox-engine/src/wasm_ecs_runtime.rs` (`"engine"`) via `Structure*Message` e `resolve_structure_id`.
