@@ -6,6 +6,7 @@ mod gl_context;
 mod gl_renderer;
 mod ide_project;
 mod io;
+mod item_folders;
 mod model;
 mod noise_preview;
 mod presets;

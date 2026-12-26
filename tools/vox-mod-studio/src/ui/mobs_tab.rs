@@ -11,13 +11,15 @@ use vox_vpack::bbmodel::{
 use crate::gl_renderer::OrbitCamera;
 use crate::io::import_bbmodel_file;
 use crate::model::ModProject;
+use crate::item_folders::FolderCollection;
+use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
 use crate::ui::component_attachments::{AttachmentTarget, render_component_attachments_section};
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
-    ListPanelRow, render_bottom_dock, render_inspector_section, render_list_panel,
+    ListPanelRow, render_bottom_dock, render_inspector_section, render_foldered_list_panel,
     render_segmented, render_vertical_resize_handle, render_workspace_toolbar,
 };
 use crate::ui::theme::{
@@ -337,14 +339,19 @@ pub fn render_mobs_tab(
                 .w(px(nav_width))
                 .h_full()
                 .flex_none()
-                .child(render_list_panel(
+                .child(render_foldered_list_panel(
                     "mobs",
                     "Mobs",
                     mob_keys.len(),
                     "Novo mob",
                     &app.mob_filter_input,
                     "Nenhum mob corresponde.",
-                    mob_rows,
+                    foldered_entries(
+                        app,
+                        FolderCollection::Mobs,
+                        mob_rows,
+                        !filter.is_empty(),
+                    ),
                     !filter.is_empty(),
                     |this, _, cx| {
                         this.list_context_menu = None;
@@ -372,6 +379,7 @@ pub fn render_mobs_tab(
                         });
                         cx.notify();
                     },
+                    folder_actions(FolderCollection::Mobs),
                     cx,
                 )),
         )

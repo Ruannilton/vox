@@ -7,12 +7,14 @@ use gpui_kit::*;
 
 use crate::model::{BiomeAsset, BiomeNoiseLayerSpec, BiomeStructureSpawn, NoiseOp, NoiseType};
 use crate::noise_preview::NoisePreviewMode;
+use crate::item_folders::FolderCollection;
+use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_icon_button, render_inspector_section,
-    render_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
+    render_foldered_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
     render_workspace_toolbar,
 };
 use crate::ui::theme::{
@@ -211,14 +213,19 @@ pub fn render_biomes_tab(
                 .w(px(nav_width))
                 .h_full()
                 .flex_none()
-                .child(render_list_panel(
+                .child(render_foldered_list_panel(
                     "biomes",
                     "Biomas",
                     app.project.biomes.len(),
                     "Novo bioma",
                     &app.biome_filter_input,
                     "Nenhum bioma corresponde.",
-                    biome_rows,
+                    foldered_entries(
+                        app,
+                        FolderCollection::Biomes,
+                        biome_rows,
+                        !biome_filter.is_empty(),
+                    ),
                     !biome_filter.is_empty(),
                     |this, window, cx| {
                         let default_blk = this
@@ -255,6 +262,7 @@ pub fn render_biomes_tab(
                         });
                         cx.notify();
                     },
+                    folder_actions(FolderCollection::Biomes),
                     cx,
                 )),
         )

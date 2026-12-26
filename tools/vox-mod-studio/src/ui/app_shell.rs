@@ -26,6 +26,7 @@ use crate::io::{
     save_single_script_file, save_single_static_structure_file, save_single_wfc_structure_file,
     save_single_worldgen_script_file,
 };
+use crate::item_folders::{FolderCollection, ProjectFolders, collection_item_names};
 use crate::model::{
     BiomeAsset, BlockAsset, BlockMeshSpec, ModProject, ProceduralStructureAsset, ScriptAsset,
     ScriptLanguage, StaticStructureAsset, ValidationIssue, ValidationSeverity, WorldgenConfig,
@@ -50,6 +51,9 @@ use crate::ui::controls::{
     sync_searchable_select,
 };
 use crate::ui::ecs_tab::render_ecs_tab;
+use crate::ui::folder_list::{
+    FolderNamePurpose, ItemRenameOrigin, folder_collection_of, folder_collection_of_tab,
+};
 use crate::ui::graphs_tab::{
     copy_nodes_to_clipboard, create_template_graph_document, default_node_for_kind,
     delete_nodes_from_document, filtered_quick_add_node_kinds, input_pins_for_kind,
@@ -164,6 +168,21 @@ pub enum ActivePopover {
     BiomeNoiseCamera {
         pos: Point<Pixels>,
     },
+    FolderMenu {
+        collection: FolderCollection,
+        folder: String,
+        pos: Point<Pixels>,
+    },
+    MoveToFolder {
+        collection: FolderCollection,
+        items: Vec<String>,
+        pos: Point<Pixels>,
+    },
+    FolderName {
+        collection: FolderCollection,
+        purpose: FolderNamePurpose,
+        pos: Point<Pixels>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -243,6 +262,10 @@ pub struct VoxModStudioApp {
     pub project: ModProject,
     pub saved_blocks: Vec<BlockAsset>,
     pub saved_biomes: Vec<BiomeAsset>,
+    saved_folders: ProjectFolders,
+    pub(crate) folder_name_input: Entity<InputState>,
+    pub(crate) folder_name_error: Option<String>,
+    pub(crate) item_rename_origin: Option<ItemRenameOrigin>,
     pub saved_static_structures: Vec<StaticStructureAsset>,
     pub saved_procedural_structures: Vec<ProceduralStructureAsset>,
     pub saved_wfc_structures: Vec<WfcStructureAsset>,
@@ -500,6 +523,8 @@ impl VoxModStudioApp {
         let (project, status_message) = load_initial_project(&arguments);
         let saved_blocks = project.blocks.clone();
         let saved_biomes = project.biomes.clone();
+        let saved_folders = project.folders.clone();
+        let folder_name_input = cx.new(|cx| InputState::new(window, cx));
         let saved_static_structures = project.static_structures.clone();
         let saved_procedural_structures = project.procedural_structures.clone();
         let saved_wfc_structures = project.wfc_structures.clone();
@@ -770,10 +795,12 @@ impl VoxModStudioApp {
             cx.subscribe(&block_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(blk) = this.project.blocks.get_mut(this.selected_block_index)
+                    let index = this.selected_block_index;
+                    if let Some(blk) = this.project.blocks.get_mut(index)
                         && blk.name != val
                     {
-                        blk.name = val;
+                        let old_name = std::mem::replace(&mut blk.name, val.clone());
+                        this.follow_item_rename(FolderCollection::Blocks, index, &old_name, &val);
                         this.mark_project_dirty();
                         this.thumbnails_dirty = true;
                         cx.notify();
@@ -950,14 +977,24 @@ impl VoxModStudioApp {
             cx.subscribe(&biome_name_input, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let val = state.read(cx).value().to_string();
-                    if let Some(bio) = this.project.biomes.get_mut(this.selected_biome_index)
+                    let index = this.selected_biome_index;
+                    if let Some(bio) = this.project.biomes.get_mut(index)
                         && bio.name != val
                     {
-                        bio.name = val;
+                        let old_name = std::mem::replace(&mut bio.name, val.clone());
+                        this.follow_item_rename(FolderCollection::Biomes, index, &old_name, &val);
                         this.mark_project_dirty();
                         cx.notify();
                     }
                 }
+            }),
+            cx.subscribe(&folder_name_input, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => this.confirm_folder_name(cx),
+                InputEvent::Change => {
+                    this.folder_name_error = None;
+                    cx.notify();
+                }
+                _ => {}
             }),
             cx.subscribe(&biome_filter_input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1054,6 +1091,7 @@ impl VoxModStudioApp {
                 |this, state, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         let val = state.read(cx).value().to_string();
+                        let index = this.selected_structure_list_index();
                         let project = &mut this.project;
                         let current_name = match this.selected_structure {
                             SelectedStructureKind::Static(idx) => project
@@ -1071,7 +1109,13 @@ impl VoxModStudioApp {
                         if let Some(name) = current_name
                             && *name != val
                         {
-                            *name = val;
+                            let old_name = std::mem::replace(name, val.clone());
+                            this.follow_item_rename(
+                                FolderCollection::Structures,
+                                index,
+                                &old_name,
+                                &val,
+                            );
                             this.mark_project_dirty();
                             this.thumbnails_dirty = true;
                             cx.notify();
@@ -2281,6 +2325,10 @@ impl VoxModStudioApp {
             project,
             saved_blocks,
             saved_biomes,
+            saved_folders,
+            folder_name_input,
+            folder_name_error: None,
+            item_rename_origin: None,
             saved_static_structures,
             saved_procedural_structures,
             saved_wfc_structures,
@@ -4304,6 +4352,14 @@ impl VoxModStudioApp {
         let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
             .unwrap_or(raw);
         self.project.mob_definitions.insert(new_key.clone(), serialized);
+        self.item_rename_origin = None;
+        self.follow_item_rename(
+            FolderCollection::Mobs,
+            self.selected_mob_index,
+            &old_key,
+            &new_key,
+        );
+        self.item_rename_origin = None;
         let updated_keys = sorted_mob_keys(&self.project);
         self.selected_mob_index = updated_keys
             .iter()
@@ -4806,6 +4862,8 @@ impl VoxModStudioApp {
     ) {
         self.saved_blocks = project.blocks.clone();
         self.saved_biomes = project.biomes.clone();
+        self.saved_folders = project.folders.clone();
+        self.item_rename_origin = None;
         self.saved_static_structures = project.static_structures.clone();
         self.saved_procedural_structures = project.procedural_structures.clone();
         self.saved_wfc_structures = project.wfc_structures.clone();
@@ -5915,6 +5973,13 @@ impl VoxModStudioApp {
 
 impl VoxModStudioApp {
     pub(crate) fn is_tab_dirty(&self, tab: StudioTab) -> bool {
+        let folders_changed = folder_collection_of_tab(tab).is_some_and(|collection| {
+            self.project.folders.collection(collection) != self.saved_folders.collection(collection)
+        });
+        folders_changed || self.are_tab_items_dirty(tab)
+    }
+
+    fn are_tab_items_dirty(&self, tab: StudioTab) -> bool {
         match tab {
             StudioTab::Blocks => self.project.blocks != self.saved_blocks,
             StudioTab::Biomes => self.project.biomes != self.saved_biomes,
@@ -5953,6 +6018,12 @@ impl VoxModStudioApp {
         }
         save_layout_prefs(&self.layout_prefs);
         cx.notify();
+    }
+
+    pub(crate) fn set_section_expanded(&mut self, id: &str) {
+        if self.layout_prefs.collapsed_sections.remove(id) {
+            save_layout_prefs(&self.layout_prefs);
+        }
     }
 
     pub(crate) fn toggle_dock_collapsed(&mut self, cx: &mut Context<Self>) {
@@ -6102,6 +6173,7 @@ impl VoxModStudioApp {
         self.project.dirty = false;
         self.saved_blocks = self.project.blocks.clone();
         self.saved_biomes = self.project.biomes.clone();
+        self.saved_folders = self.project.folders.clone();
         self.saved_static_structures = self.project.static_structures.clone();
         self.saved_procedural_structures = self.project.procedural_structures.clone();
         self.saved_wfc_structures = self.project.wfc_structures.clone();
@@ -6730,6 +6802,11 @@ impl VoxModStudioApp {
     }
 
     fn discard_active_tab_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.item_rename_origin = None;
+        if let Some(collection) = folder_collection_of_tab(self.active_tab) {
+            let saved = self.saved_folders.collection(collection).clone();
+            *self.project.folders.collection_mut(collection) = saved;
+        }
         match self.active_tab {
             StudioTab::Blocks => self.discard_blocks_edits(window, cx),
             StudioTab::Biomes => self.discard_biomes_edits(window, cx),
@@ -6968,7 +7045,7 @@ impl VoxModStudioApp {
 
     fn render_active_overlays(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(menu) = self.list_context_menu.clone() {
@@ -6977,7 +7054,7 @@ impl VoxModStudioApp {
                 .absolute()
                 .left(menu.pos.x)
                 .top(menu.pos.y)
-                .w(px(160.0))
+                .w(px(200.0))
                 .p(px(crate::ui::theme::SPACE_1))
                 .rounded(px(crate::ui::theme::RADIUS_PANEL))
                 .bg(crate::ui::theme::studio_surface())
@@ -7010,6 +7087,7 @@ impl VoxModStudioApp {
                         )
                         .child(div().h(px(1.0)).my(px(2.0)).bg(crate::ui::theme::studio_border()))
                 })
+                .children(self.render_move_menu_items(&menu, cx))
                 .child(
                     Button::new("ctx-dup")
                         .ghost()
@@ -7289,6 +7367,22 @@ impl VoxModStudioApp {
                 cx,
             ),
 
+            ActivePopover::FolderMenu {
+                collection,
+                folder,
+                pos,
+            } => self.render_folder_menu_popover(collection, folder, pos, window, cx),
+
+            ActivePopover::MoveToFolder {
+                collection,
+                items,
+                pos,
+            } => self.render_move_to_folder_popover(collection, items, pos, window, cx),
+
+            ActivePopover::FolderName { purpose, pos, .. } => {
+                self.render_folder_name_popover(&purpose, pos, window, cx)
+            }
+
             ActivePopover::BiomeNoiseCamera { pos } => div()
                 .id("biome-noise-cam-popover")
                 .absolute()
@@ -7363,6 +7457,28 @@ impl VoxModStudioApp {
     }
 
     pub(crate) fn duplicate_collection_item(
+        &mut self,
+        kind: ListCollectionKind,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.item_rename_origin = None;
+        let source = folder_collection_of(kind).and_then(|collection| {
+            collection_item_names(&self.project, collection)
+                .into_iter()
+                .nth(index)
+                .map(|name| (collection, name))
+        });
+        self.push_item_copy(kind, index, window, cx);
+        if let Some((collection, name)) = source {
+            let folders = self.project.folders.collection_mut(collection);
+            let folder = folders.folder_of(&name).map(str::to_string);
+            folders.assign(&format!("{name}_copia"), folder.as_deref());
+        }
+    }
+
+    fn push_item_copy(
         &mut self,
         kind: ListCollectionKind,
         index: usize,
@@ -7504,6 +7620,7 @@ impl VoxModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.item_rename_origin = None;
         match kind {
             ListCollectionKind::Blocks => {
                 if self.project.blocks.len() > 1 && index < self.project.blocks.len() {

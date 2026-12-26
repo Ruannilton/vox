@@ -220,6 +220,17 @@ impl VoxModStudioApp {
         }
     }
 
+    pub(crate) fn selected_structure_list_index(&self) -> usize {
+        let static_count = self.project.static_structures.len();
+        match self.selected_structure {
+            SelectedStructureKind::Static(index) => index,
+            SelectedStructureKind::Procedural(index) => static_count + index,
+            SelectedStructureKind::Wfc(index) => {
+                static_count + self.project.procedural_structures.len() + index
+            }
+        }
+    }
+
     pub(crate) fn select_structure_at(
         &mut self,
         index: usize,

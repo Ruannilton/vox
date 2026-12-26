@@ -13,6 +13,7 @@ use vox_vpack::{
     PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
+use crate::item_folders::ProjectFolders;
 use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
@@ -1985,6 +1986,7 @@ pub struct ModProject {
     pub mob_definitions: BTreeMap<String, String>,
     pub mob_rigs: BTreeMap<String, String>,
     pub blockbench_models: BTreeMap<String, String>,
+    pub(crate) folders: ProjectFolders,
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
@@ -2144,6 +2146,7 @@ impl ModProject {
             mob_definitions: BTreeMap::new(),
             mob_rigs: BTreeMap::new(),
             blockbench_models: BTreeMap::new(),
+            folders: ProjectFolders::default(),
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),

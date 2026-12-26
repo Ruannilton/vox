@@ -13,6 +13,8 @@ use crate::model::{
     BlockAsset, BlockExplosiveSpec, BlockFuelSpec, BlockLightSpec, BlockMeshSpec,
     BlockRandomTickerSpec, BlockTextureSpec, LightKind, format_mtth_preview,
 };
+use crate::item_folders::FolderCollection;
+use crate::ui::folder_list::{folder_actions, foldered_entries};
 use crate::ui::app_shell::{
     ActivePopover, DragMode, ListCollectionKind, ListContextMenu, VoxModStudioApp,
 };
@@ -20,7 +22,7 @@ use crate::ui::component_attachments::{AttachmentTarget, render_component_attach
 use crate::ui::event_bindings::{EventBindingTarget, render_event_bindings_section};
 use crate::ui::controls::{
     ListPanelRow, render_bottom_dock, render_color_field, render_inspector_section,
-    render_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
+    render_foldered_list_panel, render_searchable_select, render_segmented, render_vertical_resize_handle,
     render_workspace_toolbar,
 };
 use crate::ui::theme::{
@@ -277,14 +279,19 @@ pub fn render_blocks_tab(
                 .w(px(nav_width))
                 .h_full()
                 .flex_none()
-                .child(render_list_panel(
+                .child(render_foldered_list_panel(
                     "blocks",
                     "Blocos",
                     app.project.blocks.len(),
                     "Novo bloco",
                     &app.block_filter_input,
                     "Nenhum bloco corresponde.",
-                    block_rows,
+                    foldered_entries(
+                        app,
+                        FolderCollection::Blocks,
+                        block_rows,
+                        !block_filter.is_empty(),
+                    ),
                     !block_filter.is_empty(),
                     |this, _, cx| {
                         this.list_context_menu = None;
@@ -313,6 +320,7 @@ pub fn render_blocks_tab(
                         });
                         cx.notify();
                     },
+                    folder_actions(FolderCollection::Blocks),
                     cx,
                 )),
         )
