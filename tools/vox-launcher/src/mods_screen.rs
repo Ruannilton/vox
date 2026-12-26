@@ -18,7 +18,7 @@ use vox_launcher_core::{ContentGroup, ImportOutcome, InstalledMod, StudioRequest
 use vox_vpack::vmod::VmodEntryKind;
 
 use crate::app::{
-    LauncherApp, Screen, TEXT_SMALL, render_note, render_property, render_section_title,
+    LauncherApp, Screen, TEXT_SMALL, counted, render_note, render_property, render_section_title,
 };
 use crate::dialogs::Modal;
 use crate::profiles_screen::{filter_text, render_empty_workspace};
@@ -91,9 +91,17 @@ impl ModsState {
 impl LauncherApp {
     pub(crate) fn mods_context(&self) -> String {
         format!(
-            "{} mods instalados · {} arquivos ilegíveis",
-            self.library.identifiers().len(),
-            self.library.unreadable.len()
+            "{} · {}",
+            counted(
+                self.library.identifiers().len(),
+                "mod instalado",
+                "mods instalados",
+            ),
+            counted(
+                self.library.unreadable.len(),
+                "arquivo ilegível",
+                "arquivos ilegíveis",
+            )
         )
     }
 

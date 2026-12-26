@@ -10,8 +10,8 @@ use vox_desktop_ui::theme::{
 };
 
 use crate::app::{
-    LauncherApp, ProfileTab, TEXT_SMALL, render_note, render_property, render_section_title,
-    render_tab_switch,
+    LauncherApp, ProfileTab, TEXT_SMALL, counted, render_note, render_property,
+    render_section_title, render_tab_switch,
 };
 use crate::dialogs::{Modal, ProfileMenu};
 use crate::profile_settings::AUTOMATIC_QUALITY_LABEL;
@@ -33,9 +33,13 @@ impl LauncherApp {
             .and_then(|slug| self.store.find(slug));
         match selected {
             Some(stored) => format!(
-                "Perfil {} · {} mods ativos",
+                "Perfil {} · {}",
                 stored.profile.name,
-                self.rows.iter().filter(|row| row.enabled).count()
+                counted(
+                    self.rows.iter().filter(|row| row.enabled).count(),
+                    "mod ativo",
+                    "mods ativos",
+                )
             ),
             None => "Nenhum perfil selecionado".to_string(),
         }

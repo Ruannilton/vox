@@ -430,7 +430,7 @@ impl LauncherApp {
         totals
             .child(render_note(
                 format!(
-                    "Memória: comparada com a sua placa, com margem de 10%. Placa de vídeo e processador: estimativas medidas em {} a {}, versão {}, para um quadro a 60 FPS.",
+                    "Memória: comparada com a sua placa, com margem de 10%. Tempo da placa de vídeo: estimado por medições em {} a {}, versão {}, para um quadro a 60 FPS.",
                     costs.reference.graphics_card,
                     costs.reference.resolution,
                     costs.reference.engine_version
@@ -846,27 +846,27 @@ fn render_total(
     baseline_ratio: Option<f32>,
     difference: Option<String>,
 ) -> AnyElement {
-    let value_text = match difference {
-        Some(difference) => format!("{value_text} · {difference}"),
-        None => value_text,
-    };
-    match current_ratio {
-        Some(ratio) => div()
-            .child(render_consumption_bar(
-                label.into(),
-                value_text.into(),
-                ratio,
-                baseline_ratio,
-                class_color(ratio_class(ratio)),
-            ))
-            .into_any_element(),
+    let mut total = match current_ratio {
+        Some(ratio) => div().flex().flex_col().child(render_consumption_bar(
+            label.into(),
+            value_text.into(),
+            ratio,
+            baseline_ratio,
+            class_color(ratio_class(ratio)),
+        )),
         None => div()
             .flex()
             .flex_col()
             .child(div().text_color(studio_text()).child(label))
-            .child(render_note(value_text, studio_muted()))
-            .into_any_element(),
+            .child(render_note(value_text, studio_muted())),
+    };
+    if let Some(difference) = difference {
+        total = total.child(render_note(
+            format!("{difference} em relação ao que estava salvo"),
+            studio_muted(),
+        ));
     }
+    total.into_any_element()
 }
 
 fn class_color(class: RatioClass) -> Hsla {

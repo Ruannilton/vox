@@ -17,6 +17,8 @@ use crate::theme::{
     studio_text,
 };
 
+const NUMBER_LABEL_SIZE: f32 = 12.0;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchableOption {
     pub value: String,
@@ -334,7 +336,7 @@ pub fn render_number_field<V: 'static>(
                     div()
                         .id(SharedString::from(label_id))
                         .flex_1()
-                        .text_xs()
+                        .text_size(px(NUMBER_LABEL_SIZE))
                         .text_color(studio_text())
                         .cursor_ew_resize()
                         .child(label.to_string())
@@ -424,6 +426,7 @@ pub fn render_list_panel<V: 'static>(
 
                 let mut line = div()
                     .id(row_id)
+                    .w_full()
                     .flex()
                     .flex_row()
                     .items_center()

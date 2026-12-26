@@ -1,14 +1,15 @@
-use gpui_kit::component::Disableable;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_kit::component::{Disableable, Icon};
 use gpui_kit::*;
 use vox_desktop_ui::controls::{
     SearchableOption, create_searchable_select, sync_searchable_select,
 };
 use vox_desktop_ui::theme::{
-    CONTROL_HEIGHT, RADIUS_PANEL, SPACE_1, SPACE_2, SPACE_3, studio_border, studio_danger,
-    studio_muted, studio_surface,
+    CONTROL_HEIGHT, ICON_SIZE, RADIUS_PANEL, SPACE_1, SPACE_2, SPACE_3, studio_border,
+    studio_danger, studio_muted, studio_surface,
 };
 use vox_launcher_core::{
     ModLibrary, MoveDirection, ProfileModRow, StoredProfile, disable_mod, enable_mod, move_mod,
@@ -226,9 +227,19 @@ impl LauncherApp {
             );
         } else {
             let in_profile = self.profile_position(&row.id);
-            for (direction, symbol, tooltip) in [
-                (MoveDirection::Up, "↑", "Mover para cima"),
-                (MoveDirection::Down, "↓", "Mover para baixo"),
+            for (direction, icon, suffix, tooltip) in [
+                (
+                    MoveDirection::Up,
+                    IconName::ChevronUp,
+                    "up",
+                    "Mover para cima",
+                ),
+                (
+                    MoveDirection::Down,
+                    IconName::ChevronDown,
+                    "down",
+                    "Mover para baixo",
+                ),
             ] {
                 let available = in_profile.is_some_and(|(position, length)| match direction {
                     MoveDirection::Up => position > 1,
@@ -236,8 +247,8 @@ impl LauncherApp {
                 });
                 let identifier = row.id.clone();
                 line = line.child(
-                    Button::new(SharedString::from(format!("mod-{symbol}-{}", row.id)))
-                        .label(symbol)
+                    Button::new(SharedString::from(format!("mod-{suffix}-{}", row.id)))
+                        .icon(Icon::new(icon).size(px(ICON_SIZE)))
                         .tooltip(tooltip)
                         .h(px(CONTROL_HEIGHT))
                         .w(px(CONTROL_HEIGHT))

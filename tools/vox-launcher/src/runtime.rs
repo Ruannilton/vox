@@ -244,7 +244,7 @@ impl LauncherApp {
         match GameSession::start(&self.paths, &options) {
             Ok(session) => {
                 self.session = Some(session);
-                self.report_info("Jogo aberto.");
+                self.report_info(format!("Perfil '{}' iniciado.", stored.profile.name));
                 self.watch_game(window, cx);
             }
             Err(error) => self.report_error(error.to_string()),

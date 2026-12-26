@@ -199,6 +199,7 @@ impl LauncherApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.status = None;
         self.selected_profile = Some(slug.clone());
         self.preferences.last_profile = Some(slug);
         self.save_preferences();
@@ -231,6 +232,7 @@ impl LauncherApp {
 
     fn switch_screen(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         self.screen = screen;
+        self.status = None;
         self.profile_menu = None;
         self.settings.limits_popover = None;
         self.refresh_mod_selection(window, cx);
@@ -522,6 +524,11 @@ impl Render for LauncherApp {
         }
         root
     }
+}
+
+pub(crate) fn counted(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
 }
 
 pub(crate) fn render_tab_switch(active: ProfileTab, cx: &mut Context<LauncherApp>) -> AnyElement {
