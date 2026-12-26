@@ -266,7 +266,15 @@ fn worker_service_frame(
 
     {
         let _zone = vox_tracy::zone_span("mirror_service");
-        if camera_chunk != state.last_mirror_camera_chunk
+        #[cfg(debug_assertions)]
+        let pins_expired = shared
+            .debug_port
+            .mirror_pins
+            .remove_expired(std::time::Instant::now());
+        #[cfg(not(debug_assertions))]
+        let pins_expired = false;
+        if pins_expired
+            || camera_chunk != state.last_mirror_camera_chunk
             || state.world_revision != state.last_mirror_world_revision
         {
             mirror_update_bubble(shared, state, camera_chunk);

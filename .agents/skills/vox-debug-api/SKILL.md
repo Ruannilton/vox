@@ -54,6 +54,7 @@ python .agents/skills/vox-debug-api/scripts/vox_query.py /api/world --field gene
 ## Cuidados ao interpretar
 
 - `/api/block` com `available: false` não significa ar: leia `reason`. Ar é `available: true` com `block_id: 0`.
+- Muitos chunks distantes com `load=true` de uma vez esgotam o mirror e voltam `not_in_mirror`: leia em grupos menores que `mirror.free_pages` de `/api/world`, com 3 s entre eles.
 - `load=true` em `/api/block` traz o chunk para o mirror e altera o estado observado. Não use quando a pergunta for sobre o próprio mirror.
 - Água não é bloco: aparece em `fluid`, com `block_id` 0.
 - Uma edição leva alguns quadros para ser aplicada. Espere o campo mudar com `--until`.

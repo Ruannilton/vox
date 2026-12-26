@@ -192,15 +192,37 @@ impl MirrorPins {
     }
 
     pub(crate) fn contains(&self, coordinate: ChunkCoordinate) -> bool {
+        self.0.lock().contains_key(&coordinate)
+    }
+
+    pub(crate) fn remove_expired(&self, now: Instant) -> bool {
         let mut pins = self.0.lock();
-        let now = Instant::now();
+        let count_before = pins.len();
         pins.retain(|_, expires_at| *expires_at > now);
-        pins.contains_key(&coordinate)
+        pins.len() != count_before
     }
 }
 
 impl NameCatalog {
     pub(crate) fn block_name(&self, block_id: u32) -> Option<String> {
         self.block_names.get(block_id as usize).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_pin_is_reported_once_and_removed() {
+        let pins = MirrorPins::default();
+        pins.pin([4, 0, 0]);
+        let pinned_at = Instant::now();
+        assert!(!pins.remove_expired(pinned_at));
+        assert!(pins.contains([4, 0, 0]));
+        let after_expiration = pinned_at + MIRROR_PIN_DURATION;
+        assert!(pins.remove_expired(after_expiration));
+        assert!(!pins.contains([4, 0, 0]));
+        assert!(!pins.remove_expired(after_expiration));
     }
 }

@@ -217,6 +217,8 @@ Quando o jogo não sabe a resposta, `available` é `false`, os campos do bloco s
 
 Com `load=true`, o chunk trazido fica na memória principal por pelo menos 3 segundos e a água dele passa a ser simulada nesse período. É o único caso em que uma consulta altera o jogo.
 
+Há espaço para poucos chunks trazidos assim ao mesmo tempo: `mirror.free_pages`, em `/api/world`, mostra quantos cabem. Ao ler muitos chunks distantes, faça em grupos menores que esse número e espere 3 segundos entre eles; sem espaço, a resposta continua `not_in_mirror`.
+
 ### `/api/structures`
 
 Árvores, cactos, masmorras e tudo o que nasce como estrutura.
