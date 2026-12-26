@@ -516,6 +516,16 @@ impl GpuContext {
         }
     }
 
+    pub fn device_name(&self) -> String {
+        let properties = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+        };
+        unsafe { CStr::from_ptr(properties.device_name.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
     pub fn device_local_budget_bytes(&self) -> u64 {
         let memory_properties = unsafe {
             self.instance

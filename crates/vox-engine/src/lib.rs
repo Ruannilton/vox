@@ -25,6 +25,7 @@ pub mod mob_baker;
 pub mod mob_nav;
 pub mod mob_perception;
 pub mod mob_render;
+pub mod performance_recorder;
 pub mod physics;
 pub mod physics_math;
 pub mod physics_world;

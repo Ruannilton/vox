@@ -126,6 +126,12 @@ pub fn game_arguments(paths: &LauncherPaths, options: &GameLaunchOptions) -> Vec
         arguments.push(OsString::from("--save"));
         arguments.push(options.worlds.world_directory(world).into_os_string());
     }
+    arguments.push(OsString::from("--measure-performance"));
+    arguments.push(
+        paths
+            .measurements_file(options.launch.build)
+            .into_os_string(),
+    );
     arguments
 }
 
@@ -233,7 +239,16 @@ mod tests {
         assert_eq!(arguments[3], paths.profile_pack("teste").into_os_string());
         assert_eq!(arguments[4], OsString::from("--no-record"));
         assert!(paths.profile_config("teste").is_file());
-        assert_eq!(game_arguments(&paths, &options(true, None)).len(), 4);
+        let arguments = game_arguments(&paths, &options(true, None));
+        assert_eq!(
+            arguments[4..],
+            [
+                OsString::from("--measure-performance"),
+                paths
+                    .measurements_file(GameBuild::Standard)
+                    .into_os_string(),
+            ]
+        );
         let arguments = game_arguments(&paths, &options(true, Some("ilha")));
         assert_eq!(arguments[4], OsString::from("--save"));
         let world = PathBuf::from(&arguments[5]);
@@ -262,6 +277,10 @@ mod tests {
         };
         let arguments = game_arguments(&paths, &options);
         assert_eq!(arguments[4..7], ["--validation", "--journal", "--save"]);
+        assert_eq!(
+            arguments.last(),
+            Some(&paths.measurements_file(GameBuild::Debug).into_os_string())
+        );
         assert!(matches!(
             GameSession::start(&paths, &options),
             Err(LauncherError::ToolMissing { path }) if path == paths.game_executable(GameBuild::Debug)

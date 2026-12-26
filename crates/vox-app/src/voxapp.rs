@@ -5,7 +5,7 @@ pub mod vox_app_config;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ash::vk::{self};
 use tracing::{error, info};
@@ -38,6 +38,7 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_WF_HIT_SHADE, TELEMETRY_TAG_WF_INTERSECT, TELEMETRY_TAG_WF_RAYGEN,
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
+use vox_engine::performance_recorder::{FrameSample, PerformanceRecorder};
 use vox_engine::telemetry::Telemetry;
 use vox_engine::ui_hud::{
     SelectorBlockEntry, SelectorMobEntry, UiHudMetrics, UiHudState, UiMenuActions,
@@ -88,6 +89,7 @@ pub struct VoxApp {
     loaded_world: Option<LoadedWorld>,
     restored_world: Option<RestoredState>,
     world_save: Option<WorldSaveController>,
+    performance: Option<PerformanceRecorder>,
     #[cfg(debug_assertions)]
     debug_api: Option<DebugApi>,
 }
@@ -131,6 +133,7 @@ impl VoxApp {
             loaded_world,
             restored_world: None,
             world_save: None,
+            performance: None,
             #[cfg(debug_assertions)]
             debug_api: None,
         }
@@ -154,6 +157,9 @@ impl VoxApp {
             debug_api.stop();
         }
         self.events.flush();
+        if let Some(mut performance) = self.performance.take() {
+            performance.finish();
+        }
 
         let Some(engine_state) = self.engine_state.as_mut() else {
             #[cfg(debug_assertions)]
@@ -328,6 +334,7 @@ impl VoxApp {
         voxel_engine.request_frame(self.total_frames, camera_chunk);
 
         let frame = &gpu.frames[self.frame_index];
+        let fence_wait_start = Instant::now();
         unsafe {
             if let Err(err) = gpu
                 .device
@@ -346,6 +353,7 @@ impl VoxApp {
                 return;
             }
         }
+        let mut waiting = fence_wait_start.elapsed();
         telemetry.collect_graphics(gpu, self.frame_index);
         #[cfg(debug_assertions)]
         if let Some(vram_capture) = engine_state.vram_capture.as_mut() {
@@ -367,6 +375,7 @@ impl VoxApp {
             entity_light.invalidate();
         }
 
+        let acquire_start = Instant::now();
         let acquire = unsafe {
             gpu.swapchain_loader.acquire_next_image(
                 swapchain.handle,
@@ -375,6 +384,7 @@ impl VoxApp {
                 vk::Fence::null(),
             )
         };
+        waiting += acquire_start.elapsed();
         let image_index = match acquire {
             Ok((index, _)) => index,
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -1430,18 +1440,48 @@ impl VoxApp {
             .wait_semaphores(&present_semaphores)
             .swapchains(&swapchains)
             .image_indices(&image_indices);
+        let present_start = Instant::now();
         let queue_guard = gpu.queues.graphics.queue.lock();
         let present_result = unsafe {
             gpu.swapchain_loader
                 .queue_present(*queue_guard, &present_info)
         };
         drop(queue_guard);
+        waiting += present_start.elapsed();
         let mut swapchain_needs_recreate = false;
         if let Err(err) = present_result {
             if err == vk::Result::ERROR_OUT_OF_DATE_KHR {
                 swapchain_needs_recreate = true;
             } else if err != vk::Result::SUBOPTIMAL_KHR {
                 error!("Erro em queue_present: {}", err);
+            }
+        }
+
+        if let Some(performance) = self.performance.as_mut() {
+            let playing = self.window_focused
+                && !self.ui_hud.ui_blocking_input()
+                && self.debug_light_mode == 0
+                && voxel_rt.gi_debug_view == 0;
+            let graphics_milliseconds = telemetry
+                .last_frame_total_ms()
+                .filter(|milliseconds| playing && *milliseconds > 0.0);
+            match graphics_milliseconds {
+                Some(graphics_milliseconds) => performance.observe(
+                    &self.config,
+                    FrameSample {
+                        interval: Duration::from_secs_f32(delta_seconds.max(0.0)),
+                        width: extent.width,
+                        height: extent.height,
+                        graphics_milliseconds: graphics_milliseconds as f32,
+                        processor_milliseconds: self
+                            .last_frame_instant
+                            .elapsed()
+                            .saturating_sub(waiting)
+                            .as_secs_f32()
+                            * 1000.0,
+                    },
+                ),
+                None => performance.interrupt(),
             }
         }
 

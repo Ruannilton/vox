@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -20,6 +20,7 @@ pub struct CliOptions {
     pub conflicting_record_flags: bool,
     pub check_content: bool,
     pub save_path: Option<PathBuf>,
+    pub measurements_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
     #[cfg(debug_assertions)]
@@ -48,6 +49,7 @@ impl Default for CliOptions {
             conflicting_record_flags: false,
             check_content: false,
             save_path: None,
+            measurements_path: None,
             #[cfg(debug_assertions)]
             journal_enabled: false,
             #[cfg(debug_assertions)]
@@ -141,6 +143,13 @@ impl CliOptions {
                         .ok_or(CliError::MissingPathArgument { flag: "--save" })?;
                     options.save_path = Some(PathBuf::from(value));
                 }
+                "--measure-performance" => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or(CliError::MissingPathArgument {
+                        flag: "--measure-performance",
+                    })?;
+                    options.measurements_path = Some(PathBuf::from(value));
+                }
                 "--pack" => {
                     index += 1;
                     let value = arguments
@@ -203,6 +212,20 @@ impl CliOptions {
         }
 
         Ok(options)
+    }
+
+    pub fn performance_measurements_path(&self) -> Option<&Path> {
+        #[cfg(debug_assertions)]
+        if self.journal_enabled {
+            return None;
+        }
+        let alters_frame_time = self.replay_path.is_some()
+            || self.validation
+            || self.validate_surface_readback
+            || self.disable_async_compute;
+        self.measurements_path
+            .as_deref()
+            .filter(|_| !alters_frame_time)
     }
 }
 
@@ -289,6 +312,27 @@ mod tests {
         let err = CliOptions::parse_from_args(vec!["--config".to_owned()])
             .expect_err("esperado erro de argumento faltando");
         assert_eq!(err, CliError::MissingPathArgument { flag: "--config" });
+    }
+
+    #[test]
+    fn cli_measures_performance_only_in_normal_play() {
+        let measure = |extra: &[&str]| {
+            let arguments = ["--measure-performance", "medicoes.json"]
+                .iter()
+                .chain(extra)
+                .map(|argument| argument.to_string());
+            CliOptions::parse_from_args(arguments)
+                .expect("parse deve suceder")
+                .performance_measurements_path()
+                .map(Path::to_path_buf)
+        };
+        assert_eq!(measure(&[]), Some(PathBuf::from("medicoes.json")));
+        assert_eq!(measure(&["--validation"]), None);
+        assert_eq!(measure(&["--no-async-compute"]), None);
+        assert_eq!(measure(&["--replay", "entrada.jsonl"]), None);
+        #[cfg(debug_assertions)]
+        assert_eq!(measure(&["--journal"]), None);
+        assert_eq!(CliOptions::default().performance_measurements_path(), None);
     }
 
     #[test]

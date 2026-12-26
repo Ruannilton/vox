@@ -73,6 +73,13 @@ impl LauncherPaths {
         })
     }
 
+    pub fn measurements_file(&self, build: GameBuild) -> PathBuf {
+        self.root.join("measurements").join(match build {
+            GameBuild::Standard => "vox.json",
+            GameBuild::Debug => "vox-debug.json",
+        })
+    }
+
     pub fn studio_executable(&self) -> PathBuf {
         self.executable("vox-mod-studio")
     }

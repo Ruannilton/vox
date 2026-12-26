@@ -9,6 +9,7 @@ use vox_engine::events::{
     EventPayload, EventType, KeyPayload, MouseButtonPayload, MouseMovePayload, winit_key_to_glfw,
     winit_mouse_button_to_glfw,
 };
+use vox_engine::performance_recorder::PerformanceRecorder;
 use vox_engine::player::PLAYER_EYE_HEIGHT;
 use vox_engine::vulkan::SwapchainState;
 use vox_engine::world_save::restore_ecs_state;
@@ -65,6 +66,13 @@ impl ApplicationHandler for VoxApp {
                 ),
             }
         }
+        self.performance = self.cli.performance_measurements_path().map(|path| {
+            PerformanceRecorder::new(
+                path.to_path_buf(),
+                engine_state.gpu.device_name(),
+                crate::ENGINE_VERSION.to_owned(),
+            )
+        });
         self.engine_state = Some(engine_state);
         self.events.reset_clock();
         self.start_instant = Instant::now();
@@ -401,6 +409,12 @@ impl VoxApp {
             self.shutdown();
             event_loop.exit();
             return;
+        }
+
+        if (actions.toggle_restir_di || actions.toggle_hiz || actions.toggle_gi)
+            && let Some(performance) = self.performance.as_mut()
+        {
+            performance.interrupt();
         }
 
         if let Some(engine_state) = self.engine_state.as_mut() {

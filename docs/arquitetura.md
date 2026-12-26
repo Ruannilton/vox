@@ -326,6 +326,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Dependências entre crates**: `vox-launcher` → `vox-launcher-core` → `vox-vpack`; `vox-launcher` e `vox-engine` → `vox-config`; `vox-launcher` e `vox-mod-studio` → `vox-desktop-ui`. O launcher não depende da engine.
 - **Inicialização (`launcher-launch-options`)**: a build do perfil escolhe `vox.exe` ou `vox-debug.exe`, também na conferência do pacote. As flags vêm de um catálogo em `launch.rs`, conferido por um teste contra `CliOptions` da engine; as que exigem a build de debug ou outra flag são guardadas, mas não enviadas.
 - **Pasta dos mundos**: `WorldLocation` resolve a pasta do perfil ou a escolhida, para listar, criar, apagar, mover e abrir mundos. Mover renomeia ou, entre discos, copia, confere e só então apaga a origem; uma falha durante a cópia devolve os mundos já movidos.
+- **Consumo medido (`launcher-measured-consumption`)**: `PerformanceRecorder` (`vox-engine`) resume os quadros e grava um `PerformanceLog` (`vox-config`); o launcher o lê em `MachineProfile`, que gera a `Calibration` usada por `estimate_resources` e `setting_cost`. O arquivo é o único contato entre os dois processos.
 - **Falhas**: um pacote que não monta ou não passa na conferência mantém o anterior; o jogo sai com código diferente de `0` quando não inicia, e o launcher mostra o fim do `log.txt`.
 
 ## API de Consulta em Debug (`debug-web-api`)
