@@ -63,6 +63,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Tracy**: documentação local em `docs/tracy/` (usar a skill `tracy-docs` sob demanda); binários de captura/análise em `tools/tracy/`; integração na engine via crate oficial `tracy-client` (`--features tracy`).
 - **Skills do projeto (`.agents/skills/`, espelhadas em `.claude/skills/` por `python tools/agent_sync/sync_skills.py`; editar só a original)**:
   - `vox-performance-analysis`: captura headless automatizada com Tracy (`vox_profiling.ini` + `benchmark_replay.jsonl`) e extração de CSVs/métricas por fase.
+  - `vox-debug-api`: consulta o jogo aberto em build de debug (chunks, blocos, estruturas, jogador, mobs, configuração) e espera por condições em testes.
   - `tracy-docs`: consulta sob demanda à documentação oficial do Tracy em `docs/tracy/`.
 
 ## Comandos
@@ -80,5 +81,6 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.
 - **Suíte E2E Python**: `python tests/e2e_vs34/run_e2e.py`.
 - **Simulações e validadores Python**: `python tools/sim/<arquivo>.py` (ex.: `assets_check.py`, `events_check.py`, `entity_light_sim.py`, `hiz_sim.py`, `mipmap_sim.py`, `lod_coarse_sim.py`, `ui_sim.py`, `render_sim.py`, `pack_sim.py`, `edit_sim.py`, `mirror_sim.py`, `biomes_sim.py`, `physics_sim.py`, `light_sim.py`).
-- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--pack <arquivo.vpack>`, `--check-content` (confere configuração e conteúdo sem abrir janela), `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`).
+- **Flags CLI do `vox.exe`** (`cwd = bin/`): `--config <caminho>`, `--replay <arquivo.jsonl>`, `--exit-after-replay`, `--record`, `--no-record`, `--full-teardown`, `--pack <arquivo.vpack>`, `--check-content` (confere configuração e conteúdo sem abrir janela), `--validation` (liga a validação do Vulkan, desligada por padrão; obrigatória ao conferir `0 VUIDs`), `--debug-api-port <porta>` e `--no-debug-api` (só na build de debug).
+- **Consultar o jogo aberto (build de debug)**: `http://127.0.0.1:8690/` lista as rotas de leitura (chunks, bloco por posição, estruturas, jogador, mobs, configuração). Usar a skill `vox-debug-api`; guia em `docs/obsidian/api-de-debug.md`.
 - **Conversor MagicaVoxel (`.vox` → `.vmesh`)**: `tools\vox2vmesh\vox2vmesh.exe` (build: `tools\vox2vmesh\build.bat`; inspeção: `vmesh_inspect.exe`).

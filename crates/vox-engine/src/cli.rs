@@ -2,6 +2,9 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+#[cfg(debug_assertions)]
+const DEFAULT_DEBUG_API_PORT: u16 = 8690;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliOptions {
     pub record_enabled: bool,
@@ -16,6 +19,10 @@ pub struct CliOptions {
     pub pack_path_override: Option<PathBuf>,
     pub conflicting_record_flags: bool,
     pub check_content: bool,
+    #[cfg(debug_assertions)]
+    pub debug_api_enabled: bool,
+    #[cfg(debug_assertions)]
+    pub debug_api_port: u16,
 }
 
 impl Default for CliOptions {
@@ -33,6 +40,10 @@ impl Default for CliOptions {
             pack_path_override: None,
             conflicting_record_flags: false,
             check_content: false,
+            #[cfg(debug_assertions)]
+            debug_api_enabled: true,
+            #[cfg(debug_assertions)]
+            debug_api_port: DEFAULT_DEBUG_API_PORT,
         }
     }
 }
@@ -41,6 +52,9 @@ impl Default for CliOptions {
 pub enum CliError {
     #[error("Flag {flag} exige um caminho")]
     MissingPathArgument { flag: &'static str },
+    #[cfg(debug_assertions)]
+    #[error("Flag --debug-api-port exige uma porta entre 1 e 65535")]
+    InvalidDebugApiPort,
 }
 
 impl CliOptions {
@@ -105,6 +119,19 @@ impl CliOptions {
                         .get(index)
                         .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
                     options.pack_path_override = Some(PathBuf::from(value));
+                }
+                #[cfg(debug_assertions)]
+                "--debug-api-port" => {
+                    index += 1;
+                    options.debug_api_port = arguments
+                        .get(index)
+                        .and_then(|value| value.parse().ok())
+                        .filter(|&port| port != 0)
+                        .ok_or(CliError::InvalidDebugApiPort)?;
+                }
+                #[cfg(debug_assertions)]
+                "--no-debug-api" => {
+                    options.debug_api_enabled = false;
                 }
                 _ => {}
             }
@@ -182,5 +209,27 @@ mod tests {
         let err = CliOptions::parse_from_args(vec!["--config".to_owned()])
             .expect_err("esperado erro de argumento faltando");
         assert_eq!(err, CliError::MissingPathArgument { flag: "--config" });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_api_flags_are_parsed_and_validated() {
+        let parse = |args: &[&str]| {
+            CliOptions::parse_from_args(args.iter().map(|argument| (*argument).to_owned()))
+        };
+        let default = parse(&[]).expect("parse vazio");
+        assert!(default.debug_api_enabled);
+        assert_eq!(default.debug_api_port, 8690);
+        let custom = parse(&["--debug-api-port", "9000"]).expect("porta válida");
+        assert_eq!(custom.debug_api_port, 9000);
+        assert!(!parse(&["--no-debug-api"]).expect("flag").debug_api_enabled);
+        for args in [
+            &["--debug-api-port"][..],
+            &["--debug-api-port", "0"],
+            &["--debug-api-port", "70000"],
+            &["--debug-api-port", "abc"],
+        ] {
+            assert_eq!(parse(args), Err(CliError::InvalidDebugApiPort));
+        }
     }
 }
