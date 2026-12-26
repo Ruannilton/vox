@@ -285,6 +285,8 @@ pub(crate) fn spawn_fluid_worker(
             let mut last_equilibrium_survey = Instant::now();
             let mut last_audit = Instant::now();
             let mut pending_commands = Vec::new();
+            #[cfg(debug_assertions)]
+            let mut journal_capture = crate::debug::journal::fluid_capture::FluidCapture::default();
 
             loop {
                 if bridge.stop_requested.load(Ordering::Acquire) {
@@ -503,6 +505,9 @@ pub(crate) fn spawn_fluid_worker(
                     }
                 }
 
+                #[cfg(debug_assertions)]
+                journal_capture.capture_active(&fluid);
+
                 let publish_due = !is_moving
                     || last_publish.elapsed()
                         >= publish_interval(
@@ -577,6 +582,8 @@ pub(crate) fn spawn_fluid_worker(
                     let _ = bridge.wake_condvar.wait_for(&mut guard, wait_dur);
                 }
             }
+            #[cfg(debug_assertions)]
+            journal_capture.capture_final(&fluid);
         })
         .expect("Failed to spawn vox-fluid-sim thread")
 }

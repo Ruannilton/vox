@@ -45,6 +45,8 @@ pub struct MirrorChunkPage {
     pub solid: Box<[u32; CHUNK_VOXEL_COUNT / 32]>,
     pub ids: Box<[u16; CHUNK_VOXEL_COUNT]>,
     pub heights: Box<[u16; (CHUNK_SIZE as usize) * (CHUNK_SIZE as usize)]>,
+    #[cfg(debug_assertions)]
+    pub(crate) acquisition_count: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -79,6 +81,8 @@ impl MirrorChunkPage {
             solid: Box::new([0u32; CHUNK_VOXEL_COUNT / 32]),
             ids: Box::new([0u16; CHUNK_VOXEL_COUNT]),
             heights: Box::new([MIRROR_HEIGHT_EMPTY; (CHUNK_SIZE as usize) * (CHUNK_SIZE as usize)]),
+            #[cfg(debug_assertions)]
+            acquisition_count: 0,
         }
     }
 }
@@ -119,6 +123,10 @@ impl MirrorManager {
         page.pending.clear();
         page.applied_log.clear();
         page.rejected_log.clear();
+        #[cfg(debug_assertions)]
+        {
+            page.acquisition_count += 1;
+        }
         self.pages.insert(coord, page_index);
         self.stats_pages_live += 1;
         Some(page_index)

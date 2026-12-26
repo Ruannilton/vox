@@ -625,6 +625,8 @@ impl VoxelEngine {
     }
 
     pub fn request_voxel_edit_with_cause(&self, world_voxel: [i32; 3], block_id: u32, cause: u8) {
+        #[cfg(debug_assertions)]
+        crate::debug::journal::world_capture::record_edit_request(world_voxel, block_id, cause);
         self.shared
             .multiblock
             .lock()

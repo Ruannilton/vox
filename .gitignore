@@ -4,6 +4,7 @@ bin/
 */Odin-Documentation/
 *__pycache__/
 debug/
+!crates/vox-engine/src/debug/
 .obsidian/
 
 !tools/tracy/*.exe

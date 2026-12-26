@@ -8803,6 +8803,7 @@ dependencies = [
  "vk-mem",
  "vox-config",
  "vox-framegraph",
+ "vox-journal",
  "vox-mod-abi",
  "vox-tracy",
  "vox-vpack",
@@ -8819,6 +8820,14 @@ dependencies = [
  "rspirv-reflect",
  "thiserror 2.0.21",
  "vk-mem",
+]
+
+[[package]]
+name = "vox-journal"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "parking_lot",
 ]
 
 [[package]]

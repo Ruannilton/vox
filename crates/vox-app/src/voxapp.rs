@@ -139,6 +139,8 @@ impl VoxApp {
         self.events.flush();
 
         let Some(engine_state) = self.engine_state.as_mut() else {
+            #[cfg(debug_assertions)]
+            vox_engine::debug::journal::finish();
             return;
         };
 
@@ -182,11 +184,16 @@ impl VoxApp {
             self.last_snapshot.coarse_visible_count
         );
 
+        #[cfg(debug_assertions)]
+        vox_engine::debug::journal::capture_final_state(&mut self.ecs.world);
+
         self.ecs.destroy_player(voxel_engine);
         self.ecs.shutdown_wasm_mods();
 
         voxel_engine.stop_workers();
         let _ = voxel_engine;
+        #[cfg(debug_assertions)]
+        vox_engine::debug::journal::finish();
 
         if self.cli.full_teardown {
             let _ = gpu.wait_idle();

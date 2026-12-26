@@ -68,6 +68,8 @@ impl EngineState {
         let swapchain = Self::init_swapchain(&window, &gpu, event_loop)?;
 
         let mut voxel_assets = Self::init_voxel_assets(&vox_app.config, &vox_app.cli, event_loop)?;
+        #[cfg(debug_assertions)]
+        vox_engine::debug::journal::record_loaded_content(&vox_app.config, &voxel_assets);
 
         let voxel_gpu = Self::init_voxel_gpu(
             &gpu,
