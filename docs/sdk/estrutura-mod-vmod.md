@@ -175,6 +175,8 @@ Como `water_depth` funciona:
 
 Nomes de bloco, estrutura, bioma e espécie sem `:` são do próprio mod. Tags não têm dono: `arvore` vale para as árvores de todos os mods.
 
+A aba `Vegetação` do Vox Mod Studio edita estes campos e mostra, em um mapa visto de cima, onde cada espécie nasce e por que não nasce no resto.
+
 As plantas são colocadas depois que o terreno fica pronto. O mesmo mundo tem sempre as mesmas plantas, em qualquer ordem de exploração. Biomas ainda aceitam `structures` e `plant_block`, úteis para construções; para plantas, prefira esta pasta. Mais exemplos em `mods/core/vegetation/`.
 
 ### `structures/*.json`

@@ -456,7 +456,7 @@ fn render_field_row(
         }))
 }
 
-fn render_labeled(label: &str, control: impl IntoElement) -> impl IntoElement {
+pub(crate) fn render_labeled(label: &str, control: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -470,7 +470,7 @@ fn render_labeled(label: &str, control: impl IntoElement) -> impl IntoElement {
         .child(control)
 }
 
-fn render_help(text: impl Into<SharedString>) -> impl IntoElement {
+pub(crate) fn render_help(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .text_xs()
         .text_color(studio_muted())

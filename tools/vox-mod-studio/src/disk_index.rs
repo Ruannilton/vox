@@ -15,6 +15,7 @@ pub(crate) enum DiskCategory {
     Script,
     WorldgenScript,
     WorldgenGraph,
+    Vegetation,
 }
 
 #[derive(Clone, Debug)]
@@ -347,6 +348,14 @@ fn item_files(project: &ModProject) -> Result<Vec<ItemFile>, StudioIoError> {
             serde_json::to_vec_pretty(&graph.document)?,
         );
     }
+    for species in &project.vegetation {
+        push(
+            DiskCategory::Vegetation,
+            species.name(),
+            species.relative_path().to_string(),
+            species.content().as_bytes().to_vec(),
+        );
+    }
     let mut paths = BTreeSet::new();
     if let Some(item) = items
         .iter()
@@ -400,6 +409,7 @@ mod tests {
     use super::{DiskCategory, save_single_item};
     use crate::io::{export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory};
     use crate::model::{ModProject, ValidationSeverity, validate_project};
+    use crate::vegetation_model::rename_vegetation;
 
     #[test]
     fn renaming_an_item_removes_its_previous_file() {
@@ -455,6 +465,30 @@ mod tests {
         assert!(!root.join("blocks/varios.json").exists());
         save_single_item(&mut project, &root, DiskCategory::Block, "c2").expect("salvar c2");
         assert_eq!(block_names(&root), ["a2", "b", "c2"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renaming_a_species_replaces_its_file_in_the_same_folder() {
+        let root = temporary_mod("species", json!({ "id": "m", "name": "m", "version": "1" }));
+        write(&root, "vegetation/flores/rosa.json", r#"{"name":"rosa","block":"x"}"#);
+        write(&root, "vegetation/lirio.json", r#"{"name":"lirio","block":"x"}"#);
+        let mut project = load_mod_directory(&root).expect("abrir");
+        let index = project
+            .vegetation
+            .iter()
+            .position(|species| species.name() == "rosa")
+            .expect("rosa");
+        rename_vegetation(&mut project, index, "dalia").expect("renomear");
+        project
+            .disk_index
+            .rename(DiskCategory::Vegetation, index, "rosa", "dalia");
+        save_single_item(&mut project, &root, DiskCategory::Vegetation, "dalia").expect("salvar");
+        assert!(!root.join("vegetation/flores/rosa.json").exists());
+        assert!(root.join("vegetation/flores/dalia.json").is_file());
+        project.vegetation.retain(|species| species.name() != "lirio");
+        save_mod_directory(&mut project, &root).expect("salvar tudo");
+        assert!(!root.join("vegetation/lirio.json").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
