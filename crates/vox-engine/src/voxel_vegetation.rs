@@ -117,11 +117,14 @@ impl VegetationManager {
     }
 
     pub(crate) fn has_work(&self) -> bool {
-        self.dispatcher.has_ready_batch() || (!self.is_settled && !self.dispatcher.has_in_flight())
+        self.dispatcher.has_ready_batch()
+            || (!self.is_settled
+                && !self.dispatcher.has_in_flight()
+                && self.dispatcher.compiled_pipeline().is_some())
     }
 
     pub(crate) fn has_in_flight(&self) -> bool {
-        self.dispatcher.has_in_flight()
+        self.dispatcher.has_in_flight() || self.dispatcher.is_compiling()
     }
 
     pub(crate) fn wait_all_in_flight(&self) {

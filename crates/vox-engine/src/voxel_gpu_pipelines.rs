@@ -52,11 +52,14 @@ pub(crate) fn init_pipelines_and_descriptors(
         c"probe_worldgen_columns",
     )?;
     if let Some(vegetation) = &mut voxel_gpu.vegetation {
-        vegetation.pipeline = create_compute_pipeline(
+        vegetation.compile_pipeline(
             gpu,
             voxel_gpu.worldgen_shader_modules[WorldgenEntryPoint::VegetationCandidates as usize],
-            c"vegetation_candidates",
-        )?;
+            shader_dir.join("cache").join("worldgen").join(format!(
+                "vegetation_{:016x}.pipeline",
+                linked_worldgen.content_hash
+            )),
+        );
     }
     voxel_gpu.packing_pipeline =
         create_compute_pipeline(gpu, voxel_gpu.shader_module, c"pack_chunk")?;

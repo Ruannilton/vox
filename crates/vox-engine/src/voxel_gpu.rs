@@ -1214,6 +1214,9 @@ impl VoxelGpu {
     }
 
     pub fn destroy(&mut self, gpu: &GpuContext) {
+        if let Some(vegetation) = &mut self.vegetation {
+            vegetation.wait_pipeline();
+        }
         info!("Destruindo recursos GPU do voxel engine");
         unsafe {
             if self.descriptor_pool != vk::DescriptorPool::null() {

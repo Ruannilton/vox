@@ -35,7 +35,7 @@ pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
 const LARGE_CELL_SEED_SALT: u32 = 0x5743_4641;
 const MAX_CACHED_LARGE_AREAS: usize = 48;
-const MAX_CACHED_VEGETATION_BLUEPRINTS: usize = 4096;
+const MAX_CACHED_VEGETATION_BLUEPRINTS: usize = 1024;
 pub const MULTIBLOCK_HANDLE_INVALID: MultiblockHandle = MultiblockHandle {
     index: u32::MAX,
     generation: 0,
