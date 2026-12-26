@@ -1804,6 +1804,16 @@ mod tests {
             .iter()
             .position(|piece| piece.structure.as_deref() == Some("masmorra_entrada"))
             .expect("entrada");
+        let entrance_layers = layers[entrance].as_ref().expect("camadas da entrada");
+        let door_side = rules.piece_size[0] as usize - 1;
+        let door_columns: Vec<usize> = (0..rules.piece_size[2] as usize)
+            .filter(|&z| entrance_layers[1][z][door_side] == '.')
+            .collect();
+        assert_eq!(door_columns.len(), 2);
+        let door_height = 3 + SURFACE_PIECE_SLACK as usize;
+        for z in door_columns {
+            assert!((1..=door_height).all(|y| entrance_layers[y][z][door_side] == '.'));
+        }
         let solver = WfcSolver::new(&rules).expect("solver");
         for seed in 0..60 {
             let rise = if seed % 2 == 0 { 0 } else { 3 };
