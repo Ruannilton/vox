@@ -7,6 +7,8 @@ use vox_vpack::{
 
 use crate::model::ModProject;
 
+const EMPTY_PROJECT_HEIGHT: f32 = 32.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoisePreviewMode {
     IsolatedBiome,
@@ -74,6 +76,78 @@ pub struct NoisePreviewOutput {
     pub mean_height: f32,
 }
 
+pub(crate) struct BiomeColumnSampler {
+    selected_biome_index: usize,
+    mode: NoisePreviewMode,
+    globals: BiomeGlobals,
+    biome_definitions: Vec<BiomeDefinition>,
+    noise_layers: Vec<BiomeNoiseLayer>,
+    compiled_graphs: Option<CompiledNoiseGraphs>,
+}
+
+impl BiomeColumnSampler {
+    pub(crate) fn new(
+        project: &ModProject,
+        selected_biome_index: usize,
+        params: &NoisePreviewParams,
+    ) -> Self {
+        let compiled_graphs = compile_project_graphs(project);
+        let (globals, biome_definitions, noise_layers) =
+            build_vpack_biomes_with_graphs(project, params.seed, compiled_graphs.as_ref());
+        Self {
+            selected_biome_index: selected_biome_index
+                .min(biome_definitions.len().saturating_sub(1)),
+            mode: params.mode,
+            globals,
+            biome_definitions,
+            noise_layers,
+            compiled_graphs,
+        }
+    }
+
+    pub(crate) fn sample(&self, world_position: [f32; 2]) -> (f32, usize) {
+        let Some(selected_biome) = self.biome_definitions.get(self.selected_biome_index) else {
+            return (EMPTY_PROJECT_HEIGHT, 0);
+        };
+        if self.mode != NoisePreviewMode::MultiBiomeWorld {
+            let height = biome_height(
+                *selected_biome,
+                self.selected_biome_index as u32,
+                self.globals.semente,
+                world_position,
+                &self.noise_layers,
+            )
+            .clamp(BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT);
+            return (height, self.selected_biome_index);
+        }
+        let [world_x, world_z] = world_position.map(|coordinate| coordinate.round() as i32);
+        let (height, biome_index) = match self.compiled_graphs.as_ref() {
+            Some(compiled) if self.globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID => {
+                let (height, biome_index, _) = worldgen_column_topographic_cpu(
+                    self.globals,
+                    &self.biome_definitions,
+                    &self.noise_layers,
+                    compiled,
+                    world_x,
+                    world_z,
+                );
+                (height, biome_index)
+            }
+            _ => worldgen_column_cpu(
+                self.globals,
+                &self.biome_definitions,
+                &self.noise_layers,
+                world_x,
+                world_z,
+            ),
+        };
+        (
+            height as f32,
+            (biome_index as usize).min(self.biome_definitions.len() - 1),
+        )
+    }
+}
+
 pub fn generate_graph_preview(
     project: &ModProject,
     graph_id: &str,
@@ -103,14 +177,12 @@ pub fn generate_noise_preview(
     let height = params.height.max(16);
     let cross_h = params.cross_section_height.max(32);
 
-    let compiled_graphs = compile_project_graphs(project);
-    let (globals, biome_defs, noise_layers) =
-        build_vpack_biomes_with_graphs(project, params.seed, compiled_graphs.as_ref());
-    let clamped_index = selected_biome_index.min(biome_defs.len().saturating_sub(1));
+    let sampler = BiomeColumnSampler::new(project, selected_biome_index, params);
+    let clamped_index = sampler.selected_biome_index;
     let selected_graph_index = params
         .selected_graph_id
         .as_deref()
-        .and_then(|id| compiled_graphs.as_ref().map(|c| c.find_graph_id(id)))
+        .and_then(|id| sampler.compiled_graphs.as_ref().map(|c| c.find_graph_id(id)))
         .unwrap_or(NOISE_GRAPH_INVALID_ID);
 
     let pixel_count = (width as usize) * (height as usize);
@@ -130,51 +202,12 @@ pub fn generate_noise_preview(
         for px in 0..width {
             let wx = params.center_x + (px as f32 - half_w) * scale;
             let (h, b_id) = match params.mode {
-                NoisePreviewMode::IsolatedBiome => {
-                    if biome_defs.is_empty() {
-                        (32.0, 0)
-                    } else {
-                        let raw = biome_height(
-                            biome_defs[clamped_index],
-                            clamped_index as u32,
-                            params.seed,
-                            [wx, wz],
-                            &noise_layers,
-                        );
-                        (
-                            raw.clamp(BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT),
-                            clamped_index as u32,
-                        )
-                    }
-                }
-                NoisePreviewMode::MultiBiomeWorld => {
-                    if biome_defs.is_empty() {
-                        (32.0, 0)
-                    } else if let Some(compiled) = compiled_graphs.as_ref()
-                        && globals.terrain_graph_id != NOISE_GRAPH_INVALID_ID
-                    {
-                        let (col_h, col_b, _raw_h) = worldgen_column_topographic_cpu(
-                            globals,
-                            &biome_defs,
-                            &noise_layers,
-                            compiled,
-                            wx.round() as i32,
-                            wz.round() as i32,
-                        );
-                        (col_h as f32, col_b)
-                    } else {
-                        let (col_h, col_b) = worldgen_column_cpu(
-                            globals,
-                            &biome_defs,
-                            &noise_layers,
-                            wx.round() as i32,
-                            wz.round() as i32,
-                        );
-                        (col_h as f32, col_b)
-                    }
+                NoisePreviewMode::IsolatedBiome | NoisePreviewMode::MultiBiomeWorld => {
+                    let (column_height, column_biome) = sampler.sample([wx, wz]);
+                    (column_height, column_biome as u32)
                 }
                 NoisePreviewMode::SelectedGraph => {
-                    if let Some(compiled) = compiled_graphs.as_ref()
+                    if let Some(compiled) = sampler.compiled_graphs.as_ref()
                         && selected_graph_index != NOISE_GRAPH_INVALID_ID
                     {
                         let context = GraphEvalContext {

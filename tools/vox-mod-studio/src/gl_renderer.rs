@@ -12,13 +12,28 @@ use crate::gl_context::OffscreenGlContext;
 use crate::model::{
     BlockAsset, BlockMeshSpec, MeshAsset, ModProject, StaticStructureAsset, TextureAsset,
 };
-use crate::noise_preview::{NoisePreviewMode, NoisePreviewParams, build_vpack_biomes};
+use crate::noise_preview::{BiomeColumnSampler, NoisePreviewParams, build_vpack_biomes};
 use vox_vpack::{
-    BIOME_MAX_HEIGHT, BIOME_MIN_HEIGHT, GraphEvalContext, NOISE_GRAPH_INVALID_ID,
-    NoiseGraphDocument, STRUCTURE_CELL_SIZE, biome_height, compile_noise_graphs,
-    eval_graph_value_cpu, structure_cell_candidate, worldgen_column_cpu,
+    GraphEvalContext, NOISE_GRAPH_INVALID_ID, NoiseGraphDocument, STRUCTURE_CELL_SIZE,
+    compile_noise_graphs, eval_graph_value_cpu, structure_cell_candidate,
     worldgen_column_topographic_cpu,
 };
+
+const BIOME_CHUNK_SIDE: usize = 128;
+const BIOME_CHUNK_MIN_BOX_HEIGHT: i32 = 64;
+const BIOME_CHUNK_BOX_STEP: i32 = 16;
+const BIOME_CHUNK_VISIBLE_DEPTH: i32 = 12;
+const BIOME_CHUNK_PICK_STEP: f32 = 0.25;
+const BIOME_CHUNK_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 8.0..=480.0;
+const DEFAULT_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 1.1..=140.0;
+const VOXEL_FACES: [([i32; 3], [[f32; 3]; 4]); 6] = [
+    ([0, 1, 0], [[0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]),
+    ([0, -1, 0], [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]),
+    ([0, 0, 1], [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]),
+    ([0, 0, -1], [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]),
+    ([1, 0, 0], [[1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]),
+    ([-1, 0, 0], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]]),
+];
 
 const MESH_VERTEX_SHADER: &str = r#"#version 330 core
 layout (location = 0) in vec3 a_pos;
@@ -152,6 +167,21 @@ impl OrbitCamera {
         }
     }
 
+    pub(crate) fn for_biome_chunk(frame: BiomeChunkFrame, aspect: f32) -> Self {
+        let side = BIOME_CHUNK_SIDE as f32;
+        let height = frame.height as f32;
+        let radius = Vec3::new(side, height, side).length() * 0.5;
+        let base = Self::for_biome_chunk_128();
+        let half_view_y = base.fov_y_radians * 0.5;
+        let half_view_x = (half_view_y.tan() * aspect.max(0.1)).atan();
+        Self {
+            target: Vec3::new(side, height, side) * 0.5,
+            distance: (radius / half_view_x.min(half_view_y).sin())
+                .clamp(*BIOME_CHUNK_ZOOM_RANGE.start(), *BIOME_CHUNK_ZOOM_RANGE.end()),
+            ..base
+        }
+    }
+
     pub fn for_mob() -> Self {
         Self {
             target: Vec3::new(0.0, 0.65, 0.0),
@@ -187,7 +217,11 @@ impl OrbitCamera {
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        self.distance = (self.distance * (1.0 - delta * 0.12)).clamp(1.1, 140.0);
+        self.zoom_within(delta, DEFAULT_ZOOM_RANGE);
+    }
+
+    pub(crate) fn zoom_biome_chunk(&mut self, delta: f32) {
+        self.zoom_within(delta, BIOME_CHUNK_ZOOM_RANGE);
     }
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
@@ -205,12 +239,87 @@ impl OrbitCamera {
         let direction = (far_world - near_world).normalize_or_zero();
         (near_world, direction)
     }
+
+    fn zoom_within(&mut self, delta: f32, range: std::ops::RangeInclusive<f32>) {
+        let factor = (1.0 - delta * 0.12).max(0.1);
+        self.distance = (self.distance * factor).clamp(*range.start(), *range.end());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BiomeChunkFrame {
+    pub(crate) floor_y: i32,
+    pub(crate) height: i32,
+}
+
+impl Default for BiomeChunkFrame {
+    fn default() -> Self {
+        Self {
+            floor_y: 0,
+            height: BIOME_CHUNK_MIN_BOX_HEIGHT,
+        }
+    }
+}
+
+impl BiomeChunkFrame {
+    fn enclosing(lowest_terrain_y: i32, highest_y: i32) -> Self {
+        let floor_y = (lowest_terrain_y - BIOME_CHUNK_VISIBLE_DEPTH)
+            .max(0)
+            .div_euclid(BIOME_CHUNK_BOX_STEP)
+            * BIOME_CHUNK_BOX_STEP;
+        let steps = (highest_y - floor_y).max(0) as u32;
+        let height = steps.next_multiple_of(BIOME_CHUNK_BOX_STEP as u32) as i32;
+        Self {
+            floor_y,
+            height: height.max(BIOME_CHUNK_MIN_BOX_HEIGHT),
+        }
+    }
 }
 
 #[derive(Default)]
 struct BiomeChunkMeshCache {
     vertices: Vec<GlMeshVertex>,
     lines: Vec<GlLineVertex>,
+    frame: BiomeChunkFrame,
+    local_heights: Vec<i32>,
+}
+
+#[derive(Clone, Copy)]
+struct TerrainStrata {
+    surface: [f32; 4],
+    subsurface: [f32; 4],
+    deep: [f32; 4],
+    subsurface_depth: i32,
+}
+
+impl Default for TerrainStrata {
+    fn default() -> Self {
+        Self {
+            surface: [0.35, 0.65, 0.3, 1.0],
+            subsurface: [0.5, 0.38, 0.25, 1.0],
+            deep: [0.48, 0.5, 0.54, 1.0],
+            subsurface_depth: 6,
+        }
+    }
+}
+
+impl TerrainStrata {
+    fn wall_segments(
+        self,
+        bottom: i32,
+        top: i32,
+    ) -> impl Iterator<Item = (i32, i32, [f32; 4])> {
+        let surface_floor = top - 1;
+        let subsurface_floor = surface_floor - self.subsurface_depth;
+        [
+            (surface_floor, top, self.surface),
+            (subsurface_floor, surface_floor, self.subsurface),
+            (i32::MIN, subsurface_floor, self.deep),
+        ]
+        .into_iter()
+        .map(move |(low, high, color)| (low.max(bottom), high, color))
+        .filter(|(low, high, _)| low < high)
+    }
 }
 
 #[derive(Default)]
@@ -628,202 +737,21 @@ impl GlSceneRenderer {
         Ok(self.context.read_bgra_top_down())
     }
 
+    pub(crate) fn biome_chunk_frame(&self) -> BiomeChunkFrame {
+        self.biome_chunk_cache.frame
+    }
+
+    pub(crate) fn pick_biome_chunk(&self, origin: Vec3, direction: Vec3) -> Option<Vec3> {
+        pick_terrain(&self.biome_chunk_cache.local_heights, origin, direction)
+    }
+
     pub fn rebuild_biome_chunk_128(
         &mut self,
         project: &ModProject,
         biome_index: usize,
         params: &NoisePreviewParams,
     ) {
-        const DIM: usize = 128;
-        let (globals, biome_defs, noise_layers) = build_vpack_biomes(project, params.seed);
-        let clamped_index = biome_index.min(biome_defs.len().saturating_sub(1));
-        let mut heights = vec![32i32; DIM * DIM];
-        let mut cell_biomes = vec![clamped_index; DIM * DIM];
-
-        let origin_x = params.center_x.round() as i32 - 64;
-        let origin_z = params.center_z.round() as i32 - 64;
-
-        for z in 0..DIM {
-            let wz = origin_z + z as i32;
-            for x in 0..DIM {
-                let wx = origin_x + x as i32;
-                let (h, b_idx) = if biome_defs.is_empty() {
-                    (32, 0)
-                } else {
-                    match params.mode {
-                        NoisePreviewMode::IsolatedBiome => {
-                            let raw = biome_height(
-                                biome_defs[clamped_index],
-                                clamped_index as u32,
-                                params.seed,
-                                [wx as f32, wz as f32],
-                                &noise_layers,
-                            )
-                            .clamp(BIOME_MIN_HEIGHT, BIOME_MAX_HEIGHT);
-                            (raw.round() as i32, clamped_index)
-                        }
-                        NoisePreviewMode::MultiBiomeWorld | NoisePreviewMode::SelectedGraph => {
-                            let (col_h, col_b) =
-                                worldgen_column_cpu(globals, &biome_defs, &noise_layers, wx, wz);
-                            (col_h as i32, (col_b as usize).min(biome_defs.len() - 1))
-                        }
-                    }
-                };
-                heights[z * DIM + x] = h;
-                cell_biomes[z * DIM + x] = b_idx;
-            }
-        }
-
-        let biome_colors: Vec<([f32; 4], [f32; 4], [f32; 4], i32)> = project
-            .biomes
-            .iter()
-            .map(|b| {
-                (
-                    project.block_preview_color(&b.surface_block),
-                    project.block_preview_color(&b.subsurface_block),
-                    project.block_preview_color(&b.deep_block),
-                    b.subsurface_depth.max(1) as i32,
-                )
-            })
-            .collect();
-
-        let mut vertices = Vec::with_capacity(DIM * DIM * 12);
-        for z in 0..DIM {
-            for x in 0..DIM {
-                let h = heights[z * DIM + x];
-                let b_idx = cell_biomes[z * DIM + x];
-                let (surf_c, sub_c, deep_c, sub_depth) =
-                    biome_colors.get(b_idx).copied().unwrap_or((
-                        [0.35, 0.65, 0.3, 1.0],
-                        [0.5, 0.38, 0.25, 1.0],
-                        [0.48, 0.5, 0.54, 1.0],
-                        6,
-                    ));
-
-                let fx = x as f32;
-                let fy = h as f32;
-                let fz = z as f32;
-                push_colored_quad(
-                    &mut vertices,
-                    [
-                        [fx, fy, fz + 1.0],
-                        [fx + 1.0, fy, fz + 1.0],
-                        [fx + 1.0, fy, fz],
-                        [fx, fy, fz],
-                    ],
-                    [0.0, 1.0, 0.0],
-                    surf_c,
-                );
-
-                let neighbors: [(isize, isize, [f32; 3], [[f32; 2]; 2]); 4] = [
-                    (
-                        1,
-                        0,
-                        [1.0, 0.0, 0.0],
-                        [[fx + 1.0, fz + 1.0], [fx + 1.0, fz]],
-                    ),
-                    (-1, 0, [-1.0, 0.0, 0.0], [[fx, fz], [fx, fz + 1.0]]),
-                    (
-                        0,
-                        1,
-                        [0.0, 0.0, 1.0],
-                        [[fx, fz + 1.0], [fx + 1.0, fz + 1.0]],
-                    ),
-                    (0, -1, [0.0, 0.0, -1.0], [[fx + 1.0, fz], [fx, fz]]),
-                ];
-                for (dx, dz, normal, edge) in neighbors {
-                    let nx = x as isize + dx;
-                    let nz = z as isize + dz;
-                    let nh = if nx >= 0 && nx < DIM as isize && nz >= 0 && nz < DIM as isize {
-                        heights[(nz as usize) * DIM + (nx as usize)]
-                    } else {
-                        (h - 6).max(0)
-                    };
-                    if nh < h {
-                        let drop = h - nh;
-                        let wall_color = if drop <= 2 {
-                            surf_c
-                        } else if drop <= sub_depth {
-                            sub_c
-                        } else {
-                            deep_c
-                        };
-                        let y0 = nh as f32;
-                        let y1 = fy;
-                        push_colored_quad(
-                            &mut vertices,
-                            [
-                                [edge[0][0], y0, edge[0][1]],
-                                [edge[1][0], y0, edge[1][1]],
-                                [edge[1][0], y1, edge[1][1]],
-                                [edge[0][0], y1, edge[0][1]],
-                            ],
-                            normal,
-                            wall_color,
-                        );
-                    }
-                }
-            }
-        }
-
-        if let Some(biome) = project.biomes.get(clamped_index) {
-            let cell_size = STRUCTURE_CELL_SIZE;
-            let cell_min_x = origin_x.div_euclid(cell_size);
-            let cell_max_x = (origin_x + DIM as i32 - 1).div_euclid(cell_size);
-            let cell_min_z = origin_z.div_euclid(cell_size);
-            let cell_max_z = (origin_z + DIM as i32 - 1).div_euclid(cell_size);
-            for cz in cell_min_z..=cell_max_z {
-                for cx in cell_min_x..=cell_max_x {
-                    let cand = structure_cell_candidate(params.seed, cx, cz);
-                    let wx = cx * cell_size + cand.local_x;
-                    let wz = cz * cell_size + cand.local_z;
-                    let lx = wx - origin_x;
-                    let lz = wz - origin_z;
-                    if lx < 0 || lx >= DIM as i32 || lz < 0 || lz >= DIM as i32 {
-                        continue;
-                    }
-                    let terrain_y = heights[(lz as usize) * DIM + (lx as usize)];
-                    let mut acc = 0u32;
-                    for spawn in &biome.structures {
-                        acc = acc.saturating_add(spawn.chance_per_mille);
-                        if cand.roll_per_mille < acc
-                            && terrain_y >= spawn.min_terrain_y
-                            && terrain_y <= spawn.max_terrain_y
-                        {
-                            if let Some(st) = project
-                                .static_structures
-                                .iter()
-                                .find(|s| s.name == spawn.structure)
-                            {
-                                append_static_structure_colored(
-                                    &mut vertices,
-                                    st,
-                                    project,
-                                    [
-                                        (lx + st.anchor_offset[0]) as f32,
-                                        (terrain_y + st.anchor_offset[1]) as f32,
-                                        (lz + st.anchor_offset[2]) as f32,
-                                    ],
-                                );
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut lines = Vec::new();
-        push_wire_box(
-            &mut lines,
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(128.0, 64.0, 128.0),
-            [0.32, 0.38, 0.50, 1.0],
-        );
-        push_axes(&mut lines, Vec3::ZERO, 12.0);
-
-        self.biome_chunk_cache.vertices = vertices;
-        self.biome_chunk_cache.lines = lines;
+        self.biome_chunk_cache = build_biome_chunk_mesh(project, biome_index, params);
     }
 
     pub fn rebuild_graph_chunk_128(
@@ -1097,6 +1025,7 @@ impl GlSceneRenderer {
     pub fn render_biome_chunk_128_preview(
         &mut self,
         camera: &OrbitCamera,
+        show_anchor: bool,
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, String> {
@@ -1116,6 +1045,17 @@ impl GlSceneRenderer {
 
         self.draw_mesh(&self.biome_chunk_cache.vertices, mvp, None, [0.0, 0.0, 0.0]);
         self.draw_lines(&self.biome_chunk_cache.lines, mvp);
+        if show_anchor {
+            let mut anchor_lines = Vec::new();
+            push_anchor_marker(&mut anchor_lines, camera.target, camera.distance * 0.03);
+            unsafe {
+                self.context.gl.disable(glow::DEPTH_TEST);
+            }
+            self.draw_lines(&anchor_lines, mvp);
+            unsafe {
+                self.context.gl.enable(glow::DEPTH_TEST);
+            }
+        }
         Ok(self.context.read_bgra_top_down())
     }
 
@@ -1418,56 +1358,246 @@ fn push_colored_quad(
     }
 }
 
+fn build_biome_chunk_mesh(
+    project: &ModProject,
+    biome_index: usize,
+    params: &NoisePreviewParams,
+) -> BiomeChunkMeshCache {
+    let sampler = BiomeColumnSampler::new(project, biome_index, params);
+    let origin_x = params.center_x.round() as i32 - BIOME_CHUNK_SIDE as i32 / 2;
+    let origin_z = params.center_z.round() as i32 - BIOME_CHUNK_SIDE as i32 / 2;
+    let columns: Vec<(i32, usize)> = (0..BIOME_CHUNK_SIDE * BIOME_CHUNK_SIDE)
+        .map(|index| {
+            let world_x = origin_x + (index % BIOME_CHUNK_SIDE) as i32;
+            let world_z = origin_z + (index / BIOME_CHUNK_SIDE) as i32;
+            let (height, column_biome) = sampler.sample([world_x as f32, world_z as f32]);
+            (height.round() as i32, column_biome)
+        })
+        .collect();
+    let lowest_terrain_y = columns.iter().map(|column| column.0).min().unwrap_or(0);
+    let highest_terrain_y = columns.iter().map(|column| column.0).max().unwrap_or(0);
+    let floor_y = BiomeChunkFrame::enclosing(lowest_terrain_y, highest_terrain_y).floor_y;
+    let local_heights: Vec<i32> = columns.iter().map(|column| column.0 - floor_y).collect();
+
+    let strata: Vec<TerrainStrata> = project
+        .biomes
+        .iter()
+        .map(|biome| TerrainStrata {
+            surface: project.block_preview_color(&biome.surface_block),
+            subsurface: project.block_preview_color(&biome.subsurface_block),
+            deep: project.block_preview_color(&biome.deep_block),
+            subsurface_depth: biome.subsurface_depth.max(1) as i32,
+        })
+        .collect();
+
+    let mut vertices = Vec::with_capacity(columns.len() * 12);
+    for z in 0..BIOME_CHUNK_SIDE {
+        for x in 0..BIOME_CHUNK_SIDE {
+            let index = z * BIOME_CHUNK_SIDE + x;
+            let column_strata = strata.get(columns[index].1).copied().unwrap_or_default();
+            push_terrain_column(&mut vertices, &local_heights, x, z, column_strata);
+        }
+    }
+    let side = BIOME_CHUNK_SIDE as f32;
+    push_colored_quad(
+        &mut vertices,
+        [[0.0, 0.0, 0.0], [side, 0.0, 0.0], [side, 0.0, side], [0.0, 0.0, side]],
+        [0.0, -1.0, 0.0],
+        strata
+            .get(biome_index)
+            .copied()
+            .unwrap_or_default()
+            .deep,
+    );
+
+    let last_column = BIOME_CHUNK_SIDE as i32 - 1;
+    for cell_z in origin_z.div_euclid(STRUCTURE_CELL_SIZE)
+        ..=(origin_z + last_column).div_euclid(STRUCTURE_CELL_SIZE)
+    {
+        for cell_x in origin_x.div_euclid(STRUCTURE_CELL_SIZE)
+            ..=(origin_x + last_column).div_euclid(STRUCTURE_CELL_SIZE)
+        {
+            let candidate = structure_cell_candidate(params.seed, cell_x, cell_z);
+            let local_x = cell_x * STRUCTURE_CELL_SIZE + candidate.local_x - origin_x;
+            let local_z = cell_z * STRUCTURE_CELL_SIZE + candidate.local_z - origin_z;
+            if !(0..=last_column).contains(&local_x) || !(0..=last_column).contains(&local_z) {
+                continue;
+            }
+            let (terrain_y, column_biome) =
+                columns[local_z as usize * BIOME_CHUNK_SIDE + local_x as usize];
+            let Some(biome) = project.biomes.get(column_biome) else {
+                continue;
+            };
+            let mut accumulated_chance = 0u32;
+            let chosen_spawn = biome.structures.iter().find(|spawn| {
+                accumulated_chance = accumulated_chance.saturating_add(spawn.chance_per_mille);
+                candidate.roll_per_mille < accumulated_chance
+                    && (spawn.min_terrain_y..=spawn.max_terrain_y).contains(&terrain_y)
+            });
+            if let Some(structure) = chosen_spawn.and_then(|spawn| {
+                project
+                    .static_structures
+                    .iter()
+                    .find(|structure| structure.name == spawn.structure)
+            }) {
+                append_static_structure_colored(
+                    &mut vertices,
+                    structure,
+                    project,
+                    [
+                        local_x + structure.anchor_offset[0],
+                        terrain_y - floor_y + structure.anchor_offset[1],
+                        local_z + structure.anchor_offset[2],
+                    ],
+                );
+            }
+        }
+    }
+
+    let highest_vertex = vertices
+        .iter()
+        .map(|vertex| vertex.position[1])
+        .fold(0.0f32, f32::max);
+    let frame =
+        BiomeChunkFrame::enclosing(lowest_terrain_y, floor_y + highest_vertex.ceil() as i32);
+    let mut lines = Vec::new();
+    push_wire_box(
+        &mut lines,
+        Vec3::ZERO,
+        Vec3::new(side, frame.height as f32, side),
+        [0.32, 0.38, 0.50, 1.0],
+    );
+    push_axes(&mut lines, Vec3::ZERO, 12.0);
+
+    BiomeChunkMeshCache {
+        vertices,
+        lines,
+        frame,
+        local_heights,
+    }
+}
+
+fn push_terrain_column(
+    out: &mut Vec<GlMeshVertex>,
+    local_heights: &[i32],
+    x: usize,
+    z: usize,
+    strata: TerrainStrata,
+) {
+    let height = local_heights[z * BIOME_CHUNK_SIDE + x];
+    let offset = [x as f32, z as f32];
+    for (normal, corners) in VOXEL_FACES {
+        let normal_vector = normal.map(|component| component as f32);
+        if normal[1] < 0 {
+            continue;
+        }
+        if normal[1] > 0 {
+            push_colored_quad(
+                out,
+                corners.map(|corner| {
+                    [offset[0] + corner[0], height as f32, offset[1] + corner[2]]
+                }),
+                normal_vector,
+                strata.surface,
+            );
+            continue;
+        }
+        let neighbor_height =
+            terrain_height_at(local_heights, x as i32 + normal[0], z as i32 + normal[2])
+                .unwrap_or(0);
+        for (bottom, top, color) in strata.wall_segments(neighbor_height, height) {
+            push_colored_quad(
+                out,
+                corners.map(|corner| {
+                    [
+                        offset[0] + corner[0],
+                        if corner[1] > 0.5 { top as f32 } else { bottom as f32 },
+                        offset[1] + corner[2],
+                    ]
+                }),
+                normal_vector,
+                color,
+            );
+        }
+    }
+}
+
+fn terrain_height_at(local_heights: &[i32], x: i32, z: i32) -> Option<i32> {
+    let side = BIOME_CHUNK_SIDE as i32;
+    if !(0..side).contains(&x) || !(0..side).contains(&z) {
+        return None;
+    }
+    local_heights.get((z * side + x) as usize).copied()
+}
+
+fn pick_terrain(local_heights: &[i32], origin: Vec3, direction: Vec3) -> Option<Vec3> {
+    let reach = origin.length() + BIOME_CHUNK_SIDE as f32 * 2.0;
+    let step_count = (reach / BIOME_CHUNK_PICK_STEP) as u32;
+    (0..step_count)
+        .map(|step| origin + direction * (step as f32 * BIOME_CHUNK_PICK_STEP))
+        .find(|position| {
+            position.y >= 0.0
+                && terrain_height_at(
+                    local_heights,
+                    position.x.floor() as i32,
+                    position.z.floor() as i32,
+                )
+                .is_some_and(|height| position.y <= height as f32)
+        })
+}
+
 fn append_static_structure_colored(
     out: &mut Vec<GlMeshVertex>,
     structure: &StaticStructureAsset,
     project: &ModProject,
-    origin: [f32; 3],
+    origin: [i32; 3],
 ) {
-    for y in 0..structure.size[1] {
-        for z in 0..structure.size[2] {
-            for x in 0..structure.size[0] {
-                let Some(block_name) = structure.get(x as i32, y as i32, z as i32) else {
+    let visible_block = |cell: [i32; 3]| {
+        let inside_box = cell[1] + origin[1] >= 0
+            && (0..BIOME_CHUNK_SIDE as i32).contains(&(cell[0] + origin[0]))
+            && (0..BIOME_CHUNK_SIDE as i32).contains(&(cell[2] + origin[2]));
+        inside_box
+            .then(|| structure.get(cell[0], cell[1], cell[2]))
+            .flatten()
+    };
+    for y in 0..structure.size[1] as i32 {
+        for z in 0..structure.size[2] as i32 {
+            for x in 0..structure.size[0] as i32 {
+                let Some(block_name) = visible_block([x, y, z]) else {
                     continue;
                 };
                 let color = project.block_preview_color(block_name);
-                let bx = origin[0] + x as f32;
-                let by = origin[1] + y as f32;
-                let bz = origin[2] + z as f32;
-                push_colored_quad(
-                    out,
-                    [
-                        [bx, by + 1.0, bz + 1.0],
-                        [bx + 1.0, by + 1.0, bz + 1.0],
-                        [bx + 1.0, by + 1.0, bz],
-                        [bx, by + 1.0, bz],
-                    ],
-                    [0.0, 1.0, 0.0],
-                    color,
-                );
-                push_colored_quad(
-                    out,
-                    [
-                        [bx, by, bz + 1.0],
-                        [bx + 1.0, by, bz + 1.0],
-                        [bx + 1.0, by + 1.0, bz + 1.0],
-                        [bx, by + 1.0, bz + 1.0],
-                    ],
-                    [0.0, 0.0, 1.0],
-                    color,
-                );
-                push_colored_quad(
-                    out,
-                    [
-                        [bx + 1.0, by, bz + 1.0],
-                        [bx + 1.0, by, bz],
-                        [bx + 1.0, by + 1.0, bz],
-                        [bx + 1.0, by + 1.0, bz + 1.0],
-                    ],
-                    [1.0, 0.0, 0.0],
-                    color,
-                );
+                let base = [origin[0] + x, origin[1] + y, origin[2] + z];
+                for (normal, corners) in VOXEL_FACES {
+                    if visible_block([x + normal[0], y + normal[1], z + normal[2]]).is_some() {
+                        continue;
+                    }
+                    push_colored_quad(
+                        out,
+                        corners.map(|corner| {
+                            [
+                                base[0] as f32 + corner[0],
+                                base[1] as f32 + corner[1],
+                                base[2] as f32 + corner[2],
+                            ]
+                        }),
+                        normal.map(|component| component as f32),
+                        color,
+                    );
+                }
             }
+        }
+    }
+}
+
+fn push_anchor_marker(out: &mut Vec<GlLineVertex>, center: Vec3, half_length: f32) {
+    let color = [0.95, 0.71, 0.27, 1.0];
+    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+        for end in [-half_length, half_length] {
+            out.push(GlLineVertex {
+                position: (center + axis * end).to_array(),
+                color,
+            });
         }
     }
 }
@@ -1662,7 +1792,7 @@ mod tests {
         renderer.rebuild_biome_chunk_128(&project, 0, &NoisePreviewParams::default());
         let chunk_cam = OrbitCamera::for_biome_chunk_128();
         let chunk_pixels = renderer
-            .render_biome_chunk_128_preview(&chunk_cam, 128, 128)
+            .render_biome_chunk_128_preview(&chunk_cam, true, 128, 128)
             .expect("render chunk 128x128");
         assert_eq!(chunk_pixels.len(), 128 * 128 * 4);
     }
@@ -1685,5 +1815,93 @@ mod tests {
             .render_graph_chunk_128(128, 128, &cam)
             .expect("render graph chunk mundo");
         assert_eq!(world_pixels.len(), 128 * 128 * 4);
+    }
+
+    fn preview_project(base_height: f32, amplitude: f32) -> ModProject {
+        let mut project = ModProject::new_starter();
+        let biome = &mut project.biomes[0];
+        biome.base_height = base_height;
+        for layer in &mut biome.layers {
+            layer.amplitude = amplitude;
+        }
+        project
+    }
+
+    fn assert_mesh_inside_frame(mesh: &BiomeChunkMeshCache) {
+        let side = BIOME_CHUNK_SIDE as f32;
+        assert!(!mesh.vertices.is_empty());
+        for vertex in &mesh.vertices {
+            let [x, y, z] = vertex.position;
+            assert!((0.0..=side).contains(&x), "x fora da caixa: {x}");
+            assert!((0.0..=side).contains(&z), "z fora da caixa: {z}");
+            assert!(
+                (0.0..=mesh.frame.height as f32).contains(&y),
+                "y fora da caixa: {y} de {:?}",
+                mesh.frame
+            );
+        }
+    }
+
+    #[test]
+    fn biome_chunk_stays_inside_bounding_box_at_any_height() {
+        for (base_height, amplitude) in [(1.0, 2.0), (60.0, 8.0), (237.0, 3.0), (400.0, 150.0)] {
+            let project = preview_project(base_height, amplitude);
+            let mesh = build_biome_chunk_mesh(&project, 0, &NoisePreviewParams::default());
+            assert_mesh_inside_frame(&mesh);
+        }
+    }
+
+    #[test]
+    fn core_biomes_stay_inside_bounding_box() {
+        let core_directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/core");
+        let project = crate::io::load_mod_directory(&core_directory).expect("carregar mods/core");
+        for mode in [
+            crate::noise_preview::NoisePreviewMode::IsolatedBiome,
+            crate::noise_preview::NoisePreviewMode::MultiBiomeWorld,
+        ] {
+            let params = NoisePreviewParams {
+                mode,
+                ..NoisePreviewParams::default()
+            };
+            for biome_index in 0..project.biomes.len() {
+                assert_mesh_inside_frame(&build_biome_chunk_mesh(&project, biome_index, &params));
+            }
+        }
+    }
+
+    #[test]
+    fn biome_chunk_changes_with_seed() {
+        let project = preview_project(200.0, 20.0);
+        let heights_for_seed = |seed| {
+            let params = NoisePreviewParams {
+                seed,
+                ..NoisePreviewParams::default()
+            };
+            build_biome_chunk_mesh(&project, 0, &params).local_heights
+        };
+        assert_eq!(heights_for_seed(7), heights_for_seed(7));
+        assert_ne!(heights_for_seed(7), heights_for_seed(8));
+    }
+
+    #[test]
+    fn picking_terrain_returns_the_surface_under_the_ray() {
+        let heights = vec![20; BIOME_CHUNK_SIDE * BIOME_CHUNK_SIDE];
+        let hit = pick_terrain(&heights, Vec3::new(40.5, 100.0, 30.5), Vec3::NEG_Y)
+            .expect("raio acerta o terreno");
+        assert!((hit - Vec3::new(40.5, 20.0, 30.5)).length() <= BIOME_CHUNK_PICK_STEP);
+        assert!(pick_terrain(&heights, Vec3::new(-40.0, 100.0, 30.0), Vec3::NEG_Y).is_none());
+    }
+
+    #[test]
+    fn panning_moves_the_anchor_parallel_to_the_screen() {
+        let mut camera = OrbitCamera::for_biome_chunk(BiomeChunkFrame::default(), 1.0);
+        let before = camera;
+        camera.pan(120.0, 45.0);
+        let shift = camera.target - before.target;
+        let view_direction = (before.target - before.eye_position()).normalize();
+        assert!(shift.length() > 1.0);
+        assert!(shift.dot(view_direction).abs() < 1e-3);
+        assert!(shift.x.abs() > 1.0 && shift.z.abs() > 1.0);
     }
 }

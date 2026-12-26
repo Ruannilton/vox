@@ -16,9 +16,10 @@ mod wasm_compiler;
 mod wasm_simulator;
 mod wfc_structure;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
-use gpui_kit::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AppContext, AssetSource, Bounds, SharedString, WindowBounds, WindowOptions, px, size};
 
 use crate::arguments::StudioArguments;
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
@@ -26,6 +27,28 @@ use crate::io::{export_vmod_file, load_mod_directory};
 use crate::model::{ModProject, ValidationSeverity, validate_project};
 use crate::noise_preview::{NoisePreviewParams, generate_noise_preview};
 use crate::ui::app_shell::VoxModStudioApp;
+
+gpui_kit::assets::icon_assets!(
+    ToolIcons,
+    [Box, Eraser, FolderPlus, Paintbrush, Pipette]
+);
+
+struct StudioAssets;
+
+impl AssetSource for StudioAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        match ToolIcons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(ToolIcons.list(path)?);
+        Ok(paths)
+    }
+}
 
 fn main() {
     tracing_subscriber::fmt::init();
@@ -62,7 +85,7 @@ fn main() {
         }
     };
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(StudioAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             crate::ui::theme::apply_studio_theme(cx);
@@ -133,7 +156,7 @@ fn run_smoke_test() -> Result<(), String> {
 
     renderer.rebuild_biome_chunk_128(&project, 0, &NoisePreviewParams::default());
     let chunk_cam = OrbitCamera::for_biome_chunk_128();
-    let chunk_pixels = renderer.render_biome_chunk_128_preview(&chunk_cam, 256, 256)?;
+    let chunk_pixels = renderer.render_biome_chunk_128_preview(&chunk_cam, false, 256, 256)?;
     if chunk_pixels.len() != 256 * 256 * 4 {
         return Err("tamanho inesperado do framebuffer do chunk 128x128".to_string());
     }

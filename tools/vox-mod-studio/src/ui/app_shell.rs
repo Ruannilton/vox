@@ -32,7 +32,7 @@ use crate::model::{
     WorldgenGraphAsset, WorldgenScriptAsset, validate_project,
 };
 use crate::noise_preview::{
-    NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
+    NoisePreviewMode, NoisePreviewOutput, NoisePreviewParams, generate_graph_preview, generate_noise_preview,
 };
 use crate::presets::{
     BLOCK_PRESETS, BlockPresetKind, MOB_PRESETS, MobPresetKind, PresetDescriptor,
@@ -70,6 +70,9 @@ use crate::wasm_simulator::{
     apply_mutations_to_canvas, build_block_table, build_structure_table,
 };
 use crate::wfc_structure::WfcStructureAsset;
+
+const BIOME_CHUNK_FALLBACK_RENDER_SIZE: [u32; 2] = [360, 280];
+const BIOME_CHUNK_MAX_RENDER_SIDE: f32 = 1280.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectedStructureKind {
@@ -282,6 +285,8 @@ pub struct VoxModStudioApp {
     pub mob_camera: OrbitCamera,
     pub structure_camera: OrbitCamera,
     pub biome_chunk_camera: OrbitCamera,
+    pub(crate) biome_chunk_viewport_bounds: Bounds<Pixels>,
+    biome_chunk_framed_scene: Option<(usize, NoisePreviewMode)>,
 
     pub block_viewport_cache: ViewportImageCache,
     pub mob_viewport_cache: ViewportImageCache,
@@ -1013,14 +1018,7 @@ impl VoxModStudioApp {
                 if matches!(event, InputEvent::Change)
                     && let Ok(v) = state.read(cx).value().trim().parse::<u32>()
                 {
-                    this.noise_params.seed = v;
-                    let wg = this
-                        .project
-                        .manifest
-                        .worldgen
-                        .get_or_insert_with(WorldgenConfig::default);
-                    wg.seed = v;
-                    this.mark_biome_visuals_dirty();
+                    this.apply_preview_seed(v);
                     cx.notify();
                 }
             }),
@@ -2323,6 +2321,8 @@ impl VoxModStudioApp {
             mob_camera: OrbitCamera::for_mob(),
             structure_camera: OrbitCamera::for_structure(initial_struct_size),
             biome_chunk_camera: OrbitCamera::for_biome_chunk_128(),
+            biome_chunk_viewport_bounds: Bounds::default(),
+            biome_chunk_framed_scene: None,
             block_viewport_cache: ViewportImageCache::default(),
             mob_viewport_cache: ViewportImageCache::default(),
             structure_viewport_cache: ViewportImageCache::default(),
@@ -3904,6 +3904,43 @@ impl VoxModStudioApp {
         self.biome_chunk_render_dirty = true;
     }
 
+    pub(crate) fn set_preview_seed(
+        &mut self,
+        seed: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_preview_seed(seed);
+        self.noise_seed_input.update(cx, |state, cx| {
+            state.set_value(seed.to_string(), window, cx)
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn update_biome_chunk_viewport(&mut self, bounds: Bounds<Pixels>) -> bool {
+        let previous = std::mem::replace(&mut self.biome_chunk_viewport_bounds, bounds);
+        let resized = previous.size != bounds.size;
+        if resized {
+            self.biome_chunk_render_dirty = true;
+        }
+        if previous.size == Size::default() {
+            self.reset_biome_chunk_camera();
+        }
+        resized
+    }
+
+    pub(crate) fn reset_biome_chunk_camera(&mut self) {
+        let frame = self
+            .gl_renderer
+            .as_ref()
+            .map(GlSceneRenderer::biome_chunk_frame)
+            .unwrap_or_default();
+        let size = self.biome_chunk_viewport_bounds.size;
+        let aspect = f32::from(size.width).max(1.0) / f32::from(size.height).max(1.0);
+        self.biome_chunk_camera = OrbitCamera::for_biome_chunk(frame, aspect);
+        self.biome_chunk_render_dirty = true;
+    }
+
     pub fn revalidate(&mut self) {
         self.validation_issues = validate_project(&self.project);
     }
@@ -4342,6 +4379,7 @@ impl VoxModStudioApp {
                 self.active_texture_slot = 0;
             }
         }
+        self.sync_block_choice_selects(window, cx);
     }
 
     pub fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4483,7 +4521,69 @@ impl VoxModStudioApp {
         self.sync_wfc_inputs(window, cx);
     }
 
+    fn sync_block_choice_selects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let block_names: Vec<&str> = self
+            .project
+            .blocks
+            .iter()
+            .map(|block| block.name.as_str())
+            .collect();
+        let depleted_block = self
+            .project
+            .blocks
+            .get(self.selected_block_index)
+            .and_then(|block| block.fuel.as_ref())
+            .map(|fuel| fuel.depleted_block.as_str())
+            .unwrap_or_default();
+        sync_searchable_select(
+            &self.fuel_depleted_select,
+            Some(options_with_current(&block_names, depleted_block)),
+            Some(depleted_block),
+            window,
+            cx,
+        );
+        let Some(biome) = self.project.biomes.get(self.selected_biome_index) else {
+            return;
+        };
+        for (select, current) in [
+            (&self.biome_surface_select, &biome.surface_block),
+            (&self.biome_subsurface_select, &biome.subsurface_block),
+            (&self.biome_deep_select, &biome.deep_block),
+        ] {
+            sync_searchable_select(
+                select,
+                Some(options_with_current(&block_names, current)),
+                Some(current),
+                window,
+                cx,
+            );
+        }
+        let plant = biome.plant_block.as_deref().unwrap_or_default();
+        let mut plant_options = vec![SearchableOption::new("", "(nenhuma)")];
+        plant_options.extend(options_with_current(&block_names, plant));
+        sync_searchable_select(
+            &self.biome_plant_select,
+            Some(plant_options),
+            Some(plant),
+            window,
+            cx,
+        );
+        let generators = self.project.detected_biome_generators();
+        let generator_names: Vec<&str> = generators.iter().map(String::as_str).collect();
+        let generator = biome.generator.as_deref().unwrap_or_default();
+        let mut generator_options = vec![SearchableOption::new("", "(Padrão)")];
+        generator_options.extend(options_with_current(&generator_names, generator));
+        sync_searchable_select(
+            &self.biome_generator_select,
+            Some(generator_options),
+            Some(generator),
+            window,
+            cx,
+        );
+    }
+
     pub fn sync_biome_dynamic_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_block_choice_selects(window, cx);
         self.biome_layer_inputs.clear();
         self.biome_spawn_inputs.clear();
         self.biome_custom_param_inputs.clear();
@@ -4739,7 +4839,7 @@ impl VoxModStudioApp {
         self.worldgen_validating = false;
         self.block_camera = OrbitCamera::for_block();
         self.structure_camera = OrbitCamera::for_structure(struct_size);
-        self.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();
+        self.biome_chunk_framed_scene = None;
         self.structure_history.clear();
         self.active_slice_y = None;
         self.hover_hit = None;
@@ -4933,15 +5033,30 @@ impl VoxModStudioApp {
                         &self.noise_params,
                     );
                 }
+                let scene = (self.selected_biome_index, self.noise_params.mode);
+                if self.biome_chunk_framed_scene != Some(scene) {
+                    self.biome_chunk_framed_scene = Some(scene);
+                    self.reset_biome_chunk_camera();
+                }
                 self.biome_chunk_mesh_dirty = false;
                 self.biome_chunk_render_dirty = true;
             }
             if self.biome_chunk_render_dirty {
+                let [width, height] = self.biome_chunk_render_size(window.scale_factor());
+                let show_anchor = matches!(
+                    self.drag_mode,
+                    DragMode::OrbitBiomeChunk | DragMode::PanBiomeChunk
+                );
                 if let Some(renderer) = self.gl_renderer.as_mut()
-                    && let Ok(pixels) =
-                        renderer.render_biome_chunk_128_preview(&self.biome_chunk_camera, 360, 280)
+                    && let Ok(pixels) = renderer.render_biome_chunk_128_preview(
+                        &self.biome_chunk_camera,
+                        show_anchor,
+                        width,
+                        height,
+                    )
                 {
-                    self.biome_chunk_cache.update_bgra(window, 360, 280, pixels);
+                    self.biome_chunk_cache
+                        .update_bgra(window, width, height, pixels);
                 }
                 self.biome_chunk_render_dirty = false;
             }
@@ -5721,6 +5836,25 @@ impl VoxModStudioApp {
             .sync_value(node.param3, window, cx);
 
         self.suppress_graph_inspector_sync = false;
+    }
+
+    fn apply_preview_seed(&mut self, seed: u32) {
+        if self.noise_params.seed != seed {
+            self.noise_params.seed = seed;
+            self.graph_preview_dirty = true;
+            self.mark_biome_visuals_dirty();
+        }
+    }
+
+    fn biome_chunk_render_size(&self, scale_factor: f32) -> [u32; 2] {
+        let size = self.biome_chunk_viewport_bounds.size;
+        let width = f32::from(size.width) * scale_factor;
+        let height = f32::from(size.height) * scale_factor;
+        if width < 1.0 || height < 1.0 {
+            return BIOME_CHUNK_FALLBACK_RENDER_SIZE;
+        }
+        let reduction = (BIOME_CHUNK_MAX_RENDER_SIDE / width.max(height)).min(1.0);
+        [width, height].map(|side| (side * reduction).round().max(1.0) as u32)
     }
 
     fn refresh_graph_preview(&mut self, window: &mut Window) {
@@ -7185,17 +7319,7 @@ impl VoxModStudioApp {
                         .items_center()
                         .justify_between()
                         .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Seed"))
-                        .child(div().w(px(110.0)).child(Input::new(&self.noise_seed_input))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam X"))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Centro X"))
                         .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_x_input))),
                 )
                 .child(
@@ -7205,7 +7329,7 @@ impl VoxModStudioApp {
                         .items_center()
                         .justify_between()
                         .gap(px(crate::ui::theme::SPACE_2))
-                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Cam Z"))
+                        .child(div().text_xs().text_color(crate::ui::theme::studio_muted()).child("Centro Z"))
                         .child(div().w(px(110.0)).child(Input::new(&self.noise_cam_z_input))),
                 )
                 .child(
@@ -7635,6 +7759,7 @@ impl Render for VoxModStudioApp {
                                 } else {
                                     this.sync_active_tab_attachments(window, cx);
                                 }
+                                this.sync_block_choice_selects(window, cx);
                                 this.active_popover = None;
                                 this.list_context_menu = None;
                                 this.block_preview_dirty = true;
@@ -7849,6 +7974,15 @@ fn load_initial_project(arguments: &StudioArguments) -> (ModProject, String) {
         ModProject::new_starter(),
         "Novo mod inicial criado".to_string(),
     )
+}
+
+fn options_with_current(names: &[&str], current: &str) -> Vec<SearchableOption> {
+    let missing_current = (!current.is_empty() && !names.contains(&current)).then_some(current);
+    missing_current
+        .into_iter()
+        .chain(names.iter().copied())
+        .map(|name| SearchableOption::new(name, name.to_string()))
+        .collect()
 }
 
 fn layout_prefs_path() -> PathBuf {

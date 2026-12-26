@@ -5,7 +5,6 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::gl_renderer::OrbitCamera;
 use crate::model::{BiomeAsset, BiomeNoiseLayerSpec, BiomeStructureSpawn, NoiseOp, NoiseType};
 use crate::noise_preview::NoisePreviewMode;
 use crate::ui::app_shell::{
@@ -55,7 +54,6 @@ pub fn render_biomes_tab(
     let current_biome = app.project.biomes.get(selected_idx).cloned();
     let img_2d = app.noise_2d_cache.image();
     let img_cross = app.noise_cross_cache.image();
-    let img_chunk_3d = app.biome_chunk_cache.image();
     let stats_text = app
         .last_noise_stats
         .map(|(min_h, mean_h, max_h)| {
@@ -100,36 +98,59 @@ pub fn render_biomes_tab(
                     } else {
                         NoisePreviewMode::MultiBiomeWorld
                     };
-                    this.noise_dirty = true;
+                    this.mark_biome_visuals_dirty();
                     cx.notify();
                 },
                 cx,
             ))
             .child(
                 div()
-                    .w(px(170.0))
+                    .w(px(140.0))
                     .child(render_searchable_select(&app.biome_color_map_select, "Cores")),
             )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(studio_muted())
+                    .child("Seed"),
+            )
+            .child(
+                div()
+                    .w(px(104.0))
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(Input::new(&app.noise_seed_input)),
+            )
+            .child(render_icon_button(
+                "bio-seed-reroll",
+                IconName::RefreshCw,
+                "Sortear outra seed (só na visualização)",
+                false,
+                false,
+                |this, window, cx| {
+                    let seed = next_preview_seed(this.noise_params.seed);
+                    this.set_preview_seed(seed, window, cx);
+                },
+                cx,
+            ))
             .child(div().flex_1())
             .child(
                 Button::new("bio-reset-cam")
                     .label("Reset câmera")
                     .h(px(28.0))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.biome_chunk_camera = OrbitCamera::for_biome_chunk_128();
-                        this.biome_chunk_render_dirty = true;
+                        this.reset_biome_chunk_camera();
                         cx.notify();
                     })),
             )
             .child(render_icon_button(
                 "bio-noise-cam-overflow",
                 IconName::Ellipsis,
-                "Parâmetros da câmera de ruído",
+                "Centro e escala da visualização",
                 matches!(app.active_popover, Some(ActivePopover::BiomeNoiseCamera { .. })),
                 false,
-                |this, _, cx| {
+                |this, window, cx| {
                     this.active_popover = Some(ActivePopover::BiomeNoiseCamera {
-                        pos: gpui_kit::point(px(620.0), px(80.0)),
+                        pos: window.mouse_position(),
                     });
                     cx.notify();
                 },
@@ -300,93 +321,7 @@ pub fn render_biomes_tab(
                                         }),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id("biome-chunk-gl-viewport")
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(RADIUS_CONTROL))
-                                .border_1()
-                                .border_color(studio_border())
-                                .overflow_hidden()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                        this.drag_mode = DragMode::OrbitBiomeChunk;
-                                        this.last_pointer_pos = Some(event.position);
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                        this.drag_mode = DragMode::PanBiomeChunk;
-                                        this.last_pointer_pos = Some(event.position);
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                                    if let Some(prev) = this.last_pointer_pos {
-                                        let dx = f32::from(event.position.x - prev.x);
-                                        let dy = f32::from(event.position.y - prev.y);
-                                        if this.drag_mode == DragMode::OrbitBiomeChunk {
-                                            this.biome_chunk_camera.yaw += dx * 0.01;
-                                            this.biome_chunk_camera.pitch =
-                                                (this.biome_chunk_camera.pitch + dy * 0.01)
-                                                    .clamp(-1.45, 1.45);
-                                            this.last_pointer_pos = Some(event.position);
-                                            this.biome_chunk_render_dirty = true;
-                                            cx.notify();
-                                        } else if this.drag_mode == DragMode::PanBiomeChunk {
-                                            let right = this.biome_chunk_camera.yaw.cos();
-                                            let forward = this.biome_chunk_camera.yaw.sin();
-                                            let scale = this.biome_chunk_camera.distance * 0.0025;
-                                            this.biome_chunk_camera.target.x -=
-                                                (dx * right - dy * forward) * scale;
-                                            this.biome_chunk_camera.target.y += dy * scale;
-                                            this.last_pointer_pos = Some(event.position);
-                                            this.biome_chunk_render_dirty = true;
-                                            cx.notify();
-                                        }
-                                    }
-                                }))
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, _| {
-                                        if this.drag_mode == DragMode::OrbitBiomeChunk {
-                                            this.drag_mode = DragMode::None;
-                                            this.last_pointer_pos = None;
-                                        }
-                                    }),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Right,
-                                    cx.listener(|this, _, _, _| {
-                                        if this.drag_mode == DragMode::PanBiomeChunk {
-                                            this.drag_mode = DragMode::None;
-                                            this.last_pointer_pos = None;
-                                        }
-                                    }),
-                                )
-                                .on_scroll(cx.listener(
-                                    |this, event: &ScrollEvent, _, cx| {
-                                        let delta_y = match event.delta {
-                                            ScrollDelta::Lines(p) => p.y,
-                                            ScrollDelta::Pixels(p) => f32::from(p.y) / 24.0,
-                                        };
-                                        this.biome_chunk_camera.distance =
-                                            (this.biome_chunk_camera.distance - delta_y * 6.0)
-                                                .clamp(24.0, 260.0);
-                                        this.biome_chunk_render_dirty = true;
-                                        cx.notify();
-                                    },
-                                ))
-                                .when_some(img_chunk_3d, |el, img_arc| {
-                                    el.child(img(img_arc).max_w_full().max_h_full())
-                                }),
-                        ),
+                        .child(render_biome_chunk_viewport(app, cx)),
                 )
                 .child(render_bottom_dock(
                     "biomes-layers",
@@ -430,6 +365,177 @@ pub fn render_biomes_tab(
     }
 
     root
+}
+
+fn next_preview_seed(seed: u32) -> u32 {
+    seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+}
+
+fn render_biome_chunk_viewport(
+    app: &VoxModStudioApp,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    let entity = cx.entity().clone();
+    let altitude_text = app
+        .gl_renderer
+        .as_ref()
+        .map(|renderer| renderer.biome_chunk_frame())
+        .map(|frame| format!("Y {} a {}", frame.floor_y, frame.floor_y + frame.height))
+        .unwrap_or_default();
+
+    div()
+        .id("biome-chunk-gl-viewport")
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .rounded(px(RADIUS_CONTROL))
+        .border_1()
+        .border_color(studio_border())
+        .overflow_hidden()
+        .cursor_grab()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if event.click_count == 2 {
+                    focus_biome_chunk_camera(this, event.position);
+                }
+                let mode = if event.modifiers.shift {
+                    DragMode::PanBiomeChunk
+                } else {
+                    DragMode::OrbitBiomeChunk
+                };
+                start_biome_chunk_drag(this, mode, event.position, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                start_biome_chunk_drag(this, DragMode::PanBiomeChunk, event.position, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                start_biome_chunk_drag(this, DragMode::PanBiomeChunk, event.position, cx);
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            if event.pressed_button.is_none() {
+                stop_biome_chunk_drag(this, cx);
+                return;
+            }
+            let Some(previous) = this.last_pointer_pos else {
+                return;
+            };
+            let delta_x = f32::from(event.position.x - previous.x);
+            let delta_y = f32::from(event.position.y - previous.y);
+            match this.drag_mode {
+                DragMode::OrbitBiomeChunk => this.biome_chunk_camera.orbit(delta_x, delta_y),
+                DragMode::PanBiomeChunk => this.biome_chunk_camera.pan(delta_x, delta_y),
+                _ => return,
+            }
+            this.last_pointer_pos = Some(event.position);
+            this.biome_chunk_render_dirty = true;
+            cx.notify();
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| stop_biome_chunk_drag(this, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|this, _, _, cx| stop_biome_chunk_drag(this, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Middle,
+            cx.listener(|this, _, _, cx| stop_biome_chunk_drag(this, cx)),
+        )
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+            let delta_y = match event.delta {
+                ScrollDelta::Lines(lines) => lines.y,
+                ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 24.0,
+            };
+            this.biome_chunk_camera.zoom_biome_chunk(delta_y);
+            this.biome_chunk_render_dirty = true;
+            cx.notify();
+        }))
+        .child(
+            canvas(
+                |bounds, _, _| bounds,
+                move |_, bounds, window, cx| {
+                    let resized =
+                        entity.update(cx, |this, _| this.update_biome_chunk_viewport(bounds));
+                    if resized {
+                        let entity = entity.clone();
+                        window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .when_some(app.biome_chunk_cache.image(), |el, image| {
+            el.child(img(image).size_full())
+        })
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .flex()
+                .flex_col()
+                .px(px(SPACE_2))
+                .py(px(SPACE_1))
+                .bg(studio_surface())
+                .text_xs()
+                .text_color(studio_muted())
+                .child(altitude_text)
+                .child("Arrastar: girar · Botão direito ou Shift: mover foco · Dois cliques: focar · Rolagem: zoom"),
+        )
+}
+
+fn start_biome_chunk_drag(
+    app: &mut VoxModStudioApp,
+    mode: DragMode,
+    position: Point<Pixels>,
+    cx: &mut Context<VoxModStudioApp>,
+) {
+    app.drag_mode = mode;
+    app.last_pointer_pos = Some(position);
+    app.biome_chunk_render_dirty = true;
+    cx.notify();
+}
+
+fn stop_biome_chunk_drag(app: &mut VoxModStudioApp, cx: &mut Context<VoxModStudioApp>) {
+    if matches!(
+        app.drag_mode,
+        DragMode::OrbitBiomeChunk | DragMode::PanBiomeChunk
+    ) {
+        app.drag_mode = DragMode::None;
+        app.last_pointer_pos = None;
+        app.biome_chunk_render_dirty = true;
+        cx.notify();
+    }
+}
+
+fn focus_biome_chunk_camera(app: &mut VoxModStudioApp, position: Point<Pixels>) {
+    let bounds = app.biome_chunk_viewport_bounds;
+    let width = f32::from(bounds.size.width).max(1.0);
+    let height = f32::from(bounds.size.height).max(1.0);
+    let normalized_x = f32::from(position.x - bounds.origin.x) / width * 2.0 - 1.0;
+    let normalized_y = 1.0 - f32::from(position.y - bounds.origin.y) / height * 2.0;
+    let (origin, direction) =
+        app.biome_chunk_camera
+            .screen_ray(normalized_x, normalized_y, width / height);
+    if let Some(anchor) = app
+        .gl_renderer
+        .as_ref()
+        .and_then(|renderer| renderer.pick_biome_chunk(origin, direction))
+    {
+        app.biome_chunk_camera.target = anchor;
+    }
 }
 
 fn render_noise_layers_dock(
