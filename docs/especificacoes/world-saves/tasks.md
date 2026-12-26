@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-3ukqaq`
 - **Atualizado em**: 2026-12-26
-- **Próximo passo**: `WSV-05` ou `WSV-01`, quando o Ruan liberar a implementação
+- **Próximo passo**: `WSV-05` e `WSV-01`, em andamento (implementação liberada pelo Ruan em 2026-12-26)
 - **Decidido pelo Ruan (2026-12-26)**: os mundos ficam dentro de cada perfil
 - **Bloqueios e achados**:
   - Hoje nenhuma alteração de bloco sobrevive ao descarregamento do chunk: `streaming_unload_chunk` libera o slot e a geração refaz o terreno original. Lido no código, ainda não reproduzido no jogo.
