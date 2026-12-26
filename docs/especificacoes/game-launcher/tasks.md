@@ -6,13 +6,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-dend5h`
-- **Atualizado em**: 2026-12-25 21:55
-- **Próximo passo**: escrever o código sem compilar; builds e testes só depois que as outras tarefas liberarem o computador (pedido do Ruan)
+- **Atualizado em**: 2026-12-26
+- **Próximo passo**: quando as outras tarefas liberarem o computador, integrar a `main`, compilar, corrigir e executar as validações de `GLN-01` a `GLN-15`
 - **Bloqueios e achados**:
-  - `GLN-05`..`GLN-08` e `GLN-17` esperam a branch de otimização da engine; `GLN-09`..`GLN-14` esperam o PR 4.
+  - Código de `GLN-01`..`GLN-15` escrito, sem compilar nem testar (pedido do Ruan). `GLN-17` tem o modelo e os custos de iluminação; faltam as demais medições. `GLN-16` não começou.
+  - Primeira compilação: conferir os tipos das closures de `edit_profile` e `render_list_panel` e as chamadas DXGI de `video_memory.rs`.
+  - Ao integrar a branch de otimização, levar as mudanças de `crates/vox-engine/src/config.rs` para `crates/vox-config/src/config.rs` e catalogar as chaves novas em `catalog.rs`; ao integrar o PR 4, conferir `app_shell.rs`, `main.rs` e a versão do `.vpack`.
+  - A releitura de mods e perfis ao voltar o foco roda na thread da interface; medir com bibliotecas grandes.
   - No Linux dá para validar `GLN-01`..`GLN-08` (exceto abrir o jogo) e os testes de `GLN-15`. As telas e o jogo exigem Windows.
-  - `vox.exe` sai com `0` quando falha ao iniciar por `event_loop.exit()` (por exemplo, `.vpack` ausente).
-  - Sem argumentos, ou com um caminho que não consegue abrir, o Mod Studio abre `mods/core` sem avisar (`load_initial_project`).
 
 ## Regras de Execução
 

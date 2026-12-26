@@ -8801,6 +8801,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vk-mem",
+ "vox-config",
  "vox-framegraph",
  "vox-mod-abi",
  "vox-tracy",
@@ -8827,15 +8828,13 @@ dependencies = [
  "gpui-kit",
  "image",
  "rfd",
- "serde",
- "serde_json",
  "tracing",
  "tracing-subscriber",
  "vox-config",
  "vox-desktop-ui",
  "vox-launcher-core",
  "vox-vpack",
- "windows-sys 0.59.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -8892,6 +8891,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "vox-desktop-ui",
  "vox-mod-abi",
  "vox-vpack",
  "wasmtime",
