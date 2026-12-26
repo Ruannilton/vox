@@ -15,6 +15,7 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
   - `crates/vox-ui`: UI GPU-driven desacoplada (`egui` + `egui-winit` → mesh shader `ui.spv`).
   - `crates/vox-vpack`: leitura runtime `.vpack` v2 (CRC32) e `worldgen_cpu`.
   - `crates/vox-tracy`: wrapper sobre `tracy-client` (`--features tracy`, `manual-lifetime`, `delayed-init`, `#[global_allocator]` + hooks VRAM).
+  - `crates/vox-journal`: formato, escritor, leitor e conversor do journal de estado, sem dependência da engine (binário `vox-journal`, usado por `vox journal`).
 - **Shaders**: Slang em `src/assets/shaders/` compilados via `slangc` → `bin/*.spv` (SPIR-V 1.6 / Vulkan 1.4).
 - **Ferramentas auxiliares e testes**:
   - `tools/vox_mod/`, `tools/vox_pack/`, `tools/vpack/` (Odin — empacotamento `.vmod` e `.vpack` v4).
@@ -149,11 +150,12 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 
 - **Telemetria (`telemetry.rs`)**: Vulkan timestamps + VMA + contadores `EMPTY` (`empty_chunks_active`, `slots_saved_total`) exportados em CSV/JSON, além de contadores de hardware GPU opt-in via `VK_KHR_performance_query` (`gpu_perf_counters.rs`, `[telemetry] hardware_counters = false` em `vox.ini`).
 - **Tracy (`vox-tracy`)**: `tracy-client` sob `--features tracy` com `manual-lifetime` e `delayed-init` (inicializado após Vulkan). Zonas CPU (`frame`, `render_frame`, `ecs_*`, `rapier_*`, `worker_*`), **zonas GPU Vulkan nativas** (`TracyGpuContext` / `TracyGpuSpan` com upload monotônico de timestamps para `FrameTotal`, `ApplyEdits`, `BuildWorkQueue`, `FinalizeWorkQueue`, `MeshDraw`), plots e rastreamento de memória `RAM` (`#[global_allocator]`), `VRAM` e `VRAM_Blocks` com invariante `untracked_frees = 0`.
+- **Journal de estado (`debug/journal/`, só com `debug_assertions`)**: `--journal`, `--journal-dir <pasta>` e `--journal-vram-mib <n>` (padrão 64, `0` desliga) gravam toda mudança de estado em `debug/<version>/journal/<data>_<hora>/`, um `.vjl` por jogador, mob, entidade, estrutura, chunk e buffer de VRAM. Cada thread envia cópias do que possui; a thread `vox-journal` compara com o último valor e grava só a diferença, com fila limitada a 256 MiB e sem descarte. VRAM: cópia por quadro para um staging por frame em voo, slots alterados primeiro, buffers de até 1 MiB em seguida e rodízio nos demais. `vox journal list|text|timeline|state` converte para texto. Guia: `docs/obsidian/journal-de-estado.md`.
 - **Diagnóstico e Qualidade**:
   - Crash dumps GPU (`gpu_crash_dump.rs`): breadcrumbs por passe via `VK_NV_device_diagnostic_checkpoints`, detecção dinâmica opcional de `GFSDK_Aftermath_Lib.x64.dll` e dump automático `gpu_crash_<timestamp>.json` em `ERROR_DEVICE_LOST`.
   - Guard completo de input live durante `--replay` (`EventBus::is_replay_active()`).
   - Validação opt-in de readback em chunk de superfície (`--validate-surface-readback`, exigindo sólidos + ar) e guarda de dimensão/mip-chain mínima segura (`MIN_SAFE_TEXTURE_DIMENSION = 16`).
-- **Saídas de debug**: `./bin/debug/<version>/` (`tracy/`, `events/`, `telemetry/`, `log.txt`). Teardown fast-exit por padrão; `--full-teardown` executa destruição completa Vulkan para validação `0 VUIDs` + `untracked_frees = 0`.
+- **Saídas de debug**: `./bin/debug/<version>/` (`tracy/`, `events/`, `telemetry/`, `journal/`, `log.txt`). Teardown fast-exit por padrão; `--full-teardown` executa destruição completa Vulkan para validação `0 VUIDs` + `untracked_frees = 0`.
 
 ---
 

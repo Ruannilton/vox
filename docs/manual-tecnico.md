@@ -654,6 +654,13 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Tracy GPU Zones (`observabilidade_final.tracy`, release)**: `18.332` zonas GPU coletadas (`FrameTotal`, `MeshDraw`, `BuildWorkQueue`, `FinalizeWorkQueue`, `ApplyEdits`), **166.7 FPS mediano**, `mean = 6.408 ms`, `p95 = 9.325 ms`, `p99 = 16.732 ms`, `0.00% > 33.33 ms`, `0 VUIDs`, `untracked_frees = 0`.
 - **Flags e configs**: `--validate-surface-readback` (CLI) e `[telemetry] hardware_counters = false` (`vox.ini`).
 
+### Journal de estado (`state-journal`)
+
+- **Crate `vox-journal`**: `JournalWriter::submit(sujeito, origem, tick, mudança)` pode ser chamado de qualquer thread; atribui `sequence` e `micros` sob o lock da fila. Fila de 256 MiB: cheia, quem chama espera. Arrays são comparados por hash em blocos de 64 bytes; escalares, bit a bit. Escrita a cada 250 ms ou 32 MiB, em modo append, com CRC32 por registro.
+- **Pontos de captura**: `ecs.rs` (fim do passo fixo), `voxel_worker.rs` (uma vez por tick novo), `voxel_fluid_worker.rs` (volta com chunks alterados), `voxapp.rs` (VRAM). Todos sob `#[cfg(debug_assertions)]`; sem `--journal`, o custo é a leitura de um `OnceLock`.
+- **VRAM**: todo `GpuBuffer` de residência padrão com uso de storage, uniform ou indirect entra no registro ao ser criado e recebe `TRANSFER_SRC`. No fim do command buffer: barreira `ALL_COMMANDS/MEMORY_WRITE → COPY/TRANSFER_READ`, `vkCmdCopyBuffer` e barreira `COPY/TRANSFER_WRITE → HOST/HOST_READ`. Leitura depois do fence do mesmo quadro. `name_buffers!` dá o nome do campo ao buffer e, quando há slots, o tamanho de cada um.
+- **Formato e conversor**: `docs/especificacoes/state-journal/plan.md` e `docs/obsidian/journal-de-estado.md`.
+
 ## Scripts WebAssembly (`.wasm`) e SDKs
 - **SDK C**: `sdk/c/vox_mod_sdk.h` (`clang --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry -Wl,--export-dynamic -Wl,--allow-undefined -O2`).
 - **SDK Rust**: `sdk/rust/vox_mod_sdk.rs` (`rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2`).
