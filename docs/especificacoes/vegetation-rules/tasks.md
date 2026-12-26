@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-aoo5sr`
-- **Atualizado em**: 2026-12-26 13:15
-- **Próximo passo**: `VEG-05`, `VEG-06`, `VEG-09`
-- **Bloqueios e achados**: `VEG-11` exige o PC com GPU. O teste de ida e volta do Studio (`VEG-02`) compila, falta rodar no Windows ou no Wine.
+- **Atualizado em**: 2026-12-26 13:50
+- **Próximo passo**: `VEG-06` (comparar GPU e CPU) e `VEG-11`, em andamento no PC
+- **Bloqueios e achados**: na placa simulada do Linux, só criar os pipelines leva cerca de 8 minutos; as conferências no jogo são feitas no PC.
 
 ## Regras de Execução
 
@@ -24,7 +24,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `VmodEntryKind::VegetationJson`, `vox_mod`, `vox_pack` (registro, nomes qualificados, overrides, validação de referências), seção `VEGETATION_RULES` e versão 13 em `tools/vpack` e `crates/vox-vpack`.
   - **Validação**: `odin test tools/vpack`, `cargo test -p vox-vpack` e pacote gerado de `mods/core`.
 
-- [ ] **VEG-02 — Preservar as espécies no launcher e no Studio**
+- [x] **VEG-02 — Preservar as espécies no launcher e no Studio**
   - **Depende de**: `VEG-01`
   - **Escopo**: `vox-launcher-core/src/inspection.rs`, `tools/vox-mod-studio/src/{model,io}.rs`.
   - **Validação**: abrir e salvar um mod mantém `vegetation/` idêntica.
@@ -43,7 +43,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — GPU
 
-- [ ] **VEG-05 — Marcar candidatas no shader**
+- [x] **VEG-05 — Marcar candidatas no shader**
   - **Depende de**: `VEG-03`, `VEG-04`
   - **Escopo**: `vegetation_candidates.slang`, `slang_linker.rs`, validador do Studio.
   - **Validação**: `spirv-val --target-env vulkan1.4` e reflexão.
@@ -65,14 +65,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: `voxel_lod.rs`, `voxel_multiblock.rs`.
   - **Validação**: teste do carimbo coarse com as mesmas árvores do chunk completo.
 
-- [ ] **VEG-09 — Converter as plantas do `core`**
+- [x] **VEG-09 — Converter as plantas do `core`**
   - **Depende de**: `VEG-07`
   - **Escopo**: `mods/core/vegetation/`, `mods/core/biomes/`.
   - **Validação**: `vox --check-content`.
 
 ## Fase 5 — Fechamento
 
-- [ ] **VEG-10 — Consolidar a documentação**
+- [x] **VEG-10 — Consolidar a documentação**
   - **Depende de**: `VEG-09`
   - **Escopo**: `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`, guia do modder.
   - **Validação**: revisão.
