@@ -121,6 +121,7 @@
 {"t": 21.500, "type": "Wait", "seconds": 0.5}
 {"t": 22.000, "type": "TeleportTo", "position": [2048.0, 96.0, 2048.0]}
 {"t": 22.050, "type": "LookAt", "target": [2100.0, 64.0, 2100.0]}
+{"t": 24.000, "type": "LookAt", "target": [79129.7, -60641.6, 21266.6]}
 {"t": 24.000, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
 {"t": 24.150, "type": "MouseMove", "dx": 80.0, "dy": 0.0}
 {"t": 24.300, "type": "MouseMove", "dx": 80.0, "dy": 0.0}

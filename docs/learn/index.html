@@ -3269,8 +3269,8 @@ public struct CanyonBiomeGen : IBiomeGenerator {
           </div>
 
           <div class="callout is-amber">
-            <span class="callout-title">Bloco usa lista, estrutura e mob usam objeto</span>
-            <p>Em <code>blocks/*.json</code>, <code>random_tickers</code> é uma lista e cada item tem <code>"ticker"</code>. Em <code>structures/*.json</code> e <code>mobs/*.json</code>, é um único objeto com <code>"id"</code>. Se você usar uma lista ali, o pacote é gerado sem erro, mas a engine ignora o ticker (<code>BLK-71</code>). Não existe uma pasta <code>tickers/</code>.</p>
+            <span class="callout-title">Uma lista por arquivo</span>
+            <p><code>random_tickers</code> é uma lista em <code>blocks/*.json</code>, <code>structures/*.json</code> e <code>mobs/*.json</code>, e cada item tem <code>"ticker"</code>. Em estruturas e mobs, <code>structure</code> e <code>mob_species</code> podem ficar de fora: valem o próprio arquivo. O formato antigo, um único objeto com <code>"id"</code>, continua valendo nos dois. Não existe uma pasta <code>tickers/</code>.</p>
           </div>
 
           <div class="code-box">
@@ -3400,17 +3400,17 @@ public struct CanyonBiomeGen : IBiomeGenerator {
     ["FFF", "FTF", "FFF"],
     [" F ", "FFF", " F "]
   ],
-  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
   "tags": ["arvore"],
-  "random_tickers": {
-    "id": "vox:structure_seed_dispersal",
-    "structure": "meu_mod:arvore_1",
-    "sapling_block": "meu_mod:muda_arvore_1",
-    "min_radius": 4,
-    "max_radius": 9,
-    "min_spacing_tag": "arvore",
-    "mean_interval_seconds": 420.0
-  }
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "meu_mod:muda_arvore_1",
+      "min_radius": 4,
+      "max_radius": 9,
+      "min_spacing_tag": "arvore",
+      "mean_interval_seconds": 420.0
+    }
+  ]
 }</pre>
             </div>
             <div id="suite-mob-ticker-rs" class="code-tab-panel">
@@ -4441,7 +4441,7 @@ cd .\bin
                 <tr><td>Muitas leituras de bloco lentas</td><td>Troque loops de <code>voxel::get_block</code> por uma única chamada de <code>voxel::get_blocks_batch</code> (até 1.024 posições).</td></tr>
                 <tr><td>Módulo <code>.wasm</code> não carrega na engine</td><td>Confira se a última linha do arquivo tem <code>export_mod!(init);</code> e confira <code>bin/debug/&lt;versao&gt;/log.txt</code>.</td></tr>
                 <tr><td>O mod sumiu depois de <code>vox run</code></td><td><code>vox run</code> monta o <code>game.vpack</code> só com o <code>core</code>. Use um pacote separado com <code>--pack</code> ou um perfil do launcher.</td></tr>
-                <tr><td>Ticker em estrutura ou mob nunca dispara</td><td>Em <code>structures/</code> e <code>mobs/</code>, <code>random_tickers</code> é um objeto com <code>"id"</code>, não uma lista.</td></tr>
+                <tr><td>Ticker em estrutura ou mob nunca dispara</td><td>Em <code>structures/</code> e <code>mobs/</code>, confira se os nomes em <code>sapling_block</code>, <code>structure</code> e <code>mob_species</code> existem e levam o prefixo do mod. Regra com nome errado é ignorada.</td></tr>
               </tbody>
             </table>
           </div>
@@ -5310,29 +5310,6 @@ fn param(key: &amp;str, default_value: f32) -&gt; f32 {
             <li><strong>De quem é o tempo:</strong> em blocos, de cada bloco. Em regras de superfície, de cada coluna de solo. Em estruturas e mobs, de cada um deles. Em <code>vox:chunk_mob_spawner</code>, é o tempo entre um nascimento e outro.</li>
             <li><strong>Limite:</strong> até 256 crescimentos por passo, 20 passos por segundo. Um campo enorme com intervalo muito curto cresce mais devagar que o pedido.</li>
           </ul>
-
-          <div class="callout is-amber">
-            <span class="callout-title">Estruturas precisam de um componente</span>
-            <p>A engine só aplica regras a estruturas que têm pelo menos um componente (<code>BLK-79</code>). Este arquivo registra um componente vazio, usado pela árvore da floresta desta página e pela colmeia da página <button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4</button>.</p>
-          </div>
-
-          <div class="code-box">
-            <div class="code-head"><span>mods/meu_mod/ecs/estrutura_viva.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-            <pre>use vox_mod_sdk::{App, Component, Pod, Zeroable, export_mod};
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Component)]
-#[component(name = "meu_mod:estrutura_viva")]
-pub struct LivingStructure {
-    pub generation: u32,
-}
-
-fn init(app: &amp;mut App) {
-    app.register_component::&lt;LivingStructure&gt;();
-}
-
-export_mod!(init);</pre>
-          </div>
         </section>
 
         <section class="section-block">
@@ -5594,16 +5571,16 @@ export_mod!(init);</pre>
     "max_offset_xz": 7,
     "max_offset_y": 16
   },
-  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
-  "random_tickers": {
-    "id": "vox:structure_seed_dispersal",
-    "structure": "meu_mod:arvore_da_floresta",
-    "sapling_block": "meu_mod:muda_floresta",
-    "min_radius": 6,
-    "max_radius": 14,
-    "min_spacing_tag": "arvore",
-    "mean_interval_seconds": 60.0
-  }
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "meu_mod:muda_floresta",
+      "min_radius": 6,
+      "max_radius": 14,
+      "min_spacing_tag": "arvore",
+      "mean_interval_seconds": 60.0
+    }
+  ]
 }</pre>
             </div>
           </div>
@@ -6006,14 +5983,16 @@ export_mod!(init);</pre>
   "tags": ["herbivore", "prey"],
   "base_color_hex": "#E8E2D0",
   "animation_map": { "idle": "idle", "wander": "walk", "graze": "graze", "flee": "flee" },
-  "random_tickers": {
-    "id": "vox:surface_flora_regen",
-    "base_tag": "edible_grass",
-    "flora_block": "meu_mod:trevo",
-    "radius": 3,
-    "max_neighbors_in_radius": 2,
-    "mean_interval_seconds": 1800.0
-  },
+  "random_tickers": [
+    {
+      "ticker": "vox:surface_flora_regen",
+      "base_tag": "edible_grass",
+      "flora_block": "meu_mod:trevo",
+      "radius": 3,
+      "max_neighbors_in_radius": 2,
+      "mean_interval_seconds": 1800.0
+    }
+  ],
   "components": {
     "vox:mob_perception": { "vision_radius": 14.0, "hearing_radius": 7.0, "block_scan_radius": 6, "fov_cos": -1.0, "require_los": 0 },
     "vox:mob_diet": {
@@ -6400,14 +6379,14 @@ export_mod!(init);</pre>
   "anchor_offset": [0, 0, 0],
   "palette": { "T": "core:oak_log", "C": "core:bee_nest" },
   "layers_y": [["T"], ["T"], ["T"], ["C"]],
-  "components": { "meu_mod:estrutura_viva": { "generation": 1 } },
-  "random_tickers": {
-    "id": "vox:structure_ambient_spawn",
-    "structure": "meu_mod:colmeia",
-    "mob_species": "meu_mod:vespa",
-    "max_nearby": 6,
-    "mean_interval_seconds": 20.0
-  }
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "meu_mod:vespa",
+      "max_nearby": 6,
+      "mean_interval_seconds": 20.0
+    }
+  ]
 }</pre>
             </div>
             <div id="av-30" class="code-tab-panel">
