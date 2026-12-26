@@ -7,8 +7,7 @@ int hydrology_region_of(int world_axis, int region_size) {
 }
 
 int hydrology_window_axis(int region_axis, int window_side) {
-    int remainder = region_axis % window_side;
-    return (remainder < 0) ? (remainder + window_side) : remainder;
+    return region_axis - hydrology_region_of(region_axis, window_side) * window_side;
 }
 
 uint find_hydrology_region(HydrologyTableSlot* slots, uint window_side, int region_x, int region_z) {
