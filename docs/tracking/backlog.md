@@ -58,9 +58,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-68 | **Consumo estimado no computador do jogador** | Corrigir a estimativa de GPU e CPU com medições feitas durante o jogo |
-| BLK-73 | **Exportação do Mod Studio perde conteúdo** | Em mod aberto como pasta, `fluids/*.json` não é lido e fica fora do `.vmod` exportado; `random_tickers` de `structures/*.json` é descartado pelo Studio. O `vox-mod` grava os dois |
-| BLK-74 | **Mod Studio não enxerga recursos das dependências** | `core:<textura>` válida aparece como "nao encontrada no mod" (`model.rs`), e arquivos de bloco em lista não abrem |
-| BLK-82 | **Renomear item no Mod Studio deixa o arquivo antigo** | Em mod aberto como pasta, `save_mod_directory` grava o nome novo sem apagar o `.json` antigo, e o item antigo volta ao reabrir. Componentes, sistemas ECS e mobs já apagam o antigo |
 | BLK-85 | **Árvores distantes sem copa** | `is_coarse_opaque_full_cube` recusa blocos transparentes, e as folhas somem do LOD coarse; sobra o tronco. Em implementação |
 | BLK-86 | **Frestas entre o terreno perto e o distante** | Ao chegar de outro lugar, colunas a 6–8 chunks ficam sem desenho nenhum (cor do céu) e não se corrigem com a câmera parada; o chunk da superfície está `cached`. Medido na 0.1.134 em (0, 260, 0) depois de 10 s no pântano. Hipótese: o LOD coarse não volta a cobrir esses chunks |
 
@@ -82,7 +79,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-70 | **Erros estruturados do `vox-pack`** | Trocar o texto de `stderr` por um formato que aponte mod e arquivo |
 | BLK-72 | **Mais ações para mundos salvos** | Renomear, duplicar, exportar e mostrar miniatura no launcher |
 | BLK-83 | **Editor de vegetação no Mod Studio** | Formulário das regras de `vegetation/*.json` e mapa visto de cima com o resultado; hoje o Studio só preserva os arquivos. Em implementação |
-| BLK-84 | **Plantas submersas** | `vegetation_candidates` descarta colunas cobertas por água; permitir algas e corais com faixa de profundidade. Em implementação |
 
 ## Gameplay, ECS e Física
 
@@ -92,6 +88,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | --- | --- | --- |
 | BLK-64 | **Ambientes fechados claros nos níveis sem luz indireta** | Low, Medium e High aplicam a luz ambiente do céu em salas e cavernas sem abertura; reduzir com uma oclusão do céu por voxel ou chunk |
 | BLK-65 | **Granulação da luz indireta reduzida e manchas do Surface Cache** | Em sala fechada com luz indireta, `gi_quality = reduced` mostra granulação e `surface_cache` mostra manchas |
+| BLK-88 | **Ovelhas nascem no fundo do mar** | `mob_pilot_spawner_system` escolhe o chão perto do jogador sem conferir se há água em cima. Visto em (-624, -304) na 0.1.136 |
 
 ### Feature
 

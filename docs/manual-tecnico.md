@@ -757,6 +757,7 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Pipeline**: compilado na thread `vegetation_pipeline`, sem atrasar a abertura; as plantas aparecem quando ele fica pronto. O resultado vai para `cache/pipelines.vkcache`, o cache de todos os pipelines da engine, que evita recompilar na próxima abertura mesmo quando o cache do driver está cheio. Apagar o arquivo é seguro.
 - **Limites**: `64` espécies por bioma, raio e `spacing` até `32`, `group.distance` até `512`, altura do bloco até `8`.
 - **Água**: a distância usa os dados hidrológicos, com precisão de cerca de 2 blocos e alcance de 32.
+- **Profundidade (`water_depth`)**: a CPU filtra as candidatas ao receber a área (`restrict_to_water`), com o nível de `GeneratedWater` coluna a coluna. Nenhuma área é pedida antes de a água da região em volta assentar (`water_settlement`). Planta não sólida colocada em chunk pronto não acorda a simulação de fluidos.
 - **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
 - **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`.
 

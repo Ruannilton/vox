@@ -7,9 +7,11 @@ use crate::voxel_hydrology::{HYDRO_REGION_SIZE, HydrologyTableSlot, hydrology_re
 use crate::voxel_hydrology_stream::{HydroTileMap, HydrologySnapshot, HydrologyStream};
 use crate::voxel_multiblock::MultiblockRegistry;
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate};
+use crate::voxel_water_settlement::GeneratedWater;
 
 pub(crate) const REGION_ENTRY_INVALID: u32 = u32::MAX;
 const CHUNK_HYDROLOGY_REACH: i32 = vox_config::HYDROLOGY_CHUNK_REACH as i32;
+const CHUNK_WATER_REACH: i32 = 4 * CHUNK_SIZE;
 
 type Region = [i32; 2];
 
@@ -39,6 +41,11 @@ pub(crate) struct RegionTileTable {
     entries: *mut HydrologyTableSlot,
     tiles: *mut u8,
     tile_bytes: usize,
+}
+
+pub(crate) struct HydrologyChange {
+    pub(crate) has_new_terrain: bool,
+    pub(crate) has_new_water: bool,
 }
 
 pub(crate) struct WorkerHydrology {
@@ -168,6 +175,17 @@ impl WorkerHydrology {
 
     pub(crate) fn needs_update(&self, camera_chunk: ChunkCoordinate) -> bool {
         self.settled_center != Some(camera_chunk)
+            || self.snapshot_revision != self.stream.revision()
+    }
+
+    pub(crate) fn settled_water(&self) -> GeneratedWater {
+        self.snapshot.settled_water.clone()
+    }
+
+    pub(crate) fn is_water_ready(&self, coordinate: ChunkCoordinate) -> bool {
+        self.is_chunk_ready(coordinate)
+            && regions_near_chunk(coordinate, CHUNK_WATER_REACH)
+                .all(|region| self.snapshot.settled_water.tile(region).is_some())
     }
 
     pub(crate) fn is_chunk_ready(&self, coordinate: ChunkCoordinate) -> bool {
@@ -180,9 +198,10 @@ impl WorkerHydrology {
         timeline: RegionReleaseTimeline,
         registry: &Mutex<MultiblockRegistry>,
         can_retire: impl Fn(Region) -> bool,
-    ) -> bool {
+    ) -> HydrologyChange {
         let revision = self.stream.revision();
-        if revision != self.snapshot_revision {
+        let has_new_water = revision != self.snapshot_revision;
+        if has_new_water {
             self.snapshot = self.stream.snapshot();
             self.snapshot_revision = revision;
         }
@@ -198,7 +217,10 @@ impl WorkerHydrology {
             self.settled_center = Some(camera_chunk);
         }
         if change.added.is_empty() && change.removed.is_empty() {
-            return false;
+            return HydrologyChange {
+                has_new_terrain: false,
+                has_new_water,
+            };
         }
         for region in &change.removed {
             self.ready_tiles.remove(region);
@@ -212,7 +234,10 @@ impl WorkerHydrology {
             .lock()
             .assets
             .replace_hydrology_tiles(self.ready_tiles.clone());
-        !change.added.is_empty()
+        HydrologyChange {
+            has_new_terrain: !change.added.is_empty(),
+            has_new_water,
+        }
     }
 }
 

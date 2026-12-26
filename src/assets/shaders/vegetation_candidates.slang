@@ -145,40 +145,6 @@ uint vegetation_water_kind(HydroTileSample sample) {
     return (sample.packed_flow_meta >> 16u) & 3u;
 }
 
-int vegetation_water_surface(HydroTileSample sample) {
-    return int(sample.packed_heights) >> 16;
-}
-
-bool vegetation_is_submerged(int2 position, int height) {
-    HydroTileSample exact;
-    if (sample_hydrology_tile(position.x, position.y, exact) && vegetation_water_kind(exact) != 0u) {
-        return vegetation_water_surface(exact) > height;
-    }
-    float2 texel = (float2(position) + 0.5) * 0.25 - 0.5;
-    int2 base_texel = int2(floor(texel));
-    float2 blend = frac(texel);
-    float wet_weight = 0.0;
-    float best_weight = 0.0;
-    int surface = 0;
-    for (int offset_z = 0; offset_z <= 1; offset_z++) {
-        for (int offset_x = 0; offset_x <= 1; offset_x++) {
-            HydroTileSample sample;
-            int2 center = (base_texel + int2(offset_x, offset_z)) * 4 + 2;
-            if (!sample_hydrology_tile(center.x, center.y, sample) || vegetation_water_kind(sample) == 0u) {
-                continue;
-            }
-            float weight = ((offset_x == 0) ? (1.0 - blend.x) : blend.x)
-                * ((offset_z == 0) ? (1.0 - blend.y) : blend.y);
-            wet_weight += weight;
-            if (weight > best_weight) {
-                best_weight = weight;
-                surface = vegetation_water_surface(sample);
-            }
-        }
-    }
-    return wet_weight >= 0.55 && surface > height;
-}
-
 float vegetation_water_distance(int2 local_position) {
     if (shared_wet_count == 0u) {
         return VEGETATION_WATER_DISTANCE_LIMIT;
@@ -299,30 +265,28 @@ void vegetation_candidates(uint3 group_id : SV_GroupID, uint3 local_id : SV_Grou
                 float(shared_columns[center_index + VEGETATION_HEIGHT_SIDE] & 0xFFFFu)
                     - float(shared_columns[center_index - VEGETATION_HEIGHT_SIDE] & 0xFFFFu)
             ));
-            if (!vegetation_is_submerged(position, height)) {
-                ColumnSample column;
-                column.height = uint(height);
-                column.biome_index = biome_index;
-                column.raw_height = float(height);
-                column.slope = slope;
-                uint surface_block = worldgen_block_at(
-                    biome_definitions[biome_index],
-                    column,
-                    int3(position.x, height, position.y)
-                );
-                float2 climate = ((vegetation.flags & VEGETATION_FLAG_CLIMATE) != 0u)
-                    ? vegetation_climate(position)
-                    : float2(0.0, 0.0);
-                float water_distance = ((vegetation.flags & VEGETATION_FLAG_WATER) != 0u)
-                    ? vegetation_water_distance(local_position)
-                    : VEGETATION_WATER_DISTANCE_LIMIT;
-                for (uint member = 0u; member < members.y; member++) {
-                    VegetationSiteRule rule = rules[biome_members[members.x + member]];
-                    if (vegetation_accepts(
-                        rule, soil_blocks, seed, position, height, surface_block, slope, climate, water_distance
-                    )) {
-                        candidate_mask[member >> 5u] |= 1u << (member & 31u);
-                    }
+            ColumnSample column;
+            column.height = uint(height);
+            column.biome_index = biome_index;
+            column.raw_height = float(height);
+            column.slope = slope;
+            uint surface_block = worldgen_block_at(
+                biome_definitions[biome_index],
+                column,
+                int3(position.x, height, position.y)
+            );
+            float2 climate = ((vegetation.flags & VEGETATION_FLAG_CLIMATE) != 0u)
+                ? vegetation_climate(position)
+                : float2(0.0, 0.0);
+            float water_distance = ((vegetation.flags & VEGETATION_FLAG_WATER) != 0u)
+                ? vegetation_water_distance(local_position)
+                : VEGETATION_WATER_DISTANCE_LIMIT;
+            for (uint member = 0u; member < members.y; member++) {
+                VegetationSiteRule rule = rules[biome_members[members.x + member]];
+                if (vegetation_accepts(
+                    rule, soil_blocks, seed, position, height, surface_block, slope, climate, water_distance
+                )) {
+                    candidate_mask[member >> 5u] |= 1u << (member & 31u);
                 }
             }
         }

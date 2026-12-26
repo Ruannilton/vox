@@ -119,6 +119,7 @@ impl WfcStructureAsset {
             serialization_mode: StructureSerializationMode::LayersY,
             voxels: vec![None; voxel_count],
             custom_components: Default::default(),
+            other_fields: Default::default(),
         }
     }
 }

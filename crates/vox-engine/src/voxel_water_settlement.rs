@@ -97,16 +97,19 @@ impl GeneratedWater {
     }
 
     pub(crate) fn column_at(&self, world_x: i32, world_z: i32) -> Option<SettledColumn> {
+        self.region_tile(world_x, world_z)
+            .map(|tile| tile.column_at(world_x, world_z))
+    }
+
+    pub(crate) fn region_tile(&self, world_x: i32, world_z: i32) -> Option<&SettledWaterTile> {
         self.tiles
             .get(&hydrology_region_coord(world_x, world_z))
-            .map(|tile| tile.column_at(world_x, world_z))
+            .map(Arc::as_ref)
     }
 
     pub(crate) fn terrain_solid_bits(&self, coord: ChunkCoordinate) -> Option<[u32; 1024]> {
         let origin = coord.map(|axis| axis * CHUNK_SIZE);
-        let tile = self
-            .tiles
-            .get(&hydrology_region_coord(origin[0], origin[2]))?;
+        let tile = self.region_tile(origin[0], origin[2])?;
         let mut solid_bits = [0u32; 1024];
         for local_x in 0..CHUNK_SIZE {
             for local_z in 0..CHUNK_SIZE {
@@ -121,6 +124,11 @@ impl GeneratedWater {
 }
 
 impl SettledColumn {
+    pub(crate) fn water_depth(&self, ground_y: i32) -> f32 {
+        let floor_level = (ground_y + 1) * SETTLED_LEVELS_PER_VOXEL;
+        (self.surface_level - floor_level).max(0) as f32 / SETTLED_LEVELS_PER_VOXEL as f32
+    }
+
     pub(crate) fn mass_at(&self, world_y: i32) -> u16 {
         if world_y <= self.terrain_top {
             return 0;

@@ -9,9 +9,7 @@ use vox_vpack::vmesh::{
 };
 
 use crate::gl_context::OffscreenGlContext;
-use crate::model::{
-    BlockAsset, BlockMeshSpec, MeshAsset, ModProject, StaticStructureAsset, TextureAsset,
-};
+use crate::model::{BlockAsset, BlockMeshSpec, ModProject, StaticStructureAsset, TextureAsset};
 use crate::noise_preview::{BiomeColumnSampler, NoisePreviewParams, build_vpack_biomes};
 use vox_vpack::{
     GraphEvalContext, NOISE_GRAPH_INVALID_ID, NoiseGraphDocument, STRUCTURE_CELL_SIZE,
@@ -419,8 +417,7 @@ impl GlSceneRenderer {
     pub fn render_block_preview(
         &mut self,
         block: &BlockAsset,
-        textures: &BTreeMap<String, TextureAsset>,
-        vmeshes: &BTreeMap<String, MeshAsset>,
+        project: &ModProject,
         camera: &OrbitCamera,
         width: u32,
         height: u32,
@@ -446,7 +443,7 @@ impl GlSceneRenderer {
 
         match &block.mesh {
             BlockMeshSpec::Vmesh(path) => {
-                if let Some(asset) = vmeshes.get(path)
+                if let Some(asset) = project.find_mesh(path)
                     && let Ok(parsed) = parse_vmesh(&asset.raw_bytes)
                 {
                     let preview = vmesh_lod0_preview_vertices(&parsed);
@@ -456,15 +453,15 @@ impl GlSceneRenderer {
             }
             BlockMeshSpec::BuiltinCube => {
                 let preview = builtin_cube_preview_vertices();
-                self.draw_textured_faces(&preview, block, textures, mvp);
+                self.draw_textured_faces(&preview, block, project, mvp);
             }
             BlockMeshSpec::BuiltinInsetCube { inset } => {
                 let preview = builtin_inset_cube_preview_vertices(*inset);
-                self.draw_textured_faces(&preview, block, textures, mvp);
+                self.draw_textured_faces(&preview, block, project, mvp);
             }
             BlockMeshSpec::BuiltinCross => {
                 let preview = builtin_cross_preview_vertices();
-                let tex = textures.get(block.texture.primary_name());
+                let tex = project.find_texture(block.texture.primary_name());
                 let verts = to_gl_vertices(&preview);
                 self.draw_mesh(&verts, mvp, tex, block.emission);
             }
@@ -705,7 +702,7 @@ impl GlSceneRenderer {
         for (tex_name_opt, verts) in &self.structure_mesh_cache.batches {
             let tex_asset = tex_name_opt
                 .as_deref()
-                .and_then(|name| project.textures.get(name));
+                .and_then(|name| project.find_texture(name));
             self.draw_mesh(verts, mvp, tex_asset, [0.0, 0.0, 0.0]);
         }
 
@@ -1063,7 +1060,7 @@ impl GlSceneRenderer {
         &self,
         preview: &[PreviewVertex],
         block: &BlockAsset,
-        textures: &BTreeMap<String, TextureAsset>,
+        project: &ModProject,
         mvp: Mat4,
     ) {
         let face_names = block.texture.face_textures();
@@ -1081,7 +1078,7 @@ impl GlSceneRenderer {
             if face_verts.is_empty() {
                 continue;
             }
-            let tex = textures.get(face_names[face as usize]);
+            let tex = project.find_texture(face_names[face as usize]);
             self.draw_mesh(&face_verts, mvp, tex, block.emission);
         }
     }
@@ -1283,7 +1280,7 @@ fn build_structure_textured_batches(
 
                 if let Some(block) = block_opt
                     && let BlockMeshSpec::Vmesh(path) = &block.mesh
-                    && let Some(mesh_asset) = project.vmeshes.get(path)
+                    && let Some(mesh_asset) = project.find_mesh(path)
                     && let Ok(parsed) = parse_vmesh(&mesh_asset.raw_bytes)
                 {
                     let entry = batches.entry(None).or_default();
@@ -1314,7 +1311,7 @@ fn build_structure_textured_batches(
                     }
                     let tex_key = face_textures.and_then(|ft| {
                         let name = ft[face_idx];
-                        if project.textures.contains_key(name) {
+                        if project.find_texture(name).is_some() {
                             Some(name.to_string())
                         } else {
                             None
@@ -1761,14 +1758,7 @@ mod tests {
         let mut renderer = GlSceneRenderer::create(128, 128).expect("criar GlSceneRenderer");
         let block_cam = OrbitCamera::for_block();
         let block_pixels = renderer
-            .render_block_preview(
-                &project.blocks[0],
-                &project.textures,
-                &project.vmeshes,
-                &block_cam,
-                128,
-                128,
-            )
+            .render_block_preview(&project.blocks[0], &project, &block_cam, 128, 128)
             .expect("render bloco");
         assert_eq!(block_pixels.len(), 128 * 128 * 4);
 

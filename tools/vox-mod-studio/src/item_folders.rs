@@ -229,7 +229,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("vox_studio_folders_{}", std::process::id()));
         let archive = root.join("pastas.vmod");
-        crate::io::save_mod_directory(&project, &root).expect("salvar pasta do mod");
+        crate::io::save_mod_directory(&mut project, &root).expect("salvar pasta do mod");
         crate::io::export_vmod_file(&project, &archive).expect("exportar vmod");
         let reloaded = [
             crate::io::load_mod_directory(&root).expect("abrir pasta do mod"),

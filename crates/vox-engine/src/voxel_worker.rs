@@ -308,9 +308,22 @@ fn worker_service_frame(
     service_hydrology(shared, handles, state, camera_chunk);
 
     if let Some(vegetation) = &mut state.vegetation {
-        vegetation.update(&shared.multiblock, camera_chunk, |coordinate| {
-            is_terrain_ready(state.hydrology.as_ref(), coordinate)
-        });
+        let settled_water = state
+            .hydrology
+            .as_ref()
+            .map(WorkerHydrology::settled_water)
+            .unwrap_or_default();
+        vegetation.update(
+            &shared.multiblock,
+            camera_chunk,
+            &settled_water,
+            |coordinate| {
+                state
+                    .hydrology
+                    .as_ref()
+                    .is_none_or(|hydrology| hydrology.is_water_ready(coordinate))
+            },
+        );
         for coordinate in vegetation.take_dirty_coarse() {
             state.coarse_lod.mark_dirty(coordinate);
         }
@@ -760,7 +773,7 @@ fn service_hydrology(
         next_release_value: completed_graphics.max(requested_frame)
             + u64::from(state.config.frames_in_flight),
     };
-    let has_new_terrain = hydrology.update(camera_chunk, timeline, &shared.multiblock, |region| {
+    let change = hydrology.update(camera_chunk, timeline, &shared.multiblock, |region| {
         is_streamed
             && !state.coarse_lod.reads_region(region)
             && !state
@@ -773,12 +786,14 @@ fn service_hydrology(
                 .flat_map(|batch| &batch.tasks)
                 .any(|task| chunk_reads_region(task.coordinate, region))
     });
-    if has_new_terrain {
+    if change.has_new_terrain {
         state.streaming_cursor.position = 0;
         state.coarse_lod.restart_streaming();
-        if let Some(vegetation) = &mut state.vegetation {
-            vegetation.restart();
-        }
+    }
+    if (change.has_new_terrain || change.has_new_water)
+        && let Some(vegetation) = &mut state.vegetation
+    {
+        vegetation.restart();
     }
 }
 
@@ -1663,15 +1678,20 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     {
         let mut mirror = shared.mirror.write();
         for (chunk, world_voxel, block_id) in staged_vegetation {
+            let was_solid = mirror
+                .voxel_get(world_voxel)
+                .is_some_and(|sample| sample.solid);
             mirror.journal_apply(chunk, world_voxel, block_id, &shared.solid_table);
             let is_solid = shared
                 .solid_table
                 .get(block_id as usize)
                 .copied()
                 .unwrap_or(false);
-            shared
-                .fluid_bridge
-                .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+            if is_solid != was_solid {
+                shared
+                    .fluid_bridge
+                    .enqueue_voxel_edit(chunk, world_voxel, is_solid);
+            }
         }
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
