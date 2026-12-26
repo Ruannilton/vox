@@ -14,7 +14,9 @@ use vox_mod_abi::{
 use crate::ecs::{PlayerTag, Transform};
 use crate::spatial_index::SpatialEntityGrid;
 use crate::stateful_voxel::StructureInstance;
-use crate::tick_schedule::SimulationClock;
+use crate::tick_schedule::{
+    SimulationClock, TICK_PERIOD_FAST, TICKS_PER_SECOND, period_elapsed_since_last_run,
+};
 use crate::voxel_engine::chunk_coordinate_from_world;
 use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorManager, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
@@ -26,7 +28,6 @@ pub const DEFAULT_TICKER_RADIUS_CHUNKS: u16 = 6;
 pub const DEFAULT_VOXEL_SAMPLES_PER_CHUNK: u16 = 3;
 pub const DEFAULT_SURFACE_SAMPLES_PER_CHUNK: u16 = 2;
 const SURFACE_DOMAIN_SIZE: u32 = (CHUNK_SIZE * CHUNK_SIZE) as u32;
-const TICKS_PER_SECOND: f32 = 60.0;
 
 #[derive(Resource, Debug)]
 pub struct ChunkTickerRegistry {
@@ -39,7 +40,7 @@ pub struct ChunkTickerRegistry {
     mob_wildcard: bool,
     structure_wildcard: bool,
     chunk_wildcard: bool,
-    round_robin_cursor: usize,
+    ticker_cursors: Vec<usize>,
     last_chunk_tick: HashMap<ChunkCoordinate, u64>,
     pending_catchup: Vec<(ChunkCoordinate, u32)>,
     last_router_sync_len: usize,
@@ -60,7 +61,7 @@ impl Default for ChunkTickerRegistry {
             mob_wildcard: false,
             structure_wildcard: false,
             chunk_wildcard: false,
-            round_robin_cursor: 0,
+            ticker_cursors: Vec::new(),
             last_chunk_tick: HashMap::new(),
             pending_catchup: Vec::new(),
             last_router_sync_len: usize::MAX,
@@ -173,10 +174,37 @@ impl ChunkTickerRegistry {
             return;
         }
         self.tickers.push(desc);
+        self.ticker_cursors.push(0);
     }
 
     pub fn tickers(&self) -> &[ChunkTickerDesc] {
         &self.tickers
+    }
+
+    fn take_due_tickers(
+        &mut self,
+        tick: u64,
+        chunk_count: usize,
+        visit_count: usize,
+    ) -> Vec<(ChunkTickerDesc, usize)> {
+        self.tickers
+            .iter()
+            .zip(self.ticker_cursors.iter_mut())
+            .filter(|(desc, _)| {
+                period_elapsed_since_last_run(tick, u64::from(desc.period_ticks), TICK_PERIOD_FAST)
+            })
+            .map(|(desc, cursor)| {
+                let start_cursor = *cursor % chunk_count;
+                *cursor = (start_cursor + visit_count) % chunk_count;
+                let run_interval = u64::from(desc.period_ticks).max(TICK_PERIOD_FAST);
+                let revisit_ticks = run_interval * chunk_count as u64 / visit_count as u64;
+                let due_ticker = ChunkTickerDesc {
+                    period_ticks: revisit_ticks as u32,
+                    ..*desc
+                };
+                (due_ticker, start_cursor)
+            })
+            .collect()
     }
 
     pub fn add_block_interest(&mut self, block_id: u32) {
@@ -412,7 +440,6 @@ pub(crate) fn chunk_ticker_step_system(
     let chunk_handle = bus.handle_by_name(MESSAGE_RANDOM_CHUNK_TICK);
 
     let mut emitted_total = 0usize;
-    let tickers: Vec<ChunkTickerDesc> = registry.tickers.clone();
     let world_seed = frame_ctx.world_seed;
     let tick = clock.tick;
 
@@ -432,8 +459,7 @@ pub(crate) fn chunk_ticker_step_system(
         if !candidate_chunks.is_empty() {
             let chunk_count = candidate_chunks.len();
             let visit_count = chunk_count.min(MAX_TICKER_CHUNKS_PER_TICK);
-            let start_cursor = registry.round_robin_cursor % chunk_count;
-            registry.round_robin_cursor = (start_cursor + visit_count) % chunk_count;
+            let due_tickers = registry.take_due_tickers(tick, chunk_count, visit_count);
 
             let mut structures_by_chunk: HashMap<ChunkCoordinate, Vec<(bevy_ecs::prelude::Entity, StructureInstance)>> =
                 HashMap::new();
@@ -453,35 +479,30 @@ pub(crate) fn chunk_ticker_step_system(
                 if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
                     break;
                 }
-                let coord = candidate_chunks[(start_cursor + offset) % chunk_count];
-                let dx = coord[0] - player_chunk[0];
-                let dy = coord[1] - player_chunk[1];
-                let dz = coord[2] - player_chunk[2];
-                let dist_sq = (dx * dx + dy * dy + dz * dz) as u32;
-                let elapsed = catchup_chunks
-                    .iter()
-                    .find(|(c, _)| *c == coord)
-                    .map_or(1u32, |(_, e)| *e);
-                let is_catchup = elapsed > 1;
-                let chunk_is_empty = is_chunk_all_air(&mirror, coord);
-
-                for desc in &tickers {
+                for (desc, start_cursor) in &due_tickers {
                     if emitted_total >= MAX_RANDOM_TICK_EVENTS_PER_TICK {
                         break;
                     }
-                    if tick == 0 || tick % (desc.period_ticks.max(1) as u64) != 0 {
-                        continue;
-                    }
+                    let coord = candidate_chunks[(start_cursor + offset) % chunk_count];
+                    let dx = coord[0] - player_chunk[0];
+                    let dy = coord[1] - player_chunk[1];
+                    let dz = coord[2] - player_chunk[2];
+                    let dist_sq = (dx * dx + dy * dy + dz * dz) as u32;
                     let radius = desc.radius_chunks as u32;
                     if dist_sq > radius * radius {
                         continue;
                     }
+                    let elapsed = catchup_chunks
+                        .iter()
+                        .find(|(c, _)| *c == coord)
+                        .map_or(1u32, |(_, e)| *e);
+                    let is_catchup = elapsed > 1;
                     if is_catchup && desc.catchup_policy == TICKER_CATCHUP_REALTIME_ONLY {
                         continue;
                     }
 
                     match desc.domain {
-                        TICKER_DOMAIN_VOXEL_3D if !chunk_is_empty => {
+                        TICKER_DOMAIN_VOXEL_3D if !is_chunk_all_air(&mirror, coord) => {
                             let Some(handle) = voxel_handle else {
                                 continue;
                             };
@@ -533,7 +554,7 @@ pub(crate) fn chunk_ticker_step_system(
                                 emitted_total += 1;
                             }
                         }
-                        TICKER_DOMAIN_SURFACE if !chunk_is_empty => {
+                        TICKER_DOMAIN_SURFACE if !is_chunk_all_air(&mirror, coord) => {
                             let Some(handle) = surface_handle else {
                                 continue;
                             };
@@ -729,12 +750,13 @@ fn sample_unit(seed: u64) -> f32 {
 mod tests {
     use std::sync::Arc;
 
-    use bevy_ecs::prelude::{Schedule, World};
+    use bevy_ecs::prelude::{IntoScheduleConfigs, Schedule, World};
     use glam::Vec3;
     use parking_lot::RwLock;
 
     use super::*;
     use crate::spatial_index::SpatialEntityEntry;
+    use crate::tick_schedule::{FixedTickSet, configure_fixed_tick_sets};
 
     #[test]
     fn chunk_ticker_filters_early_and_emits_across_domains() {
@@ -803,5 +825,193 @@ mod tests {
         let seed_a = deterministic_sample_seed(42, 30, [0, 0, 0], 99, 0);
         let seed_b = deterministic_sample_seed(42, 30, [0, 0, 0], 99, 0);
         assert_eq!(seed_a, seed_b);
+    }
+    #[test]
+    fn default_clocks_fire_in_the_fixed_schedule_at_their_period() {
+        let counts = count_events_per_ticker(1, 600, &[]);
+        assert_eq!(counts.tick_runs("vox:default_voxel_3d"), 200);
+        assert_eq!(counts.tick_runs("vox:default_surface"), 200);
+        assert_eq!(counts.tick_runs("vox:default_mob"), 60);
+        assert_eq!(counts.tick_runs("vox:default_structure"), 20);
+        assert_eq!(counts.tick_runs("vox:default_chunk"), 20);
+    }
+
+    #[test]
+    fn custom_periods_fire_at_their_own_rate() {
+        let periods = [1u16, 2, 7, 20, 60];
+        let counts = count_events_per_ticker(1, 4200, &periods);
+        for (period, expected) in periods.into_iter().zip([1400u32, 1400, 600, 210, 70]) {
+            assert_eq!(counts.tick_runs(&format!("test:period_{period}")), expected);
+        }
+    }
+
+    #[test]
+    fn slow_clocks_visit_every_loaded_chunk() {
+        for chunk_count in [64usize, 160, 320] {
+            let ticks = 30 * chunk_count.div_ceil(MAX_TICKER_CHUNKS_PER_TICK) as u64;
+            let counts = count_events_per_ticker(chunk_count, ticks, &[]);
+            assert_eq!(counts.chunks("vox:default_structure").len(), chunk_count);
+        }
+    }
+
+    #[test]
+    fn mean_interval_accounts_for_the_time_between_visits() {
+        for chunk_count in [32usize, 128] {
+            let mut registry = ChunkTickerRegistry::default();
+            registry.register_ticker(ChunkTickerDesc {
+                ticker_id_hash: 7,
+                domain: TICKER_DOMAIN_CHUNK,
+                samples_per_chunk: 1,
+                period_ticks: 10,
+                mean_interval_seconds: 60.0,
+                ..Default::default()
+            });
+            let due = registry.take_due_tickers(30, chunk_count, 32);
+            let (desc, _) = due.iter().find(|(desc, _)| desc.ticker_id_hash == 7).unwrap();
+            let seconds_between_visits = 10.0 * (chunk_count as f32 / 32.0) / TICKS_PER_SECOND;
+            let mean_seconds = seconds_between_visits / compute_sample_probability(desc, 1, 1);
+            assert!((mean_seconds / 60.0 - 1.0).abs() < 0.02, "{mean_seconds}");
+        }
+    }
+
+    #[derive(Default)]
+    struct TickerEventCounts {
+        ticks_by_ticker: HashMap<u64, std::collections::HashSet<u64>>,
+        chunks_by_ticker: HashMap<u64, std::collections::HashSet<ChunkCoordinate>>,
+    }
+
+    impl TickerEventCounts {
+        fn tick_runs(&self, ticker_name: &str) -> u32 {
+            self.ticks_by_ticker
+                .get(&fnv1a_64_hash(ticker_name.as_bytes()))
+                .map_or(0, |ticks| ticks.len() as u32)
+        }
+
+        fn chunks(&self, ticker_name: &str) -> Vec<ChunkCoordinate> {
+            self.chunks_by_ticker
+                .get(&fnv1a_64_hash(ticker_name.as_bytes()))
+                .map_or_else(Vec::new, |chunks| chunks.iter().copied().collect())
+        }
+
+        fn record(&mut self, ticker_id_hash: u64, tick: u64, chunk: ChunkCoordinate) {
+            self.ticks_by_ticker.entry(ticker_id_hash).or_default().insert(tick);
+            self.chunks_by_ticker.entry(ticker_id_hash).or_default().insert(chunk);
+        }
+    }
+
+    fn count_events_per_ticker(
+        chunk_count: usize,
+        ticks: u64,
+        chunk_ticker_periods: &[u16],
+    ) -> TickerEventCounts {
+        let mut world = World::new();
+        world.insert_resource(SimulationClock::default());
+        world.insert_resource(WasmFrameContext { world_seed: 1337, ..Default::default() });
+        world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(EventRouter::default());
+
+        let solid_table = [false, true, true];
+        let mirror = Arc::new(RwLock::new(MirrorManager::new(chunk_count as u32, 2)));
+        let mut grid = SpatialEntityGrid::default();
+        let mut mirror_guard = mirror.write();
+        for index in 0..chunk_count {
+            let coord = [index as i32 % 8, index as i32 / 64, index as i32 / 8 % 8];
+            let page = mirror_guard.acquire_page(coord).unwrap();
+            mirror_guard.fill_empty(page, &solid_table);
+            let origin = coord.map(|axis| axis * CHUNK_SIZE);
+            for (x, z) in (0..CHUNK_SIZE).flat_map(|x| (0..CHUNK_SIZE).map(move |z| (x, z))) {
+                let layers = if chunk_count == 1 { CHUNK_SIZE } else { 1 };
+                for y in 0..layers {
+                    mirror_guard.journal_apply(
+                        coord,
+                        [origin[0] + x, origin[1] + y, origin[2] + z],
+                        2,
+                        &solid_table,
+                    );
+                }
+            }
+            let mob = world.spawn_empty().id();
+            grid.insert(SpatialEntityEntry {
+                entity: mob,
+                position: Vec3::new(origin[0] as f32, origin[1] as f32, origin[2] as f32),
+                species_id: Some(3),
+                is_player: false,
+            });
+            world.spawn(StructureInstance { structure_id: 4, anchor: origin, ..Default::default() });
+        }
+        drop(mirror_guard);
+        world.insert_resource(MirrorHandle(mirror));
+        world.insert_resource(grid);
+
+        let mut registry = ChunkTickerRegistry::default();
+        for ticker in &mut registry.tickers {
+            ticker.radius_chunks = 64;
+        }
+        for &period in chunk_ticker_periods {
+            registry.register_ticker(ChunkTickerDesc {
+                ticker_id_hash: fnv1a_64_hash(format!("test:period_{period}").as_bytes()),
+                domain: TICKER_DOMAIN_CHUNK,
+                radius_chunks: 64,
+                samples_per_chunk: 1,
+                period_ticks: u32::from(period),
+                raw_probability: 1.0,
+                max_events_per_tick: 64,
+                ..Default::default()
+            });
+        }
+        registry.add_block_interest(2);
+        registry.add_mob_interest(3);
+        registry.add_structure_interest(4);
+        registry.set_chunk_interest(true);
+        registry.last_router_sync_len = 0;
+        world.insert_resource(registry);
+
+        let mut schedule = Schedule::default();
+        configure_fixed_tick_sets(&mut schedule);
+        schedule.add_systems(chunk_ticker_step_system.in_set(FixedTickSet::Fast));
+
+        let mut counts = TickerEventCounts::default();
+        for _ in 0..ticks {
+            world.resource_mut::<SimulationClock>().advance_tick();
+            schedule.run(&mut world);
+            let tick = world.resource::<SimulationClock>().tick;
+            let mut bus = world.resource_mut::<DynamicMessageBus>();
+            collect_ticker_events(&bus, tick, &mut counts);
+            bus.rotate_frame();
+        }
+        counts
+    }
+
+    fn collect_ticker_events(bus: &DynamicMessageBus, tick: u64, counts: &mut TickerEventCounts) {
+        let voxel_chunk = |x: i32, y: i32, z: i32| [x, y, z].map(|axis| axis.div_euclid(CHUNK_SIZE));
+        for payload in payloads(bus, MESSAGE_RANDOM_VOXEL_TICK) {
+            let msg: RandomVoxelTickMessage = bytemuck::pod_read_unaligned(payload);
+            counts.record(msg.ticker_id_hash, tick, voxel_chunk(msg.x, msg.y, msg.z));
+        }
+        for payload in payloads(bus, MESSAGE_RANDOM_SURFACE_TICK) {
+            let msg: RandomSurfaceTickMessage = bytemuck::pod_read_unaligned(payload);
+            counts.record(msg.ticker_id_hash, tick, voxel_chunk(msg.x, msg.y, msg.z));
+        }
+        for payload in payloads(bus, MESSAGE_RANDOM_MOB_TICK) {
+            let msg: RandomMobTickMessage = bytemuck::pod_read_unaligned(payload);
+            counts.record(msg.ticker_id_hash, tick, [msg.chunk_x, msg.chunk_y, msg.chunk_z]);
+        }
+        for payload in payloads(bus, MESSAGE_RANDOM_STRUCTURE_TICK) {
+            let msg: RandomStructureTickMessage = bytemuck::pod_read_unaligned(payload);
+            let chunk = voxel_chunk(msg.anchor_x, msg.anchor_y, msg.anchor_z);
+            counts.record(msg.ticker_id_hash, tick, chunk);
+        }
+        for payload in payloads(bus, MESSAGE_RANDOM_CHUNK_TICK) {
+            let msg: RandomChunkTickMessage = bytemuck::pod_read_unaligned(payload);
+            counts.record(msg.ticker_id_hash, tick, [msg.chunk_x, msg.chunk_y, msg.chunk_z]);
+        }
+    }
+
+    fn payloads<'bus>(
+        bus: &'bus DynamicMessageBus,
+        message_name: &str,
+    ) -> Vec<&'bus [u8]> {
+        let handle = bus.handle_by_name(message_name).unwrap();
+        bus.iter_current_for_handle(handle)
     }
 }

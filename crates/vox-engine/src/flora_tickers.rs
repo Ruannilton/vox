@@ -1,14 +1,11 @@
 use std::collections::HashMap;
 
-use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, Resource, With};
 use glam::Vec3;
 use serde_json::Value;
 use vox_mod_abi::{
     ChunkTickerDesc, EDIT_CAUSE_GROWTH, EDIT_CAUSE_SPREAD, EDIT_CAUSE_TICKER,
-    MESSAGE_RANDOM_CHUNK_TICK, MESSAGE_RANDOM_MOB_TICK, MESSAGE_RANDOM_STRUCTURE_TICK,
-    MESSAGE_RANDOM_SURFACE_TICK, MESSAGE_RANDOM_VOXEL_TICK, RandomChunkTickMessage,
-    RandomMobTickMessage, RandomStructureTickMessage, RandomSurfaceTickMessage,
-    RandomVoxelTickMessage, TICKER_CATCHUP_ANALYTICAL, TICKER_CATCHUP_BURST,
+    TICKER_CATCHUP_ANALYTICAL, TICKER_CATCHUP_BURST,
     TICKER_CATCHUP_REALTIME_ONLY, TICKER_DIST_DISTANCE_FALLOFF, TICKER_DIST_ROUND_ROBIN,
     TICKER_DIST_UNIFORM, TICKER_DOMAIN_CHUNK, TICKER_DOMAIN_MOB, TICKER_DOMAIN_STRUCTURE,
     TICKER_DOMAIN_SURFACE, TICKER_DOMAIN_VOXEL_3D, TICKER_SCALE_PER_CHUNK,
@@ -16,23 +13,33 @@ use vox_mod_abi::{
 };
 
 use crate::chunk_ticker::ChunkTickerRegistry;
-use crate::ecs::{PendingStructureSpawn, PendingWorldCommands, Transform};
+use crate::ecs::{PendingStructureSpawn, PendingWorldCommands, PlayerTag, Transform};
+use crate::growth_clock::{
+    GrowthClock, GrowthFiring, GrowthMoment, GrowthRules, GrowthTarget, SurfaceGrowthRule,
+    chunk_in_growth_radius, chunk_seed, hash_mix, should_fire,
+};
 use crate::mob::{
     MobSpeciesCatalog, MobSpeciesId, MobVitals, spawn_mob_with_commands,
 };
 use crate::stateful_voxel::StructureInstance;
-use crate::tick_schedule::SimulationClock;
+use crate::tick_schedule::{
+    SimulationClock, TICK_PERIOD_FAST, TICK_PERIOD_SLOW, period_elapsed_since_last_run,
+};
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_mirror::MirrorManager;
+use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_mirror::{MirrorManager, MirrorPageState};
 use crate::voxel_multiblock::{BudgetedBfsQueue, MAX_BFS_EXPANSIONS_PER_TICK};
-use crate::voxel_types::{CHUNK_SIZE, NEIGHBOR_OFFSETS};
+use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate, NEIGHBOR_OFFSETS};
 use crate::wasm_ecs_runtime::{
-    BlockTagLookup, DynamicMessageBus, MirrorHandle, MobTagLookup, StructureTagLookup,
+    BlockTagLookup, MirrorHandle, MobTagLookup, StructureTagLookup, WasmFrameContext,
 };
 use crate::world_conditions::{WorldConditionCatalog, parse_world_condition_json};
 
 const LEAF_DECAY_BFS_TAG: u64 = 0x4C45_4146_4445_4341;
-const TICKS_PER_SECOND: f32 = 60.0;
+const STRUCTURE_RULE_PERIOD_TICKS: u64 = 30;
+const MOB_RULE_PERIOD_TICKS: u64 = 30;
+const CHUNK_SPAWN_ATTEMPTS: u64 = 16;
+const TOP_LAYER_HEIGHT: u16 = CHUNK_SIZE as u16 - 1;
 const DEFAULT_MAX_NEIGHBORS_IN_RADIUS: u32 = 4;
 const MAX_SPREAD_RADIUS: i32 = 3;
 const MAX_LEAF_DECAY_DISTANCE: i32 = 7;
@@ -150,6 +157,8 @@ pub struct NativeTickerCatalog {
     mob_rules: Vec<MobTickerRule>,
     chunk_spawners: Vec<ChunkMobSpawnerRule>,
     custom_ticker_descs: Vec<ChunkTickerDesc>,
+    growth_clock: GrowthClock,
+    growth_rules: Option<GrowthRules>,
 }
 
 impl NativeTickerCatalog {
@@ -526,10 +535,12 @@ impl NativeTickerCatalog {
     }
 
     pub fn add_voxel_rule(&mut self, rule: VoxelTickerRule) {
+        self.growth_rules = None;
         self.voxel_rules.entry(rule.block_id).or_default().push(rule);
     }
 
     pub fn add_surface_rule(&mut self, rule: SurfaceTickerRule) {
+        self.growth_rules = None;
         self.surface_rules.push(rule);
     }
 
@@ -549,28 +560,43 @@ impl NativeTickerCatalog {
     }
 
     pub fn register_interest(&self, registry: &mut ChunkTickerRegistry) {
-        for &block_id in self.voxel_rules.keys() {
-            registry.add_block_interest(block_id);
-        }
-        for rule in &self.surface_rules {
-            for &block_id in &rule.base_block_ids {
-                registry.add_block_interest(block_id);
-            }
-        }
-        for &structure_id in self.structure_rules.keys() {
-            registry.add_structure_interest(structure_id);
-        }
-        for rule in &self.mob_rules {
-            if let Some(species_id) = rule.species_id {
-                registry.add_mob_interest(species_id);
-            }
-        }
-        if !self.chunk_spawners.is_empty() {
-            registry.set_chunk_interest(true);
-        }
         for &desc in &self.custom_ticker_descs {
             registry.register_ticker(desc);
         }
+    }
+
+    fn collect_growth_firings(
+        &mut self,
+        mirror: &MirrorManager,
+        block_tags: &HashMap<u64, Vec<u32>>,
+        moment: GrowthMoment,
+    ) -> Vec<GrowthFiring> {
+        let rules = self.growth_rules.get_or_insert_with(|| GrowthRules {
+            voxel_means_by_block: self
+                .voxel_rules
+                .iter()
+                .map(|(&block_id, rules)| {
+                    let means = rules.iter().map(|rule| rule.mean_interval_seconds).collect();
+                    (block_id, means)
+                })
+                .collect(),
+            surface_rules: self
+                .surface_rules
+                .iter()
+                .map(|rule| {
+                    let tagged = block_tags.get(&rule.base_tag_hash).into_iter().flatten();
+                    let mut base_block_ids: Vec<u32> =
+                        rule.base_block_ids.iter().chain(tagged).copied().collect();
+                    base_block_ids.sort_unstable();
+                    base_block_ids.dedup();
+                    SurfaceGrowthRule {
+                        base_block_ids,
+                        mean_interval_seconds: rule.mean_interval_seconds,
+                    }
+                })
+                .collect(),
+        });
+        self.growth_clock.advance(mirror, rules, moment)
     }
 }
 
@@ -578,17 +604,18 @@ impl NativeTickerCatalog {
 pub(crate) fn flora_ticker_apply_system(
     mut commands: Commands,
     clock: Res<SimulationClock>,
-    catalog: Res<NativeTickerCatalog>,
+    mut catalog: ResMut<NativeTickerCatalog>,
     conditions: Res<WorldConditionCatalog>,
     mob_catalog: Res<MobSpeciesCatalog>,
-    bus: Res<DynamicMessageBus>,
+    frame_ctx: Option<Res<WasmFrameContext>>,
     mirror_handle: Option<Res<MirrorHandle>>,
     block_tags: Option<Res<BlockTagLookup>>,
     mob_tags: Option<Res<MobTagLookup>>,
     structure_tags: Option<Res<StructureTagLookup>>,
     mut bfs_queue: ResMut<BudgetedBfsQueue>,
     mut pending_world: ResMut<PendingWorldCommands>,
-    structure_query: Query<&StructureInstance>,
+    players: Query<&Transform, With<PlayerTag>>,
+    structure_query: Query<(Entity, &StructureInstance)>,
     mut mob_query: Query<(Entity, &MobSpeciesId, &Transform, &mut MobVitals)>,
 ) {
     let _zone = vox_tracy::zone_span("flora_ticker_apply");
@@ -607,82 +634,65 @@ pub(crate) fn flora_ticker_apply_system(
         }
     }
 
-    if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK) {
-        for payload in bus.iter_current_for_handle(handle) {
-            if payload.len() != std::mem::size_of::<RandomVoxelTickMessage>() {
-                continue;
-            }
-            let msg: RandomVoxelTickMessage = bytemuck::pod_read_unaligned(payload);
-            let Some(rules) = catalog.voxel_rules.get(&msg.block_id) else {
-                continue;
-            };
-            let coord = [msg.x, msg.y, msg.z];
-            for (rule_index, rule) in rules.iter().enumerate() {
-                if !should_fire(msg.rng_seed, rule_index as u64, msg.elapsed_ticks, rule.mean_interval_seconds) {
-                    continue;
-                }
-                apply_voxel_rule(
-                    rule,
-                    coord,
-                    msg.block_id,
-                    msg.rng_seed,
-                    &mirror,
-                    &conditions,
-                    block_tags_map,
-                    &mut bfs_queue,
-                    &mut pending_world,
-                );
-            }
+    let moment = GrowthMoment {
+        world_seed: frame_ctx.as_ref().map_or(0, |context| context.world_seed),
+        tick: clock.tick,
+        player_chunk: players.iter().next().map_or([0, 0, 0], |transform| {
+            chunk_coordinate_from_world(transform.position.to_array())
+        }),
+    };
+    let period_elapsed =
+        |period: u64| period_elapsed_since_last_run(clock.tick, period, TICK_PERIOD_FAST);
+
+    for firing in catalog.collect_growth_firings(&mirror, block_tags_map, moment) {
+        match firing.target {
+            GrowthTarget::Voxel { block_id } => apply_voxel_rule(
+                &catalog.voxel_rules[&block_id][firing.rule_index],
+                firing.world_voxel,
+                block_id,
+                firing.rng_seed,
+                &mirror,
+                &conditions,
+                block_tags_map,
+                &mut bfs_queue,
+                &mut pending_world,
+            ),
+            GrowthTarget::Surface { .. } => apply_surface_rule(
+                &catalog.surface_rules[firing.rule_index],
+                firing.world_voxel,
+                firing.rng_seed,
+                &mirror,
+                &mut pending_world,
+            ),
         }
     }
 
-    if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_SURFACE_TICK)
-        && !catalog.surface_rules.is_empty()
-    {
-        for payload in bus.iter_current_for_handle(handle) {
-            if payload.len() != std::mem::size_of::<RandomSurfaceTickMessage>() {
-                continue;
-            }
-            let msg: RandomSurfaceTickMessage = bytemuck::pod_read_unaligned(payload);
-            let coord = [msg.x, msg.y, msg.z];
-            for (rule_index, rule) in catalog.surface_rules.iter().enumerate() {
-                let matches_base = rule.base_block_ids.binary_search(&msg.block_id).is_ok()
-                    || block_tags_map
-                        .get(&rule.base_tag_hash)
-                        .is_some_and(|list| list.binary_search(&msg.block_id).is_ok());
-                if !matches_base {
-                    continue;
-                }
-                if !should_fire(msg.rng_seed, rule_index as u64, msg.elapsed_ticks, rule.mean_interval_seconds) {
-                    continue;
-                }
-                apply_surface_rule(rule, coord, msg.rng_seed, &mirror, &mut pending_world);
-            }
-        }
-    }
-
-    if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_STRUCTURE_TICK)
-        && !catalog.structure_rules.is_empty()
-    {
-        let existing_structures: Vec<StructureInstance> = structure_query.iter().copied().collect();
+    if !catalog.structure_rules.is_empty() && period_elapsed(STRUCTURE_RULE_PERIOD_TICKS) {
+        let existing_structures: Vec<StructureInstance> =
+            structure_query.iter().map(|(_, instance)| *instance).collect();
         let active_mob_count = mob_query.iter().count();
-        for payload in bus.iter_current_for_handle(handle) {
-            if payload.len() != std::mem::size_of::<RandomStructureTickMessage>() {
-                continue;
-            }
-            let msg: RandomStructureTickMessage = bytemuck::pod_read_unaligned(payload);
-            let Some(rules) = catalog.structure_rules.get(&msg.structure_id) else {
+        for (entity, instance) in &structure_query {
+            let chunk = chunk_coordinate_from_world(instance.anchor.map(|axis| axis as f32));
+            let Some(rules) = catalog.structure_rules.get(&instance.structure_id) else {
                 continue;
             };
-            let anchor = [msg.anchor_x, msg.anchor_y, msg.anchor_z];
+            if !chunk_in_growth_radius(chunk, moment.player_chunk) {
+                continue;
+            }
+            let seed = hash_mix(chunk_seed(moment, chunk), entity.to_bits());
             for (rule_index, rule) in rules.iter().enumerate() {
-                if !should_fire(msg.rng_seed, rule_index as u64, msg.elapsed_ticks, rule.mean_interval_seconds) {
+                if !should_fire(
+                    seed,
+                    rule_index as u64,
+                    STRUCTURE_RULE_PERIOD_TICKS,
+                    rule.mean_interval_seconds,
+                ) {
                     continue;
                 }
                 apply_structure_rule(
                     rule,
-                    anchor,
-                    msg.rng_seed,
+                    instance.anchor,
+                    hash_mix(!seed, rule_index as u64),
                     &mirror,
                     &conditions,
                     block_tags_map,
@@ -697,21 +707,13 @@ pub(crate) fn flora_ticker_apply_system(
         }
     }
 
-    if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_MOB_TICK)
-        && !catalog.mob_rules.is_empty()
-    {
-        for payload in bus.iter_current_for_handle(handle) {
-            if payload.len() != std::mem::size_of::<RandomMobTickMessage>() {
+    if !catalog.mob_rules.is_empty() && period_elapsed(MOB_RULE_PERIOD_TICKS) {
+        for (entity, &MobSpeciesId(species_id), transform, mut vitals) in &mut mob_query {
+            let chunk = chunk_coordinate_from_world(transform.position.to_array());
+            if !chunk_in_growth_radius(chunk, moment.player_chunk) {
                 continue;
             }
-            let msg: RandomMobTickMessage = bytemuck::pod_read_unaligned(payload);
-            let Some(entity) = Entity::try_from_bits(msg.entity_bits) else {
-                continue;
-            };
-            let Ok((_, &MobSpeciesId(species_id), transform, mut vitals)) = mob_query.get_mut(entity)
-            else {
-                continue;
-            };
+            let seed = hash_mix(chunk_seed(moment, chunk), entity.to_bits());
             for (rule_index, rule) in catalog.mob_rules.iter().enumerate() {
                 if let Some(req_species) = rule.species_id
                     && req_species != u32::from(species_id)
@@ -725,7 +727,12 @@ pub(crate) fn flora_ticker_apply_system(
                 {
                     continue;
                 }
-                if !should_fire(msg.rng_seed, rule_index as u64, msg.elapsed_ticks, rule.mean_interval_seconds) {
+                if !should_fire(
+                    seed,
+                    rule_index as u64,
+                    MOB_RULE_PERIOD_TICKS,
+                    rule.mean_interval_seconds,
+                ) {
                     continue;
                 }
                 match rule.kind {
@@ -758,47 +765,73 @@ pub(crate) fn flora_ticker_apply_system(
         }
     }
 
-    if let Some(handle) = bus.handle_by_name(MESSAGE_RANDOM_CHUNK_TICK)
-        && !catalog.chunk_spawners.is_empty()
-    {
+    if !catalog.chunk_spawners.is_empty() && period_elapsed(TICK_PERIOD_SLOW) {
+        let seed = hash_mix(moment.world_seed, moment.tick);
         let mut active_mobs = mob_query.iter().count();
-        for payload in bus.iter_current_for_handle(handle) {
-            if payload.len() != std::mem::size_of::<RandomChunkTickMessage>() {
+        for (rule_index, spawner) in catalog.chunk_spawners.iter().enumerate() {
+            if active_mobs >= spawner.max_active
+                || !should_fire(
+                    seed,
+                    rule_index as u64,
+                    TICK_PERIOD_SLOW,
+                    spawner.mean_interval_seconds,
+                )
+            {
                 continue;
             }
-            let msg: RandomChunkTickMessage = bytemuck::pod_read_unaligned(payload);
-            for (rule_index, spawner) in catalog.chunk_spawners.iter().enumerate() {
-                if active_mobs >= spawner.max_active {
-                    continue;
-                }
-                if !should_fire(msg.rng_seed, rule_index as u64, msg.elapsed_ticks, spawner.mean_interval_seconds) {
-                    continue;
-                }
-                let Some(spec) = mob_catalog.get(spawner.mob_species_id) else {
-                    continue;
-                };
-                let hash = hash_mix(msg.rng_seed, clock.tick ^ rule_index as u64);
-                let local_x = (hash as i32).rem_euclid(CHUNK_SIZE);
-                let local_z = ((hash >> 16) as i32).rem_euclid(CHUNK_SIZE);
-                let world_x = msg.chunk_x * CHUNK_SIZE + local_x;
-                let world_z = msg.chunk_z * CHUNK_SIZE + local_z;
-                let top_y = (msg.chunk_y + 1) * CHUNK_SIZE - 1;
-                if let Some(ground_y) = mirror.column_ground(world_x, world_z, top_y) {
-                    let pos = Vec3::new(
-                        world_x as f32 + 0.5,
-                        ground_y as f32 + 1.0 + spec.half_extents.y,
-                        world_z as f32 + 0.5,
-                    );
-                    let vitals = MobVitals {
-                        ai_phase: (hash as u16) % 6,
-                        ..Default::default()
-                    };
-                    spawn_mob_with_commands(&mut commands, spec, pos, 0.0, vitals);
-                    active_mobs += 1;
-                }
-            }
+            let Some(spec) = mob_catalog.get(spawner.mob_species_id) else {
+                continue;
+            };
+            let spawn_seed = hash_mix(!seed, rule_index as u64);
+            let Some(ground) = pick_open_ground(&mirror, moment.player_chunk, spawn_seed) else {
+                continue;
+            };
+            let position = Vec3::new(
+                ground[0] as f32 + 0.5,
+                ground[1] as f32 + 1.0 + spec.half_extents.y,
+                ground[2] as f32 + 0.5,
+            );
+            let vitals = MobVitals {
+                ai_phase: (spawn_seed as u16) % 6,
+                ..Default::default()
+            };
+            spawn_mob_with_commands(&mut commands, spec, position, 0.0, vitals);
+            active_mobs += 1;
         }
     }
+}
+
+fn pick_open_ground(
+    mirror: &MirrorManager,
+    player_chunk: ChunkCoordinate,
+    seed: u64,
+) -> Option<[i32; 3]> {
+    let mut surface_chunks: Vec<ChunkCoordinate> = mirror
+        .pages
+        .iter()
+        .filter(|&(&coord, &page_index)| {
+            let page = &mirror.pool[page_index];
+            chunk_in_growth_radius(coord, player_chunk)
+                && page.state == MirrorPageState::Materialized
+                && page.heights.iter().any(|&height| height < TOP_LAYER_HEIGHT)
+        })
+        .map(|(&coord, _)| coord)
+        .collect();
+    surface_chunks.sort_unstable();
+    if surface_chunks.is_empty() {
+        return None;
+    }
+    (0..CHUNK_SPAWN_ATTEMPTS).find_map(|attempt| {
+        let hash = hash_mix(seed, attempt);
+        let coord = surface_chunks[(hash >> 32) as usize % surface_chunks.len()];
+        let (local_x, local_z) = ((hash & 31) as u32, ((hash >> 5) & 31) as u32);
+        let height = mirror.height_get(coord, local_x, local_z)?;
+        (height < TOP_LAYER_HEIGHT).then_some([
+            coord[0] * CHUNK_SIZE + local_x as i32,
+            coord[1] * CHUNK_SIZE + i32::from(height),
+            coord[2] * CHUNK_SIZE + local_z as i32,
+        ])
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1062,17 +1095,6 @@ fn count_block_in_cube(
     count
 }
 
-fn should_fire(rng_seed: u64, salt: u64, elapsed_ticks: u32, mean_interval_seconds: f32) -> bool {
-    if mean_interval_seconds <= 0.0 {
-        return true;
-    }
-    let dt = elapsed_ticks.max(1) as f32;
-    let lambda = dt / (mean_interval_seconds * TICKS_PER_SECOND);
-    let probability = (1.0 - (-lambda).exp()).clamp(0.0, 1.0);
-    let sample = ((hash_mix(rng_seed, salt) >> 40) as f32) / ((1u32 << 24) as f32);
-    sample < probability
-}
-
 fn json_as_i64(value: &Value) -> Option<i64> {
     value
         .as_i64()
@@ -1083,13 +1105,6 @@ fn json_as_u64(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_f64().filter(|number| *number >= 0.0).map(|number| number.round() as u64))
-}
-
-fn hash_mix(a: u64, b: u64) -> u64 {
-    let mut state = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    state ^ (state >> 31)
 }
 
 fn parse_custom_ticker_desc(
@@ -1166,15 +1181,14 @@ mod tests {
     use parking_lot::RwLock;
 
     use super::*;
-    use crate::voxel_mirror::{MirrorChunkPage, MirrorPageState};
+    use crate::voxel_mirror::MirrorChunkPage;
 
     fn make_world_with_mirror(blocks: &[([i32; 3], u16)]) -> World {
         let mut world = World::new();
-        world.insert_resource(SimulationClock::default());
+        world.insert_resource(SimulationClock { tick: 30, ..Default::default() });
         world.insert_resource(NativeTickerCatalog::default());
         world.insert_resource(WorldConditionCatalog::default());
         world.insert_resource(MobSpeciesCatalog::default());
-        world.insert_resource(DynamicMessageBus::default());
         world.insert_resource(BudgetedBfsQueue::default());
         world.insert_resource(PendingWorldCommands::default());
 
@@ -1182,6 +1196,7 @@ mod tests {
         let idx = mirror.acquire_page([0, 0, 0]).unwrap();
         let page: &mut MirrorChunkPage = &mut mirror.pool[idx];
         page.state = MirrorPageState::Materialized;
+        page.edit_seq = 1;
         for &([x, y, z], block_id) in blocks {
             let ux = x as usize;
             let uy = y as usize;
@@ -1221,28 +1236,6 @@ mod tests {
                 kind: VoxelTickerRuleKind::ColumnGrowth { max_height: 3 },
             });
         }
-        {
-            let mut bus = world.resource_mut::<DynamicMessageBus>();
-            let handle = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK).unwrap();
-            let msg_stage = RandomVoxelTickMessage {
-                x: 2,
-                y: 2,
-                z: 2,
-                block_id: 5,
-                elapsed_ticks: 600,
-                ..Default::default()
-            };
-            let msg_cactus = RandomVoxelTickMessage {
-                x: 6,
-                y: 3,
-                z: 6,
-                block_id: 8,
-                elapsed_ticks: 60,
-                ..Default::default()
-            };
-            bus.push_current(handle, bytemuck::bytes_of(&msg_stage));
-            bus.push_current(handle, bytemuck::bytes_of(&msg_cactus));
-        }
 
         let mut schedule = Schedule::default();
         schedule.add_systems(flora_ticker_apply_system);
@@ -1266,24 +1259,11 @@ mod tests {
                 mean_interval_seconds: 0.0,
                 kind: VoxelTickerRuleKind::BlockSpread {
                     radius: 1,
-                    max_neighbors_in_radius: 2,
+                    max_neighbors_in_radius: 1,
                     target_block_id: None,
                     target_tag_hash: None,
                 },
             });
-        {
-            let mut bus = world.resource_mut::<DynamicMessageBus>();
-            let handle = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK).unwrap();
-            let msg = RandomVoxelTickMessage {
-                x: 5,
-                y: 5,
-                z: 5,
-                block_id: 12,
-                rng_seed: 1,
-                ..Default::default()
-            };
-            bus.push_current(handle, bytemuck::bytes_of(&msg));
-        }
 
         let mut schedule = Schedule::default();
         schedule.add_systems(flora_ticker_apply_system);
@@ -1318,25 +1298,10 @@ mod tests {
                     max_distance: 3,
                 },
             });
-        {
-            let mut bus = world.resource_mut::<DynamicMessageBus>();
-            let handle = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK).unwrap();
-            for coord in [[2, 5, 2], [10, 5, 10]] {
-                let msg = RandomVoxelTickMessage {
-                    x: coord[0],
-                    y: coord[1],
-                    z: coord[2],
-                    block_id: 20,
-                    ..Default::default()
-                };
-                bus.push_current(handle, bytemuck::bytes_of(&msg));
-            }
-        }
 
         let mut schedule = Schedule::default();
         schedule.add_systems(flora_ticker_apply_system);
         schedule.run(&mut world);
-        world.resource_mut::<DynamicMessageBus>().rotate_frame();
         schedule.run(&mut world);
 
         let edits = &world.resource::<PendingWorldCommands>().block_edit_requests;
@@ -1380,39 +1345,11 @@ mod tests {
                 mean_interval_seconds: 0.0,
             });
         }
-        {
-            let mut bus = world.resource_mut::<DynamicMessageBus>();
-            let vh = bus.handle_by_name(MESSAGE_RANDOM_VOXEL_TICK).unwrap();
-            let vmsg = RandomVoxelTickMessage {
-                x: 8,
-                y: 4,
-                z: 8,
-                block_id: 30,
-                ..Default::default()
-            };
-            bus.push_current(vh, bytemuck::bytes_of(&vmsg));
-
-            let sh = bus.handle_by_name(MESSAGE_RANDOM_STRUCTURE_TICK).unwrap();
-            let smsg = RandomStructureTickMessage {
-                structure_id: 4,
-                anchor_x: 8,
-                anchor_y: 4,
-                anchor_z: 8,
-                rng_seed: 12345,
-                ..Default::default()
-            };
-            bus.push_current(sh, bytemuck::bytes_of(&smsg));
-
-            let ch = bus.handle_by_name(MESSAGE_RANDOM_CHUNK_TICK).unwrap();
-            let cmsg = RandomChunkTickMessage {
-                chunk_x: 0,
-                chunk_y: 0,
-                chunk_z: 0,
-                rng_seed: 99,
-                ..Default::default()
-            };
-            bus.push_current(ch, bytemuck::bytes_of(&cmsg));
-        }
+        world.spawn(StructureInstance {
+            structure_id: 4,
+            anchor: [8, 4, 8],
+            ..Default::default()
+        });
 
         let mut schedule = Schedule::default();
         schedule.add_systems(flora_ticker_apply_system);
