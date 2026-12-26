@@ -2,6 +2,10 @@ import lib.constants;
 import lib.gpu_types;
 import lib.bindings;
 
+static const uint  TRANSLUCENT_DDA_MAX_STEPS = 24u;
+static const float TRANSLUCENT_DDA_EPSILON   = 1e-6;
+static const float TRANSLUCENT_ENTRY_BIAS    = 1e-3;
+
 uint pcg_hash(uint value) {
     uint state = value * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -293,4 +297,93 @@ uint3 block_light_at_world(int3 world_voxel) {
     uint slot = light_slot_at(world_voxel >> 5);
     if (slot == NEIGHBOR_SLOT_INVALID) return uint3(0);
     return unpack_block_light(uint(light_pool[light_index(slot, world_voxel & 31)]));
+}
+
+uint read_world_block_id(int3 world_voxel) {
+    uint slot = chunk_slot_at(world_voxel >> 5);
+    if (slot == NEIGHBOR_SLOT_INVALID || (chunk_headers[slot].flags & CHUNK_FLAG_EMPTY) != 0u) {
+        return 0u;
+    }
+    int3 local_voxel = world_voxel & 31;
+    uint occupancy_word = read_brick_occupancy(slot, local_voxel / BRICK_SIZE);
+    if (((occupancy_word >> bit_index_from_local_coordinate(local_voxel % BRICK_SIZE)) & 1u) == 0u) {
+        return 0u;
+    }
+    return read_block_identifier_fast(slot, local_voxel);
+}
+
+float trace_same_block_thickness(
+    float3 entry_world_position,
+    float3 outward_normal,
+    float3 ray_direction,
+    uint target_block_id,
+    float maximum_distance
+) {
+    float3 safe_direction = float3(
+        abs(ray_direction.x) < TRANSLUCENT_DDA_EPSILON ? TRANSLUCENT_DDA_EPSILON : ray_direction.x,
+        abs(ray_direction.y) < TRANSLUCENT_DDA_EPSILON ? TRANSLUCENT_DDA_EPSILON : ray_direction.y,
+        abs(ray_direction.z) < TRANSLUCENT_DDA_EPSILON ? TRANSLUCENT_DDA_EPSILON : ray_direction.z);
+    float3 inverse_direction = 1.0 / safe_direction;
+    int3 step_direction = int3(
+        safe_direction.x > 0.0 ? 1 : -1,
+        safe_direction.y > 0.0 ? 1 : -1,
+        safe_direction.z > 0.0 ? 1 : -1);
+    float3 t_delta = abs(inverse_direction);
+
+    float3 start_position = entry_world_position - outward_normal * TRANSLUCENT_ENTRY_BIAS;
+    int3 current_voxel = int3(floor(start_position));
+    float3 next_boundary = float3(current_voxel) + float3(
+        step_direction.x > 0 ? 1.0 : 0.0,
+        step_direction.y > 0 ? 1.0 : 0.0,
+        step_direction.z > 0 ? 1.0 : 0.0);
+    float3 t_max = (next_boundary - entry_world_position) * inverse_direction;
+
+    int3 cached_chunk = int3(2147483647, 2147483647, 2147483647);
+    uint cached_slot = NEIGHBOR_SLOT_INVALID;
+    bool cached_empty = true;
+    uint cached_plane_count = 0u;
+    uint cached_palette_size = 0u;
+
+    float accumulated_distance = 0.0;
+    [loop]
+    for (uint step_index = 0u; step_index < TRANSLUCENT_DDA_MAX_STEPS; step_index++) {
+        int3 chunk_coordinate = current_voxel >> 5;
+        if (any(chunk_coordinate != cached_chunk)) {
+            cached_chunk = chunk_coordinate;
+            cached_slot = chunk_slot_at(chunk_coordinate);
+            cached_empty = cached_slot == NEIGHBOR_SLOT_INVALID
+                || (chunk_headers[cached_slot].flags & CHUNK_FLAG_EMPTY) != 0u;
+            if (!cached_empty) {
+                cached_plane_count = chunk_headers[cached_slot].plane_count;
+                cached_palette_size = max(chunk_headers[cached_slot].palette_size, 1u);
+            }
+        }
+        if (cached_empty) {
+            break;
+        }
+
+        int3 local_voxel = current_voxel & 31;
+        uint occupancy_word = read_brick_occupancy(cached_slot, local_voxel / BRICK_SIZE);
+        if (((occupancy_word >> bit_index_from_local_coordinate(local_voxel % BRICK_SIZE)) & 1u) == 0u) {
+            break;
+        }
+        uint palette_index = read_palette_index_at(cached_slot, cached_plane_count, local_voxel);
+        uint voxel_block_id = chunk_headers[cached_slot].palette[min(palette_index, cached_palette_size - 1u)];
+        if (voxel_block_id != target_block_id) {
+            break;
+        }
+
+        uint advance_axis = (t_max.x < t_max.y && t_max.x < t_max.z)
+            ? 0u
+            : (t_max.y < t_max.z ? 1u : 2u);
+        float next_distance = t_max[advance_axis];
+        if (next_distance >= maximum_distance) {
+            accumulated_distance = maximum_distance;
+            break;
+        }
+        accumulated_distance = max(next_distance, accumulated_distance);
+        t_max[advance_axis] += t_delta[advance_axis];
+        current_voxel[advance_axis] += step_direction[advance_axis];
+    }
+    return accumulated_distance;
 }

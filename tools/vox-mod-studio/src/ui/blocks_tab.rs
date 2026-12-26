@@ -72,6 +72,7 @@ pub fn render_blocks_tab(
         .project
         .textures
         .keys()
+        .chain(app.project.dependency_assets.textures.keys())
         .filter(|name| texture_filter.is_empty() || name.to_lowercase().contains(&texture_filter))
         .map(|name| (name.clone(), app.texture_thumbnails.get(name).cloned()))
         .collect();

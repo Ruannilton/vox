@@ -20,6 +20,7 @@ pub const VEGETATION_FLAG_WATER: u32 = 2;
 pub const VEGETATION_FLAG_GROUP: u32 = 4;
 
 const DEFAULT_DENSITY: f32 = 0.1;
+const DEFAULT_MINIMUM_WATER_DEPTH: f32 = 1.0;
 const DEFAULT_STRUCTURE_PRIORITY: i32 = 100;
 const DEFAULT_BLOCK_PRIORITY: i32 = 0;
 const UNLIMITED_ALTITUDE: i32 = 1_000_000;
@@ -77,12 +78,32 @@ pub enum VegetationLayer {
     Blocks,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VegetationCondition {
+    Biome,
+    WaterDepth,
+    Soil,
+    Altitude,
+    Slope,
+    Temperature,
+    Humidity,
+    WaterDistance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegetationWaterDepth {
+    pub minimum: f32,
+    pub maximum: f32,
+    pub can_emerge: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct VegetationSpecies {
     pub name: String,
     pub content: VegetationContent,
     pub site: VegetationSiteRule,
     pub priority: i32,
+    pub water_depth: VegetationWaterDepth,
     squared_conflict_limits: Vec<i32>,
     requirements: Vec<Requirement>,
     conflict_reach: i32,
@@ -111,13 +132,14 @@ pub struct VegetationSite {
     pub temperature: f32,
     pub humidity: f32,
     pub water_distance: f32,
-    pub is_submerged: bool,
+    pub water_depth: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VegetationColumn {
     pub height: u16,
     pub biome_index: u16,
+    pub water_blocks: u8,
     // bit i = especie i da lista do bioma quer nascer na coluna
     pub candidates: u64,
 }
@@ -126,6 +148,7 @@ pub struct VegetationColumn {
 pub struct VegetationPlacement {
     pub species_index: u16,
     pub ground: [i32; 3],
+    pub water_blocks: u8,
     pub instance_seed: u32,
 }
 
@@ -196,6 +219,7 @@ struct SpeciesDocument {
     temperature: Option<NumberRange>,
     humidity: Option<NumberRange>,
     water_distance: Option<NumberRange>,
+    water_depth: Option<WaterDepthDocument>,
     density: Option<f32>,
     spacing: Option<u32>,
     group: Option<GroupDocument>,
@@ -220,6 +244,15 @@ struct NumberRange {
     max: Option<f32>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaterDepthDocument {
+    min: Option<f32>,
+    max: Option<f32>,
+    #[serde(default)]
+    emerge: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GroupDocument {
@@ -237,6 +270,35 @@ struct RelationDocument {
     radius: u32,
 }
 
+impl VegetationWaterDepth {
+    const DRY: Self = Self {
+        minimum: 0.0,
+        maximum: 0.0,
+        can_emerge: false,
+    };
+
+    fn contains(&self, water_depth: f32) -> bool {
+        (self.minimum..=self.maximum).contains(&water_depth.max(0.0))
+    }
+}
+
+impl VegetationColumn {
+    pub fn restrict_to_water_depth(&mut self, rules: &VegetationRules, water_depth: f32) {
+        self.water_blocks = water_depth.max(0.0) as u8;
+        self.candidates = rules
+            .biome_species
+            .get(usize::from(self.biome_index))
+            .map_or(0, |members| {
+                candidate_bits(self.candidates)
+                    .filter(|&bit| {
+                        let species = &rules.species[usize::from(members[bit as usize])];
+                        species.water_depth.contains(water_depth)
+                    })
+                    .fold(0, |mask, bit| mask | (1 << bit))
+            });
+    }
+}
+
 impl VegetationSpecies {
     pub fn layer(&self) -> VegetationLayer {
         match self.content {
@@ -245,13 +307,21 @@ impl VegetationSpecies {
         }
     }
 
-    pub fn block_height(&self, instance_seed: u32) -> u32 {
+    pub fn block_height(&self, placement: &VegetationPlacement) -> u32 {
         match self.content {
             VegetationContent::Block {
                 minimum_height,
                 maximum_height,
                 ..
-            } => minimum_height + wang_hash(instance_seed) % (maximum_height - minimum_height + 1),
+            } => {
+                let height = minimum_height
+                    + wang_hash(placement.instance_seed) % (maximum_height - minimum_height + 1);
+                if placement.water_blocks == 0 || self.water_depth.can_emerge {
+                    height
+                } else {
+                    height.min(u32::from(placement.water_blocks))
+                }
+            }
             VegetationContent::Structure { .. } => 0,
         }
     }
@@ -319,14 +389,69 @@ impl VegetationRules {
             .iter()
             .enumerate()
             .filter(|&(_, &species_index)| {
-                self.accepts_site(
-                    &self.species[species_index as usize].site,
-                    seed,
-                    position,
-                    site,
-                )
+                let species = &self.species[species_index as usize];
+                species.water_depth.contains(site.water_depth)
+                    && self.accepts_site(&species.site, seed, position, site)
             })
             .fold(0, |mask, (bit, _)| mask | (1 << bit))
+    }
+
+    pub fn unmet_condition(
+        &self,
+        species_index: usize,
+        site: &VegetationSite,
+    ) -> Option<VegetationCondition> {
+        let accepts_biome = self
+            .biome_species
+            .get(site.biome_index as usize)
+            .is_some_and(|members| members.contains(&(species_index as u16)));
+        let species = &self.species[species_index];
+        if !accepts_biome {
+            Some(VegetationCondition::Biome)
+        } else if !species.water_depth.contains(site.water_depth) {
+            Some(VegetationCondition::WaterDepth)
+        } else {
+            self.unmet_site_condition(&species.site, site)
+        }
+    }
+
+    fn unmet_site_condition(
+        &self,
+        rule: &VegetationSiteRule,
+        site: &VegetationSite,
+    ) -> Option<VegetationCondition> {
+        let soil_start = rule.soil_first as usize;
+        let soil = &self.soil_blocks[soil_start..soil_start + rule.soil_count as usize];
+        let checks = [
+            (
+                VegetationCondition::Soil,
+                soil.is_empty() || soil.contains(&site.surface_block),
+            ),
+            (
+                VegetationCondition::Altitude,
+                (rule.altitude_min..=rule.altitude_max).contains(&(site.height as i32)),
+            ),
+            (
+                VegetationCondition::Slope,
+                (rule.slope_min..=rule.slope_max).contains(&site.slope),
+            ),
+            (
+                VegetationCondition::Temperature,
+                (rule.temperature_min..=rule.temperature_max).contains(&site.temperature),
+            ),
+            (
+                VegetationCondition::Humidity,
+                (rule.humidity_min..=rule.humidity_max).contains(&site.humidity),
+            ),
+            (
+                VegetationCondition::WaterDistance,
+                (rule.water_distance_min..=rule.water_distance_max).contains(&site.water_distance),
+            ),
+        ];
+        checks
+            .into_iter()
+            .find(|&(_, is_met)| !is_met)
+            .map(|(condition, _)| condition)
     }
 
     fn accepts_site(
@@ -336,16 +461,7 @@ impl VegetationRules {
         position: [i32; 2],
         site: &VegetationSite,
     ) -> bool {
-        let soil_start = rule.soil_first as usize;
-        let soil = &self.soil_blocks[soil_start..soil_start + rule.soil_count as usize];
-        if site.is_submerged
-            || (!soil.is_empty() && !soil.contains(&site.surface_block))
-            || !(rule.altitude_min..=rule.altitude_max).contains(&(site.height as i32))
-            || !(rule.slope_min..=rule.slope_max).contains(&site.slope)
-            || !(rule.temperature_min..=rule.temperature_max).contains(&site.temperature)
-            || !(rule.humidity_min..=rule.humidity_max).contains(&site.humidity)
-            || !(rule.water_distance_min..=rule.water_distance_max).contains(&site.water_distance)
-        {
+        if self.unmet_site_condition(rule, site).is_some() {
             return false;
         }
         let chance = rule.density * group_factor(rule, seed, position);
@@ -468,10 +584,7 @@ impl VegetationField {
                 tile[0] * VEGETATION_TILE_SIZE + (column_index as i32 & 31),
                 tile[1] * VEGETATION_TILE_SIZE + (column_index as i32 >> 5),
             ];
-            let mut remaining = column.candidates;
-            while remaining != 0 {
-                let bit = remaining.trailing_zeros();
-                remaining &= remaining - 1;
+            for bit in candidate_bits(column.candidates) {
                 let candidate = self.candidate(rules, position, column, bit);
                 let species = &rules.species[candidate.rank.species_index as usize];
                 if species.layer() != layer || !self.survives(rules, candidate)? {
@@ -480,6 +593,7 @@ impl VegetationField {
                 placements.push(VegetationPlacement {
                     species_index: candidate.rank.species_index,
                     ground: [position[0], i32::from(column.height), position[1]],
+                    water_blocks: column.water_blocks,
                     instance_seed: position_hash(
                         self.seed ^ INSTANCE_SALT,
                         species.site.identity_hash,
@@ -626,10 +740,7 @@ impl VegetationField {
                         let position = [origin[0] + local_x, origin[1] + local_z];
                         let delta = [position[0] - center[0], position[1] - center[1]];
                         let squared_distance = delta[0] * delta[0] + delta[1] * delta[1];
-                        let mut remaining = column.candidates;
-                        while remaining != 0 {
-                            let bit = remaining.trailing_zeros();
-                            remaining &= remaining - 1;
+                        for bit in candidate_bits(column.candidates) {
                             let candidate = self.candidate(rules, position, column, bit);
                             if accepts(candidate.rank, squared_distance) {
                                 found.push(candidate);
@@ -799,9 +910,44 @@ fn compile_species(
             reserved: [0; 2],
         },
         priority: document.priority.unwrap_or(default_priority),
+        water_depth: compile_water_depth(name, document)?,
         squared_conflict_limits: Vec::new(),
         requirements: Vec::new(),
         conflict_reach: 0,
+    })
+}
+
+fn compile_water_depth(
+    name: &str,
+    document: &SpeciesDocument,
+) -> Result<VegetationWaterDepth, VegetationRulesError> {
+    let Some(range) = document.water_depth else {
+        return Ok(VegetationWaterDepth::DRY);
+    };
+    if range.emerge && document.structure.is_some() {
+        return Err(invalid(
+            name,
+            "'water_depth.emerge' so vale para 'block'".to_owned(),
+        ));
+    }
+    let (minimum, maximum) = number_limits(
+        name,
+        "water_depth",
+        Some(NumberRange {
+            min: range.min.or(Some(DEFAULT_MINIMUM_WATER_DEPTH)),
+            max: range.max,
+        }),
+    )?;
+    if minimum < 0.0 {
+        return Err(invalid(
+            name,
+            "'water_depth.min' nao pode ser negativo".to_owned(),
+        ));
+    }
+    Ok(VegetationWaterDepth {
+        minimum,
+        maximum,
+        can_emerge: range.emerge,
     })
 }
 
@@ -945,6 +1091,16 @@ fn block_index(catalog: &VegetationCatalog<'_>, name: &str) -> Option<u32> {
         .map(|index| index as u32)
 }
 
+fn candidate_bits(mut candidates: u64) -> impl Iterator<Item = u32> {
+    std::iter::from_fn(move || {
+        (candidates != 0).then(|| {
+            let bit = candidates.trailing_zeros();
+            candidates &= candidates - 1;
+            bit
+        })
+    })
+}
+
 fn integer_square_root(value: i32) -> i32 {
     (0..=MAX_VEGETATION_RADIUS as i32)
         .rev()
@@ -987,7 +1143,7 @@ mod tests {
         temperature: 0.0,
         humidity: 0.0,
         water_distance: VEGETATION_WATER_DISTANCE_LIMIT,
-        is_submerged: false,
+        water_depth: 0.0,
     };
 
     fn compile(sources: &[(&str, &str)]) -> Result<VegetationRules, VegetationRulesError> {
@@ -1027,6 +1183,7 @@ mod tests {
                 VegetationColumn {
                     height: site.height as u16,
                     biome_index: site.biome_index as u16,
+                    water_blocks: site.water_depth as u8,
                     candidates: rules.site_candidates(SEED, position, &site),
                 }
             })
@@ -1137,6 +1294,42 @@ mod tests {
     }
 
     #[test]
+    fn unmet_condition_names_the_rule_that_rejects_a_site() {
+        let rules = compile(&[(
+            "flor",
+            r#""block":"flor","altitude":{"min":70},"water_distance":{"max":4}"#,
+        )])
+        .unwrap();
+        let accepted = VegetationSite {
+            height: 80,
+            water_distance: 2.0,
+            ..SITE
+        };
+        let rejected_by = |site| rules.unmet_condition(0, &site);
+        assert_eq!(rejected_by(accepted), None);
+        let low = VegetationSite {
+            height: 69,
+            ..accepted
+        };
+        assert_eq!(rejected_by(low), Some(VegetationCondition::Altitude));
+        let dry = VegetationSite {
+            water_distance: 5.0,
+            ..accepted
+        };
+        assert_eq!(rejected_by(dry), Some(VegetationCondition::WaterDistance));
+        let flooded = VegetationSite {
+            water_depth: 1.0,
+            ..accepted
+        };
+        assert_eq!(rejected_by(flooded), Some(VegetationCondition::WaterDepth));
+        let elsewhere = VegetationSite {
+            biome_index: 60,
+            ..accepted
+        };
+        assert_eq!(rejected_by(elsewhere), Some(VegetationCondition::Biome));
+    }
+
+    #[test]
     fn higher_priority_wins_and_equal_priorities_share_the_columns() {
         let fields = |priority: i32| format!(r#""block":"flor","density":1,"priority":{priority}"#);
         let count = |sources: &[(&str, &str)]| {
@@ -1234,12 +1427,89 @@ mod tests {
         );
         assert_eq!(
             candidates(VegetationSite {
-                is_submerged: true,
+                water_depth: 0.5,
                 ..SITE
             }),
             0
         );
         assert_eq!(rules.biome_species[1].len(), 6);
+    }
+
+    #[test]
+    fn water_depth_separates_land_shore_and_seabed() {
+        let rules = compile(&[
+            ("terra", r#""block":"flor","density":1"#),
+            (
+                "margem",
+                r#""block":"junco","density":1,"water_depth":{"min":0,"max":2}"#,
+            ),
+            (
+                "submersa",
+                r#""block":"junco","density":1,"water_depth":{}"#,
+            ),
+            (
+                "fundo",
+                r#""structure":"arvore","density":1,"water_depth":{"min":6,"max":20}"#,
+            ),
+        ])
+        .unwrap();
+        for (water_depth, expected) in [
+            (-3.0, 0b0011),
+            (0.0, 0b0011),
+            (0.5, 0b0010),
+            (1.0, 0b0110),
+            (2.5, 0b0100),
+            (6.0, 0b1100),
+            (20.5, 0b0100),
+            (400.0, 0b0100),
+        ] {
+            let site = VegetationSite {
+                water_depth,
+                ..SITE
+            };
+            assert_eq!(rules.site_candidates(SEED, [3, 4], &site), expected);
+            let mut column = VegetationColumn {
+                candidates: 0b1111,
+                ..VegetationColumn::default()
+            };
+            column.restrict_to_water_depth(&rules, water_depth);
+            assert_eq!(column.candidates, expected, "profundidade {water_depth}");
+            assert_eq!(column.water_blocks, water_depth.clamp(0.0, 255.0) as u8);
+        }
+    }
+
+    #[test]
+    fn stacked_blocks_stop_at_the_water_surface_unless_they_emerge() {
+        let rules = compile(&[
+            ("alga", r#""block":"junco","density":1,"height":{"min":3,"max":8},"water_depth":{"min":0}"#),
+            (
+                "junco",
+                r#""block":"junco","density":1,"height":{"min":3,"max":8},"water_depth":{"min":0,"emerge":true},"priority":-1"#,
+            ),
+        ])
+        .unwrap();
+        for water_blocks in [0, 2, 5, 40] {
+            let heights = |species_index: usize| -> Vec<u32> {
+                (0..200)
+                    .map(|instance_seed| {
+                        rules.species[species_index].block_height(&VegetationPlacement {
+                            species_index: species_index as u16,
+                            ground: [0; 3],
+                            water_blocks,
+                            instance_seed,
+                        })
+                    })
+                    .collect()
+            };
+            let limit = if water_blocks == 0 {
+                8
+            } else {
+                u32::from(water_blocks).min(8)
+            };
+            assert_eq!(heights(0).into_iter().max(), Some(limit));
+            assert_eq!(heights(1).into_iter().max(), Some(8));
+            assert!(heights(1).into_iter().min() >= Some(3));
+        }
     }
 
     #[test]
@@ -1281,6 +1551,10 @@ mod tests {
             r#""block":"flor","near":[{"species":"a","radius":2}]"#,
             r#""block":"flor","avoid":[{"species":"x","radius":2}]"#,
             r#""block":"flor","water_distance":{"max":40}"#,
+            r#""block":"flor","water_depth":{"min":-1}"#,
+            r#""block":"flor","water_depth":{"max":0.5}"#,
+            r#""block":"flor","water_depth":{"min":4,"max":2}"#,
+            r#""structure":"arvore","water_depth":{"emerge":true}"#,
         ] {
             assert!(compile(&[("a", fields)]).is_err(), "{fields}");
         }

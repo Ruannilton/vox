@@ -181,7 +181,7 @@ BlockDefinition :: struct {
 	emission_color:      [3]f32,
 	base_roughness:      f32,
 	base_metallic:       f32,
-	padding_4:           u32,
+	volume_absorption:   f32,
 	padding_5:           u32,
 	padding_6:           u32,
 }

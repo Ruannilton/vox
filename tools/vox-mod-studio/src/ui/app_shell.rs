@@ -14,6 +14,7 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
 use crate::arguments::{StudioArguments, export_file_name, new_mod_project};
+use crate::disk_index::{DiskCategory, save_single_item};
 use crate::docs_launcher::{SdkDocSection, open_sdk_docs_in_browser};
 use crate::gl_renderer::{GlSceneRenderer, OrbitCamera};
 use crate::ide_project::{
@@ -22,10 +23,7 @@ use crate::ide_project::{
 };
 use crate::io::{
     export_vmod_file, load_mod_directory, load_vmod_file, save_mod_directory,
-    save_single_biome_file, save_single_block_file, save_single_ecs_component_file,
-    save_single_ecs_system_file, save_single_mob_file, save_single_procedural_structure_file,
-    save_single_script_file, save_single_static_structure_file, save_single_wfc_structure_file,
-    save_single_worldgen_script_file,
+    save_single_ecs_component_file, save_single_ecs_system_file,
 };
 use crate::item_folders::{FolderCollection, ProjectFolders, collection_item_names};
 use crate::model::{
@@ -38,7 +36,7 @@ use crate::noise_preview::{
 };
 use crate::presets::{
     BLOCK_PRESETS, BlockPresetKind, MOB_PRESETS, MobPresetKind, PresetDescriptor,
-    STRUCTURE_PRESETS, StructurePresetKind, build_block_preset, build_mob_preset,
+    STRUCTURE_PRESETS, StructurePresetKind, VEGETATION_PRESETS, build_block_preset, build_mob_preset,
     build_procedural_tree_preset, build_static_tree_preset, next_unique_name,
 };
 use crate::ecs_disk::EcsSourceLedger;
@@ -47,6 +45,7 @@ use crate::slang_validator::{
     slang_biome_generator_template, slang_world_pipeline_template, validate_worldgen_slang,
 };
 use crate::ui::app_shell_ecs::replaced_on_disk_note;
+use crate::ui::app_shell_vegetation::{VegetationEditorState, VegetationNumber};
 use crate::ui::app_shell_wfc::WfcEditorState;
 use crate::ui::biomes_tab::render_biomes_tab;
 use crate::ui::blocks_tab::render_blocks_tab;
@@ -68,6 +67,7 @@ use crate::ui::manifest_tab::render_manifest_tab;
 use crate::ui::mobs_tab::{parse_mob_rig_for_key, render_mobs_tab, sorted_mob_keys};
 use crate::ui::scripts_tab::render_scripts_tab;
 use crate::ui::structures_tab::render_structures_tab;
+use crate::ui::vegetation_tab::render_vegetation_tab;
 use crate::ui::viewport_image::{ViewportImageCache, bgra_to_render_image, rgba_to_render_image};
 use crate::voxel_picker::{StructureHistory, VoxelPickHit, VoxelTool};
 use crate::wasm_compiler::{
@@ -106,6 +106,7 @@ pub enum StudioTab {
     Scripts = 5,
     WorldgenGraphs = 6,
     Manifest = 7,
+    Vegetation = 8,
 }
 
 
@@ -142,6 +143,7 @@ pub enum ListCollectionKind {
     Structures,
     WfcPieces,
     Mobs,
+    Vegetation,
     EcsComponents,
     EcsSystems,
     EcsSources,
@@ -153,6 +155,7 @@ pub enum NumberFieldTarget {
     GraphOctaves,
     GraphSeedOffset,
     GraphParam(usize),
+    Vegetation(VegetationNumber),
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +169,9 @@ pub enum ActivePopover {
         pos: Point<Pixels>,
     },
     AddMobMenu {
+        pos: Point<Pixels>,
+    },
+    AddVegetationMenu {
         pos: Point<Pixels>,
     },
     AddStructureMenu {
@@ -277,6 +283,7 @@ pub struct VoxModStudioApp {
     pub saved_wfc_structures: Vec<WfcStructureAsset>,
     pub saved_scripts: Vec<ScriptAsset>,
     pub saved_mob_definitions: BTreeMap<String, String>,
+    pub(crate) vegetation_editor: VegetationEditorState,
     pub saved_mob_rigs: BTreeMap<String, String>,
     pub saved_blockbench_models: BTreeMap<String, String>,
     pub saved_ecs_components: Vec<crate::model::ComponentSchemaAsset>,
@@ -1247,7 +1254,13 @@ impl VoxModStudioApp {
                             if let Some(script) = scripts.get_mut(this.selected_script_index)
                                 && script.name != val
                             {
-                                script.name = val;
+                                let old_name = std::mem::replace(&mut script.name, val.clone());
+                                this.project.disk_index.rename(
+                                    DiskCategory::Script,
+                                    this.selected_script_index,
+                                    &old_name,
+                                    &val,
+                                );
                                 this.mark_project_dirty();
                                 cx.notify();
                             }
@@ -1259,7 +1272,13 @@ impl VoxModStudioApp {
                                 .get_mut(this.selected_worldgen_script_index)
                                 && script.name != val
                             {
-                                script.name = val;
+                                let old_name = std::mem::replace(&mut script.name, val.clone());
+                                this.project.disk_index.rename(
+                                    DiskCategory::WorldgenScript,
+                                    this.selected_worldgen_script_index,
+                                    &old_name,
+                                    &val,
+                                );
                                 this.mark_project_dirty();
                                 cx.notify();
                             }
@@ -2325,6 +2344,7 @@ impl VoxModStudioApp {
             },
         ));
 
+        let vegetation_editor = VegetationEditorState::new(&project, window, cx);
         let mut app = Self {
             project,
             saved_blocks,
@@ -2342,6 +2362,7 @@ impl VoxModStudioApp {
             saved_blockbench_models,
             saved_ecs_components,
             saved_ecs_systems,
+            vegetation_editor,
             active_tab: StudioTab::Blocks,
             selected_block_index: 0,
             selected_biome_index: 0,
@@ -2565,6 +2586,7 @@ impl VoxModStudioApp {
             resize_drag_start_size: 0.0,
             _subscriptions: subscriptions,
         };
+        app.sync_vegetation_controls(window, cx);
         app.sync_inputs(window, cx);
         app.sync_biome_dynamic_inputs(window, cx);
         app.sync_script_editor(window, cx);
@@ -4009,6 +4031,7 @@ impl VoxModStudioApp {
 
     pub fn revalidate(&mut self) {
         self.validation_issues = validate_project(&self.project);
+        self.vegetation_editor.map.invalidate();
     }
 
     pub fn discard_blocks_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4070,7 +4093,7 @@ impl VoxModStudioApp {
         if let Some(path) = self.project.source_path.clone() {
             let conflicts = self.pull_external_ecs_edits();
             let result = if path.is_dir() {
-                save_mod_directory(&self.project, &path)
+                save_mod_directory(&mut self.project, &path)
             } else if path.extension().and_then(|s| s.to_str()) == Some("vmod") {
                 export_vmod_file(&self.project, &path)
             } else {
@@ -4899,6 +4922,7 @@ impl VoxModStudioApp {
         self.saved_ecs_systems = project.ecs_systems.clone();
         self.saved_ecs_scripts = project.ecs_scripts.clone();
         self.saved_mob_definitions = project.mob_definitions.clone();
+        self.vegetation_editor.reset(&project);
         self.saved_mob_rigs = project.mob_rigs.clone();
         self.saved_blockbench_models = project.blockbench_models.clone();
         self.saved_manifest = project.manifest.clone();
@@ -4939,6 +4963,7 @@ impl VoxModStudioApp {
         self.split_ecs_sources_on_load();
         self.refresh_mesh_select_items(window, cx);
         self.refresh_mob_rig_select_items(window, cx);
+        self.sync_vegetation_controls(window, cx);
         self.sync_inputs(window, cx);
         self.sync_biome_dynamic_inputs(window, cx);
         self.sync_script_editor(window, cx);
@@ -4960,7 +4985,12 @@ impl VoxModStudioApp {
             let _ = window.drop_image(old);
         }
 
-        for (name, tex) in &self.project.textures {
+        for (name, tex) in self
+            .project
+            .textures
+            .iter()
+            .chain(&self.project.dependency_assets.textures)
+        {
             if let Some(img) = rgba_to_render_image(tex.width, tex.height, &tex.rgba_pixels) {
                 self.texture_thumbnails.insert(name.clone(), img);
             }
@@ -4972,15 +5002,8 @@ impl VoxModStudioApp {
                 self.gl_renderer
                     .as_mut()
                     .and_then(|r| {
-                        r.render_block_preview(
-                            block,
-                            &self.project.textures,
-                            &self.project.vmeshes,
-                            &icon_cam,
-                            48,
-                            48,
-                        )
-                        .ok()
+                        r.render_block_preview(block, &self.project, &icon_cam, 48, 48)
+                            .ok()
                     })
                     .and_then(|bgra| bgra_to_render_image(48, 48, bgra))
             } else {
@@ -5075,14 +5098,9 @@ impl VoxModStudioApp {
             if let (Some(renderer), Some(block)) = (
                 self.gl_renderer.as_mut(),
                 self.project.blocks.get(self.selected_block_index),
-            ) && let Ok(pixels) = renderer.render_block_preview(
-                block,
-                &self.project.textures,
-                &self.project.vmeshes,
-                &self.block_camera,
-                480,
-                360,
-            ) {
+            ) && let Ok(pixels) =
+                renderer.render_block_preview(block, &self.project, &self.block_camera, 480, 360)
+            {
                 self.block_viewport_cache
                     .update_bgra(window, 480, 360, pixels);
             }
@@ -5929,6 +5947,7 @@ impl VoxModStudioApp {
         if self.noise_params.seed != seed {
             self.noise_params.seed = seed;
             self.graph_preview_dirty = true;
+            self.vegetation_editor.map.invalidate();
             self.mark_biome_visuals_dirty();
         }
     }
@@ -6022,6 +6041,7 @@ impl VoxModStudioApp {
                     || self.project.mob_rigs != self.saved_mob_rigs
                     || self.project.blockbench_models != self.saved_blockbench_models
             }
+            StudioTab::Vegetation => self.project.vegetation != self.vegetation_editor.saved,
             StudioTab::Ecs => {
                 self.project.ecs_components != self.saved_ecs_components
                     || self.project.ecs_systems != self.saved_ecs_systems
@@ -6130,6 +6150,9 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(_) => {
                 self.graph_node_param3_slider.sync_range_inputs(window, cx);
             }
+            NumberFieldTarget::Vegetation(number) => {
+                self.vegetation_editor.number_mut(number).sync_range_inputs(window, cx);
+            }
         }
         self.list_context_menu = None;
         self.active_popover = Some(ActivePopover::NumberFieldConfig { target, pos });
@@ -6144,15 +6167,27 @@ impl VoxModStudioApp {
             NumberFieldTarget::GraphParam(1) => &self.graph_node_param1_slider,
             NumberFieldTarget::GraphParam(2) => &self.graph_node_param2_slider,
             NumberFieldTarget::GraphParam(_) => &self.graph_node_param3_slider,
+            NumberFieldTarget::Vegetation(number) => self.vegetation_editor.number(number),
         }
     }
 
-    fn number_field_slot(target: NumberFieldTarget) -> usize {
-        match target {
+    fn apply_number_field_value(
+        &mut self,
+        target: NumberFieldTarget,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = match target {
             NumberFieldTarget::GraphOctaves => 0,
             NumberFieldTarget::GraphSeedOffset => 1,
-            NumberFieldTarget::GraphParam(idx) => 2 + idx.min(3),
-        }
+            NumberFieldTarget::GraphParam(index) => 2 + index.min(3),
+            NumberFieldTarget::Vegetation(number) => {
+                self.apply_vegetation_number(number, value, window, cx);
+                return;
+            }
+        };
+        self.apply_graph_slider_value(slot, value, window, cx);
     }
 
     pub(crate) fn apply_graph_slider_value(
@@ -6212,6 +6247,7 @@ impl VoxModStudioApp {
         self.saved_ecs_systems = self.project.ecs_systems.clone();
         self.saved_ecs_scripts = self.project.ecs_scripts.clone();
         self.saved_mob_definitions = self.project.mob_definitions.clone();
+        self.vegetation_editor.mark_saved(&self.project);
         self.saved_mob_rigs = self.project.mob_rigs.clone();
         self.saved_blockbench_models = self.project.blockbench_models.clone();
         self.saved_worldgen_scripts = self.project.worldgen_scripts.clone();
@@ -6328,6 +6364,7 @@ impl VoxModStudioApp {
             StudioTab::Scripts,
             StudioTab::WorldgenGraphs,
             StudioTab::Manifest,
+            StudioTab::Vegetation,
         ]
         .into_iter()
         .any(|tab| self.is_tab_dirty(tab));
@@ -6347,7 +6384,9 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref() {
-                    if let Err(err) = save_single_block_file(root, &item) {
+                    if let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Block, &item.name)
+                    {
                         Err(err.to_string())
                     } else {
                         self.sync_saved_vec_item(&mut self.saved_blocks.clone(), index, item.clone());
@@ -6367,7 +6406,8 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref()
-                    && let Err(err) = save_single_biome_file(root, &item)
+                    && let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Biome, &item.name)
                 {
                     Err(err.to_string())
                 } else {
@@ -6389,7 +6429,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_wfc_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6407,7 +6452,12 @@ impl VoxModStudioApp {
                 } else if index < static_len {
                     let item = self.project.static_structures[index].clone();
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_static_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6428,7 +6478,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_procedural_structure_file(root, &item)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Structure,
+                            &item.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6454,12 +6509,19 @@ impl VoxModStudioApp {
                     return;
                 };
                 if let Some(root) = dir.as_deref()
-                    && let Err(err) = save_single_mob_file(root, &key, &json)
+                    && let Err(err) =
+                        save_single_item(&mut self.project, root, DiskCategory::Mob, &key)
                 {
                     Err(err.to_string())
                 } else {
                     self.saved_mob_definitions.insert(key.clone(), json);
                     Ok(format!("Mob '{}' salvo", key))
+                }
+            }
+            ListCollectionKind::Vegetation => {
+                match self.save_vegetation_item(index, dir.as_deref()) {
+                    Some(result) => result,
+                    None => return,
                 }
             }
             ListCollectionKind::EcsComponents => {
@@ -6523,7 +6585,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_worldgen_script_file(root, &script)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::WorldgenScript,
+                            &script.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6543,7 +6610,12 @@ impl VoxModStudioApp {
                         return;
                     };
                     if let Some(root) = dir.as_deref()
-                        && let Err(err) = save_single_script_file(root, &script)
+                        && let Err(err) = save_single_item(
+                            &mut self.project,
+                            root,
+                            DiskCategory::Script,
+                            &script.name,
+                        )
                     {
                         Err(err.to_string())
                     } else {
@@ -6585,6 +6657,7 @@ impl VoxModStudioApp {
         cx: &mut Context<Self>,
     ) {
         match kind {
+            ListCollectionKind::Vegetation => self.revert_vegetation_item(index, window, cx),
             ListCollectionKind::Mobs => {
                 let keys = sorted_mob_keys(&self.project);
                 let Some(key) = keys.get(index).cloned() else {
@@ -6786,7 +6859,7 @@ impl VoxModStudioApp {
     pub(crate) fn save_project_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.project.source_path.clone().filter(|p| p.is_dir()) {
             let conflicts = self.pull_external_ecs_edits();
-            match save_mod_directory(&self.project, &dir) {
+            match save_mod_directory(&mut self.project, &dir) {
                 Ok(()) => {
                     self.record_ecs_sources_written();
                     self.remove_replaced_ecs_schemas(&dir);
@@ -6813,7 +6886,7 @@ impl VoxModStudioApp {
             if let Some(handle) = rfd::AsyncFileDialog::new().pick_folder().await {
                 let dir = handle.path().to_path_buf();
                 let _ = this.update_in(cx, |this, _, cx| {
-                    match save_mod_directory(&this.project, &dir) {
+                    match save_mod_directory(&mut this.project, &dir) {
                         Ok(()) => {
                             this.project.source_path = Some(dir.clone());
                             this.record_ecs_sources_written();
@@ -6867,16 +6940,35 @@ impl VoxModStudioApp {
         .detach();
     }
 
+    fn active_disk_category(&self) -> Option<DiskCategory> {
+        match self.active_tab {
+            StudioTab::Blocks => Some(DiskCategory::Block),
+            StudioTab::Biomes => Some(DiskCategory::Biome),
+            StudioTab::Structures => Some(DiskCategory::Structure),
+            StudioTab::Mobs => Some(DiskCategory::Mob),
+            StudioTab::Vegetation => Some(DiskCategory::Vegetation),
+            StudioTab::Scripts if self.script_editor_mode == ScriptEditorMode::WorldgenSlang => {
+                Some(DiskCategory::WorldgenScript)
+            }
+            StudioTab::Scripts => Some(DiskCategory::Script),
+            StudioTab::Ecs | StudioTab::WorldgenGraphs | StudioTab::Manifest => None,
+        }
+    }
+
     fn discard_active_tab_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.item_rename_origin = None;
         if let Some(collection) = folder_collection_of_tab(self.active_tab) {
             let saved = self.saved_folders.collection(collection).clone();
             *self.project.folders.collection_mut(collection) = saved;
         }
+        if let Some(category) = self.active_disk_category() {
+            self.project.disk_index.discard_renames(category);
+        }
         match self.active_tab {
             StudioTab::Blocks => self.discard_blocks_edits(window, cx),
             StudioTab::Biomes => self.discard_biomes_edits(window, cx),
             StudioTab::Structures => self.discard_structures_edits(window, cx),
+            StudioTab::Vegetation => self.discard_vegetation_edits(window, cx),
             StudioTab::Mobs => {
                 self.project.mob_definitions = self.saved_mob_definitions.clone();
                 self.project.mob_rigs = self.saved_mob_rigs.clone();
@@ -6965,8 +7057,7 @@ impl VoxModStudioApp {
                 let step = field.step.max(0.0001) * fine_factor;
                 let delta_px = f32::from(event.position.x) - start_x;
                 let new_val = (start_value + (delta_px / 4.0) * step).clamp(field.min, field.max);
-                let slot = Self::number_field_slot(target);
-                self.apply_graph_slider_value(slot, new_val, window, cx);
+                self.apply_number_field_value(target, new_val, window, cx);
             }
             _ => {}
         }
@@ -7027,6 +7118,7 @@ impl VoxModStudioApp {
                 StudioTab::Biomes => self.biome_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Structures => self.structure_filter_input.read(cx).focus_handle(cx).focus(window, cx),
                 StudioTab::Mobs => self.mob_filter_input.read(cx).focus_handle(cx).focus(window, cx),
+                StudioTab::Vegetation => self.focus_vegetation_filter(window, cx),
                 StudioTab::Ecs => {
                     let filter_input = match self.ecs_sub_mode {
                         0 => &self.ecs_component_filter_input,
@@ -7426,6 +7518,18 @@ impl VoxModStudioApp {
                 cx,
             ),
 
+            ActivePopover::AddVegetationMenu { pos } => render_preset_popover_menu(
+                "add-vegetation-popover",
+                "Adicionar espécie por preset",
+                pos,
+                VEGETATION_PRESETS,
+                |this, kind, window, cx| {
+                    this.active_popover = None;
+                    this.add_vegetation_from_preset(kind, window, cx);
+                },
+                cx,
+            ),
+
             ActivePopover::AddStructureMenu { pos } => render_preset_popover_menu(
                 "add-structure-popover",
                 "Adicionar estrutura por preset",
@@ -7667,6 +7771,7 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::Vegetation => self.duplicate_vegetation_item(index, window, cx),
             ListCollectionKind::EcsComponents => {
                 self.duplicate_selected_ecs_component(window, cx);
             }
@@ -7792,6 +7897,7 @@ impl VoxModStudioApp {
                     cx.notify();
                 }
             }
+            ListCollectionKind::Vegetation => self.delete_vegetation_item(index, window, cx),
             ListCollectionKind::EcsComponents => {
                 self.delete_selected_ecs_component(window, cx);
             }
@@ -7831,6 +7937,7 @@ impl Render for VoxModStudioApp {
             StudioTab::Biomes => render_biomes_tab(self, window, cx).into_any_element(),
             StudioTab::Structures => render_structures_tab(self, window, cx).into_any_element(),
             StudioTab::Mobs => render_mobs_tab(self, window, cx).into_any_element(),
+            StudioTab::Vegetation => render_vegetation_tab(self, window, cx).into_any_element(),
             StudioTab::Ecs => render_ecs_tab(self, window, cx).into_any_element(),
             StudioTab::Scripts => render_scripts_tab(self, window, cx).into_any_element(),
             StudioTab::WorldgenGraphs => render_graphs_tab(self, window, cx).into_any_element(),
@@ -7910,6 +8017,7 @@ impl Render for VoxModStudioApp {
                         (StudioTab::Blocks, "Blocos"),
                         (StudioTab::Biomes, "Biomas"),
                         (StudioTab::Structures, "Estruturas"),
+                        (StudioTab::Vegetation, "Vegetação"),
                         (StudioTab::Mobs, "Mobs"),
                         (StudioTab::Ecs, "ECS"),
                         (StudioTab::Scripts, "Scripts"),
@@ -7938,6 +8046,10 @@ impl Render for VoxModStudioApp {
                             .child(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.active_tab = tab;
+                                if tab == StudioTab::Vegetation {
+                                    this.sync_vegetation_controls(window, cx);
+                                    this.vegetation_editor.map.invalidate();
+                                }
                                 if tab != StudioTab::Mobs && this.mob_anim_playing {
                                     this.mob_anim_playing = false;
                                     this.mob_anim_generation =

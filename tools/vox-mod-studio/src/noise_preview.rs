@@ -330,7 +330,7 @@ pub fn build_vpack_biomes(
     build_vpack_biomes_with_graphs(project, seed_override, compiled_graphs.as_ref())
 }
 
-fn compile_project_graphs(project: &ModProject) -> Option<CompiledNoiseGraphs> {
+pub(crate) fn compile_project_graphs(project: &ModProject) -> Option<CompiledNoiseGraphs> {
     if project.worldgen_graphs.is_empty() {
         return None;
     }
@@ -342,7 +342,7 @@ fn compile_project_graphs(project: &ModProject) -> Option<CompiledNoiseGraphs> {
     compile_noise_graphs(&documents).ok()
 }
 
-fn build_vpack_biomes_with_graphs(
+pub(crate) fn build_vpack_biomes_with_graphs(
     project: &ModProject,
     seed_override: u32,
     compiled_graphs: Option<&CompiledNoiseGraphs>,

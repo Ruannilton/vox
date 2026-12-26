@@ -622,7 +622,8 @@ void build_brick_mesh(
     bool has_uvs = mesh_template.uv_offset != NO_TEMPLATE_UV_OFFSET;
     uint chunk_transition = (chunk.transition_flags & 3u) | ((chunk.transition_param & 0xFFu) << 8u);
 
-    bool inner_faces_enabled = (block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u;
+    bool encode_geometric_face = (block_definition.flags & BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES) != 0u
+        || (MESH_PASS_TRANSLUCENT != 0u);
 
     if (is_fast_cube) {
         uint vertex_cursor = first_vertex;
@@ -632,7 +633,7 @@ void build_brick_mesh(
             uint face_index = firstbitlow(remaining_faces);
             remaining_faces &= ~(1u << face_index);
             uint corner_base = face_index * 4u;
-            uint face_transition_bits = inner_faces_enabled ? ((face_index + 1u) << TRANSITION_FACE_SHIFT) : 0u;
+            uint face_transition_bits = encode_geometric_face ? ((face_index + 1u) << TRANSITION_FACE_SHIFT) : 0u;
             [unroll]
             for (uint c = 0u; c < 4u; c++) {
                 MeshVertex vertex;
@@ -703,9 +704,51 @@ WboitOutput shade_translucent(MeshVertex input) {
     BlockDefinition block_definition = global_block_registry[input.block_id];
     float4 albedo = resolve_albedo(input, block_definition, normal, gradients);
     float base_opacity = block_definition.base_opacity > 0.0 ? block_definition.base_opacity : 1.0;
-    float alpha = saturate(albedo.a * base_opacity);
-    if (alpha < 0.01) {
+    float surface_alpha = saturate(albedo.a * base_opacity);
+    if (surface_alpha < 0.01) {
         discard;
+    }
+
+    float3 ray_vector = input.world_position - push_constants.camera_position;
+    float view_distance = length(ray_vector);
+    float3 ray_direction = ray_vector / max(view_distance, 1e-5);
+    uint encoded_face = (input.transition >> TRANSITION_FACE_SHIFT) & 7u;
+    float3 outward_normal = (encoded_face != 0u) ? float3(FACE_NORMALS[encoded_face - 1u]) : normal;
+    bool is_entry_face = (encoded_face != 0u) ? (dot(outward_normal, ray_direction) < 0.0) : true;
+    bool is_volumetric_cube = ((block_definition.flags & BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK) != 0u)
+        && (encoded_face != 0u);
+
+    float thickness = 1.0;
+    float volume_alpha = surface_alpha;
+    if (is_volumetric_cube) {
+        float absorption_coefficient = translucent_absorption_coefficient(
+            surface_alpha,
+            block_definition.volume_absorption);
+        float maximum_trace_distance = translucent_extinction_distance(absorption_coefficient);
+        if (is_entry_face) {
+            float traced_thickness = trace_same_block_thickness(
+                input.world_position,
+                outward_normal,
+                ray_direction,
+                input.block_id,
+                maximum_trace_distance);
+            thickness = max(traced_thickness, 1.0);
+            volume_alpha = translucent_volumetric_alpha(
+                surface_alpha,
+                thickness,
+                block_definition.volume_absorption);
+        } else {
+            uint camera_block_id = read_world_block_id(int3(floor(push_constants.camera_position)));
+            if (camera_block_id == input.block_id) {
+                thickness = max(min(view_distance, maximum_trace_distance), 1.0);
+                volume_alpha = translucent_volumetric_alpha(
+                    surface_alpha,
+                    thickness,
+                    block_definition.volume_absorption);
+            } else {
+                volume_alpha = surface_alpha * TRANSLUCENT_EXIT_FACE_ALPHA_SCALE;
+            }
+        }
     }
 
     float roughness = resolve_roughness(input, block_definition, normal, gradients);
@@ -716,14 +759,14 @@ WboitOutput shade_translucent(MeshVertex input) {
         input.world_position,
         normal,
         albedo.rgb,
-        alpha,
+        volume_alpha,
+        thickness,
         roughness,
         metallic,
         input.block_id,
         shaded_color,
         effective_alpha);
 
-    float view_distance = length(input.world_position - push_constants.camera_position);
     float weight = wboit_weight(view_distance, effective_alpha);
     WboitOutput output;
     output.accum = float4(shaded_color * effective_alpha * weight, effective_alpha * weight);

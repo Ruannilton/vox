@@ -4114,6 +4114,11 @@ where
         );
         let _ = graph.read(
             draw_translucent,
+            material_plane_pool,
+            ResourceUsage::FragmentRead,
+        );
+        let _ = graph.read(
+            draw_translucent,
             chunk_headers,
             ResourceUsage::MeshShaderRead,
         );
