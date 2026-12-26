@@ -8,22 +8,43 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
+use parking_lot::Mutex;
 use vox_save::{
     PlayerState, RegionData, SaveDirectory, SavedComponent, SavedMob, SavedMod, SavedVoxelEdit,
     SavedVoxelEntity, SimulationState, UnknownSection, WorldManifest,
 };
 use vox_vpack::BiomeGlobals;
 
-use super::capture::overlay_edits;
+use super::capture::{collect_voxel_capture, overlay_edits};
 use super::content::{encode_voxel_edits, merge_mods};
 use super::ecs_state::{EcsCapture, capture_ecs_state};
 use super::*;
+use crate::block_behaviors::FuelBurner;
 use crate::chunk_ticker::ChunkTickerRegistry;
 use crate::config::Config;
+use crate::mob::{DormantEntityStore, MobChunkIndex, MobSpeciesId, MobVitals, spawn_mob_entity};
+use crate::stateful_voxel::{
+    DormantDynamicComponent, DormantStructureStore, DormantVoxelStore, DynamicVoxelLight,
+    LastSimulatedTick, StructureInstance, VoxelBlockId, VoxelChunk, VoxelPosition,
+    capture_structure_records, capture_voxel_records, dehydrate_structure_entity, hydrate_chunk,
+    spawn_or_hydrate_structure_entity,
+};
 use crate::tick_schedule::SimulationClock;
-use crate::voxel_edit::{EditChunkTarget, EditManager, UnconfirmedEdit};
-use crate::voxel_types::{EditChunkJob, MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_FLUSH};
-use crate::wasm_ecs_runtime::WasmFrameContext;
+use crate::voxel_edit::{EditChunkTarget, EditManager, UnconfirmedEdit, voxel_chunk_and_index};
+use crate::voxel_engine::{GenerationTask, StructureInstanceRef, WorldLifecycleEvent};
+use crate::voxel_fluid::FluidManager;
+use crate::voxel_fluid_worker::{
+    FluidBridge, FluidRestore, GeneratedWaterSource, spawn_fluid_worker,
+};
+use crate::voxel_mirror::MirrorManager;
+use crate::voxel_multiblock::{
+    MultiblockAssetsView, MultiblockRegistry, STRUCTURE_HANDLER_INVALID,
+};
+use crate::voxel_types::{
+    BiomeDefinition, CHUNK_VOXEL_COUNT, EditChunkJob, MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_FLUSH,
+    StampChunkJob,
+};
+use crate::wasm_ecs_runtime::{AlignedRawBytes, ComponentRegistry, WasmFrameContext};
 use crate::world_edits::ChunkEdits;
 
 struct TemporaryWorld {
@@ -76,6 +97,7 @@ impl FakeCapture {
         Some(SaveParts {
             ecs: self.ecs.clone(),
             voxel: receiver,
+            fluid: None,
         })
     }
 }
@@ -121,6 +143,7 @@ fn drive_until_idle(
         for sender in capture.pending.drain(..) {
             let _ = sender.send(VoxelCapture {
                 chunks: chunks.clone(),
+                ..VoxelCapture::default()
             });
         }
         thread::sleep(Duration::from_millis(2));
@@ -144,6 +167,34 @@ fn save_once(
     session.controller.update_with(now, 0, || capture.parts());
     drive_until_idle(&mut session.controller, now, &mut capture, chunks);
     assert_eq!(session.controller.status(), WorldSaveStatus::Saved);
+}
+
+fn save_capture(
+    session: &mut WorldSession,
+    ecs: EcsCapture,
+    voxel: &VoxelCapture,
+    fluid: Option<FluidCapture>,
+) {
+    let now = Instant::now();
+    let mut capture = || {
+        let (voxel_sender, voxel_receiver) = mpsc::channel();
+        voxel_sender.send(voxel.clone()).unwrap();
+        let fluid_receiver = fluid.clone().map(|fluid| {
+            let (fluid_sender, fluid_receiver) = mpsc::channel();
+            fluid_sender.send(fluid).unwrap();
+            fluid_receiver
+        });
+        Some(SaveParts {
+            ecs: ecs.clone(),
+            voxel: voxel_receiver,
+            fluid: fluid_receiver,
+        })
+    };
+    session.controller.update_with(now, 0, || None);
+    session
+        .controller
+        .save_on_exit_with(now, &mut capture)
+        .unwrap();
 }
 
 fn pairs(edits: &[UnconfirmedEdit]) -> Vec<(u16, u16)> {
@@ -471,6 +522,7 @@ fn save_capture_that_fails_writes_nothing() {
         Some(SaveParts {
             ecs: EcsCapture::default(),
             voxel,
+            fluid: None,
         })
     });
     assert!(result.is_err());
@@ -496,6 +548,7 @@ fn save_capture_reports_a_failed_exit_capture_after_an_earlier_success() {
         Some(SaveParts {
             ecs: EcsCapture::default(),
             voxel,
+            fluid: None,
         })
     });
     assert!(session.controller.save_on_exit_with(now, || None).is_err());
@@ -525,6 +578,7 @@ fn save_capture_write_errors_are_reported_and_keep_the_save() {
         Some(SaveParts {
             ecs: EcsCapture::default(),
             voxel,
+            fluid: None,
         })
     });
     assert!(result.is_err());
@@ -669,4 +723,557 @@ fn region_files(world: &Path) -> Vec<PathBuf> {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect()
+}
+
+const MOD_COMPONENT: &str = "mod:moisture";
+const HERBIVORE: &str = "core:herbivore_pilot";
+const STRUCTURE_BLOCK: u16 = 1;
+
+fn living_names() -> ContentNames {
+    ContentNames {
+        mobs: vec![HERBIVORE.to_owned()],
+        structures: vec!["core:post".to_owned()],
+        fluids: vec!["core:none".to_owned(), "core:water".to_owned()],
+        ..full_names()
+    }
+}
+
+fn ecs_with_components(component_size: usize) -> EcsWorld {
+    let mut ecs = EcsWorld::new();
+    ecs.spawn_player(Vec3::new(0.5, 80.0, 0.5), 640, 360, &Config::default());
+    let mut registry = ecs.world.remove_resource::<ComponentRegistry>().unwrap();
+    registry
+        .register_or_resolve(&mut ecs.world, MOD_COMPONENT, component_size, 4)
+        .unwrap();
+    ecs.world.insert_resource(registry);
+    ecs
+}
+
+fn insert_mod_component(ecs: &mut EcsWorld, entity: bevy_ecs::prelude::Entity, bytes: &[u8]) {
+    let registered = ecs
+        .world
+        .resource::<ComponentRegistry>()
+        .get_by_name(MOD_COMPONENT)
+        .unwrap()
+        .clone();
+    let aligned = AlignedRawBytes::new(registered.layout, bytes);
+    unsafe {
+        ecs.world
+            .entity_mut(entity)
+            .insert_by_id(registered.component_id, aligned.into_owning_ptr());
+    }
+}
+
+fn spawn_voxel(ecs: &mut EcsWorld, world_voxel: [i32; 3]) -> bevy_ecs::prelude::Entity {
+    ecs.world
+        .spawn((
+            VoxelPosition(world_voxel),
+            VoxelChunk(voxel_chunk_and_index(world_voxel).0),
+            VoxelBlockId(2),
+            LastSimulatedTick(42),
+        ))
+        .id()
+}
+
+fn restored_ecs(session: &WorldSession, component_size: usize) -> EcsWorld {
+    let mut ecs = ecs_with_components(component_size);
+    restore_ecs_state(&mut ecs, &session.restored, &living_names().blocks);
+    ecs
+}
+
+fn component(bytes: &[u8]) -> DormantDynamicComponent {
+    DormantDynamicComponent {
+        component_name: MOD_COMPONENT.to_owned(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+fn mob_count(ecs: &mut EcsWorld) -> usize {
+    ecs.world.query::<&MobSpeciesId>().iter(&ecs.world).count()
+}
+
+#[test]
+fn save_voxel_entities_round_trip_native_mod_and_resized_components() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let mut ecs = ecs_with_components(4);
+    let lamp = spawn_voxel(&mut ecs, [1, 2, 3]);
+    ecs.world.entity_mut(lamp).insert((
+        DynamicVoxelLight {
+            intensity_scale: 0.5,
+            range_scale: 0.75,
+            flicker_boost: 0.1,
+            active: 1,
+        },
+        FuelBurner::default(),
+    ));
+    insert_mod_component(&mut ecs, lamp, &77u32.to_le_bytes());
+    let broken = spawn_voxel(&mut ecs, [2, 2, 3]);
+    insert_mod_component(&mut ecs, broken, &5u32.to_le_bytes());
+    let expected = capture_voxel_records(&ecs.world);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(expected[0].dynamic_components.len(), 2);
+
+    let mut session = world.open(&living_names());
+    let broken_index = voxel_chunk_and_index([2, 2, 3]).1 as u16;
+    let chunks = HashMap::from([([0, 0, 0], chunk_edits(&[(broken_index, 0)]))]);
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    assert_eq!(capture_voxel_records(&ecs.world), expected);
+    save_once(&mut session, captured, &chunks);
+    drop(session);
+
+    let mut session = world.open(&living_names());
+    assert_eq!(session.restored.voxel_entities, expected[..1]);
+    let mut resized = restored_ecs(&session, 8);
+    hydrate_chunk(&mut resized.world, [0, 0, 0]);
+    let entity = resized
+        .world
+        .resource::<crate::stateful_voxel::VoxelEntityIndex>()
+        .get([1, 2, 3])
+        .unwrap();
+    let registered = resized
+        .world
+        .resource::<ComponentRegistry>()
+        .get_by_name(MOD_COMPONENT)
+        .unwrap()
+        .component_id;
+    assert!(resized.world.entity(entity).get_by_id(registered).is_err());
+    assert!(resized.world.get::<FuelBurner>(entity).is_some());
+    assert!(resized.world.get::<DynamicVoxelLight>(entity).is_some());
+    let captured = capture_ecs_state(&mut resized, &block_names).unwrap();
+    let chunks = session.edits.store.snapshot();
+    save_once(&mut session, captured, &chunks);
+    drop(session);
+
+    let session = world.open(&living_names());
+    let mut original = restored_ecs(&session, 4);
+    hydrate_chunk(&mut original.world, [0, 0, 0]);
+    assert_eq!(capture_voxel_records(&original.world), expected[..1]);
+}
+
+#[test]
+fn save_voxel_entities_of_missing_blocks_and_components_are_preserved() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let mut session = world.open(&living_names());
+    let mut ecs = ecs_with_components(4);
+    let lamp = spawn_voxel(&mut ecs, [1, 2, 3]);
+    insert_mod_component(&mut ecs, lamp, &9u32.to_le_bytes());
+    let lamp_index = voxel_chunk_and_index([1, 2, 3]).1 as u16;
+    let chunks = HashMap::from([([0, 0, 0], chunk_edits(&[(lamp_index, 2)]))]);
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    save_once(&mut session, captured, &chunks);
+    drop(session);
+
+    let without_mod = ContentNames {
+        blocks: vec!["core:air".to_owned(), "core:stone".to_owned()],
+        ..living_names()
+    };
+    let mut session = world.open(&without_mod);
+    assert!(session.restored.voxel_entities.is_empty());
+    let chunks = session.edits.store.snapshot();
+    save_once(&mut session, EcsCapture::default(), &chunks);
+    drop(session);
+
+    let session = world.open(&living_names());
+    assert_eq!(session.restored.voxel_entities.len(), 1);
+    assert_eq!(
+        session.restored.voxel_entities[0].dynamic_components,
+        [component(&9u32.to_le_bytes())]
+    );
+}
+
+fn post_registry() -> MultiblockRegistry {
+    let mut assets = MultiblockAssetsView::from_voxel_assets(&Default::default());
+    assets.structure_definitions = vec![vox_vpack::StructureDefinition {
+        kind: vox_vpack::STRUCTURE_KIND_STATIC,
+        event_mask: vox_vpack::STRUCTURE_EVENT_ON_BROKEN | vox_vpack::STRUCTURE_EVENT_ON_SPAWN,
+        size: [1, 3, 1],
+        ..Default::default()
+    }];
+    assets.structure_handlers = vec![String::new()];
+    assets.structure_voxels = vec![u32::from(STRUCTURE_BLOCK); 3];
+    assets.biome_structures = vec![vox_vpack::BiomeStructureEntry {
+        structure_index: 0,
+        spawn_chance_per_mille: 1000,
+        min_terrain_y: 0,
+        max_terrain_y: 1000,
+    }];
+    assets.biomes = vec![BiomeDefinition {
+        packed_structures: 1 << 16,
+        ..BiomeDefinition::default()
+    }];
+    assets.can_use_cpu_worldgen_parity = false;
+    MultiblockRegistry::new(assets)
+}
+
+fn stamp_chunk(registry: &mut MultiblockRegistry, edits: &WorldEditStore) {
+    let probed: Vec<_> = registry
+        .collect_missing_cell_columns(&[[0, 0, 0]])
+        .into_iter()
+        .map(|(cell, _)| (cell, 10, 0))
+        .collect();
+    registry.insert_probed_cell_columns(&probed);
+    let tasks = [GenerationTask {
+        coordinate: [0, 0, 0],
+        storage_slot_index: 0,
+        generation: 1,
+        mirror_ring_slot: -1,
+        export_only: false,
+        clear_empty: false,
+        keep_slot_if_empty: false,
+        enqueued_instant: Instant::now(),
+    }];
+    let mut jobs = vec![StampChunkJob::default(); 1];
+    let mut packed_edits = vec![0u32; CHUNK_VOXEL_COUNT];
+    registry.build_full_batch_stamps(
+        0,
+        1,
+        &tasks,
+        jobs.as_mut_ptr(),
+        packed_edits.as_mut_ptr(),
+        edits,
+    );
+}
+
+fn structure_blocks(registry: &MultiblockRegistry) -> BTreeMap<[i32; 3], u16> {
+    registry
+        .instances
+        .iter()
+        .filter(|header| header.active)
+        .flat_map(|header| header.local_blocks.iter())
+        .map(|(&world_voxel, &block_id)| (world_voxel, block_id))
+        .collect()
+}
+
+fn record_block(edits: &mut WorldEditStore, world_voxel: [i32; 3], block_id: u16) {
+    let (chunk, voxel_index) = voxel_chunk_and_index(world_voxel);
+    edits.record(chunk, voxel_index as u16, block_id);
+}
+
+#[test]
+fn save_structures_keep_broken_generated_and_spawned_blocks() {
+    let world = TemporaryWorld::create();
+    let mut registry = post_registry();
+    let mut edits = WorldEditStore::default();
+    stamp_chunk(&mut registry, &edits);
+    registry.on_chunk_activated([0, 0, 0]);
+    let generated = *structure_blocks(&registry).keys().next().unwrap();
+    record_block(&mut edits, generated, 0);
+    registry.on_external_voxel_edit(generated, 0);
+    let (handle, immediate) = registry.spawn(0, [5, 20, 5], 0, 7, STRUCTURE_HANDLER_INVALID);
+    for mutation in immediate {
+        record_block(&mut edits, mutation.world_voxel, mutation.block_id);
+    }
+    record_block(&mut edits, [5, 21, 5], 2);
+    registry.on_external_voxel_edit([5, 21, 5], 2);
+    record_block(&mut edits, [5, 22, 5], 0);
+    registry.on_external_voxel_edit([5, 22, 5], 0);
+    assert_eq!(registry.get_voxel(handle, [5, 21, 5]), Some(2));
+    let expected = structure_blocks(&registry);
+    assert!(!expected.contains_key(&generated));
+
+    let mut session = world.open(&living_names());
+    let capture = collect_voxel_capture(
+        &edits,
+        &Mutex::new(EditManager::new()),
+        &Mutex::new(registry),
+    );
+    save_capture(&mut session, EcsCapture::default(), &capture, None);
+    drop(session);
+
+    let session = world.open(&living_names());
+    assert_eq!(session.edits.spawned_structures.len(), 1);
+    assert!(session.restored.structures.is_empty());
+    let mut restored = post_registry();
+    restored.restore_spawned_structures(&session.edits.spawned_structures);
+    stamp_chunk(&mut restored, &session.edits.store);
+    restored.on_chunk_activated([0, 0, 0]);
+    restored.reactivate_spawned_structures([0, 0, 0], &session.edits.store);
+    restored.reactivate_spawned_structures([0, 0, 0], &session.edits.store);
+    assert_eq!(structure_blocks(&restored), expected);
+    let mut events = Vec::new();
+    restored.drain_lifecycle_outbox(&mut events);
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, WorldLifecycleEvent::StructureSpawned { .. }))
+    );
+}
+
+#[test]
+fn save_structures_keep_entity_components_and_missing_definitions() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let instance = StructureInstanceRef {
+        structure_id: 0,
+        instance_index: 3,
+        instance_generation: 1,
+        rotation_yaw: 0,
+        anchor: [40, 10, -3],
+    };
+    let mut ecs = ecs_with_components(4);
+    ecs.world.resource_mut::<DormantStructureStore>().restore(
+        0,
+        instance.anchor,
+        crate::stateful_voxel::DormantStructureRecord {
+            last_simulated_tick: 12,
+            dynamic_components: vec![component(&3u32.to_le_bytes())],
+        },
+    );
+    let entity = spawn_or_hydrate_structure_entity(&mut ecs.world, instance, &[]).unwrap();
+    assert!(ecs.world.get::<StructureInstance>(entity).is_some());
+    let expected = capture_structure_records(&ecs.world);
+    let mut session = world.open(&living_names());
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    save_once(&mut session, captured, &HashMap::new());
+    assert!(ecs.world.get::<StructureInstance>(entity).is_some());
+    drop(session);
+
+    let without_structure = ContentNames {
+        structures: Vec::new(),
+        ..living_names()
+    };
+    let mut session = world.open(&without_structure);
+    assert!(session.restored.structures.is_empty());
+    save_once(&mut session, EcsCapture::default(), &HashMap::new());
+    drop(session);
+
+    let session = world.open(&living_names());
+    let mut restored = restored_ecs(&session, 4);
+    spawn_or_hydrate_structure_entity(&mut restored.world, instance, &[]).unwrap();
+    assert_eq!(capture_structure_records(&restored.world), expected);
+    dehydrate_structure_entity(&mut restored.world, instance);
+    assert_eq!(capture_structure_records(&restored.world), expected);
+}
+
+#[test]
+fn save_mobs_keep_the_count_across_two_loads() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let mut ecs = ecs_with_components(4);
+    ecs.world
+        .resource_mut::<crate::mob::MobSpawnerState>()
+        .seeded_once = true;
+    let vitals = MobVitals {
+        health: 0.5,
+        ai_phase: 3,
+        ..MobVitals::default()
+    };
+    let ground =
+        spawn_mob_entity(&mut ecs.world, 0, Vec3::new(4.5, 33.0, 4.5), 1.0, vitals).unwrap();
+    insert_mod_component(&mut ecs, ground, &8u32.to_le_bytes());
+    spawn_mob_entity(&mut ecs.world, 0, Vec3::new(-40.0, 5.0, 4.5), 0.0, vitals).unwrap();
+    spawn_mob_entity(
+        &mut ecs.world,
+        0,
+        Vec3::new(f32::NAN, 5.0, 4.5),
+        0.0,
+        vitals,
+    )
+    .unwrap();
+
+    let mut session = world.open(&living_names());
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    assert_eq!(mob_count(&mut ecs), 3);
+    save_once(&mut session, captured, &HashMap::new());
+    drop(session);
+
+    let mut session = world.open(&living_names());
+    assert_eq!(session.restored.mobs.len(), 2);
+    assert!(session.restored.simulation.unwrap().mobs_seeded);
+    let mut restored = restored_ecs(&session, 4);
+    MobChunkIndex::default().hydrate_chunk(&mut restored.world, [0, 0, 0]);
+    assert_eq!(mob_count(&mut restored), 1);
+    assert_eq!(
+        restored
+            .world
+            .resource::<DormantEntityStore>()
+            .chunk_record_count([-2, 0, 0]),
+        1
+    );
+    let captured = capture_ecs_state(&mut restored, &block_names).unwrap();
+    save_once(&mut session, captured, &HashMap::new());
+    drop(session);
+
+    let session = world.open(&living_names());
+    let mobs = &session.restored.mobs;
+    assert_eq!(mobs.len(), 2);
+    let ground = mobs.iter().find(|mob| mob.position.x > 0.0).unwrap();
+    assert_eq!(ground.vitals, vitals);
+    assert_eq!(ground.yaw_radians, 1.0);
+    assert_eq!(ground.dynamic_components, [component(&8u32.to_le_bytes())]);
+}
+
+#[test]
+fn save_mobs_of_a_missing_species_are_preserved() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let mut ecs = ecs_with_components(4);
+    spawn_mob_entity(
+        &mut ecs.world,
+        0,
+        Vec3::new(1.0, 2.0, 3.0),
+        0.0,
+        MobVitals::default(),
+    )
+    .unwrap();
+    let mut session = world.open(&living_names());
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    save_once(&mut session, captured, &HashMap::new());
+    drop(session);
+
+    let without_species = ContentNames {
+        mobs: vec!["core:other".to_owned()],
+        ..living_names()
+    };
+    let mut session = world.open(&without_species);
+    assert!(session.restored.mobs.is_empty());
+    save_once(&mut session, EcsCapture::default(), &HashMap::new());
+    drop(session);
+    assert_eq!(world.open(&living_names()).restored.mobs.len(), 1);
+}
+
+fn filled_fluid() -> FluidManager {
+    let mut fluid = FluidManager::new(8, 1024);
+    for (world_voxel, mass) in [([1, 1, 1], 1000), ([2, 1, 1], 500), ([40, 1, 1], 700)] {
+        fluid.add_mass(world_voxel, 1, mass);
+    }
+    fluid.add_mass([70, 1, 1], 1, 100);
+    fluid.release_dense_page([2, 0, 0], crate::voxel_fluid::FluidChunkStorage::Drained);
+    fluid.dehydrate_chunk([1, 0, 0]);
+    fluid
+}
+
+fn restored_mass(session: &WorldSession) -> (u64, bool) {
+    let mut fluid = FluidManager::new(8, 1024);
+    for (coordinate, runs) in &session.edits.fluids {
+        fluid.dormant_store.restore_chunk(*coordinate, runs.clone());
+    }
+    let drained = fluid.dormant_store.is_chunk_drained([2, 0, 0]);
+    for (coordinate, _) in &session.edits.fluids {
+        fluid.hydrate_chunk(*coordinate);
+    }
+    (fluid.total_dense_mass(), drained)
+}
+
+#[test]
+fn save_fluids_keep_total_mass_and_drained_chunks() {
+    let world = TemporaryWorld::create();
+    let mut session = world.open(&living_names());
+    save_capture(
+        &mut session,
+        EcsCapture::default(),
+        &VoxelCapture::default(),
+        Some(filled_fluid().capture_chunks()),
+    );
+    drop(session);
+
+    let mut session = world.open(&living_names());
+    assert_eq!(restored_mass(&session), (2200, true));
+    save_once(&mut session, EcsCapture::default(), &HashMap::new());
+    drop(session);
+
+    let without_fluid = ContentNames {
+        fluids: vec!["core:none".to_owned()],
+        ..living_names()
+    };
+    let mut session = world.open(&without_fluid);
+    assert_eq!(restored_mass(&session).0, 0);
+    save_capture(
+        &mut session,
+        EcsCapture::default(),
+        &VoxelCapture::default(),
+        Some(Default::default()),
+    );
+    drop(session);
+
+    let session = world.open(&living_names());
+    assert_eq!(restored_mass(&session).0, 2200);
+}
+
+#[test]
+fn save_fluids_round_trip_through_the_fluid_thread() {
+    let expected = filled_fluid().capture_chunks();
+    let bridge = Arc::new(FluidBridge::new());
+    let worker = spawn_fluid_worker(
+        Arc::clone(&bridge),
+        Arc::new(parking_lot::RwLock::new(MirrorManager::new(4, 2))),
+        GeneratedWaterSource {
+            hydrology_tiles: Vec::new(),
+            sea_level: 0,
+            sample_height: Box::new(|_, _| 0),
+        },
+        8,
+        1024,
+        20,
+        FluidRestore {
+            chunks: expected.clone().into_iter().collect(),
+            edited_solids: Vec::new(),
+        },
+    );
+    let captured = bridge
+        .request_capture()
+        .recv_timeout(Duration::from_secs(10));
+    bridge.request_stop();
+    worker.join().unwrap();
+    assert_eq!(captured.unwrap(), expected);
+}
+
+#[test]
+fn save_world_controller_round_trips_every_living_section() {
+    let world = TemporaryWorld::create();
+    let block_names = living_names().blocks;
+    let mut ecs = ecs_with_components(4);
+    let lamp = spawn_voxel(&mut ecs, [1, 2, 3]);
+    insert_mod_component(&mut ecs, lamp, &1u32.to_le_bytes());
+    spawn_mob_entity(
+        &mut ecs.world,
+        0,
+        Vec3::new(1.0, 2.0, 3.0),
+        0.0,
+        MobVitals::default(),
+    )
+    .unwrap();
+    ecs.world.resource_mut::<DormantStructureStore>().restore(
+        0,
+        [4, 5, 6],
+        crate::stateful_voxel::DormantStructureRecord {
+            last_simulated_tick: 2,
+            dynamic_components: Vec::new(),
+        },
+    );
+    let mut session = world.open(&living_names());
+    let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
+    save_capture(
+        &mut session,
+        captured,
+        &VoxelCapture::default(),
+        Some(filled_fluid().capture_chunks()),
+    );
+    drop(session);
+
+    let empty_content = ContentNames {
+        blocks: vec!["core:air".to_owned()],
+        ..ContentNames::default()
+    };
+    let mut session = world.open(&empty_content);
+    save_once(&mut session, EcsCapture::default(), &HashMap::new());
+    drop(session);
+
+    let session = world.open(&living_names());
+    assert_eq!(session.restored.voxel_entities.len(), 1);
+    assert_eq!(session.restored.structures.len(), 1);
+    assert_eq!(session.restored.mobs.len(), 1);
+    assert_eq!(restored_mass(&session), (2200, true));
+    let mut restored = restored_ecs(&session, 4);
+    assert_eq!(
+        restored
+            .world
+            .resource::<DormantVoxelStore>()
+            .chunk_record_count([0, 0, 0]),
+        1
+    );
+    let recaptured = capture_ecs_state(&mut restored, &block_names).unwrap();
+    assert_eq!(recaptured.voxel_entities, session.restored.voxel_entities);
 }

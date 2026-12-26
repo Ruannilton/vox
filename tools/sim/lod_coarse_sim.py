@@ -480,6 +480,73 @@ def test_coarse_streaming_cap_and_sticky_starvation():
     assert cursor_pos == 0 and not slots_starved
 
 
+def dense_voxel_position(voxel_index):
+    return (voxel_index & 31, voxel_index >> 10, (voxel_index >> 5) & 31)
+
+
+def is_coarse_opaque_full_cube(registry, block_id):
+    entry = registry.get(block_id)
+    return block_id != 0 and entry is not None and entry.opaque and entry.full_cube
+
+
+def build_coarse_stamp_cells(edits, structure_voxels, registry):
+    counts = {}
+    removed_cells = set()
+    for voxel_index, block_id in edits.items():
+        x, y, z = dense_voxel_position(voxel_index)
+        cell = cell_linear((x // COARSE_VOXEL_SCALE, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE))
+        if is_coarse_opaque_full_cube(registry, block_id):
+            cell_counts = counts.setdefault(cell, {})
+            cell_counts[block_id] = cell_counts.get(block_id, 0) + 1
+        else:
+            removed_cells.add(cell)
+    stamps = {
+        cell: min(cell_counts, key=lambda block_id: (-cell_counts[block_id], block_id))
+        for cell, cell_counts in counts.items()
+    }
+    structure_stamps = {}
+    survivors = {}
+    for voxel_index, block_id in structure_voxels:
+        if not is_coarse_opaque_full_cube(registry, block_id):
+            continue
+        x, y, z = dense_voxel_position(voxel_index)
+        cell = cell_linear((x // COARSE_VOXEL_SCALE, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE))
+        structure_stamps[cell] = block_id
+        if voxel_index not in edits:
+            survivors.setdefault(cell, block_id)
+    for cell, block_id in structure_stamps.items():
+        if cell not in removed_cells:
+            stamps.setdefault(cell, block_id)
+    for cell, block_id in survivors.items():
+        if cell in removed_cells:
+            stamps.setdefault(cell, block_id)
+    return stamps
+
+
+def test_coarse_world_edits():
+    registry = {
+        1: BlockRegistryEntry(opaque=True, full_cube=True),
+        2: BlockRegistryEntry(opaque=True, full_cube=True),
+        3: BlockRegistryEntry(opaque=True, full_cube=False),
+        4: BlockRegistryEntry(opaque=False, full_cube=True),
+    }
+
+    def dense(x, y, z):
+        return x | (z << 5) | (y << 10)
+
+    assert build_coarse_stamp_cells({dense(4, 8, 12): 2}, [], registry) == {cell_linear((1, 2, 3)): 2}
+    assert build_coarse_stamp_cells({dense(0, 0, 0): 0, dense(4, 0, 0): 3, dense(8, 0, 0): 4}, [], registry) == {}
+    tie = {dense(0, 0, 0): 2, dense(1, 0, 0): 1}
+    assert build_coarse_stamp_cells(tie, [], registry) == build_coarse_stamp_cells(dict(reversed(tie.items())), [], registry) == {0: 1}
+
+    structure = [(dense(0, 0, 0), 1), (dense(4, 0, 0), 1), (dense(8, 0, 0), 1), (dense(9, 0, 0), 2)]
+    edits = {dense(0, 0, 0): 0, dense(4, 0, 0): 2, dense(8, 0, 0): 0}
+    assert build_coarse_stamp_cells(edits, structure, registry) == {1: 2, 2: 2}
+
+    full = {voxel_index: 1 for voxel_index in range(CHUNK_SIZE ** 3)}
+    assert sorted(build_coarse_stamp_cells(full, [], registry)) == list(range(COARSE_CELL_COUNT))
+
+
 if __name__ == "__main__":
     test_full_cube_aggregation()
     test_buried_solid_and_neighbors()
@@ -487,3 +554,4 @@ if __name__ == "__main__":
     test_camera_backface_and_winding()
     test_coarse_empty_flag_and_stamp_override()
     test_coarse_streaming_cap_and_sticky_starvation()
+    test_coarse_world_edits()

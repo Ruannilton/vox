@@ -15,6 +15,7 @@ use crate::voxel_types::{
     COARSE_SOURCE_EMPTY_SLOT, ChunkCoordinate, CoarseGenerationJob, NEIGHBOR_OFFSETS,
     NEIGHBOR_SLOT_INVALID, VisibleCoarseChunk, VoxelPushConstants,
 };
+use crate::world_edits::WorldEditStore;
 
 const COARSE_STREAM_SLICE_BUDGET_MS: f64 = 2.0;
 const COARSE_STREAM_TICK_INTERVAL: usize = 64;
@@ -188,12 +189,13 @@ impl CoarseLodManager {
         active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
         requested_frame: u64,
         camera_chunk: ChunkCoordinate,
+        world_edits: &WorldEditStore,
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
         self.drain_dirty_retry(active_chunks);
         self.streaming_advance(handles, requested_frame, camera_chunk);
-        self.claim_and_submit(shared, handles, camera_chunk);
+        self.claim_and_submit(shared, handles, camera_chunk, world_edits);
         self.update_transitions(active_chunks, camera_chunk);
         self.report();
     }
@@ -248,7 +250,7 @@ impl CoarseLodManager {
             return;
         };
         record.revision = record.revision.wrapping_add(1);
-        let should_push = !record.regenerating && !record.dirty_pending;
+        let should_push = !record.dirty_pending;
         if should_push {
             record.dirty_pending = true;
         }
@@ -496,8 +498,7 @@ impl CoarseLodManager {
                     };
                     let is_empty = (result_flags & CHUNK_FLAG_EMPTY) != 0;
                     if let Some(mut record) = self.records.get(&task.coordinate).copied() {
-                        if task.source_full_slot != SLOT_INDEX_INVALID
-                            && record.regenerating
+                        if record.regenerating
                             && record.pending_slot == task.storage_slot_index
                             && record.pending_generation == task.generation
                         {
@@ -642,7 +643,11 @@ impl CoarseLodManager {
             let Some(mut record) = self.records.get(&coordinate).copied() else {
                 continue;
             };
-            if record.regenerating || !record.dirty_pending {
+            if !record.dirty_pending {
+                continue;
+            }
+            if record.regenerating {
+                retry.push(coordinate);
                 continue;
             }
             let Some(slot) = self.free_slots.pop() else {
@@ -863,6 +868,7 @@ impl CoarseLodManager {
         shared: &VoxelEngineShared,
         handles: &WorkerGpuHandles,
         camera_chunk: ChunkCoordinate,
+        world_edits: &WorldEditStore,
     ) {
         if self.priority_task_head >= self.priority_tasks.len() && self.pending_task_count == 0 {
             return;
@@ -989,6 +995,7 @@ impl CoarseLodManager {
                 &stamp_inputs,
                 handles.coarse_stamp_jobs_ptr,
                 handles.coarse_stamp_cells_ptr,
+                world_edits,
             );
 
             let command_buffer = handles.coarse_command_buffers[ring_index];
@@ -1276,14 +1283,13 @@ impl CoarseLodManager {
         let Some(record) = self.records.get(&task.coordinate) else {
             return false;
         };
-        if task.source_full_slot != SLOT_INDEX_INVALID {
-            return record.regenerating
-                && record.pending_slot == task.storage_slot_index
-                && record.pending_generation == task.generation;
-        }
-        record.state == CoarseChunkState::Generating
+        let is_regeneration = record.regenerating
+            && record.pending_slot == task.storage_slot_index
+            && record.pending_generation == task.generation;
+        let is_first_generation = record.state == CoarseChunkState::Generating
             && record.storage_slot_index == task.storage_slot_index
-            && record.generation == task.generation
+            && record.generation == task.generation;
+        is_regeneration || is_first_generation
     }
 
     fn retire_or_free_slot(
@@ -1619,6 +1625,38 @@ mod tests {
         assert!(manager.ready([2, 0, 0]));
         manager.records.get_mut(&[2, 0, 0]).unwrap().regenerating = true;
         assert!(!manager.ready([2, 0, 0]));
+    }
+
+    #[test]
+    fn world_edits_coarse_regeneration_without_full_slot_stays_valid_and_queued() {
+        let mut manager = CoarseLodManager::new(&Config::default());
+        let coordinate = [20, 0, 0];
+        manager.records.insert(
+            coordinate,
+            CoarseChunkRecord {
+                state: CoarseChunkState::Cached,
+                storage_slot_index: 1,
+                generation: 1,
+                revision: 0,
+                regenerating: true,
+                dirty_pending: false,
+                pending_slot: 2,
+                pending_generation: 3,
+            },
+        );
+        assert!(manager.task_is_valid(CoarseTask {
+            coordinate,
+            storage_slot_index: 2,
+            generation: 3,
+            revision: 0,
+            source_full_slot: SLOT_INDEX_INVALID,
+        }));
+
+        manager.mark_dirty(coordinate);
+        manager.drain_dirty_retry(&HashMap::new());
+
+        assert!(manager.records[&coordinate].dirty_pending);
+        assert_eq!(manager.dirty_retry, vec![coordinate]);
     }
 
     #[test]

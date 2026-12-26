@@ -5,20 +5,27 @@ use vox_save::{PlayerState, SimulationState};
 
 use crate::chunk_ticker::ChunkTickerRegistry;
 use crate::ecs::{CameraRig, EcsWorld, PlayerController};
-use crate::mob::MobSpawnerState;
+use crate::mob::{DormantEntityStore, DormantMobRecord, MobSpawnerState, capture_mob_records};
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HALF_WIDTH};
+use crate::stateful_voxel::{
+    DormantStructureRecord, DormantStructureStore, DormantVoxelRecord, DormantVoxelStore,
+    capture_structure_records, capture_voxel_records,
+};
 use crate::tick_schedule::SimulationClock;
 use crate::wasm_ecs_runtime::WasmFrameContext;
 use crate::world_save::RestoredState;
+use crate::world_save::living::MAXIMUM_WORLD_COORDINATE;
 
-const MOBS_ARE_PERSISTED: bool = false;
-const MAXIMUM_PLAYER_COORDINATE: f32 = 1_000_000.0;
+const MOBS_ARE_PERSISTED: bool = true;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EcsCapture {
     pub(crate) player: Option<PlayerState>,
     pub(crate) simulation: SimulationState,
     pub(crate) chunk_ticks: BTreeMap<[i32; 3], u64>,
+    pub(crate) voxel_entities: Vec<DormantVoxelRecord>,
+    pub(crate) structures: BTreeMap<(u32, [i32; 3]), DormantStructureRecord>,
+    pub(crate) mobs: Vec<DormantMobRecord>,
 }
 
 pub fn restore_ecs_state(ecs: &mut EcsWorld, restored: &RestoredState, block_names: &[String]) {
@@ -28,6 +35,7 @@ pub fn restore_ecs_state(ecs: &mut EcsWorld, restored: &RestoredState, block_nam
     ecs.world
         .resource_mut::<ChunkTickerRegistry>()
         .restore_chunk_ticks(&restored.chunk_ticks);
+    restore_dormant_records(ecs, restored);
     let Some(player) = &restored.player else {
         return;
     };
@@ -91,7 +99,25 @@ pub(crate) fn capture_ecs_state(ecs: &mut EcsWorld, block_names: &[String]) -> O
             .world
             .resource::<ChunkTickerRegistry>()
             .chunk_ticks_at(tick),
+        voxel_entities: capture_voxel_records(&ecs.world),
+        structures: capture_structure_records(&ecs.world),
+        mobs: capture_mob_records(&mut ecs.world),
     })
+}
+
+fn restore_dormant_records(ecs: &mut EcsWorld, restored: &RestoredState) {
+    let mut voxel_store = ecs.world.resource_mut::<DormantVoxelStore>();
+    for record in &restored.voxel_entities {
+        voxel_store.restore(record.clone());
+    }
+    let mut structure_store = ecs.world.resource_mut::<DormantStructureStore>();
+    for ((structure_id, anchor), record) in &restored.structures {
+        structure_store.restore(*structure_id, *anchor, record.clone());
+    }
+    let mut mob_store = ecs.world.resource_mut::<DormantEntityStore>();
+    for record in &restored.mobs {
+        mob_store.restore(record.clone());
+    }
 }
 
 fn restore_simulation(ecs: &mut EcsWorld, simulation: SimulationState) {
@@ -118,6 +144,6 @@ fn is_valid_pose(player: &PlayerState) -> bool {
     player
         .position
         .iter()
-        .all(|axis| axis.is_finite() && axis.abs() <= MAXIMUM_PLAYER_COORDINATE)
+        .all(|axis| axis.is_finite() && axis.abs() <= MAXIMUM_WORLD_COORDINATE)
         && player.rotation.iter().all(|axis| axis.is_finite())
 }

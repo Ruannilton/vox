@@ -23,6 +23,14 @@ impl ChunkEdits {
             .map(|(&voxel_index, &block_id)| (voxel_index, block_id))
     }
 
+    pub(crate) fn get(&self, voxel_index: u16) -> Option<u16> {
+        self.voxels.get(&voxel_index).copied()
+    }
+
+    pub(crate) fn block(&self, voxel_index: u16) -> Option<u16> {
+        self.voxels.get(&voxel_index).copied()
+    }
+
     pub(crate) fn orphan(&self, voxel_index: u16) -> Option<u32> {
         self.orphans.get(&voxel_index).copied()
     }

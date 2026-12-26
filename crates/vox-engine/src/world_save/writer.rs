@@ -8,9 +8,12 @@ use std::time::Duration;
 use tracing::info;
 use vox_save::{RegionData, SaveSession, WorldManifest, region_of_chunk};
 
+use crate::voxel_fluid_worker::FluidCapture;
 use crate::world_save::VoxelCapture;
 use crate::world_save::content::{ContentNames, encode_voxel_edits, merge_mods};
 use crate::world_save::ecs_state::EcsCapture;
+use crate::world_save::fluids::{FluidSections, encode_fluids};
+use crate::world_save::living::encode_living_records;
 
 pub(super) const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 const RESULT_TIMEOUT: Duration = Duration::from_secs(150);
@@ -18,6 +21,7 @@ const RESULT_TIMEOUT: Duration = Duration::from_secs(150);
 pub(super) struct SaveJob {
     pub(super) ecs: EcsCapture,
     pub(super) voxel: Receiver<VoxelCapture>,
+    pub(super) fluid: Option<Receiver<FluidCapture>>,
     pub(super) session_seconds: u64,
     pub(super) saved_at: u64,
     pub(super) capture_timeout: Duration,
@@ -27,6 +31,7 @@ pub(super) struct SaveWriter {
     session: SaveSession,
     manifest: WorldManifest,
     preserved: BTreeMap<[i32; 3], RegionData>,
+    loaded_fluids: FluidSections,
     names: ContentNames,
     played_seconds_before: u64,
 }
@@ -43,6 +48,7 @@ impl SaveWriter {
         session: SaveSession,
         manifest: WorldManifest,
         preserved: BTreeMap<[i32; 3], RegionData>,
+        loaded_fluids: FluidSections,
         names: ContentNames,
     ) -> Self {
         let played_seconds_before = manifest.played_seconds;
@@ -50,6 +56,7 @@ impl SaveWriter {
             session,
             manifest,
             preserved,
+            loaded_fluids,
             names,
             played_seconds_before,
         }
@@ -63,9 +70,20 @@ impl SaveWriter {
                 RecvTimeoutError::Timeout => "a captura dos blocos nao respondeu a tempo",
                 RecvTimeoutError::Disconnected => "a captura dos blocos falhou",
             })?;
+        let fluid = job
+            .fluid
+            .map(|receiver| {
+                receiver
+                    .recv_timeout(job.capture_timeout)
+                    .map_err(|error| match error {
+                        RecvTimeoutError::Timeout => "a captura dos liquidos nao respondeu a tempo",
+                        RecvTimeoutError::Disconnected => "a captura dos liquidos falhou",
+                    })
+            })
+            .transpose()?;
         let (manifest, regions) = {
             let _zone = vox_tracy::zone_span("save_encode");
-            self.compose(job.ecs, voxel, job.session_seconds, job.saved_at)
+            self.compose(job.ecs, voxel, fluid, job.session_seconds, job.saved_at)
         };
         let report = {
             let _zone = vox_tracy::zone_span("save_write");
@@ -86,6 +104,7 @@ impl SaveWriter {
         &self,
         ecs: EcsCapture,
         voxel: VoxelCapture,
+        fluid: Option<FluidCapture>,
         session_seconds: u64,
         saved_at: u64,
     ) -> (WorldManifest, BTreeMap<[i32; 3], RegionData>) {
@@ -99,6 +118,20 @@ impl SaveWriter {
         for (region, voxel_edits) in edits {
             regions.entry(region).or_default().voxel_edits = voxel_edits;
         }
+        encode_living_records(
+            &mut regions,
+            &mut manifest.palettes,
+            &self.names,
+            &ecs,
+            &voxel,
+        );
+        encode_fluids(
+            &mut regions,
+            &self.loaded_fluids,
+            &mut manifest.palettes.fluids,
+            &self.names.fluids,
+            fluid,
+        );
         for (chunk, tick) in ecs.chunk_ticks {
             regions
                 .entry(region_of_chunk(chunk))

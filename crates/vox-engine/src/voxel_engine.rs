@@ -14,7 +14,7 @@ use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::EditManager;
-use crate::voxel_fluid_worker::GeneratedWaterSource;
+use crate::voxel_fluid_worker::{FluidCapture, FluidRestore, GeneratedWaterSource};
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::HydroTile;
 use crate::voxel_lod::CoarseLodManager;
@@ -395,6 +395,29 @@ impl VoxelEngine {
             );
         }
 
+        multiblock_registry.restore_spawned_structures(&initial_edits.spawned_structures);
+        let fluid_restore = FluidRestore {
+            chunks: initial_edits.fluids,
+            edited_solids: initial_edits
+                .store
+                .snapshot()
+                .into_iter()
+                .map(|(coordinate, edits)| {
+                    let solids = edits
+                        .iter()
+                        .map(|(voxel_index, block_id)| {
+                            let is_solid = solid_table
+                                .get(usize::from(block_id))
+                                .copied()
+                                .unwrap_or(false);
+                            (voxel_index, is_solid)
+                        })
+                        .collect();
+                    (coordinate, solids)
+                })
+                .collect(),
+        };
+
         let shared = Arc::new(VoxelEngineShared {
             requested_camera_packed: AtomicU64::new(pack_chunk_coordinate([
                 i16::MAX as i32,
@@ -607,6 +630,7 @@ impl VoxelEngine {
                 config.fluid_max_dense_pages as usize,
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
+                fluid_restore,
             ))
         } else {
             None
@@ -635,6 +659,15 @@ impl VoxelEngine {
             worker_wake(&self.shared);
         }
         receiver
+    }
+
+    pub(crate) fn request_fluid_capture(&self) -> Option<mpsc::Receiver<FluidCapture>> {
+        let worker = self.fluid_worker.as_ref()?;
+        Some(if worker.is_finished() {
+            mpsc::channel().1
+        } else {
+            self.shared.fluid_bridge.request_capture()
+        })
     }
 
     pub fn request_voxel_edit(&self, world_voxel: [i32; 3], block_id: u32) {

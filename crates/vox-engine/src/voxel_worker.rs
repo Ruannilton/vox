@@ -298,6 +298,7 @@ fn worker_service_frame(
             &state.active_chunks,
             frame_value,
             camera_chunk,
+            &state.world_edits,
         );
     }
 
@@ -503,6 +504,7 @@ fn service_completions(
                     let mut multiblock = shared.multiblock.lock();
                     for coordinate in activated_chunks {
                         pending_mutations.extend(multiblock.on_chunk_activated(coordinate));
+                        multiblock.reactivate_spawned_structures(coordinate, &state.world_edits);
                     }
                 }
                 if !pending_mutations.is_empty() {
@@ -1298,6 +1300,9 @@ fn mirror_update_bubble(
                         coord,
                         record,
                     );
+                    if record.state == ChunkState::Empty {
+                        shared.fluid_bridge.enqueue_rehydrate(coord);
+                    }
                 }
             }
         }
@@ -1432,6 +1437,7 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
     let mut rejected_items: Vec<(ChunkCoordinate, VoxelEditRequest)> = Vec::new();
     let mut staged_mirror_updates: Vec<(ChunkCoordinate, [i32; 3], u32, u8)> = Vec::new();
     let mut emptied_metas: Vec<SubmittedEditJobMeta> = Vec::new();
+    let mut applied_chunks: Vec<ChunkCoordinate> = Vec::new();
     {
         let mut edit = shared.edit.lock();
         let recorded_before = (
@@ -1450,6 +1456,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                     (packed_edit & 0x7FFF) as u16,
                     (packed_edit >> 16) as u16,
                 );
+                if applied_chunks.last() != Some(&meta.coordinate) {
+                    applied_chunks.push(meta.coordinate);
+                }
             },
             |meta, packed_edit| {
                 let coord = meta.coordinate;
@@ -1472,6 +1481,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 emptied_metas.push(meta);
             },
         );
+        for coordinate in applied_chunks {
+            state.coarse_lod.mark_dirty(coordinate);
+        }
         let recorded_after = (
             state.world_edits.chunk_count(),
             state.world_edits.voxel_count(),

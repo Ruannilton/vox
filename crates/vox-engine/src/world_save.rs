@@ -1,6 +1,8 @@
 mod capture;
 mod content;
 mod ecs_state;
+mod fluids;
+mod living;
 mod scheduler;
 mod writer;
 
@@ -23,11 +25,19 @@ pub use crate::world_save::content::PaletteBinding;
 pub use crate::world_save::ecs_state::restore_ecs_state;
 
 use crate::ecs::EcsWorld;
+use crate::mob::DormantMobRecord;
+use crate::stateful_voxel::{DormantStructureRecord, DormantVoxelRecord};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::VoxelEngine;
+use crate::voxel_fluid::DormantFluidRun;
+use crate::voxel_fluid_worker::FluidCapture;
+use crate::voxel_multiblock::SpawnedStructure;
+use crate::voxel_types::ChunkCoordinate;
 use crate::world_edits::WorldEditStore;
 use crate::world_save::content::decode_voxel_edits;
 use crate::world_save::ecs_state::{EcsCapture, capture_ecs_state};
+use crate::world_save::fluids::take_fluid_chunks;
+use crate::world_save::living::take_living_records;
 use crate::world_save::scheduler::SaveScheduler;
 use crate::world_save::writer::{CAPTURE_TIMEOUT, SaveJob, SaveService, SaveWriter};
 
@@ -58,6 +68,8 @@ pub struct LoadedWorld {
 #[derive(Debug, Default)]
 pub struct InitialEdits {
     pub(crate) store: WorldEditStore,
+    pub(crate) fluids: Vec<(ChunkCoordinate, Vec<DormantFluidRun>)>,
+    pub(crate) spawned_structures: Vec<SpawnedStructure>,
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +78,9 @@ pub struct RestoredState {
     pub simulation: Option<SimulationState>,
     pub chunk_ticks: BTreeMap<[i32; 3], u64>,
     pub bindings: PaletteBinding,
+    pub voxel_entities: Vec<DormantVoxelRecord>,
+    pub structures: Vec<((u32, [i32; 3]), DormantStructureRecord)>,
+    pub mobs: Vec<DormantMobRecord>,
 }
 
 pub struct WorldSession {
@@ -77,6 +92,7 @@ pub struct WorldSession {
 pub(crate) struct SaveParts {
     pub(crate) ecs: EcsCapture,
     pub(crate) voxel: Receiver<VoxelCapture>,
+    pub(crate) fluid: Option<Receiver<FluidCapture>>,
 }
 
 pub struct WorldSaveController {
@@ -133,13 +149,18 @@ impl LoadedWorld {
             );
         }
         let chunk_ticks = take_captured_sections(&mut regions);
+        let living = take_living_records(&mut regions, &bindings, &decoded.chunks);
+        let fluids = take_fluid_chunks(&mut regions, &bindings.fluids);
         let restored = RestoredState {
             player: manifest.player.clone(),
             simulation: manifest.simulation,
             chunk_ticks,
             bindings,
+            voxel_entities: living.voxel_entities,
+            structures: living.structures,
+            mobs: living.mobs,
         };
-        let writer = SaveWriter::new(session, manifest, regions, names);
+        let writer = SaveWriter::new(session, manifest, regions, fluids.loaded_sections, names);
         let controller = WorldSaveController {
             service: SaveService::start(writer)?,
             scheduler: SaveScheduler::default(),
@@ -153,6 +174,8 @@ impl LoadedWorld {
         Ok(WorldSession {
             edits: InitialEdits {
                 store: WorldEditStore::from_chunks(decoded.chunks),
+                fluids: fluids.chunks,
+                spawned_structures: living.spawned_structures,
             },
             restored,
             controller,
@@ -241,6 +264,7 @@ impl WorldSaveController {
         self.service.submit(SaveJob {
             ecs: parts.ecs,
             voxel: parts.voxel,
+            fluid: parts.fluid,
             session_seconds: self.scheduler.session_seconds(now),
             saved_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -275,6 +299,7 @@ fn capture_save_parts(
     Some(SaveParts {
         ecs,
         voxel: voxel_engine.request_world_capture(),
+        fluid: voxel_engine.request_fluid_capture(),
     })
 }
 

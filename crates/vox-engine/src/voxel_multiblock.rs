@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -28,7 +28,7 @@ use crate::voxel_types::{
 use crate::wasm_runtime::{
     DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
 };
-use crate::world_edits::WorldEditStore;
+use crate::world_edits::{ChunkEdits, WorldEditStore};
 
 pub const MAX_BFS_EXPANSIONS_PER_TICK: usize = 512;
 const LARGE_CELL_SIZE: i32 = 2 * MAX_WFC_EXTENT_XZ as i32;
@@ -288,6 +288,11 @@ struct CellBlueprint {
     coarse_stamps: HashMap<ChunkCoordinate, Vec<u32>>,
 }
 
+struct CoarseEditCells {
+    opaque_cells: Vec<(u32, u16)>,
+    removed_mask: [u64; COARSE_CELL_COUNT / 64],
+}
+
 #[derive(Clone, Copy, Debug)]
 struct SelectedStructure {
     definition_index: u32,
@@ -409,7 +414,22 @@ impl BudgetedBfsQueue {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpawnedStructure {
+    pub(crate) definition_index: u32,
+    pub(crate) anchor: [i32; 3],
+    pub(crate) rotation_yaw: u32,
+    pub(crate) instance_seed: u32,
+}
+
+struct SpawnedEntry {
+    structure: SpawnedStructure,
+    chunks: HashSet<ChunkCoordinate>,
+    handle: MultiblockHandle,
+}
+
 pub struct MultiblockRegistry {
+    spawned_structures: BTreeMap<(u32, [i32; 3]), SpawnedEntry>,
     active_tiers: Vec<StructureTier>,
     pub assets: Arc<MultiblockAssetsView>,
     pub instances: Vec<MultiblockHeader>,
@@ -471,6 +491,7 @@ pub(crate) fn prepare_large_areas(
 impl MultiblockRegistry {
     pub fn new(assets: MultiblockAssetsView) -> Self {
         Self {
+            spawned_structures: BTreeMap::new(),
             active_tiers: assets.active_tiers(),
             assets: Arc::new(assets),
             instances: Vec::new(),
@@ -603,62 +624,18 @@ impl MultiblockRegistry {
         instance_seed: u32,
         handler_override: StructureHandlerId,
     ) -> (MultiblockHandle, Vec<PendingVoxelMutation>) {
+        let (resolved_handler_id, emitted_voxels) = self.emit_spawn_voxels(
+            definition_index,
+            anchor,
+            rotation_yaw,
+            instance_seed,
+            handler_override,
+        );
         let definition = self
             .assets
             .structure_definitions
             .get(definition_index as usize)
             .copied();
-
-        let mut resolved_handler_id = handler_override;
-        if resolved_handler_id == STRUCTURE_HANDLER_INVALID
-            && let Some(handler_name) = self
-                .assets
-                .structure_handlers
-                .get(definition_index as usize)
-            && !handler_name.is_empty()
-            && let Some(id) = self.resolve_handler_id(handler_name)
-        {
-            resolved_handler_id = id;
-        }
-        let resolved_handler = if resolved_handler_id != STRUCTURE_HANDLER_INVALID {
-            self.handlers.get(resolved_handler_id.0 as usize).cloned()
-        } else {
-            None
-        };
-
-        let mut emitted_voxels = Vec::new();
-        if let Some(def) = definition {
-            if def.kind == STRUCTURE_KIND_STATIC {
-                emit_static_voxels(&self.assets, def, anchor, rotation_yaw, &mut emitted_voxels);
-            } else if def.kind == STRUCTURE_KIND_WFC {
-                emit_wfc_voxels(
-                    &self.assets,
-                    definition_index,
-                    anchor,
-                    rotation_yaw,
-                    instance_seed,
-                    &mut emitted_voxels,
-                );
-            } else if let Some(handler) = resolved_handler {
-                self.invoke_generate_handler(
-                    &handler,
-                    definition_index,
-                    anchor,
-                    rotation_yaw,
-                    instance_seed,
-                    &mut emitted_voxels,
-                );
-            }
-        } else if let Some(handler) = resolved_handler {
-            self.invoke_generate_handler(
-                &handler,
-                definition_index,
-                anchor,
-                rotation_yaw,
-                instance_seed,
-                &mut emitted_voxels,
-            );
-        }
 
         let (event_mask, flags) = definition
             .map(|d| (d.event_mask, d.flags))
@@ -678,6 +655,21 @@ impl MultiblockRegistry {
 
         let mut immediate_edits = Vec::new();
         if handle != MULTIBLOCK_HANDLE_INVALID {
+            if !emitted_voxels.is_empty() {
+                self.spawned_structures.insert(
+                    (definition_index, anchor),
+                    SpawnedEntry {
+                        structure: SpawnedStructure {
+                            definition_index,
+                            anchor,
+                            rotation_yaw,
+                            instance_seed,
+                        },
+                        chunks: voxel_chunks(&emitted_voxels),
+                        handle,
+                    },
+                );
+            }
             for entry in &emitted_voxels {
                 let (chunk_coord, _) = voxel_chunk_and_index(entry.world_voxel);
                 if self.active_chunks_set.contains(&chunk_coord) {
@@ -691,6 +683,84 @@ impl MultiblockRegistry {
             }
         }
         (handle, immediate_edits)
+    }
+
+    pub(crate) fn spawned_structures(&self) -> Vec<SpawnedStructure> {
+        self.spawned_structures
+            .values()
+            .map(|entry| entry.structure)
+            .collect()
+    }
+
+    pub(crate) fn restore_spawned_structures(&mut self, structures: &[SpawnedStructure]) {
+        for &structure in structures {
+            let (_, voxels) = self.emit_spawn_voxels(
+                structure.definition_index,
+                structure.anchor,
+                structure.rotation_yaw,
+                structure.instance_seed,
+                STRUCTURE_HANDLER_INVALID,
+            );
+            self.spawned_structures.insert(
+                (structure.definition_index, structure.anchor),
+                SpawnedEntry {
+                    structure,
+                    chunks: voxel_chunks(&voxels),
+                    handle: MULTIBLOCK_HANDLE_INVALID,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn reactivate_spawned_structures(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        world_edits: &WorldEditStore,
+    ) {
+        let dormant: Vec<SpawnedStructure> = self
+            .spawned_structures
+            .values()
+            .filter(|entry| {
+                entry.chunks.contains(&coordinate) && !self.is_handle_valid(entry.handle)
+            })
+            .map(|entry| entry.structure)
+            .collect();
+        for structure in dormant {
+            let key = (structure.definition_index, structure.anchor);
+            let (handler_id, mut voxels) = self.emit_spawn_voxels(
+                structure.definition_index,
+                structure.anchor,
+                structure.rotation_yaw,
+                structure.instance_seed,
+                STRUCTURE_HANDLER_INVALID,
+            );
+            apply_world_edits(&mut voxels, world_edits);
+            if voxels.is_empty() {
+                self.spawned_structures.remove(&key);
+                continue;
+            }
+            let (event_mask, flags) = self
+                .assets
+                .structure_definitions
+                .get(structure.definition_index as usize)
+                .map_or((0, 0), |definition| {
+                    (definition.event_mask, definition.flags)
+                });
+            let handle = self.create_instance(
+                structure.definition_index,
+                handler_id,
+                event_mask,
+                flags,
+                structure.anchor,
+                structure.rotation_yaw,
+                structure.instance_seed,
+                None,
+                &voxels,
+            );
+            if let Some(entry) = self.spawned_structures.get_mut(&key) {
+                entry.handle = handle;
+            }
+        }
     }
 
     pub fn set_voxel(
@@ -1049,7 +1119,7 @@ impl MultiblockRegistry {
                         .filter(|edits| !edits.is_empty())
                         .cloned();
                     if let Some(edits) = edits_opt {
-                        self.ensure_cell_instance(cell);
+                        self.ensure_cell_instance(cell, world_edits);
                         for packed_edit in edits {
                             let voxel_index = (packed_edit & 0x7FFF) as usize;
                             if !mark_first_write(&mut written_voxels, voxel_index) {
@@ -1081,17 +1151,17 @@ impl MultiblockRegistry {
         stamp_job_count
     }
 
-    pub fn build_coarse_batch_stamps(
+    pub(crate) fn build_coarse_batch_stamps(
         &mut self,
         ring_index: usize,
         tasks: &[(ChunkCoordinate, u32, u32)],
         coarse_stamp_jobs_ptr: *mut CoarseStampJob,
         coarse_stamp_cells_ptr: *mut u32,
+        world_edits: &WorldEditStore,
     ) -> u32 {
         let _zone = vox_tracy::zone_span("multiblock_stamp_build_coarse");
-        if self.assets.structure_definitions.is_empty() || self.assets.biome_structures.is_empty() {
-            return 0;
-        }
+        let has_structures = !self.assets.structure_definitions.is_empty()
+            && !self.assets.biome_structures.is_empty();
         let job_base = ring_index * COARSE_CHUNKS_PER_BATCH;
         let cell_base = ring_index * MAX_COARSE_STAMP_CELLS_PER_BATCH;
         let mut stamp_job_count = 0u32;
@@ -1104,33 +1174,75 @@ impl MultiblockRegistry {
                 continue;
             }
             let first_local_cell = cell_cursor;
-            let mut task_cell_count = 0usize;
             let mut written_cells = [0u64; COARSE_CELL_COUNT / 64];
+            let mut emit_cell = |cell_index: u32, block_id: u16| {
+                if !mark_first_write(&mut written_cells, cell_index as usize) {
+                    return;
+                }
+                unsafe {
+                    *coarse_stamp_cells_ptr.add(cell_base + cell_cursor) =
+                        cell_index | (u32::from(block_id) << 16);
+                }
+                cell_cursor += 1;
+            };
 
-            for tier in self.active_tiers.clone() {
+            let edits = world_edits.chunk(coordinate);
+            let mut removed_mask = [0u64; COARSE_CELL_COUNT / 64];
+            if let Some(edits) = edits {
+                let _edits_zone = vox_tracy::zone_span("world_edits_stamp_coarse");
+                let edit_cells = collect_coarse_edit_cells(&self.assets, edits);
+                for (cell_index, block_id) in edit_cells.opaque_cells {
+                    emit_cell(cell_index, block_id);
+                }
+                removed_mask = edit_cells.removed_mask;
+            }
+
+            let tiers = if has_structures {
+                self.active_tiers.clone()
+            } else {
+                Vec::new()
+            };
+            for tier in tiers {
                 for cell in cells_reaching_chunk(coordinate, tier, 0) {
                     self.ensure_cell_blueprint(cell);
-                    if let Some(cells) = self
+                    let Some(blueprint) = self
                         .cell_blueprints
                         .get(&cell)
                         .filter(|bp| bp.has_structure)
-                        .and_then(|bp| bp.coarse_stamps.get(&coordinate))
+                    else {
+                        continue;
+                    };
+                    for &packed_cell in blueprint
+                        .coarse_stamps
+                        .get(&coordinate)
+                        .into_iter()
+                        .flatten()
                     {
-                        for &packed_cell in cells {
-                            let cell_index = (packed_cell & 0x1FF) as usize;
-                            if !mark_first_write(&mut written_cells, cell_index) {
-                                continue;
-                            }
-                            unsafe {
-                                *coarse_stamp_cells_ptr.add(cell_base + cell_cursor) = packed_cell;
-                            }
-                            cell_cursor += 1;
-                            task_cell_count += 1;
+                        let cell_index = packed_cell & 0x1FF;
+                        if !is_marked(&removed_mask, cell_index as usize) {
+                            emit_cell(cell_index, (packed_cell >> 16) as u16);
+                        }
+                    }
+                    let Some(edits) = edits.filter(|_| removed_mask.iter().any(|&word| word != 0))
+                    else {
+                        continue;
+                    };
+                    for &packed_edit in blueprint.full_stamps.get(&coordinate).into_iter().flatten()
+                    {
+                        let voxel_index = (packed_edit & 0x7FFF) as u16;
+                        let block_id = (packed_edit >> 16) as u16;
+                        let cell_index = coarse_cell_index(voxel_index);
+                        if is_marked(&removed_mask, cell_index as usize)
+                            && edits.get(voxel_index).is_none()
+                            && self.assets.is_coarse_opaque_full_cube(block_id)
+                        {
+                            emit_cell(cell_index, block_id);
                         }
                     }
                 }
             }
 
+            let task_cell_count = cell_cursor - first_local_cell;
             if task_cell_count > 0 {
                 unsafe {
                     *coarse_stamp_jobs_ptr.add(job_base + (stamp_job_count as usize)) =
@@ -1514,7 +1626,7 @@ impl MultiblockRegistry {
         )
     }
 
-    fn ensure_cell_instance(&mut self, cell: StructureCell) {
+    fn ensure_cell_instance(&mut self, cell: StructureCell, world_edits: &WorldEditStore) {
         if let Some(&existing_handle) = self.cell_to_handle.get(&cell) {
             if self.is_handle_valid(existing_handle) {
                 return;
@@ -1531,7 +1643,11 @@ impl MultiblockRegistry {
         let anchor = bp.anchor;
         let rotation_yaw = bp.rotation_yaw;
         let instance_seed = bp.instance_seed;
-        let voxels = bp.voxels.clone();
+        let mut voxels = bp.voxels.clone();
+        apply_world_edits(&mut voxels, world_edits);
+        if voxels.is_empty() {
+            return;
+        }
         let Some(&definition) = self
             .assets
             .structure_definitions
@@ -1556,6 +1672,70 @@ impl MultiblockRegistry {
             Some(cell),
             &voxels,
         );
+    }
+
+    fn emit_spawn_voxels(
+        &self,
+        definition_index: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        instance_seed: u32,
+        handler_override: StructureHandlerId,
+    ) -> (StructureHandlerId, Vec<MultiblockVoxelEntry>) {
+        let definition = self
+            .assets
+            .structure_definitions
+            .get(definition_index as usize)
+            .copied();
+
+        let mut resolved_handler_id = handler_override;
+        if resolved_handler_id == STRUCTURE_HANDLER_INVALID
+            && let Some(handler_name) = self
+                .assets
+                .structure_handlers
+                .get(definition_index as usize)
+            && !handler_name.is_empty()
+            && let Some(id) = self.resolve_handler_id(handler_name)
+        {
+            resolved_handler_id = id;
+        }
+        let resolved_handler = if resolved_handler_id != STRUCTURE_HANDLER_INVALID {
+            self.handlers.get(resolved_handler_id.0 as usize).cloned()
+        } else {
+            None
+        };
+
+        let mut emitted_voxels = Vec::new();
+        if let Some(definition) = definition
+            && definition.kind == STRUCTURE_KIND_STATIC
+        {
+            emit_static_voxels(
+                &self.assets,
+                definition,
+                anchor,
+                rotation_yaw,
+                &mut emitted_voxels,
+            );
+        } else if definition.is_some_and(|definition| definition.kind == STRUCTURE_KIND_WFC) {
+            emit_wfc_voxels(
+                &self.assets,
+                definition_index,
+                anchor,
+                rotation_yaw,
+                instance_seed,
+                &mut emitted_voxels,
+            );
+        } else if let Some(handler) = resolved_handler {
+            self.invoke_generate_handler(
+                &handler,
+                definition_index,
+                anchor,
+                rotation_yaw,
+                instance_seed,
+                &mut emitted_voxels,
+            );
+        }
+        (resolved_handler_id, emitted_voxels)
     }
 
     fn resolve_handler_id(&self, handler_name: &str) -> Option<StructureHandlerId> {
@@ -1788,6 +1968,26 @@ fn cells_reaching_area(
         .collect()
 }
 
+fn voxel_chunks(voxels: &[MultiblockVoxelEntry]) -> HashSet<ChunkCoordinate> {
+    voxels
+        .iter()
+        .map(|entry| voxel_chunk_and_index(entry.world_voxel).0)
+        .collect()
+}
+
+fn apply_world_edits(voxels: &mut Vec<MultiblockVoxelEntry>, world_edits: &WorldEditStore) {
+    voxels.retain_mut(|entry| {
+        let (chunk, voxel_index) = voxel_chunk_and_index(entry.world_voxel);
+        if let Some(block_id) = world_edits
+            .chunk(chunk)
+            .and_then(|edits| edits.block(voxel_index as u16))
+        {
+            entry.block_id = block_id;
+        }
+        entry.block_id != 0
+    });
+}
+
 fn mark_first_write(written: &mut [u64], index: usize) -> bool {
     let bit_mask = 1u64 << (index % 64);
     let is_first = written[index / 64] & bit_mask == 0;
@@ -1913,6 +2113,46 @@ fn generated_ground_column(
     GroundColumn {
         height,
         is_flooded: water.is_some_and(|(surface_y, ..)| surface_y > height),
+    }
+}
+
+fn coarse_cell_index(voxel_index: u16) -> u32 {
+    // indice denso: x | (z << 5) | (y << 10); celula coarse: x | (z << 3) | (y << 6)
+    let local_x = u32::from(voxel_index & 31);
+    let local_z = u32::from((voxel_index >> 5) & 31);
+    let local_y = u32::from(voxel_index >> 10);
+    (local_x >> 2) | ((local_z >> 2) << 3) | ((local_y >> 2) << 6)
+}
+
+fn is_marked(mask: &[u64], index: usize) -> bool {
+    mask[index / 64] & (1u64 << (index % 64)) != 0
+}
+
+fn collect_coarse_edit_cells(assets: &MultiblockAssetsView, edits: &ChunkEdits) -> CoarseEditCells {
+    let mut removed_mask = [0u64; COARSE_CELL_COUNT / 64];
+    let mut opaque_voxels = Vec::new();
+    for (voxel_index, block_id) in edits.iter() {
+        let cell_index = coarse_cell_index(voxel_index);
+        if assets.is_coarse_opaque_full_cube(block_id) {
+            opaque_voxels.push((cell_index, block_id));
+        } else {
+            mark_first_write(&mut removed_mask, cell_index as usize);
+        }
+    }
+    opaque_voxels.sort_unstable();
+    let opaque_cells = opaque_voxels
+        .chunk_by(|left, right| left.0 == right.0)
+        .filter_map(|cell_voxels| {
+            cell_voxels
+                .chunk_by(|left, right| left.1 == right.1)
+                .rev()
+                .max_by_key(|run| run.len())
+                .map(|run| run[0])
+        })
+        .collect();
+    CoarseEditCells {
+        opaque_cells,
+        removed_mask,
     }
 }
 
@@ -2963,6 +3203,189 @@ mod tests {
     fn record_world_voxel(store: &mut WorldEditStore, world_voxel: [i32; 3], block_id: u16) {
         let (chunk, voxel_index) = voxel_chunk_and_index(world_voxel);
         store.record(chunk, voxel_index as u16, block_id);
+    }
+
+    fn coarse_opaque_assets() -> MultiblockAssetsView {
+        let mut assets = empty_assets();
+        assets.templates = vec![
+            MeshTemplate::default(),
+            MeshTemplate {
+                flags: TEMPLATE_FLAG_FULL_CUBE,
+                ..Default::default()
+            },
+        ];
+        assets.registry = vec![
+            BlockDefinition {
+                mesh_template_index: 1,
+                ..Default::default()
+            };
+            100
+        ];
+        assets.registry[50].flags = BLOCK_DEFINITION_FLAG_TRANSPARENT;
+        assets.registry[51].mesh_template_index = 0;
+        assets
+    }
+
+    fn stamp_coarse_tasks(
+        registry: &mut MultiblockRegistry,
+        tasks: &[(ChunkCoordinate, u32, u32)],
+        world_edits: &WorldEditStore,
+    ) -> Vec<Vec<(u32, u16)>> {
+        let mut jobs = vec![CoarseStampJob::default(); COARSE_CHUNKS_PER_BATCH];
+        let mut cells = vec![0u32; MAX_COARSE_STAMP_CELLS_PER_BATCH];
+        let job_count = registry.build_coarse_batch_stamps(
+            0,
+            tasks,
+            jobs.as_mut_ptr(),
+            cells.as_mut_ptr(),
+            world_edits,
+        );
+        let mut stamped = vec![Vec::new(); tasks.len()];
+        for job in &jobs[..job_count as usize] {
+            let first = job.first_cell as usize;
+            let task_cells = &mut stamped[job.padding as usize];
+            *task_cells = cells[first..first + job.cell_count as usize]
+                .iter()
+                .map(|&word| (word & 0x1FF, (word >> 16) as u16))
+                .collect();
+            task_cells.sort_unstable();
+        }
+        stamped
+    }
+
+    #[test]
+    fn world_edits_coarse_stamps_without_structures_with_negative_coordinates() {
+        let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, [-1, -33, -32], 7);
+        record_world_voxel(&mut store, [4, 8, 12], 8);
+        let tasks = [
+            ([-1, -2, -1], 0, u32::MAX),
+            ([0, 0, 0], 1, u32::MAX),
+            ([0, 0, 0], 2, 9),
+        ];
+
+        let stamped = stamp_coarse_tasks(&mut registry, &tasks, &store);
+
+        assert_eq!(
+            stamped,
+            vec![
+                vec![(7 | (7 << 6), 7)],
+                vec![(1 | (3 << 3) | (2 << 6), 8)],
+                Vec::new(),
+            ]
+        );
+    }
+
+    #[test]
+    fn world_edits_coarse_ignores_air_and_non_opaque_blocks() {
+        let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
+        let mut store = WorldEditStore::default();
+        record_world_voxel(&mut store, [0, 0, 0], 0);
+        record_world_voxel(&mut store, [4, 0, 0], 50);
+        record_world_voxel(&mut store, [8, 0, 0], 51);
+        record_world_voxel(&mut store, [12, 0, 0], 200);
+
+        let stamped = stamp_coarse_tasks(&mut registry, &[([0, 0, 0], 0, u32::MAX)], &store);
+
+        assert_eq!(stamped, vec![Vec::new()]);
+    }
+
+    #[test]
+    fn world_edits_coarse_picks_the_same_block_for_any_insertion_order() {
+        let voxels = [
+            ([0, 0, 0], 9),
+            ([1, 0, 0], 9),
+            ([2, 0, 0], 3),
+            ([3, 0, 0], 3),
+        ];
+        let majority = [([4, 0, 0], 2), ([5, 0, 0], 9), ([6, 0, 0], 9)];
+        for reversed in [false, true] {
+            let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
+            let mut store = WorldEditStore::default();
+            let mut ordered: Vec<([i32; 3], u16)> =
+                voxels.iter().chain(&majority).copied().collect();
+            if reversed {
+                ordered.reverse();
+            }
+            for (world_voxel, block_id) in ordered {
+                record_world_voxel(&mut store, world_voxel, block_id);
+            }
+
+            let stamped = stamp_coarse_tasks(&mut registry, &[([0, 0, 0], 0, u32::MAX)], &store);
+
+            assert_eq!(stamped, vec![vec![(0, 3), (1, 9)]]);
+        }
+    }
+
+    #[test]
+    fn world_edits_coarse_limit_fills_every_cell_of_a_full_batch() {
+        let mut registry = MultiblockRegistry::new(coarse_opaque_assets());
+        let mut chunk_edits = ChunkEdits::default();
+        for voxel_index in 0..CHUNK_VOXEL_COUNT {
+            chunk_edits.set(voxel_index as u16, 7);
+        }
+        let store = WorldEditStore::from_chunks(
+            (0..COARSE_CHUNKS_PER_BATCH as i32)
+                .map(|x| ([x, 0, 0], chunk_edits.clone()))
+                .collect(),
+        );
+        let tasks: Vec<(ChunkCoordinate, u32, u32)> = (0..COARSE_CHUNKS_PER_BATCH as u32)
+            .map(|slot| ([slot as i32, 0, 0], slot, u32::MAX))
+            .collect();
+
+        let stamped = stamp_coarse_tasks(&mut registry, &tasks, &store);
+
+        let every_cell: Vec<(u32, u16)> = (0..COARSE_CELL_COUNT as u32)
+            .map(|cell| (cell, 7))
+            .collect();
+        assert!(stamped.iter().all(|cells| *cells == every_cell));
+    }
+
+    #[test]
+    fn world_edits_coarse_take_precedence_and_drop_removed_structure_blocks() {
+        let mut assets = large_area_assets(0);
+        let opaque = coarse_opaque_assets();
+        assets.templates = opaque.templates;
+        assets.registry = opaque.registry;
+        let tasks: Vec<(ChunkCoordinate, u32, u32)> = (-2..2)
+            .flat_map(|x| (0..3).flat_map(move |y| (-2..2).map(move |z| [x, y, z])))
+            .map(|coordinate| (coordinate, 0, u32::MAX))
+            .collect();
+        let chunks: Vec<ChunkCoordinate> = tasks.iter().map(|task| task.0).collect();
+        let mut registry = MultiblockRegistry::new(assets);
+        let structure_voxels = stamp_chunks(&mut registry, &chunks);
+        let original = stamp_coarse_tasks(&mut registry, &tasks, &WorldEditStore::default());
+        let task_index = original.iter().position(|cells| cells.len() > 1).unwrap();
+        let coordinate = tasks[task_index].0;
+        let [(removed_cell, _), (replaced_cell, _)] =
+            [original[task_index][0], original[task_index][1]];
+        let voxels_of = |cell: u32| {
+            let mut voxels: Vec<[i32; 3]> = structure_voxels
+                .iter()
+                .filter(|&(&world_voxel, &block_id)| {
+                    let (chunk, voxel_index) = voxel_chunk_and_index(world_voxel);
+                    block_id != 0
+                        && chunk == coordinate
+                        && coarse_cell_index(voxel_index as u16) == cell
+                })
+                .map(|(&world_voxel, _)| world_voxel)
+                .collect();
+            voxels.sort_unstable();
+            voxels
+        };
+        let mut store = WorldEditStore::default();
+        for world_voxel in voxels_of(removed_cell) {
+            record_world_voxel(&mut store, world_voxel, 0);
+        }
+        record_world_voxel(&mut store, voxels_of(replaced_cell)[0], 77);
+
+        let edited = stamp_coarse_tasks(&mut registry, &tasks, &store);
+
+        let mut expected = original[task_index].clone();
+        expected.retain(|&(cell, _)| cell != removed_cell);
+        expected[0].1 = 77;
+        assert_eq!(edited[task_index], expected);
     }
 
     #[test]

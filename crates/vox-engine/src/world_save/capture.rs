@@ -4,13 +4,14 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::voxel_edit::{EditManager, UnconfirmedEdit, voxel_chunk_and_index};
-use crate::voxel_multiblock::MultiblockRegistry;
+use crate::voxel_multiblock::{MultiblockRegistry, SpawnedStructure};
 use crate::voxel_types::ChunkCoordinate;
 use crate::world_edits::{ChunkEdits, WorldEditStore};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VoxelCapture {
     pub(crate) chunks: HashMap<ChunkCoordinate, Arc<ChunkEdits>>,
+    pub(crate) spawned_structures: Vec<SpawnedStructure>,
 }
 
 pub(crate) fn collect_voxel_capture(
@@ -22,8 +23,9 @@ pub(crate) fn collect_voxel_capture(
     let mut chunks = world_edits.snapshot();
     let unconfirmed = edit.lock().unconfirmed_edits();
     overlay_edits(&mut chunks, unconfirmed);
-    let mutations: Vec<UnconfirmedEdit> = multiblock
-        .lock()
+    let registry = multiblock.lock();
+    let spawned_structures = registry.spawned_structures();
+    let mutations: Vec<UnconfirmedEdit> = registry
         .pending_chunk_mutations
         .iter()
         .flat_map(|(&coordinate, mutations)| {
@@ -34,8 +36,12 @@ pub(crate) fn collect_voxel_capture(
             })
         })
         .collect();
+    drop(registry);
     overlay_edits(&mut chunks, mutations);
-    VoxelCapture { chunks }
+    VoxelCapture {
+        chunks,
+        spawned_structures,
+    }
 }
 
 pub(super) fn overlay_edits(

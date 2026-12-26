@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::voxel_engine::floor_div_i32;
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
@@ -161,39 +161,11 @@ pub struct DormantFluidStore {
 
 impl DormantFluidStore {
     pub fn store_page(&mut self, page: &FluidDensePage) {
-        let mut runs = Vec::new();
-        let mut index = 0usize;
-        while index < CHUNK_VOXEL_COUNT {
-            let fluid = page.fluid_id[index];
-            let mass = page.mass[index];
-            if fluid == 0 || mass == 0 {
-                index += 1;
-                continue;
-            }
-            let boundary_flags = page.boundary_flags[index];
-            let body_id = page.global_body_of(index);
-            let start = index;
-            let mut count = 1usize;
-            while index + count < CHUNK_VOXEL_COUNT
-                && count < u16::MAX as usize
-                && page.fluid_id[index + count] == fluid
-                && page.mass[index + count] == mass
-                && page.boundary_flags[index + count] == boundary_flags
-                && page.global_body_of(index + count) == body_id
-            {
-                count += 1;
-            }
-            runs.push(DormantFluidRun {
-                start_index: start as u16,
-                count: count as u16,
-                fluid_id: fluid,
-                mass,
-                boundary_flags,
-                body_id,
-            });
-            index += count;
-        }
-        self.chunks.insert(page.coord, runs);
+        self.chunks.insert(page.coord, page_runs(page));
+    }
+
+    pub(crate) fn restore_chunk(&mut self, coord: ChunkCoordinate, runs: Vec<DormantFluidRun>) {
+        self.chunks.insert(coord, runs);
     }
 
     pub fn store_drained(&mut self, coord: ChunkCoordinate) {
@@ -565,6 +537,27 @@ impl FluidManager {
             }
             self.dirty_chunks.remove(&coord);
         }
+    }
+
+    pub(crate) fn capture_chunks(&self) -> BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>> {
+        let mut chunks: BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>> = self
+            .dormant_store
+            .chunks
+            .iter()
+            .map(|(&coord, runs)| (coord, runs.clone()))
+            .collect();
+        for (&coord, storage) in &self.chunks {
+            match *storage {
+                FluidChunkStorage::Dense(page_index) => {
+                    chunks.insert(coord, page_runs(&self.pages[page_index]));
+                }
+                FluidChunkStorage::Drained => {
+                    chunks.insert(coord, Vec::new());
+                }
+                FluidChunkStorage::Empty | FluidChunkStorage::UniformStatic { .. } => {}
+            }
+        }
+        chunks
     }
 
     pub fn hydrate_chunk(&mut self, coord: ChunkCoordinate) -> bool {
@@ -1768,6 +1761,42 @@ pub(crate) fn hydrostatic_mass(head_mass: i32) -> i32 {
     let head = head_mass.max(0) as i64;
     let target = unit + (head * compression) / unit;
     target.min(FLUID_MASS_HARD_CAP as i64) as i32
+}
+
+fn page_runs(page: &FluidDensePage) -> Vec<DormantFluidRun> {
+    let mut runs = Vec::new();
+    let mut index = 0usize;
+    while index < CHUNK_VOXEL_COUNT {
+        let fluid = page.fluid_id[index];
+        let mass = page.mass[index];
+        if fluid == 0 || mass == 0 {
+            index += 1;
+            continue;
+        }
+        let boundary_flags = page.boundary_flags[index];
+        let body_id = page.global_body_of(index);
+        let start = index;
+        let mut count = 1usize;
+        while index + count < CHUNK_VOXEL_COUNT
+            && count < u16::MAX as usize
+            && page.fluid_id[index + count] == fluid
+            && page.mass[index + count] == mass
+            && page.boundary_flags[index + count] == boundary_flags
+            && page.global_body_of(index + count) == body_id
+        {
+            count += 1;
+        }
+        runs.push(DormantFluidRun {
+            start_index: start as u16,
+            count: count as u16,
+            fluid_id: fluid,
+            mass,
+            boundary_flags,
+            body_id,
+        });
+        index += count;
+    }
+    runs
 }
 
 #[allow(clippy::too_many_arguments)]
