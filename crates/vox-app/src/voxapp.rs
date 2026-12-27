@@ -34,7 +34,7 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_RT_DENOISE_BEGIN, TELEMETRY_TAG_RT_DENOISE_END, TELEMETRY_TAG_SC_DENOISE,
     TELEMETRY_TAG_SC_HIT_SHADE, TELEMETRY_TAG_SC_INTEGRATE, TELEMETRY_TAG_SC_INTERSECT,
     TELEMETRY_TAG_SC_MARK, TELEMETRY_TAG_SC_RAYGEN, TELEMETRY_TAG_SC_SCHEDULE,
-    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_UI_PASS, TELEMETRY_TAG_UPSCALE_SCENE,
+    TELEMETRY_TAG_SC_SHADOW, TELEMETRY_TAG_SKY_EXPOSURE, TELEMETRY_TAG_UI_PASS, TELEMETRY_TAG_UPSCALE_SCENE,
     TELEMETRY_TAG_WF_HIT_SHADE, TELEMETRY_TAG_WF_INTERSECT, TELEMETRY_TAG_WF_RAYGEN,
     TELEMETRY_TAG_WF_SHADOW_TRAVERSE, WorldFrameInput, record_world_and_ui_frame,
 };
@@ -236,6 +236,7 @@ impl VoxApp {
                 vram_capture.destroy(gpu);
             }
             telemetry.destroy(gpu);
+            engine_state.voxel_sky_exposure.destroy(gpu);
             engine_state.voxel_surface_cache.destroy(gpu);
             voxel_rt.destroy(gpu);
             entity_light.destroy(gpu);
@@ -667,6 +668,11 @@ impl VoxApp {
                 gpu.frames[0].command_buffer,
                 self.config.frames_in_flight,
                 self.config.render_features.gi_surface_cache_active(),
+            );
+            let _ = engine_state.voxel_sky_exposure.ensure_volume(
+                gpu,
+                gpu.frames[0].command_buffer,
+                self.config.render_features.sky_exposure_active(),
             );
             voxel_rt.invalidate_history();
             entity_light.invalidate();
@@ -1114,6 +1120,17 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_SKY_EXPOSURE => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            80,
+                            81,
+                            "SkyExposure",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_UPSCALE_SCENE => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1256,6 +1273,9 @@ impl VoxApp {
                     TELEMETRY_TAG_COMPOSITE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 45)
                     }
+                    TELEMETRY_TAG_SKY_EXPOSURE => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 81)
+                    }
                     TELEMETRY_TAG_UPSCALE_SCENE => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 79)
                     }
@@ -1308,6 +1328,7 @@ impl VoxApp {
             entity_light,
             voxel_rt,
             surface_cache: &mut engine_state.voxel_surface_cache,
+            sky_exposure: &mut engine_state.voxel_sky_exposure,
             render_targets,
             transient_pool,
             config: &self.config,

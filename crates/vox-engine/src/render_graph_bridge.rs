@@ -21,6 +21,9 @@ use crate::voxel_light::update_light_globals;
 use crate::voxel_rt::{
     RT_CAMERA_CUT_DISTANCE_SQUARED, VoxelRt, select_compact_hdr_format,
 };
+use crate::voxel_sky_exposure::{
+    SKY_EXPOSURE_GROUPS_X, SKY_EXPOSURE_GROUPS_Z, VoxelSkyExposure,
+};
 use crate::voxel_surface_cache::VoxelSurfaceCache;
 use crate::voxel_types::{
     COARSE_WORK_QUEUE_STATE_WORDS, ENTITY_LIGHT_GRID_CELL_COUNT,
@@ -93,6 +96,7 @@ pub const TELEMETRY_TAG_DRAW_FLUID: u32 = 45;
 pub const TELEMETRY_TAG_DRAW_COARSE_FLUID: u32 = 46;
 pub const TELEMETRY_TAG_FLUID_MICRO_PARTICLES: u32 = 47;
 pub const TELEMETRY_TAG_UPSCALE_SCENE: u32 = 48;
+pub const TELEMETRY_TAG_SKY_EXPOSURE: u32 = 49;
 
 const ENTITY_LIGHT_COLLECT_GRID_X: u32 = 19;
 const ENTITY_LIGHT_COLLECT_GRID_Y: u32 = 11;
@@ -114,6 +118,7 @@ pub struct WorldFrameInput<'a> {
     pub entity_light: &'a mut VoxelEntityLight,
     pub voxel_rt: &'a mut VoxelRt,
     pub surface_cache: &'a mut VoxelSurfaceCache,
+    pub sky_exposure: &'a mut VoxelSkyExposure,
     pub render_targets: &'a RenderTargets,
     pub transient_pool: &'a mut TransientResourcePool,
     pub config: &'a Config,
@@ -908,6 +913,24 @@ where
         )
     } else {
         (None, None, None, None, None, None, None, None)
+    };
+    let mut sky_exposure_volume = input
+        .sky_exposure
+        .volume
+        .as_ref()
+        .filter(|_| features.sky_exposure_active())
+        .map(|volume| {
+            graph.import_buffer(
+                "sky_exposure_volume",
+                volume.handle,
+                volume.size,
+                vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            )
+        });
+    let sky_exposure_address = if sky_exposure_volume.is_some() {
+        input.sky_exposure.volume_address(input.gpu)
+    } else {
+        0
     };
     let wf_ray_handle_bda = wf_ray_queue;
     let wf_hit_handle_bda = wf_hit_queue;
@@ -2400,6 +2423,47 @@ where
             }
         }
 
+        if let Some(volume_handle) = sky_exposure_volume
+            && let Some(packed_layer) = input.sky_exposure.next_layer(
+                input.snapshot.world_revision,
+                edit_job_count > 0,
+                input.camera_position,
+            )
+        {
+            let sky_push_constants = VoxelPushConstants {
+                batch_job_offset: packed_layer,
+                ..push_constants
+            };
+            let sky_pipeline = input.sky_exposure.update_pipeline;
+            let sky_update = graph.add_pass(
+                "sky_exposure_update",
+                QueueType::Graphics,
+                Some(Box::new(move |device, cmd, _fg| {
+                    let gpu = unsafe { &*(gpu_ptr as *const GpuContext) };
+                    let voxel_gpu = unsafe { &*(voxel_gpu_ptr as *const VoxelGpu) };
+                    dispatch_sc_compute(
+                        device,
+                        cmd,
+                        gpu,
+                        voxel_gpu,
+                        dynamic_offsets,
+                        rt_globals_offset,
+                        &sky_push_constants,
+                        sky_pipeline,
+                        SKY_EXPOSURE_GROUPS_X,
+                        SKY_EXPOSURE_GROUPS_Z,
+                        1,
+                    );
+                })),
+                false,
+                TELEMETRY_TAG_SKY_EXPOSURE,
+            );
+            let _ = graph.read(sky_update, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(sky_update, chunk_headers, ResourceUsage::ComputeRead);
+            sky_exposure_volume =
+                Some(graph.read_write(sky_update, volume_handle, ResourceUsage::ComputeReadWrite));
+        }
+
         if needs_light_grid
             && let (
                 Some(instances_handle),
@@ -3079,6 +3143,9 @@ where
             let _ = graph.read(wf_intersect, wf_counters, ResourceUsage::IndirectRead);
             let _ = graph.read(wf_intersect, wf_ray_queue, ResourceUsage::ComputeRead);
             let _ = graph.read(wf_intersect, guide_normal_block, ResourceUsage::ComputeRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(wf_intersect, volume_handle, ResourceUsage::ComputeRead);
+            }
             let _ = graph.read(wf_intersect, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(wf_intersect, chunk_headers, ResourceUsage::ComputeRead);
             wf_hit_queue = graph.write(wf_intersect, wf_hit_queue, ResourceUsage::ComputeWrite);
@@ -3494,18 +3561,12 @@ where
                 sc_freelist_1x1,
             )
         {
-            if input.torch_enabled {
-                input.surface_cache.push_dirty_sphere(
-                    [
-                        input.camera_position[0],
-                        input.camera_position[1] - 0.25,
-                        input.camera_position[2],
-                    ],
-                    14.0,
-                    4,
-                    48,
-                );
-            }
+            let player_light = input.torch_enabled.then_some([
+                input.camera_position[0],
+                input.camera_position[1] - 0.25,
+                input.camera_position[2],
+            ]);
+            input.surface_cache.track_player_light(player_light);
             let sc_ptr = input.surface_cache as *const VoxelSurfaceCache as usize;
             let ray_budget = input.config.surface_cache_ray_budget;
 
@@ -3671,6 +3732,9 @@ where
             let _ = graph.read(sc_intersect, wf_ray_queue, ResourceUsage::ComputeRead);
             let _ = graph.read(sc_intersect, sc_ray_targets, ResourceUsage::ComputeRead);
             let _ = graph.read(sc_intersect, th, ResourceUsage::ComputeRead);
+            if let Some(volume_handle) = sky_exposure_volume {
+                let _ = graph.read(sc_intersect, volume_handle, ResourceUsage::ComputeRead);
+            }
             let _ = graph.read(sc_intersect, occupancy_pool, ResourceUsage::ComputeRead);
             let _ = graph.read(sc_intersect, chunk_headers, ResourceUsage::ComputeRead);
             sc_counters = graph.read_write(sc_intersect, sc_counters, ResourceUsage::ComputeReadWrite);
@@ -4255,6 +4319,10 @@ where
             let _ = graph.read(composite, grid_headers_handle, ResourceUsage::FragmentRead);
             let _ = graph.read(composite, grid_indices_handle, ResourceUsage::FragmentRead);
         }
+        if let Some(volume_handle) = sky_exposure_volume {
+            let _ = graph.read(draw_translucent, volume_handle, ResourceUsage::FragmentRead);
+            let _ = graph.read(composite, volume_handle, ResourceUsage::FragmentRead);
+        }
         if gi_wavefront_active {
             let _ = graph.read(composite, rt_filtered_output, ResourceUsage::FragmentRead);
         }
@@ -4418,6 +4486,7 @@ where
         wf_addresses,
         gi_reservoirs_temp_address,
         sc_globals_addr,
+        sky_exposure_address,
     );
     if !input.mob_shadow_discs.is_empty() {
         let max_instances = input.voxel_gpu.mob_render_instance_capacity;

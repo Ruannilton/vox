@@ -16,6 +16,7 @@ use vox_engine::voxel_entity_light::VoxelEntityLight;
 use vox_engine::voxel_gpu::VoxelGpu;
 use vox_engine::voxel_hiz::VoxelHiZ;
 use vox_engine::voxel_rt::VoxelRt;
+use vox_engine::voxel_sky_exposure::VoxelSkyExposure;
 use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
 use vox_engine::world_save::InitialEdits;
@@ -39,6 +40,7 @@ pub(crate) struct EngineState {
     pub(crate) voxel_entity_light: VoxelEntityLight,
     pub(crate) voxel_rt: VoxelRt,
     pub(crate) voxel_surface_cache: VoxelSurfaceCache,
+    pub(crate) voxel_sky_exposure: VoxelSkyExposure,
     pub(crate) telemetry: Telemetry,
     pub(crate) gpu_crash_dump: GpuCrashDump,
     pub(crate) voxel_engine: VoxelEngine,
@@ -125,6 +127,13 @@ impl EngineState {
             event_loop,
         )?;
 
+        let voxel_sky_exposure = Self::init_voxel_sky_exposure(
+            &gpu,
+            &vox_app.shader_dir,
+            vox_app.config.render_features.sky_exposure_active(),
+            event_loop,
+        )?;
+
         let telemetry = Self::init_telemetry(
             &gpu,
             &vox_app.config,
@@ -177,6 +186,7 @@ impl EngineState {
             voxel_entity_light,
             voxel_rt,
             voxel_surface_cache,
+            voxel_sky_exposure,
             telemetry,
             gpu_crash_dump,
             voxel_engine,
@@ -407,6 +417,27 @@ impl EngineState {
             }
         };
         Ok(surface_cache)
+    }
+
+    fn init_voxel_sky_exposure(
+        gpu: &GpuContext,
+        shader_dir: &PathBuf,
+        allocate_volume: bool,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<VoxelSkyExposure, Box<dyn std::error::Error>> {
+        match VoxelSkyExposure::create(
+            gpu,
+            shader_dir,
+            gpu.frames[0].command_buffer,
+            allocate_volume,
+        ) {
+            Ok(sky_exposure) => Ok(sky_exposure),
+            Err(err) => {
+                error!("Falha ao inicializar VoxelSkyExposure: {}", err);
+                event_loop.exit();
+                Err(err.into())
+            }
+        }
     }
 
     fn init_telemetry(

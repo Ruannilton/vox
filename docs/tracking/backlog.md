@@ -84,8 +84,8 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-64 | **Ambientes fechados claros nos níveis sem luz indireta** | Low, Medium e High aplicam a luz ambiente do céu em salas e cavernas sem abertura; reduzir com uma oclusão do céu por voxel ou chunk |
-| BLK-65 | **Granulação da luz indireta reduzida e manchas do Surface Cache** | Em sala fechada com luz indireta, `gi_quality = reduced` mostra granulação e `surface_cache` mostra manchas |
+| BLK-92 | **Resto de luz no Surface Cache ao apagar a tocha** | Em sala fechada, apagar a tocha do jogador deixa um brilho avermelhado fraco (4 de 255) que não some; investigar faces fora da tela, lidas pelos raios sem serem recalculadas |
+| BLK-93 | **Ajustes finos de luz em ambientes fechados** | `gi_quality = reduced` ainda mostra granulação fina e pontos claros em alguns tijolos; a água em cavernas ainda reflete o céu |
 
 ### Feature
 
