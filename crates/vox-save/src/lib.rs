@@ -13,4 +13,4 @@ pub use region::{
     SavedStructureSpawn, SavedVoxelEdit, SavedVoxelEntity, SavedVoxelLight, UnknownSection,
     region_of_chunk,
 };
-pub use storage::{CommitReport, OpenedWorld, SaveDirectory, SaveSession};
+pub use storage::{CommitReport, OpenedWorld, RegionChanges, SaveDirectory, SaveSession};

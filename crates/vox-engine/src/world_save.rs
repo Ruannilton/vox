@@ -1,52 +1,50 @@
 mod capture;
+mod catalog;
 mod content;
 mod ecs_state;
 mod fluids;
 mod living;
+mod region_content;
+mod residency;
 mod scheduler;
 mod writer;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 use tracing::{error, info, warn};
-use vox_save::{OpenedWorld, PlayerState, RegionData, SaveDirectory, SaveError, SimulationState};
+use vox_save::{OpenedWorld, PlayerState, SaveDirectory, SaveError, SimulationState};
 use vox_vpack::BiomeGlobals;
 
 pub(crate) use crate::world_save::capture::{VoxelCapture, collect_voxel_capture};
 pub(crate) use crate::world_save::content::ContentNames;
-pub use crate::world_save::content::PaletteBinding;
 pub use crate::world_save::ecs_state::restore_ecs_state;
 
 use crate::ecs::EcsWorld;
-use crate::mob::DormantMobRecord;
-use crate::stateful_voxel::{DormantStructureRecord, DormantVoxelRecord};
+use crate::mob::active_mob_regions;
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_engine::VoxelEngine;
-use crate::voxel_fluid::DormantFluidRun;
+use crate::voxel_engine::{VoxelEngine, chunk_coordinate_from_world};
 use crate::voxel_fluid_worker::FluidCapture;
-use crate::voxel_multiblock::SpawnedStructure;
 use crate::voxel_types::ChunkCoordinate;
-use crate::world_edits::WorldEditStore;
-use crate::world_save::content::decode_voxel_edits;
-use crate::world_save::ecs_state::{EcsCapture, capture_ecs_state};
-use crate::world_save::fluids::take_fluid_chunks;
-use crate::world_save::living::take_living_records;
+use crate::world_regions::RegionCoordinate;
+use crate::world_save::catalog::RegionCatalog;
+use crate::world_save::ecs_state::{
+    EcsCapture, capture_ecs_state, extract_region_records, restore_region_records,
+};
+use crate::world_save::region_content::WorldContent;
+use crate::world_save::residency::{RegionOwners, RegionResidency};
 use crate::world_save::scheduler::SaveScheduler;
 use crate::world_save::writer::{CAPTURE_TIMEOUT, SaveJob, SaveService, SaveWriter};
 
 #[derive(Debug, Error)]
 pub enum WorldLoadError {
-    #[error(
-        "o mundo usa o bloco de índice {index}, que não existe na paleta. O arquivo está corrompido."
-    )]
-    BlockOutsidePalette { index: u32 },
     #[error("não foi possível iniciar a gravação do mundo: {0}")]
     Service(#[from] std::io::Error),
 }
@@ -57,6 +55,7 @@ pub enum WorldSaveStatus {
     Recovered,
     Saving,
     Saved,
+    RegionUnreadable,
     Failed(String),
 }
 
@@ -66,25 +65,12 @@ pub struct LoadedWorld {
 }
 
 #[derive(Debug, Default)]
-pub struct InitialEdits {
-    pub(crate) store: WorldEditStore,
-    pub(crate) fluids: Vec<(ChunkCoordinate, Vec<DormantFluidRun>)>,
-    pub(crate) spawned_structures: Vec<SpawnedStructure>,
-}
-
-#[derive(Debug, Default)]
 pub struct RestoredState {
     pub player: Option<PlayerState>,
     pub simulation: Option<SimulationState>,
-    pub chunk_ticks: BTreeMap<[i32; 3], u64>,
-    pub bindings: PaletteBinding,
-    pub voxel_entities: Vec<DormantVoxelRecord>,
-    pub structures: Vec<((u32, [i32; 3]), DormantStructureRecord)>,
-    pub mobs: Vec<DormantMobRecord>,
 }
 
 pub struct WorldSession {
-    pub edits: InitialEdits,
     pub restored: RestoredState,
     pub controller: WorldSaveController,
 }
@@ -97,9 +83,17 @@ pub(crate) struct SaveParts {
 
 pub struct WorldSaveController {
     service: SaveService,
+    residency: RegionResidency,
     scheduler: SaveScheduler,
     status: WorldSaveStatus,
     manual_requested: bool,
+    start_pending: bool,
+}
+
+struct EngineOwners<'a> {
+    ecs: &'a mut EcsWorld,
+    voxel_engine: &'a VoxelEngine,
+    block_names: &'a [String],
 }
 
 impl LoadedWorld {
@@ -137,32 +131,21 @@ impl LoadedWorld {
         let OpenedWorld {
             session,
             manifest,
-            mut regions,
             recovered,
         } = self.opened;
-        let bindings = PaletteBinding::resolve(&manifest.palettes, &names);
-        let decoded = decode_voxel_edits(&regions, &bindings)?;
-        if decoded.orphan_count > 0 {
-            warn!(
-                "Mundo '{}': {} blocos de conteudo ausente viram ar e continuam gravados",
-                manifest.name, decoded.orphan_count
-            );
-        }
-        let chunk_ticks = take_captured_sections(&mut regions);
-        let living = take_living_records(&mut regions, &bindings, &decoded.chunks);
-        let fluids = take_fluid_chunks(&mut regions, &bindings.fluids);
         let restored = RestoredState {
             player: manifest.player.clone(),
             simulation: manifest.simulation,
-            chunk_ticks,
-            bindings,
-            voxel_entities: living.voxel_entities,
-            structures: living.structures,
-            mobs: living.mobs,
         };
-        let writer = SaveWriter::new(session, manifest, regions, fluids.loaded_sections, names);
+        let catalog = Arc::new(RegionCatalog::new(
+            &session,
+            manifest.palettes.clone(),
+            names,
+        ));
+        let writer = SaveWriter::new(session, manifest, Arc::clone(&catalog));
         let controller = WorldSaveController {
             service: SaveService::start(writer)?,
+            residency: RegionResidency::start(catalog)?,
             scheduler: SaveScheduler::default(),
             status: if recovered {
                 WorldSaveStatus::Recovered
@@ -170,21 +153,75 @@ impl LoadedWorld {
                 WorldSaveStatus::Ready
             },
             manual_requested: false,
+            start_pending: false,
         };
         Ok(WorldSession {
-            edits: InitialEdits {
-                store: WorldEditStore::from_chunks(decoded.chunks),
-                fluids: fluids.chunks,
-                spawned_structures: living.spawned_structures,
-            },
             restored,
             controller,
         })
     }
 }
 
+impl RegionOwners for EngineOwners<'_> {
+    fn camera_chunk(&self) -> ChunkCoordinate {
+        chunk_coordinate_from_world(self.ecs.render_pose().position.to_array())
+    }
+
+    fn load_radius(&self) -> i32 {
+        self.voxel_engine.region_load_radius()
+    }
+
+    fn restore_region(&mut self, region: RegionCoordinate, content: WorldContent) {
+        restore_region_records(&mut self.ecs.world, content.records);
+        self.voxel_engine
+            .restore_region(region, content.voxel, content.fluids.unwrap_or_default());
+    }
+
+    fn close_region(&mut self, region: RegionCoordinate) {
+        self.voxel_engine.close_region(region);
+    }
+
+    fn reopen_region(&mut self, region: RegionCoordinate) {
+        self.voxel_engine.reopen_region(region);
+    }
+
+    fn take_quiet_regions(&mut self) -> Vec<RegionCoordinate> {
+        self.voxel_engine.take_quiet_regions()
+    }
+
+    fn extract_region(&mut self, region: RegionCoordinate) -> SaveParts {
+        SaveParts {
+            ecs: EcsCapture {
+                records: extract_region_records(&mut self.ecs.world, region),
+                ..EcsCapture::default()
+            },
+            voxel: self.voxel_engine.extract_region_voxels(region),
+            fluid: self.voxel_engine.extract_region_fluids(region),
+        }
+    }
+
+    fn active_mob_regions(&mut self) -> HashSet<RegionCoordinate> {
+        active_mob_regions(&mut self.ecs.world)
+    }
+
+    fn capture(&mut self) -> Option<SaveParts> {
+        Some(SaveParts {
+            ecs: capture_ecs_state(self.ecs, self.block_names)?,
+            voxel: self.voxel_engine.request_world_capture(),
+            fluid: self.voxel_engine.request_fluid_capture(),
+        })
+    }
+}
+
 impl WorldSaveController {
     pub fn status(&self) -> WorldSaveStatus {
+        let hides_unreadable = matches!(
+            self.status,
+            WorldSaveStatus::Saving | WorldSaveStatus::Failed(_)
+        );
+        if self.residency.has_unreadable() && !hides_unreadable {
+            return WorldSaveStatus::RegionUnreadable;
+        }
         self.status.clone()
     }
 
@@ -199,9 +236,15 @@ impl WorldSaveController {
         voxel_engine: &VoxelEngine,
         block_names: &[String],
     ) {
-        self.update_with(Instant::now(), autosave_minutes, || {
-            capture_save_parts(ecs, voxel_engine, block_names)
-        });
+        self.update_with_owners(
+            Instant::now(),
+            autosave_minutes,
+            &mut EngineOwners {
+                ecs,
+                voxel_engine,
+                block_names,
+            },
+        );
     }
 
     pub fn save_on_exit(
@@ -210,61 +253,95 @@ impl WorldSaveController {
         voxel_engine: &VoxelEngine,
         block_names: &[String],
     ) -> Result<(), String> {
-        self.save_on_exit_with(Instant::now(), || {
-            capture_save_parts(ecs, voxel_engine, block_names)
-        })
+        self.save_on_exit_with_owners(
+            Instant::now(),
+            &mut EngineOwners {
+                ecs,
+                voxel_engine,
+                block_names,
+            },
+        )
     }
 
-    pub(crate) fn update_with(
+    pub(crate) fn update_with_owners(
         &mut self,
         now: Instant,
         autosave_minutes: u32,
-        mut capture: impl FnMut() -> Option<SaveParts>,
+        owners: &mut impl RegionOwners,
     ) {
         self.scheduler.mark_frame(now);
-        let mut follow_up = false;
+        self.finish_detached_regions();
+        let service = &self.service;
+        let mut detach_failure = None;
+        self.residency.update(now, owners, |region, parts| {
+            if let Err(message) = service.detach(region, parts) {
+                detach_failure = Some(message);
+            }
+        });
         while let Some(result) = self.service.try_result() {
-            follow_up |= self.finish(result);
+            self.start_pending |= self.finish(result);
+        }
+        if let Some(message) = detach_failure {
+            self.fail(message);
         }
         let manual = std::mem::take(&mut self.manual_requested) && self.scheduler.request_manual();
-        if (follow_up || manual || self.scheduler.automatic_due(now, autosave_minutes))
-            && let Err(message) = self.start(now, &mut capture)
-        {
-            error!("Falha ao gravar o mundo: {message}");
-            self.status = WorldSaveStatus::Failed(message);
+        self.start_pending |= manual || self.scheduler.automatic_due(now, autosave_minutes);
+        if !self.start_pending {
+            return;
+        }
+        self.status = WorldSaveStatus::Saving;
+        let mob_regions = owners.active_mob_regions();
+        if !self.residency.prepare_for_save(now, mob_regions, owners) {
+            return;
+        }
+        self.start_pending = false;
+        if let Err(message) = self.start(now, owners) {
+            self.fail(message);
         }
     }
 
-    pub(crate) fn save_on_exit_with(
+    pub(crate) fn save_on_exit_with_owners(
         &mut self,
         now: Instant,
-        mut capture: impl FnMut() -> Option<SaveParts>,
+        owners: &mut impl RegionOwners,
     ) -> Result<(), String> {
         if !self.scheduler.started() {
             return Ok(());
         }
-        let started = self.start(now, &mut capture);
+        let started = self.start(now, owners);
         while self.scheduler.in_flight() {
             let result = self.service.wait_result();
             self.finish(result);
         }
         started?;
+        self.finish_detached_regions();
         match &self.status {
             WorldSaveStatus::Failed(message) => Err(message.clone()),
             _ => Ok(()),
         }
     }
 
-    fn start(
-        &mut self,
-        now: Instant,
-        capture: &mut impl FnMut() -> Option<SaveParts>,
-    ) -> Result<(), String> {
-        let parts = capture().ok_or_else(|| "o personagem ainda nao existe".to_owned())?;
+    fn finish_detached_regions(&mut self) {
+        while let Some((region, result)) = self.service.try_detached() {
+            self.residency.finish_detach(region);
+            if let Err(message) = result {
+                self.fail(format!("a regiao {region:?} nao foi guardada: {message}"));
+            }
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        error!("Falha ao gravar o mundo: {message}");
+        self.status = WorldSaveStatus::Failed(message);
+    }
+
+    fn start(&mut self, now: Instant, owners: &mut impl RegionOwners) -> Result<(), String> {
+        let parts = owners
+            .capture()
+            .ok_or_else(|| "o personagem ainda nao existe".to_owned())?;
         self.service.submit(SaveJob {
-            ecs: parts.ecs,
-            voxel: parts.voxel,
-            fluid: parts.fluid,
+            parts,
+            resident_regions: self.residency.resident_regions(),
             session_seconds: self.scheduler.session_seconds(now),
             saved_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -288,26 +365,4 @@ impl WorldSaveController {
         };
         follow_up
     }
-}
-
-fn capture_save_parts(
-    ecs: &mut EcsWorld,
-    voxel_engine: &VoxelEngine,
-    block_names: &[String],
-) -> Option<SaveParts> {
-    let ecs = capture_ecs_state(ecs, block_names)?;
-    Some(SaveParts {
-        ecs,
-        voxel: voxel_engine.request_world_capture(),
-        fluid: voxel_engine.request_fluid_capture(),
-    })
-}
-
-fn take_captured_sections(regions: &mut BTreeMap<[i32; 3], RegionData>) -> BTreeMap<[i32; 3], u64> {
-    let mut chunk_ticks = HashMap::new();
-    for region in regions.values_mut() {
-        region.voxel_edits.clear();
-        chunk_ticks.extend(std::mem::take(&mut region.chunk_ticks));
-    }
-    chunk_ticks.into_iter().collect()
 }
