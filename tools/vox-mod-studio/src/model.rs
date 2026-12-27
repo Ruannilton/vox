@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use vox_vpack::terrain_fit::{StructureRoadSpec, TerrainFitSpec};
 use vox_vpack::vmod::{VmodEntryKind, has_wasm_magic, is_valid_mod_id};
 use vox_vpack::{
     BIOME_DEFAULT_DISTORTION, BIOME_DEFAULT_HUMIDITY_FREQUENCY, BIOME_DEFAULT_SEED,
@@ -42,7 +43,7 @@ const BIOME_FIELDS: [&str; 17] = [
     "depth",
     "atmosphere",
 ];
-const STATIC_STRUCTURE_FIELDS: [&str; 12] = [
+const STATIC_STRUCTURE_FIELDS: [&str; 16] = [
     "name",
     "kind",
     "handler",
@@ -51,18 +52,26 @@ const STATIC_STRUCTURE_FIELDS: [&str; 12] = [
     "anchor_offset",
     "events",
     "tick_interval_ms",
+    "carve_air",
+    "weathering",
+    "terrain_fit",
+    "roads",
     "components",
     "palette",
     "layers_y",
     "voxels",
 ];
-const PROCEDURAL_STRUCTURE_FIELDS: [&str; 11] = [
+const PROCEDURAL_STRUCTURE_FIELDS: [&str; 15] = [
     "name",
     "kind",
     "handler",
     "random_yaw",
     "events",
     "tick_interval_ms",
+    "carve_air",
+    "weathering",
+    "terrain_fit",
+    "roads",
     "components",
     "max_extents",
     "anchor_offset",
@@ -1594,6 +1603,10 @@ pub struct StaticStructureAsset {
     pub random_yaw: bool,
     pub events: Vec<String>,
     pub tick_interval_ms: u32,
+    pub carve_air: bool,
+    pub weathering: bool,
+    pub terrain_fit: Option<TerrainFitSpec>,
+    pub roads: Option<StructureRoadSpec>,
     pub serialization_mode: StructureSerializationMode,
     pub voxels: Vec<Option<String>>,
     pub custom_components: BTreeMap<String, Value>,
@@ -1616,6 +1629,10 @@ impl StaticStructureAsset {
             random_yaw: true,
             events: Vec::new(),
             tick_interval_ms: 0,
+            carve_air: false,
+            weathering: false,
+            terrain_fit: None,
+            roads: None,
             serialization_mode: StructureSerializationMode::LayersY,
             voxels: vec![None; total],
             custom_components: BTreeMap::new(),
@@ -1706,6 +1723,22 @@ impl StaticStructureAsset {
         }
         if self.tick_interval_ms > 0 {
             obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
+        }
+        if self.carve_air {
+            obj.insert("carve_air".to_string(), json!(true));
+        }
+        if self.weathering {
+            obj.insert("weathering".to_string(), json!(true));
+        }
+        if let Some(ref terrain_fit) = self.terrain_fit
+            && let Ok(val) = serde_json::to_value(terrain_fit)
+        {
+            obj.insert("terrain_fit".to_string(), val);
+        }
+        if let Some(ref roads) = self.roads
+            && let Ok(val) = serde_json::to_value(roads)
+        {
+            obj.insert("roads".to_string(), val);
         }
         if !self.custom_components.is_empty() {
             let mut comps_map = Map::new();
@@ -1807,6 +1840,20 @@ impl StaticStructureAsset {
             .get("tick_interval_ms")
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32;
+        let carve_air = obj
+            .get("carve_air")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let weathering = obj
+            .get("weathering")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let terrain_fit: Option<TerrainFitSpec> = obj
+            .get("terrain_fit")
+            .and_then(|val| serde_json::from_value(val.clone()).ok());
+        let roads: Option<StructureRoadSpec> = obj
+            .get("roads")
+            .and_then(|val| serde_json::from_value(val.clone()).ok());
 
         let mut palette: BTreeMap<String, String> = BTreeMap::new();
         if let Some(pal_obj) = obj.get("palette").and_then(Value::as_object) {
@@ -1829,6 +1876,10 @@ impl StaticStructureAsset {
         asset.random_yaw = random_yaw;
         asset.events = events;
         asset.tick_interval_ms = tick_interval_ms;
+        asset.carve_air = carve_air;
+        asset.weathering = weathering;
+        asset.terrain_fit = terrain_fit;
+        asset.roads = roads;
 
         if let Some(layers) = obj.get("layers_y").and_then(Value::as_array) {
             asset.serialization_mode = StructureSerializationMode::LayersY;
@@ -1970,6 +2021,10 @@ pub struct ProceduralStructureAsset {
     pub random_yaw: bool,
     pub events: Vec<String>,
     pub tick_interval_ms: u32,
+    pub carve_air: bool,
+    pub weathering: bool,
+    pub terrain_fit: Option<TerrainFitSpec>,
+    pub roads: Option<StructureRoadSpec>,
     pub max_extents: [u32; 3],
     pub anchor_offset: [i32; 3],
     pub palette: BTreeMap<String, String>,
@@ -1990,6 +2045,10 @@ impl ProceduralStructureAsset {
             random_yaw: true,
             events: Vec::new(),
             tick_interval_ms: 0,
+            carve_air: false,
+            weathering: false,
+            terrain_fit: None,
+            roads: None,
             max_extents: [16, 32, 16],
             anchor_offset: [0, 0, 0],
             palette,
@@ -2008,6 +2067,22 @@ impl ProceduralStructureAsset {
         obj.insert("events".to_string(), json!(self.events));
         if self.tick_interval_ms > 0 {
             obj.insert("tick_interval_ms".to_string(), json!(self.tick_interval_ms));
+        }
+        if self.carve_air {
+            obj.insert("carve_air".to_string(), json!(true));
+        }
+        if self.weathering {
+            obj.insert("weathering".to_string(), json!(true));
+        }
+        if let Some(ref terrain_fit) = self.terrain_fit
+            && let Ok(val) = serde_json::to_value(terrain_fit)
+        {
+            obj.insert("terrain_fit".to_string(), val);
+        }
+        if let Some(ref roads) = self.roads
+            && let Ok(val) = serde_json::to_value(roads)
+        {
+            obj.insert("roads".to_string(), val);
         }
         if !self.custom_components.is_empty() {
             let mut comps_map = Map::new();
@@ -2071,6 +2146,20 @@ impl ProceduralStructureAsset {
             .get("tick_interval_ms")
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32;
+        let carve_air = obj
+            .get("carve_air")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let weathering = obj
+            .get("weathering")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let terrain_fit: Option<TerrainFitSpec> = obj
+            .get("terrain_fit")
+            .and_then(|val| serde_json::from_value(val.clone()).ok());
+        let roads: Option<StructureRoadSpec> = obj
+            .get("roads")
+            .and_then(|val| serde_json::from_value(val.clone()).ok());
         let mut palette = BTreeMap::new();
         if let Some(pal_obj) = obj.get("palette").and_then(Value::as_object) {
             for (key, val) in pal_obj {
@@ -2098,6 +2187,10 @@ impl ProceduralStructureAsset {
             random_yaw,
             events,
             tick_interval_ms,
+            carve_air,
+            weathering,
+            terrain_fit,
+            roads,
             max_extents,
             anchor_offset,
             palette,
@@ -3180,5 +3273,56 @@ mod tests {
         assert_eq!(parsed.random_tickers, block.random_tickers);
         assert!(format_mtth_preview(300.0).contains("5.0 min"));
         assert!(format_mtth_preview(30.0).contains("30 s"));
+    }
+
+    #[test]
+    fn static_and_procedural_terrain_fit_json_round_trip() {
+        use vox_vpack::terrain_fit::{RoadExitDirection, TerrainFitMode};
+
+        let mut static_asset = StaticStructureAsset::default_new("cabin".to_string(), [4, 4, 4]);
+        static_asset.carve_air = true;
+        static_asset.weathering = true;
+        static_asset.terrain_fit = Some(TerrainFitSpec {
+            mode: TerrainFitMode::Foundation,
+            max_fill: 8,
+            max_cut: 3,
+            margin: 2,
+            foundation_block: Some("core:cobble".to_string()),
+        });
+        static_asset.roads = Some(StructureRoadSpec {
+            enabled: true,
+            width: 3,
+            max_slope: 2,
+            exits: vec![RoadExitDirection::North, RoadExitDirection::East],
+            block: Some("core:gravel".to_string()),
+            bridge_block: Some("core:planks".to_string()),
+            biome_blocks: BTreeMap::new(),
+        });
+
+        let static_json = static_asset.to_json_value();
+        let parsed_static =
+            StaticStructureAsset::from_json_value(&static_json).expect("static roundtrip");
+        assert!(parsed_static.carve_air);
+        assert!(parsed_static.weathering);
+        assert_eq!(parsed_static.terrain_fit, static_asset.terrain_fit);
+        assert_eq!(parsed_static.roads, static_asset.roads);
+
+        let mut proc_asset = ProceduralStructureAsset::default_for_script(
+            "tower".to_string(),
+            "tower_gen".to_string(),
+            "core:stone".to_string(),
+        );
+        proc_asset.carve_air = true;
+        proc_asset.weathering = true;
+        proc_asset.terrain_fit = static_asset.terrain_fit.clone();
+        proc_asset.roads = static_asset.roads.clone();
+
+        let proc_json = proc_asset.to_json_value();
+        let parsed_proc =
+            ProceduralStructureAsset::from_json_value(&proc_json).expect("procedural roundtrip");
+        assert!(parsed_proc.carve_air);
+        assert!(parsed_proc.weathering);
+        assert_eq!(parsed_proc.terrain_fit, proc_asset.terrain_fit);
+        assert_eq!(parsed_proc.roads, proc_asset.roads);
     }
 }

@@ -150,6 +150,11 @@ pub enum WorldLifecycleEvent {
         new_block_id: u32,
         cause: u8,
     },
+    VoxelEditRefused {
+        world_voxel: [i32; 3],
+        attempted_block_id: u32,
+        cause: u8,
+    },
     ChunkLoaded {
         coordinate: ChunkCoordinate,
     },
@@ -215,7 +220,8 @@ impl WorldLifecycleEvent {
             }
             Self::StructureVoxelBroken { world_voxel, .. }
             | Self::StructureVoxelReplaced { world_voxel, .. }
-            | Self::VoxelEdited { world_voxel, .. } => voxel_chunk_and_index(world_voxel).0,
+            | Self::VoxelEdited { world_voxel, .. }
+            | Self::VoxelEditRefused { world_voxel, .. } => voxel_chunk_and_index(world_voxel).0,
             Self::ChunkLoaded { coordinate } | Self::ChunkUnloaded { coordinate } => coordinate,
         }
     }
@@ -337,6 +343,8 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
     pub(crate) biome_probe_bridge: Arc<crate::biome_lookup::BiomeProbeBridge>,
+    pub(crate) provenance_snapshot: Arc<RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
+    pub(crate) overgrows_catalog: Arc<crate::block_provenance::OvergrowsCatalog>,
     #[cfg(debug_assertions)]
     pub(crate) debug_port: Arc<crate::debug::state::WorldDebugPort>,
 }
@@ -380,6 +388,7 @@ pub(crate) struct WorkerState {
     pub(crate) consumed_publish_bump: u64,
     pub(crate) coarse_lod: CoarseLodManager,
     pub(crate) world_edits: WorldEditStore,
+    pub(crate) block_provenance: crate::block_provenance::BlockProvenanceStore,
     pub(crate) region_gate: RegionGate,
     pub(crate) vegetation: Option<VegetationManager>,
     pub(crate) cave_life: Option<CaveLife>,
@@ -408,6 +417,12 @@ impl VoxelEngine {
 
     pub(crate) fn biome_probe_bridge(&self) -> Arc<crate::biome_lookup::BiomeProbeBridge> {
         Arc::clone(&self.shared.biome_probe_bridge)
+    }
+
+    pub fn provenance_snapshot(
+        &self,
+    ) -> Arc<RwLock<crate::block_provenance::BlockProvenanceSnapshot>> {
+        Arc::clone(&self.shared.provenance_snapshot)
     }
 
     #[cfg(debug_assertions)]
@@ -480,6 +495,10 @@ impl VoxelEngine {
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
             biome_probe_bridge: Arc::new(crate::biome_lookup::BiomeProbeBridge::new()),
+            provenance_snapshot: Arc::new(RwLock::default()),
+            overgrows_catalog: Arc::new(crate::block_provenance::OvergrowsCatalog::from_assets(
+                assets,
+            )),
             #[cfg(debug_assertions)]
             debug_port: Arc::new(crate::debug::state::WorldDebugPort::from_assets(assets)),
         });
@@ -605,6 +624,7 @@ impl VoxelEngine {
             consumed_publish_bump: 0,
             coarse_lod: CoarseLodManager::new(config),
             world_edits: WorldEditStore::default(),
+            block_provenance: crate::block_provenance::BlockProvenanceStore::default(),
             region_gate: RegionGate::for_saved_world(has_saved_world),
             vegetation,
             cave_life: CaveLife::from_assets(assets),
@@ -715,6 +735,7 @@ impl VoxelEngine {
         self.enqueue_region_command(RegionCommand::Restore {
             region,
             edits: voxels.chunks,
+            player_blocks: voxels.player_blocks,
             spawned_structures: voxels.spawned_structures,
         });
     }
@@ -793,14 +814,36 @@ impl VoxelEngine {
         #[cfg(debug_assertions)]
         crate::debug::journal::world_capture::record_edit_request(world_voxel, block_id, cause);
         self.shared
-            .multiblock
-            .lock()
-            .on_external_voxel_edit(world_voxel, block_id);
-        self.shared
             .edit
             .lock()
             .enqueue_with_cause(world_voxel, block_id, cause);
         worker_wake(&self.shared);
+    }
+
+    pub(crate) fn multiblock_handle(&self) -> Arc<VoxelEngineShared> {
+        Arc::clone(&self.shared)
+    }
+
+    pub fn can_spawn_growth_structure(
+        &self,
+        structure_id: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        replaceable_ids: &[u32],
+    ) -> bool {
+        let provenance = self.shared.provenance_snapshot.read();
+        let mirror = self.shared.mirror.read();
+        let multiblock = self.shared.multiblock.lock();
+        if !multiblock.validate_structure_clearance(
+            structure_id,
+            anchor,
+            rotation_yaw,
+            &mirror,
+            replaceable_ids,
+        ) {
+            return false;
+        }
+        !multiblock.overlaps_protected_voxels(structure_id, anchor, rotation_yaw, &provenance)
     }
 
     pub fn can_spawn_structure_with_clearance(
@@ -1380,6 +1423,7 @@ mod tests {
         let capture = ReloadWorldCapture {
             voxels: VoxelCapture {
                 chunks: HashMap::from([(far_chunk, Arc::default()), ([0, 0, 0], Arc::default())]),
+                player_blocks: HashMap::new(),
                 spawned_structures: vec![structure],
             },
             fluids: FluidCapture::from([(far_chunk, Vec::new())]),

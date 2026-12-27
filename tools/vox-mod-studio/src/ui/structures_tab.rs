@@ -2,7 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -168,6 +168,17 @@ pub fn render_structures_tab(
                     .child(preview_title),
             )
             .child(div().flex_1())
+            .child(render_segmented(
+                "struct-preview-terrain",
+                &[("flat", "Plano"), ("slope", "Encosta")],
+                usize::from(app.structure_preview_slope),
+                |this: &mut VoxModStudioApp, idx, _, cx| {
+                    this.structure_preview_slope = idx == 1;
+                    this.structure_preview_dirty = true;
+                    cx.notify();
+                },
+                cx,
+            ))
             .child(render_icon_button(
                 "struct-undo",
                 IconName::Undo,
@@ -941,7 +952,7 @@ fn render_static_inspector(
                         .flex()
                         .flex_row()
                         .gap(px(SPACE_1))
-                        .font_family(mono)
+                        .font_family(mono.clone())
                         .child(div().flex_1().child(Input::new(&app.struct_anchor_x_input)))
                         .child(div().flex_1().child(Input::new(&app.struct_anchor_y_input)))
                         .child(div().flex_1().child(Input::new(&app.struct_anchor_z_input))),
@@ -986,6 +997,7 @@ fn render_static_inspector(
                 ),
             cx,
         ))
+        .child(render_terrain_adaptation_section(app, mono.clone(), true, false, cx))
         .child(render_inspector_section(
             "struct-events",
             "Eventos",
@@ -1156,6 +1168,7 @@ fn render_procedural_inspector(
                 })),
             cx,
         ))
+        .child(render_terrain_adaptation_section(app, mono.clone(), true, false, cx))
         .child(render_inspector_section(
             "proc-ecs",
             "Comportamento (ECS)",
@@ -1315,4 +1328,269 @@ fn handle_structure_viewport_click(
             cx.notify();
         }
     }
+}
+
+fn input_row_roads(
+    label: &'static str,
+    input: &Entity<InputState>,
+    mono: SharedString,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(SPACE_2))
+        .child(div().flex_1().text_xs().text_color(studio_muted()).child(label))
+        .child(
+            div()
+                .w(px(72.0))
+                .font_family(mono)
+                .child(Input::new(input)),
+        )
+}
+
+pub(crate) fn render_terrain_adaptation_section(
+    app: &mut VoxModStudioApp,
+    mono: SharedString,
+    show_carve_air: bool,
+    show_roads: bool,
+    cx: &mut Context<VoxModStudioApp>,
+) -> impl IntoElement {
+    use vox_vpack::terrain_fit::{RoadExitDirection, StructureRoadSpec, TerrainFitMode};
+
+    let collapsed = app.is_section_collapsed("struct-terrain-fit");
+    let (carve_air, weathering, terrain_fit, roads) = match app.selected_structure {
+        SelectedStructureKind::Static(idx) => app
+            .project
+            .static_structures
+            .get(idx)
+            .map(|s| (s.carve_air, s.weathering, s.terrain_fit.clone(), s.roads.clone()))
+            .unwrap_or((false, false, None, None)),
+        SelectedStructureKind::Procedural(idx) => app
+            .project
+            .procedural_structures
+            .get(idx)
+            .map(|p| (p.carve_air, p.weathering, p.terrain_fit.clone(), p.roads.clone()))
+            .unwrap_or((false, false, None, None)),
+        SelectedStructureKind::Wfc(idx) => app
+            .project
+            .wfc_structures
+            .get(idx)
+            .map(|w| (w.rules.carve_air, w.weathering, w.terrain_fit.clone(), w.roads.clone()))
+            .unwrap_or((false, false, None, None)),
+    };
+
+    let fit = terrain_fit.unwrap_or_default();
+    let mode_index = match fit.mode {
+        TerrainFitMode::None => 0,
+        TerrainFitMode::Foundation => 1,
+        TerrainFitMode::Level => 2,
+    };
+    let road_spec = roads.unwrap_or_default();
+
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_2))
+        .child(div().text_xs().text_color(studio_muted()).child("Modo"))
+        .child(render_segmented(
+            "struct-fit-mode",
+            &[
+                ("none", "Nenhum"),
+                ("foundation", "Fundação"),
+                ("level", "Nivelar"),
+            ],
+            mode_index,
+            |this: &mut VoxModStudioApp, idx, _, cx| {
+                let next_mode = match idx {
+                    1 => TerrainFitMode::Foundation,
+                    2 => TerrainFitMode::Level,
+                    _ => TerrainFitMode::None,
+                };
+                match this.selected_structure {
+                    SelectedStructureKind::Static(i) => {
+                        if let Some(s) = this.project.static_structures.get_mut(i) {
+                            let mut spec = s.terrain_fit.clone().unwrap_or_default();
+                            spec.mode = next_mode;
+                            s.terrain_fit = (next_mode != TerrainFitMode::None).then_some(spec);
+                        }
+                    }
+                    SelectedStructureKind::Procedural(i) => {
+                        if let Some(p) = this.project.procedural_structures.get_mut(i) {
+                            let mut spec = p.terrain_fit.clone().unwrap_or_default();
+                            spec.mode = next_mode;
+                            p.terrain_fit = (next_mode != TerrainFitMode::None).then_some(spec);
+                        }
+                    }
+                    SelectedStructureKind::Wfc(i) => {
+                        if let Some(w) = this.project.wfc_structures.get_mut(i) {
+                            let mut spec = w.terrain_fit.clone().unwrap_or_default();
+                            spec.mode = next_mode;
+                            w.terrain_fit = (next_mode != TerrainFitMode::None).then_some(spec);
+                        }
+                    }
+                }
+                this.mark_project_dirty();
+                this.structure_preview_dirty = true;
+                cx.notify();
+            },
+            cx,
+        ));
+
+    if fit.mode != TerrainFitMode::None {
+        let input_row = |label: &'static str, input: &Entity<InputState>| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(SPACE_2))
+                .child(div().flex_1().text_xs().text_color(studio_muted()).child(label))
+                .child(
+                    div()
+                        .w(px(72.0))
+                        .font_family(mono.clone())
+                        .child(Input::new(input)),
+                )
+        };
+        content = content
+            .child(input_row("Preenchimento máx.", &app.struct_fit_inputs[0]))
+            .when(fit.mode == TerrainFitMode::Level, |el| {
+                el.child(input_row("Corte máx.", &app.struct_fit_inputs[1]))
+            })
+            .child(input_row("Margem", &app.struct_fit_inputs[2]));
+        let foundation_label = fit
+            .foundation_block
+            .clone()
+            .unwrap_or_else(|| "Padrão (bioma)".to_string());
+        content = content.child(
+            div()
+                .text_xs()
+                .text_color(studio_muted())
+                .child(format!("Bloco de fundação: {}", foundation_label)),
+        );
+    }
+
+    if show_carve_air {
+        content = content.child(
+            Checkbox::new("struct-carve-air")
+                .label("Escavar ar interno (carve_air)")
+                .checked(carve_air)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    match this.selected_structure {
+                        SelectedStructureKind::Static(i) => {
+                            if let Some(s) = this.project.static_structures.get_mut(i) {
+                                s.carve_air = *checked;
+                            }
+                        }
+                        SelectedStructureKind::Procedural(i) => {
+                            if let Some(p) = this.project.procedural_structures.get_mut(i) {
+                                p.carve_air = *checked;
+                            }
+                        }
+                        SelectedStructureKind::Wfc(_) => {}
+                    }
+                    this.mark_project_dirty();
+                    cx.notify();
+                })),
+        );
+    }
+
+    content = content.child(
+        Checkbox::new("struct-weathering")
+            .label("Envelhecimento / ruína (weathering)")
+            .checked(weathering)
+            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                match this.selected_structure {
+                    SelectedStructureKind::Static(i) => {
+                        if let Some(s) = this.project.static_structures.get_mut(i) {
+                            s.weathering = *checked;
+                        }
+                    }
+                    SelectedStructureKind::Procedural(i) => {
+                        if let Some(p) = this.project.procedural_structures.get_mut(i) {
+                            p.weathering = *checked;
+                        }
+                    }
+                    SelectedStructureKind::Wfc(i) => {
+                        if let Some(w) = this.project.wfc_structures.get_mut(i) {
+                            w.weathering = *checked;
+                        }
+                    }
+                }
+                this.mark_project_dirty();
+                cx.notify();
+            })),
+    );
+
+    if show_roads {
+        content = content.child(
+            Checkbox::new("struct-roads-enabled")
+                .label("Conectar estradas")
+                .checked(road_spec.enabled)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    if let SelectedStructureKind::Wfc(i) = this.selected_structure
+                        && let Some(w) = this.project.wfc_structures.get_mut(i)
+                    {
+                        let mut spec = w.roads.clone().unwrap_or_default();
+                        spec.enabled = *checked;
+                        w.roads = (*checked || !spec.exits.is_empty()).then_some(spec);
+                        this.mark_project_dirty();
+                        cx.notify();
+                    }
+                })),
+        );
+        if road_spec.enabled {
+            let exits_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(SPACE_2))
+                .children(
+                    [
+                        ("road-exit-n", "Norte", RoadExitDirection::North),
+                        ("road-exit-s", "Sul", RoadExitDirection::South),
+                        ("road-exit-e", "Leste", RoadExitDirection::East),
+                        ("road-exit-w", "Oeste", RoadExitDirection::West),
+                    ]
+                    .into_iter()
+                    .map(|(id, label, dir)| {
+                        let is_set = road_spec.exits.contains(&dir);
+                        Checkbox::new(id)
+                            .label(label)
+                            .checked(is_set)
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                if let SelectedStructureKind::Wfc(i) = this.selected_structure
+                                    && let Some(w) = this.project.wfc_structures.get_mut(i)
+                                {
+                                    let mut spec = w
+                                        .roads
+                                        .clone()
+                                        .unwrap_or_else(StructureRoadSpec::default);
+                                    if *checked && !spec.exits.contains(&dir) {
+                                        spec.exits.push(dir);
+                                    } else if !*checked {
+                                        spec.exits.retain(|&e| e != dir);
+                                    }
+                                    w.roads = Some(spec);
+                                    this.mark_project_dirty();
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                );
+            content = content
+                .child(exits_row)
+                .child(input_row_roads("Largura", &app.struct_fit_inputs[3], mono.clone()))
+                .child(input_row_roads("Inclinação máx.", &app.struct_fit_inputs[4], mono));
+        }
+    }
+
+    render_inspector_section(
+        "struct-terrain-fit",
+        "Adaptação ao Terreno",
+        collapsed,
+        |this, _, cx| this.toggle_section("struct-terrain-fit", cx),
+        content,
+        cx,
+    )
 }

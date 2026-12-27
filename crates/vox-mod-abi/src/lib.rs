@@ -29,6 +29,12 @@ pub const EDIT_CAUSE_STRUCTURE: u8 = 7;
 pub const EDIT_CAUSE_SCRIPT: u8 = 8;
 pub const EDIT_CAUSE_TICKER: u8 = 9;
 
+pub const VOXEL_PROVENANCE_NATURAL: u32 = 0;
+// bit 0 = PLAYER_BUILT | bit 1 = STRUCTURE | bit 2 = STRUCTURE_WEATHERING
+pub const VOXEL_PROVENANCE_PLAYER_BUILT: u32 = 1 << 0;
+pub const VOXEL_PROVENANCE_STRUCTURE: u32 = 1 << 1;
+pub const VOXEL_PROVENANCE_STRUCTURE_WEATHERING: u32 = 1 << 2;
+
 pub const GUARD_EVENT_BEFORE_BLOCK_PLACE: u32 = 1;
 pub const GUARD_EVENT_BEFORE_BLOCK_BREAK: u32 = 2;
 
@@ -198,6 +204,7 @@ pub const LIGHT_ANIM_DAY_NIGHT: u8 = 4;
 
 pub const MESSAGE_BLOCK_PLACED: &str = "vox:block_placed";
 pub const MESSAGE_BLOCK_BROKEN: &str = "vox:block_broken";
+pub const MESSAGE_VOXEL_EDIT_REFUSED: &str = "vox:voxel_edit_refused";
 pub const MESSAGE_NEIGHBOR_CHANGED: &str = "vox:neighbor_changed";
 pub const MESSAGE_CHUNK_LOADED: &str = "vox:chunk_loaded";
 pub const MESSAGE_CHUNK_UNLOADED: &str = "vox:chunk_unloaded";
@@ -393,6 +400,17 @@ pub struct BlockChangedMessage {
     pub cause: u8,
     pub flags: u8,
     pub reserved: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct VoxelEditRefusedMessage {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub attempted_block_id: u32,
+    pub cause: u8,
+    pub reserved: [u8; 3],
 }
 
 #[repr(C)]

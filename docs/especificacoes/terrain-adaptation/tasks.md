@@ -20,17 +20,17 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Assentamento
 
-- [ ] **TAD-01 — Simular o ajuste do relevo**
+- [x] **TAD-01 — Simular o ajuste do relevo**
   - **Depende de**: —
   - **Escopo**: `tools/sim/terrain_fit_sim.py`: preencher, cortar, suavizar e recusar terreno íngreme.
   - **Validação**: `python tools/sim/terrain_fit_sim.py`.
 
-- [ ] **TAD-02 — Ler `terrain_fit` e `carve_air`**
+- [x] **TAD-02 — Ler `terrain_fit` e `carve_air`**
   - **Depende de**: `TAD-01`
   - **Escopo**: Empacotador, `vox-vpack` e definição de estrutura.
   - **Validação**: `vox test vpack` e pacote antigo igual.
 
-- [ ] **TAD-03 — Aplicar em estruturas estáticas e procedurais**
+- [x] **TAD-03 — Aplicar em estruturas estáticas e procedurais**
   - **Depende de**: `TAD-02`
   - **Escopo**: `structure_terrain_fit.rs` chamado na montagem do blueprint, em full e coarse.
   - **Validação**: `vox test terrain_fit`: costura entre chunks e resultado igual em qualquer ordem.

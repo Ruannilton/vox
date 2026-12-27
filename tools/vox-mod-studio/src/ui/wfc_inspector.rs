@@ -64,6 +64,13 @@ pub(crate) fn render_wfc_inspector(
         .child(render_pieces_section(app, area, cx))
         .child(render_selected_piece_section(app, area, mono.clone(), cx))
         .child(render_area_section(app, area, mono.clone(), cx))
+        .child(crate::ui::structures_tab::render_terrain_adaptation_section(
+            app,
+            mono.clone(),
+            false,
+            true,
+            cx,
+        ))
         .child(render_border_section(app, cx))
         .child(render_rules_section(app, mono, cx))
 }

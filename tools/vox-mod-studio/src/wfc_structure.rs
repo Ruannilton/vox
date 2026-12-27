@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
+use vox_vpack::terrain_fit::{StructureRoadSpec, TerrainFitSpec};
 use vox_vpack::{
     MAX_WFC_EXTENT_XZ, MAX_WFC_EXTENT_Y, WfcRules, WfcSolution, WfcSolver, assemble_wfc_voxels,
 };
@@ -24,6 +25,9 @@ pub struct WfcStructureAsset {
     pub name: String,
     pub random_yaw: bool,
     pub anchor_offset: [i32; 3],
+    pub weathering: bool,
+    pub terrain_fit: Option<TerrainFitSpec>,
+    pub roads: Option<StructureRoadSpec>,
     pub rules: WfcRules,
     pub other_fields: Map<String, Value>,
 }
@@ -54,6 +58,19 @@ impl WfcStructureAsset {
         object.insert("kind".to_string(), json!("wfc"));
         object.insert("random_yaw".to_string(), json!(self.random_yaw));
         object.insert("anchor_offset".to_string(), json!(self.anchor_offset));
+        if self.weathering {
+            object.insert("weathering".to_string(), json!(true));
+        }
+        if let Some(ref terrain_fit) = self.terrain_fit
+            && let Ok(val) = serde_json::to_value(terrain_fit)
+        {
+            object.insert("terrain_fit".to_string(), val);
+        }
+        if let Some(ref roads) = self.roads
+            && let Ok(val) = serde_json::to_value(roads)
+        {
+            object.insert("roads".to_string(), val);
+        }
         if let Ok(Value::Object(rules)) = serde_json::to_value(&self.rules) {
             object.extend(rules);
         }
@@ -79,6 +96,16 @@ impl WfcStructureAsset {
             .remove("anchor_offset")
             .and_then(|offset| serde_json::from_value(offset).ok())
             .unwrap_or([0, 0, 0]);
+        let weathering = other_fields
+            .remove("weathering")
+            .and_then(|val| val.as_bool())
+            .unwrap_or(false);
+        let terrain_fit = other_fields
+            .remove("terrain_fit")
+            .and_then(|val| serde_json::from_value(val).ok());
+        let roads = other_fields
+            .remove("roads")
+            .and_then(|val| serde_json::from_value(val).ok());
         other_fields.remove("kind");
         if let Ok(Value::Object(rule_fields)) = serde_json::to_value(&rules) {
             for field in rule_fields.keys() {
@@ -89,6 +116,9 @@ impl WfcStructureAsset {
             name,
             random_yaw,
             anchor_offset,
+            weathering,
+            terrain_fit,
+            roads,
             rules,
             other_fields,
         })
@@ -116,6 +146,10 @@ impl WfcStructureAsset {
             random_yaw: self.random_yaw,
             events: Vec::new(),
             tick_interval_ms: 0,
+            carve_air: self.rules.carve_air,
+            weathering: self.weathering,
+            terrain_fit: self.terrain_fit.clone(),
+            roads: self.roads.clone(),
             serialization_mode: StructureSerializationMode::LayersY,
             voxels: vec![None; voxel_count],
             custom_components: Default::default(),
@@ -460,5 +494,39 @@ mod tests {
         assert_eq!(parse_layer_range("a"), None);
         assert_eq!(format_layer_range(Some([0, 3])), "0-3");
         assert_eq!(format_layer_range(Some([2, 2])), "2");
+    }
+
+    #[test]
+    fn wfc_terrain_fit_and_roads_json_round_trip() {
+        use vox_vpack::terrain_fit::{RoadExitDirection, TerrainFitMode};
+
+        let project = core_project();
+        let mut area = core_dungeon(&project);
+        area.weathering = true;
+        area.terrain_fit = Some(TerrainFitSpec {
+            mode: TerrainFitMode::Level,
+            max_fill: 10,
+            max_cut: 5,
+            margin: 4,
+            foundation_block: Some("core:stone".to_string()),
+        });
+        area.roads = Some(StructureRoadSpec {
+            enabled: true,
+            width: 3,
+            max_slope: 1,
+            exits: vec![RoadExitDirection::East, RoadExitDirection::West],
+            block: Some("core:dirt".to_string()),
+            bridge_block: Some("core:planks".to_string()),
+            biome_blocks: Default::default(),
+        });
+
+        let json_val = area.to_json_value();
+        let parsed = WfcStructureAsset::from_json_value(&json_val).expect("wfc roundtrip");
+        assert!(parsed.weathering);
+        assert_eq!(parsed.terrain_fit, area.terrain_fit);
+        assert_eq!(parsed.roads, area.roads);
+        assert!(!parsed.other_fields.contains_key("weathering"));
+        assert!(!parsed.other_fields.contains_key("terrain_fit"));
+        assert!(!parsed.other_fields.contains_key("roads"));
     }
 }

@@ -8,6 +8,9 @@ use tracing::info;
 use vox_vpack::atmosphere::{BiomeAtmosphere, compile_biome_atmospheres};
 use vox_vpack::particles::{ParticleCatalog, ParticleEmitter, ParticleError};
 use vox_vpack::mob_spawn_rules::{MobSpawnCatalog, MobSpawnRules};
+use vox_vpack::terrain_fit::{
+    CompiledStructureRoads, CompiledTerrainFit, compile_structure_properties,
+};
 use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
@@ -99,6 +102,8 @@ pub struct VoxelAssets {
     pub structure_voxels: Vec<u32>,
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
+    pub structure_terrain_fits: Vec<CompiledTerrainFit>,
+    pub structure_roads: Vec<Option<CompiledStructureRoads>>,
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub vegetation_rules: Arc<VegetationRules>,
@@ -287,6 +292,20 @@ impl VoxelAssets {
             }
         }
 
+        let mut structure_terrain_fits = vec![CompiledTerrainFit::default(); decoded.structure_definitions.len()];
+        let mut structure_roads = vec![None; decoded.structure_definitions.len()];
+        for (index, props) in decoded.structure_properties.iter().enumerate() {
+            if index < structure_terrain_fits.len() {
+                let (fit, roads) = compile_structure_properties(
+                    &props.json_source,
+                    &decoded.block_names,
+                    &biomes.names,
+                );
+                structure_terrain_fits[index] = fit;
+                structure_roads[index] = roads;
+            }
+        }
+
         let assets = Self {
             loaded: true,
             pack_path: target_path.clone(),
@@ -332,6 +351,8 @@ impl VoxelAssets {
             structure_voxels: decoded.structure_voxels,
             structure_palette_entries: decoded.structure_palette_entries,
             structure_params: decoded.structure_params,
+            structure_terrain_fits,
+            structure_roads,
             wfc_areas,
             biome_structures: decoded.biome_structures,
             vegetation_rules,

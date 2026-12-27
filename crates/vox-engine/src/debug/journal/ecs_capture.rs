@@ -946,6 +946,22 @@ fn write_lifecycle_event(writer: &JournalWriter, tick: u64, event: &WorldLifecyc
             "lifecycle_chunk_unloaded",
             JournalFields::new(),
         ),
+        WorldLifecycleEvent::VoxelEditRefused {
+            world_voxel,
+            attempted_block_id,
+            cause,
+        } => {
+            let mut fields = voxel_fields(world_voxel, 0, attempted_block_id);
+            fields.extend(text_fields([(
+                "cause".to_owned(),
+                cause_name(cause).to_owned(),
+            )]));
+            submit(
+                chunk_subject(mirror_chunk_and_local(world_voxel).0),
+                "voxel_edit_refused",
+                fields,
+            );
+        }
     }
 }
 

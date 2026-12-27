@@ -6,7 +6,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 
-VPACK_SECTION_COUNT :: 51
+VPACK_SECTION_COUNT :: 52
 
 VpackSectionId :: enum u32 {
 	MOD_MANIFESTS             = 0,
@@ -60,6 +60,7 @@ VpackSectionId :: enum u32 {
 	BIOME_NAMES               = 48,
 	BIOME_PROPERTIES          = 49,
 	PARTICLE_EFFECTS          = 50,
+	STRUCTURE_PROPERTIES      = 51,
 }
 
 VpackSection :: struct #packed {
@@ -180,10 +181,11 @@ VpackData :: struct {
 	biome_names:               []string,
 	biome_properties:          []VpackStringPair,
 	particle_effects:          []VpackStringPair,
+	structure_properties:      []VpackStringPair,
 }
 
 #assert(size_of(VpackSection) == 16)
-#assert(size_of(VpackHeader) == 1224)
+#assert(size_of(VpackHeader) == 1240)
 
 vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes: []u8, error_message: string) {
 	if len(data.block_registry) == 0 || len(data.block_registry) > MAX_BLOCK_ID + 1 {
@@ -303,6 +305,11 @@ vpack_encode :: proc(data: ^VpackData, allocator := context.allocator) -> (bytes
 	}
 	section_payloads[VpackSectionId.BIOME_PROPERTIES] = encode_string_pairs(biome_properties, context.temp_allocator)
 	section_payloads[VpackSectionId.PARTICLE_EFFECTS] = encode_string_pairs(data.particle_effects, context.temp_allocator)
+	structure_properties := data.structure_properties
+	if len(structure_properties) == 0 {
+		structure_properties = make([]VpackStringPair, len(data.structure_definitions), context.temp_allocator)
+	}
+	section_payloads[VpackSectionId.STRUCTURE_PROPERTIES] = encode_string_pairs(structure_properties, context.temp_allocator)
 
 	header := VpackHeader {
 		magic                     = VPCK_MAGIC,
@@ -602,6 +609,10 @@ vpack_decode :: proc(
 	if particle_effects_err != "" {
 		return {}, particle_effects_err
 	}
+	structure_properties, structure_properties_err := decode_string_pairs(section_bytes(raw_data_bytes, &header, .STRUCTURE_PROPERTIES), int(header.structure_count), allocator)
+	if structure_properties_err != "" {
+		return {}, structure_properties_err
+	}
 	fluid_names, fluid_names_err := decode_string_table(section_bytes(raw_data_bytes, &header, .FLUID_NAMES), int(header.fluid_count), allocator)
 	if fluid_names_err != "" {
 		return {}, fluid_names_err
@@ -663,6 +674,7 @@ vpack_decode :: proc(
 		biome_names               = biome_names,
 		biome_properties          = biome_properties,
 		particle_effects          = particle_effects,
+		structure_properties      = structure_properties,
 		fluid_names               = fluid_names,
 		fluid_definitions         = fluid_definitions,
 		texture_mip_chain         = Texture_Mip_Chain {
@@ -763,6 +775,7 @@ vpack_data_destroy :: proc(data: ^VpackData, allocator := context.allocator) {
 	delete(data.biome_names, allocator)
 	destroy_string_pairs(data.biome_properties, allocator)
 	destroy_string_pairs(data.particle_effects, allocator)
+	destroy_string_pairs(data.structure_properties, allocator)
 	for name in data.fluid_names {
 		if name != "" do delete(name, allocator)
 	}

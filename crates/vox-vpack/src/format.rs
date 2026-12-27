@@ -15,14 +15,14 @@ use crate::types::{
     VPACK_HEADER_BYTES_V2, VPACK_HEADER_BYTES_V3, VPACK_HEADER_BYTES_V4, VPACK_HEADER_BYTES_V5,
     VPACK_HEADER_BYTES_V6, VPACK_HEADER_BYTES_V7, VPACK_HEADER_BYTES_V8, VPACK_HEADER_BYTES_V9,
     VPACK_HEADER_BYTES_V10, VPACK_HEADER_BYTES_V11, VPACK_HEADER_BYTES_V12, VPACK_HEADER_BYTES_V13,
-    VPACK_HEADER_BYTES_V14, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2, VPACK_SECTION_COUNT_V3,
-    VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6, VPACK_SECTION_COUNT_V7,
-    VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9, VPACK_SECTION_COUNT_V10,
-    VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12, VPACK_SECTION_COUNT_V13,
-    VPACK_SECTION_COUNT_V14, VPCK_MAGIC, VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3,
-    VPCK_VERSION_V4, VPCK_VERSION_V5, VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8,
-    VPCK_VERSION_V9, VPCK_VERSION_V10, VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13,
-    VPCK_VERSION_V14,
+    VPACK_HEADER_BYTES_V14, VPACK_HEADER_BYTES_V15, VPACK_SECTION_COUNT, VPACK_SECTION_COUNT_V2,
+    VPACK_SECTION_COUNT_V3, VPACK_SECTION_COUNT_V4, VPACK_SECTION_COUNT_V5, VPACK_SECTION_COUNT_V6,
+    VPACK_SECTION_COUNT_V7, VPACK_SECTION_COUNT_V8, VPACK_SECTION_COUNT_V9,
+    VPACK_SECTION_COUNT_V10, VPACK_SECTION_COUNT_V11, VPACK_SECTION_COUNT_V12,
+    VPACK_SECTION_COUNT_V13, VPACK_SECTION_COUNT_V14, VPACK_SECTION_COUNT_V15, VPCK_MAGIC,
+    VPCK_VERSION, VPCK_VERSION_V2, VPCK_VERSION_V3, VPCK_VERSION_V4, VPCK_VERSION_V5,
+    VPCK_VERSION_V6, VPCK_VERSION_V7, VPCK_VERSION_V8, VPCK_VERSION_V9, VPCK_VERSION_V10,
+    VPCK_VERSION_V11, VPCK_VERSION_V12, VPCK_VERSION_V13, VPCK_VERSION_V14, VPCK_VERSION_V15,
 };
 use crate::vmod::has_wasm_magic;
 
@@ -83,6 +83,7 @@ pub enum VpackSectionId {
     BiomeNames = 48,
     BiomeProperties = 49,
     ParticleEffects = 50,
+    StructureProperties = 51,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,6 +230,12 @@ pub struct VpackParticleEffect {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpackStructureProperties {
+    pub name: String,
+    pub json_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VpackVegetationRule {
     pub species_name: String,
     pub json_source: String,
@@ -311,6 +318,7 @@ pub struct VpackData {
     pub vegetation_rules: Vec<VpackVegetationRule>,
     pub biome_properties: Vec<VpackBiomeProperties>,
     pub particle_effects: Vec<VpackParticleEffect>,
+    pub structure_properties: Vec<VpackStructureProperties>,
     pub fluid_names: Vec<String>,
     pub fluid_definitions: Vec<FluidDefinition>,
 }
@@ -616,6 +624,21 @@ pub fn decode_vpack_header(raw_bytes: &[u8]) -> Result<VpackHeader, VpackError> 
             true,
             false,
         ),
+        VPCK_VERSION_V15 => (
+            VPACK_HEADER_BYTES_V15,
+            VPACK_SECTION_COUNT_V15,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+        ),
         _ => (
             VPACK_HEADER_BYTES,
             VPACK_SECTION_COUNT,
@@ -837,6 +860,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         VPCK_VERSION_V12 => VPACK_HEADER_BYTES_V12,
         VPCK_VERSION_V13 => VPACK_HEADER_BYTES_V13,
         VPCK_VERSION_V14 => VPACK_HEADER_BYTES_V14,
+        VPCK_VERSION_V15 => VPACK_HEADER_BYTES_V15,
         _ => VPACK_HEADER_BYTES,
     };
     let biome_globals_bytes: u64 = if header.version < VPCK_VERSION_V5 {
@@ -1268,7 +1292,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
             header.biome_count as usize,
         )?
     };
-    let biome_properties = if header.version < VPCK_VERSION {
+    let biome_properties = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
         decode_string_table(
@@ -1284,7 +1308,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         })
         .collect()
     };
-    let particle_effects = if header.version < VPCK_VERSION {
+    let particle_effects = if header.version < VPCK_VERSION_V15 {
         Vec::new()
     } else {
         decode_string_table(
@@ -1295,6 +1319,22 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         .0
         .iter()
         .map(|pair| VpackParticleEffect {
+            name: pair[0].clone(),
+            json_source: pair[1].clone(),
+        })
+        .collect()
+    };
+    let structure_properties = if header.version < VPCK_VERSION {
+        Vec::new()
+    } else {
+        decode_string_table(
+            section_bytes(raw_bytes, &header, VpackSectionId::StructureProperties),
+            (header.structure_count as usize) * 2,
+        )?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| VpackStructureProperties {
             name: pair[0].clone(),
             json_source: pair[1].clone(),
         })
@@ -1471,6 +1511,7 @@ pub fn decode_vpack(raw_bytes: &[u8]) -> Result<VpackData, VpackError> {
         vegetation_rules,
         biome_properties,
         particle_effects,
+        structure_properties,
         fluid_names,
         fluid_definitions,
     })

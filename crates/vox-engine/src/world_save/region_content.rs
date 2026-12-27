@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use tracing::warn;
@@ -50,6 +50,7 @@ impl WorldContent {
         self.voxel
             .chunks
             .keys()
+            .chain(self.voxel.player_blocks.keys())
             .chain(self.records.chunk_ticks.keys())
             .chain(self.fluids.iter().flat_map(BTreeMap::keys))
             .copied()
@@ -67,6 +68,9 @@ impl WorldContent {
         for (coordinate, saved) in older.voxel.chunks {
             let edits = self.voxel.chunks.entry(coordinate).or_default();
             Arc::make_mut(edits).fill_from(&saved);
+        }
+        for (coordinate, saved) in older.voxel.player_blocks {
+            self.voxel.player_blocks.entry(coordinate).or_insert(saved);
         }
         let known_structures: HashSet<(u32, [i32; 3])> = self
             .voxel
@@ -125,11 +129,25 @@ pub(super) fn decode_region(
         data.voxel_edits.clear();
         chunk_ticks.append(&mut data.chunk_ticks);
     }
+    let mut player_blocks = HashMap::new();
+    for data in regions.values_mut() {
+        for (coordinate, indices) in std::mem::take(&mut data.player_blocks) {
+            if !indices.is_empty() {
+                player_blocks.insert(
+                    coordinate,
+                    Arc::new(crate::block_provenance::ChunkProvenance::from_sorted_vec(
+                        indices,
+                    )),
+                );
+            }
+        }
+    }
     let living = take_living_records(&mut regions, bindings, &edits.chunks);
     let mut fluids = take_fluid_chunks(&mut regions, &bindings.fluids);
     let content = WorldContent {
         voxel: VoxelCapture {
             chunks: edits.chunks,
+            player_blocks,
             spawned_structures: living.spawned_structures,
         },
         records: EcsRecords {
@@ -164,6 +182,15 @@ pub(super) fn encode_regions(
     let edits = encode_voxel_edits(&content.voxel.chunks, &mut palettes.blocks, &names.blocks);
     for (region, voxel_edits) in edits {
         regions.entry(region).or_default().voxel_edits = voxel_edits;
+    }
+    for (&coordinate, provenance) in &content.voxel.player_blocks {
+        if !provenance.is_empty() {
+            regions
+                .entry(region_of_chunk(coordinate))
+                .or_default()
+                .player_blocks
+                .insert(coordinate, provenance.to_sorted_vec());
+        }
     }
     encode_living_records(
         &mut regions,

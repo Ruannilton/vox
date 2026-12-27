@@ -5,6 +5,7 @@ pub mod hydrology;
 pub mod mob_spawn_rules;
 pub mod noise_graph;
 pub mod particles;
+pub mod terrain_fit;
 pub mod types;
 pub mod vegetation;
 pub mod vmesh;
@@ -16,7 +17,8 @@ pub mod worldgen;
 pub use format::{
     VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
     VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackMobTag,
-    VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId, VpackStructureTag, VpackVegetationRule,
+    VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId, VpackStructureProperties,
+    VpackStructureTag, VpackVegetationRule,
     VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
     VpackWorldgenModule, decode_vpack, decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
     structure_param_lookup,

@@ -248,12 +248,28 @@ def check_water_window():
             assert exact == windowed, (x, z, exact, windowed)
 
 
+def check_structure_margin_and_road_exclusion():
+    blocked = set()
+    for x in range(4, 10):
+        for z in range(4, 10):
+            blocked.add((x, z))
+    for x in range(10, 20):
+        for z in range(6, 9):
+            blocked.add((x, z))
+    all_species = [Species("arvore", 0.5, priority=10, spacing=2)]
+    found = [rank for rank in candidates(all_species, 0, 24) if (rank[3], rank[4]) not in blocked]
+    winners = greedy_winners(all_species, found)
+    assert winners, "deve haver arvores fora de estrutura/caminho"
+    assert all((rank[3], rank[4]) not in blocked for rank in winners)
+
+
 def main():
     check_local_choice_matches_global_order()
     check_equal_priority_shares()
     check_group_shape()
     check_water_window()
     check_water_depth_bands()
+    check_structure_margin_and_road_exclusion()
     print("vegetation_sim OK")
 
 

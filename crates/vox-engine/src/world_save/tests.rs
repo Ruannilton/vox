@@ -383,11 +383,13 @@ fn save_load_keeps_missing_blocks_until_the_position_is_changed() {
                 coordinate: chunk,
                 voxel_index: 1,
                 block_id: 0,
+                cause: vox_mod_abi::EDIT_CAUSE_UNKNOWN,
             },
             UnconfirmedEdit {
                 coordinate: chunk,
                 voxel_index: 2,
                 block_id: 1,
+                cause: vox_mod_abi::EDIT_CAUSE_UNKNOWN,
             },
         ],
     );
@@ -1119,6 +1121,7 @@ fn save_structures_keep_broken_generated_and_spawned_blocks() {
         &edits,
         &Mutex::new(EditManager::new()),
         &Mutex::new(registry),
+        &crate::block_provenance::BlockProvenanceStore::default(),
     );
     save_capture(&mut session, EcsCapture::default(), &capture, None);
     drop(session);
@@ -1510,6 +1513,7 @@ impl RegionOwners for FakeWorld {
             |world_voxel| vox_save::region_of_chunk(voxel_chunk_and_index(world_voxel).0);
         let voxel = VoxelCapture {
             chunks: self.store.extract_region(region),
+            player_blocks: HashMap::new(),
             spawned_structures: self
                 .structures
                 .extract_if(.., |structure| region_of_voxel(structure.anchor) == region)
@@ -1539,6 +1543,7 @@ impl RegionOwners for FakeWorld {
         Some(Self::parts(
             VoxelCapture {
                 chunks: self.store.snapshot(),
+                player_blocks: HashMap::new(),
                 spawned_structures: self.structures.clone(),
             },
             self.records.clone(),

@@ -5,6 +5,7 @@ use vox_vpack::{
     MAX_WFC_EXTENT_XZ, MAX_WFC_EXTENT_Y, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC,
     StructureDefinition, VpackWfcRules, WfcGroundCell, WfcRules, WfcSolution, WfcSolveError,
     WfcSolver, assemble_wfc_voxels, structure_rotate_local_coordinate,
+    terrain_fit::{CompiledTerrainFit, TerrainFitMode},
 };
 
 use crate::voxel_multiblock::MultiblockVoxelEntry;
@@ -33,6 +34,7 @@ impl WfcArea {
         anchor: [i32; 3],
         rotation_yaw: u32,
         seed: u32,
+        fit: &CompiledTerrainFit,
         ground_column: impl Fn([i32; 2]) -> GroundColumn,
         destination: &mut Vec<MultiblockVoxelEntry>,
     ) -> Result<(), WfcSolveError> {
@@ -53,10 +55,18 @@ impl WfcArea {
                 }))
             })
         });
+        let (slack_below, slack_above) = match fit.mode {
+            TerrainFitMode::Level => (
+                i32::from(fit.max_fill.max(1)),
+                i32::from(fit.max_cut.max(1)),
+            ),
+            TerrainFitMode::Foundation => (i32::from(fit.max_fill.max(1)), 1),
+            TerrainFitMode::None => (1, 1),
+        };
         let (solution, vertical_shift) = {
             let _solve_zone = vox_tracy::zone_span("wfc_solve");
             match &ground {
-                Some(cells) => self.solve_near_ground(seed, cells)?,
+                Some(cells) => self.solve_near_ground(seed, cells, slack_below, slack_above)?,
                 None => (self.solver.solve_on_flat_ground(seed, 0)?, 0),
             }
         };
@@ -93,13 +103,16 @@ impl WfcArea {
         &self,
         seed: u32,
         ground: &[WfcGroundCell],
+        slack_below: i32,
+        slack_above: i32,
     ) -> Result<(WfcSolution, i32), WfcSolveError> {
+        let solver = self.solver.clone().with_surface_slack(slack_below, slack_above);
         let farthest_shift = self.rules.piece_size[1] as i32;
         let shifts = std::iter::once(0)
             .chain((1..=farthest_shift).flat_map(|distance| [-distance, distance]));
         let mut refusal = WfcSolveError::MinimumDoesNotFit;
         for shift in shifts {
-            let attempt = self.solver.solve(seed, |[x, z]| {
+            let attempt = solver.solve(seed, |[x, z]| {
                 let cell = ground[(z * self.rules.grid[0] + x) as usize];
                 WfcGroundCell {
                     lowest: cell.lowest - shift,
@@ -281,6 +294,7 @@ mod tests {
                 [3, 60, 9],
                 rotation_yaw,
                 11,
+                &CompiledTerrainFit::default(),
                 |column| GroundColumn {
                     height: ground_height(column),
                     is_flooded: false,
@@ -319,6 +333,7 @@ mod tests {
                 [0, 60, 0],
                 0,
                 5,
+                &CompiledTerrainFit::default(),
                 ground_column,
                 &mut voxels,
             )

@@ -55,6 +55,8 @@ const MAX_SPREAD_RADIUS: i32 = 3;
 const MAX_LEAF_DECAY_DISTANCE: i32 = 7;
 const AMBIENT_SPAWN_AREA_RADIUS: f32 = 48.0;
 const AMBIENT_SPAWN_SEARCH_RADIUS: i32 = 4;
+const REFUSED_VOXEL_BACKOFF_TICKS: u64 = 600;
+const REFUSED_VOXEL_PRUNE_THRESHOLD: usize = 2048;
 
 #[derive(SystemParam)]
 pub(crate) struct MobPopulation<'w> {
@@ -193,6 +195,7 @@ pub struct NativeTickerCatalog {
     tracked_structures: HashSet<u32>,
     growth_clock: GrowthClock,
     growth_rules: Option<GrowthRules>,
+    refused_voxels: HashMap<[i32; 3], u64>,
 }
 
 impl MobPopulation<'_> {
@@ -210,6 +213,21 @@ impl MobPopulation<'_> {
 }
 
 impl NativeTickerCatalog {
+    pub fn record_refused_voxel(&mut self, world_voxel: [i32; 3], current_tick: u64) {
+        self.refused_voxels
+            .insert(world_voxel, current_tick.saturating_add(REFUSED_VOXEL_BACKOFF_TICKS));
+        if self.refused_voxels.len() > REFUSED_VOXEL_PRUNE_THRESHOLD {
+            self.refused_voxels
+                .retain(|_, &mut expires| expires > current_tick);
+        }
+    }
+
+    pub fn is_voxel_backed_off(&self, world_voxel: [i32; 3], current_tick: u64) -> bool {
+        self.refused_voxels
+            .get(&world_voxel)
+            .is_some_and(|&expires| current_tick < expires)
+    }
+
     pub fn from_assets(assets: &VoxelAssets, conditions: &mut WorldConditionCatalog) -> Self {
         let mut catalog = Self::default();
 
@@ -745,6 +763,9 @@ pub(crate) fn flora_ticker_apply_system(
         |period: u64| period_elapsed_since_last_run(clock.tick, period, TICK_PERIOD_FAST);
 
     for firing in catalog.collect_growth_firings(&mirror, block_tags_map, moment) {
+        if catalog.is_voxel_backed_off(firing.world_voxel, moment.tick) {
+            continue;
+        }
         match firing.target {
             GrowthTarget::Voxel { block_id } => apply_voxel_rule(
                 &catalog.voxel_rules[&block_id][firing.rule_index],
@@ -757,13 +778,23 @@ pub(crate) fn flora_ticker_apply_system(
                 &mut bfs_queue,
                 &mut pending_world,
             ),
-            GrowthTarget::Surface { .. } => apply_surface_rule(
-                &catalog.surface_rules[firing.rule_index],
-                firing.world_voxel,
-                firing.rng_seed,
-                &mirror,
-                &mut pending_world,
-            ),
+            GrowthTarget::Surface { .. } => {
+                let above = [
+                    firing.world_voxel[0],
+                    firing.world_voxel[1] + 1,
+                    firing.world_voxel[2],
+                ];
+                if catalog.is_voxel_backed_off(above, moment.tick) {
+                    continue;
+                }
+                apply_surface_rule(
+                    &catalog.surface_rules[firing.rule_index],
+                    firing.world_voxel,
+                    firing.rng_seed,
+                    &mirror,
+                    &mut pending_world,
+                );
+            }
         }
     }
 

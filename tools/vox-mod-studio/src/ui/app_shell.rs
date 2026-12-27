@@ -395,6 +395,7 @@ pub struct VoxModStudioApp {
     pub(crate) ecs_dynamic_subscriptions: Vec<Subscription>,
     pub(crate) attachment_dynamic_subscriptions: Vec<Subscription>,
     pub structure_preview_dirty: bool,
+    pub structure_preview_slope: bool,
     pub noise_dirty: bool,
     pub biome_chunk_mesh_dirty: bool,
     pub biome_chunk_render_dirty: bool,
@@ -511,6 +512,7 @@ pub struct VoxModStudioApp {
     pub struct_anchor_x_input: Entity<InputState>,
     pub struct_anchor_y_input: Entity<InputState>,
     pub struct_anchor_z_input: Entity<InputState>,
+    pub struct_fit_inputs: [Entity<InputState>; 5],
     pub sim_tick_period_input: Entity<InputState>,
 
     pub script_filter_input: Entity<InputState>,
@@ -764,6 +766,8 @@ impl VoxModStudioApp {
         let struct_anchor_x_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_y_input = cx.new(|cx| InputState::new(window, cx));
         let struct_anchor_z_input = cx.new(|cx| InputState::new(window, cx));
+        let struct_fit_inputs: [Entity<InputState>; 5] =
+            std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
         let sim_tick_period_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value("500")
@@ -1224,6 +1228,61 @@ impl VoxModStudioApp {
                         && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
                     {
                         this.set_selected_structure_anchor_axis(2, v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &struct_fit_inputs[0],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_terrain_fit_number(0, v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &struct_fit_inputs[1],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_terrain_fit_number(1, v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &struct_fit_inputs[2],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_terrain_fit_number(2, v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &struct_fit_inputs[3],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_terrain_fit_number(3, v);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &struct_fit_inputs[4],
+                |this, state, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(v) = state.read(cx).value().trim().parse::<i32>()
+                    {
+                        this.set_terrain_fit_number(4, v);
                         cx.notify();
                     }
                 },
@@ -2508,6 +2567,7 @@ impl VoxModStudioApp {
             ecs_dynamic_subscriptions: Vec::new(),
             attachment_dynamic_subscriptions: Vec::new(),
             structure_preview_dirty: true,
+            structure_preview_slope: false,
             noise_dirty: true,
             biome_chunk_mesh_dirty: true,
             biome_chunk_render_dirty: true,
@@ -2616,8 +2676,8 @@ impl VoxModStudioApp {
             struct_anchor_x_input,
             struct_anchor_y_input,
             struct_anchor_z_input,
-            sim_tick_period_input,
-            script_filter_input,
+            struct_fit_inputs,
+            sim_tick_period_input,            script_filter_input,
             script_name_input,
             script_code_editor,
             script_editor_mode: ScriptEditorMode::Wasm,
@@ -3110,6 +3170,80 @@ impl VoxModStudioApp {
             SelectedStructureKind::Static(idx) => self.project.static_structures.get(idx),
             SelectedStructureKind::Procedural(_) | SelectedStructureKind::Wfc(_) => None,
         }
+    }
+
+    pub(crate) fn build_sloped_preview_canvas(
+        project: &ModProject,
+        base: &StaticStructureAsset,
+    ) -> StaticStructureAsset {
+        use vox_vpack::terrain_fit::TerrainFitMode;
+        let base_padding: u32 = 6;
+        let new_y = (base.size[1] + base_padding).min(vox_vpack::MAX_STRUCTURE_EXTENT_Y);
+        let mut canvas = StaticStructureAsset::default_new(
+            base.name.clone(),
+            [base.size[0], new_y, base.size[2]],
+        );
+        canvas.anchor_offset = base.anchor_offset;
+        let ground_block = project
+            .blocks
+            .iter()
+            .find(|block| block.solid)
+            .map(|block| block.name.clone())
+            .unwrap_or_else(|| "core:stone".to_string());
+        let foundation_block = base
+            .terrain_fit
+            .as_ref()
+            .and_then(|fit| fit.foundation_block.clone())
+            .unwrap_or_else(|| ground_block.clone());
+        let fit_mode = base
+            .terrain_fit
+            .as_ref()
+            .map_or(TerrainFitMode::None, |fit| fit.mode);
+
+        for z in 0..base.size[2] {
+            for x in 0..base.size[0] {
+                let slope_height = ((x as i32) / 2).clamp(0, base_padding as i32) as u32;
+                let fill_top = match fit_mode {
+                    TerrainFitMode::Level => base_padding,
+                    _ => slope_height,
+                };
+                for y in 0..fill_top.min(new_y) {
+                    canvas.set(x as i32, y as i32, z as i32, Some(ground_block.clone()));
+                }
+                if fit_mode == TerrainFitMode::Foundation {
+                    let has_structure_base = base.get(x as i32, 0, z as i32).is_some();
+                    if has_structure_base {
+                        for y in slope_height..base_padding.min(new_y) {
+                            canvas.set(
+                                x as i32,
+                                y as i32,
+                                z as i32,
+                                Some(foundation_block.clone()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for y in 0..base.size[1] {
+            let target_y = y + base_padding;
+            if target_y >= new_y {
+                break;
+            }
+            for z in 0..base.size[2] {
+                for x in 0..base.size[0] {
+                    if let Some(block) = base.get(x as i32, y as i32, z as i32) {
+                        canvas.set(
+                            x as i32,
+                            target_y as i32,
+                            z as i32,
+                            Some(block.to_string()),
+                        );
+                    }
+                }
+            }
+        }
+        canvas
     }
 
     pub fn ensure_sim_canvas(&mut self) -> Option<&mut StaticStructureAsset> {
@@ -4215,6 +4349,61 @@ impl VoxModStudioApp {
         }
     }
 
+    pub(crate) fn set_terrain_fit_number(&mut self, field: usize, value: i32) {
+        use vox_vpack::terrain_fit::{
+            MAX_ROAD_MAX_SLOPE, MAX_ROAD_WIDTH, MAX_TERRAIN_FIT_CUT, MAX_TERRAIN_FIT_FILL,
+            MAX_TERRAIN_FIT_MARGIN,
+        };
+        let apply_fit = |fit: &mut Option<vox_vpack::terrain_fit::TerrainFitSpec>| {
+            let Some(spec) = fit.as_mut() else {
+                return false;
+            };
+            match field {
+                0 => spec.max_fill = value.clamp(0, MAX_TERRAIN_FIT_FILL),
+                1 => spec.max_cut = value.clamp(0, MAX_TERRAIN_FIT_CUT),
+                2 => spec.margin = value.clamp(0, MAX_TERRAIN_FIT_MARGIN),
+                _ => return false,
+            }
+            true
+        };
+        let changed = match self.selected_structure {
+            SelectedStructureKind::Static(idx) => self
+                .project
+                .static_structures
+                .get_mut(idx)
+                .is_some_and(|s| apply_fit(&mut s.terrain_fit)),
+            SelectedStructureKind::Procedural(idx) => self
+                .project
+                .procedural_structures
+                .get_mut(idx)
+                .is_some_and(|p| apply_fit(&mut p.terrain_fit)),
+            SelectedStructureKind::Wfc(idx) => {
+                let Some(area) = self.project.wfc_structures.get_mut(idx) else {
+                    return;
+                };
+                if field >= 3 {
+                    match area.roads.as_mut() {
+                        Some(roads) if field == 3 => {
+                            roads.width = value.clamp(1, MAX_ROAD_WIDTH as i32) as u32;
+                            true
+                        }
+                        Some(roads) => {
+                            roads.max_slope = value.clamp(1, MAX_ROAD_MAX_SLOPE as i32) as u32;
+                            true
+                        }
+                        None => false,
+                    }
+                } else {
+                    apply_fit(&mut area.terrain_fit)
+                }
+            }
+        };
+        if changed {
+            self.mark_project_dirty();
+            self.structure_preview_dirty = true;
+        }
+    }
+
     fn set_selected_structure_anchor_axis(&mut self, axis: usize, value: i32) {
         match self.selected_structure {
             SelectedStructureKind::Static(idx) => {
@@ -4682,6 +4871,36 @@ impl VoxModStudioApp {
             .zip(anchor_offset)
             {
                 input.update(cx, |s, cx| s.set_value(offset.to_string(), window, cx));
+            }
+            let (fit, roads) = match self.selected_structure {
+                SelectedStructureKind::Static(idx) => self
+                    .project
+                    .static_structures
+                    .get(idx)
+                    .map(|s| (s.terrain_fit.clone(), s.roads.clone())),
+                SelectedStructureKind::Procedural(idx) => self
+                    .project
+                    .procedural_structures
+                    .get(idx)
+                    .map(|p| (p.terrain_fit.clone(), p.roads.clone())),
+                SelectedStructureKind::Wfc(idx) => self
+                    .project
+                    .wfc_structures
+                    .get(idx)
+                    .map(|w| (w.terrain_fit.clone(), w.roads.clone())),
+            }
+            .unwrap_or((None, None));
+            let fit = fit.unwrap_or_default();
+            let roads = roads.unwrap_or_default();
+            let fit_values = [
+                fit.max_fill.to_string(),
+                fit.max_cut.to_string(),
+                fit.margin.to_string(),
+                roads.width.to_string(),
+                roads.max_slope.to_string(),
+            ];
+            for (input, text) in self.struct_fit_inputs.iter().zip(fit_values) {
+                input.update(cx, |s, cx| s.set_value(text, window, cx));
             }
         }
         self.sync_wfc_inputs(window, cx);
@@ -5331,18 +5550,27 @@ impl VoxModStudioApp {
                 } else {
                     self.box_start.zip(self.hover_hit.map(|h| h.voxel))
                 };
+                let sloped_canvas = self
+                    .structure_preview_slope
+                    .then(|| Self::build_sloped_preview_canvas(&self.project, structure));
+                let render_target = sloped_canvas.as_ref().unwrap_or(structure);
+                let mesh_revision = if self.structure_preview_slope {
+                    None
+                } else {
+                    match self.selected_structure {
+                        SelectedStructureKind::Wfc(_) => Some(self.wfc_editor.mesh_revision),
+                        _ => None,
+                    }
+                };
                 if let Ok(pixels) = renderer.render_structure_preview(
-                    structure,
+                    render_target,
                     &self.project,
                     &self.structure_camera,
                     self.active_slice_y,
                     hover_voxel,
                     hover_place,
                     box_preview,
-                    match self.selected_structure {
-                        SelectedStructureKind::Wfc(_) => Some(self.wfc_editor.mesh_revision),
-                        _ => None,
-                    },
+                    mesh_revision,
                     640,
                     500,
                 ) {

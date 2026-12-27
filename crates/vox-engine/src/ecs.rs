@@ -763,6 +763,18 @@ impl EcsWorld {
     pub fn load_wasm_mods(&mut self, voxel_engine: &VoxelEngine, assets: &VoxelAssets) {
         self.world
             .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        self.world.insert_resource(
+            crate::wasm_ecs_runtime::ProvenanceSnapshotHandle(voxel_engine.provenance_snapshot()),
+        );
+        self.world.insert_resource(
+            crate::wasm_ecs_runtime::StructureProtectionHandle(voxel_engine.multiblock_handle()),
+        );
+        if let Some(mut conditions) = self
+            .world
+            .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
+        {
+            conditions.set_provenance_snapshot(voxel_engine.provenance_snapshot());
+        }
         self.world
             .insert_resource(FluidHandle(voxel_engine.fluid_bridge()));
         self.world.insert_resource(
@@ -840,6 +852,12 @@ impl EcsWorld {
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         let mut conditions = crate::world_conditions::WorldConditionCatalog::from_assets(assets);
+        if let Some(handle) = self
+            .world
+            .get_resource::<crate::wasm_ecs_runtime::ProvenanceSnapshotHandle>()
+        {
+            conditions.set_provenance_snapshot(Arc::clone(&handle.0));
+        }
         let native_tickers =
             crate::flora_tickers::NativeTickerCatalog::from_assets(assets, &mut conditions);
         {
@@ -913,6 +931,32 @@ impl EcsWorld {
         if !self.world.contains_resource::<MirrorHandle>() {
             self.world
                 .insert_resource(MirrorHandle(Arc::clone(voxel_engine.mirror())));
+        }
+        if !self
+            .world
+            .contains_resource::<crate::wasm_ecs_runtime::ProvenanceSnapshotHandle>()
+        {
+            self.world.insert_resource(
+                crate::wasm_ecs_runtime::ProvenanceSnapshotHandle(
+                    voxel_engine.provenance_snapshot(),
+                ),
+            );
+        }
+        if !self
+            .world
+            .contains_resource::<crate::wasm_ecs_runtime::StructureProtectionHandle>()
+        {
+            self.world.insert_resource(
+                crate::wasm_ecs_runtime::StructureProtectionHandle(
+                    voxel_engine.multiblock_handle(),
+                ),
+            );
+        }
+        if let Some(mut conditions) = self
+            .world
+            .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
+        {
+            conditions.set_provenance_snapshot(voxel_engine.provenance_snapshot());
         }
         if !self.world.contains_resource::<FluidHandle>() {
             self.world
@@ -1122,6 +1166,30 @@ impl EcsWorld {
                                     delay_ticks: explosive.fuse_ticks,
                                     break_blocks: true,
                                 });
+                        }
+                    }
+                    WorldLifecycleEvent::VoxelEditRefused {
+                        world_voxel,
+                        attempted_block_id,
+                        cause,
+                    } => {
+                        let current_tick = self.world.resource::<WasmFrameContext>().tick;
+                        self.world
+                            .resource_mut::<crate::flora_tickers::NativeTickerCatalog>()
+                            .record_refused_voxel(world_voxel, current_tick);
+                        let payload = vox_mod_abi::VoxelEditRefusedMessage {
+                            x: world_voxel[0],
+                            y: world_voxel[1],
+                            z: world_voxel[2],
+                            attempted_block_id,
+                            cause,
+                            reserved: [0; 3],
+                        };
+                        let mut bus = self.world.resource_mut::<DynamicMessageBus>();
+                        if let Some(handle) =
+                            bus.handle_by_name(vox_mod_abi::MESSAGE_VOXEL_EDIT_REFUSED)
+                        {
+                            bus.push_current(handle, bytemuck::bytes_of(&payload));
                         }
                     }
                     WorldLifecycleEvent::StructureSpawned { instance } => {
@@ -1363,13 +1431,23 @@ impl EcsWorld {
             } else {
                 &[]
             };
-            let allowed = !spawn_req.require_clearance
-                || voxel_engine.can_spawn_structure_with_clearance(
-                    spawn_req.structure_id,
-                    spawn_req.anchor,
-                    spawn_req.rotation_yaw,
-                    replaceable_ids,
-                );
+            let allowed = if spawn_req.cause == vox_mod_abi::EDIT_CAUSE_GROWTH {
+                !spawn_req.require_clearance
+                    || voxel_engine.can_spawn_growth_structure(
+                        spawn_req.structure_id,
+                        spawn_req.anchor,
+                        spawn_req.rotation_yaw,
+                        replaceable_ids,
+                    )
+            } else {
+                !spawn_req.require_clearance
+                    || voxel_engine.can_spawn_structure_with_clearance(
+                        spawn_req.structure_id,
+                        spawn_req.anchor,
+                        spawn_req.rotation_yaw,
+                        replaceable_ids,
+                    )
+            };
             if allowed {
                 let _ = voxel_engine.request_structure_spawn(
                     spawn_req.structure_id,
@@ -1538,6 +1616,12 @@ impl EcsWorld {
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
         let mut conditions = crate::world_conditions::WorldConditionCatalog::from_assets(assets);
+        if let Some(handle) = self
+            .world
+            .get_resource::<crate::wasm_ecs_runtime::ProvenanceSnapshotHandle>()
+        {
+            conditions.set_provenance_snapshot(Arc::clone(&handle.0));
+        }
         let native_tickers =
             crate::flora_tickers::NativeTickerCatalog::from_assets(assets, &mut conditions);
         {

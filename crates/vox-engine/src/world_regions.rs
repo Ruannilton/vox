@@ -18,6 +18,7 @@ pub(crate) enum RegionCommand {
     Restore {
         region: RegionCoordinate,
         edits: HashMap<ChunkCoordinate, Arc<ChunkEdits>>,
+        player_blocks: HashMap<ChunkCoordinate, Arc<crate::block_provenance::ChunkProvenance>>,
         spawned_structures: Vec<SpawnedStructure>,
     },
     Close {

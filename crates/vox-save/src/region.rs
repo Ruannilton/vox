@@ -20,6 +20,7 @@ const SECTION_STRUCTURES: u32 = 3;
 const SECTION_MOBS: u32 = 4;
 const SECTION_FLUIDS: u32 = 5;
 const SECTION_CHUNK_TICKS: u32 = 6;
+const SECTION_PLAYER_BLOCKS: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SavedVoxelEdit {
@@ -101,6 +102,7 @@ pub struct RegionData {
     pub mobs: BTreeMap<[i32; 3], Vec<SavedMob>>,
     pub fluids: BTreeMap<[i32; 3], Vec<SavedFluidRun>>,
     pub chunk_ticks: BTreeMap<[i32; 3], u64>,
+    pub player_blocks: BTreeMap<[i32; 3], Vec<u16>>,
     pub unknown_sections: Vec<UnknownSection>,
 }
 
@@ -120,6 +122,7 @@ impl RegionData {
             && self.mobs.is_empty()
             && self.fluids.is_empty()
             && self.chunk_ticks.is_empty()
+            && self.player_blocks.is_empty()
             && self.unknown_sections.is_empty()
     }
 
@@ -167,7 +170,7 @@ impl RegionData {
         for _ in 0..section_count {
             let kind = reader.u32()?;
             let section = reader.byte_block()?;
-            if (SECTION_VOXEL_EDITS..=SECTION_CHUNK_TICKS).contains(&kind) {
+            if (SECTION_VOXEL_EDITS..=SECTION_PLAYER_BLOCKS).contains(&kind) {
                 if seen_kinds.contains(&kind) {
                     return Err(corrupt("seção repetida"));
                 }
@@ -220,8 +223,14 @@ impl RegionData {
             })?;
             sections.push((SECTION_CHUNK_TICKS, bytes));
         }
+        if !self.player_blocks.is_empty() {
+            let bytes = encode_chunks(&self.player_blocks, |output, indices| {
+                put_player_blocks(output, indices)
+            })?;
+            sections.push((SECTION_PLAYER_BLOCKS, bytes));
+        }
         for section in &self.unknown_sections {
-            if (SECTION_VOXEL_EDITS..=SECTION_CHUNK_TICKS).contains(&section.kind) {
+            if (SECTION_VOXEL_EDITS..=SECTION_PLAYER_BLOCKS).contains(&section.kind) {
                 return Err(invalid_data("seção desconhecida usa um tipo conhecido"));
             }
             sections.push((section.kind, section.bytes.clone()));
@@ -246,6 +255,9 @@ impl RegionData {
                 self.fluids = reader.chunks(|reader| reader.list(Reader::fluid_run))?;
             }
             SECTION_CHUNK_TICKS => self.chunk_ticks = reader.chunks(Reader::u64)?,
+            SECTION_PLAYER_BLOCKS => {
+                self.player_blocks = reader.chunks(Reader::player_blocks)?;
+            }
             _ => {
                 self.unknown_sections.push(UnknownSection {
                     kind,
@@ -437,6 +449,39 @@ impl<'a> Reader<'a> {
         }
         Ok(run)
     }
+
+    fn player_blocks(&mut self) -> Result<Vec<u16>, SaveError> {
+        match self.u8()? {
+            0 => {
+                let count = self.u32()? as usize;
+                let mut indices = Vec::with_capacity(count.min(CHUNK_VOXEL_COUNT as usize));
+                for _ in 0..count {
+                    let index = self.u16()?;
+                    if u32::from(index) >= CHUNK_VOXEL_COUNT {
+                        return Err(corrupt("índice de bloco do jogador fora do chunk"));
+                    }
+                    indices.push(index);
+                }
+                Ok(indices)
+            }
+            1 => {
+                let bitmap = self.take(4096)?;
+                let mut indices = Vec::new();
+                for (byte_index, &byte) in bitmap.iter().enumerate() {
+                    if byte == 0 {
+                        continue;
+                    }
+                    for bit in 0..8u8 {
+                        if (byte & (1 << bit)) != 0 {
+                            indices.push((byte_index * 8 + bit as usize) as u16);
+                        }
+                    }
+                }
+                Ok(indices)
+            }
+            _ => Err(corrupt("formato de bloco do jogador desconhecido")),
+        }
+    }
 }
 
 fn decompress(input: &[u8]) -> Result<Vec<u8>, SaveError> {
@@ -598,6 +643,33 @@ fn put_fluid_run(output: &mut Vec<u8>, run: &SavedFluidRun) -> Result<(), SaveEr
     put_u32(output, run.fluid);
     put_u16(output, run.mass);
     output.push(run.boundary_flags);
+    Ok(())
+}
+
+fn put_player_blocks(output: &mut Vec<u8>, indices: &[u16]) -> Result<(), SaveError> {
+    let mut sorted = indices.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    for &index in &sorted {
+        if u32::from(index) >= CHUNK_VOXEL_COUNT {
+            return Err(invalid_data("índice de bloco do jogador fora do chunk"));
+        }
+    }
+    if sorted.len() > 2048 {
+        output.push(1);
+        let mut bitmap = [0u8; 4096];
+        for index in sorted {
+            let idx = index as usize;
+            bitmap[idx / 8] |= 1u8 << (idx % 8);
+        }
+        output.extend_from_slice(&bitmap);
+    } else {
+        output.push(0);
+        put_length(output, sorted.len())?;
+        for index in sorted {
+            put_u16(output, index);
+        }
+    }
     Ok(())
 }
 
@@ -824,5 +896,19 @@ pub(crate) mod tests {
     fn save_format_region_of_negative_chunk() {
         assert_eq!(region_of_chunk([0, 15, 16]), [0, 0, 1]);
         assert_eq!(region_of_chunk([-1, -16, -17]), [-1, -1, -2]);
+    }
+
+    #[test]
+    fn save_format_player_blocks_round_trip_and_absent_section() {
+        let mut region = RegionData::default();
+        region.player_blocks.insert([1, 2, 3], vec![4, 17, 2500]);
+        let encoded = region.encode().unwrap();
+        let decoded = RegionData::decode(&encoded).unwrap();
+        assert_eq!(decoded.player_blocks, region.player_blocks);
+
+        let empty = RegionData::default();
+        let empty_encoded = empty.encode().unwrap();
+        let empty_decoded = RegionData::decode(&empty_encoded).unwrap();
+        assert!(empty_decoded.player_blocks.is_empty());
     }
 }

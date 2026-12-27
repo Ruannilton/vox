@@ -399,3 +399,23 @@ if ver == 3:
 assert off == len(raw), f"Tamanho divergente: lido {off}, arquivo {len(raw)}"
 print(f"VMSH v{ver}: {lod_n} LODs, {meshlet_n} meshlets, {vert_n} verts, {tri_n} tris")
 ```
+
+
+## Adaptação ao terreno e proteção contra a natureza
+
+Campos opcionais no JSON de estruturas `static`, `procedural` e `wfc`:
+
+```json
+{
+  "carve_air": true,
+  "weathering": false,
+  "terrain_fit": { "mode": "foundation", "max_fill": 6, "max_cut": 4, "margin": 3, "foundation_block": "core:cobblestone" },
+  "roads": { "enabled": true, "width": 3, "max_slope": 1, "exits": ["north", "east"], "block": "core:gravel", "bridge_block": "core:planks", "biome_blocks": { "core:deserto": "core:sand" } }
+}
+```
+
+- `terrain_fit.mode`: `none`, `foundation` (preenche até o piso) ou `level` (preenche e corta). Limites: `max_fill` e `max_cut` até 32, `margin` até 16.
+- `roads`: `width` de 1 a 9, `max_slope` de 1 a 4. Os caminhos entre áreas vizinhas ainda não são gerados (pendente).
+- `carve_air`: limpa o espaço interno da estrutura. Em áreas WFC vale o `carve_air` das regras.
+- `weathering`: a estrutura é tratada como ruína e a natureza pode cobri-la.
+- Em um bloco, `"overgrows": ["tag_ou_bloco"]` permite que ele cresça sobre blocos de construção ou de estrutura protegidos.

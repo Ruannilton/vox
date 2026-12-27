@@ -328,7 +328,7 @@ impl VegetationWorld {
         prepare_large_areas(registry, &[[tile[0], 0, tile[1]]]);
         let mut registry = registry.lock();
         let mut is_free =
-            |placement: &VegetationPlacement| !registry.is_covered_by_large_area(placement.ground);
+            |placement: &VegetationPlacement| !registry.is_blocked_for_vegetation(placement.ground);
         let structures: Vec<VegetationStructure> = structures
             .iter()
             .filter(|placement| is_free(placement))

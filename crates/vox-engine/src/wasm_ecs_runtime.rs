@@ -460,6 +460,11 @@ impl Default for DynamicMessageBus {
         };
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_PLACED, 24, 4);
         let _ = bus.register_or_resolve(MESSAGE_BLOCK_BROKEN, 24, 4);
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_VOXEL_EDIT_REFUSED,
+            size_of::<vox_mod_abi::VoxelEditRefusedMessage>(),
+            4,
+        );
         let _ = bus.register_or_resolve(MESSAGE_NEIGHBOR_CHANGED, 32, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_LOADED, 16, 4);
         let _ = bus.register_or_resolve(MESSAGE_CHUNK_UNLOADED, 16, 4);
@@ -1115,6 +1120,16 @@ pub struct WasmFrameContext {
 #[derive(Resource, Clone)]
 pub struct MirrorHandle(pub Arc<RwLock<MirrorManager>>);
 
+#[derive(Resource, Clone)]
+pub struct ProvenanceSnapshotHandle(
+    pub Arc<RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
+);
+
+#[derive(Resource, Clone)]
+pub(crate) struct StructureProtectionHandle(
+    pub(crate) Arc<crate::voxel_engine::VoxelEngineShared>,
+);
+
 #[derive(Resource, Clone, Default)]
 pub struct BlockNameLookup(pub Arc<HashMap<String, u32>>);
 
@@ -1223,6 +1238,8 @@ struct WasmEcsHostState {
     structure_entity_snapshot: Option<*const StructureEntityIndex>,
     spatial_grid_snapshot: Option<*const crate::spatial_index::SpatialEntityGrid>,
     world_conditions_snapshot: Option<*const crate::world_conditions::WorldConditionCatalog>,
+    provenance_snapshot: Option<Arc<crate::block_provenance::BlockProvenanceSnapshot>>,
+    structure_protection: Option<Arc<crate::voxel_engine::VoxelEngineShared>>,
     world_day_fraction: f32,
     init_error: Option<String>,
 }
@@ -1455,6 +1472,8 @@ impl WasmEcsManager {
             structure_entity_snapshot: None,
             spatial_grid_snapshot: None,
             world_conditions_snapshot: None,
+            provenance_snapshot: None,
+            structure_protection: None,
             world_day_fraction: crate::world_clock::DEFAULT_START_DAY_FRACTION,
             init_error: None,
         };
@@ -1825,6 +1844,8 @@ fn schedule_dynamic_system(
             Option<Res<'static, StructureEntityIndex>>,
             Option<Res<'static, crate::spatial_index::SpatialEntityGrid>>,
             Option<Res<'static, crate::world_conditions::WorldConditionCatalog>>,
+            Option<Res<'static, ProvenanceSnapshotHandle>>,
+            Option<Res<'static, StructureProtectionHandle>>,
             Option<Res<'static, crate::world_clock::WorldClock>>,
             Local<'static, HostBatchScratch>,
         );
@@ -1860,6 +1881,8 @@ fn schedule_dynamic_system(
             ParamBuilder,
             ParamBuilder,
             ParamBuilder,
+            ParamBuilder,
+            ParamBuilder,
         )
             .build_state(world);
         let built = state.build_system(
@@ -1874,6 +1897,8 @@ fn schedule_dynamic_system(
                   structure_index: Option<Res<StructureEntityIndex>>,
                   spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
                   world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
+                  provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
+                  structure_protection: Option<Res<StructureProtectionHandle>>,
                   world_clock: Option<Res<crate::world_clock::WorldClock>>,
                   mut scratch: Local<HostBatchScratch>| {
                 if let Some((route_id, reactive_only)) = route_info {
@@ -1946,6 +1971,10 @@ fn schedule_dynamic_system(
                             &**conditions;
                         instance.store.data_mut().world_conditions_snapshot = Some(ptr);
                     }
+                    instance.store.data_mut().provenance_snapshot =
+                        provenance_handle.as_ref().map(|h| Arc::new(h.0.read().clone()));
+                    instance.store.data_mut().structure_protection =
+                        structure_protection.as_ref().map(|h| Arc::clone(&h.0));
                     instance.store.data_mut().world_day_fraction = world_clock
                         .as_deref()
                         .copied()
@@ -1964,6 +1993,8 @@ fn schedule_dynamic_system(
                     instance.store.data_mut().structure_entity_snapshot = None;
                     instance.store.data_mut().spatial_grid_snapshot = None;
                     instance.store.data_mut().world_conditions_snapshot = None;
+                instance.store.data_mut().provenance_snapshot = None;
+                instance.store.data_mut().structure_protection = None;
 
                     match run_result {
                         Ok(cmd_len) => {
@@ -2011,6 +2042,8 @@ fn schedule_dynamic_system(
                   structure_index: Option<Res<StructureEntityIndex>>,
                   spatial_grid: Option<Res<crate::spatial_index::SpatialEntityGrid>>,
                   world_conditions: Option<Res<crate::world_conditions::WorldConditionCatalog>>,
+                  provenance_handle: Option<Res<ProvenanceSnapshotHandle>>,
+                  structure_protection: Option<Res<StructureProtectionHandle>>,
                   world_clock: Option<Res<crate::world_clock::WorldClock>>| {
                 if let Some((route_id, reactive_only)) = route_info {
                     event_router.ensure_routed_from_bus(&message_bus);
@@ -2064,6 +2097,10 @@ fn schedule_dynamic_system(
                     let ptr: *const crate::world_conditions::WorldConditionCatalog = &**conditions;
                     instance.store.data_mut().world_conditions_snapshot = Some(ptr);
                 }
+                instance.store.data_mut().provenance_snapshot =
+                    provenance_handle.as_ref().map(|h| Arc::new(h.0.read().clone()));
+                instance.store.data_mut().structure_protection =
+                    structure_protection.as_ref().map(|h| Arc::clone(&h.0));
                 instance.store.data_mut().world_day_fraction = world_clock
                     .as_deref()
                     .copied()
@@ -2081,6 +2118,8 @@ fn schedule_dynamic_system(
                 instance.store.data_mut().structure_entity_snapshot = None;
                 instance.store.data_mut().spatial_grid_snapshot = None;
                 instance.store.data_mut().world_conditions_snapshot = None;
+                instance.store.data_mut().provenance_snapshot = None;
+                instance.store.data_mut().structure_protection = None;
 
                 match run_result {
                     Ok(cmd_len) => {
@@ -3006,6 +3045,31 @@ fn register_ecs_host_functions(
                 .voxel_get([x, y, z])
                 .map(|sample| u32::from(sample.block_id))
                 .unwrap_or(INVALID_BLOCK_ID)
+        },
+    )?;
+
+    linker.func_wrap(
+        "engine",
+        "voxel_get_provenance",
+        |caller: Caller<'_, WasmEcsHostState>, x: i32, y: i32, z: i32| -> u32 {
+            let mut mask = 0u32;
+            if caller
+                .data()
+                .provenance_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.is_player_built([x, y, z]))
+            {
+                mask |= vox_mod_abi::VOXEL_PROVENANCE_PLAYER_BUILT;
+            }
+            if let Some(shared) = caller.data().structure_protection.as_ref()
+                && let Some(protection) = shared.multiblock.lock().structure_at_voxel([x, y, z])
+            {
+                mask |= vox_mod_abi::VOXEL_PROVENANCE_STRUCTURE;
+                if protection.is_weathering {
+                    mask |= vox_mod_abi::VOXEL_PROVENANCE_STRUCTURE_WEATHERING;
+                }
+            }
+            mask
         },
     )?;
 
@@ -5258,5 +5322,55 @@ VOX_ECS_EXPORT(mod_run_system) uint32_t mod_run_system(uint32_t system_id, uint3
         let event_bytes_len = u32::from_le_bytes(mem[16452..16456].try_into().unwrap());
         assert!((tod - 0.75).abs() < 1e-6, "got tod={tod}");
         assert!(event_bytes_len >= 24, "expected routed event bytes, got {event_bytes_len}");
+    }
+
+    #[test]
+    fn wasm_voxel_get_provenance_reports_player_built_and_natural() {
+        let wat = r#"
+            (module
+              (import "engine" "register_system" (func $reg_sys (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+              (import "engine" "voxel_get_provenance"
+                (func $prov (param i32 i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (func (export "mod_abi_version") (result i32) (i32.const 1))
+              (func (export "mod_scratch_ptr") (result i32) (i32.const 0))
+              (func (export "mod_scratch_cap") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_ptr") (result i32) (i32.const 4096))
+              (func (export "mod_cmd_cap") (result i32) (i32.const 4096))
+              (func (export "mod_event_ptr") (result i32) (i32.const 8192))
+              (func (export "mod_event_cap") (result i32) (i32.const 4096))
+              (func (export "mod_frame_ptr") (result i32) (i32.const 12288))
+              (func (export "mod_init")
+                (call $reg_sys (i32.const 0) (i32.const 6) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              )
+              (func (export "mod_run_system") (param i32 i32) (result i32)
+                (i32.store (i32.const 16384) (call $prov (i32.const 4) (i32.const 10) (i32.const 4)))
+                (i32.store (i32.const 16388) (call $prov (i32.const 9) (i32.const 10) (i32.const 9)))
+                (i32.const 0)
+              )
+            )
+        "#;
+        let bytes = wat::parse_str(wat).unwrap();
+        let (mut world, mut fixed, mut post) = make_test_world();
+        let mut store = crate::block_provenance::BlockProvenanceStore::default();
+        let (chunk, index) = crate::voxel_edit::voxel_chunk_and_index([4, 10, 4]);
+        store.mark_player_block(chunk, index as u16);
+        world.insert_resource(ProvenanceSnapshotHandle(Arc::new(RwLock::new(
+            store.published_snapshot(),
+        ))));
+
+        let mut manager = WasmEcsManager::default();
+        manager
+            .load_and_schedule_module(&mut world, &mut fixed, &mut post, "test", "prov", &bytes)
+            .unwrap();
+        post.run(&mut world);
+
+        let mod_arc = Arc::clone(&manager.mods[0]);
+        let instance = mod_arc.lock();
+        let mem = instance.memory.data(&instance.store);
+        let player_mask = u32::from_le_bytes(mem[16384..16388].try_into().unwrap());
+        let natural_mask = u32::from_le_bytes(mem[16388..16392].try_into().unwrap());
+        assert_eq!(player_mask, vox_mod_abi::VOXEL_PROVENANCE_PLAYER_BUILT);
+        assert_eq!(natural_mask, 0);
     }
 }

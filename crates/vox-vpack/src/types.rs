@@ -111,7 +111,8 @@ pub const VPCK_VERSION_V11: u32 = 11;
 pub const VPCK_VERSION_V12: u32 = 12;
 pub const VPCK_VERSION_V13: u32 = 13;
 pub const VPCK_VERSION_V14: u32 = 14;
-pub const VPCK_VERSION: u32 = 15;
+pub const VPCK_VERSION_V15: u32 = 15;
+pub const VPCK_VERSION: u32 = 16;
 
 pub const TEXTURE_MIP_LEVELS_CAP: usize = 9;
 pub const VPACK_SECTION_COUNT_V2: usize = 27;
@@ -127,7 +128,8 @@ pub const VPACK_SECTION_COUNT_V11: usize = 46;
 pub const VPACK_SECTION_COUNT_V12: usize = 47;
 pub const VPACK_SECTION_COUNT_V13: usize = 48;
 pub const VPACK_SECTION_COUNT_V14: usize = 49;
-pub const VPACK_SECTION_COUNT: usize = 51;
+pub const VPACK_SECTION_COUNT_V15: usize = 51;
+pub const VPACK_SECTION_COUNT: usize = 52;
 pub const VPACK_HEADER_BYTES_V2: usize = 772;
 pub const VPACK_HEADER_BYTES_V3: usize = 792;
 pub const VPACK_HEADER_BYTES_V4: usize = 860;
@@ -141,7 +143,8 @@ pub const VPACK_HEADER_BYTES_V11: usize = 1132;
 pub const VPACK_HEADER_BYTES_V12: usize = 1152;
 pub const VPACK_HEADER_BYTES_V13: usize = 1172;
 pub const VPACK_HEADER_BYTES_V14: usize = 1188;
-pub const VPACK_HEADER_BYTES: usize = 1224;
+pub const VPACK_HEADER_BYTES_V15: usize = 1224;
+pub const VPACK_HEADER_BYTES: usize = 1240;
 
 pub const MAX_FLUID_ID: usize = 255;
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
@@ -198,7 +201,10 @@ pub const STRUCTURE_EVENT_ON_BROKEN: u32 = 1 << 1;
 pub const STRUCTURE_EVENT_ON_REPLACED: u32 = 1 << 2;
 pub const STRUCTURE_EVENT_ON_TICK: u32 = 1 << 3;
 
+// bit 0 = RANDOM_YAW | bit 1 = CARVE_AIR | bit 2 = WEATHERING
 pub const STRUCTURE_FLAG_RANDOM_YAW: u32 = 1 << 0;
+pub const STRUCTURE_FLAG_CARVE_AIR: u32 = 1 << 1;
+pub const STRUCTURE_FLAG_WEATHERING: u32 = 1 << 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

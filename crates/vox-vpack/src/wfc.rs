@@ -173,6 +173,8 @@ pub struct WfcSolver {
     piece_layers: Vec<Option<[u32; 2]>>,
     piece_terrains: Vec<WfcTerrain>,
     layer_height: i32,
+    surface_slack_below: i32,
+    surface_slack_above: i32,
     max_attempts: u32,
 }
 
@@ -245,14 +247,21 @@ impl WfcTerrain {
         *self == Self::Free
     }
 
-    fn accepts(self, ground: WfcGroundCell, floor: i32, layer_height: i32) -> bool {
+    fn accepts(
+        self,
+        ground: WfcGroundCell,
+        floor: i32,
+        layer_height: i32,
+        slack_below: i32,
+        slack_above: i32,
+    ) -> bool {
         match self {
             Self::Free => true,
             Self::Buried => floor + layer_height - 1 + BURIED_PIECE_COVER <= ground.lowest,
             Self::Surface => {
                 !ground.is_flooded
-                    && ground.lowest >= floor - SURFACE_PIECE_SLACK
-                    && ground.highest <= floor + SURFACE_PIECE_SLACK
+                    && ground.lowest >= floor - slack_below
+                    && ground.highest <= floor + slack_above
             }
         }
     }
@@ -459,7 +468,15 @@ impl WfcSolver {
             passage_labels,
             passage_variants,
             max_attempts: rules.max_attempts,
+            surface_slack_below: SURFACE_PIECE_SLACK,
+            surface_slack_above: SURFACE_PIECE_SLACK,
         })
+    }
+
+    pub fn with_surface_slack(mut self, below: i32, above: i32) -> Self {
+        self.surface_slack_below = below.max(0);
+        self.surface_slack_above = above.max(0);
+        self
     }
 
     pub fn follows_terrain(&self) -> bool {
@@ -918,7 +935,13 @@ impl<'a> SolveState<'a> {
                 .iter()
                 .zip(&self.solver.piece_variants)
                 .filter(|(terrain, _)| {
-                    !terrain.accepts(ground_cell, floor, self.solver.layer_height)
+                    !terrain.accepts(
+                        ground_cell,
+                        floor,
+                        self.solver.layer_height,
+                        self.solver.surface_slack_below,
+                        self.solver.surface_slack_above,
+                    )
                 })
                 .fold(Domain::default(), |domain, (_, &variants)| {
                     domain.union(variants)

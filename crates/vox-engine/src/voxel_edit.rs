@@ -43,6 +43,7 @@ pub(crate) struct UnconfirmedEdit {
     pub(crate) coordinate: ChunkCoordinate,
     pub(crate) voxel_index: u16,
     pub(crate) block_id: u16,
+    pub(crate) cause: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -61,6 +62,7 @@ pub struct EditManager {
     pub staged_jobs: Vec<EditChunkJob>,
     pub staged_job_metas: Vec<SubmittedEditJobMeta>,
     pub staged_edits: Vec<u32>,
+    staged_edit_causes: Vec<u8>,
     pub ring_counts: [EditRingCounts; MAX_FRAMES_IN_FLIGHT as usize],
     pub ring_job_metas: [Vec<SubmittedEditJobMeta>; MAX_FRAMES_IN_FLIGHT as usize],
     pub stats_applied: u64,
@@ -88,6 +90,7 @@ impl EditManager {
             staged_jobs: Vec::new(),
             staged_job_metas: Vec::new(),
             staged_edits: Vec::new(),
+            staged_edit_causes: Vec::new(),
             ring_counts: [EditRingCounts::default(); MAX_FRAMES_IN_FLIGHT as usize],
             ring_job_metas: std::array::from_fn(|_| Vec::new()),
             stats_applied: 0,
@@ -201,6 +204,7 @@ impl EditManager {
                 coordinate,
                 voxel_index: voxel_chunk_and_index(request.world_voxel).1 as u16,
                 block_id: request.block_id as u16,
+                cause: request.cause,
             }));
         }
         edits.extend(self.queue.iter().map(|request| {
@@ -209,6 +213,7 @@ impl EditManager {
                 coordinate,
                 voxel_index: voxel_index as u16,
                 block_id: request.block_id as u16,
+                cause: request.cause,
             }
         }));
         edits
@@ -221,12 +226,19 @@ impl EditManager {
             .filter(|(_, meta)| !meta.is_vegetation)
             .flat_map(|(job, meta)| {
                 let first = job.first_edit as usize;
-                self.staged_edits[first..first + job.edit_count as usize]
+                let end = first + job.edit_count as usize;
+                self.staged_edits[first..end]
                     .iter()
-                    .map(|&packed_edit| UnconfirmedEdit {
+                    .enumerate()
+                    .map(move |(offset, &packed_edit)| UnconfirmedEdit {
                         coordinate: meta.coordinate,
                         voxel_index: (packed_edit & 0x7FFF) as u16,
                         block_id: (packed_edit >> 16) as u16,
+                        cause: self
+                            .staged_edit_causes
+                            .get(first + offset)
+                            .copied()
+                            .unwrap_or(vox_mod_abi::EDIT_CAUSE_UNKNOWN),
                     })
             })
             .collect()
@@ -274,6 +286,7 @@ impl EditManager {
         self.ring_job_metas[frame_slot] = std::mem::take(&mut self.staged_job_metas);
         self.staged_jobs.clear();
         self.staged_edits.clear();
+        self.staged_edit_causes.clear();
         job_count
     }
 
@@ -377,6 +390,7 @@ impl EditManager {
         self.staged_jobs.clear();
         self.staged_job_metas.clear();
         self.staged_edits.clear();
+        self.staged_edit_causes.clear();
 
         let ready_coords: Vec<ChunkCoordinate> = self
             .pending
@@ -398,7 +412,7 @@ impl EditManager {
         let current_queue = std::mem::take(&mut self.queue);
         self.lookup.clear();
 
-        let mut buckets: HashMap<u32, (SubmittedEditJobMeta, Vec<u32>)> = HashMap::new();
+        let mut buckets: HashMap<u32, (SubmittedEditJobMeta, Vec<(u32, u8)>)> = HashMap::new();
         let mut total_staged = 0usize;
         let mut kept = Vec::new();
         let mut dirty_chunks = HashSet::new();
@@ -451,7 +465,7 @@ impl EditManager {
                 self.stats_deferred += 1;
                 continue;
             }
-            bucket.push(pack_voxel_edit(voxel_index, request.block_id));
+            bucket.push((pack_voxel_edit(voxel_index, request.block_id), request.cause));
             total_staged += 1;
             dirty_chunks.insert(chunk);
             on_staged_edit(chunk, request.world_voxel, request.block_id, request.cause);
@@ -467,7 +481,10 @@ impl EditManager {
                 padding: 0,
             });
             self.staged_job_metas.push(meta);
-            self.staged_edits.extend_from_slice(&bucket);
+            for (packed_edit, cause) in bucket {
+                self.staged_edits.push(packed_edit);
+                self.staged_edit_causes.push(cause);
+            }
         }
 
         for request in kept {
@@ -554,6 +571,7 @@ impl EditManager {
             let first_edit = self.staged_edits.len() as u32;
             for packed_edit in entry.packed_edits.drain(..staged_count) {
                 self.staged_edits.push(packed_edit);
+                self.staged_edit_causes.push(vox_mod_abi::EDIT_CAUSE_UNKNOWN);
                 on_staged_edit(entry.coordinate, packed_edit);
             }
             if staged_count > 0 {

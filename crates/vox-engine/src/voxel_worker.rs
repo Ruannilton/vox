@@ -296,10 +296,17 @@ fn service_region_commands(shared: &VoxelEngineShared, state: &mut WorkerState) 
             RegionCommand::Restore {
                 region,
                 edits,
+                player_blocks,
                 spawned_structures,
             } => {
                 let _zone = vox_tracy::zone_span("save_region_restore");
                 state.world_edits.restore(edits);
+                if !player_blocks.is_empty() {
+                    state.block_provenance.restore(player_blocks);
+                    *shared.provenance_snapshot.write() =
+                        state.block_provenance.published_snapshot();
+                    state.block_provenance.publish_telemetry();
+                }
                 if !spawned_structures.is_empty() {
                     shared
                         .multiblock
@@ -319,15 +326,21 @@ fn service_region_commands(shared: &VoxelEngineShared, state: &mut WorkerState) 
                 state.region_gate.close(region);
                 let _ = reply.send(VoxelCapture {
                     chunks: state.world_edits.extract_region(region),
+                    player_blocks: state.block_provenance.extract_region(region),
                     spawned_structures: shared.multiblock.lock().extract_spawned_structures(region),
                 });
+                *shared.provenance_snapshot.write() =
+                    state.block_provenance.published_snapshot();
+                state.block_provenance.publish_telemetry();
             }
             RegionCommand::Capture { reply } => {
-                let _ = reply.send(collect_voxel_capture(
+                let capture = collect_voxel_capture(
                     &state.world_edits,
                     &shared.edit,
                     &shared.multiblock,
-                ));
+                    &state.block_provenance,
+                );
+                let _ = reply.send(capture);
             }
         }
     }
@@ -1765,6 +1778,60 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
             }
         }
         if edit.flush_due() {
+            let mut refused_events = Vec::new();
+            let mut kept_queue = Vec::with_capacity(edit.queue.len());
+            let queued = std::mem::take(&mut edit.queue);
+            for request in queued {
+                let is_nature = matches!(
+                    request.cause,
+                    vox_mod_abi::EDIT_CAUSE_GROWTH
+                        | vox_mod_abi::EDIT_CAUSE_SPREAD
+                        | vox_mod_abi::EDIT_CAUSE_TICKER
+                        | vox_mod_abi::EDIT_CAUSE_MOB
+                );
+                let mut refused = false;
+                if is_nature {
+                    let is_player = state.block_provenance.is_player_built(request.world_voxel);
+                    let structure_prot = if !is_player {
+                        shared.multiblock.lock().structure_at_voxel(request.world_voxel)
+                    } else {
+                        None
+                    };
+                    let is_protected = is_player
+                        || structure_prot.is_some_and(|prot| !prot.is_weathering);
+                    if is_protected {
+                        let existing_block_id = shared
+                            .mirror
+                            .read()
+                            .voxel_get(request.world_voxel)
+                            .map_or(0, |sample| u32::from(sample.block_id));
+                        if !shared
+                            .overgrows_catalog
+                            .allows(request.block_id, existing_block_id)
+                        {
+                            refused = true;
+                        }
+                    }
+                }
+                if refused {
+                    edit.stats_rejected += 1;
+                    refused_events.push(WorldLifecycleEvent::VoxelEditRefused {
+                        world_voxel: request.world_voxel,
+                        attempted_block_id: request.block_id,
+                        cause: request.cause,
+                    });
+                } else {
+                    kept_queue.push(request);
+                }
+            }
+            edit.lookup.clear();
+            for (index, request) in kept_queue.iter().enumerate() {
+                edit.lookup.insert(request.world_voxel, index);
+            }
+            edit.queue = kept_queue;
+            if !refused_events.is_empty() {
+                shared.lifecycle_events.lock().extend(refused_events);
+            }
             let dirty = edit.stage_flush(
                 |coordinate| edit_chunk_target(&state.active_chunks, coordinate),
                 |chunk, world_voxel, block_id, cause| {
@@ -1828,7 +1895,9 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                     .enqueue_vegetation(chunk, world_voxel, is_solid);
             }
         }
+        let mut accepted_multiblock_edits = Vec::with_capacity(staged_mirror_updates.len());
         let mut edited_events = Vec::with_capacity(staged_mirror_updates.len());
+        let mut provenance_changed = false;
         for (chunk, world_voxel, block_id, cause) in staged_mirror_updates {
             let old_block_id = mirror
                 .voxel_get(world_voxel)
@@ -1840,6 +1909,17 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 cause,
                 &shared.solid_table,
             );
+            let (_, dense_index) = crate::voxel_edit::voxel_chunk_and_index(world_voxel);
+            if cause == vox_mod_abi::EDIT_CAUSE_PLAYER && block_id != 0 {
+                provenance_changed |= state
+                    .block_provenance
+                    .mark_player_block(chunk, dense_index as u16);
+            } else {
+                provenance_changed |= state
+                    .block_provenance
+                    .clear_player_block(chunk, dense_index as u16);
+            }
+            accepted_multiblock_edits.push((world_voxel, block_id));
             let new_is_solid = shared
                 .solid_table
                 .get(block_id as usize)
@@ -1854,6 +1934,10 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                 new_block_id: block_id,
                 cause,
             });
+        }
+        if provenance_changed {
+            *shared.provenance_snapshot.write() = state.block_provenance.published_snapshot();
+            state.block_provenance.publish_telemetry();
         }
         if !edited_events.is_empty() {
             shared.lifecycle_events.lock().extend(edited_events);
@@ -1871,6 +1955,13 @@ fn edit_service(shared: &VoxelEngineShared, handles: &WorkerGpuHandles, state: &
                         record,
                     );
                 }
+            }
+        }
+        drop(mirror);
+        if !accepted_multiblock_edits.is_empty() {
+            let mut multiblock = shared.multiblock.lock();
+            for (world_voxel, block_id) in accepted_multiblock_edits {
+                multiblock.on_external_voxel_edit(world_voxel, block_id);
             }
         }
     }

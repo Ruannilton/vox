@@ -247,3 +247,26 @@ Documento de referência do estado atual da engine. Consolida os contratos, layo
 - **Pipeline GPU (`subvoxel.slang`, `render_graph_bridge.rs`)**: culling frustum + Hi-Z (`subvoxel_cull`), mesh proxy de tight AABBs (`16` caixas/workgroup = `128v/192t` ≤ `256v/192t`), passe opaco em 2 modos (`outside` com `SV_DepthLessEqual` em Reversed-Z e `inside` com `CullMode::FRONT`), passe translúcido WBOIT (`alpha 1..14` front-to-back limitado pelo depth opaco) e tabela hash espacial GPU (`subvoxel_hash_build`) consultada por sombras e Wavefront PT via DDA 2 níveis (`4³ → 16³`).
 - **Colisão configurável, mira e quebra integral (`physics_world.rs`, `physics.rs`, `gameplay.rs`)**: modos `none`, `bounding_box`, `tight_aabb` e `exact` (`SharedShape::voxels(1/16)` em `SubvoxelColliderCache` compartilhado por `SubvoxelShapeId`). Raycast CPU DDA `16³` acerta apenas subvoxels ocupados e remove o voxel inteiro via E1 (`request_voxel_edit(pos, 0)`).
 - **Mods WASM, persistência e bloco piloto**: componente POD `vox:subvoxel_recipe` (`crates/vox-mod-abi`), persistência no `DormantVoxelStore` (`stateful_voxel.rs`) e bloco piloto `core:planta_filamento` (`mods/core/blocks/planta_filamento.json`, `"subvoxel": true`, `"collision_shape": "none"`).
+
+## Terreno sob estruturas e proteção de construções (`terrain-adaptation`, `block-provenance`)
+
+- **Formato `.vpack` v16** (`VPACK_SECTION_COUNT = 52`, `VPACK_HEADER_BYTES = 1240`): seção `StructureProperties = 51` com `STRUCTURE_FLAG_CARVE_AIR = 1 << 1` e `STRUCTURE_FLAG_WEATHERING = 1 << 2`, `terrain_fit` (`none`, `foundation`, `level`, com `max_fill`, `max_cut`, `margin` e `foundation_block`) e `roads` (largura, inclinação, saídas, bloco, ponte e bloco por bioma). Pacote antigo continua legível.
+- **Ajuste do relevo** (`structure_terrain_fit.rs`, `voxel_multiblock.rs`): fundação, corte, nivelamento e espaço interno limpo entram no blueprint da célula, em full e coarse, com ordem estável e sem duplicar voxels. Áreas WFC usam `WfcSolver::with_surface_slack` conforme o modo de ajuste.
+- **Caminhos** (`structure_roads.rs`): A* em grade de 4 voxels, largura, bloco por bioma, ponte sobre água e carimbo full e coarse. A vegetação mantém 1 bloco de folga das colunas de caminho e sai das áreas `Large`.
+- **Proveniência de blocos** (`block_provenance.rs`): registro por chunk, lista ordenada até 2048 voxels e bitmap acima, 100 mil blocos em menos de 1 MiB. Persistido na seção 7 (`SECTION_PLAYER_BLOCKS`) de cada região e publicado por snapshot sem bloqueio.
+- **Proteção contra a natureza**: edições com causa `GROWTH`, `SPREAD`, `TICKER` ou `MOB` em bloco do jogador ou de estrutura não `weathering` são recusadas na worker (`WorldLifecycleEvent::VoxelEditRefused`, mensagem `MESSAGE_VOXEL_EDIT_REFUSED`), salvo se o bloco crescente declara `overgrows` para o bloco existente. O ticker espera 600 ticks antes de insistir no voxel recusado, e brotos só viram árvore onde não há bloco protegido.
+- **Mods**: `engine::voxel_get_provenance` devolve `VOXEL_PROVENANCE_PLAYER_BUILT`, `VOXEL_PROVENANCE_STRUCTURE` e `VOXEL_PROVENANCE_STRUCTURE_WEATHERING`; condição `player_built` e funções `is_player_built`, `is_structure_voxel` e `is_protected_from_nature` no SDK.
+- **Vox Mod Studio**: seção "Adaptação ao Terreno" nos inspetores de estrutura estática, procedural e WFC, e alternância "Plano" / "Encosta" na pré-visualização.
+
+### Pendências
+
+- **`terrain-adaptation`**
+  - `TAD-04`: teste com 100 povoados em relevo variado sem peça flutuando.
+  - `TAD-05`: gerar `road_blueprints` entre áreas `Large` vizinhas (`build_road_blueprint`, `compute_area_road_exits`, `canonical_road_pair`); hoje só o carimbo e o afastamento da vegetação estão ligados, e `structure_roads.rs` ainda emite avisos de código não usado.
+  - `TAD-06`: margem de vegetação para estruturas `Standard` e publicação de `StructureOccupancySnapshot` para leitura sem bloqueio.
+  - `TAD-07`: seletores de bloco de fundação, de estrada e de ponte, que hoje só existem no modelo e no JSON.
+  - `TAD-08`: `vox build`, `vox build --tracy`, replay com `--validation --full-teardown` (`0 VUIDs`, `untracked_frees = 0`) e `vox perf -OutputName terrain-adaptation` contra a `main`.
+- **`block-provenance`**
+  - `BPR-02`: rodar `cargo test -p vox-save` (teste novo `save_format_player_blocks_round_trip_and_absent_section`) e criar o teste de ida e volta de `player_blocks` em `world_save/tests.rs`.
+  - `BPR-03` e `BPR-04`: rodar `vox test voxel_multiblock` e `vox test voxel_worker`.
+  - `BPR-06`: conferência no jogo, `--validation --full-teardown`, `vox perf -OutputName block-provenance` e `untracked_frees = 0`.

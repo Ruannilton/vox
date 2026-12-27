@@ -819,3 +819,10 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
   - `.\vox test --tracy subvoxel`: `14/14` aprovados.
   - Replay `e2e_replay_s6_full_teardown.jsonl --validation --full-teardown`: `REPLAY_EXIT=0`, `0 VUIDs`, `0` warnings, `Vulkan instance destroyed successfully`, `tracing_memory_on_shutdown: untracked_frees ram=0 vram=0 vram_blocks=0`.
   - Captura Tracy (`bin/debug/0.1.148/tracy/dynamic_subvoxels.tracy`, `dev+tracy`, validation off, `3409` frames, `95.683` zonas GPU): `fps_med = 147.1`, `median = 6.799 ms`, `mean = 8.546 ms`, `p95 = 17.869 ms`, `p99 = 21.643 ms`; overhead CPU inativo: `subvoxel_pool_sync` média `0.678 µs`, `subvoxel_collider_sync` média `2.297 µs`. (Baseline `after_water_optmization.tracy`: `fps_med = 141.5`, `median = 7.066 ms`, `mean = 7.442 ms`, `p95 = 10.923 ms`).
+
+### Terreno sob estruturas e proteção de construções
+
+- **Verificado**: `python tools/sim/terrain_fit_sim.py`, `python tools/sim/vegetation_sim.py` e `python tools/sim/edit_sim.py` (`161 passaram, 0 falharam`); `.\vox test terrain_fit`, `structure_wfc`, `structure_roads`, `voxel_vegetation`, `block_provenance` (`4/4`, incluindo 100 mil blocos em menos de 1 MiB e 8 horas de floresta), `wasm_voxel_get_provenance`, `round_trip` e `wfc_terrain_fit`.
+- **Não executado**: `.\vox build`, `.\vox build --tracy`, replay com `--validation --full-teardown` e captura Tracy. Nenhum número de desempenho foi medido.
+- **Pendências**: lista completa em `00-especificacao-raiz.md`, seção "Terreno sob estruturas e proteção de construções", e em `docs/tracking/backlog.md` (`BLK-103`, `BLK-110`).
+- **Vox Mod Studio**: campos numéricos de `terrain_fit` e `roads` ficam em `struct_fit_inputs`, ligados a `set_terrain_fit_number`, com limites de `vox_vpack::terrain_fit`.

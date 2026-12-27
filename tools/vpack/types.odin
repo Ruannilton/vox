@@ -37,6 +37,23 @@ BLOCK_DEFINITION_FLAG_TRANSLUCENT :: u32(128)
 BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY :: u32(256)
 BLOCK_DEFINITION_FLAG_SUBVOXEL :: u32(512)
 
+// bits 0..2 = yaw (0=0, 1=90, 2=180, 3=270) | bits 2..4 = axis (0=Y, 1=X, 2=Z) | bit 4 = flip_y
+BLOCK_ROTATION_YAW_MASK :: u32(3)
+BLOCK_ROTATION_AXIS_SHIFT :: u32(2)
+BLOCK_ROTATION_AXIS_MASK :: u32(3)
+BLOCK_ROTATION_AXIS_Y :: u32(0)
+BLOCK_ROTATION_AXIS_X :: u32(1)
+BLOCK_ROTATION_AXIS_Z :: u32(2)
+BLOCK_ROTATION_FLIP_Y_BIT :: u32(1 << 4)
+
+BLOCK_ORIENTATION_NONE :: u32(0)
+BLOCK_ORIENTATION_HORIZONTAL :: u32(1)
+BLOCK_ORIENTATION_AXIS :: u32(2)
+BLOCK_ORIENTATION_STAIRS :: u32(3)
+
+BLOCK_ID_WARN_THRESHOLD :: u32(3000)
+MAX_RENDERABLE_BLOCK_ID :: u32(4094)
+
 ENTITY_PREFAB_TARGET_BLOCK :: u8(0)
 ENTITY_PREFAB_TARGET_MOB :: u8(1)
 ENTITY_PREFAB_TARGET_STRUCTURE :: u8(2)
@@ -99,7 +116,7 @@ VMOD_MAGIC :: [4]u8{'V', 'M', 'O', 'D'}
 VMOD_VERSION :: u32(1)
 
 VPCK_MAGIC :: [4]u8{'V', 'P', 'C', 'K'}
-VPCK_VERSION :: u32(15)
+VPCK_VERSION :: u32(16)
 
 MAX_FLUID_ID :: 255
 // bit 0 = OCEAN_DEFAULT | bit 1 = EXTINGUISH_FIRE | bit 2 = DAMAGING | bit 3 = WAVE_ANIMATION
@@ -176,7 +193,10 @@ STRUCTURE_EVENT_ON_BROKEN :: u32(1) << 1
 STRUCTURE_EVENT_ON_REPLACED :: u32(1) << 2
 STRUCTURE_EVENT_ON_TICK :: u32(1) << 3
 
+// bit 0 = RANDOM_YAW | bit 1 = CARVE_AIR | bit 2 = WEATHERING
 STRUCTURE_FLAG_RANDOM_YAW :: u32(1) << 0
+STRUCTURE_FLAG_CARVE_AIR :: u32(1) << 1
+STRUCTURE_FLAG_WEATHERING :: u32(1) << 2
 
 BlockDefinition :: struct {
 	mesh_template_index: u32,
@@ -194,6 +214,14 @@ BlockDefinition :: struct {
 	biome_tint:          u32,
 	// 0 = sem mascara | n = camada de textura n - 1
 	biome_tint_mask:     u32,
+}
+
+BlockRotationEntry :: struct {
+	base_block_id:    u32,
+	orientation_kind: u32,
+	yaw_variants:     [4]u32,
+	axis_variants:    [3]u32,
+	flipped_block_id: u32,
 }
 
 PhysicsDefinition :: struct {
@@ -413,6 +441,7 @@ StructureParam :: struct {
 }
 
 #assert(size_of(BlockDefinition) == 80)
+#assert(size_of(BlockRotationEntry) == 40)
 #assert(offset_of(BlockDefinition, albedo_faces) == 12)
 #assert(offset_of(BlockDefinition, emitter_def_index) == 40)
 #assert(offset_of(BlockDefinition, emission_color) == 48)

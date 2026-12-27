@@ -945,6 +945,38 @@ def scenario_unload_reload_with_edits():
     check("edicao rejeitada nao volta apos recarregar", reloaded == dense)
 
 
+def test_block_provenance_protection():
+    print("\n== Cenario: protecao de proveniencia (BPR) ==")
+    player_built = set()
+    structures = {}
+    overgrows = {20}
+
+    def can_nature_edit(coord, existing_block, new_block):
+        if coord in player_built:
+            return False
+        if coord in structures:
+            is_weathering = structures[coord]
+            if not is_weathering:
+                return False
+            return new_block in overgrows and existing_block == 0
+        return True
+
+    cabin_pos = (4, 10, 4)
+    player_built.add(cabin_pos)
+    chalet_pos = (10, 10, 10)
+    structures[chalet_pos] = False
+    ruin_pos = (20, 10, 20)
+    structures[ruin_pos] = True
+    wild_pos = (30, 10, 30)
+
+    check("cabana do jogador bloqueia crescimento", not can_nature_edit(cabin_pos, 0, 20))
+    check("chale gerado bloqueia crescimento", not can_nature_edit(chalet_pos, 0, 20))
+    check("ruina weathering permite bloco overgrows no ar", can_nature_edit(ruin_pos, 0, 20))
+    check("ruina weathering bloqueia bloco nao-overgrows", not can_nature_edit(ruin_pos, 0, 5))
+    check("ruina weathering bloqueia substituir solido", not can_nature_edit(ruin_pos, 2, 20))
+    check("terreno natural permite crescimento", can_nature_edit(wild_pos, 0, 5))
+
+
 def main():
     scenario_insert_remove_noop()
     scenario_dedup_and_caps()
@@ -957,6 +989,7 @@ def main():
     scenario_random_flushes()
     scenario_edited_chunk_to_empty()
     scenario_unload_reload_with_edits()
+    test_block_provenance_protection()
     print(f"\n{PASS} passaram, {FAIL} falharam")
     raise SystemExit(1 if FAIL else 0)
 

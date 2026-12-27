@@ -6,14 +6,17 @@ use vox_save::region_of_chunk;
 use vox_vpack::{
     BiomeStructureEntry, CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_WFC_EXTENT_XZ,
     NOISE_GRAPH_INVALID_ID, STRUCTURE_CELL_SIZE, STRUCTURE_EVENT_ON_BROKEN,
-    STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_FLAG_RANDOM_YAW,
-    STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, StructureCellCandidate,
-    StructureDefinition, StructurePaletteEntry, StructureParam, WfcSolveError,
-    structure_cell_candidate, structure_rotate_local_coordinate, worldgen_column_cpu,
-    worldgen_column_topographic_cpu,
+    STRUCTURE_EVENT_ON_REPLACED, STRUCTURE_EVENT_ON_SPAWN, STRUCTURE_FLAG_CARVE_AIR,
+    STRUCTURE_FLAG_RANDOM_YAW, STRUCTURE_FLAG_WEATHERING, STRUCTURE_KIND_PROCEDURAL,
+    STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, StructureCellCandidate, StructureDefinition,
+    StructurePaletteEntry, StructureParam, WfcSolveError, structure_cell_candidate,
+    structure_rotate_local_coordinate, terrain_fit::{CompiledStructureRoads, CompiledTerrainFit, TerrainFitMode},
+    worldgen_column_cpu, worldgen_column_topographic_cpu,
 };
 
 use crate::flora_tickers::NativeTickerCatalog;
+use crate::structure_roads::RoadBlueprint;
+use crate::structure_terrain_fit::{GroundSample, compute_terrain_fit};
 use crate::structure_wfc::{GroundColumn, WfcArea};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_edit::voxel_chunk_and_index;
@@ -92,11 +95,29 @@ pub struct PendingVoxelMutation {
     pub block_id: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureProtection {
+    pub definition_index: u32,
+    pub is_weathering: bool,
+    pub is_solid: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StructureBoxEntry {
+    cell: Option<StructureCell>,
+    definition_index: u32,
+    flags: u32,
+    bounds: AabbI32,
+}
+
 pub struct MultiblockAssetsView {
     pub structure_definitions: Vec<StructureDefinition>,
     pub structure_handlers: Vec<String>,
     pub structure_palette_entries: Vec<StructurePaletteEntry>,
     pub structure_params: Vec<StructureParam>,
+    pub structure_terrain_fits: Vec<CompiledTerrainFit>,
+    pub structure_roads: Vec<Option<CompiledStructureRoads>>,
+    pub vegetation_structure_ids: HashSet<u32>,
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub(crate) hydrology_tiles: RwLock<HydroTileMap>,
     pub structure_voxels: Vec<u32>,
@@ -141,11 +162,25 @@ impl MultiblockAssetsView {
                 definition.event_mask |= STRUCTURE_EVENT_ON_SPAWN;
             }
         }
+        let vegetation_structure_ids: HashSet<u32> = assets
+            .vegetation_rules
+            .species
+            .iter()
+            .filter_map(|species| match species.content {
+                vox_vpack::vegetation::VegetationContent::Structure { structure_index } => {
+                    Some(structure_index)
+                }
+                vox_vpack::vegetation::VegetationContent::Block { .. } => None,
+            })
+            .collect();
         Self {
             structure_definitions,
             structure_handlers: assets.structure_handlers.clone(),
             structure_palette_entries: assets.structure_palette_entries.clone(),
             structure_params: assets.structure_params.clone(),
+            structure_terrain_fits: assets.structure_terrain_fits.clone(),
+            structure_roads: assets.structure_roads.clone(),
+            vegetation_structure_ids,
             wfc_areas: assets.wfc_areas.clone(),
             hydrology_tiles: RwLock::default(),
             structure_voxels: assets.structure_voxels.clone(),
@@ -567,6 +602,8 @@ pub struct MultiblockRegistry {
     free_indices: Vec<u32>,
     pub voxel_to_mb: HashMap<[i32; 3], MultiblockHandle>,
     pub chunk_to_mbs: HashMap<ChunkCoordinate, Vec<MultiblockHandle>>,
+    structure_boxes_by_chunk: HashMap<ChunkCoordinate, Vec<StructureBoxEntry>>,
+    road_blueprints: HashMap<([i32; 2], [i32; 2]), RoadBlueprint>,
     active_chunks_set: HashSet<ChunkCoordinate>,
     pub pending_chunk_mutations: HashMap<ChunkCoordinate, Vec<PendingVoxelMutation>>,
     cell_blueprints: HashMap<StructureCell, CellBlueprint>,
@@ -650,6 +687,8 @@ impl MultiblockRegistry {
             free_indices: Vec::new(),
             voxel_to_mb: HashMap::new(),
             chunk_to_mbs: HashMap::new(),
+            structure_boxes_by_chunk: HashMap::new(),
+            road_blueprints: HashMap::new(),
             active_chunks_set: HashSet::new(),
             pending_chunk_mutations: HashMap::new(),
             cell_blueprints: HashMap::new(),
@@ -718,6 +757,55 @@ impl MultiblockRegistry {
             self.register_handler(&handler_name, StructureHandler::Wasm(handler));
         }
         registered_count
+    }
+
+    pub fn overlaps_protected_voxels(
+        &self,
+        definition_index: u32,
+        anchor: [i32; 3],
+        rotation_yaw: u32,
+        provenance: &crate::block_provenance::BlockProvenanceSnapshot,
+    ) -> bool {
+        let Some(definition) = self
+            .assets
+            .structure_definitions
+            .get(definition_index as usize)
+            .copied()
+        else {
+            return false;
+        };
+        if definition.kind == STRUCTURE_KIND_STATIC {
+            let mut emitted = Vec::new();
+            emit_static_voxels(&self.assets, definition, anchor, rotation_yaw, &mut emitted);
+            for entry in emitted {
+                if entry.block_id == 0 || entry.world_voxel == anchor {
+                    continue;
+                }
+                if provenance.is_player_built(entry.world_voxel)
+                    || self
+                        .structure_at_voxel(entry.world_voxel)
+                        .is_some_and(|prot| !prot.is_weathering)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for dx in -1..=1 {
+            for dy in 1..=5 {
+                for dz in -1..=1 {
+                    let coord = [anchor[0] + dx, anchor[1] + dy, anchor[2] + dz];
+                    if provenance.is_player_built(coord)
+                        || self
+                            .structure_at_voxel(coord)
+                            .is_some_and(|prot| !prot.is_weathering)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn validate_structure_clearance(
@@ -1313,6 +1401,20 @@ impl MultiblockRegistry {
                     &mut emit,
                 );
             }
+            for road in self.road_blueprints.values() {
+                if let Some(stamps) = road.full_stamps.get(&task.coordinate) {
+                    let chunk_edits = world_edits.chunk(task.coordinate);
+                    for &packed_edit in stamps {
+                        let voxel_index = (packed_edit & 0x7FFF) as u16;
+                        if chunk_edits.is_some_and(|edits| edits.get(voxel_index).is_some()) {
+                            continue;
+                        }
+                        if mark_first_write(&mut written_voxels, voxel_index as usize) {
+                            emit(packed_edit);
+                        }
+                    }
+                }
+            }
             if let Some(vegetation) = vegetation.get(task_index).and_then(Option::as_ref) {
                 self.emit_vegetation_stamps(
                     task.coordinate,
@@ -1386,6 +1488,16 @@ impl MultiblockRegistry {
             }
 
             let generated_cells = self.generated_cells(coordinate);
+            for road in self.road_blueprints.values() {
+                if let Some(stamps) = road.coarse_stamps.get(&coordinate) {
+                    for &packed_cell in stamps {
+                        let cell_index = packed_cell & 0x1FF;
+                        if !is_marked(&removed_mask, cell_index as usize) {
+                            emit_cell(cell_index, (packed_cell >> 16) as u16);
+                        }
+                    }
+                }
+            }
             let vegetation_structures = vegetation.get(task_index).map_or(&[][..], Vec::as_slice);
             for source_index in 0..generated_cells.len() + vegetation_structures.len() {
                 let cell = match generated_cells.get(source_index) {
@@ -1758,6 +1870,20 @@ impl MultiblockRegistry {
         }
         rebuild_occupancy_bits(&mut self.instances[slot_index as usize]);
 
+        if !self.assets.vegetation_structure_ids.contains(&definition_index) {
+            let entry = StructureBoxEntry {
+                cell,
+                definition_index,
+                flags,
+                bounds,
+            };
+            for &chunk in &self.instances[slot_index as usize].intersecting_chunks {
+                self.structure_boxes_by_chunk
+                    .entry(chunk)
+                    .or_default()
+                    .push(entry);
+            }
+        }
         if let Some(cell) = cell {
             self.cell_to_handle.insert(cell, handle);
         }
@@ -1801,6 +1927,73 @@ impl MultiblockRegistry {
         self.instances[index].generation += 1;
         self.free_indices.push(handle.index);
         self.active_instance_count -= 1;
+    }
+
+    pub(crate) fn is_blocked_for_vegetation(&mut self, anchor: [i32; 3]) -> bool {
+        if self.is_covered_by_large_area(anchor) {
+            return true;
+        }
+        let column = [anchor[0], anchor[2]];
+        if self.road_blueprints.values().any(|road| {
+            for offset_z in -1..=1 {
+                for offset_x in -1..=1 {
+                    if road.road_columns.contains(&[column[0] + offset_x, column[1] + offset_z]) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }) {
+            return true;
+        }
+        false
+    }
+
+    pub fn structure_at_voxel(&self, world_voxel: [i32; 3]) -> Option<StructureProtection> {
+        if let Some(&handle) = self.voxel_to_mb.get(&world_voxel)
+            && self.is_handle_valid(handle)
+        {
+            let header = &self.instances[handle.index as usize];
+            if !self
+                .assets
+                .vegetation_structure_ids
+                .contains(&header.definition_index)
+            {
+                return Some(StructureProtection {
+                    definition_index: header.definition_index,
+                    is_weathering: (header.flags & STRUCTURE_FLAG_WEATHERING) != 0,
+                    is_solid: true,
+                });
+            }
+        }
+        let (chunk, dense_index) = voxel_chunk_and_index(world_voxel);
+        let entries = self.structure_boxes_by_chunk.get(&chunk)?;
+        for entry in entries {
+            if !aabb_contains(entry.bounds, world_voxel) {
+                continue;
+            }
+            if self
+                .assets
+                .vegetation_structure_ids
+                .contains(&entry.definition_index)
+            {
+                continue;
+            }
+            if let Some(cell) = entry.cell
+                && let Some(blueprint) = self.cell_blueprints.get(&cell)
+                && let Some(stamps) = blueprint.full_stamps.get(&chunk)
+                && stamps
+                    .binary_search_by_key(&dense_index, |packed| packed & 0x7FFF)
+                    .is_ok()
+            {
+                return Some(StructureProtection {
+                    definition_index: entry.definition_index,
+                    is_weathering: (entry.flags & STRUCTURE_FLAG_WEATHERING) != 0,
+                    is_solid: true,
+                });
+            }
+        }
+        None
     }
 
     pub(crate) fn is_covered_by_large_area(&mut self, anchor: [i32; 3]) -> bool {
@@ -1958,14 +2151,45 @@ impl MultiblockRegistry {
         if emitted_voxels.is_empty() {
             return CellBlueprint::empty();
         }
-        build_cell_blueprint(
+        let mut column_tops_map = HashMap::new();
+        if let Some(fit) = self
+            .assets
+            .structure_terrain_fits
+            .get(structure.definition_index as usize)
+            .filter(|fit| fit.mode != TerrainFitMode::None)
+        {
+            let hydrology = self.assets.hydrology_tiles.read();
+            let Some(fit_output) = compute_terrain_fit(
+                fit,
+                &emitted_voxels,
+                structure.anchor[1],
+                &self.assets.biomes,
+                |world_x, world_z| {
+                    generated_ground_sample(&self.assets, &hydrology, world_x, world_z)
+                },
+            ) else {
+                return CellBlueprint::empty();
+            };
+            if fit_output.vertical_shift != 0 {
+                for entry in &mut emitted_voxels {
+                    entry.world_voxel[1] += fit_output.vertical_shift;
+                }
+            }
+            emitted_voxels.extend(fit_output.terrain_voxels);
+            column_tops_map = fit_output.covered_columns;
+        }
+        let mut blueprint = build_cell_blueprint(
             &self.assets,
             structure.definition_index,
             structure.anchor,
             structure.rotation_yaw,
             structure.instance_seed,
             emitted_voxels,
-        )
+        );
+        if !column_tops_map.is_empty() {
+            blueprint.column_tops = column_tops_map;
+        }
+        blueprint
     }
 
     fn ensure_cell_instance(&mut self, cell: StructureCell, world_edits: &WorldEditStore) {
@@ -2210,29 +2434,30 @@ fn emit_static_voxels(
     if (definition.voxel_offset as u64) + total > (assets.structure_voxels.len() as u64) {
         return;
     }
-    for y in 0..size_y {
-        for z in 0..size_z {
-            for x in 0..size_x {
-                let linear_index =
-                    (definition.voxel_offset + (y * size_z + z) * size_x + x) as usize;
-                let block_id = assets.structure_voxels[linear_index];
-                if block_id == 0 {
-                    continue;
+        let carve_air = (definition.flags & STRUCTURE_FLAG_CARVE_AIR) != 0;
+        for y in 0..size_y {
+            for z in 0..size_z {
+                for x in 0..size_x {
+                    let linear_index =
+                        (definition.voxel_offset + (y * size_z + z) * size_x + x) as usize;
+                    let block_id = assets.structure_voxels[linear_index];
+                    if block_id == 0 && !carve_air {
+                        continue;
+                    }
+                    let rotated =
+                        structure_rotate_local_coordinate([x, y, z], definition.size, rotation_yaw);
+                    let world_voxel = [
+                        anchor[0] + definition.anchor_offset[0] + rotated[0] as i32,
+                        anchor[1] + definition.anchor_offset[1] + rotated[1] as i32,
+                        anchor[2] + definition.anchor_offset[2] + rotated[2] as i32,
+                    ];
+                    out_voxels.push(MultiblockVoxelEntry {
+                        world_voxel,
+                        block_id: block_id as u16,
+                    });
                 }
-                let rotated =
-                    structure_rotate_local_coordinate([x, y, z], definition.size, rotation_yaw);
-                let world_voxel = [
-                    anchor[0] + definition.anchor_offset[0] + rotated[0] as i32,
-                    anchor[1] + definition.anchor_offset[1] + rotated[1] as i32,
-                    anchor[2] + definition.anchor_offset[2] + rotated[2] as i32,
-                ];
-                out_voxels.push(MultiblockVoxelEntry {
-                    world_voxel,
-                    block_id: block_id as u16,
-                });
             }
         }
-    }
 }
 
 fn cell_candidate(world_seed: u32, cell: StructureCell) -> (StructureCellCandidate, [i32; 2]) {
@@ -2355,12 +2580,18 @@ fn emit_wfc_voxels(
     ) else {
         return;
     };
+    let default_fit = vox_vpack::terrain_fit::CompiledTerrainFit::default();
+    let fit = assets
+        .structure_terrain_fits
+        .get(structure_index)
+        .unwrap_or(&default_fit);
     let outcome = area.emit_voxels(
         &assets.structure_voxels,
         definition.anchor_offset,
         anchor,
         rotation_yaw,
         instance_seed,
+        fit,
         |[world_x, world_z]| {
             if assets.can_use_cpu_worldgen_parity {
                 generated_ground_column(assets, hydrology_tiles, world_x, world_z)
@@ -2413,6 +2644,29 @@ fn build_large_area_blueprint(
         return CellBlueprint::empty();
     }
     let _zone = vox_tracy::zone_span("wfc_build_blueprint");
+    let mut fitted_columns = HashMap::new();
+    if let Some(fit) = assets
+        .structure_terrain_fits
+        .get(structure.definition_index as usize)
+        .filter(|fit| fit.mode != TerrainFitMode::None)
+    {
+        let Some(fit_output) = compute_terrain_fit(
+            fit,
+            &emitted_voxels,
+            structure.anchor[1],
+            &assets.biomes,
+            |world_x, world_z| generated_ground_sample(assets, hydrology_tiles, world_x, world_z),
+        ) else {
+            return CellBlueprint::empty();
+        };
+        if fit_output.vertical_shift != 0 {
+            for entry in &mut emitted_voxels {
+                entry.world_voxel[1] += fit_output.vertical_shift;
+            }
+        }
+        emitted_voxels.extend(fit_output.terrain_voxels);
+        fitted_columns = fit_output.covered_columns;
+    }
     let mut blueprint = build_cell_blueprint(
         assets,
         structure.definition_index,
@@ -2421,7 +2675,11 @@ fn build_large_area_blueprint(
         structure.instance_seed,
         emitted_voxels,
     );
-    blueprint.column_tops = column_tops(&blueprint.voxels);
+    blueprint.column_tops = if fitted_columns.is_empty() {
+        column_tops(&blueprint.voxels)
+    } else {
+        fitted_columns
+    };
     let has_events = assets
         .structure_definitions
         .get(structure.definition_index as usize)
@@ -2430,6 +2688,27 @@ fn build_large_area_blueprint(
         blueprint.voxels = Vec::new();
     }
     blueprint
+}
+
+fn generated_ground_sample(
+    assets: &MultiblockAssetsView,
+    hydrology_tiles: &HydroTileMap,
+    world_x: i32,
+    world_z: i32,
+) -> GroundSample {
+    let sample_tile = |sample_x: i32, sample_z: i32| {
+        hydrology_tiles
+            .get(&hydrology_region_coord(sample_x, sample_z))
+            .map(|tile| tile.sample_at(sample_x, sample_z))
+    };
+    let (base_height, biome_index) = evaluate_column_cpu(assets, world_x, world_z);
+    let height = carve_generated_height(world_x, world_z, base_height as i32, sample_tile);
+    let water = sample_generated_water(world_x, world_z, sample_tile);
+    GroundSample {
+        height,
+        biome_index,
+        is_flooded: water.is_some_and(|(surface_y, ..)| surface_y > height),
+    }
 }
 
 fn generated_ground_column(
@@ -2529,6 +2808,11 @@ fn build_cell_blueprint(
             }
         }
         coarse_stamps.insert(chunk_coord, packed_cells);
+    }
+
+    for stamps in full_stamps.values_mut() {
+        stamps.sort_by_key(|packed| packed & 0x7FFF);
+        stamps.dedup_by_key(|packed| *packed & 0x7FFF);
     }
 
     CellBlueprint {
@@ -2644,6 +2928,9 @@ mod tests {
             wfc_areas: Vec::new(),
             hydrology_tiles: RwLock::default(),
             structure_voxels: Vec::new(),
+            structure_terrain_fits: Vec::new(),
+            structure_roads: Vec::new(),
+            vegetation_structure_ids: HashSet::new(),
             biome_structures: Vec::new(),
             biome_globals: BiomeGlobals::default(),
             biomes: Vec::new(),

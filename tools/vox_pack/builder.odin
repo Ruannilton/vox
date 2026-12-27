@@ -58,6 +58,7 @@ BuiltStructures :: struct {
 	params:          []vpack.StructureParam,
 	index_by_name:   map[string]u32,
 	wfc_rules:       []vpack.VpackStringPair,
+	properties:      []vpack.VpackStringPair,
 }
 
 build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.VpackData {
@@ -564,6 +565,7 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		vegetation_rules          = vegetation_rules,
 		biome_properties          = biome_properties,
 		particle_effects          = particle_effects,
+		structure_properties      = built_structures.properties,
 		wasm_modules              = wasm_modules_slice,
 		ecs_wasm_modules          = ecs_wasm_modules_slice,
 		worldgen_modules          = worldgen_modules_slice,
@@ -909,8 +911,8 @@ validate_particle_emitters :: proc(resolved: ^ResolvedPack, context_label: strin
 
 @(private="file")
 extract_block_rule_json :: proc(resolved: ^ResolvedPack, canonical_name: string, fields: json.Object) {
-	rule_keys := [6]string{"blast_resistance", "placement_rules", "support_rules", "explosive", "random_tickers", "particles"}
-	rule_obj := make(json.Object, 6, context.temp_allocator)
+	rule_keys := [7]string{"blast_resistance", "placement_rules", "support_rules", "explosive", "random_tickers", "particles", "overgrows"}
+	rule_obj := make(json.Object, 7, context.temp_allocator)
 	validate_particle_emitters(resolved, fmt.tprintf("bloco '{}'", canonical_name), fields["particles"])
 	for key in rule_keys {
 		if value, exists := fields[key]; exists && value != nil {
@@ -1627,6 +1629,7 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 	palette_list := make([dynamic]vpack.StructurePaletteEntry)
 	param_list := make([dynamic]vpack.StructureParam)
 	wfc_rules_list := make([dynamic]vpack.VpackStringPair)
+	properties := make([]vpack.VpackStringPair, structure_count)
 
 	for entry, structure_index in resolved.structures {
 		context_label := fmt.tprintf("estrutura '{}'", entry.canonical_name)
@@ -1660,6 +1663,50 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 			if random_yaw {
 				flags |= vpack.STRUCTURE_FLAG_RANDOM_YAW
 			}
+		}
+		if kind_code == vpack.STRUCTURE_KIND_STATIC {
+			if carve_value, has_carve := fields["carve_air"]; has_carve {
+				carve_air, is_bool := carve_value.(bool)
+				if !is_bool {
+					fatal("{}: 'carve_air' deve ser booleano", context_label)
+				}
+				if carve_air {
+					flags |= vpack.STRUCTURE_FLAG_CARVE_AIR
+				}
+			}
+		}
+		weathering_enabled := false
+		if weathering_value, has_weathering := fields["weathering"]; has_weathering {
+			weathering, is_bool := weathering_value.(bool)
+			if !is_bool {
+				fatal("{}: 'weathering' deve ser booleano", context_label)
+			}
+			weathering_enabled = weathering
+			if weathering {
+				flags |= vpack.STRUCTURE_FLAG_WEATHERING
+			}
+		}
+		props_obj := make(json.Object, 3, context.temp_allocator)
+		if weathering_enabled {
+			props_obj["weathering"] = json.Boolean(true)
+		}
+		if terrain_fit_val, has_fit := fields["terrain_fit"]; has_fit && terrain_fit_val != nil {
+			props_obj["terrain_fit"] = parse_structure_terrain_fit(resolved, entry.owner_mod, context_label, terrain_fit_val)
+		}
+		if roads_val, has_roads := fields["roads"]; has_roads && roads_val != nil {
+			props_obj["roads"] = parse_structure_roads(resolved, entry.owner_mod, context_label, roads_val)
+		}
+		props_json := ""
+		if len(props_obj) > 0 {
+			encoded_props, marshal_err := json.marshal(props_obj, allocator = context.temp_allocator)
+			if marshal_err != nil {
+				fatal("{}: falha ao codificar propriedades: {}", context_label, marshal_err)
+			}
+			props_json = strings.clone(string(encoded_props))
+		}
+		properties[structure_index] = vpack.VpackStringPair {
+			key   = strings.clone(entry.canonical_name),
+			value = props_json,
 		}
 
 		event_mask := vpack.STRUCTURE_EVENT_NONE
@@ -1939,7 +1986,123 @@ build_structures :: proc(resolved: ^ResolvedPack) -> BuiltStructures {
 		params          = params_slice,
 		index_by_name   = index_by_name,
 		wfc_rules       = wfc_rules_list[:],
+		properties      = properties,
 	}
+}
+
+@(private="file")
+parse_structure_terrain_fit :: proc(
+	resolved: ^ResolvedPack,
+	owner_mod: string,
+	context_label: string,
+	value: json.Value,
+) -> json.Value {
+	fit_obj, is_obj := value.(json.Object)
+	if !is_obj do fatal("{}: 'terrain_fit' deve ser objeto JSON", context_label)
+	out := make(json.Object, 5, context.temp_allocator)
+	if mode_val, has_mode := fit_obj["mode"]; has_mode && mode_val != nil {
+		mode_str, is_str := mode_val.(string)
+		if !is_str || (mode_str != "none" && mode_str != "foundation" && mode_str != "level") {
+			fatal("{}: 'terrain_fit.mode' deve ser 'none', 'foundation' ou 'level'", context_label)
+		}
+		out["mode"] = json.String(mode_str)
+	}
+	if val, ok := fit_obj["max_fill"]; ok && val != nil {
+		n, is_int := json_integer(val)
+		if !is_int || n < 0 || n > 32 do fatal("{}: 'terrain_fit.max_fill' deve estar em 0..=32", context_label)
+		out["max_fill"] = json.Integer(n)
+	}
+	if val, ok := fit_obj["max_cut"]; ok && val != nil {
+		n, is_int := json_integer(val)
+		if !is_int || n < 0 || n > 32 do fatal("{}: 'terrain_fit.max_cut' deve estar em 0..=32", context_label)
+		out["max_cut"] = json.Integer(n)
+	}
+	if val, ok := fit_obj["margin"]; ok && val != nil {
+		n, is_int := json_integer(val)
+		if !is_int || n < 0 || n > 16 do fatal("{}: 'terrain_fit.margin' deve estar em 0..=16", context_label)
+		out["margin"] = json.Integer(n)
+	}
+	if val, ok := fit_obj["foundation_block"]; ok && val != nil {
+		block_name, is_str := val.(string)
+		if !is_str || block_name == "" do fatal("{}: 'terrain_fit.foundation_block' deve ser string não vazia", context_label)
+		canonical := vpack.canonicalize_resource_id(owner_mod, block_name, context.temp_allocator)
+		if !(canonical in resolved.block_index) {
+			fatal("{}: 'terrain_fit.foundation_block' '{}' não encontrado", context_label, canonical)
+		}
+		out["foundation_block"] = json.String(canonical)
+	}
+	return out
+}
+
+@(private="file")
+parse_structure_roads :: proc(
+	resolved: ^ResolvedPack,
+	owner_mod: string,
+	context_label: string,
+	value: json.Value,
+) -> json.Value {
+	road_obj, is_obj := value.(json.Object)
+	if !is_obj do fatal("{}: 'roads' deve ser objeto JSON", context_label)
+	out := make(json.Object, 7, context.temp_allocator)
+	if val, ok := road_obj["enabled"]; ok && val != nil {
+		enabled, is_bool := val.(bool)
+		if !is_bool do fatal("{}: 'roads.enabled' deve ser booleano", context_label)
+		out["enabled"] = json.Boolean(enabled)
+	}
+	if val, ok := road_obj["width"]; ok && val != nil {
+		n, is_int := json_integer(val)
+		if !is_int || n < 1 || n > 9 do fatal("{}: 'roads.width' deve estar em 1..=9", context_label)
+		out["width"] = json.Integer(n)
+	}
+	if val, ok := road_obj["max_slope"]; ok && val != nil {
+		n, is_int := json_integer(val)
+		if !is_int || n < 1 || n > 4 do fatal("{}: 'roads.max_slope' deve estar em 1..=4", context_label)
+		out["max_slope"] = json.Integer(n)
+	}
+	if val, ok := road_obj["exits"]; ok && val != nil {
+		arr, is_arr := val.(json.Array)
+		if !is_arr do fatal("{}: 'roads.exits' deve ser array", context_label)
+		exits := make(json.Array, len(arr), context.temp_allocator)
+		for item, idx in arr {
+			dir_str, is_str := item.(string)
+			if !is_str || (dir_str != "north" && dir_str != "south" && dir_str != "east" && dir_str != "west") {
+				fatal("{}: 'roads.exits[{}]' inválido", context_label, idx)
+			}
+			exits[idx] = json.String(dir_str)
+		}
+		out["exits"] = exits
+	}
+	if val, ok := road_obj["block"]; ok && val != nil {
+		block_name, is_str := val.(string)
+		if !is_str || block_name == "" do fatal("{}: 'roads.block' deve ser string não vazia", context_label)
+		canonical := vpack.canonicalize_resource_id(owner_mod, block_name, context.temp_allocator)
+		if !(canonical in resolved.block_index) do fatal("{}: 'roads.block' '{}' não encontrado", context_label, canonical)
+		out["block"] = json.String(canonical)
+	}
+	if val, ok := road_obj["bridge_block"]; ok && val != nil {
+		block_name, is_str := val.(string)
+		if !is_str || block_name == "" do fatal("{}: 'roads.bridge_block' deve ser string não vazia", context_label)
+		canonical := vpack.canonicalize_resource_id(owner_mod, block_name, context.temp_allocator)
+		if !(canonical in resolved.block_index) do fatal("{}: 'roads.bridge_block' '{}' não encontrado", context_label, canonical)
+		out["bridge_block"] = json.String(canonical)
+	}
+	if val, ok := road_obj["biome_blocks"]; ok && val != nil {
+		map_obj, is_map := val.(json.Object)
+		if !is_map do fatal("{}: 'roads.biome_blocks' deve ser objeto JSON", context_label)
+		normalized := make(json.Object, len(map_obj), context.temp_allocator)
+		for biome_name, block_val in map_obj {
+			block_name, is_str := block_val.(string)
+			if !is_str || block_name == "" do fatal("{}: 'roads.biome_blocks[\"{}\"]' inválido", context_label, biome_name)
+			canonical_biome := vpack.canonicalize_resource_id(owner_mod, biome_name, context.temp_allocator)
+			canonical_block := vpack.canonicalize_resource_id(owner_mod, block_name, context.temp_allocator)
+			if !(canonical_block in resolved.block_index) {
+				fatal("{}: 'roads.biome_blocks' bloco '{}' não encontrado", context_label, canonical_block)
+			}
+			normalized[canonical_biome] = json.String(canonical_block)
+		}
+		out["biome_blocks"] = normalized
+	}
+	return out
 }
 
 @(private="file")

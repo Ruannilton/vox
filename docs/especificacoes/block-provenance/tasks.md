@@ -20,7 +20,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Marca
 
-- [ ] **BPR-01 — Registrar blocos do jogador**
+- [x] **BPR-01 — Registrar blocos do jogador**
   - **Depende de**: —
   - **Escopo**: `block_provenance.rs`, entrada pela causa da edição e zona Tracy.
   - **Validação**: `vox test block_provenance`: colocar, trocar, quebrar e recarregar o chunk.

@@ -213,6 +213,7 @@ unsafe extern "C" {
     fn world_fluid_get(x: i32, y: i32, z: i32, out_ptr: u32) -> u32;
     fn world_fluid_add_mass(x: i32, y: i32, z: i32, fluid_id: u32, delta_mass: i32) -> i32;
     fn world_time_of_day() -> f32;
+    fn voxel_get_provenance(x: i32, y: i32, z: i32) -> u32;
     fn log_message(level: u32, msg_ptr: u32, msg_len: u32);
 }
 
@@ -443,6 +444,29 @@ unsafe fn log_message(_level: u32, _msg_ptr: u32, _msg_len: u32) {}
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn world_time_of_day() -> f32 {
     0.375
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn voxel_get_provenance(_x: i32, _y: i32, _z: i32) -> u32 {
+    VOXEL_PROVENANCE_NATURAL
+}
+
+pub fn voxel_provenance(x: i32, y: i32, z: i32) -> u32 {
+    unsafe { voxel_get_provenance(x, y, z) }
+}
+
+pub fn is_player_built(x: i32, y: i32, z: i32) -> bool {
+    (voxel_provenance(x, y, z) & VOXEL_PROVENANCE_PLAYER_BUILT) != 0
+}
+
+pub fn is_structure_voxel(x: i32, y: i32, z: i32) -> bool {
+    (voxel_provenance(x, y, z) & VOXEL_PROVENANCE_STRUCTURE) != 0
+}
+
+pub fn is_protected_from_nature(x: i32, y: i32, z: i32) -> bool {
+    let flags = voxel_provenance(x, y, z);
+    (flags & VOXEL_PROVENANCE_PLAYER_BUILT) != 0
+        || ((flags & VOXEL_PROVENANCE_STRUCTURE) != 0
+            && (flags & VOXEL_PROVENANCE_STRUCTURE_WEATHERING) == 0)
 }
 
 pub trait PodField: Copy + 'static {}

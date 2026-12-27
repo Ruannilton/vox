@@ -48,6 +48,10 @@ pub enum WorldCondition {
         from: f32,
         to: f32,
     },
+    PlayerBuilt {
+        offset: [i32; 3],
+        expected: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +117,7 @@ pub struct WorldConditionCatalog {
     block_rules_by_id: Vec<Option<CompiledBlockRules>>,
     has_support_rules: bool,
     current_day_fraction: f32,
+    provenance_snapshot: Option<std::sync::Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>>,
 }
 
 impl WorldConditionCatalog {
@@ -252,6 +257,13 @@ impl WorldConditionCatalog {
         self.current_day_fraction = crate::world_clock::normalize_day_fraction(day_fraction);
     }
 
+    pub fn set_provenance_snapshot(
+        &mut self,
+        snapshot: std::sync::Arc<parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
+    ) {
+        self.provenance_snapshot = Some(snapshot);
+    }
+
     pub fn evaluate_with_time(
         &self,
         condition_id: u32,
@@ -264,7 +276,14 @@ impl WorldConditionCatalog {
         let Some(condition) = self.conditions.get(condition_id as usize) else {
             return false;
         };
-        eval_condition_node(condition, coord, mirror, block_tags, day_fraction)
+        eval_condition_node(
+            condition,
+            coord,
+            mirror,
+            block_tags,
+            day_fraction,
+            self.provenance_snapshot.as_deref(),
+        )
     }
 
     pub fn evaluate(
@@ -402,6 +421,25 @@ pub fn parse_world_condition_json(
             to: to.clamp(0.0, 1.0),
         });
     }
+    if let Some(pb_val) = obj.get("player_built") {
+        if let Some(expected) = pb_val.as_bool() {
+            return Some(WorldCondition::PlayerBuilt {
+                offset: [0, 0, 0],
+                expected,
+            });
+        }
+        if let Some(pb_obj) = pb_val.as_object() {
+            let offset = pb_obj
+                .get("offset")
+                .and_then(parse_ivec3)
+                .unwrap_or([0, 0, 0]);
+            let expected = pb_obj
+                .get("expected")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            return Some(WorldCondition::PlayerBuilt { offset, expected });
+        }
+    }
     if obj.get("always").and_then(Value::as_bool) == Some(true) {
         return Some(WorldCondition::Always);
     }
@@ -414,17 +452,18 @@ fn eval_condition_node(
     mirror: &MirrorManager,
     block_tags: &HashMap<u64, Vec<u32>>,
     day_fraction: f32,
+    provenance: Option<&parking_lot::RwLock<crate::block_provenance::BlockProvenanceSnapshot>>,
 ) -> bool {
     match condition {
         WorldCondition::Always => true,
-        WorldCondition::All(items) => items
-            .iter()
-            .all(|item| eval_condition_node(item, coord, mirror, block_tags, day_fraction)),
-        WorldCondition::Any(items) => items
-            .iter()
-            .any(|item| eval_condition_node(item, coord, mirror, block_tags, day_fraction)),
+        WorldCondition::All(items) => items.iter().all(|item| {
+            eval_condition_node(item, coord, mirror, block_tags, day_fraction, provenance)
+        }),
+        WorldCondition::Any(items) => items.iter().any(|item| {
+            eval_condition_node(item, coord, mirror, block_tags, day_fraction, provenance)
+        }),
         WorldCondition::Not(inner) => {
-            !eval_condition_node(inner, coord, mirror, block_tags, day_fraction)
+            !eval_condition_node(inner, coord, mirror, block_tags, day_fraction, provenance)
         }
         WorldCondition::BlockAtOffset {
             offset,
@@ -543,6 +582,15 @@ fn eval_condition_node(
         }
         WorldCondition::AltitudeRange { min_y, max_y } => coord[1] >= *min_y && coord[1] <= *max_y,
         WorldCondition::TimeOfDay { from, to } => time_of_day_in_range(day_fraction, *from, *to),
+        WorldCondition::PlayerBuilt { offset, expected } => {
+            let target = [
+                coord[0] + offset[0],
+                coord[1] + offset[1],
+                coord[2] + offset[2],
+            ];
+            let is_built = provenance.is_some_and(|lock| lock.read().is_player_built(target));
+            is_built == *expected
+        }
     }
 }
 

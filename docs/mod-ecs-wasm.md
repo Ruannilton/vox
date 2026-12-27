@@ -203,3 +203,11 @@ flowchart TD
 
 
 * Adicionar cache AOT (`.cwasm`) em disco, zonas no **Tracy Profiler** e suíte de testes automatizados (incluindo mod de referência em Rust e em C).
+
+
+## Proveniência de blocos
+
+- Import `engine::voxel_get_provenance(x, y, z) -> u32`, com os bits `VOXEL_PROVENANCE_PLAYER_BUILT` (`1 << 0`), `VOXEL_PROVENANCE_STRUCTURE` (`1 << 1`) e `VOXEL_PROVENANCE_STRUCTURE_WEATHERING` (`1 << 2`); `0` é terreno natural.
+- SDK (`vox-mod-sdk`): `voxel_get_provenance`, `voxel_provenance`, `is_player_built`, `is_structure_voxel` e `is_protected_from_nature`.
+- Condição de regra `player_built` (`WorldCondition::PlayerBuilt`).
+- Mensagem `vox:voxel_edit_refused` (`VoxelEditRefusedMessage`) quando a worker recusa uma edição da natureza.
