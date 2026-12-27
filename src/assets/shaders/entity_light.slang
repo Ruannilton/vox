@@ -285,9 +285,7 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
 
     float2 viewport_size = float2(float(viewport_width), float(viewport_height));
     float center_depth = depth_image.Load(int3(pixel, 0));
-    ScreenReconstruction reconstruction = begin_screen_reconstruction(
-        pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
-    float3 center_position = reconstruction.center.xyz / reconstruction.center.w;
+    float3 center_position = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
     float3 center_color = read_from_radiance ? direct_radiance_image[pixel].rgb : direct_filtered_image[pixel].rgb;
     float  center_luma = entity_light_luminance(center_color);
 
@@ -313,7 +311,7 @@ void atrous_filter_direct(int2 pixel, int step_width, bool read_from_radiance) {
         }
 
         float tap_depth = depth_image.Load(int3(tap_pixel, 0));
-        float3 tap_position = reconstruct_axis_neighbor(reconstruction, tap_axis, tap_offset, tap_depth);
+        float3 tap_position = reconstruct_world_position(tap_pixel, tap_depth, viewport_size, rt_globals.inv_view_projection_matrix);
         float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
         float plane_distance = abs(dot(center_normal, tap_position - center_position));
         float plane_weight = exp(-plane_distance * 4.0);
