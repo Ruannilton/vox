@@ -78,6 +78,8 @@ vram/              um arquivo por buffer da placa de vídeo
 
 Cada arquivo é um **sujeito**, identificado por `tipo/nome`, como `player/player` ou `chunk/3_-1_7`. Quando um mob morre ou um chunk é descarregado, o arquivo registra a saída. Se o chunk voltar, continua no mesmo arquivo.
 
+Enquanto o jogo está aberto, os sujeitos do mesmo tipo dividem um arquivo (`chunks.vjl`, `vram.vjl`…), porque criar milhares de arquivos durante o jogo causava travadas de segundos. Ao fechar, o jogo os separa nas pastas acima, o que leva alguns segundos em gravações grandes. O `vox journal` lê as duas formas. Gravações da versão 1 do formato não são lidas.
+
 ### Campos
 
 | Sujeito | Campos principais |
@@ -105,6 +107,7 @@ vox journal <comando> <pasta|arquivo.vjl> [opções]
 | `text` | As mudanças de cada sujeito. Com `--output <pasta>`, um `.txt` por sujeito |
 | `timeline` | As mudanças de todos os sujeitos juntas, na ordem em que aconteceram |
 | `state --tick <n>` | O estado completo de cada sujeito no fim do tick `n` |
+| `separate` | Grava um `.vjl` por sujeito quando o jogo não fechou normalmente |
 
 | Opção | Efeito |
 | --- | --- |
@@ -214,7 +217,7 @@ vox journal timeline <pasta> --subject chunk/ --field fluid.mass --from-tick 120
 
 **A GPU recebeu a edição?** Compare o chunk com o slot dele. `record.slot` diz o número do slot e `slot_bytes` o tamanho de cada um; o conteúdo começa no byte `slot × slot_bytes` de `vram/occupancy_pool`, `vram/material_plane_pool` e `vram/chunk_headers`.
 
-**O jogo travou.** A gravação perde no máximo cerca de 250 ms. O conversor avisa que o arquivo está truncado e mostra tudo que veio antes.
+**O jogo travou.** A gravação perde no máximo cerca de 250 ms e fica agrupada por tipo. Para ter um arquivo por sujeito, use `vox journal separate <pasta>`. O conversor avisa que o arquivo está truncado e mostra tudo que veio antes.
 
 ## Limites
 

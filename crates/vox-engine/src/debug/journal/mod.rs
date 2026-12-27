@@ -152,6 +152,11 @@ pub fn finish() {
         return;
     };
     let summary = session.writer.finish();
+    if let Some(error) = &summary.separation_error {
+        tracing::warn!(
+            "Journal completo, mas sem um arquivo por sujeito ({error}); use `vox journal separate`"
+        );
+    }
     match summary.error {
         Some(error) => tracing::error!("Journal interrompido por erro de gravacao: {error}"),
         None => tracing::info!(

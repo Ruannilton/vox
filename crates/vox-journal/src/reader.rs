@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::format::{self, DataRecord, Decoder, FieldDefinition, Payload, Range, RecordMeta};
 use crate::model::{
@@ -12,6 +13,8 @@ use crate::model::{
 
 const READ_CHUNK_BYTES: usize = 16 * 1024;
 const RETAINED_BUFFER_BYTES: usize = 64 * 1024;
+const SUBJECT_HEADER_LIMIT_BYTES: usize = 64 * 1024;
+const TRUNCATED_FILE: &str = "arquivo truncado";
 const BLOCK_NAME_PREFIX: &str = "block_name.";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,8 +76,7 @@ pub struct ArrayRange {
 }
 
 pub struct JournalReader {
-    root: PathBuf,
-    files: Vec<(SubjectId, PathBuf)>,
+    recordings: Vec<SubjectRecording>,
     block_names: HashMap<u64, String>,
     warnings: RefCell<BTreeSet<String>>,
 }
@@ -94,16 +96,29 @@ pub(crate) struct SubjectSummary {
     pub(crate) bytes: u64,
 }
 
+pub(crate) struct SubjectRecording {
+    pub(crate) subject: SubjectId,
+    pub(crate) segments: Vec<Segment>,
+    path: Arc<Path>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Segment {
+    pub(crate) offset: u64,
+    pub(crate) length: u64,
+}
+
 struct SubjectStream {
     subject: SubjectId,
-    cursor: FileCursor,
+    cursor: RecordingCursor,
     replay: Replay,
     pending: Option<PendingRecord>,
 }
 
-struct FileCursor {
-    path: PathBuf,
-    position: u64,
+struct RecordingCursor {
+    label: String,
+    path: Arc<Path>,
+    segments: VecDeque<Segment>,
     buffer: Vec<u8>,
     consumed: usize,
     ended: bool,
@@ -125,52 +140,50 @@ struct PendingRecord {
 impl JournalReader {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
-        let mut paths = Vec::new();
-        let root = if fs::metadata(path)
+        let is_directory = fs::metadata(path)
             .map_err(|error| with_path(error, path))?
-            .is_dir()
-        {
-            collect_files(path, &mut paths)?;
-            path.to_path_buf()
+            .is_dir();
+        let paths = if is_directory {
+            journal_files(path)?
         } else {
-            paths.push(path.to_path_buf());
-            path.parent().map(Path::to_path_buf).unwrap_or_default()
+            vec![path.to_path_buf()]
         };
-        paths.sort();
         let mut reader = Self {
-            root,
-            files: Vec::new(),
+            recordings: Vec::new(),
             block_names: HashMap::new(),
             warnings: RefCell::new(BTreeSet::new()),
         };
         for file_path in paths {
-            match read_subject(&file_path) {
-                Ok(subject) => reader.files.push((subject, file_path)),
-                Err(error) => reader.warn(&file_path, &error.to_string()),
-            }
+            let recordings = reader.index_file(&file_path);
+            reader.recordings.extend(recordings);
         }
-        if reader.files.is_empty() {
+        if reader.recordings.is_empty() {
+            let details: String = reader
+                .warnings()
+                .iter()
+                .map(|warning| format!("\n  {warning}"))
+                .collect();
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("nenhum journal legível em {}", path.display()),
+                format!("nenhum journal legível em {}{details}", path.display()),
             ));
         }
         reader
-            .files
-            .sort_by(|(left, _), (right, _)| left.cmp(right));
-        reader.load_block_names()?;
+            .recordings
+            .sort_by(|left, right| left.subject.cmp(&right.subject));
+        reader.load_block_names(path)?;
         Ok(reader)
     }
 
     pub fn subjects(&self) -> Vec<SubjectId> {
-        self.files
+        self.recordings
             .iter()
-            .map(|(subject, _)| subject.clone())
+            .map(|recording| recording.subject.clone())
             .collect()
     }
 
     pub fn records(&self) -> RecordStream<'_> {
-        self.stream(0..self.files.len())
+        self.stream(0..self.recordings.len())
     }
 
     pub fn read_records(&self) -> io::Result<Vec<JournalRecord>> {
@@ -182,14 +195,13 @@ impl JournalReader {
         subject: &SubjectId,
         tick: u64,
     ) -> io::Result<Option<BTreeMap<String, JournalValue>>> {
-        let Some((_, path)) = self
-            .files
-            .iter()
-            .find(|(candidate, _)| candidate == subject)
+        let Ok(index) = self
+            .recordings
+            .binary_search_by(|recording| recording.subject.cmp(subject))
         else {
             return Ok(None);
         };
-        let mut cursor = FileCursor::new(path);
+        let mut cursor = RecordingCursor::new(&self.recordings[index]);
         let mut replay = Replay::default();
         while let Some(pending) = cursor.peek(&mut replay, self)? {
             if pending.meta.tick <= tick {
@@ -208,12 +220,8 @@ impl JournalReader {
         self.warnings.borrow().iter().cloned().collect()
     }
 
-    pub(crate) fn files(&self) -> &[(SubjectId, PathBuf)] {
-        &self.files
-    }
-
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
+    pub(crate) fn subject(&self, index: usize) -> &SubjectId {
+        &self.recordings[index].subject
     }
 
     pub(crate) fn stream(&self, indices: impl IntoIterator<Item = usize>) -> RecordStream<'_> {
@@ -224,12 +232,12 @@ impl JournalReader {
             failure: None,
         };
         for index in indices {
-            let Some((subject, path)) = self.files.get(index) else {
+            let Some(recording) = self.recordings.get(index) else {
                 continue;
             };
             stream.sources.push(SubjectStream {
-                subject: subject.clone(),
-                cursor: FileCursor::new(path),
+                subject: recording.subject.clone(),
+                cursor: RecordingCursor::new(recording),
                 replay: Replay::default(),
                 pending: None,
             });
@@ -245,11 +253,15 @@ impl JournalReader {
         to_tick: u64,
     ) -> io::Result<SubjectSummary> {
         let mut summary = SubjectSummary::default();
-        let Some((_, path)) = self.files.get(index) else {
+        let Some(recording) = self.recordings.get(index) else {
             return Ok(summary);
         };
-        summary.bytes = fs::metadata(path)?.len();
-        let mut cursor = FileCursor::new(path);
+        summary.bytes = recording
+            .segments
+            .iter()
+            .map(|segment| segment.length)
+            .sum();
+        let mut cursor = RecordingCursor::new(recording);
         let mut replay = Replay::default();
         while let Some(pending) = cursor.peek(&mut replay, self)? {
             let tick = pending.meta.tick;
@@ -263,30 +275,50 @@ impl JournalReader {
         Ok(summary)
     }
 
-    fn warn(&self, path: &Path, message: &str) {
+    fn warn(&self, label: &str, message: &str) {
         self.warnings
             .borrow_mut()
-            .insert(format!("{}: {message}", path.display()));
+            .insert(format!("{label}: {message}"));
     }
 
-    fn load_block_names(&mut self) -> io::Result<()> {
-        let mut session = self
-            .files
-            .iter()
-            .find(|(subject, _)| subject.kind == SubjectKind::Session)
-            .map(|(_, path)| path.clone());
-        if session.is_none() {
-            session = self
-                .root
-                .ancestors()
-                .take(2)
-                .map(|folder| folder.join(format!("session.{}", format::EXTENSION)))
-                .find(|path| path.is_file());
+    fn index_file(&self, path: &Path) -> Vec<SubjectRecording> {
+        let mut recordings = Vec::new();
+        if let Err(error) = index_segments(path, &mut recordings) {
+            self.warn(&path.display().to_string(), &error.to_string());
         }
-        let Some(path) = session else {
+        recordings
+    }
+
+    fn load_block_names(&mut self, path: &Path) -> io::Result<()> {
+        let is_session =
+            |recording: &SubjectRecording| recording.subject.kind == SubjectKind::Session;
+        let session_file = path
+            .ancestors()
+            .skip(1)
+            .take(2)
+            .map(|folder| {
+                folder.join(format!(
+                    "{}.{}",
+                    SubjectKind::Session.group(),
+                    format::EXTENSION
+                ))
+            })
+            .find(|candidate| candidate.is_file());
+        let separate = match session_file {
+            Some(session_file) if !self.recordings.iter().any(is_session) => {
+                self.index_file(&session_file)
+            }
+            _ => Vec::new(),
+        };
+        let Some(session) = self
+            .recordings
+            .iter()
+            .chain(&separate)
+            .find(|recording| is_session(recording))
+        else {
             return Ok(());
         };
-        let mut cursor = FileCursor::new(&path);
+        let mut cursor = RecordingCursor::new(session);
         let mut replay = Replay::default();
         while let Some(pending) = cursor.peek(&mut replay, self)? {
             cursor.apply(&pending, &mut replay, false, self);
@@ -358,11 +390,12 @@ impl Iterator for RecordStream<'_> {
     }
 }
 
-impl FileCursor {
-    fn new(path: &Path) -> Self {
+impl RecordingCursor {
+    fn new(recording: &SubjectRecording) -> Self {
         Self {
-            path: path.to_path_buf(),
-            position: 0,
+            label: format!("{} ({})", recording.path.display(), recording.subject),
+            path: Arc::clone(&recording.path),
+            segments: recording.segments.iter().copied().collect(),
             buffer: Vec::new(),
             consumed: 0,
             ended: false,
@@ -382,34 +415,28 @@ impl FileCursor {
         if self.buffer.capacity() > RETAINED_BUFFER_BYTES && wanted <= RETAINED_BUFFER_BYTES {
             self.buffer.shrink_to(RETAINED_BUFFER_BYTES);
         }
+        if self.segments.is_empty() {
+            return Ok(false);
+        }
         let mut file = File::open(&self.path).map_err(|error| with_path(error, &self.path))?;
-        let length = file.metadata()?.len();
-        let remaining = length.saturating_sub(self.position);
-        let missing = (wanted - self.buffer.len()) as u64;
-        let amount = missing.max(READ_CHUNK_BYTES as u64).min(remaining);
-        file.seek(SeekFrom::Start(self.position))?;
-        file.take(amount).read_to_end(&mut self.buffer)?;
-        self.position += amount;
-        Ok(self.buffer.len() >= wanted)
-    }
-
-    fn skip_header(&mut self) -> io::Result<()> {
-        let mut wanted = format::MAGIC.len() + 6;
-        loop {
-            let complete = self.fill(wanted)?;
-            let mut decoder = Decoder::new(self.available());
-            match format::read_header(&mut decoder) {
-                Ok(subject) => {
-                    let mut header = Vec::new();
-                    format::put_header(&mut header, &subject);
-                    self.consumed += header.len();
-                    return Ok(());
-                }
-                Err(error) if !complete => return Err(error),
-                Err(error) if wanted > RETAINED_BUFFER_BYTES => return Err(error),
-                Err(_) => wanted += 1,
+        while self.buffer.len() < wanted {
+            let Some(segment) = self.segments.front_mut() else {
+                return Ok(false);
+            };
+            let missing = (wanted - self.buffer.len()) as u64;
+            let amount = missing.max(READ_CHUNK_BYTES as u64).min(segment.length);
+            file.seek(SeekFrom::Start(segment.offset))?;
+            if (file.by_ref().take(amount).read_to_end(&mut self.buffer)? as u64) < amount {
+                self.segments.clear();
+                break;
+            }
+            segment.offset += amount;
+            segment.length -= amount;
+            if segment.length == 0 {
+                self.segments.pop_front();
             }
         }
+        Ok(self.buffer.len() >= wanted)
     }
 
     fn peek(
@@ -420,9 +447,6 @@ impl FileCursor {
         if self.ended {
             return Ok(None);
         }
-        if self.position == 0 {
-            self.skip_header()?;
-        }
         loop {
             match self.next_record(replay) {
                 Ok(Some(Some(pending))) => return Ok(Some(pending)),
@@ -430,7 +454,7 @@ impl FileCursor {
                 Ok(None) => break,
                 Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                     reader.warn(
-                        &self.path,
+                        &self.label,
                         &format!("leitura interrompida no último registro íntegro ({error})"),
                     );
                     break;
@@ -447,13 +471,13 @@ impl FileCursor {
             if self.available().is_empty() {
                 return Ok(None);
             }
-            return Err(format::invalid_data("arquivo truncado"));
+            return Err(format::invalid_data(TRUNCATED_FILE));
         }
         let Some(length) = format::record_length(self.available()) else {
             return Err(format::invalid_data("tamanho de registro inválido"));
         };
         if !self.fill(length)? {
-            return Err(format::invalid_data("arquivo truncado"));
+            return Err(format::invalid_data(TRUNCATED_FILE));
         }
         let (record_type, body) = format::split_record(&self.available()[..length])?;
         if record_type == format::RECORD_DEFINITION {
@@ -483,7 +507,7 @@ impl FileCursor {
         match decoded {
             Ok(record) => Some(replay.apply(record, capture)),
             Err(error) => {
-                reader.warn(&self.path, &format!("registro ignorado ({error})"));
+                reader.warn(&self.label, &format!("registro ignorado ({error})"));
                 None
             }
         }
@@ -554,27 +578,95 @@ impl Replay {
     }
 }
 
-fn collect_files(folder: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+fn journal_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let mut separated_folders = Vec::new();
     for entry in fs::read_dir(folder).map_err(|error| with_path(error, folder))? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_files(&path, files)?;
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            separated_folders.push(path);
         } else if path
             .extension()
             .is_some_and(|extension| extension == format::EXTENSION)
         {
-            files.push(path);
+            paths.push(path);
         }
+    }
+    for separated in separated_folders {
+        if !paths.contains(&separated.with_extension(format::EXTENSION)) {
+            paths.extend(journal_files(&separated)?);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+pub(crate) fn index_segments(
+    path: &Path,
+    recordings: &mut Vec<SubjectRecording>,
+) -> io::Result<()> {
+    let file = File::open(path)?;
+    let path: Arc<Path> = Arc::from(path);
+    let total_length = file.metadata()?.len();
+    let mut input = BufReader::new(file);
+    let mut file_header = [0; format::FILE_HEADER_BYTES];
+    read_whole(&mut input, &mut file_header)?;
+    format::read_file_header(&mut Decoder::new(&file_header))?;
+    let mut positions: HashMap<u32, usize> = HashMap::new();
+    let mut offset = format::FILE_HEADER_BYTES as u64;
+    while offset < total_length {
+        let mut header_bytes = [0; format::SEGMENT_HEADER_BYTES];
+        read_whole(&mut input, &mut header_bytes)?;
+        let header = format::read_segment_header(&header_bytes)?;
+        offset += format::SEGMENT_HEADER_BYTES as u64;
+        let end = offset + u64::from(header.length);
+        let mut segment = Segment {
+            offset,
+            length: end.min(total_length) - offset,
+        };
+        let mut read = 0;
+        let position = match positions.get(&header.subject_number) {
+            Some(position) => *position,
+            None => {
+                let mut start =
+                    vec![0; segment.length.min(SUBJECT_HEADER_LIMIT_BYTES as u64) as usize];
+                read_whole(&mut input, &mut start)?;
+                read = start.len() as u64;
+                let mut decoder = Decoder::new(&start);
+                let subject = format::read_subject(&mut decoder)?;
+                let consumed = (start.len() - decoder.remaining()) as u64;
+                segment.offset += consumed;
+                segment.length -= consumed;
+                recordings.push(SubjectRecording {
+                    subject,
+                    path: Arc::clone(&path),
+                    segments: Vec::new(),
+                });
+                positions.insert(header.subject_number, recordings.len() - 1);
+                recordings.len() - 1
+            }
+        };
+        if segment.length > 0 {
+            recordings[position].segments.push(segment);
+        }
+        if end > total_length {
+            return Err(format::invalid_data(TRUNCATED_FILE));
+        }
+        input.seek_relative((u64::from(header.length) - read) as i64)?;
+        offset = end;
     }
     Ok(())
 }
 
-fn read_subject(path: &Path) -> io::Result<SubjectId> {
-    let mut header = Vec::new();
-    File::open(path)?
-        .take(RETAINED_BUFFER_BYTES as u64)
-        .read_to_end(&mut header)?;
-    format::read_header(&mut Decoder::new(&header))
+fn read_whole(input: &mut impl Read, buffer: &mut [u8]) -> io::Result<()> {
+    input.read_exact(buffer).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            format::invalid_data(TRUNCATED_FILE)
+        } else {
+            error
+        }
+    })
 }
 
 fn with_path(error: io::Error, path: &Path) -> io::Error {

@@ -5,10 +5,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 ## Estado
 
 - **Responsável**: Claude
-- **Branch**: `claude/project-thread-bq2v0x`
-- **Atualizado em**: 2026-12-26
-- **Próximo passo**: nenhum; melhorias em `BLK-81`
+- **Branch**: `claude/project-thread-w6ssc8`
+- **Atualizado em**: 2026-12-27
+- **Próximo passo**: `JRN-13`: captura Tracy no PC com `--journal`
 - **Bloqueios e achados**:
+  - Causa das travadas (`BLK-81`): no PC, criar 12 mil arquivos leva 3,6 a 4,3 s e acrescentar neles 2,5 a 2,7 s por gravação; o mesmo volume (68 MiB) em um arquivo só leva 0,1 s. A codificação passa de 1,5 GB/s (medida na nuvem) e não é o gargalo das travadas.
   - Custo (replay padrão, dev, RTX 3050, capturas em `bin/debug/0.1.127/tracy/`): mediana de 3,4–3,6 ms sem o journal e 25,3 ms com ele, com travadas de até 8,5 s (`BLK-81`). Sem `--journal`, nenhuma zona `journal_*` aparece. Não houve captura da `main` anterior para comparar.
   - Conferido no PC (RTX 3050): 0 VUIDs com `--journal --validation --full-teardown`; a quebra na beira do lago aparece como entrada, pedido, bloco, água e VRAM.
   - `untracked_frees ram` saía de 1 a 3, também sem o journal: era a corrida em `TracingGlobalAllocator::realloc` (antigo `BLK-63`), corrigida aqui com teste que falhava antes. `vram` e `vram_blocks` já ficavam em 0.
@@ -80,3 +81,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Depende de**: `JRN-11`
   - **Escopo**: `AGENTS.md` (flags e comando), `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md`, `manual-tecnico.md`; captura Tracy com e sem `--journal`.
   - **Validação**: captura salva em `bin/debug/<version>/tracy/`.
+
+## Fase 5 — Travadas do gravador (`BLK-81`)
+
+- [ ] **JRN-13 — Gravar por tipo e separar por sujeito ao fechar**
+  - **Depende de**: `JRN-12`
+  - **Escopo**: `writer.rs`, `separate.rs`, `reader.rs`, `report.rs`, comando `vox journal separate`, zonas Tracy do gravador.
+  - **Validação**: `cargo test -p vox-journal`; no PC, replay padrão com `--journal` e captura Tracy, comparando a maior travada com os 8,5 s anteriores.
