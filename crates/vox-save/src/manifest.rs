@@ -32,6 +32,10 @@ pub struct SimulationState {
     pub elapsed_seconds: f64,
     pub mobs_seeded: bool,
     pub next_mob_phase: u16,
+    #[serde(default)]
+    pub world_time_ticks: Option<u64>,
+    #[serde(default)]
+    pub world_day_length_ticks: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -173,6 +177,8 @@ mod tests {
             elapsed_seconds: 1.5,
             mobs_seeded: true,
             next_mob_phase: 3,
+            world_time_ticks: Some(66_000),
+            world_day_length_ticks: Some(72_000),
         });
         manifest.player = Some(PlayerState {
             position: [1.0, 2.0, 3.0],
@@ -190,5 +196,14 @@ mod tests {
             serde_json::from_str::<WorldManifest>(&text).unwrap(),
             manifest
         );
+    }
+
+    #[test]
+    fn save_format_legacy_simulation_state_without_world_time() {
+        let legacy = r#"{"tick":12,"elapsed_seconds":0.2,"mobs_seeded":false,"next_mob_phase":0}"#;
+        let parsed: SimulationState = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.tick, 12);
+        assert_eq!(parsed.world_time_ticks, None);
+        assert_eq!(parsed.world_day_length_ticks, None);
     }
 }

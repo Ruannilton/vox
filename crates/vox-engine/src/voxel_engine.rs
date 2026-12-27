@@ -307,6 +307,7 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) quiet_regions: Mutex<Vec<RegionCoordinate>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
+    pub(crate) biome_probe_bridge: Arc<crate::biome_lookup::BiomeProbeBridge>,
     #[cfg(debug_assertions)]
     pub(crate) debug_port: Arc<crate::debug::state::WorldDebugPort>,
 }
@@ -375,6 +376,10 @@ pub struct VoxelEngine {
 impl VoxelEngine {
     pub fn fluid_bridge(&self) -> Arc<crate::voxel_fluid_worker::FluidBridge> {
         Arc::clone(&self.shared.fluid_bridge)
+    }
+
+    pub(crate) fn biome_probe_bridge(&self) -> Arc<crate::biome_lookup::BiomeProbeBridge> {
+        Arc::clone(&self.shared.biome_probe_bridge)
     }
 
     #[cfg(debug_assertions)]
@@ -446,6 +451,7 @@ impl VoxelEngine {
             quiet_regions: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
+            biome_probe_bridge: Arc::new(crate::biome_lookup::BiomeProbeBridge::new()),
             #[cfg(debug_assertions)]
             debug_port: Arc::new(crate::debug::state::WorldDebugPort::from_assets(assets)),
         });
@@ -527,6 +533,10 @@ impl VoxelEngine {
 
         let area_shared = Arc::clone(&shared);
         let large_areas = LargeAreaStream::spawn(move || worker_wake(&area_shared));
+        let biome_wake_shared = Arc::clone(&shared);
+        shared
+            .biome_probe_bridge
+            .set_wake_callback(Box::new(move || worker_wake(&biome_wake_shared)));
 
         let worker_state = WorkerState {
             config: config.clone(),

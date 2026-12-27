@@ -127,7 +127,7 @@ pub(crate) fn mob_utility_ai_system(
         .iter()
         .next()
         .map(|(entity, transform)| (entity, transform.position));
-    let day_fraction = world_clock.map_or(0.5, |world_clock| world_clock.day_fraction());
+    let day_fraction = world_clock.map_or(0.5, |world_clock| world_clock.day_fraction(clock.tick));
     let mirror = mirror_handle.0.read();
 
     for (
@@ -669,5 +669,63 @@ mod tests {
         );
         assert!(world.get::<MobLocomotion>(mob).unwrap().desired_velocity_xz[0] > 0.5);
         assert_eq!(world.get::<MobBrainOverride>(mob).unwrap().active, 0);
+    }
+
+    #[test]
+    fn killing_attack_feeds_the_hunter_and_frightens_a_survivor() {
+        let mut world = World::new();
+        world.insert_resource(SimulationClock::default());
+        let mut spawn = |position: Vec3, vitals: MobVitals| {
+            world
+                .spawn((
+                    MobSpeciesId(MOB_SPECIES_HERBIVORE_ID),
+                    Transform {
+                        position,
+                        ..Default::default()
+                    },
+                    vitals,
+                    MobLifecycle::default(),
+                    MobActionMemory::default(),
+                ))
+                .id()
+        };
+        let hunter = spawn(
+            Vec3::ZERO,
+            MobVitals {
+                hunger: 0.9,
+                ..Default::default()
+            },
+        );
+        let prey = spawn(
+            Vec3::X,
+            MobVitals {
+                health: 1.0,
+                ..Default::default()
+            },
+        );
+        let mut queue = MobAttackQueue::default();
+        let attack = MobAttack {
+            attacker: hunter,
+            target_entity_bits: prey.to_bits(),
+            damage: 0.6,
+            satiety_gain: 0.7,
+        };
+        queue.push(attack);
+        world.insert_resource(queue);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_attack_resolution_system);
+        schedule.run(&mut world);
+        assert!((world.get::<MobVitals>(prey).unwrap().health - 0.4).abs() < 1e-5);
+        assert_eq!(world.get::<MobVitals>(hunter).unwrap().hunger, 0.9);
+        assert!(world.get::<MobActionMemory>(prey).unwrap().is_frightened(1));
+
+        world.resource_mut::<MobAttackQueue>().push(attack);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<MobVitals>(prey).unwrap().health, 0.0);
+        assert!((world.get::<MobVitals>(hunter).unwrap().hunger - 0.2).abs() < 1e-5);
+        assert_eq!(
+            world.get::<MobLifecycle>(prey).unwrap().damage_author_bits,
+            hunter.to_bits()
+        );
     }
 }

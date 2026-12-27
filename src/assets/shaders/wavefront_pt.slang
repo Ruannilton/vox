@@ -605,8 +605,11 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     GiReservoir selected = curr_sample;
     float selected_p_hat = p_hat_curr;
     bool reduced = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u;
-    uint maximum_confidence = reduced ? GI_REDUCED_MAX_M : GI_RESTIR_MAX_M;
-    uint maximum_age = reduced ? GI_REDUCED_MAX_AGE : GI_RESTIR_MAX_AGE;
+    float sky_change_rate = saturate(light_globals.ambient_ground.w);
+    uint base_confidence = reduced ? GI_REDUCED_MAX_M : GI_RESTIR_MAX_M;
+    uint base_age = reduced ? min(GI_REDUCED_MAX_AGE, sky_change_rate > 0.0001 ? 60u : GI_REDUCED_MAX_AGE) : GI_RESTIR_MAX_AGE;
+    uint maximum_confidence = max(2u, uint(round(float(base_confidence) / (1.0 + sky_change_rate * 8.0))));
+    uint maximum_age = max(2u, uint(round(float(base_age) / (1.0 + sky_change_rate * 20.0))));
     bool has_new_sample = (curr_sample.hit_normal_flags & GI_FLAG_VALID) != 0u;
 
     bool history_valid = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_HISTORY_VALID) != 0u
@@ -666,6 +669,14 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                     if (abs(self_dist - prev_dist) <= GI_REL_DEPTH_TOLERANCE * max(self_dist, 1e-3)) {
                         uint prev_half_idx = uint(prev_pixel.x >> 1) + uint(prev_pixel.y) * half_width;
                         GiReservoir prev_res = prev_gi_reservoirs_ptr()[prev_half_idx];
+                        if (sky_change_rate > 0.01 && (prev_res.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u) {
+                            float3 sky_dir = normalize(float3(prev_res.hit_x, prev_res.hit_y, prev_res.hit_z));
+                            float3 live_sky = lerp(
+                                light_globals.sky_horizon.rgb,
+                                light_globals.sky_zenith.rgb,
+                                sky_dir.y * 0.5 + 0.5);
+                            prev_res.radiance_rgb9e5 = pack_rgb9e5(live_sky);
+                        }
                         float prev_weight_y;
                         uint prev_m;
                         uint prev_age;

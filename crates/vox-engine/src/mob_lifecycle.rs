@@ -600,3 +600,206 @@ fn nearest_partner(
         .min_by(|left, right| left.1.total_cmp(&right.1))
         .map(|(index, _)| index)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bevy_ecs::prelude::Schedule;
+    use parking_lot::RwLock;
+
+    use super::*;
+    use crate::mob::{MOB_SPECIES_HERBIVORE_ID, spawn_mob};
+    use crate::voxel_mirror::{MirrorManager, MirrorPageState};
+
+    const FLOOR_Y: usize = 4;
+
+    fn flat_mirror() -> MirrorManager {
+        let mut mirror = MirrorManager::new(4, 2);
+        let page_index = mirror.acquire_page([0, 0, 0]).unwrap();
+        let page = &mut mirror.pool[page_index];
+        page.state = MirrorPageState::Materialized;
+        for x in 0..32 {
+            for z in 0..32 {
+                page.solid[z | (x << 5)] |= 1u32 << FLOOR_Y;
+                page.ids[FLOOR_Y | (z << 5) | (x << 10)] = 1;
+            }
+        }
+        mirror
+    }
+
+    fn mob_world(max_per_area: usize) -> World {
+        let mut world = World::new();
+        let mut catalog = MobSpeciesCatalog::default();
+        let spec = catalog.species_mut(MOB_SPECIES_HERBIVORE_ID);
+        spec.lifecycle = Some(MobLifecycleSpec {
+            baby_scale: 0.5,
+            adult_after_seconds: 100.0,
+            max_age_seconds: 1000.0,
+        });
+        spec.reproduction = Some(MobReproductionSpec {
+            min_satiety: 0.6,
+            partner_radius: 8.0,
+            cooldown_seconds: 300.0,
+            litter_min: 2,
+            litter_max: 2,
+            max_per_area,
+            area_radius: 32.0,
+        });
+        world.insert_resource(catalog);
+        world.insert_resource(SimulationClock::default());
+        world.insert_resource(DynamicMessageBus::default());
+        world.insert_resource(VoxelReservationTable::default());
+        world.insert_resource(MobPathfinderQueue::default());
+        world.insert_resource(DormantEntityStore::default());
+        world.insert_resource(MobSpawnerState {
+            enabled: true,
+            max_active: 64,
+            next_phase: 0,
+            seeded_once: false,
+        });
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(flat_mirror()))));
+        world
+    }
+
+    fn spawn_at(world: &mut World, x: f32, z: f32, age_seconds: Option<f32>) -> Entity {
+        spawn_mob(
+            world,
+            MobSpawnRequest {
+                species_id: MOB_SPECIES_HERBIVORE_ID,
+                position: Vec3::new(x, FLOOR_Y as f32 + 1.55, z),
+                yaw_radians: 0.0,
+                vitals: MobVitals {
+                    hunger: 0.0,
+                    ..Default::default()
+                },
+                age_seconds,
+                mother: None,
+                cause: vox_mod_abi::MOB_SPAWN_CAUSE_NATURAL,
+            },
+        )
+        .unwrap()
+    }
+
+    fn messages<M: Pod>(world: &mut World, name: &str) -> Vec<M> {
+        let mut bus = world.resource_mut::<DynamicMessageBus>();
+        bus.rotate_frame();
+        let handle = bus.handle_by_name(name).unwrap();
+        bus.iter_current_for_handle(handle)
+            .into_iter()
+            .map(bytemuck::pod_read_unaligned)
+            .collect()
+    }
+
+    fn mob_count(world: &mut World) -> usize {
+        world.query::<&MobSpeciesId>().iter(world).count()
+    }
+
+    #[test]
+    fn mob_without_health_dies_once_and_reports_the_author() {
+        let mut world = mob_world(8);
+        let hunter = spawn_at(&mut world, 4.5, 4.5, None);
+        let prey = spawn_at(&mut world, 6.5, 4.5, None);
+        messages::<vox_mod_abi::MobDiedMessage>(&mut world, vox_mod_abi::MESSAGE_MOB_DIED);
+        let mut vitals = *world.get::<MobVitals>(prey).unwrap();
+        damage_mob(
+            &mut vitals,
+            world
+                .get_mut::<MobLifecycle>(prey)
+                .map(|lifecycle| lifecycle.into_inner()),
+            2.0,
+            vox_mod_abi::MOB_DEATH_CAUSE_PREDATION,
+            hunter.to_bits(),
+        );
+        world.entity_mut(prey).insert(vitals);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_death_system);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        let deaths =
+            messages::<vox_mod_abi::MobDiedMessage>(&mut world, vox_mod_abi::MESSAGE_MOB_DIED);
+        assert_eq!(deaths.len(), 1);
+        assert_eq!(deaths[0].entity_bits, prey.to_bits());
+        assert_eq!(deaths[0].author_entity_bits, hunter.to_bits());
+        assert_eq!(deaths[0].cause, vox_mod_abi::MOB_DEATH_CAUSE_PREDATION);
+        assert!(world.get_entity(prey).is_err());
+        assert!(world.get_entity(hunter).is_ok());
+    }
+
+    #[test]
+    fn baby_grows_keeps_its_feet_on_the_floor_and_dies_of_old_age() {
+        let mut world = mob_world(8);
+        let baby = spawn_at(&mut world, 4.5, 4.5, Some(0.0));
+        let feet = |world: &World| {
+            world.get::<Transform>(baby).unwrap().position.y
+                - world.get::<MobLocomotion>(baby).unwrap().half_extents[1]
+        };
+        let floor = feet(&world);
+        assert_eq!(world.get::<MobLifecycle>(baby).unwrap().scale, 0.5);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_growth_system);
+        let mut advance = |world: &mut World, seconds: f32| {
+            world.resource_mut::<SimulationClock>().tick += (seconds * TICKS_PER_SECOND) as u64;
+            schedule.run(world);
+        };
+        advance(&mut world, 50.0);
+        assert!((world.get::<MobLifecycle>(baby).unwrap().scale - 0.75).abs() < 0.01);
+        assert!((feet(&world) - floor).abs() < 1e-3);
+        advance(&mut world, 60.0);
+        let lifecycle = *world.get::<MobLifecycle>(baby).unwrap();
+        assert!(lifecycle.is_adult());
+        assert_eq!(lifecycle.scale, 1.0);
+        assert!((feet(&world) - floor).abs() < 1e-3);
+        advance(&mut world, 900.0);
+        assert_eq!(world.get::<MobVitals>(baby).unwrap().health, 0.0);
+        assert_eq!(
+            world.get::<MobLifecycle>(baby).unwrap().damage_cause,
+            vox_mod_abi::MOB_DEATH_CAUSE_AGE
+        );
+    }
+
+    #[test]
+    fn fed_pair_has_one_litter_and_waits_before_the_next() {
+        let mut world = mob_world(8);
+        let mother = spawn_at(&mut world, 14.5, 14.5, None);
+        spawn_at(&mut world, 17.5, 14.5, None);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_reproduction_system);
+        schedule.run(&mut world);
+        assert_eq!(mob_count(&mut world), 4);
+        schedule.run(&mut world);
+        assert_eq!(mob_count(&mut world), 4);
+        let babies = world
+            .query::<&MobLifecycle>()
+            .iter(&world)
+            .filter(|lifecycle| !lifecycle.is_adult())
+            .count();
+        assert_eq!(babies, 2);
+        assert!(world.get::<MobVitals>(mother).unwrap().hunger > 0.0);
+    }
+
+    #[test]
+    fn litter_respects_the_area_limit_hunger_and_distance() {
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_reproduction_system);
+
+        let mut crowded = mob_world(3);
+        spawn_at(&mut crowded, 14.5, 14.5, None);
+        spawn_at(&mut crowded, 17.5, 14.5, None);
+        schedule.run(&mut crowded);
+        assert_eq!(mob_count(&mut crowded), 3);
+
+        let mut distant = mob_world(8);
+        spawn_at(&mut distant, 4.5, 14.5, None);
+        spawn_at(&mut distant, 24.5, 14.5, None);
+        schedule.run(&mut distant);
+        assert_eq!(mob_count(&mut distant), 2);
+
+        let mut hungry = mob_world(8);
+        spawn_at(&mut hungry, 14.5, 14.5, None);
+        let partner = spawn_at(&mut hungry, 17.5, 14.5, None);
+        hungry.get_mut::<MobVitals>(partner).unwrap().hunger = 0.9;
+        schedule.run(&mut hungry);
+        assert_eq!(mob_count(&mut hungry), 2);
+    }
+}

@@ -5,13 +5,14 @@ use std::time::Instant;
 
 use thiserror::Error;
 use tracing::info;
+use vox_vpack::mob_spawn_rules::{MobSpawnCatalog, MobSpawnRules};
 use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
     PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
     STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC,
-    VpackBiomeProperties, VpackBlockRule,
+    VpackBlockRule,
     VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig,
     VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
 };
@@ -47,6 +48,7 @@ pub struct VoxelBiomes {
     pub globals: BiomeGlobals,
     pub biomes: Vec<BiomeDefinition>,
     pub layers: Vec<BiomeNoiseLayer>,
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +100,7 @@ pub struct VoxelAssets {
     pub(crate) wfc_areas: Vec<Option<Arc<WfcArea>>>,
     pub biome_structures: Vec<BiomeStructureEntry>,
     pub vegetation_rules: Arc<VegetationRules>,
+    pub mob_spawn_rules: Arc<MobSpawnRules>,
     pub wasm_modules: Vec<VpackWasmModule>,
     pub ecs_wasm_modules: Vec<VpackEcsWasmModule>,
     pub worldgen_modules: Vec<VpackWorldgenModule>,
@@ -107,7 +110,6 @@ pub struct VoxelAssets {
     pub compiled_noise_graphs: CompiledNoiseGraphs,
     pub can_use_cpu_worldgen_parity: bool,
     pub biomes: VoxelBiomes,
-    pub biome_properties: Vec<VpackBiomeProperties>,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
 }
@@ -214,11 +216,27 @@ impl VoxelAssets {
             &decoded.biome_generators,
         );
 
+        let mob_spawn_rules = MobSpawnRules::compile(
+            &decoded.mob_species,
+            &MobSpawnCatalog {
+                biome_names: &decoded.biome_names,
+                biome_count: decoded.biome_definitions.len(),
+                block_names: &decoded.block_names,
+                block_tags: &decoded.block_tags,
+            },
+        )
+        .map(Arc::new)
+        .map_err(|error| AssetsError::Validation {
+            path: target_path.clone(),
+            message: error.to_string(),
+        })?;
+
         let biomes = VoxelBiomes {
             loaded: true,
             globals: decoded.biome_globals,
             biomes: decoded.biome_definitions,
             layers: decoded.biome_noise_layers,
+            names: decoded.biome_names,
         };
 
         let mut block_prefabs_by_id: std::collections::HashMap<u32, Vec<VpackEntityPrefab>> =
@@ -299,6 +317,7 @@ impl VoxelAssets {
             wfc_areas,
             biome_structures: decoded.biome_structures,
             vegetation_rules,
+            mob_spawn_rules,
             wasm_modules: decoded.wasm_modules,
             ecs_wasm_modules: decoded.ecs_wasm_modules,
             worldgen_modules: decoded.worldgen_modules,
@@ -308,7 +327,6 @@ impl VoxelAssets {
             compiled_noise_graphs,
             can_use_cpu_worldgen_parity,
             biomes,
-            biome_properties: decoded.biome_properties,
             stats_load_ms,
             stats_file_bytes,
         };

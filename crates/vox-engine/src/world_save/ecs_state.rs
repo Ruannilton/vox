@@ -17,6 +17,7 @@ use crate::stateful_voxel::{
 };
 use crate::tick_schedule::SimulationClock;
 use crate::wasm_ecs_runtime::WasmFrameContext;
+use crate::world_clock::WorldClock;
 use crate::world_regions::RegionCoordinate;
 use crate::world_save::RestoredState;
 use crate::world_save::living::MAXIMUM_WORLD_COORDINATE;
@@ -90,6 +91,13 @@ pub(crate) fn capture_ecs_state(ecs: &mut EcsWorld, block_names: &[String]) -> O
         selected_mob,
     };
     let tick = ecs.world.resource::<SimulationClock>().tick;
+    let (world_time_ticks, world_day_length_ticks) = {
+        let world_clock = ecs.world.resource::<WorldClock>();
+        (
+            world_clock.saved_time_ticks(tick),
+            world_clock.day_length_ticks,
+        )
+    };
     let elapsed_seconds = ecs.world.resource::<WasmFrameContext>().elapsed_seconds;
     let spawner = ecs.world.resource::<MobSpawnerState>();
     let simulation = SimulationState {
@@ -97,6 +105,8 @@ pub(crate) fn capture_ecs_state(ecs: &mut EcsWorld, block_names: &[String]) -> O
         elapsed_seconds: finite_or_zero(elapsed_seconds),
         mobs_seeded: spawner.seeded_once && MOBS_ARE_PERSISTED,
         next_mob_phase: spawner.next_phase,
+        world_time_ticks: Some(world_time_ticks),
+        world_day_length_ticks: Some(world_day_length_ticks),
     };
     Some(EcsCapture {
         player: is_valid_pose(&player).then_some(player),
@@ -141,6 +151,21 @@ pub(crate) fn extract_region_records(world: &mut World, region: RegionCoordinate
 
 fn restore_simulation(ecs: &mut EcsWorld, simulation: SimulationState) {
     ecs.world.resource_mut::<SimulationClock>().tick = simulation.tick;
+    let day_fraction = {
+        let mut world_clock = ecs.world.resource_mut::<WorldClock>();
+        world_clock.restore_saved_time(
+            simulation.tick,
+            simulation.world_time_ticks,
+            simulation.world_day_length_ticks,
+        );
+        world_clock.day_fraction(simulation.tick)
+    };
+    if let Some(mut conditions) = ecs
+        .world
+        .get_resource_mut::<crate::world_conditions::WorldConditionCatalog>()
+    {
+        conditions.set_day_fraction(day_fraction);
+    }
     {
         let mut frame_context = ecs.world.resource_mut::<WasmFrameContext>();
         frame_context.tick = simulation.tick;

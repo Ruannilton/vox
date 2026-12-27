@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use bevy_ecs::prelude::{Commands, Query, Res, ResMut, Resource, With, Without};
 use glam::Vec3;
-use serde_json::Value;
+use vox_vpack::mob_spawn_rules::{MobSpawnLayer, MobSpawnRule, MobSpawnRules, MobSpawnSite};
 
 use crate::biome_lookup::BiomeLookup;
 use crate::ecs::{FluidHandle, PlayerTag, Transform};
@@ -11,11 +13,10 @@ use crate::mob::{
 };
 use crate::mob_lifecycle::MobDying;
 use crate::tick_schedule::SimulationClock;
-use crate::voxel_assets::VoxelAssets;
 use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_mirror::MirrorManager;
 use crate::wasm_ecs_runtime::{MirrorHandle, WasmFrameContext};
-use crate::world_clock::{WorldClock, is_inside_day_range};
+use crate::world_clock::WorldClock;
 
 pub(crate) const MOB_SPAWN_MIN_DISTANCE: f32 = 24.0;
 pub(crate) const MOB_SPAWN_MAX_DISTANCE: f32 = 96.0;
@@ -35,33 +36,8 @@ const WATER_DISTANCE_MAX: i32 = 32;
 const WATER_VERTICAL_RANGE: i32 = 3;
 const AI_PHASES: u64 = 6;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MobSpawnLayer {
-    Surface,
-    Cave,
-    Water,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MobSpawnRule {
-    pub(crate) species_id: u16,
-    pub(crate) layer: MobSpawnLayer,
-    pub(crate) biomes: Option<Vec<u16>>,
-    pub(crate) soil_block_ids: Option<Vec<u16>>,
-    pub(crate) altitude: [i32; 2],
-    pub(crate) water_distance: Option<[i32; 2]>,
-    pub(crate) time_of_day: Option<[f32; 2]>,
-    pub(crate) group_min: u32,
-    pub(crate) group_max: u32,
-    pub(crate) weight: u32,
-    pub(crate) max_per_area: usize,
-    pub(crate) area_radius: f32,
-}
-
 #[derive(Resource, Clone, Debug, Default)]
-pub(crate) struct MobSpawnCatalog {
-    rules: Vec<MobSpawnRule>,
-}
+pub(crate) struct MobSpawnCatalog(pub(crate) Arc<MobSpawnRules>);
 
 #[derive(Clone, Copy, Debug)]
 struct SpawnSite {
@@ -75,42 +51,6 @@ struct SpawnWorldView<'a> {
     fluid: Option<&'a FluidBridge>,
     day_fraction: f32,
     player_position: Vec3,
-}
-
-impl MobSpawnCatalog {
-    pub(crate) fn from_assets(
-        assets: &VoxelAssets,
-        catalog: &MobSpeciesCatalog,
-        biome_lookup: &BiomeLookup,
-    ) -> Self {
-        let mut rules = Vec::new();
-        for (species_index, species) in assets.mob_species.iter().enumerate() {
-            let Ok(root) = serde_json::from_str::<Value>(&species.json_source) else {
-                continue;
-            };
-            let Some(spec) = catalog.get(species_index as u16) else {
-                continue;
-            };
-            let entries = root
-                .get("spawn")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            for entry in entries {
-                match parse_spawn_rule(entry, spec, assets, biome_lookup) {
-                    Ok(rule) => rules.push(rule),
-                    Err(message) => {
-                        tracing::warn!("mob '{}': regra 'spawn' ignorada: {message}", spec.name);
-                    }
-                }
-            }
-        }
-        Self { rules }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.rules.is_empty()
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -129,7 +69,7 @@ pub(crate) fn mob_spawning_system(
     player_query: Query<&Transform, With<PlayerTag>>,
     mob_query: Query<(&MobSpeciesId, &Transform), Without<MobDying>>,
 ) {
-    if !spawner.enabled || spawn_catalog.is_empty() {
+    if !spawner.enabled || spawn_catalog.0.is_empty() {
         return;
     }
     let _zone = vox_tracy::zone_span("mob_spawning");
@@ -147,7 +87,7 @@ pub(crate) fn mob_spawning_system(
     let view = SpawnWorldView {
         mirror: &mirror,
         fluid: fluid_handle.as_deref().map(|handle| handle.0.as_ref()),
-        day_fraction: world_clock.day_fraction(),
+        day_fraction: world_clock.day_fraction(clock.tick),
         player_position: player.position,
     };
     let step_seed = hash_mix(
@@ -160,7 +100,7 @@ pub(crate) fn mob_spawning_system(
             continue;
         };
         let Some(rule) = choose_rule(
-            &spawn_catalog.rules,
+            &spawn_catalog.0,
             &species_catalog,
             &view,
             &mut biome_lookup,
@@ -317,8 +257,8 @@ fn pick_spawn_site(
     let world_x = (view.player_position.x + angle.cos() * distance).floor() as i32;
     let world_z = (view.player_position.z + angle.sin() * distance).floor() as i32;
     let terrain_height = biome_lookup
-        .column_at(world_x, world_z)
-        .map(|column| column.terrain_height);
+        .column_info(world_x, world_z)
+        .map(|column| column.height as i32);
     let layer_roll = seed >> 32 & 3;
     if layer_roll == 0 {
         return pick_cave_site(view, world_x, world_z, terrain_height, hash_mix(seed, 9));
@@ -390,73 +330,78 @@ fn pick_cave_site(
 }
 
 fn choose_rule<'a>(
-    rules: &'a [MobSpawnRule],
+    spawn_rules: &'a MobSpawnRules,
     species_catalog: &MobSpeciesCatalog,
     view: &SpawnWorldView<'_>,
     biome_lookup: &mut BiomeLookup,
     site: &SpawnSite,
     seed: u64,
 ) -> Option<&'a MobSpawnRule> {
-    let candidates: Vec<&MobSpawnRule> = rules
+    let biome_index = spawn_biome(biome_lookup, site)?;
+    let candidates: Vec<&MobSpawnRule> = spawn_rules
+        .rules_for_biome(biome_index)
         .iter()
-        .filter(|rule| {
-            rule_accepts_site(rule, view, biome_lookup, site)
+        .filter_map(|&rule_index| Some((rule_index, spawn_rules.rules.get(rule_index)?)))
+        .filter(|&(rule_index, rule)| {
+            rule.layer == site.layer
                 && species_catalog.get(rule.species_id).is_some_and(|spec| {
                     is_open_position(spec, view.mirror, view.fluid, site.feet_voxel)
                 })
+                && spawn_rules.matches_conditions(
+                    rule_index,
+                    &MobSpawnSite {
+                        layer: site.layer,
+                        biome_index,
+                        soil_block_id: site.soil_block_id,
+                        altitude: site.feet_voxel[1],
+                        water_distance: rule_water_distance(rule, view, site),
+                        day_fraction: Some(view.day_fraction),
+                    },
+                )
         })
+        .map(|(_, rule)| rule)
         .collect();
-    let total_weight: u64 = candidates.iter().map(|rule| u64::from(rule.weight)).sum();
-    if total_weight == 0 {
-        return None;
-    }
-    let mut roll = seed % total_weight;
-    candidates.into_iter().find(|rule| {
-        let weight = u64::from(rule.weight);
-        let is_chosen = roll < weight;
-        roll = roll.saturating_sub(weight);
-        is_chosen
-    })
+    choose_by_weight(&candidates, seed)
 }
 
-fn rule_accepts_site(
+fn choose_by_weight<'a>(candidates: &[&'a MobSpawnRule], seed: u64) -> Option<&'a MobSpawnRule> {
+    let total_weight: f32 = candidates.iter().map(|rule| rule.weight).sum();
+    let mut roll = (seed & 0xFF_FFFF) as f32 / 16_777_216.0 * total_weight;
+    candidates
+        .iter()
+        .find(|rule| {
+            roll -= rule.weight;
+            roll < 0.0
+        })
+        .or(candidates.last())
+        .copied()
+}
+
+fn spawn_biome(biome_lookup: &mut BiomeLookup, site: &SpawnSite) -> Option<u32> {
+    let [world_x, world_y, world_z] = site.feet_voxel;
+    let cave_biome = (site.layer == MobSpawnLayer::Cave)
+        .then(|| biome_lookup.cave_biome_at(world_x, world_y, world_z))
+        .flatten();
+    cave_biome.or_else(|| biome_lookup.biome_at(world_x, world_z))
+}
+
+fn rule_water_distance(
     rule: &MobSpawnRule,
     view: &SpawnWorldView<'_>,
-    biome_lookup: &mut BiomeLookup,
     site: &SpawnSite,
-) -> bool {
-    let [world_x, world_y, world_z] = site.feet_voxel;
-    if rule.layer != site.layer
-        || world_y < rule.altitude[0]
-        || world_y > rule.altitude[1]
-        || rule
-            .time_of_day
-            .is_some_and(|[from, to]| !is_inside_day_range(view.day_fraction, from, to))
-        || rule
-            .soil_block_ids
-            .as_ref()
-            .is_some_and(|soil| !soil.contains(&site.soil_block_id))
-    {
-        return false;
+) -> Option<f32> {
+    if !rule.requires_water_distance() {
+        return None;
     }
-    if let Some(biomes) = &rule.biomes {
-        let biome = match rule.layer {
-            MobSpawnLayer::Cave => biome_lookup.cave_biome_at(world_x, world_y, world_z),
-            MobSpawnLayer::Surface | MobSpawnLayer::Water => {
-                biome_lookup.biome_at(world_x, world_z)
-            }
-        };
-        if !biome.is_some_and(|biome| biomes.contains(&biome)) {
-            return false;
-        }
-    }
-    rule.water_distance.is_none_or(|[minimum, maximum]| {
-        view.fluid
-            .and_then(|fluid| nearest_water_distance(fluid, site.feet_voxel, maximum))
-            .map_or(minimum > 0 && maximum >= WATER_DISTANCE_MAX, |distance| {
-                distance >= minimum && distance <= maximum
-            })
-    })
+    let search_radius = rule
+        .water_distance_max
+        .or(rule.water_distance_min)
+        .unwrap_or(0.0)
+        .ceil() as i32;
+    Some(
+        nearest_water_distance(view.fluid?, site.feet_voxel, search_radius)
+            .map_or(f32::INFINITY, |distance| distance as f32),
+    )
 }
 
 fn nearest_water_distance(
@@ -498,110 +443,145 @@ fn voxel_center(voxel: [i32; 3]) -> Vec3 {
     )
 }
 
-fn parse_spawn_rule(
-    entry: &Value,
-    spec: &MobSpeciesSpec,
-    assets: &VoxelAssets,
-    biome_lookup: &BiomeLookup,
-) -> Result<MobSpawnRule, String> {
-    let layer = match entry.get("layer").and_then(Value::as_str) {
-        Some("surface") => MobSpawnLayer::Surface,
-        Some("cave") => MobSpawnLayer::Cave,
-        Some("water") => MobSpawnLayer::Water,
-        Some(other) => return Err(format!("camada '{other}' desconhecida")),
-        None if spec.habitat == MobHabitat::Water => MobSpawnLayer::Water,
-        None => MobSpawnLayer::Surface,
-    };
-    let namespace = spec.name.split(':').next().unwrap_or("core");
-    let qualify = |name: &str| {
-        if name.contains(':') {
-            name.to_owned()
-        } else {
-            format!("{namespace}:{name}")
-        }
-    };
-    let biomes = string_list(entry, "biomes")
-        .map(|names| {
-            names
-                .into_iter()
-                .map(|name| {
-                    biome_lookup
-                        .biome_index_by_name(&qualify(name))
-                        .ok_or_else(|| format!("bioma '{name}' não existe"))
-                })
-                .collect::<Result<Vec<u16>, String>>()
-        })
-        .transpose()?;
-    let soil_block_ids = string_list(entry, "soil")
-        .map(|names| {
-            let mut block_ids = Vec::new();
-            for name in names {
-                if let Some(tag) = name.strip_prefix('#') {
-                    block_ids.extend(assets.blocks_with_tag(tag));
-                    continue;
-                }
-                let block_name = qualify(name);
-                let block_id = assets
-                    .block_names
-                    .iter()
-                    .position(|candidate| *candidate == block_name)
-                    .ok_or_else(|| format!("bloco '{name}' não existe"))?;
-                block_ids.push(block_id as u16);
-            }
-            Ok::<Vec<u16>, String>(block_ids)
-        })
-        .transpose()?;
-    let integer = |group: &str, key: &str| {
-        entry
-            .get(group)
-            .and_then(|value| value.get(key))
-            .and_then(Value::as_f64)
-            .map(|value| value as i32)
-    };
-    let group_min = integer("group", "min").unwrap_or(1).max(1) as u32;
-    let group_max = integer("group", "max")
-        .map_or(group_min, |maximum| maximum.max(1) as u32)
-        .max(group_min);
-    let time_of_day = entry.get("time_of_day").map(|window| {
-        ["from", "to"].map(|key| {
-            window
-                .get(key)
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                .rem_euclid(1.0) as f32
-        })
-    });
-    let number = |key: &str, default: f64| entry.get(key).and_then(Value::as_f64).unwrap_or(default);
-    Ok(MobSpawnRule {
-        species_id: spec.id,
-        layer,
-        biomes,
-        soil_block_ids,
-        altitude: [
-            integer("altitude", "min").unwrap_or(i32::MIN),
-            integer("altitude", "max").unwrap_or(i32::MAX),
-        ],
-        water_distance: entry.get("water_distance").map(|_| {
-            [
-                integer("water_distance", "min").unwrap_or(0),
-                integer("water_distance", "max").unwrap_or(WATER_DISTANCE_MAX),
-            ]
-        }),
-        time_of_day,
-        group_min,
-        group_max,
-        weight: number("weight", 10.0).max(0.0) as u32,
-        max_per_area: number("max_per_area", 12.0).max(0.0) as usize,
-        area_radius: number("area_radius", 96.0).max(1.0) as f32,
-    })
-}
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
 
-fn string_list<'a>(entry: &'a Value, key: &str) -> Option<Vec<&'a str>> {
-    let names: Vec<&str> = entry
-        .get(key)?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    (!names.is_empty()).then_some(names)
+    use bevy_ecs::prelude::{Schedule, World};
+    use parking_lot::RwLock;
+
+    use super::*;
+    use crate::voxel_assets::VoxelAssets;
+    use crate::voxel_mirror::MirrorPageState;
+
+    const CHUNK_SPAN: i32 = 4;
+
+    fn rule(species_id: u16, weight: f32) -> MobSpawnRule {
+        MobSpawnRule {
+            species_id,
+            species_name: String::new(),
+            layer: MobSpawnLayer::Surface,
+            biomes: Vec::new(),
+            soil_blocks: Vec::new(),
+            altitude_min: None,
+            altitude_max: None,
+            water_distance_min: None,
+            water_distance_max: None,
+            time_of_day: None,
+            group_min: 1,
+            group_max: 1,
+            weight,
+            max_per_area: 8,
+            area_radius: 64.0,
+        }
+    }
+
+    #[test]
+    fn mob_spawning_chooses_species_in_proportion_to_the_weight() {
+        let common = rule(1, 9.0);
+        let rare = rule(2, 1.0);
+        let samples = 20_000;
+        let rare_count = (0..samples)
+            .filter(|&index| {
+                choose_by_weight(&[&common, &rare], hash_mix(7, index))
+                    .is_some_and(|chosen| chosen.species_id == 2)
+            })
+            .count();
+        let share = rare_count as f32 / samples as f32;
+        assert!((share - 0.1).abs() < 0.015, "share={share}");
+        assert!(choose_by_weight(&[], 3).is_none());
+    }
+
+    #[test]
+    fn mob_spawning_of_the_core_stays_on_the_ground_and_under_the_limits() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/game.vpack");
+        if !path.exists() {
+            return;
+        }
+        let assets = VoxelAssets::load(&path).expect("game.vpack");
+        let mut lookup = BiomeLookup::from_assets(&assets, None);
+        let grass_rules: Vec<&MobSpawnRule> = assets
+            .mob_spawn_rules
+            .rules
+            .iter()
+            .filter(|rule| rule.layer == MobSpawnLayer::Surface && !rule.soil_blocks.is_empty())
+            .collect();
+        let soil_block = grass_rules[0].soil_blocks[0];
+        let center = (0..400)
+            .map(|step| [step * 64, step * 37])
+            .find(|&[x, z]| {
+                lookup.column_info(x, z).is_some_and(|column| {
+                    column.height > 90 && grass_rules[0].biomes.contains(&column.biome_index)
+                })
+            })
+            .expect("bioma com regra");
+        let ground = lookup.column_info(center[0], center[1]).unwrap().height as i32;
+        let base = [
+            center[0].div_euclid(32),
+            ground.div_euclid(32),
+            center[1].div_euclid(32),
+        ];
+        let mut mirror = MirrorManager::new(512, 1);
+        for offset_x in -CHUNK_SPAN..=CHUNK_SPAN {
+            for offset_z in -CHUNK_SPAN..=CHUNK_SPAN {
+                for offset_y in -2..=1 {
+                    let coordinate = [base[0] + offset_x, base[1] + offset_y, base[2] + offset_z];
+                    let page_index = mirror.acquire_page(coordinate).expect("pagina");
+                    let page = &mut mirror.pool[page_index];
+                    page.state = MirrorPageState::Materialized;
+                    for y in 0..32 {
+                        if coordinate[1] * 32 + y > ground {
+                            continue;
+                        }
+                        for column in 0..1024usize {
+                            page.solid[column] |= 1u32 << y;
+                            page.ids[y as usize | (column << 5)] = soil_block;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut world = World::new();
+        world.insert_resource(MobSpeciesCatalog::from_assets(&assets));
+        world.insert_resource(MobSpawnCatalog(Arc::clone(&assets.mob_spawn_rules)));
+        world.insert_resource(lookup);
+        world.insert_resource(SimulationClock::default());
+        world.insert_resource(WorldClock::from_settings(20, Some(0.5), None, false));
+        world.insert_resource(DormantEntityStore::default());
+        world.insert_resource(MobSpawnerState {
+            enabled: true,
+            max_active: 24,
+            next_phase: 0,
+            seeded_once: false,
+        });
+        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
+        let player_position = Vec3::new(center[0] as f32, ground as f32 + 1.9, center[1] as f32);
+        world.spawn((
+            PlayerTag,
+            Transform {
+                position: player_position,
+                ..Default::default()
+            },
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(mob_spawning_system);
+        for _ in 0..600 {
+            world.resource_mut::<SimulationClock>().tick += 60;
+            schedule.run(&mut world);
+        }
+        let mobs: Vec<(u16, Vec3)> = world
+            .query::<(&MobSpeciesId, &Transform)>()
+            .iter(&world)
+            .map(|(species, transform)| (species.0, transform.position))
+            .collect();
+        assert!(!mobs.is_empty());
+        assert!(mobs.len() <= 24);
+        for (species_id, position) in &mobs {
+            assert!(position.y > ground as f32 + 1.0);
+            assert!(assets.mob_spawn_rules.rules.iter().any(|rule| {
+                rule.species_id == *species_id && rule.layer == MobSpawnLayer::Surface
+            }));
+        }
+    }
 }

@@ -5,7 +5,7 @@ use std::time::Instant;
 use parking_lot::Mutex;
 use vox_vpack::vegetation::{VegetationPlace, VegetationRules};
 
-use crate::biome_lookup::{BiomeColumn, BiomeLookup, cave_biome_for_depth};
+use crate::biome_lookup::{BiomeColumnSample, BiomeLookup};
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_mirror::{MirrorChunkPage, MirrorManager, MirrorPageState};
 use crate::voxel_multiblock::{MultiblockRegistry, prepare_large_areas};
@@ -38,7 +38,7 @@ struct ChunkSurroundings<'a> {
 }
 
 struct SurfaceSamples {
-    columns: Box<[BiomeColumn; HEIGHT_SAMPLES_PER_AXIS * HEIGHT_SAMPLES_PER_AXIS]>,
+    columns: Box<[BiomeColumnSample; HEIGHT_SAMPLES_PER_AXIS * HEIGHT_SAMPLES_PER_AXIS]>,
 }
 
 // cada palavra guarda uma coluna do chunk: bit y = celula (x, y, z)
@@ -132,15 +132,15 @@ impl ChunkSurroundings<'_> {
 
 impl SurfaceSamples {
     fn collect(biomes: &mut BiomeLookup, coordinate: ChunkCoordinate) -> Option<Self> {
-        let empty = BiomeColumn {
+        let empty = BiomeColumnSample {
             biome_index: 0,
-            terrain_height: 0,
+            height: 0,
         };
         let mut columns = Box::new([empty; HEIGHT_SAMPLES_PER_AXIS * HEIGHT_SAMPLES_PER_AXIS]);
         for (index, column) in columns.iter_mut().enumerate() {
             let sample_x = (index % HEIGHT_SAMPLES_PER_AXIS) as i32 * HEIGHT_SAMPLE_STEP;
             let sample_z = (index / HEIGHT_SAMPLES_PER_AXIS) as i32 * HEIGHT_SAMPLE_STEP;
-            *column = biomes.column_at(
+            *column = biomes.column_info(
                 coordinate[0] * CHUNK_SIZE + sample_x,
                 coordinate[2] * CHUNK_SIZE + sample_z,
             )?;
@@ -151,12 +151,12 @@ impl SurfaceSamples {
     fn highest(&self) -> i32 {
         self.columns
             .iter()
-            .map(|column| column.terrain_height)
+            .map(|column| column.height as i32)
             .max()
             .unwrap_or(i32::MIN)
     }
 
-    fn at(&self, local_x: usize, local_z: usize) -> BiomeColumn {
+    fn at(&self, local_x: usize, local_z: usize) -> BiomeColumnSample {
         let step = HEIGHT_SAMPLE_STEP as usize;
         let first = local_x / step + (local_z / step) * HEIGHT_SAMPLES_PER_AXIS;
         let lowest = [
@@ -166,12 +166,12 @@ impl SurfaceSamples {
             first + HEIGHT_SAMPLES_PER_AXIS + 1,
         ]
         .into_iter()
-        .map(|index| self.columns[index].terrain_height)
+        .map(|index| self.columns[index].height)
         .min()
-        .unwrap_or(i32::MIN);
-        BiomeColumn {
+        .unwrap_or(0);
+        BiomeColumnSample {
             biome_index: self.columns[first].biome_index,
-            terrain_height: lowest,
+            height: lowest,
         }
     }
 }
@@ -181,8 +181,10 @@ impl CaveLife {
         if !assets.vegetation_rules.has_cave_species() {
             return None;
         }
-        let biomes = BiomeLookup::from_assets(assets);
-        biomes.source()?;
+        let biomes = BiomeLookup::from_assets(assets, None);
+        if !biomes.has_cpu_worldgen() {
+            return None;
+        }
         let mut is_natural_block = vec![false; assets.block_names.len()];
         for biome in &assets.biomes.biomes {
             for block_id in [
@@ -290,7 +292,7 @@ impl CaveLife {
         for column in 0..COLUMNS_PER_CHUNK {
             let (local_x, local_z) = (column & 31, column >> 5);
             let surface = samples.at(local_x, local_z);
-            let covered = covered_cells(surface.terrain_height - CAVE_LIFE_MINIMUM_COVER, first_y);
+            let covered = covered_cells(surface.height as i32 - CAVE_LIFE_MINIMUM_COVER, first_y);
             if covered == 0 {
                 continue;
             }
@@ -324,7 +326,7 @@ impl CaveLife {
         world_edits: &WorldEditStore,
         coordinate: ChunkCoordinate,
         [local_x, local_z]: [i32; 2],
-        surface: BiomeColumn,
+        surface: BiomeColumnSample,
         faces: &ColumnFaces,
         edits: &mut Vec<u32>,
     ) {
@@ -337,12 +339,12 @@ impl CaveLife {
             ]
         };
         let cave_biome = |local_y: i32| {
-            let source = self.biomes.source()?;
-            cave_biome_for_depth(
-                &source,
-                surface.biome_index,
-                surface.terrain_height - origin[1] - local_y,
-            )
+            self.biomes
+                .cave_biome_for_depth(
+                    surface.biome_index,
+                    surface.height as i32 - origin[1] - local_y,
+                )
+                .map(|biome_index| biome_index as u16)
         };
         let is_natural_support = |support: [i32; 3]| {
             let block_id = surroundings.block_near(support);
@@ -570,13 +572,13 @@ mod tests {
             return;
         }
         let assets = VoxelAssets::load(&path).expect("game.vpack");
-        let mut lookup = BiomeLookup::from_assets(&assets);
+        let mut lookup = BiomeLookup::from_assets(&assets, None);
         let base = (0..64)
             .map(|step| [step * 8, 0, step * 5])
             .find_map(|column| {
                 let surface =
-                    lookup.column_at(column[0] * CHUNK_SIZE, column[2] * CHUNK_SIZE)?;
-                (surface.terrain_height > 150).then_some([column[0], 1, column[2]])
+                    lookup.column_info(column[0] * CHUNK_SIZE, column[2] * CHUNK_SIZE)?;
+                (surface.height as i32 > 150).then_some([column[0], 1, column[2]])
             })
             .expect("terreno alto");
         let results: Vec<_> = LOAD_ORDERS

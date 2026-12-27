@@ -1,6 +1,7 @@
+use vox_vpack::mob_spawn_rules::TimeOfDayRange;
+
 use crate::mob::{MOB_ACTION_SLEEP, MOB_STAGE_EXECUTING, MobBrainState, MobVitals};
 use crate::mob_components::MobNeeds;
-use crate::world_clock::is_inside_day_range;
 
 const SLEEP_RECOVERY_PER_SECOND: f32 = 0.05;
 const SLEEP_ENERGY_PER_SECOND: f32 = 0.05;
@@ -45,11 +46,11 @@ pub(crate) fn update_needs(
 
 pub(crate) fn is_sleep_time(needs: &MobNeeds, day_fraction: f32) -> bool {
     needs.needs_flags & vox_mod_abi::NEEDS_FLAG_SLEEP != 0
-        && is_inside_day_range(
-            day_fraction,
-            needs.sleep_start_day_fraction,
-            needs.sleep_end_day_fraction,
-        )
+        && TimeOfDayRange {
+            from: needs.sleep_start_day_fraction,
+            to: needs.sleep_end_day_fraction,
+        }
+        .contains(day_fraction)
 }
 
 #[cfg(test)]

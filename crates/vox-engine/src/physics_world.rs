@@ -570,17 +570,6 @@ impl VoxelColliderCache {
         self.entries.contains_key(&coord)
     }
 
-    #[cfg(test)]
-    pub(crate) fn insert_empty_chunk(&mut self, coord: ChunkCoordinate) {
-        self.entries.insert(
-            coord,
-            VoxelColliderEntry {
-                last_edit_seq: 0,
-                collider_handle: None,
-            },
-        );
-    }
-
     pub fn clear(&mut self, physics_world: &mut PhysicsWorld) {
         for entry in self.entries.values() {
             if let Some(handle) = entry.collider_handle {

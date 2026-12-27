@@ -846,6 +846,11 @@ impl MobSpeciesCatalog {
         &self.species
     }
 
+    #[cfg(test)]
+    pub(crate) fn species_mut(&mut self, species_id: u16) -> &mut MobSpeciesSpec {
+        &mut self.species[usize::from(species_id)]
+    }
+
     pub fn set_edible_blocks(&mut self, species_id: u16, edible: Vec<u16>, replacement: u32) {
         if let Some(spec) = self.species.get_mut(species_id as usize) {
             spec.edible_block_ids = edible;

@@ -71,6 +71,15 @@ const TEXTURE_FILTERS: &[SettingChoice] = &[
     choice("trilinear", "Suave"),
 ];
 
+const WORLD_FIXED_TIME_CHOICES: &[SettingChoice] = &[
+    choice("", "Ciclo ligado"),
+    choice("0.25", "Amanhecer (6h)"),
+    choice("0.375", "Manhã (9h)"),
+    choice("0.5", "Meio-dia (12h)"),
+    choice("0.75", "Entardecer (18h)"),
+    choice("0.0", "Meia-noite (0h)"),
+];
+
 const SETTING_CATALOG: &[SettingDescriptor] = &[
     basic(
         "lighting",
@@ -426,6 +435,20 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
         SettingGroup::World,
         integer(0, 60, 1),
     ),
+    basic(
+        "world",
+        "day_length_minutes",
+        "Duração do dia (minutos)",
+        SettingGroup::World,
+        integer(5, 120, 5),
+    ),
+    basic(
+        "world",
+        "fixed_time",
+        "Hora fixa do mundo",
+        SettingGroup::World,
+        SettingKind::Choice(WORLD_FIXED_TIME_CHOICES),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -610,6 +633,27 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         ("compute", "batches_in_flight") => SettingValue::Integer(configuration.batches_in_flight),
         ("sync", "frames_in_flight") => SettingValue::Integer(configuration.frames_in_flight),
         ("save", "autosave_minutes") => SettingValue::Integer(configuration.autosave_minutes),
+        ("world", "day_length_minutes") => {
+            SettingValue::Integer(configuration.world_day_length_minutes)
+        }
+        ("world", "fixed_time") => match configuration.world_fixed_time {
+            None => choice_value(""),
+            Some(value) => {
+                if (value - 0.0).abs() < 1e-4 {
+                    choice_value("0.0")
+                } else if (value - 0.25).abs() < 1e-4 {
+                    choice_value("0.25")
+                } else if (value - 0.375).abs() < 1e-4 {
+                    choice_value("0.375")
+                } else if (value - 0.5).abs() < 1e-4 {
+                    choice_value("0.5")
+                } else if (value - 0.75).abs() < 1e-4 {
+                    choice_value("0.75")
+                } else {
+                    SettingValue::Choice(value.to_string())
+                }
+            }
+        },
         _ => SettingValue::Choice(String::new()),
     }
 }

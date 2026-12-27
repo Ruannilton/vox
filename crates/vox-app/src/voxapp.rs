@@ -106,6 +106,8 @@ impl VoxApp {
         let cursor_capture_desired = config.cli.replay_path.is_none();
         let active_feature_signature = config.config.render_features.topology_signature();
         let active_streaming_signature = config.config.streaming_pool_signature();
+        let mut ecs = EcsWorld::new();
+        ecs.configure_world_clock(&config.config, &config.cli);
         Self {
             cli: config.cli,
             config: config.config,
@@ -117,7 +119,7 @@ impl VoxApp {
             _log_guard: config.log_guard,
             ui_hud: UiHudState::new(),
             engine_state: None,
-            ecs: EcsWorld::new(),
+            ecs,
             camera_chunk_tracker: CameraChunkTracker::default(),
             last_snapshot: WorldSnapshotMeta::default(),
             peak_loaded_chunks: 0,
@@ -1565,6 +1567,7 @@ impl VoxApp {
                 current_time_seconds,
                 engine_state.voxel_assets.biomes.globals.sea_level,
             ),
+            sky_state: self.ecs.current_sky_state(),
         };
 
         let recorded =

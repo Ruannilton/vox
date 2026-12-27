@@ -2,6 +2,7 @@ import common;
 import lighting;
 import rt;
 import lib.surface_cache_common;
+import lib.sky;
 import lib.distance_fog;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
@@ -835,12 +836,16 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     if (block_id == 0u) {
         FluidDefinition sky_fluid;
         bool camera_in_fluid = camera_fluid_definition(sky_fluid);
-        float3 sky_color = resolve_translucent_layers(pixel, SKY_BACKGROUND_LINEAR_COLOR);
+        float2 viewport_size = rt_globals.viewport_and_flags.xy;
+        float3 ray_point = reconstruct_world_position(pixel, SUBMERGED_RAY_DEPTH, viewport_size, rt_globals.inv_view_projection_matrix);
+        float3 ray_direction = normalize(ray_point - push_constants.camera_position);
+        float3 background_sky = evaluate_sky_full(ray_direction);
+        float3 sky_color = resolve_translucent_layers(pixel, background_sky);
         if (camera_in_fluid) {
             sky_color = absorb_through_fluid(sky_fluid, sky_color, submerged_sky_distance(pixel));
         }
         if (light_globals.counts.y == 0u) {
-            sky_color = aces_tonemap(sky_color);
+            sky_color = aces_tonemap(sky_color * sky_exposure_multiplier());
         }
         return float4(sky_color, 1.0);
     }
@@ -960,11 +965,14 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                 resolve_translucent_layers(pixel, final_color),
                 camera_distance);
         } else {
+            float3 view_ray = normalize(world_position - push_constants.camera_position);
+            float3 fog_color = evaluate_sky_atmosphere(view_ray);
             final_color = resolve_translucent_layers(
                 pixel,
-                lerp(final_color, SKY_BACKGROUND_LINEAR_COLOR, distance_fog_amount(camera_distance)));
+                lerp(final_color, fog_color, distance_fog_amount(camera_distance)));
         }
-        final_color = aces_tonemap(final_color);
+        float exposure = (COMPOSITE_SPEC_VARIANT == 0u) ? 1.0 : sky_exposure_multiplier();
+        final_color = aces_tonemap(final_color * exposure);
     }
 
     return float4(final_color, 1.0);

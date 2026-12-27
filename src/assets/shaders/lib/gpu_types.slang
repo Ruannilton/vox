@@ -591,4 +591,8 @@ struct LightGlobals {
     uint4  entity_grid_dims;
     uint4  viewport_and_frame;
     float4 distance_fog;
+    float4 celestial_sun_direction;
+    float4 celestial_moon_direction;
+    float4 sky_glow_color;
+    float4 ambient_ground;
 };

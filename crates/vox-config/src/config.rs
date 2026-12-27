@@ -36,6 +36,9 @@ const SUBVOXEL_HASH_CAPACITY: u64 = 65_536;
 
 pub const AUTOSAVE_MINUTES_DEFAULT: u32 = 5;
 pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
+pub const WORLD_DAY_LENGTH_MINUTES_DEFAULT: u32 = 20;
+pub const WORLD_DAY_LENGTH_MINUTES_MIN: u32 = 5;
+pub const WORLD_DAY_LENGTH_MINUTES_MAX: u32 = 120;
 
 const SURFACE_CACHE_PERSISTENT_ESTIMATE_BYTES: u64 = 26_738_688;
 
@@ -476,6 +479,8 @@ pub struct Config {
     pub subvoxel_render_radius: u32,
     pub subvoxel_exact_collider_rebuild_budget: u32,
     pub autosave_minutes: u32,
+    pub world_day_length_minutes: u32,
+    pub world_fixed_time: Option<f32>,
 }
 
 #[derive(Debug, Error)]
@@ -560,6 +565,8 @@ impl Default for Config {
             subvoxel_render_radius: SUBVOXEL_RENDER_RADIUS_DEFAULT,
             subvoxel_exact_collider_rebuild_budget: SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT,
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
+            world_day_length_minutes: WORLD_DAY_LENGTH_MINUTES_DEFAULT,
+            world_fixed_time: None,
         };
         configuration.requested_distances = configuration.current_distances();
         configuration
@@ -1147,6 +1154,47 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
             configuration.quality_selected_by_player = true;
         }
 
+        if section == "world" {
+            match key {
+                "day_length_minutes" => {
+                    configuration.world_day_length_minutes =
+                        parse_u32_value(value_raw, path, line_index, "[world] day_length_minutes")?;
+                }
+                "fixed_time" => {
+                    configuration.world_fixed_time = if value_raw.is_empty() {
+                        None
+                    } else {
+                        let parsed = value_raw.parse::<f32>().map_err(|_| {
+                            ConfigError::Invalid(format!(
+                                "{}:{}: valor malformado '{}' para '[world] fixed_time'",
+                                path,
+                                line_index + 1,
+                                value_raw
+                            ))
+                        })?;
+                        if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                            return Err(ConfigError::Invalid(format!(
+                                "{}:{}: '[world] fixed_time' = {} fora do intervalo valido 0.0..=1.0",
+                                path,
+                                line_index + 1,
+                                parsed
+                            )));
+                        }
+                        Some(if parsed == 1.0 { 0.0 } else { parsed })
+                    };
+                }
+                _ => {
+                    warn!(
+                        "{}:{}: chave desconhecida '[world] {}'; ignorada",
+                        path,
+                        line_index + 1,
+                        key
+                    );
+                }
+            }
+            continue;
+        }
+
         if section == "occlusion" {
             match key {
                 "hiz" => {
@@ -1471,6 +1519,24 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         return Err(ConfigError::Invalid(format!(
             "save.autosave_minutes = {} fora do intervalo valido 0..{}",
             configuration.autosave_minutes, AUTOSAVE_MINUTES_MAX
+        )));
+    }
+    if !(WORLD_DAY_LENGTH_MINUTES_MIN..=WORLD_DAY_LENGTH_MINUTES_MAX)
+        .contains(&configuration.world_day_length_minutes)
+    {
+        return Err(ConfigError::Invalid(format!(
+            "world.day_length_minutes = {} fora do intervalo valido {}..{}",
+            configuration.world_day_length_minutes,
+            WORLD_DAY_LENGTH_MINUTES_MIN,
+            WORLD_DAY_LENGTH_MINUTES_MAX
+        )));
+    }
+    if let Some(fixed_time) = configuration.world_fixed_time
+        && (!fixed_time.is_finite() || !(0.0..=1.0).contains(&fixed_time))
+    {
+        return Err(ConfigError::Invalid(format!(
+            "world.fixed_time = {} fora do intervalo valido 0.0..=1.0",
+            fixed_time
         )));
     }
     if configuration.frames_in_flight < 2 || configuration.frames_in_flight > MAX_FRAMES_IN_FLIGHT {
@@ -1817,6 +1883,7 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "fluids"
             | "subvoxels"
             | "save"
+            | "world"
     )
 }
 

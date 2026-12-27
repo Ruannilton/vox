@@ -216,6 +216,12 @@ pub const MESSAGE_MOB_GREW_UP: &str = "vox:mob_grew_up";
 pub const MESSAGE_MOB_DIED: &str = "vox:mob_died";
 pub const MESSAGE_MOB_ATTACKED: &str = "vox:mob_attacked";
 pub const MESSAGE_MOB_ALERTED: &str = "vox:mob_alerted";
+pub const MESSAGE_DAY_PHASE_CHANGED: &str = "vox:day_phase_changed";
+
+pub const DAY_PHASE_NIGHT: u8 = 0;
+pub const DAY_PHASE_DAWN: u8 = 1;
+pub const DAY_PHASE_DAY: u8 = 2;
+pub const DAY_PHASE_DUSK: u8 = 3;
 
 pub const COLUMN_ACCESS_READ: u32 = 0;
 pub const COLUMN_ACCESS_WRITE: u32 = 1;
@@ -362,6 +368,19 @@ pub struct VoxelCoordBatchEntry {
     pub z: i32,
     pub padding: i32,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct DayPhaseChangedMessage {
+    pub day_index: u64,
+    pub day_fraction: f32,
+    pub previous_phase: u8,
+    pub current_phase: u8,
+    pub reserved: u16,
+}
+
+const _: () = assert!(size_of::<DayPhaseChangedMessage>() == 16);
+const _: () = assert!(align_of::<DayPhaseChangedMessage>() == 8);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
