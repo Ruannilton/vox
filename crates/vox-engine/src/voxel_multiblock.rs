@@ -33,7 +33,8 @@ use crate::voxel_types::{
 };
 use crate::voxel_vegetation::{ChunkVegetation, VegetationStructure};
 use crate::wasm_runtime::{
-    DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime, WasmStructureHandler,
+    DEFAULT_WASM_GENERATE_FUEL, WasmInvocationContext, WasmModRuntime,
+    WasmStructureBindings, WasmStructureHandler,
 };
 use crate::world_conditions::WorldConditionCatalog;
 use crate::world_edits::{ChunkEdits, WorldEditStore};
@@ -198,6 +199,51 @@ impl MultiblockAssetsView {
         default_value
     }
 
+    fn wasm_bindings(&self) -> Vec<Arc<WasmStructureBindings>> {
+        let mut block_ids = HashMap::new();
+        for (block_id, block_name) in (0u16..).zip(&self.block_names) {
+            block_ids.insert(block_name.clone(), block_id);
+            if let Some((_, short_name)) = block_name.split_once(':') {
+                block_ids.entry(short_name.to_owned()).or_insert(block_id);
+            }
+        }
+        let block_ids = Arc::new(block_ids);
+        self.structure_definitions
+            .iter()
+            .map(|definition| {
+                let palette_start = definition.palette_offset as usize;
+                let palette_end = palette_start + definition.palette_count as usize;
+                let palette = self
+                    .structure_palette_entries
+                    .get(palette_start..palette_end)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| {
+                        let key = binding_key(&entry.key, entry.key_length)?;
+                        Some((key, entry.block_id as u16))
+                    })
+                    .collect();
+                let param_start = definition.param_offset as usize;
+                let param_end = param_start + definition.param_count as usize;
+                let params = self
+                    .structure_params
+                    .get(param_start..param_end)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|param| {
+                        Some((binding_key(&param.key, param.key_length)?, param.value))
+                    })
+                    .collect();
+                Arc::new(WasmStructureBindings {
+                    anchor_offset: definition.anchor_offset,
+                    palette,
+                    params,
+                    block_ids: Arc::clone(&block_ids),
+                })
+            })
+            .collect()
+    }
+
     fn structure_tier(&self, structure_index: u32) -> StructureTier {
         match self.structure_definitions.get(structure_index as usize) {
             Some(definition)
@@ -307,6 +353,18 @@ pub struct MultiblockHeader {
     pub occupancy_bits: Vec<u64>,
     pub local_blocks: HashMap<[i32; 3], u16>,
     pub intersecting_chunks: Vec<ChunkCoordinate>,
+}
+
+pub(crate) struct LargeAreaJob {
+    cell: StructureCell,
+    structure: SelectedStructure,
+    assets: Arc<MultiblockAssetsView>,
+    hydrology_tiles: Arc<HydroTileMap>,
+}
+
+pub(crate) struct LargeArea {
+    cell: StructureCell,
+    blueprint: CellBlueprint,
 }
 
 struct CellBlueprint {
@@ -519,6 +577,7 @@ pub struct MultiblockRegistry {
     handlers: Vec<StructureHandler>,
     handler_names: HashMap<String, StructureHandlerId>,
     wasm_runtime: Option<WasmModRuntime>,
+    wasm_bindings: Vec<Arc<WasmStructureBindings>>,
     bfs_queue: VecDeque<[i32; 3]>,
     bfs_visited: HashSet<[i32; 3]>,
     pub active_instance_count: i64,
@@ -549,21 +608,39 @@ pub(crate) fn prepare_large_areas(
     registry: &Mutex<MultiblockRegistry>,
     chunk_coords: &[ChunkCoordinate],
 ) {
-    let (assets, missing_areas) = {
-        let registry = registry.lock();
-        (
-            Arc::clone(&registry.assets),
-            registry.missing_large_areas(chunk_coords),
-        )
-    };
-    for (cell, structure) in missing_areas {
-        let blueprint = build_large_area_blueprint(&assets, structure);
-        registry.lock().insert_large_area(cell, blueprint);
+    let jobs = registry.lock().missing_large_areas(chunk_coords);
+    for job in jobs {
+        let area = job.build();
+        registry.lock().insert_large_area(area);
+    }
+}
+
+impl LargeAreaJob {
+    pub(crate) fn cell(&self) -> StructureCell {
+        self.cell
+    }
+
+    pub(crate) fn build(self) -> LargeArea {
+        LargeArea {
+            cell: self.cell,
+            blueprint: build_large_area_blueprint(
+                &self.assets,
+                &self.hydrology_tiles,
+                self.structure,
+            ),
+        }
+    }
+}
+
+impl LargeArea {
+    pub(crate) fn cell(&self) -> StructureCell {
+        self.cell
     }
 }
 
 impl MultiblockRegistry {
     pub fn new(assets: MultiblockAssetsView) -> Self {
+        let wasm_bindings = assets.wasm_bindings();
         Self {
             spawned_structures: BTreeMap::new(),
             spawned_by_chunk: HashMap::new(),
@@ -583,6 +660,7 @@ impl MultiblockRegistry {
             handlers: Vec::new(),
             handler_names: HashMap::new(),
             wasm_runtime: None,
+            wasm_bindings,
             bfs_queue: VecDeque::new(),
             bfs_visited: HashSet::new(),
             active_instance_count: 0,
@@ -1125,10 +1203,15 @@ impl MultiblockRegistry {
         missing
     }
 
-    fn missing_large_areas(
-        &self,
+    pub(crate) fn can_prepare_large_areas(&self) -> bool {
+        self.assets.can_use_cpu_worldgen_parity
+            && self.active_tiers.contains(&StructureTier::Large)
+    }
+
+    pub(crate) fn missing_large_areas(
+        &mut self,
         chunk_coords: &[ChunkCoordinate],
-    ) -> Vec<(StructureCell, SelectedStructure)> {
+    ) -> Vec<LargeAreaJob> {
         if !self.active_tiers.contains(&StructureTier::Large) {
             return Vec::new();
         }
@@ -1138,13 +1221,29 @@ impl MultiblockRegistry {
             .flat_map(|&coordinate| cells_reaching_chunk(coordinate, StructureTier::Large, margin))
             .filter(|cell| !self.cell_blueprints.contains_key(cell))
             .collect();
-        cells
-            .into_iter()
-            .filter_map(|cell| Some((cell, self.select_cell_structure(cell)?)))
-            .collect()
+        if cells.is_empty() {
+            return Vec::new();
+        }
+        let hydrology_tiles = Arc::new(self.assets.hydrology_tiles.read().clone());
+        let mut jobs = Vec::new();
+        for cell in cells {
+            match self.select_cell_structure(cell) {
+                Some(structure) => jobs.push(LargeAreaJob {
+                    cell,
+                    structure,
+                    assets: Arc::clone(&self.assets),
+                    hydrology_tiles: Arc::clone(&hydrology_tiles),
+                }),
+                None => {
+                    self.cell_blueprints.insert(cell, CellBlueprint::empty());
+                }
+            }
+        }
+        jobs
     }
 
-    fn insert_large_area(&mut self, cell: StructureCell, blueprint: CellBlueprint) {
+    pub(crate) fn insert_large_area(&mut self, area: LargeArea) {
+        let LargeArea { cell, blueprint } = area;
         if self.cell_blueprints.contains_key(&cell) {
             return;
         }
@@ -1793,9 +1892,13 @@ impl MultiblockRegistry {
         let selected = self.select_cell_structure(cell);
         if cell.tier == StructureTier::Large {
             let blueprint = selected.map_or_else(CellBlueprint::empty, |structure| {
-                build_large_area_blueprint(&self.assets, structure)
+                build_large_area_blueprint(
+                    &self.assets,
+                    &self.assets.hydrology_tiles.read(),
+                    structure,
+                )
             });
-            self.insert_large_area(cell, blueprint);
+            self.insert_large_area(LargeArea { cell, blueprint });
             return;
         }
         let blueprint = match selected {
@@ -1827,6 +1930,7 @@ impl MultiblockRegistry {
         } else if definition.kind == STRUCTURE_KIND_WFC {
             emit_wfc_voxels(
                 &self.assets,
+                &self.assets.hydrology_tiles.read(),
                 structure.definition_index,
                 structure.anchor,
                 structure.rotation_yaw,
@@ -1974,6 +2078,7 @@ impl MultiblockRegistry {
         } else if definition.is_some_and(|definition| definition.kind == STRUCTURE_KIND_WFC) {
             emit_wfc_voxels(
                 &self.assets,
+                &self.assets.hydrology_tiles.read(),
                 definition_index,
                 anchor,
                 rotation_yaw,
@@ -2020,52 +2125,15 @@ impl MultiblockRegistry {
         rotation_yaw: u32,
         instance_seed: u32,
     ) -> WasmInvocationContext {
-        let mut palette = HashMap::new();
-        let mut params = HashMap::new();
-        let mut block_ids = HashMap::new();
-        for (index, block_name) in self.assets.block_names.iter().enumerate() {
-            let block_id = index as u16;
-            block_ids.insert(block_name.clone(), block_id);
-            if let Some((_, short_name)) = block_name.split_once(':') {
-                block_ids.entry(short_name.to_owned()).or_insert(block_id);
-            }
-        }
-        let mut anchor_offset = [0; 3];
-        if let Some(&definition) = self
-            .assets
-            .structure_definitions
-            .get(definition_index as usize)
-        {
-            anchor_offset = definition.anchor_offset;
-            let palette_start = definition.palette_offset as usize;
-            let palette_end = palette_start + definition.palette_count as usize;
-            if palette_end <= self.assets.structure_palette_entries.len() {
-                for entry in &self.assets.structure_palette_entries[palette_start..palette_end] {
-                    let key_length = (entry.key_length as usize).min(entry.key.len());
-                    if let Ok(key) = std::str::from_utf8(&entry.key[..key_length]) {
-                        palette.insert(key.to_owned(), entry.block_id as u16);
-                    }
-                }
-            }
-            let param_start = definition.param_offset as usize;
-            let param_end = param_start + definition.param_count as usize;
-            if param_end <= self.assets.structure_params.len() {
-                for param in &self.assets.structure_params[param_start..param_end] {
-                    let key_length = (param.key_length as usize).min(param.key.len());
-                    if let Ok(key) = std::str::from_utf8(&param.key[..key_length]) {
-                        params.insert(key.to_owned(), param.value);
-                    }
-                }
-            }
-        }
         WasmInvocationContext {
+            bindings: self
+                .wasm_bindings
+                .get(definition_index as usize)
+                .cloned()
+                .unwrap_or_default(),
             anchor,
-            anchor_offset,
             rotation_yaw,
             instance_seed,
-            palette,
-            params,
-            block_ids,
         }
     }
 
@@ -2121,6 +2189,11 @@ impl MultiblockRegistry {
             }
         }
     }
+}
+
+fn binding_key(key: &[u8], key_length: u32) -> Option<String> {
+    let length = (key_length as usize).min(key.len());
+    std::str::from_utf8(&key[..length]).ok().map(str::to_owned)
 }
 
 fn emit_static_voxels(
@@ -2268,6 +2341,7 @@ fn column_tops(voxels: &[MultiblockVoxelEntry]) -> HashMap<[i32; 2], i32> {
 
 fn emit_wfc_voxels(
     assets: &MultiblockAssetsView,
+    hydrology_tiles: &HydroTileMap,
     definition_index: u32,
     anchor: [i32; 3],
     rotation_yaw: u32,
@@ -2289,7 +2363,7 @@ fn emit_wfc_voxels(
         instance_seed,
         |[world_x, world_z]| {
             if assets.can_use_cpu_worldgen_parity {
-                generated_ground_column(assets, world_x, world_z)
+                generated_ground_column(assets, hydrology_tiles, world_x, world_z)
             } else {
                 GroundColumn {
                     height: anchor[1],
@@ -2322,11 +2396,13 @@ fn emit_wfc_voxels(
 
 fn build_large_area_blueprint(
     assets: &MultiblockAssetsView,
+    hydrology_tiles: &HydroTileMap,
     structure: SelectedStructure,
 ) -> CellBlueprint {
     let mut emitted_voxels = Vec::new();
     emit_wfc_voxels(
         assets,
+        hydrology_tiles,
         structure.definition_index,
         structure.anchor,
         structure.rotation_yaw,
@@ -2358,10 +2434,10 @@ fn build_large_area_blueprint(
 
 fn generated_ground_column(
     assets: &MultiblockAssetsView,
+    hydrology_tiles: &HydroTileMap,
     world_x: i32,
     world_z: i32,
 ) -> GroundColumn {
-    let hydrology_tiles = assets.hydrology_tiles.read();
     let sample_tile = |sample_x: i32, sample_z: i32| {
         hydrology_tiles
             .get(&hydrology_region_coord(sample_x, sample_z))
@@ -2554,6 +2630,7 @@ fn evaluate_column_cpu(assets: &MultiblockAssetsView, world_x: i32, world_z: i32
 
 #[cfg(test)]
 mod tests {
+    use crate::voxel_large_areas::LargeAreaStream;
     use vox_vpack::{BiomeGlobals, STRUCTURE_EVENT_NONE};
 
     use super::*;
@@ -2801,6 +2878,7 @@ mod tests {
             let mut expected = Vec::new();
             emit_wfc_voxels(
                 &first.assets,
+                &HydroTileMap::new(),
                 0,
                 [anchor_x, height as i32, anchor_z],
                 0,
@@ -2852,6 +2930,40 @@ mod tests {
         let mut on_demand = MultiblockRegistry::new(large_area_assets(0));
         assert_eq!(
             stamp_chunks(&mut prepared.lock(), &chunks),
+            stamp_chunks(&mut on_demand, &chunks)
+        );
+    }
+
+    #[test]
+    fn areas_built_in_the_background_match_areas_built_on_demand() {
+        let chunks: Vec<ChunkCoordinate> = (-6..6)
+            .flat_map(|x| (0..3).flat_map(move |y| (-6..6).map(move |z| [x, y, z])))
+            .collect();
+        let mut assets = large_area_assets(0);
+        assets.can_use_cpu_worldgen_parity = true;
+        let streamed = Mutex::new(MultiblockRegistry::new(assets));
+        let (wake_sender, wake_receiver) = std::sync::mpsc::channel();
+        let mut stream = LargeAreaStream::spawn(move || {
+            let _ = wake_sender.send(());
+        });
+        while !chunks
+            .iter()
+            .fold(true, |is_ready, &chunk| {
+                stream.is_ready(&streamed, chunk) && is_ready
+            })
+        {
+            wake_receiver
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("area pronta");
+            stream.collect(&streamed);
+        }
+        assert!(streamed.lock().missing_large_areas(&chunks).is_empty());
+
+        let mut assets = large_area_assets(0);
+        assets.can_use_cpu_worldgen_parity = true;
+        let mut on_demand = MultiblockRegistry::new(assets);
+        assert_eq!(
+            stamp_chunks(&mut streamed.lock(), &chunks),
             stamp_chunks(&mut on_demand, &chunks)
         );
     }

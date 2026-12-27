@@ -101,7 +101,7 @@ impl VegetationManager {
         registry: &Mutex<MultiblockRegistry>,
         camera_chunk: ChunkCoordinate,
         generated_water: &GeneratedWater,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) {
         let _zone = vox_tracy::zone_span("vegetation_update");
         let center = [camera_chunk[0], camera_chunk[2]];
@@ -195,7 +195,7 @@ impl VegetationManager {
         &mut self,
         registry: &Mutex<MultiblockRegistry>,
         center: Tile,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        mut is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) -> Vec<Tile> {
         let _zone = vox_tracy::zone_span("vegetation_resolve");
         let start = Instant::now();
