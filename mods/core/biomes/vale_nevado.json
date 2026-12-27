@@ -1,0 +1,97 @@
+{
+  "name": "vale_nevado",
+  "climate": {
+    "temperature": -0.83,
+    "humidity": -0.4
+  },
+  "base_height": 156.2,
+  "ideal_height": 0.22,
+  "height_weight": 0.9,
+  "surface_block": "grama_nevada",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 5,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 2.8,
+      "frequency": 0.02,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.98,
+      "frequency": 0.06,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "cabana_do_lenhador_neve",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "estufa_neve",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "torre_de_vigia_neve",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "acampamento_neve",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "gruta_de_cristal",
+      "chance_per_mille": 200,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      0.78,
+      0.95,
+      1.05
+    ],
+    "foliage": [
+      0.78,
+      0.95,
+      1
+    ],
+    "water": [
+      0.88,
+      1.02,
+      1.08
+    ],
+    "sky": [
+      1.08,
+      1.03,
+      1
+    ],
+    "fog": {
+      "color": [
+        0.8,
+        0.87,
+        0.95
+      ],
+      "density": 0.009,
+      "base": 156,
+      "height": 16
+    }
+  },
+  "particles": []
+}

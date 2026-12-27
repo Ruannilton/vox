@@ -1,0 +1,13 @@
+{
+  "name": "canteiro",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "canteiro",
+    "sides": "terra_fertil",
+    "bottom": "terra_fertil"
+  },
+  "tags": [
+    "soil",
+    "fertile_soil"
+  ]
+}

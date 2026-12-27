@@ -1,0 +1,10 @@
+{
+  "name": "folhas_macieira",
+  "mesh": "builtin:cube",
+  "texture": "folhas_macieira",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves"
+  ]
+}

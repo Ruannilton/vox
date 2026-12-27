@@ -1,0 +1,30 @@
+{
+  "name": "cogumelo_gigante_luminoso",
+  "structure": "cogumelo_gigante_luminoso",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "floresta_de_cogumelos",
+    "clareira_das_fadas"
+  ],
+  "density": 0.0012,
+  "spacing": 16,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 14
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

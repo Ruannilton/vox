@@ -1,0 +1,140 @@
+{
+  "name": "bosque_de_betulas",
+  "climate": {
+    "temperature": -0.04,
+    "humidity": 0.09
+  },
+  "base_height": 143.4,
+  "ideal_height": 0.12,
+  "height_weight": 0.8,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 2.6,
+      "frequency": 0.02,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.91,
+      "frequency": 0.06,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "cabana_do_lenhador_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "estufa_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_na_arvore_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "ponte_de_pedra_floresta",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "arvore_oca_floresta",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "colmeia_silvestre_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "santuario_da_floresta_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_do_prado",
+      "chance_per_mille": 140,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_da_copa",
+      "chance_per_mille": 120,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "masmorra",
+      "chance_per_mille": 120,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.05,
+      1.08,
+      0.82
+    ],
+    "foliage": [
+      1.08,
+      1.08,
+      0.8
+    ],
+    "water": [
+      1,
+      1,
+      1
+    ],
+    "sky": [
+      1,
+      1,
+      1
+    ],
+    "fog": {
+      "color": [
+        0.76,
+        0.8,
+        0.74
+      ],
+      "density": 0.007,
+      "base": 143,
+      "height": 10
+    }
+  },
+  "particles": [
+    {
+      "effect": "polen",
+      "density": 0.18,
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    },
+    {
+      "effect": "folhas",
+      "density": 0.1
+    }
+  ]
+}

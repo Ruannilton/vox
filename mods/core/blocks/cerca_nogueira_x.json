@@ -1,0 +1,12 @@
+{
+  "name": "cerca_nogueira_x",
+  "mesh": "meshes/cerca_x.json",
+  "texture": "tabuas_nogueira",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

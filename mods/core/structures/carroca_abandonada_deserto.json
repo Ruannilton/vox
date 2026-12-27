@@ -1,0 +1,88 @@
+{
+  "name": "carroca_abandonada_deserto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    4,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:camundongo",
+      "mean_interval_seconds": 160.0,
+      "max_nearby": 2
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "acacia_log",
+    "B": "barril",
+    "C": "cerca_mel_x",
+    "D": "cesto_de_frutas",
+    "E": "hera",
+    "F": "poste_mel",
+    "G": "sand",
+    "H": "tabuas_mel",
+    "I": "trilha_batida",
+    "J": "vaso"
+  },
+  "layers_y": [
+    [
+      "GGGGGGGGG",
+      "GGGGGGGGG",
+      "IIIIIIIII",
+      "IIIIIIIII",
+      "IIIIIIIII",
+      "GGGGGGGGG",
+      "GGGGGGGGG",
+      "GGGGGGGGG"
+    ],
+    [
+      "....D....",
+      "..A...A..",
+      ".E.......",
+      ".........",
+      "CCF...F..",
+      ".......E.",
+      "..A...A..",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "..HHHHH..",
+      "..HHHHH..",
+      "..HHHHH..",
+      "..HHHHH..",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "..CC.CC..",
+      "...B.J...",
+      "...B.D...",
+      "..CCCCC..",
+      ".........",
+      "........."
+    ]
+  ]
+}

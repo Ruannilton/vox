@@ -1,0 +1,21 @@
+{
+  "name": "salvia_do_deserto",
+  "block": "salvia_do_deserto",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "deserto_florido",
+    "savana_dourada"
+  ],
+  "density": 0.06,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#sand",
+    "#soil"
+  ]
+}

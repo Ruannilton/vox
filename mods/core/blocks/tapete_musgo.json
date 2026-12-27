@@ -1,0 +1,12 @@
+{
+  "name": "tapete_musgo",
+  "mesh": "meshes/tapete.json",
+  "texture": "tecido_musgo",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

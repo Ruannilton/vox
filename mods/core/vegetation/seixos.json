@@ -1,0 +1,23 @@
+{
+  "name": "seixos",
+  "block": "seixos",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "serra_musgosa",
+    "praia_das_conchas",
+    "charneca_de_lavanda",
+    "savana_dourada"
+  ],
+  "density": 0.03,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil",
+    "#sand"
+  ]
+}

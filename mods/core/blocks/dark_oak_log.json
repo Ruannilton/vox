@@ -5,5 +5,8 @@
     "top": "dark_oak_log_top",
     "sides": "dark_oak_log",
     "bottom": "dark_oak_log_top"
-  }
+  },
+  "tags": [
+    "log"
+  ]
 }

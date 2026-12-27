@@ -1,0 +1,12 @@
+{
+  "name": "pilar_betula",
+  "mesh": "meshes/pilar.json",
+  "texture": "tabuas_betula",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

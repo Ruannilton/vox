@@ -1,0 +1,68 @@
+{
+  "name": "salvia_do_deserto",
+  "mesh": "builtin:cross",
+  "texture": "plants/salvia_do_deserto",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "shrub",
+    "nectar"
+  ],
+  "placement_rules": {
+    "any": [
+      {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "soil"
+      },
+      {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "sand"
+      }
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "any": [
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "tag": "soil"
+        },
+        {
+          "block_at_offset": [
+            0,
+            -1,
+            0
+          ],
+          "tag": "sand"
+        }
+      ]
+    },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:block_spread",
+      "radius": 3,
+      "max_neighbors_in_radius": 4,
+      "mean_interval_seconds": 900.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 14400.0
+    }
+  ]
+}

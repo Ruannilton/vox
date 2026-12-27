@@ -23,7 +23,7 @@ Mod `core` 2.0.0 com biomas variados, plantas com ciclo de vida, animais que int
 ## 3. Contratos e Arquitetura
 
 - **Geradores**: `tools/core_content/` (Python e Pillow) desenha as texturas e escreve os JSON de `mods/core`. Os arquivos gerados são versionados e continuam editáveis no Mod Studio. `python tools/core_content/generate.py` refaz tudo; é determinístico.
-- **Blocos direcionais**: uma variante por direção (`_north`, `_south`, `_east`, `_west`), porque a engine não gira blocos. Estruturas com esses blocos usam `random_yaw: false`.
+- **Blocos direcionais**: uma variante por direção (`_norte`, `_sul`, `_leste`, `_oeste`), porque a engine não gira blocos. Estruturas com esses blocos usam `random_yaw: false`.
 - **Tags de bloco**: `soil, fertile_soil, sand, log, leaves, sapling, flower, mushroom, crop, aquatic_plant, vine, edible_grass, edible_fruit, nectar, flammable, ruin_stone, player_built, shelter`.
 - **Tags de mob**: `prey, small_prey, predator, pollinator, seed_carrier, domestic, villager, guardian`.
 - **Tags de estrutura**: `tree, home, ruin, sacred`.

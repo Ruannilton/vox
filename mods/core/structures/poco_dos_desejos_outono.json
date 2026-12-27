@@ -1,0 +1,113 @@
+{
+  "name": "poco_dos_desejos_outono",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    6,
+    9
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "palette": {
+    ".": "core:air",
+    "A": "chao_de_folhas",
+    "B": "cristal_suave",
+    "C": "cumeeira_telha_rosa_z",
+    "D": "floreira_z",
+    "E": "folhas_caidas",
+    "F": "lanterna_suspensa",
+    "G": "orange_tulip",
+    "H": "pedra_musgosa",
+    "I": "poste_nogueira",
+    "J": "samambaia_dourada",
+    "K": "short_grass",
+    "L": "tabuas_nogueira",
+    "M": "telhado_telha_rosa_leste",
+    "N": "telhado_telha_rosa_oeste",
+    "O": "tijolo_musgosa",
+    "P": "trilha_batida",
+    "Q": "vaso"
+  },
+  "layers_y": [
+    [
+      "AAAPPPAAA",
+      "AAPPPPPAA",
+      "APPPPPPPA",
+      "PPPOOOPPP",
+      "PPPOHOPPP",
+      "PPPOOOPPP",
+      "APPPPPPPA",
+      "AAPPPPPAA",
+      "AAAPPPAAA"
+    ],
+    [
+      "EE......K",
+      ".........",
+      "......Q..",
+      "..DOOO...",
+      "...OBO...",
+      "..DOOO...",
+      "E.....Q..",
+      ".J.....EJ",
+      "......G.."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "....I....",
+      ".........",
+      "....I....",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "....I....",
+      "....F....",
+      "....I....",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "...MLN...",
+      "...MLN...",
+      "...MLN...",
+      "...MLN...",
+      "...MLN...",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "....C....",
+      "....C....",
+      "....C....",
+      "....C....",
+      "....C....",
+      ".........",
+      "........."
+    ]
+  ]
+}

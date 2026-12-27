@@ -1,5 +1,8 @@
 {
   "name": "oak_planks",
   "mesh": "builtin:cube",
-  "texture": "oak_planks"
+  "texture": "oak_planks",
+  "tags": [
+    "flammable"
+  ]
 }

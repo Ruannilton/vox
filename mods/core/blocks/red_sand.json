@@ -1,5 +1,8 @@
 {
   "name": "red_sand",
   "mesh": "builtin:cube",
-  "texture": "red_sand"
+  "texture": "red_sand",
+  "tags": [
+    "sand"
+  ]
 }

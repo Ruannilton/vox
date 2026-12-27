@@ -1,0 +1,112 @@
+{
+  "name": "ponte_de_pedra_outono",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    17,
+    6,
+    9
+  ],
+  "anchor_offset": [
+    -8,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "palette": {
+    ".": "core:air",
+    "A": "chao_de_folhas",
+    "B": "escada_musgosa_leste",
+    "C": "escada_musgosa_oeste",
+    "D": "folhas_caidas",
+    "E": "gravel",
+    "F": "iris",
+    "G": "lanterna",
+    "H": "muro_musgosa_x",
+    "I": "orange_tulip",
+    "J": "pedra_musgosa",
+    "K": "samambaia_dourada",
+    "L": "seixos",
+    "M": "short_grass",
+    "N": "taboa",
+    "O": "tijolo_musgosa",
+    "P": "trilha_batida"
+  },
+  "layers_y": [
+    [
+      "AAAAAEEEEEEEAAAAA",
+      "AAAAAEEEEEEEAAAAA",
+      "APJJJJEEEEEJJJJPA",
+      "APJJOJEEEEEJJJJPA",
+      "APJJJJEEEEEJJJJPA",
+      "APJJJJEEEEEJOJJPA",
+      "APJJJJEEEEEJJJOPA",
+      "AAAAAEEEEEEEAAAAA",
+      "AAAAAEEEEEEEAAAAA"
+    ],
+    [
+      "........N...D..KI",
+      ".M......F....D..K",
+      "..OJJJ....LJOJO.M",
+      "..BJJJ....NJJJC..",
+      "I.BJJJ.NL..JJJC..",
+      "D.BJJJFLL..JJJC..",
+      "K.OJJJ....NJJJO.M",
+      ".K........FN.KM.D",
+      "....DN..........."
+    ],
+    [
+      ".................",
+      ".................",
+      "..HOJJ.....JJOH..",
+      "...BJJ.....JJC...",
+      "...BJJ.....JJC...",
+      "...BJJ.....JJC...",
+      "..HOJJ.....JJOH..",
+      ".................",
+      "................."
+    ],
+    [
+      ".................",
+      ".................",
+      "...HOOOOOOOOOH...",
+      "....OOOOOOOOO....",
+      "....OOOOOOOOO....",
+      "....OOOOOOOOO....",
+      "...HOOOOOOOOOH...",
+      ".................",
+      "................."
+    ],
+    [
+      ".................",
+      ".................",
+      "....HHHHHHHHH....",
+      ".................",
+      ".................",
+      ".................",
+      "....HHHHHHHHH....",
+      ".................",
+      "................."
+    ],
+    [
+      ".................",
+      ".................",
+      ".....G.....G.....",
+      ".................",
+      ".................",
+      ".................",
+      ".....G.....G.....",
+      ".................",
+      "................."
+    ]
+  ]
+}

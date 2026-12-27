@@ -1,0 +1,8 @@
+{
+  "name": "haste_de_cogumelo",
+  "mesh": "builtin:cube",
+  "texture": "haste_de_cogumelo",
+  "tags": [
+    "log"
+  ]
+}

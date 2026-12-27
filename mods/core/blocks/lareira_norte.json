@@ -1,0 +1,36 @@
+{
+  "name": "lareira_norte",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "lareira_lado",
+    "bottom": "lareira_lado",
+    "front": "lareira_lado",
+    "back": "lareira_frente",
+    "left": "lareira_lado",
+    "right": "lareira_lado"
+  },
+  "emission": [
+    1.0,
+    0.55,
+    0.2
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      1.0,
+      0.66,
+      0.32
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": true,
+    "flicker": 0.2,
+    "flicker_hz": 2.0
+  }
+}

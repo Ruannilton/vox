@@ -1,0 +1,12 @@
+{
+  "name": "porta_betula_cima_norte",
+  "mesh": "meshes/porta_norte.json",
+  "texture": "porta_betula_cima",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

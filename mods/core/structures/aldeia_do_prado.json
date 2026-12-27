@@ -1,0 +1,585 @@
+{
+  "name": "aldeia_do_prado",
+  "kind": "wfc",
+  "random_yaw": false,
+  "events": [],
+  "anchor_offset": [
+    -48,
+    0,
+    -48
+  ],
+  "piece_size": [
+    16,
+    20,
+    16
+  ],
+  "grid": [
+    6,
+    1,
+    6
+  ],
+  "carve_air": true,
+  "max_attempts": 48,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 14,
+    "max_cut": 10,
+    "margin": 6
+  },
+  "tags": [
+    "home"
+  ],
+  "border": {
+    "east": [
+      "campo"
+    ],
+    "west": [
+      "campo"
+    ],
+    "south": [
+      "campo"
+    ],
+    "north": [
+      "campo"
+    ],
+    "up": [
+      "campo"
+    ],
+    "down": [
+      "campo"
+    ]
+  },
+  "passages": [
+    "rua"
+  ],
+  "pieces": [
+    {
+      "weight": 60,
+      "allow_rotation": false,
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "campo",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_praca",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "rua",
+        "east": "rua",
+        "south": "rua",
+        "west": "rua",
+        "up": "campo",
+        "down": "campo"
+      },
+      "min_count": 1,
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_rua_reta_1",
+      "weight": 16,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "rua",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_reta_2",
+      "weight": 16,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "rua",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_curva_1",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "rua",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_curva_2",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "rua",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_curva_3",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "rua",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_curva_4",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "rua",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_bifurcacao_1",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "rua",
+        "south": "rua",
+        "west": "rua",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_bifurcacao_2",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "rua",
+        "west": "rua",
+        "north": "rua",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_bifurcacao_3",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "rua",
+        "north": "rua",
+        "east": "rua",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_rua_bifurcacao_4",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "rua",
+        "east": "rua",
+        "south": "rua",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_do_prado_horta_1",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_horta_2",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_horta_3",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_horta_4",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_chale_1",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_chale_2",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_chale_3",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_chale_4",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_do_prado_chale_antigo_1",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 2
+    },
+    {
+      "structure": "aldeia_do_prado_chale_antigo_2",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 2
+    },
+    {
+      "structure": "aldeia_do_prado_chale_antigo_3",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 2
+    },
+    {
+      "structure": "aldeia_do_prado_chale_antigo_4",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 2
+    },
+    {
+      "structure": "aldeia_do_prado_apicultor_1",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_apicultor_2",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_apicultor_3",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_apicultor_4",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_moinho_1",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_moinho_2",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_moinho_3",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_moinho_4",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_estufa_1",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "rua",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_estufa_2",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "rua",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_estufa_3",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "rua",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_do_prado_estufa_4",
+      "weight": 5,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "rua",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 1
+    }
+  ]
+}

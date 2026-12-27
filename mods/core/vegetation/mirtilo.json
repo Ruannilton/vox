@@ -1,0 +1,22 @@
+{
+  "name": "mirtilo",
+  "block": "mirtilo",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "pinhal_nevoento",
+    "serra_musgosa",
+    "charneca_de_lavanda",
+    "vale_nevado"
+  ],
+  "density": 0.03,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

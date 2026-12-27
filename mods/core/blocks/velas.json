@@ -1,0 +1,33 @@
+{
+  "name": "velas",
+  "mesh": "meshes/velas.json",
+  "texture": "vela",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "emission": [
+    0.7,
+    0.45,
+    0.2
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      1.0,
+      0.68,
+      0.34
+    ],
+    "intensity": 1.8,
+    "range": 6.0,
+    "offset": [
+      0.5,
+      0.6,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": true,
+    "flicker": 0.18,
+    "flicker_hz": 2.0
+  }
+}

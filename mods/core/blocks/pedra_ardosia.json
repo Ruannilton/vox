@@ -1,0 +1,5 @@
+{
+  "name": "pedra_ardosia",
+  "mesh": "builtin:cube",
+  "texture": "pedra_ardosia"
+}

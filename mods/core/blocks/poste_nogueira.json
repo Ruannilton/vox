@@ -1,0 +1,12 @@
+{
+  "name": "poste_nogueira",
+  "mesh": "meshes/poste.json",
+  "texture": "tabuas_nogueira",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

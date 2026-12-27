@@ -1,0 +1,86 @@
+{
+  "name": "labirinto_das_raizes_cela",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barba_de_velho",
+    "B": "cogumelo_lampada",
+    "C": "musgo_denso",
+    "D": "musgo_rasteiro",
+    "E": "terra_fertil",
+    "F": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CFFEFFFF",
+      "FCCCCCCF",
+      "CCCCCCCF",
+      "CCCCCCCC",
+      "FCCCCCCC",
+      "FCCCCCCC",
+      "FCCCCCCC",
+      "CFFFFFFF"
+    ],
+    [
+      "FFFFFFCF",
+      "FB.....F",
+      "E......F",
+      "F.......",
+      "F.......",
+      "F......F",
+      "FC....DF",
+      "FFFFFFFF"
+    ],
+    [
+      "CEFCFFFF",
+      "C......C",
+      "F......F",
+      "F.......",
+      "C.......",
+      "F......C",
+      "F......E",
+      "FFFFFFFF"
+    ],
+    [
+      "CFFEFFFF",
+      "E......F",
+      "F......F",
+      "F.......",
+      "E.......",
+      "F......F",
+      "C......F",
+      "FFFFFFCC"
+    ],
+    [
+      "EFFCFFFC",
+      "F.....AF",
+      "C......F",
+      "C......F",
+      "F......F",
+      "F......F",
+      "FA....AF",
+      "FFFFFFFC"
+    ],
+    [
+      "FFEFFFFF",
+      "EFFFFCFF",
+      "FFFCEFCF",
+      "EFFFEFFF",
+      "FFFEFFFF",
+      "FFFEFFFF",
+      "FFFEFEFF",
+      "FFFFFFFF"
+    ]
+  ]
+}

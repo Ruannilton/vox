@@ -3,7 +3,8 @@
   "rig": "core:morcego",
   "tags": [
     "aerial",
-    "ambient"
+    "ambient",
+    "nocturnal"
   ],
   "animation_map": {
     "idle": "pairar",

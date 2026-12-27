@@ -1,0 +1,100 @@
+{
+  "name": "deserto_florido",
+  "climate": {
+    "temperature": 0.54,
+    "humidity": -0.54
+  },
+  "base_height": 149.8,
+  "ideal_height": 0.17,
+  "height_weight": 0.8,
+  "surface_block": "sand",
+  "subsurface_block": "sand",
+  "deep_block": "sand",
+  "subsurface_depth": 6,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 4.0,
+      "frequency": 0.024,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.4,
+      "frequency": 0.072,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "acampamento_deserto",
+      "chance_per_mille": 4,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "torre_de_vigia_deserto",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "carroca_abandonada_deserto",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cripta_do_jardim",
+      "chance_per_mille": 140,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.4,
+      1.08,
+      0.62
+    ],
+    "foliage": [
+      1.3,
+      1.05,
+      0.68
+    ],
+    "water": [
+      0.95,
+      1.04,
+      0.94
+    ],
+    "sky": [
+      1.2,
+      1.03,
+      0.9
+    ],
+    "fog": {
+      "color": [
+        0.92,
+        0.8,
+        0.66
+      ],
+      "density": 0.003,
+      "base": 150,
+      "height": 12
+    }
+  },
+  "particles": [
+    {
+      "effect": "polen",
+      "density": 0.05,
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    }
+  ]
+}

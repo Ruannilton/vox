@@ -5,5 +5,8 @@
     "top": "mycelium_top",
     "sides": "mycelium_side",
     "bottom": "dirt"
-  }
+  },
+  "tags": [
+    "soil"
+  ]
 }

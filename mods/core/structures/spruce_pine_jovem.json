@@ -1,0 +1,48 @@
+{
+  "name": "spruce_pine_jovem",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    19,
+    27,
+    19
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:spruce_leaves",
+    "log": "core:spruce_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.2199999988079071,
+    "leaf_cluster_radius": 3.0,
+    "lean_scale": 0.5,
+    "max_height": 14.0,
+    "max_offset_xz": 9.0,
+    "max_offset_y": 22.0,
+    "max_trunk_radius": 2.0,
+    "min_height": 8.0,
+    "min_trunk_radius": 1.0,
+    "root_chance": 0.44999998807907104,
+    "tier_spacing": 2.5999999046325684,
+    "tree_style": 1.0
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:spruce_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

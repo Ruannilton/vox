@@ -1,0 +1,17 @@
+{
+  "name": "cesto_de_frutas",
+  "mesh": "meshes/cesto.json",
+  "texture": {
+    "sides": "cesto",
+    "top": "cesto_frutas",
+    "bottom": "cesto"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable",
+    "edible_fruit"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "name": "pote_de_vagalumes",
+  "mesh": "meshes/pote.json",
+  "texture": {
+    "sides": "pote_de_vagalumes",
+    "top": "tabuas_mel",
+    "bottom": "pote_de_vagalumes"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "emission": [
+    0.55,
+    0.6,
+    0.2
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      0.85,
+      1.0,
+      0.45
+    ],
+    "intensity": 1.8,
+    "range": 7.0,
+    "offset": [
+      0.5,
+      0.4,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": false,
+    "pulse": 0.35,
+    "pulse_hz": 0.25
+  }
+}

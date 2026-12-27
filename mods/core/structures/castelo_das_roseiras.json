@@ -1,0 +1,539 @@
+{
+  "name": "castelo_das_roseiras",
+  "kind": "wfc",
+  "random_yaw": false,
+  "events": [],
+  "anchor_offset": [
+    -40,
+    0,
+    -40
+  ],
+  "piece_size": [
+    16,
+    36,
+    16
+  ],
+  "grid": [
+    5,
+    1,
+    5
+  ],
+  "carve_air": true,
+  "max_attempts": 48,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 16,
+    "max_cut": 12,
+    "margin": 8
+  },
+  "tags": [
+    "home"
+  ],
+  "border": {
+    "east": [
+      "fora"
+    ],
+    "west": [
+      "fora"
+    ],
+    "south": [
+      "fora"
+    ],
+    "north": [
+      "fora"
+    ],
+    "up": [
+      "fora"
+    ],
+    "down": [
+      "fora"
+    ]
+  },
+  "passages": [
+    "costura_x1_0",
+    "costura_x1_1",
+    "costura_x1_2",
+    "costura_x1_3",
+    "costura_x1_4",
+    "costura_x2_0",
+    "costura_x2_1",
+    "costura_x2_2",
+    "costura_x2_3",
+    "costura_x2_4",
+    "costura_x3_0",
+    "costura_x3_1",
+    "costura_x3_2",
+    "costura_x3_3",
+    "costura_x3_4",
+    "costura_x4_0",
+    "costura_x4_1",
+    "costura_x4_2",
+    "costura_x4_3",
+    "costura_x4_4",
+    "costura_z0_1",
+    "costura_z0_2",
+    "costura_z0_3",
+    "costura_z0_4",
+    "costura_z1_1",
+    "costura_z1_2",
+    "costura_z1_3",
+    "costura_z1_4",
+    "costura_z2_1",
+    "costura_z2_2",
+    "costura_z2_3",
+    "costura_z2_4",
+    "costura_z3_1",
+    "costura_z3_2",
+    "costura_z3_3",
+    "costura_z3_4",
+    "costura_z4_1",
+    "costura_z4_2",
+    "costura_z4_3",
+    "costura_z4_4"
+  ],
+  "pieces": [
+    {
+      "structure": "castelo_das_roseiras_00",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "fora",
+        "east": "costura_x1_0",
+        "south": "costura_z0_1",
+        "west": "fora",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_01",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z0_1",
+        "east": "costura_x1_1",
+        "south": "costura_z0_2",
+        "west": "fora",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_02",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z0_2",
+        "east": "costura_x1_2",
+        "south": "costura_z0_3",
+        "west": "fora",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_03",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z0_3",
+        "east": "costura_x1_3",
+        "south": "costura_z0_4",
+        "west": "fora",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_04",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z0_4",
+        "east": "costura_x1_4",
+        "south": "fora",
+        "west": "fora",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_10",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "fora",
+        "east": "costura_x2_0",
+        "south": "costura_z1_1",
+        "west": "costura_x1_0",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_11",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z1_1",
+        "east": "costura_x2_1",
+        "south": "costura_z1_2",
+        "west": "costura_x1_1",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_12",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z1_2",
+        "east": "costura_x2_2",
+        "south": "costura_z1_3",
+        "west": "costura_x1_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_13",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z1_3",
+        "east": "costura_x2_3",
+        "south": "costura_z1_4",
+        "west": "costura_x1_3",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_13_2",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z1_3",
+        "east": "costura_x2_3",
+        "south": "costura_z1_4",
+        "west": "costura_x1_3",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_14",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z1_4",
+        "east": "costura_x2_4",
+        "south": "fora",
+        "west": "costura_x1_4",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_20",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "fora",
+        "east": "costura_x3_0",
+        "south": "costura_z2_1",
+        "west": "costura_x2_0",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_21",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_1",
+        "east": "costura_x3_1",
+        "south": "costura_z2_2",
+        "west": "costura_x2_1",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_22",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_2",
+        "east": "costura_x3_2",
+        "south": "costura_z2_3",
+        "west": "costura_x2_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_22_2",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_2",
+        "east": "costura_x3_2",
+        "south": "costura_z2_3",
+        "west": "costura_x2_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_22_3",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_2",
+        "east": "costura_x3_2",
+        "south": "costura_z2_3",
+        "west": "costura_x2_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_23",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_3",
+        "east": "costura_x3_3",
+        "south": "costura_z2_4",
+        "west": "costura_x2_3",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_24",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z2_4",
+        "east": "costura_x3_4",
+        "south": "fora",
+        "west": "costura_x2_4",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_30",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "fora",
+        "east": "costura_x4_0",
+        "south": "costura_z3_1",
+        "west": "costura_x3_0",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_31",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z3_1",
+        "east": "costura_x4_1",
+        "south": "costura_z3_2",
+        "west": "costura_x3_1",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_32",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z3_2",
+        "east": "costura_x4_2",
+        "south": "costura_z3_3",
+        "west": "costura_x3_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_33",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z3_3",
+        "east": "costura_x4_3",
+        "south": "costura_z3_4",
+        "west": "costura_x3_3",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_34",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z3_4",
+        "east": "costura_x4_4",
+        "south": "fora",
+        "west": "costura_x3_4",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_40",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "fora",
+        "east": "fora",
+        "south": "costura_z4_1",
+        "west": "costura_x4_0",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_41",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z4_1",
+        "east": "fora",
+        "south": "costura_z4_2",
+        "west": "costura_x4_1",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_42",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z4_2",
+        "east": "fora",
+        "south": "costura_z4_3",
+        "west": "costura_x4_2",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_43",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z4_3",
+        "east": "fora",
+        "south": "costura_z4_4",
+        "west": "costura_x4_3",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    },
+    {
+      "structure": "castelo_das_roseiras_44",
+      "weight": 10,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "costura_z4_4",
+        "east": "fora",
+        "south": "fora",
+        "west": "costura_x4_4",
+        "up": "fora",
+        "down": "fora"
+      },
+      "max_count": 1,
+      "min_count": 1
+    }
+  ]
+}

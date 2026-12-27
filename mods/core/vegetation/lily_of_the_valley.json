@@ -5,11 +5,13 @@
     "flor"
   ],
   "biomes": [
-    "planicies 2"
+    "bosque_antigo",
+    "clareira_das_fadas",
+    "bosque_de_betulas"
   ],
   "density": 0.22,
   "soil": [
-    "grama"
+    "#soil"
   ],
   "spacing": 2,
   "priority": 20,

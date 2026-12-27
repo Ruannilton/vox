@@ -1,0 +1,85 @@
+{
+  "name": "cripta_do_jardim_cela",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "roseira_trepadeira",
+    "C": "tijolo_creme",
+    "D": "tijolo_musgosa",
+    "E": "velas"
+  },
+  "layers_y": [
+    [
+      "DCCACCCC",
+      "CCCCCCCC",
+      "DCCCCCCC",
+      "DCCCCCCC",
+      "CCCCCCCC",
+      "CCCCCCCD",
+      "CCCCCCCD",
+      "DCCCCCCC"
+    ],
+    [
+      "CCCCCCDC",
+      "CE.....C",
+      "A......C",
+      "C.......",
+      "C.......",
+      "C......C",
+      "CC.....C",
+      "CCCCCCCC"
+    ],
+    [
+      "DACDCCCC",
+      "D......D",
+      "C......C",
+      "C.......",
+      "D.......",
+      "C......D",
+      "C......A",
+      "CCCCCCCC"
+    ],
+    [
+      "DCCACCCC",
+      "A......C",
+      "C......C",
+      "C.......",
+      "A.......",
+      "C......C",
+      "D......C",
+      "CCCCCCDD"
+    ],
+    [
+      "ACCDCCCD",
+      "CB....BC",
+      "D......C",
+      "D......C",
+      "C......C",
+      "C......C",
+      "C.....BC",
+      "CCCCCCCD"
+    ],
+    [
+      "CCACCCCC",
+      "ACCCCDCC",
+      "CCCDACDC",
+      "ACCCACCC",
+      "CCCACCCC",
+      "CCCACCCC",
+      "CCCACACC",
+      "CCCCCCCC"
+    ]
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "name": "labirinto_das_raizes_corredor",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "musgo_denso",
+    "B": "terra_fertil",
+    "C": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CCBCCBAC",
+      "CACCCBCC",
+      "BCCCACCA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "CCCCCCCC",
+      "CCCCAACC",
+      "CCACCCCC"
+    ],
+    [
+      "CCCBACCC",
+      "CCCACCCC",
+      "CACABCCC",
+      "........",
+      "........",
+      "BCCBCACC",
+      "CCCCCCBC",
+      "CCAACCCC"
+    ],
+    [
+      "BCCCCAAC",
+      "CBBCCCCC",
+      "CBCCCCCC",
+      "........",
+      "........",
+      "CCCCCBCC",
+      "ACBACACC",
+      "CCCCBCAB"
+    ],
+    [
+      "CBCCCCCC",
+      "CCCCCCCC",
+      "CBACCACC",
+      "........",
+      "........",
+      "CCCCCCCB",
+      "CCCCCABC",
+      "BCCCCCCC"
+    ],
+    [
+      "CCCACCCC",
+      "ACCCCBCC",
+      "ACCCCACC",
+      "CCCCCACC",
+      "CCCCCCAC",
+      "CCCCBBCC",
+      "CCCCCCAC",
+      "AAACCCCB"
+    ],
+    [
+      "CCCACABA",
+      "CCCCACCC",
+      "CCCCACCB",
+      "CBCCCCCC",
+      "CCCCCCCC",
+      "CCAACCCC",
+      "CBCCCCCC",
+      "CCACCCBB"
+    ]
+  ]
+}

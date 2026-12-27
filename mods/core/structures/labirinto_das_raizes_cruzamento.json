@@ -1,0 +1,83 @@
+{
+  "name": "labirinto_das_raizes_cruzamento",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "musgo_denso",
+    "B": "terra_fertil",
+    "C": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CCCAACCC",
+      "CCCAACCC",
+      "CCCAABCC",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "CCCAACCC",
+      "CCCAACCC",
+      "CCCAACBC"
+    ],
+    [
+      "CCA..CCC",
+      "CAC..ACC",
+      "CBC..BCB",
+      "........",
+      "........",
+      "BCC..CCC",
+      "CCC..BCA",
+      "CAC..CBB"
+    ],
+    [
+      "CCA..CCC",
+      "CCC..CCC",
+      "CCB..CCB",
+      "........",
+      "........",
+      "CCC..CCC",
+      "CCC..CAC",
+      "CCC..CCC"
+    ],
+    [
+      "CAA..BCA",
+      "CCC..CAC",
+      "CCC..CCC",
+      "........",
+      "........",
+      "ACA..ACA",
+      "AAC..ABC",
+      "CCC..CCC"
+    ],
+    [
+      "CCCCCBBC",
+      "CCCAACAC",
+      "BCCCCBCA",
+      "CCAACCCA",
+      "CCCCCCAC",
+      "CCABCCCC",
+      "CCCCABAA",
+      "CACCCCCC"
+    ],
+    [
+      "CCCCCBCC",
+      "CACBAACC",
+      "BCCCCCCC",
+      "CBCCCCCC",
+      "CCCBCBBC",
+      "CCAABCAA",
+      "CCCCABBA",
+      "ACCCBCCC"
+    ]
+  ]
+}

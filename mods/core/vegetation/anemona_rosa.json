@@ -1,0 +1,24 @@
+{
+  "name": "anemona_rosa",
+  "block": "anemona_rosa",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "mar_de_algas"
+  ],
+  "density": 0.04,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "gravel",
+    "sand"
+  ],
+  "water_depth": {
+    "min": 3,
+    "max": 30
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "pilar_creme",
+  "mesh": "meshes/pilar.json",
+  "texture": "tijolo_creme",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

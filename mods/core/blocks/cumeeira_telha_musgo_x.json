@@ -1,0 +1,9 @@
+{
+  "name": "cumeeira_telha_musgo_x",
+  "mesh": "meshes/cumeeira_x.json",
+  "texture": "telha_musgo",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

@@ -5,7 +5,9 @@
     "rasteira"
   ],
   "biomes": [
-    "deserto"
+    "savana_dourada",
+    "deserto_florido",
+    "charneca_de_lavanda"
   ],
   "density": 0.15,
   "soil": [

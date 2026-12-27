@@ -1,0 +1,10 @@
+{
+  "name": "folhas_abeto_nevado",
+  "mesh": "builtin:cube",
+  "texture": "folhas_abeto_nevado",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves"
+  ]
+}

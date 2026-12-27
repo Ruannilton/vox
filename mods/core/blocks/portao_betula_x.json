@@ -1,0 +1,12 @@
+{
+  "name": "portao_betula_x",
+  "mesh": "meshes/portao_x.json",
+  "texture": "tabuas_betula",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

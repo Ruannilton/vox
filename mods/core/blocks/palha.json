@@ -1,0 +1,8 @@
+{
+  "name": "palha",
+  "mesh": "builtin:cube",
+  "texture": "palha",
+  "tags": [
+    "flammable"
+  ]
+}

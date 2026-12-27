@@ -1,0 +1,115 @@
+{
+  "name": "arco_florido_cerejeira",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    7,
+    6,
+    9
+  ],
+  "anchor_offset": [
+    -3,
+    0,
+    -4
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:borboleta_rosa",
+      "mean_interval_seconds": 90.0,
+      "max_nearby": 3
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "folhas_cerejeira",
+    "B": "glicinia",
+    "C": "grama",
+    "D": "iris",
+    "E": "laje_cerejeira",
+    "F": "lanterna_suspensa",
+    "G": "peony",
+    "H": "petalas_caidas",
+    "I": "pilar_cerejeira",
+    "J": "short_grass",
+    "K": "trilha_batida"
+  },
+  "layers_y": [
+    [
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC",
+      "CCKKKCC"
+    ],
+    [
+      "JJ.....",
+      "D....J.",
+      "GI...I.",
+      "......D",
+      "JI...IG",
+      "HH...G.",
+      ".I...IH",
+      ".G....H",
+      "GD...GJ"
+    ],
+    [
+      ".......",
+      ".......",
+      ".I...I.",
+      ".......",
+      ".I...I.",
+      ".......",
+      ".I...I.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".I...I.",
+      ".......",
+      ".I...I.",
+      ".......",
+      ".I...I.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      ".AB.BA.",
+      "...F...",
+      ".AB.BA.",
+      "...F...",
+      ".AB.BA.",
+      ".......",
+      "......."
+    ],
+    [
+      ".......",
+      ".......",
+      "..AAA..",
+      "..EEE..",
+      "..AAA..",
+      "..EEE..",
+      "..AAA..",
+      ".......",
+      "......."
+    ]
+  ]
+}

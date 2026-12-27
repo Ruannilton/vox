@@ -1,0 +1,48 @@
+{
+  "name": "spruce_pine_ancia",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    23,
+    39,
+    23
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:spruce_leaves",
+    "log": "core:spruce_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.2199999988079071,
+    "leaf_cluster_radius": 5.0,
+    "lean_scale": 0.5,
+    "max_height": 30.0,
+    "max_offset_xz": 11.0,
+    "max_offset_y": 34.0,
+    "max_trunk_radius": 3.0,
+    "min_height": 17.0,
+    "min_trunk_radius": 2.0,
+    "root_chance": 1.0,
+    "tier_spacing": 2.5999999046325684,
+    "tree_style": 1.0
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:spruce_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

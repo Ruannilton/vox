@@ -1,0 +1,31 @@
+{
+  "name": "luminaria_de_papel",
+  "mesh": "meshes/luminaria.json",
+  "texture": "luminaria_de_papel",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "emission": [
+    0.95,
+    0.7,
+    0.45
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      1.0,
+      0.8,
+      0.56
+    ],
+    "intensity": 2.4,
+    "range": 9.0,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": true
+  }
+}

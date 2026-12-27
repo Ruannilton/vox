@@ -5,11 +5,13 @@
     "flor"
   ],
   "biomes": [
-    "planicies 2"
+    "prado_florido",
+    "colinas_do_pomar",
+    "charneca_de_lavanda"
   ],
   "density": 0.22,
   "soil": [
-    "grama"
+    "#soil"
   ],
   "spacing": 2,
   "priority": 20,

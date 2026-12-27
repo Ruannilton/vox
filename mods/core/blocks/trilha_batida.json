@@ -1,0 +1,12 @@
+{
+  "name": "trilha_batida",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "trilha_batida",
+    "sides": "terra_fertil",
+    "bottom": "terra_fertil"
+  },
+  "tags": [
+    "soil"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "tronco_baoba",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "tronco_baoba",
+    "top": "tronco_baoba_topo",
+    "bottom": "tronco_baoba_topo"
+  },
+  "tags": [
+    "log",
+    "flammable"
+  ]
+}

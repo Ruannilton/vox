@@ -1,0 +1,12 @@
+{
+  "name": "mesa",
+  "mesh": "meshes/mesa.json",
+  "texture": "mesa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

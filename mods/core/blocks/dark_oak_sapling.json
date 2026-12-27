@@ -4,5 +4,8 @@
   "texture": "dark_oak_sapling",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "sapling"
+  ]
 }

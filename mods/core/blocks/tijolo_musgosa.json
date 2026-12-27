@@ -1,0 +1,8 @@
+{
+  "name": "tijolo_musgosa",
+  "mesh": "builtin:cube",
+  "texture": "tijolo_musgosa",
+  "tags": [
+    "ruin_stone"
+  ]
+}

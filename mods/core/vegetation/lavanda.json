@@ -1,0 +1,21 @@
+{
+  "name": "lavanda",
+  "block": "lavanda",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "charneca_de_lavanda",
+    "colinas_do_pomar",
+    "prado_florido"
+  ],
+  "density": 0.3,
+  "group": {
+    "radius": 22,
+    "distance": 44,
+    "outside": 0.02
+  },
+  "soil": [
+    "#soil"
+  ]
+}

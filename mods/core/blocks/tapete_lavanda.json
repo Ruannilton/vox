@@ -1,0 +1,12 @@
+{
+  "name": "tapete_lavanda",
+  "mesh": "meshes/tapete.json",
+  "texture": "tecido_lavanda",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "flor_da_lua",
+  "block": "flor_da_lua",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "clareira_das_fadas",
+    "bosque_antigo",
+    "floresta_de_cogumelos"
+  ],
+  "density": 0.03,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

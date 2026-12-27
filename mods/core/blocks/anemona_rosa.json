@@ -1,0 +1,28 @@
+{
+  "name": "anemona_rosa",
+  "mesh": "builtin:cross",
+  "texture": "plants/anemona_rosa",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "aquatic_plant"
+  ],
+  "placement_rules": {
+    "is_solid_at_offset": [
+      0,
+      -1,
+      0
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "is_solid_at_offset": [
+        0,
+        -1,
+        0
+      ]
+    },
+    "on_lost": "break"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "nenufar",
+  "block": "nenufar",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "pantano_dos_salgueiros",
+    "prado_florido",
+    "bosque_de_cerejeiras",
+    "bosque_antigo",
+    "clareira_das_fadas"
+  ],
+  "density": 0.3,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "water_depth": {
+    "min": 1,
+    "max": 1
+  }
+}

@@ -5,8 +5,10 @@
     "cogumelo"
   ],
   "biomes": [
-    "pantano",
-    "planicies 2"
+    "bosque_antigo",
+    "floresta_de_cogumelos",
+    "pantano_dos_salgueiros",
+    "bosque_outonal"
   ],
   "density": 0.03,
   "soil": [

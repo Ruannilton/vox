@@ -1,0 +1,113 @@
+{
+  "name": "tartaruga",
+  "rig": "core:tartaruga",
+  "tags": [
+    "aquatic",
+    "amphibian"
+  ],
+  "half_extents": [
+    0.32,
+    0.16,
+    0.32
+  ],
+  "base_color_hex": "#6B7A45",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "swim": "swim",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 1200,
+    "max_age_seconds": 18000
+  },
+  "spawn": [
+    {
+      "biomes": [
+        "praia_das_conchas"
+      ],
+      "group": {
+        "min": 1,
+        "max": 2
+      },
+      "weight": 8,
+      "max_per_area": 4,
+      "area_radius": 96
+    },
+    {
+      "biomes": [
+        "mar_de_algas",
+        "pantano_dos_salgueiros"
+      ],
+      "group": {
+        "min": 1,
+        "max": 2
+      },
+      "weight": 5,
+      "max_per_area": 4,
+      "area_radius": 96,
+      "layer": "water"
+    }
+  ],
+  "components": {
+    "vox:mob_ground_locomotion": {
+      "walk_speed": 0.7,
+      "flee_speed": 1.1,
+      "half_extents": [
+        0.32,
+        0.16,
+        0.32
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 3
+    },
+    "vox:mob_perception": {
+      "vision_radius": 7,
+      "hearing_radius": 3.5,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.85,
+      "sleep_end_day_fraction": 0.22,
+      "needs_flags": 2
+    },
+    "vox:mob_aquatic_locomotion": {
+      "swim_speed": 1.5,
+      "flee_speed": 2.6,
+      "vertical_speed": 1.4,
+      "min_depth": 0.4,
+      "max_depth": 9.0,
+      "buoyancy": 1.0,
+      "obstacle_avoid_radius": 1.4,
+      "max_out_of_water_seconds": 12.0,
+      "aquatic_flags": 4
+    }
+  },
+  "habitat": "amphibious",
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 12,
+    "cooldown_seconds": 1200,
+    "litter": {
+      "min": 1,
+      "max": 2
+    },
+    "max_per_area": 4,
+    "area_radius": 64
+  }
+}

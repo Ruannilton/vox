@@ -1,0 +1,84 @@
+{
+  "name": "cripta_do_jardim_entrada",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa",
+    "D": "velas"
+  },
+  "layers_y": [
+    [
+      "BBBBBCCB",
+      "BB.....B",
+      "BB.....B",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBCBBB"
+    ],
+    [
+      "BABABCBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......A",
+      "A.....DB",
+      "BCCBABBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......A",
+      "B......B",
+      "B.......",
+      "C.......",
+      "C......B",
+      "C......B",
+      "BBBCBABC"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "C......A",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBCBBBC",
+      "B......B",
+      "B......C",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......B",
+      "BCBBBBBB"
+    ],
+    [
+      "B.A.A.C.",
+      ".......B",
+      "B.......",
+      ".......B",
+      "C......B",
+      ".......C",
+      "B.......",
+      ".B.A.B.B"
+    ]
+  ]
+}

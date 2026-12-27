@@ -1,0 +1,83 @@
+{
+  "name": "gruta_de_cristal_tesouro",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "BBBCBBBB",
+      "BCCCCCCB",
+      "BCCCCCCB",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "BCCCCCCB",
+      "BCCCCCCB",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "BA....AB",
+      "CA.....B",
+      "BC......",
+      "BC......",
+      "BA.....B",
+      "BC....AB",
+      "BBBBBBBB"
+    ],
+    [
+      "BCBBBBBB",
+      "B......B",
+      "B......B",
+      "BA......",
+      "BA......",
+      "B......B",
+      "B......C",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBCBBBB",
+      "C......B",
+      "B......B",
+      "B.......",
+      "C.......",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "CBBBBBBB",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBCBBBBB",
+      "CBBBBBBB",
+      "BBBBCBBB",
+      "CBBBCBBB",
+      "BBBCBBBB",
+      "BBBCBBBB",
+      "BBBCBCBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

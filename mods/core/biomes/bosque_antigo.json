@@ -1,0 +1,150 @@
+{
+  "name": "bosque_antigo",
+  "climate": {
+    "temperature": -0.2,
+    "humidity": 0.35
+  },
+  "base_height": 153.6,
+  "ideal_height": 0.2,
+  "height_weight": 0.8,
+  "surface_block": "grama",
+  "subsurface_block": "terra_fertil",
+  "deep_block": "pedra",
+  "subsurface_depth": 12,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 3.0,
+      "frequency": 0.022,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.05,
+      "frequency": 0.066,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "cabana_do_lenhador_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_na_arvore_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_cogumelo_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "santuario_da_floresta_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "ponte_de_pedra_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "torre_de_vigia_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "arvore_oca_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "colmeia_silvestre_floresta",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_da_copa",
+      "chance_per_mille": 220,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "labirinto_das_raizes",
+      "chance_per_mille": 160,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_engolido",
+      "chance_per_mille": 60,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      0.8,
+      0.98,
+      0.8
+    ],
+    "foliage": [
+      0.82,
+      0.98,
+      0.82
+    ],
+    "water": [
+      0.92,
+      1,
+      0.98
+    ],
+    "sky": [
+      0.98,
+      1,
+      0.98
+    ],
+    "fog": {
+      "color": [
+        0.62,
+        0.72,
+        0.66
+      ],
+      "density": 0.013,
+      "base": 154,
+      "height": 13
+    }
+  },
+  "particles": [
+    {
+      "effect": "esporos",
+      "density": 0.1
+    },
+    {
+      "effect": "folhas",
+      "density": 0.12
+    },
+    {
+      "effect": "brilho_de_fada",
+      "density": 0.12,
+      "time_of_day": {
+        "from": 0.8,
+        "to": 0.22
+      }
+    }
+  ]
+}

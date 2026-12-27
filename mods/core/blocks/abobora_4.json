@@ -1,0 +1,34 @@
+{
+  "name": "abobora_4",
+  "mesh": "meshes/cultivo.json",
+  "texture": "plants/abobora_4",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "crop",
+    "edible_fruit"
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  }
+}

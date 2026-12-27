@@ -1,0 +1,104 @@
+{
+  "name": "acampamento_praia",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    13,
+    4,
+    11
+  ],
+  "anchor_offset": [
+    -6,
+    0,
+    -5
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:raposa",
+      "mean_interval_seconds": 420.0,
+      "max_nearby": 1
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "areia_de_conchas",
+    "B": "barril",
+    "C": "cama_crepusculo_cabeceira_norte",
+    "D": "cama_crepusculo_pes",
+    "E": "cesto_de_frutas",
+    "F": "laje_creme",
+    "G": "lanterna",
+    "H": "lareira_oeste",
+    "I": "oak_log",
+    "J": "tabuas_nogueira",
+    "K": "telhado_palha_leste",
+    "L": "telhado_palha_oeste",
+    "M": "trilha_batida",
+    "N": "varal_x"
+  },
+  "layers_y": [
+    [
+      "AAAAAAAAAAAAA",
+      "AAAAAAAAAAAAA",
+      "AAAAAAAAAAAAA",
+      "AJJJJAAMMMAAA",
+      "AJJJJAMMMMMAA",
+      "AJJJJAMMMMMAA",
+      "AJJJJAMMMMMAA",
+      "AJJJJAAMMMAAA",
+      "AAAAAAAAAAAAA",
+      "AAAAAAAAAAAAA",
+      "AAAAAAAAAAAAA"
+    ],
+    [
+      ".............",
+      ".............",
+      ".......III...",
+      "K....L.......",
+      "K.CE.L.F.F.I.",
+      "K.D..L..H..I.",
+      "K..G.L.F.F.I.",
+      "K....L.......",
+      ".............",
+      "......B.NN...",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      ".K..L........",
+      ".K..L........",
+      ".K..L........",
+      ".K..L........",
+      ".K..L........",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "..KL.........",
+      "..KL.........",
+      "..KL.........",
+      "..KL.........",
+      "..KL.........",
+      ".............",
+      ".............",
+      "............."
+    ]
+  ]
+}

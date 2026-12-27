@@ -1,0 +1,16 @@
+{
+  "name": "barril",
+  "mesh": "meshes/barril.json",
+  "texture": {
+    "sides": "barril",
+    "top": "barril_tampa",
+    "bottom": "barril_tampa"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

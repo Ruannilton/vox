@@ -1,0 +1,29 @@
+{
+  "name": "cogumelo_gigante_vermelho",
+  "structure": "cogumelo_gigante_vermelho",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "floresta_de_cogumelos"
+  ],
+  "density": 0.004,
+  "spacing": 10,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 10
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

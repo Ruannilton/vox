@@ -1,0 +1,104 @@
+{
+  "name": "caranguejo",
+  "rig": "core:caranguejo",
+  "tags": [
+    "amphibian",
+    "small"
+  ],
+  "half_extents": [
+    0.2,
+    0.12,
+    0.2
+  ],
+  "base_color_hex": "#C85B42",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "swim": "swim",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 900,
+    "max_age_seconds": 9000
+  },
+  "spawn": [
+    {
+      "biomes": [
+        "praia_das_conchas"
+      ],
+      "group": {
+        "min": 1,
+        "max": 4
+      },
+      "weight": 16,
+      "max_per_area": 8,
+      "area_radius": 96
+    }
+  ],
+  "components": {
+    "vox:mob_ground_locomotion": {
+      "walk_speed": 1.3,
+      "flee_speed": 3.2,
+      "half_extents": [
+        0.2,
+        0.12,
+        0.2
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 3
+    },
+    "vox:mob_perception": {
+      "vision_radius": 7,
+      "hearing_radius": 3.5,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_fear": {
+      "trigger_distance": 3.0,
+      "safe_distance": 6.0,
+      "fear_flags": 1
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.85,
+      "sleep_end_day_fraction": 0.22,
+      "needs_flags": 2
+    },
+    "vox:mob_aquatic_locomotion": {
+      "swim_speed": 1.0,
+      "flee_speed": 2.0,
+      "vertical_speed": 1.4,
+      "min_depth": 0.4,
+      "max_depth": 6.0,
+      "buoyancy": 1.0,
+      "obstacle_avoid_radius": 1.4,
+      "max_out_of_water_seconds": 12.0,
+      "aquatic_flags": 4
+    }
+  },
+  "habitat": "amphibious",
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 12,
+    "cooldown_seconds": 1200,
+    "litter": {
+      "min": 1,
+      "max": 2
+    },
+    "max_per_area": 8,
+    "area_radius": 64
+  }
+}

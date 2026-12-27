@@ -1,0 +1,84 @@
+{
+  "name": "cripta_do_jardim_escada_base",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa",
+    "D": "velas"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "CBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "ABBBBBBB",
+      "CBBBBBAB"
+    ],
+    [
+      "BCBBBACB",
+      "B.BBBBBB",
+      "B.BBBBBB",
+      "B.......",
+      "C.......",
+      "C......B",
+      "BD.....C",
+      "BBBBCCAC"
+    ],
+    [
+      "ABBCABCC",
+      "B.BBBB.C",
+      "C.BBBB.C",
+      "A.......",
+      "B.......",
+      "B......B",
+      "B......C",
+      "BCCBBBBB"
+    ],
+    [
+      "CCABBBAC",
+      "B.BBB..B",
+      "B.BBB..B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......C",
+      "ACCBBABC"
+    ],
+    [
+      "ABBBBBBB",
+      "B.BB...B",
+      "B.BB...B",
+      "B......C",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBACABBB"
+    ],
+    [
+      "BCBBBBCB",
+      "BBB....B",
+      "BAB....C",
+      "BBBCCBBB",
+      "BBBBBBBB",
+      "CBBBBBCA",
+      "ABBBABBB",
+      "BBBBBBBB"
+    ]
+  ]
+}

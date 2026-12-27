@@ -1,0 +1,9 @@
+{
+  "name": "telhado_telha_musgo_norte",
+  "mesh": "meshes/telhado_norte.json",
+  "texture": "telha_musgo",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

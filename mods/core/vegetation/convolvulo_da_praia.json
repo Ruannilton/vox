@@ -1,0 +1,19 @@
+{
+  "name": "convolvulo_da_praia",
+  "block": "convolvulo_da_praia",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "praia_das_conchas"
+  ],
+  "density": 0.07,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#sand"
+  ]
+}

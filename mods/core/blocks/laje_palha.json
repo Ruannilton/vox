@@ -1,0 +1,12 @@
+{
+  "name": "laje_palha",
+  "mesh": "meshes/laje.json",
+  "texture": "palha",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

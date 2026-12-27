@@ -1,0 +1,21 @@
+{
+  "name": "cogumelo_lilas",
+  "block": "cogumelo_lilas",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "floresta_de_cogumelos",
+    "clareira_das_fadas",
+    "bosque_de_cerejeiras"
+  ],
+  "density": 0.05,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

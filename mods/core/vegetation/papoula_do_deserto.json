@@ -1,0 +1,21 @@
+{
+  "name": "papoula_do_deserto",
+  "block": "papoula_do_deserto",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "deserto_florido",
+    "savana_dourada"
+  ],
+  "density": 0.1,
+  "group": {
+    "radius": 18,
+    "distance": 48,
+    "outside": 0.02
+  },
+  "soil": [
+    "#sand",
+    "#soil"
+  ]
+}

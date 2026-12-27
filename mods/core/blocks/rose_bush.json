@@ -4,5 +4,41 @@
   "texture": "rose_bush_bottom",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "flower",
+    "nectar"
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:block_spread",
+      "radius": 3,
+      "max_neighbors_in_radius": 4,
+      "mean_interval_seconds": 900.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 3900.0
+    }
+  ]
 }

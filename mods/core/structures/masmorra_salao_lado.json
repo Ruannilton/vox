@@ -14,24 +14,36 @@
   ],
   "palette": {
     ".": "core:air",
-    "B": "stone_bricks",
-    "C": "cracked_stone_bricks",
-    "K": "cobblestone",
-    "M": "mossy_stone_bricks"
+    "A": "cobweb",
+    "B": "hera",
+    "C": "musgo_denso",
+    "D": "pedra_musgosa",
+    "E": "tijolo_musgosa",
+    "F": "vaso"
   },
   "layers_y": [
     [
-      "BBBKKBBB",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "KKKKKKKK"
+      "EEEDDEEE",
+      "DDDDDDDD",
+      "DDDDDDDD",
+      "DDDDDDDD",
+      "DDDDDDDD",
+      "DDDDDDDD",
+      "DDDDDDDD",
+      "DDDDDDDD"
     ],
     [
-      "BMB..BBB",
+      "ECE..EEE",
+      ".A......",
+      "........",
+      "........",
+      "........",
+      "........",
+      ".F....B.",
+      "........"
+    ],
+    [
+      "ECE..DDE",
       "........",
       "........",
       "........",
@@ -41,7 +53,7 @@
       "........"
     ],
     [
-      "BMB..CCB",
+      "CED..EED",
       "........",
       "........",
       "........",
@@ -51,34 +63,24 @@
       "........"
     ],
     [
-      "MBC..BBC",
+      "EEEDEEEE",
+      "......B.",
       "........",
       "........",
       "........",
       "........",
-      "........",
-      "........",
+      ".B....B.",
       "........"
     ],
     [
-      "BBBCBBBB",
-      "........",
-      "........",
-      "........",
-      "........",
-      "........",
-      "........",
-      "........"
-    ],
-    [
-      "BMBBBMBB",
-      "BMBMBMBB",
-      "CBBBBBCB",
-      "BMBCMBBB",
-      "BBBBCBMB",
-      "MBBBBCBM",
-      "MBBBBBBB",
-      "BBBMBBBC"
+      "ECEEECEE",
+      "ECECECEE",
+      "DEEEEEDE",
+      "ECEDCEEE",
+      "EEEEDECE",
+      "CEEEEDEC",
+      "CEEEEEEE",
+      "EEECEEED"
     ]
   ]
 }

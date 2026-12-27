@@ -1,0 +1,8 @@
+{
+  "name": "enxaimel_diagonal",
+  "mesh": "builtin:cube",
+  "texture": "enxaimel_diagonal",
+  "tags": [
+    "flammable"
+  ]
+}

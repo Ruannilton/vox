@@ -5,7 +5,8 @@
     "flor"
   ],
   "biomes": [
-    "pantano"
+    "pantano_dos_salgueiros",
+    "clareira_das_fadas"
   ],
   "density": 0.2,
   "soil": [

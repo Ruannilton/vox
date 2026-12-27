@@ -1,0 +1,88 @@
+{
+  "name": "cripta_do_jardim_salao_canto",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cobweb",
+    "B": "flor_da_lua",
+    "C": "pedra_creme",
+    "D": "roseira_trepadeira",
+    "E": "tijolo_creme",
+    "F": "tijolo_musgosa",
+    "G": "vaso",
+    "H": "velas"
+  },
+  "layers_y": [
+    [
+      "EFEEEECE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "FEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE"
+    ],
+    [
+      "FECEFCCE",
+      "EH....A.",
+      "F.......",
+      "E.......",
+      "E.......",
+      "F.......",
+      "FB....G.",
+      "E......."
+    ],
+    [
+      "FEEEFCEE",
+      "F.......",
+      "E.......",
+      "E.......",
+      "E.......",
+      "E.......",
+      "E.......",
+      "C......."
+    ],
+    [
+      "EEEEEEEE",
+      "E.......",
+      "E.......",
+      "E.......",
+      "F.......",
+      "E.......",
+      "E.......",
+      "C......."
+    ],
+    [
+      "EEEEEEFE",
+      "E.......",
+      "E.......",
+      "F.......",
+      "E.......",
+      "E.......",
+      "FD....D.",
+      "E......."
+    ],
+    [
+      "EEECEEEC",
+      "EFEEEEEE",
+      "CEEEEEEC",
+      "ECFFEEEE",
+      "ECEFEECC",
+      "EEEEFFFE",
+      "EEEEFEEE",
+      "EFEFEFEF"
+    ]
+  ]
+}

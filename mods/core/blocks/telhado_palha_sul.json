@@ -1,0 +1,12 @@
+{
+  "name": "telhado_palha_sul",
+  "mesh": "meshes/telhado_sul.json",
+  "texture": "palha",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

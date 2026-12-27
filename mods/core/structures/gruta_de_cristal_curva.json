@@ -1,0 +1,82 @@
+{
+  "name": "gruta_de_cristal_curva",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_ardosia",
+    "B": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAABBBBB",
+      "AAABBBBB",
+      "AAABBAAA",
+      "AABBBAAA",
+      "BABBBAAA"
+    ],
+    [
+      "AAAAAAAA",
+      "BAAAABAA",
+      "AAAAAAAB",
+      "AAA.....",
+      "AAA.....",
+      "AAA..BAA",
+      "AAB..AAA",
+      "AAA..AAA"
+    ],
+    [
+      "ABAAAABA",
+      "AAAABAAA",
+      "ABAAABAA",
+      "BAB.....",
+      "AAA.....",
+      "AAA..BBA",
+      "AAA..BAA",
+      "ABB..AAA"
+    ],
+    [
+      "BAAAAAAA",
+      "AAAAAABA",
+      "AAAABAAA",
+      "ABA.....",
+      "AAA.....",
+      "AAA..AAA",
+      "AAA..AAA",
+      "AAB..AAA"
+    ],
+    [
+      "AAAAAAAA",
+      "AAAABAAA",
+      "ABAAAAAA",
+      "AAAAABAA",
+      "AAABAAAA",
+      "AAAAABAA",
+      "AAAAAABA",
+      "AAAABAAA"
+    ],
+    [
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAABAAA",
+      "ABAAAAAA",
+      "AAAAAAAA"
+    ]
+  ]
+}

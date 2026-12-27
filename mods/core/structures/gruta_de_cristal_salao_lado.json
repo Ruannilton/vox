@@ -1,0 +1,85 @@
+{
+  "name": "gruta_de_cristal_salao_lado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cogumelo_luminoso",
+    "B": "cristal_suave",
+    "C": "pedra_ardosia",
+    "D": "seixos",
+    "E": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "CCCEECCC",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE"
+    ],
+    [
+      "CCC..CCC",
+      ".D....A.",
+      "........",
+      "........",
+      "........",
+      "........",
+      ".B....D.",
+      "........"
+    ],
+    [
+      "CCC..EEC",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "CCE..CCE",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "CCCECCCC",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "CCCCCCCC",
+      "CCCCCCCC",
+      "ECCCCCEC",
+      "CCCECCCC",
+      "CCCCECCC",
+      "CCCCCECC",
+      "CCCCCCCC",
+      "CCCCCCCE"
+    ]
+  ]
+}

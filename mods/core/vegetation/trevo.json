@@ -1,0 +1,22 @@
+{
+  "name": "trevo",
+  "block": "trevo",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "colinas_do_pomar",
+    "clareira_das_fadas",
+    "bosque_de_betulas"
+  ],
+  "density": 0.14,
+  "group": {
+    "radius": 12,
+    "distance": 28,
+    "outside": 0.03
+  },
+  "soil": [
+    "#soil"
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "name": "cogumelo_luminoso",
+  "mesh": "builtin:cross",
+  "texture": "plants/cogumelo_luminoso",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "mushroom"
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  },
+  "emission": [
+    0.3,
+    0.8,
+    0.75
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      0.55,
+      0.95,
+      0.9
+    ],
+    "intensity": 0.9,
+    "range": 4.0,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": false,
+    "pulse": 0.25,
+    "pulse_hz": 0.25
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:block_spread",
+      "radius": 3,
+      "max_neighbors_in_radius": 3,
+      "mean_interval_seconds": 900.0
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 1800.0
+    }
+  ]
+}

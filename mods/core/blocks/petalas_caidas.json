@@ -1,0 +1,31 @@
+{
+  "name": "petalas_caidas",
+  "mesh": "meshes/rasteira.json",
+  "texture": "plants/petalas_caidas",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "litter"
+  ],
+  "placement_rules": {
+    "is_solid_at_offset": [
+      0,
+      -1,
+      0
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "is_solid_at_offset": [
+        0,
+        -1,
+        0
+      ]
+    },
+    "on_lost": "break"
+  }
+}

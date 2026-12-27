@@ -1,0 +1,9 @@
+{
+  "name": "laje_telha_rosa",
+  "mesh": "meshes/laje.json",
+  "texture": "telha_rosa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

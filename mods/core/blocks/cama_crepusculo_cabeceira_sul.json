@@ -1,0 +1,17 @@
+{
+  "name": "cama_crepusculo_cabeceira_sul",
+  "mesh": "meshes/cama_cabeceira_sul.json",
+  "texture": {
+    "top": "travesseiro",
+    "sides": "tabuas_mel",
+    "bottom": "tabuas_mel"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable",
+    "shelter"
+  ]
+}

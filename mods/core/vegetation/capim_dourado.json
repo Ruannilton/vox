@@ -1,0 +1,20 @@
+{
+  "name": "capim_dourado",
+  "block": "capim_dourado",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "savana_dourada",
+    "bosque_outonal"
+  ],
+  "density": 0.4,
+  "group": {
+    "radius": 26,
+    "distance": 34,
+    "outside": 0.12
+  },
+  "soil": [
+    "#soil"
+  ]
+}

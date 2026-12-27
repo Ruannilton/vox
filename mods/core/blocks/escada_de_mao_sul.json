@@ -1,0 +1,10 @@
+{
+  "name": "escada_de_mao_sul",
+  "mesh": "meshes/escada_de_mao_sul.json",
+  "texture": "escada_de_mao",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "transparent": true
+}

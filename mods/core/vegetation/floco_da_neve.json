@@ -1,0 +1,21 @@
+{
+  "name": "floco_da_neve",
+  "block": "floco_da_neve",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "vale_nevado",
+    "pinhal_nevoento",
+    "geleira_azul"
+  ],
+  "density": 0.12,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

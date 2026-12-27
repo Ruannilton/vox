@@ -34,5 +34,18 @@
     "root_chance": 0.4000000059604645,
     "sub_branch_chance": 0.5,
     "tree_style": 7.0
-  }
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:muda_arbusto_seco",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
 }

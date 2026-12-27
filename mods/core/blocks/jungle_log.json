@@ -5,5 +5,8 @@
     "top": "jungle_log_top",
     "sides": "jungle_log",
     "bottom": "jungle_log_top"
-  }
+  },
+  "tags": [
+    "log"
+  ]
 }

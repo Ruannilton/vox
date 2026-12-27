@@ -1,0 +1,12 @@
+{
+  "name": "porta_cerejeira_cima_oeste",
+  "mesh": "meshes/porta_oeste.json",
+  "texture": "porta_cerejeira_cima",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

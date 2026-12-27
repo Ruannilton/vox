@@ -1,0 +1,12 @@
+{
+  "name": "porta_nogueira_baixo_leste",
+  "mesh": "meshes/porta_leste.json",
+  "texture": "porta_nogueira_baixo",
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "tags": [
+    "flammable"
+  ]
+}

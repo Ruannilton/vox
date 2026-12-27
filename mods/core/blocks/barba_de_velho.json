@@ -1,0 +1,68 @@
+{
+  "name": "barba_de_velho",
+  "mesh": "builtin:cross",
+  "texture": "plants/barba_de_velho",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "vine"
+  ],
+  "placement_rules": {
+    "any": [
+      {
+        "is_solid_at_offset": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "block_at_offset": [
+          0,
+          1,
+          0
+        ],
+        "tag": "vine"
+      },
+      {
+        "block_at_offset": [
+          0,
+          1,
+          0
+        ],
+        "tag": "leaves"
+      }
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "any": [
+        {
+          "is_solid_at_offset": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "block_at_offset": [
+            0,
+            1,
+            0
+          ],
+          "tag": "vine"
+        },
+        {
+          "block_at_offset": [
+            0,
+            1,
+            0
+          ],
+          "tag": "leaves"
+        }
+      ]
+    },
+    "on_lost": "break"
+  }
+}

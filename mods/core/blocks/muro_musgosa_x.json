@@ -1,0 +1,12 @@
+{
+  "name": "muro_musgosa_x",
+  "mesh": "meshes/muro_x.json",
+  "texture": "pedra_musgosa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "ruin_stone"
+  ]
+}

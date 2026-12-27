@@ -4,5 +4,8 @@
   "texture": "kelp_plant",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "aquatic_plant"
+  ]
 }

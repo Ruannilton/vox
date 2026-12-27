@@ -1,5 +1,9 @@
 {
   "name": "rooted_dirt",
   "mesh": "builtin:cube",
-  "texture": "rooted_dirt"
+  "texture": "rooted_dirt",
+  "tags": [
+    "fertile_soil",
+    "soil"
+  ]
 }

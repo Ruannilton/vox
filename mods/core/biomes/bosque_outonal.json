@@ -1,0 +1,126 @@
+{
+  "name": "bosque_outonal",
+  "climate": {
+    "temperature": -0.37,
+    "humidity": 0.59
+  },
+  "base_height": 151.0,
+  "ideal_height": 0.18,
+  "height_weight": 0.8,
+  "surface_block": "chao_de_folhas",
+  "subsurface_block": "terra_fertil",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 3.0,
+      "frequency": 0.022,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 1.05,
+      "frequency": 0.066,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "cabana_do_lenhador_outono",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_na_arvore_outono",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_cogumelo_outono",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "poco_dos_desejos_outono",
+      "chance_per_mille": 4,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "ponte_de_pedra_outono",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "arvore_oca_outono",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "vila_dos_gnomos",
+      "chance_per_mille": 160,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "masmorra",
+      "chance_per_mille": 140,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_engolido",
+      "chance_per_mille": 40,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.25,
+      0.95,
+      0.6
+    ],
+    "foliage": [
+      1.3,
+      0.88,
+      0.55
+    ],
+    "water": [
+      0.98,
+      0.98,
+      0.94
+    ],
+    "sky": [
+      1.08,
+      1,
+      0.94
+    ],
+    "fog": {
+      "color": [
+        0.83,
+        0.74,
+        0.62
+      ],
+      "density": 0.01,
+      "base": 151,
+      "height": 12
+    }
+  },
+  "particles": [
+    {
+      "effect": "folhas",
+      "density": 0.45
+    }
+  ]
+}

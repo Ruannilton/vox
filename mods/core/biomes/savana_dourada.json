@@ -1,0 +1,118 @@
+{
+  "name": "savana_dourada",
+  "climate": {
+    "temperature": 0.68,
+    "humidity": -0.37
+  },
+  "base_height": 157.4,
+  "ideal_height": 0.23,
+  "height_weight": 0.8,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 7,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 2.4,
+      "frequency": 0.013,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.84,
+      "frequency": 0.039,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "chale_savana",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "moinho_savana",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "acampamento_savana",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "carroca_abandonada_savana",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cabana_de_pescador_savana",
+      "chance_per_mille": 14,
+      "min_terrain_y": 123,
+      "max_terrain_y": 125
+    },
+    {
+      "structure": "masmorra",
+      "chance_per_mille": 120,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_do_prado",
+      "chance_per_mille": 80,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.38,
+      1.08,
+      0.58
+    ],
+    "foliage": [
+      1.22,
+      1.06,
+      0.66
+    ],
+    "water": [
+      1,
+      1.01,
+      0.94
+    ],
+    "sky": [
+      1.12,
+      1.02,
+      0.92
+    ],
+    "fog": {
+      "color": [
+        0.88,
+        0.78,
+        0.6
+      ],
+      "density": 0.005,
+      "base": 157,
+      "height": 12
+    }
+  },
+  "particles": [
+    {
+      "effect": "polen",
+      "density": 0.12,
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    }
+  ]
+}

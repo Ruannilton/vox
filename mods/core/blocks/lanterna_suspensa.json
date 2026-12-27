@@ -1,0 +1,37 @@
+{
+  "name": "lanterna_suspensa",
+  "mesh": "meshes/lanterna_suspensa.json",
+  "texture": {
+    "sides": "lanterna",
+    "top": "ferro_escuro",
+    "bottom": "ferro_escuro"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": false
+  },
+  "emission": [
+    1.0,
+    0.7,
+    0.32
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      1.0,
+      0.76,
+      0.44
+    ],
+    "intensity": 3.0,
+    "range": 10.0,
+    "offset": [
+      0.5,
+      0.45,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": true,
+    "flicker": 0.05,
+    "flicker_hz": 2.0
+  }
+}

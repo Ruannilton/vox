@@ -1,0 +1,9 @@
+{
+  "name": "escada_ardosia_leste",
+  "mesh": "meshes/escada_leste.json",
+  "texture": "tijolo_ardosia",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

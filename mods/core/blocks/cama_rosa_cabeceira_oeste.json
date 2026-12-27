@@ -1,0 +1,17 @@
+{
+  "name": "cama_rosa_cabeceira_oeste",
+  "mesh": "meshes/cama_cabeceira_oeste.json",
+  "texture": {
+    "top": "travesseiro",
+    "sides": "tabuas_mel",
+    "bottom": "tabuas_mel"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable",
+    "shelter"
+  ]
+}

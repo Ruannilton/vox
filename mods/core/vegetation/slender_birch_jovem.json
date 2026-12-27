@@ -1,0 +1,29 @@
+{
+  "name": "slender_birch_jovem",
+  "structure": "slender_birch_jovem",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_de_betulas"
+  ],
+  "density": 0.00405,
+  "spacing": 7,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 7
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

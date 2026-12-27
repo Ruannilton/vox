@@ -1,0 +1,88 @@
+{
+  "name": "labirinto_das_raizes_tesouro",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barba_de_velho",
+    "B": "cogumelo_lampada",
+    "C": "cristal_suave",
+    "D": "muda_carvalho_mae",
+    "E": "musgo_denso",
+    "F": "terra_fertil",
+    "G": "tronco_macieira",
+    "H": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "EHHFHHHH",
+      "HEEEEEEH",
+      "EEEEEEEH",
+      "EEEEEEEE",
+      "HEEEEEEE",
+      "HEEEEEEE",
+      "HEEEEEEE",
+      "EHHHHHHH"
+    ],
+    [
+      "HHHHHHEH",
+      "HB....BH",
+      "FD.....H",
+      "HG......",
+      "HG......",
+      "HB.....H",
+      "HE....BH",
+      "HHHHHHHH"
+    ],
+    [
+      "EFHEHHHH",
+      "E......E",
+      "H......H",
+      "HC......",
+      "EC......",
+      "H......E",
+      "H......F",
+      "HHHHHHHH"
+    ],
+    [
+      "EHHFHHHH",
+      "F......H",
+      "H......H",
+      "H.......",
+      "F.......",
+      "H......H",
+      "E......H",
+      "HHHHHHEE"
+    ],
+    [
+      "FHHEHHHE",
+      "HA....AH",
+      "E......H",
+      "E......H",
+      "H......H",
+      "H......H",
+      "HA.....H",
+      "HHHHHHHE"
+    ],
+    [
+      "HHFHHHHH",
+      "FHHHHEHH",
+      "HHHEFHEH",
+      "FHHHFHHH",
+      "HHHFHHHH",
+      "HHHFHHHH",
+      "HHHFHFHH",
+      "HHHHHHHH"
+    ]
+  ]
+}

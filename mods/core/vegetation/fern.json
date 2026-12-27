@@ -5,8 +5,12 @@
     "rasteira"
   ],
   "biomes": [
-    "planicies 2",
-    "pantano"
+    "bosque_antigo",
+    "pinhal_nevoento",
+    "bosque_de_cerejeiras",
+    "serra_musgosa",
+    "bosque_outonal",
+    "floresta_de_cogumelos"
   ],
   "density": 0.25,
   "soil": [
