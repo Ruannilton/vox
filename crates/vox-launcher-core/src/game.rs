@@ -69,6 +69,9 @@ impl GameSession {
                 folder: world.clone(),
             });
         }
+        if options.launch.tracy_enabled() {
+            open_tracy_profiler(paths);
+        }
         let started = SystemTime::now();
         let child = Command::new(&executable)
             .args(game_arguments(paths, options))
@@ -176,6 +179,24 @@ fn studio_arguments(paths: &LauncherPaths, request: StudioRequest) -> Vec<OsStri
     }
 }
 
+fn open_tracy_profiler(paths: &LauncherPaths) {
+    let Some(profiler) = paths.tracy_profiler() else {
+        return;
+    };
+    let working_directory = profiler.parent().unwrap_or_else(|| paths.root());
+    if let Ok(mut child) = Command::new(&profiler)
+        .current_dir(working_directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
 fn log_tail(paths: &LauncherPaths, started: SystemTime) -> Vec<String> {
     let earliest = started.checked_sub(FILE_TIME_TOLERANCE).unwrap_or(started);
     let Ok(versions) = fs::read_dir(paths.debug_directory()) else {
@@ -266,6 +287,45 @@ mod tests {
             GameSession::start(&paths, &options),
             Err(LauncherError::ToolMissing { path }) if path == paths.game_executable(GameBuild::Debug)
         ));
+    }
+
+    #[test]
+    fn launcher_game_tracy_argument_and_profiler_lookup() {
+        let directory = TemporaryDirectory::new("game-tracy");
+        let root = directory.path().join("bin");
+        fs::create_dir_all(&root).expect("criar pasta bin");
+        let paths = LauncherPaths::new(root.clone());
+        let options = |build| {
+            let mut launch = LaunchSettings {
+                build,
+                ..LaunchSettings::default()
+            };
+            launch
+                .flags
+                .insert("--tracy".to_string(), FlagValue::Enabled(true));
+            GameLaunchOptions {
+                worlds: WorldLocation::profile_default(&paths, "teste"),
+                launch,
+                record_events: true,
+                world: None,
+            }
+        };
+        assert_eq!(game_arguments(&paths, &options(GameBuild::Debug))[4], "--tracy");
+        assert_eq!(game_arguments(&paths, &options(GameBuild::Standard)).len(), 4);
+        assert_eq!(paths.tracy_profiler(), None);
+
+        let fallback = directory
+            .path()
+            .join("tools")
+            .join("tracy")
+            .join(format!("tracy-profiler{}", std::env::consts::EXE_SUFFIX));
+        fs::create_dir_all(fallback.parent().expect("pasta tools/tracy")).expect("criar pasta");
+        fs::write(&fallback, b"").expect("gravar fallback");
+        assert_eq!(paths.tracy_profiler(), Some(fallback));
+
+        let local = root.join(format!("tracy-profiler{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&local, b"").expect("gravar local");
+        assert_eq!(paths.tracy_profiler(), Some(local));
     }
 
     #[test]

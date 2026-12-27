@@ -261,7 +261,7 @@ impl LauncherApp {
             .child(render_section_title("Build do jogo"))
             .child(div().flex().child(selector))
             .child(render_note(
-                "A build de debug tem a API de debug e o journal de estado, e é mais lenta.",
+                "A build de debug tem a API de debug, o journal de estado e o Tracy, e é mais lenta.",
                 studio_muted(),
             ));
         let executable = self.paths.game_executable(launch.build);

@@ -53,7 +53,9 @@ impl ApplicationHandler for VoxApp {
                 apply_cursor_capture(&engine_state.window, self.cursor_capture_desired);
         }
 
-        vox_tracy::tracing_startup();
+        if self.cli.tracy {
+            vox_tracy::tracing_startup();
+        }
         #[cfg(debug_assertions)]
         if self.cli.debug_api_enabled {
             let world = engine_state.voxel_engine.debug_port();

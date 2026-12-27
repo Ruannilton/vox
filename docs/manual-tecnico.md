@@ -703,7 +703,7 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 ## 25. Launcher (`game-launcher`)
 
 - **Uso**: `vox launcher` compila tudo e abre a janela; `vox run` continua abrindo o jogo direto com `bin/vox.ini`.
-- **Build e flags**: na aba `Inicialização` do perfil. `Padrão` abre `bin/vox.exe` e `Debug` abre `bin/vox-debug.exe`; `vox launcher` publica os dois, iguais entre si, e `vox launcher --release` publica a `Padrão` otimizada. A aba mostra o comando que será executado.
+- **Build e flags**: na aba `Inicialização` do perfil. `Padrão` abre `bin/vox.exe` e `Debug` abre `bin/vox-debug.exe` (sempre compilado em dev com a feature `tracy`); `vox launcher` publica os dois, e `vox launcher --release` publica a `Padrão` otimizada. A flag `--tracy` (somente na build `Debug`) ativa o cliente Tracy e abre `tracy-profiler.exe` automaticamente se ele estiver presente em `bin/` ou `tools/tracy/`. A aba mostra o comando que será executado.
 - **Flag nova**: um `FlagDescriptor` em `crates/vox-launcher-core/src/launch.rs`. A tela não precisa de código novo.
 - **Pasta dos mundos**: na aba `Mundos`, `Alterar…` escolhe outra pasta para o perfil e pergunta se os mundos atuais vão junto. Só subpastas com `world.json` ou `world.previous.json` são listadas ou movidas. Excluir o perfil não apaga mundos de uma pasta escolhida.
 - **Arquivos do perfil**: `profile.json` (nome, mods e ordem, build, flags e pasta dos mundos, `format_version = 1`), `vox.ini`, `game.vpack`, `game.idmap.json` e `build.json` (impressão digital da última montagem).

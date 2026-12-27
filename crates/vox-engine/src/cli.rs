@@ -20,6 +20,7 @@ pub struct CliOptions {
     pub conflicting_record_flags: bool,
     pub check_content: bool,
     pub save_path: Option<PathBuf>,
+    pub tracy: bool,
     #[cfg(debug_assertions)]
     pub journal_enabled: bool,
     #[cfg(debug_assertions)]
@@ -48,6 +49,7 @@ impl Default for CliOptions {
             conflicting_record_flags: false,
             check_content: false,
             save_path: None,
+            tracy: false,
             #[cfg(debug_assertions)]
             journal_enabled: false,
             #[cfg(debug_assertions)]
@@ -147,6 +149,9 @@ impl CliOptions {
                         .get(index)
                         .ok_or(CliError::MissingPathArgument { flag: "--pack" })?;
                     options.pack_path_override = Some(PathBuf::from(value));
+                }
+                "--tracy" => {
+                    options.tracy = true;
                 }
                 #[cfg(debug_assertions)]
                 "--journal" => {
@@ -267,6 +272,14 @@ mod tests {
             let parsed = CliOptions::parse_from_args(arguments).expect(descriptor.flag);
             assert_ne!(parsed, CliOptions::default(), "{}", descriptor.flag);
         }
+    }
+
+    #[test]
+    fn tracy_flag_is_parsed() {
+        let parsed = CliOptions::parse_from_args(vec!["--tracy".to_owned()])
+            .expect("parse deve suceder");
+        assert!(parsed.tracy);
+        assert!(!CliOptions::default().tracy);
     }
 
     #[test]
