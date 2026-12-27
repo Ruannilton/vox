@@ -3,6 +3,7 @@ __exported import lib.ray_intersection;
 __exported import lib.entity_light_eval;
 __exported import lib.pbr;
 import lib.surface_cache_common;
+__exported import lib.sky_exposure_common;
 
 static const float AO_CURVE_OPEN     = 1.0;
 static const float AO_CURVE_ONE_SIDE = 0.82;
@@ -16,12 +17,6 @@ float corner_ao(bool side1, bool side2, bool corner) {
     if (occlusion_level == 0u) return AO_CURVE_OPEN;
     if (occlusion_level == 1u) return AO_CURVE_ONE_SIDE;
     return AO_CURVE_CORNER;
-}
-
-bool opaque_in_slot(uint slot, int3 local_voxel) {
-    uint word = occupancy_pool[slot * OCCUPANCY_WORDS_PER_CHUNK + OPAQUE_WORD_BASE
-                               + brick_index_from_coordinate(local_voxel / BRICK_SIZE)];
-    return ((word >> bit_index_from_local_coordinate(local_voxel % BRICK_SIZE)) & 1u) != 0u;
 }
 
 bool opaque_at_world_cached(int3 world_voxel, int3 cached_chunk, uint cached_slot) {
@@ -259,17 +254,19 @@ float3 shade_surface(
 
     float3 sun_direction = light_globals.sun_direction.xyz;
     float  normal_dot_sun = max(dot(normal, sun_direction), 0.0);
+    float  sky_exposure = sky_exposure_at_surface(world_position, normal);
+    float  untraced_sun = sky_exposure_untraced_sun(sky_exposure);
     float  sun_visibility = 0.0;
     if (normal_dot_sun > 0.0) {
         if (!allow_ray_shadows || (render_flags & RENDER_FLAG_SUN_SHADOWS) == 0u) {
-            sun_visibility = 1.0;
+            sun_visibility = untraced_sun;
         } else {
             float shadow_fade = shadow_distance_fade(world_position);
             if (shadow_fade <= 0.0) {
-                sun_visibility = 1.0;
+                sun_visibility = untraced_sun;
             } else {
                 float traced_sun = trace_occluded(ray_origin, sun_direction, light_globals.params.x, own_voxel) ? 0.0 : 1.0;
-                sun_visibility = lerp(1.0, traced_sun, shadow_fade);
+                sun_visibility = lerp(untraced_sun, traced_sun, shadow_fade);
             }
         }
     }
@@ -288,11 +285,12 @@ float3 shade_surface(
     float ao = (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u)
         ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
         : 1.0;
-    if (light_globals.counts.y == 2u) return float3(ao);
+    float sky_factor = sky_exposure_ambient_factor(sky_exposure);
+    if (light_globals.counts.y == 2u) return float3(ao * sky_factor);
     float3 sky_ambient = lerp(
         light_globals.sky_horizon.rgb,
         light_globals.sky_zenith.rgb,
-        normal.y * 0.5 + 0.5);
+        normal.y * 0.5 + 0.5) * sky_factor;
 
     float3 block_light = float3(0.0);
     if ((render_flags & ENTITY_LIGHT_GLOBAL_FLAG_LEGACY_BLOCK_LIGHT) != 0u) {
@@ -312,7 +310,7 @@ float3 shade_surface(
         light_globals.sky_horizon.rgb,
         light_globals.sky_zenith.rgb,
         safe_roughness);
-    float3 ambient_specular = fresnel_ibl * sky_environment * lerp(0.55, 0.12, safe_roughness) * ao;
+    float3 ambient_specular = fresnel_ibl * sky_environment * lerp(0.55, 0.12, safe_roughness) * ao * sky_factor;
 
     float3 entity_direct = float3(0.0);
     if ((render_flags & ENTITY_LIGHT_GLOBAL_FLAG_DIRECT_RESTIR) != 0u) {
@@ -371,12 +369,15 @@ void shade_translucent_surface(
 
     float3 sun_direction = light_globals.sun_direction.xyz;
     float normal_dot_sun = max(dot(normal, sun_direction), 0.0);
-    float sun_visibility = 1.0;
+    float sky_exposure = sky_exposure_at_surface(world_position, normal);
+    float sky_factor = sky_exposure_ambient_factor(sky_exposure);
+    float untraced_sun = sky_exposure_untraced_sun(sky_exposure);
+    float sun_visibility = untraced_sun;
     if (normal_dot_sun > 0.0 && (render_flags & RENDER_FLAG_SUN_SHADOWS) != 0u) {
         float shadow_fade = shadow_distance_fade(world_position);
         if (shadow_fade > 0.0) {
             float traced_sun = trace_occluded(ray_origin, sun_direction, light_globals.params.x, own_voxel) ? 0.0 : 1.0;
-            sun_visibility = lerp(1.0, traced_sun, shadow_fade);
+            sun_visibility = lerp(untraced_sun, traced_sun, shadow_fade);
         }
     }
     float3 sun = pbr_direct_brdf(
@@ -393,7 +394,7 @@ void shade_translucent_surface(
         light_globals.sky_horizon.rgb,
         light_globals.sky_zenith.rgb,
         normal.y * 0.5 + 0.5);
-    float3 indirect_ambient = sky_ambient * 0.5;
+    float3 indirect_ambient = sky_ambient * (0.5 * sky_factor);
     if ((render_flags & RENDER_FLAG_GI_SURFACE_CACHE) != 0u
         && rt_globals.surface_cache_globals_address != 0ull) {
         float maximum_distance = rt_globals.gi_parameters.w;
@@ -423,7 +424,7 @@ void shade_translucent_surface(
         light_globals.sky_horizon.rgb,
         light_globals.sky_zenith.rgb,
         safe_roughness);
-    float3 ambient_specular = fresnel_ibl * sky_environment * lerp(0.75, 0.18, safe_roughness);
+    float3 ambient_specular = fresnel_ibl * sky_environment * lerp(0.75, 0.18, safe_roughness) * sky_factor;
 
     float3 entity_direct = float3(0.0);
     if ((render_flags & RENDER_FLAG_DIRECT_GRID) != 0u) {

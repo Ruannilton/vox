@@ -12,6 +12,7 @@ pub use machine_profile::*;
 pub use performance_log::*;
 pub use resource_cost::*;
 
+pub const SKY_EXPOSURE_BYTES: u64 = 256 * 128 * 256 / 2;
 pub const HYDROLOGY_REGION_COLUMNS: u32 = 512;
 pub const HYDROLOGY_CHUNK_REACH: u32 = 576;
 const HYDROLOGY_TILE_BYTES: u64 = 128 * 128 * 8;

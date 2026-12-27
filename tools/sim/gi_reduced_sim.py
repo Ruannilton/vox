@@ -6,8 +6,8 @@ import random
 WIDTH = 32
 HEIGHT = 16
 HALF_WIDTH = (WIDTH + 1) // 2
-MAX_CONFIDENCE = 12
-MAX_AGE = 24
+MAX_CONFIDENCE = {False: 12, True: 24}
+MAX_AGE = {False: 24, True: 96}
 BRIGHT_RADIANCE = 4.0
 DIM_RADIANCE = 0.2
 BRIGHT_PROBABILITY = 0.2
@@ -62,9 +62,9 @@ def temporal(sample, history, keep_dark_history, generator):
     age = 0
     if history is not None:
         previous_radiance, previous_weight, previous_confidence, previous_age = history
-        usable = previous_confidence > 0 and previous_age < MAX_AGE and (previous_weight > 0.0 or keep_dark_history)
+        usable = previous_confidence > 0 and previous_age < MAX_AGE[keep_dark_history] and (previous_weight > 0.0 or keep_dark_history)
         if usable:
-            clamped = min(previous_confidence, MAX_CONFIDENCE)
+            clamped = min(previous_confidence, MAX_CONFIDENCE[keep_dark_history])
             previous_contribution = previous_radiance * previous_weight * clamped
             if previous_contribution > 0.0 or keep_dark_history:
                 weight_sum += previous_contribution
@@ -72,11 +72,11 @@ def temporal(sample, history, keep_dark_history, generator):
                 replaces = previous_contribution > 0.0 and generator.random() * weight_sum <= previous_contribution
                 if sample is None or replaces:
                     selected = previous_radiance
-                    age = min(previous_age + 1, MAX_AGE)
+                    age = min(previous_age + 1, MAX_AGE[keep_dark_history])
     if confidence == 0:
         return None
     final_weight = weight_sum / (confidence * selected) if selected and selected > 1e-6 else 0.0
-    return (selected, final_weight, min(confidence, MAX_CONFIDENCE), age)
+    return (selected, final_weight, min(confidence, MAX_CONFIDENCE[keep_dark_history]), age)
 
 
 def true_mean(dim_radiance):

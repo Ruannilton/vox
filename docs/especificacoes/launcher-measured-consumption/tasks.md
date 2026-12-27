@@ -13,7 +13,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   3. Conferir duas medições em `bin/measurements/vox.json`, a mediana do `FrameTotal` no CSV de `bin/debug/<versão>/telemetry/` a no máximo 20% e `untracked_frees` em 0 no `log.txt`.
   4. Abrir o launcher, jogar 30 s por ele, fechar o jogo e ver as barras mudarem sem reiniciar.
   5. `--validation` com 0 VUIDs e captura Tracy comparada com a versão anterior.
-- **Validado na nuvem**: `vox-config` 30/31, `vox-launcher-core` 41/41, `vox-engine` 287/295, launcher 10/10 no Wine, com a `main` 0.1.143 integrada. As 9 falhas são de falta de `slangc`, `bin/game.vpack` e `bin/vox.ini`, não da mudança. A tela foi conferida no Wine com medições escritas à mão, nos três casos (sem medição, medido e parecido).
+- **Validado na nuvem**: `vox-config` 30/31, `vox-launcher-core` 42/42, `vox-engine` 321/329, launcher 10/10 no Wine, com a `main` 0.1.152 integrada. As 9 falhas são de falta de `slangc`, `bin/game.vpack` e `bin/vox.ini`, não da mudança. A tela foi conferida no Wine com medições escritas à mão, nos três casos (sem medição, medido e parecido).
 - **Bloqueios e achados**: com `FIFO` (placa sem `MAILBOX`), o `FrameTotal` pode incluir espera pela tela e sair maior que o real; a placa do Ruan deve usar `MAILBOX`, a conferir. Uma sessão fechada por falha não grava a última medição.
 
 ## Regras de Execução

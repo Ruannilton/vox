@@ -311,6 +311,7 @@ Interfaces de instrumentação: `src/engine/tracing.odin` (CPU, locks e lifetime
 - **Escala interna**: `WorldFrameInput` separa `render_extent` de `swapchain_extent`. Com as duas iguais, o grafo não tem `scene_color` nem `upscale_scene`. Trocar a escala recria os recursos de tela por `recreate_render_resources`, o mesmo caminho do redimensionamento.
 - **Memória**: o pool transiente, os alvos, o Hi-Z e os reservatórios usam alocação dedicada com prioridade alta, para o driver não os mover para fora da placa.
 - **Espera pela GPU**: `GpuContext::wait_idle` trava as filas gráfica e de compute antes de `vkDeviceWaitIdle`, porque a worker envia trabalho em paralelo.
+- **Exposição ao céu (`closed-space-lighting`)**: `VoxelSkyExposure` mantém na GPU um volume de 4 MiB em volta da câmera e escolhe a camada de cada quadro; o passe `sky_exposure_update` roda antes de quem lê (raios indiretos, composite e translúcidos). Cada bloco é recalculado do zero a partir dos vizinhos, sem lista de remoção. O buffer só existe com o recurso ativo.
 
 ## Mundos Salvos (`world-saves`, ADR-WS1)
 
