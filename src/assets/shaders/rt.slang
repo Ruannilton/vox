@@ -381,7 +381,7 @@ float3 rt_sample_block_albedo(float3 world_position, float3 world_normal, BlockD
     float3 albedo = rt_sample_triplanar_albedo(world_position, world_normal, definition.albedo_faces[face_index], mip_level);
     uint tint_kind = biome_tint_kind(definition, face_index);
     if (tint_kind == 0u) return albedo;
-    float mask = definition.biome_tint_mask != 0u
+    float mask = definition.biome_tint_mask != 0u && abs(world_normal.y) < 0.5
         ? rt_sample_triplanar_albedo(world_position, world_normal, definition.biome_tint_mask - 1u, mip_level).r
         : 1.0;
     return biome_tinted_albedo(albedo, world_position.xz, tint_kind, mask);

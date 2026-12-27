@@ -60,6 +60,7 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
+        raw_particles: Vec::new(),
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
@@ -103,6 +104,12 @@ pub fn load_mod_directory(root: &Path) -> Result<ModProject, StudioIoError> {
 
     for (rel, bytes) in collect_files(root, "emitters", ".json")? {
         project.raw_emitters.push(RawJsonFile {
+            relative_path: rel,
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
+    for (rel, bytes) in collect_files(root, "particles", ".json")? {
+        project.raw_particles.push(RawJsonFile {
             relative_path: rel,
             content: String::from_utf8_lossy(&bytes).into_owned(),
         });
@@ -508,6 +515,14 @@ pub fn save_mod_directory(project: &mut ModProject, root: &Path) -> Result<(), S
             .collect();
         write_category_dir(root, "emitters", &files)?;
     }
+    if !project.raw_particles.is_empty() {
+        let files: Vec<(String, Vec<u8>)> = project
+            .raw_particles
+            .iter()
+            .map(|r| (r.relative_path.clone(), r.content.as_bytes().to_vec()))
+            .collect();
+        write_category_dir(root, "particles", &files)?;
+    }
 
     if root.join("mobs").is_dir() {
         let files: Vec<(String, Vec<u8>)> = project
@@ -633,6 +648,7 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
         raw_other_structures: Vec::new(),
         raw_overrides: Vec::new(),
         raw_emitters: Vec::new(),
+        raw_particles: Vec::new(),
         raw_fluids: Vec::new(),
         vegetation: Vec::new(),
         raw_json_meshes: Vec::new(),
@@ -709,6 +725,12 @@ pub fn load_vmod_file(path: &Path) -> Result<ModProject, StudioIoError> {
             }
             VmodEntryKind::EmitterJson => {
                 project.raw_emitters.push(RawJsonFile {
+                    relative_path: entry.path,
+                    content: String::from_utf8_lossy(&entry.data).into_owned(),
+                });
+            }
+            VmodEntryKind::ParticleJson => {
+                project.raw_particles.push(RawJsonFile {
                     relative_path: entry.path,
                     content: String::from_utf8_lossy(&entry.data).into_owned(),
                 });
@@ -933,6 +955,13 @@ pub fn export_vmod_file(project: &ModProject, output_path: &Path) -> Result<(), 
     for raw in &project.raw_emitters {
         owned_entries.push((
             VmodEntryKind::EmitterJson,
+            raw.relative_path.clone(),
+            raw.content.as_bytes().to_vec(),
+        ));
+    }
+    for raw in &project.raw_particles {
+        owned_entries.push((
+            VmodEntryKind::ParticleJson,
             raw.relative_path.clone(),
             raw.content.as_bytes().to_vec(),
         ));

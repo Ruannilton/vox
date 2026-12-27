@@ -7,8 +7,10 @@ use crate::particles::{
 
 pub const TINT_MULTIPLIER_LIMIT: f32 = 2.0;
 pub const FOG_DENSITY_LIMIT: f32 = 0.1;
-const FOG_ALTITUDE_LIMIT: f32 = 1024.0;
-const FOG_HEIGHT_LIMIT: f32 = 256.0;
+pub const FOG_ALTITUDE_LIMIT: f32 = 1024.0;
+pub const FOG_HEIGHT_LIMIT: f32 = 256.0;
+pub const DEFAULT_FOG_COLOR: [f32; 3] = [0.62, 0.7, 0.78];
+pub const DEFAULT_FOG_HEIGHT: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiomeFog {
@@ -154,11 +156,11 @@ fn compile_biome_atmosphere(
 }
 
 fn default_fog_color() -> [f32; 3] {
-    [0.62, 0.7, 0.78]
+    DEFAULT_FOG_COLOR
 }
 
 fn default_fog_height() -> f32 {
-    12.0
+    DEFAULT_FOG_HEIGHT
 }
 
 #[cfg(test)]

@@ -213,6 +213,8 @@ mod tests {
         let first = coverage_map_from_seed(1337);
         assert_eq!(first, coverage_map_from_seed(1337));
         assert_ne!(first, coverage_map_from_seed(1338));
+        let samples: Vec<u8> = first.iter().step_by(8191).copied().collect();
+        assert_eq!(samples, [16, 186, 223, 50, 144, 133, 196, 169, 36]);
         for coverage in [64usize, 128, 192] {
             let covered = first.iter().filter(|value| **value as usize >= coverage).count();
             assert_eq!(covered, CLOUD_MAP_SIZE * CLOUD_MAP_SIZE * (256 - coverage) / 256);

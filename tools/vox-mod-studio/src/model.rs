@@ -13,6 +13,7 @@ use vox_vpack::{
     PHYSICS_DEFAULT_FRICTION, PHYSICS_DEFAULT_RESTITUTION, compile_noise_graphs,
 };
 
+use crate::atmosphere_model::{BiomeAtmosphereSpec, BlockBiomeTintSpec};
 use crate::disk_index::DiskIndex;
 use crate::item_folders::ProjectFolders;
 use crate::vegetation_model::VegetationAsset;
@@ -21,6 +22,23 @@ use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
 
+const BIOME_FIELDS: [&str; 15] = [
+    "name",
+    "climate",
+    "base_height",
+    "ideal_height",
+    "height_weight",
+    "surface_block",
+    "subsurface_block",
+    "deep_block",
+    "subsurface_depth",
+    "plant_block",
+    "generator",
+    "custom_params",
+    "layers",
+    "structures",
+    "atmosphere",
+];
 const STATIC_STRUCTURE_FIELDS: [&str; 12] = [
     "name",
     "kind",
@@ -451,6 +469,8 @@ pub struct BlockAsset {
     pub support_rules: Option<Value>,
     pub explosive: Option<BlockExplosiveSpec>,
     pub random_tickers: Vec<BlockRandomTickerSpec>,
+    pub biome_tint: Option<BlockBiomeTintSpec>,
+    pub particles: Option<Value>,
     pub tags: Vec<String>,
     pub custom_components: BTreeMap<String, Value>,
 }
@@ -483,6 +503,8 @@ impl BlockAsset {
             support_rules: None,
             explosive: None,
             random_tickers: Vec::new(),
+            biome_tint: None,
+            particles: None,
             tags: Vec::new(),
             custom_components: BTreeMap::new(),
         }
@@ -711,6 +733,12 @@ impl BlockAsset {
                 })
                 .collect();
             object.insert("random_tickers".to_string(), Value::Array(arr));
+        }
+        if let Some(tint) = &self.biome_tint {
+            object.insert("biome_tint".to_string(), tint.to_json_value());
+        }
+        if let Some(particles) = &self.particles {
+            object.insert("particles".to_string(), particles.clone());
         }
 
         if !self.custom_components.is_empty() {
@@ -1120,6 +1148,10 @@ impl BlockAsset {
             support_rules,
             explosive,
             random_tickers,
+            biome_tint: obj
+                .get("biome_tint")
+                .and_then(BlockBiomeTintSpec::from_json_value),
+            particles: obj.get("particles").cloned(),
             tags,
             custom_components,
         })
@@ -1249,6 +1281,8 @@ pub struct BiomeAsset {
     pub custom_params: Vec<f32>,
     pub layers: Vec<BiomeNoiseLayerSpec>,
     pub structures: Vec<BiomeStructureSpawn>,
+    pub atmosphere: Option<BiomeAtmosphereSpec>,
+    pub other_fields: Map<String, Value>,
 }
 
 impl BiomeAsset {
@@ -1269,6 +1303,8 @@ impl BiomeAsset {
             custom_params: Vec::new(),
             layers: vec![BiomeNoiseLayerSpec::default()],
             structures: Vec::new(),
+            atmosphere: None,
+            other_fields: Map::new(),
         }
     }
 
@@ -1336,6 +1372,12 @@ impl BiomeAsset {
                 })
                 .collect();
             obj.insert("structures".to_string(), Value::Array(structures_json));
+        }
+        if let Some(atmosphere) = &self.atmosphere {
+            obj.insert("atmosphere".to_string(), atmosphere.to_json_value());
+        }
+        for (key, value) in &self.other_fields {
+            obj.insert(key.clone(), value.clone());
         }
         Value::Object(obj)
     }
@@ -1503,6 +1545,10 @@ impl BiomeAsset {
             custom_params,
             layers,
             structures,
+            atmosphere: obj
+                .get("atmosphere")
+                .map(|atmosphere| BiomeAtmosphereSpec::from_json_value(atmosphere, base_height)),
+            other_fields: unknown_fields(obj, &BIOME_FIELDS),
         })
     }
 }
@@ -2087,6 +2133,7 @@ pub struct ModProject {
     pub raw_other_structures: Vec<RawJsonFile>,
     pub raw_overrides: Vec<RawJsonFile>,
     pub raw_emitters: Vec<RawJsonFile>,
+    pub raw_particles: Vec<RawJsonFile>,
     pub raw_fluids: Vec<RawJsonFile>,
     pub(crate) vegetation: Vec<VegetationAsset>,
     pub raw_json_meshes: Vec<RawJsonFile>,
@@ -2251,6 +2298,7 @@ impl ModProject {
             raw_other_structures: Vec::new(),
             raw_overrides: Vec::new(),
             raw_emitters: Vec::new(),
+            raw_particles: Vec::new(),
             raw_fluids: Vec::new(),
             vegetation: Vec::new(),
             raw_json_meshes: Vec::new(),
