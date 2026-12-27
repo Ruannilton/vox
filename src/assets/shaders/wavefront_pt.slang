@@ -180,6 +180,11 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 float3 bounce_direction = rt_cosine_hemisphere_sample(direction_sample, normal);
                 int3 unused_own_voxel;
                 float3 bounce_origin = compute_voxel_ray_origin(world_position, normal, block_id, unused_own_voxel);
+                if (opaque_at_world(int3(floor(bounce_origin)))) {
+                    float3 to_camera = push_constants.camera_position - world_position;
+                    float camera_distance = max(length(to_camera), 1e-3);
+                    bounce_origin += to_camera * ((0.02 + camera_distance * 5e-4) / camera_distance);
+                }
 
                 ray_item.origin_x = bounce_origin.x;
                 ray_item.origin_y = bounce_origin.y;

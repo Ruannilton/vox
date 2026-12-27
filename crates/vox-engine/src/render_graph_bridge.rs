@@ -3076,6 +3076,7 @@ where
             );
             let _ = graph.read(wf_raygen, depth_buffer, ResourceUsage::DepthSampledRead);
             let _ = graph.read(wf_raygen, guide_normal_block, ResourceUsage::ComputeRead);
+            let _ = graph.read(wf_raygen, occupancy_pool, ResourceUsage::ComputeRead);
             wf_ray_queue = graph.write(wf_raygen, wf_ray_queue, ResourceUsage::ComputeWrite);
             curr_gi_reservoirs =
                 graph.write(wf_raygen, curr_gi_reservoirs, ResourceUsage::ComputeWrite);
@@ -3650,6 +3651,9 @@ where
                 TELEMETRY_TAG_SC_SCHEDULE,
             );
             let _ = graph.read(sc_sched, ht, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_sched, occupancy_pool, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_sched, chunk_headers, ResourceUsage::ComputeRead);
+            let _ = graph.read(sc_sched, material_plane_pool, ResourceUsage::ComputeRead);
             th = graph.read_write(sc_sched, th, ResourceUsage::ComputeReadWrite);
             lp4 = graph.read_write(sc_sched, lp4, ResourceUsage::ComputeReadWrite);
             lp1 = graph.read_write(sc_sched, lp1, ResourceUsage::ComputeReadWrite);
