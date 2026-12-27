@@ -50,6 +50,7 @@ use crate::wasm_ecs_runtime::{
     MirrorHandle, MobTagLookup, StructureNameLookup, StructureTagLookup, WasmEcsManager,
     WasmFrameContext, route_wasm_events_system,
 };
+use crate::world_clock::WorldClock;
 
 pub const ECS_FIXED_DELTA_TIME: f32 = 1.0 / 60.0;
 pub const ECS_MAX_FRAME_DELTA_TIME: f32 = 0.25;
@@ -355,6 +356,7 @@ impl EcsWorld {
         world.insert_resource(InputState::default());
         world.insert_resource(FixedTimeAccumulator::default());
         world.insert_resource(SimulationClock::default());
+        world.insert_resource(WorldClock::default());
         world.insert_resource(GameplayState::default());
         world.insert_resource(PendingWorldCommands::default());
         world.insert_resource(NeighborCascadeTracker::default());
@@ -870,6 +872,27 @@ impl EcsWorld {
         let _ = self.world.remove_resource::<StructureNameLookup>();
     }
 
+    pub fn world_clock(&self) -> WorldClock {
+        *self.world.resource::<WorldClock>()
+    }
+
+    pub fn configure_world_clock(
+        &mut self,
+        config: &Config,
+        time_of_day: Option<f32>,
+        replaying: bool,
+    ) {
+        self.world
+            .resource_mut::<WorldClock>()
+            .configure(config, time_of_day, replaying);
+    }
+
+    pub fn set_time_of_day(&mut self, day_fraction: f32) {
+        let mut world_clock = self.world.resource_mut::<WorldClock>();
+        let whole_days = world_clock.elapsed_days().floor();
+        world_clock.restore_elapsed_days(whole_days + f64::from(day_fraction));
+    }
+
     pub fn step_and_update(
         &mut self,
         frame_delta_seconds: f32,
@@ -1214,6 +1237,9 @@ impl EcsWorld {
                     clock.advance_tick();
                     clock.tick
                 };
+                self.world
+                    .resource_mut::<WorldClock>()
+                    .synchronize(current_tick);
                 #[cfg(debug_assertions)]
                 crate::debug::journal::set_current_tick(current_tick);
                 {

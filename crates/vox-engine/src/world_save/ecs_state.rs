@@ -16,6 +16,7 @@ use crate::stateful_voxel::{
     restore_voxel_records,
 };
 use crate::tick_schedule::SimulationClock;
+use crate::world_clock::{NEW_WORLD_DAY_FRACTION, WorldClock};
 use crate::wasm_ecs_runtime::WasmFrameContext;
 use crate::world_regions::RegionCoordinate;
 use crate::world_save::RestoredState;
@@ -97,6 +98,7 @@ pub(crate) fn capture_ecs_state(ecs: &mut EcsWorld, block_names: &[String]) -> O
         elapsed_seconds: finite_or_zero(elapsed_seconds),
         mobs_seeded: spawner.seeded_once && MOBS_ARE_PERSISTED,
         next_mob_phase: spawner.next_phase,
+        elapsed_days: Some(ecs.world.resource::<WorldClock>().elapsed_days()),
     };
     Some(EcsCapture {
         player: is_valid_pose(&player).then_some(player),
@@ -141,6 +143,16 @@ pub(crate) fn extract_region_records(world: &mut World, region: RegionCoordinate
 
 fn restore_simulation(ecs: &mut EcsWorld, simulation: SimulationState) {
     ecs.world.resource_mut::<SimulationClock>().tick = simulation.tick;
+    {
+        let mut world_clock = ecs.world.resource_mut::<WorldClock>();
+        world_clock.synchronize(simulation.tick);
+        world_clock.restore_elapsed_days(
+            simulation
+                .elapsed_days
+                .filter(|days| days.is_finite() && *days >= 0.0)
+                .unwrap_or(NEW_WORLD_DAY_FRACTION),
+        );
+    }
     {
         let mut frame_context = ecs.world.resource_mut::<WasmFrameContext>();
         frame_context.tick = simulation.tick;
