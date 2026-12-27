@@ -137,7 +137,9 @@ static const uint SURFACE_CACHE_MAX_DIRTY_SPHERES = 32u;
 static const uint SURFACE_CACHE_TILE_INVALID      = 0xFFFFFFFFu;
 static const uint SURFACE_CACHE_COUNTERS_WORDS    = 32u;
 
-static const float3 SKY_BACKGROUND_COLOR = float3(0.0, 0.2, 0.8);
+static const float3 SKY_BACKGROUND_LINEAR_COLOR = float3(0.0, 0.14, 1.0);
+static const float SUBMERGED_MINIMUM_SURFACE_HEIGHT = 4.0;
+static const float SUBMERGED_RAY_DEPTH = 0.01;
 
 static const uint NEIGHBOR_SLOT_INVALID = 0xFFFFFFFFu;
 static const uint GRID_SLOT_INVALID     = 0xFFFFu;

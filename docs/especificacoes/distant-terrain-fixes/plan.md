@@ -34,7 +34,7 @@ O terreno distante (LOD coarse) mostra o que o jogador cavou, não deixa colunas
 - **Origem da regeneração**: escolhida ao enviar o lote, não ao enfileirar. Se o chunk full já foi descarregado, a origem é o worldgen com a máscara.
 - **Slot full em leitura**: `RetiringSlot.release_coarse_value` guarda o valor da `coarse_timeline` do último lote que lê o slot.
 - **Borda**: perto do anel, `VisibleCoarseChunk.neighbor_slots` só aponta para vizinhos desenhados apenas como coarse. Os demais viram `NEIGHBOR_SLOT_INVALID`, e a malha emite a face lateral.
-- **Neblina**: `LightGlobals.distance_fog` (`inicio`, `fim`) passa a estrutura para 192 B. `fim = (lod_radius_coarse - 2) * 32` e `inicio = 0,65 * fim`. Não se aplica com a câmera dentro de um fluido.
+- **Neblina**: `LightGlobals.distance_fog` (`inicio`, `fim`) passa a estrutura para 192 B. `fim = (lod_radius_coarse - 2) * 32` e `inicio = 0,65 * fim`. O terreno recebe a neblina antes da mistura das camadas translúcidas, e cada camada perde opacidade pela própria distância. Não se aplica com a câmera dentro de um fluido.
 - **Invariantes**: orçamento `192v/96t` por região inalterado; nunca liberar slot em voo; `CoarseGenerationJob` continua com 32 B e `CoarseStampJob` com 16 B.
 
 ## 4. Fases
