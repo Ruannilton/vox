@@ -544,6 +544,7 @@ mobs/espirito_da_floresta.json
 mobs/esquilo.json
 mobs/fada.json
 mobs/falcao.json
+mobs/feneco.json
 mobs/gaivota.json
 mobs/galinha.json
 mobs/gato.json
@@ -553,6 +554,7 @@ mobs/golem_de_musgo.json
 mobs/herbivore_pilot.json
 mobs/libelula.json
 mobs/lobo.json
+mobs/mariposa_de_gelo.json
 mobs/morcego.json
 mobs/ourico.json
 mobs/ovelha.json
@@ -562,6 +564,7 @@ mobs/passaro_canoro.json
 mobs/pato.json
 mobs/peixe_prateado.json
 mobs/raposa.json
+mobs/raposa_branca.json
 mobs/rigs/abelha.rig.json
 mobs/rigs/alce.rig.json
 mobs/rigs/antilope.rig.json
@@ -581,6 +584,7 @@ mobs/rigs/espirito_da_floresta.rig.json
 mobs/rigs/esquilo.rig.json
 mobs/rigs/fada.rig.json
 mobs/rigs/falcao.rig.json
+mobs/rigs/feneco.rig.json
 mobs/rigs/gaivota.rig.json
 mobs/rigs/galinha.rig.json
 mobs/rigs/gato.rig.json
@@ -589,12 +593,14 @@ mobs/rigs/gnomo.rig.json
 mobs/rigs/golem_de_musgo.rig.json
 mobs/rigs/libelula.rig.json
 mobs/rigs/lobo.rig.json
+mobs/rigs/mariposa_de_gelo.rig.json
 mobs/rigs/ourico.rig.json
 mobs/rigs/ovelha.rig.json
 mobs/rigs/ovelha_escura.rig.json
 mobs/rigs/passaro_azul.rig.json
 mobs/rigs/passaro_canoro.rig.json
 mobs/rigs/pato.rig.json
+mobs/rigs/raposa_branca.rig.json
 mobs/rigs/tartaruga.rig.json
 mobs/rigs/vaca.rig.json
 mobs/rigs/vagalume.rig.json

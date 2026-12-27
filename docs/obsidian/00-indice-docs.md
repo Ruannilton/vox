@@ -46,6 +46,10 @@ Documentação de aprendizado: para quem nunca teve contato com o projeto. Três
 ### 30 — Referência (um documento por módulo)
 - [[ref-main|main, camera, utils]] (package main) · [[ref-engine|engine, engine_vulkan]] · [[ref-voxel-types|voxel_types]] (structs/contratos) · [[ref-voxel-gpu|voxel_gpu]] (recursos e init — inclui gpu_buffer) · [[ref-voxel-engine-worker|voxel_engine + voxel_worker]] · [[ref-voxel-render|voxel_render]] · [[ref-gameplay|gameplay]] (mira/construção/pulo) · [[ref-edit-mirror|voxel_edit + voxel_mirror]] · [[ref-assets-config-events|voxel_assets + config + events]] · [[ref-physics-tracing|physics + tracing(+gpu) + telemetry]] · [[ref-shaders|shaders]] (Slang: bindings, structs, entry points)
 
+### Conteúdo do jogo
+- [[conteudo-do-core|Conteúdo do mod core]] — biomas, animais, estruturas, tags, ciclo de vida e como gerar de novo.
+- [[texturas-do-core|Paleta e texturas do core]] — cores, texturas originais e as de origem não confirmada.
+
 ### Guias de depuração
 - [[api-de-debug|API de consulta em debug]] — perguntar ao jogo aberto sobre chunks, blocos, árvores, jogador e configuração.
 - [[journal-de-estado|Journal de estado]] — gravar toda mudança de estado do jogo em debug e ler depois com `vox journal`.

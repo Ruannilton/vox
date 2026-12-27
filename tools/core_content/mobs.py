@@ -158,6 +158,10 @@ def write_small_animals() -> None:
 def write_predators() -> None:
     write_species(quadruped("lobo", 0.95, colors("#7E8288", "#C9C6BE", "#8C9096", "#5F6369"), (0.36, 0.42, 0.9), 0.46, 0.2, (0.09, 0.14), (0.12, 0.12, 0.42)), ["predator"], (0.38, 0.5),
         {**walker(2.8, 6.4, 24), "vox:mob_predation": predation(["prey", "small_prey"], 6.6, 1.7, 0.35), "vox:mob_fear": fear(FEARS_MOBS, ["guardian"], 7.0, 14.0), "vox:mob_herd": herd(20, 0.75), "vox:mob_needs": needs(DAY_SLEEP), **HOME}, [spawn([PINHAL, VALE, SERRA], (2, 3), 4, 4)], "#7E8288", litter=(1, 2), area_limit=4)
+    for name, size, coat, belly, biomes, sleep in (("raposa_branca", 0.62, "#EEF2F5", "#FFFFFF", [VALE, GELEIRA], NIGHT_SLEEP), ("feneco", 0.46, "#E3C08A", "#F8EBD0", [DESERTO], DAY_SLEEP)):
+        ears = (0.12, 0.34) if name == "feneco" else (0.1, 0.14)
+        write_species(quadruped(name, size, colors(coat, belly, coat, coat), (0.36, 0.38, 0.8), 0.36, 0.16, ears, (0.16, 0.16, 0.5)), ["predator"], (0.24, 0.28),
+            {**walker(2.4, 5.8, 16), "vox:mob_predation": predation(["small_prey"], 5.6, 1.2, 0.35), "vox:mob_fear": fear(FEARS_PLAYER | FEARS_MOBS, ["guardian"], 4.0, 9.0), "vox:mob_needs": needs(sleep), **HOME}, [spawn(biomes, (1, 2), 5, 3)], coat, area_limit=3)
     raptor = {"vox:mob_needs": needs(NIGHT_SLEEP, False), **HOME}
     write_species(bird("falcao", 1.0, colors("#7A5B3E", "#E8D8BC", "#8E6B49", "#4E3826", beak="#E0A83C", wing="#6A4D34"), wing=0.62), ["predator", "aerial"], (0.25, 0.25),
         {**flyer(5.0, 7.5, (10.0, 24.0), PERCHES, 0.12), "vox:mob_predation": predation(["small_prey"], 7.5, 1.2, 0.5), **raptor}, [spawn([SERRA, SAVANA, PRADO, LAVANDA, DESERTO], (1, 1), 4, 2)], "#7A5B3E", FULL_FLIGHT, litter=(1, 1), area_limit=2)
@@ -169,7 +173,7 @@ def write_insects() -> None:
     pollinators = [PRADO, POMAR, LAVANDA, BETULAS, CEREJEIRAS, FADAS, ANTIGO, DESERTO, SAVANA]
     write_species(insect("abelha", 0.42, colors("#E3A82F", "#3B2B20", "#3B2B20", "#EAF2F4", wing="#DCE8EE"), (0.55, 0.4)), ["pollinator", "aerial", "small", "hive_defender"], (0.12, 0.12),
         {**flyer(2.6, 4.2, (0.8, 4.0), HOVERS, 0.0), "vox:mob_needs": needs(NIGHT_SLEEP, False), **HOME}, [spawn(pollinators, (2, 4), 14, 10, time_of_day=DAY_HOURS)], "#E3A82F", minutes=(4, 60), litter=(1, 3), area_limit=10)
-    for name, wing, limb, biomes in (("borboleta", "#E9A23B", "#4A3226", pollinators), ("borboleta_azul", "#6E8FCB", "#33456F", [ANTIGO, FADAS, LAVANDA, BETULAS]), ("borboleta_rosa", "#E3A0B4", "#A8627B", [CEREJEIRAS, FADAS, POMAR])):
+    for name, wing, limb, biomes in (("borboleta", "#E9A23B", "#4A3226", pollinators), ("borboleta_azul", "#6E8FCB", "#33456F", [ANTIGO, FADAS, LAVANDA, BETULAS]), ("borboleta_rosa", "#E3A0B4", "#A8627B", [CEREJEIRAS, FADAS, POMAR]), ("mariposa_de_gelo", "#CFE6F2", "#8FB4CC", [GELEIRA, VALE])):
         write_species(insect(name, 0.42, colors("#3E3028", "#5A4636", "#3E3028", limb, wing=wing), (0.95, 0.9)), ["pollinator", "aerial", "small"], (0.14, 0.12),
             {**flyer(1.8, 3.2, (0.8, 5.0), HOVERS, 0.2), "vox:mob_fear": fear(FEARS_PLAYER, [], 1.6, 4.0), "vox:mob_needs": needs(NIGHT_SLEEP, False)}, [spawn(biomes, (1, 3), 10, 8, time_of_day=DAY_HOURS)], wing, minutes=(4, 45), litter=(1, 2), area_limit=8)
     write_species(insect("vagalume", 0.26, colors("#3A3428", "#4C4433", "#7E3F2E", "#5A5340", wing="#6E664E", glow="#F4F48C"), (0.6, 0.5), glow=True), ["aerial", "small", "nocturnal", "luminous", "firefly"], (0.08, 0.08),
@@ -229,7 +233,7 @@ def update_existing_mobs() -> None:
     write_json("mobs/herbivore_pilot.json", pilot)
     fox = read_json("mobs/raposa.json")
     fox["tags"] = ["predator"]
-    fox["spawn"][0]["biomes"] = [PRADO, ANTIGO, OUTONAL, BETULAS, LAVANDA, SAVANA, VALE]
+    fox["spawn"][0]["biomes"] = [PRADO, ANTIGO, OUTONAL, BETULAS, LAVANDA, SAVANA]
     fox["spawn"][0].pop("soil", None)
     fox["components"]["vox:mob_predation"] |= {"prey_mob_tag_hashes": ["small_prey"]}
     fox["components"]["vox:mob_fear"] = fear(FEARS_PLAYER | FEARS_MOBS, ["guardian"], 4.0, 9.0)

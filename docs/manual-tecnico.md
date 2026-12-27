@@ -852,3 +852,9 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Não executado**: `.\vox build`, `.\vox build --tracy`, replay com `--validation --full-teardown` e captura Tracy. Nenhum número de desempenho foi medido.
 - **Pendências**: lista completa em `00-especificacao-raiz.md`, seção "Terreno sob estruturas e proteção de construções", e em `docs/tracking/backlog.md` (`BLK-103`, `BLK-110`).
 - **Vox Mod Studio**: campos numéricos de `terrain_fit` e `roads` ficam em `struct_fit_inputs`, ligados a `set_terrain_fit_number`, com limites de `vox_vpack::terrain_fit`.
+
+## Conteúdo do mod `core`
+
+- Gerar: `python tools/core_content/generate.py`. Conferir: `python tools/core_content/check.py`.
+- Script das árvores: `rustc --edition 2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=2 mods/core/scripts/procedural_tree.rs -o mods/core/scripts/procedural_tree.wasm`.
+- Guia: `docs/obsidian/conteudo-do-core.md`. Paleta e origem das texturas: `docs/obsidian/texturas-do-core.md`.
