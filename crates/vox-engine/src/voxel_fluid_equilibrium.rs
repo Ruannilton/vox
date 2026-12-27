@@ -695,6 +695,11 @@ impl EquilibriumPlanRunner {
         !self.pending_seeds.is_empty()
     }
 
+    pub(crate) fn cancel_plan_touching(&mut self, is_removed: impl Fn(ChunkCoordinate) -> bool) {
+        self.active_plan
+            .take_if(|plan| plan.chunks().iter().any(|&coord| is_removed(coord)));
+    }
+
     pub(crate) fn step_plan(&mut self, manager: &mut FluidManager, terrain: &impl FluidTerrain) {
         let Some(plan) = self.active_plan.as_mut() else {
             return;

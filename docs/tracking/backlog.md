@@ -42,7 +42,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-73 | **Save lido do disco sob demanda** | Carregar regiões conforme o jogador se move, em vez de manter o save inteiro na RAM |
 
 ### Feature
 
@@ -105,6 +104,7 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 - `conservative-fluids` (`tasks.md` ainda marca `FLU-08`, `FLU-09`, `FLU-12`..`FLU-15` e `FLU-18` como abertas, embora parte delas exista no código; conferir task a task, replay `--full-teardown` e captura Tracy).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
+- `save-region-streaming` (`SRS-07` — conferir no PC com o jogo aberto e capturar o Tracy).
 - `debug-web-api` (`DWA-09` — diferença de tempo de quadro e memória).
 - `cull-vizinho-faces-internas` (`T7`..`T9` — validação final).
 - `edited-chunk-to-empty` (`ECE-07` — replay `--full-teardown`, captura Tracy e documentação).

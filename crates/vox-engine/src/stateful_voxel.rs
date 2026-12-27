@@ -5,6 +5,7 @@ use bevy_ecs::prelude::{
     Add, Component, Entity, On, Query, Remove, ResMut, Resource, World,
 };
 use bevy_ecs::world::EntityRef;
+use vox_save::region_of_chunk;
 use vox_vpack::VpackEntityPrefab;
 
 use crate::flora_tickers::NativeTickerCatalog;
@@ -17,6 +18,7 @@ use crate::voxel_types::{
     BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY, CHUNK_SIZE, ChunkCoordinate, LightInstance,
 };
 use crate::wasm_ecs_runtime::MirrorHandle;
+use crate::world_regions::RegionCoordinate;
 
 const DYNAMIC_VOXEL_STABLE_ID_BASE: u32 = 2;
 const DYNAMIC_VOXEL_STABLE_ID_SPAN: u32 = 2046;
@@ -248,9 +250,15 @@ impl DormantVoxelStore {
         self.chunks.get(&chunk).map_or(0, Vec::len)
     }
 
-    pub(crate) fn restore(&mut self, record: DormantVoxelRecord) {
+    fn restore_if_absent(&mut self, record: DormantVoxelRecord) {
         let (chunk, _) = voxel_chunk_and_index(record.world_voxel);
-        self.chunks.entry(chunk).or_default().push(record);
+        let records = self.chunks.entry(chunk).or_default();
+        if !records
+            .iter()
+            .any(|existing| existing.world_voxel == record.world_voxel)
+        {
+            records.push(record);
+        }
     }
 }
 
@@ -509,10 +517,14 @@ pub fn dehydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
     }
 
     if !records.is_empty() {
-        world
-            .resource_mut::<DormantVoxelStore>()
-            .chunks
-            .insert(chunk, records);
+        let mut store = world.resource_mut::<DormantVoxelStore>();
+        let dormant = store.chunks.entry(chunk).or_default();
+        dormant.retain(|existing| {
+            !records
+                .iter()
+                .any(|record| record.world_voxel == existing.world_voxel)
+        });
+        dormant.extend(records);
     }
 }
 
@@ -561,6 +573,74 @@ pub(crate) fn capture_voxel_records(world: &World) -> Vec<DormantVoxelRecord> {
         }
     }
     records.into_values().collect()
+}
+
+pub(crate) fn restore_voxel_records(world: &mut World, records: Vec<DormantVoxelRecord>) {
+    for record in records {
+        let is_known = world
+            .resource::<VoxelEntityIndex>()
+            .get(record.world_voxel)
+            .is_some();
+        if !is_known {
+            world
+                .resource_mut::<DormantVoxelStore>()
+                .restore_if_absent(record);
+        }
+    }
+}
+
+pub(crate) fn extract_voxel_records(
+    world: &mut World,
+    region: RegionCoordinate,
+) -> Vec<DormantVoxelRecord> {
+    let active_chunks: Vec<ChunkCoordinate> = world
+        .resource::<VoxelEntityIndex>()
+        .by_chunk
+        .keys()
+        .copied()
+        .filter(|&chunk| region_of_chunk(chunk) == region)
+        .collect();
+    for chunk in active_chunks {
+        dehydrate_chunk(world, chunk);
+    }
+    let mut records: Vec<DormantVoxelRecord> = world
+        .resource_mut::<DormantVoxelStore>()
+        .chunks
+        .extract_if(|&chunk, _| region_of_chunk(chunk) == region)
+        .flat_map(|(_, records)| records)
+        .collect();
+    records.sort_unstable_by_key(|record| record.world_voxel);
+    records
+}
+
+pub(crate) fn restore_structure_records(
+    world: &mut World,
+    records: BTreeMap<(u32, [i32; 3]), DormantStructureRecord>,
+) {
+    if records.is_empty() {
+        return;
+    }
+    let known = capture_structure_records(world);
+    let mut store = world.resource_mut::<DormantStructureStore>();
+    for ((structure_id, anchor), record) in records {
+        if !known.contains_key(&(structure_id, anchor)) {
+            store.restore(structure_id, anchor, record);
+        }
+    }
+}
+
+pub(crate) fn extract_structure_records(
+    world: &mut World,
+    region: RegionCoordinate,
+) -> BTreeMap<(u32, [i32; 3]), DormantStructureRecord> {
+    let is_inside = |anchor: [i32; 3]| region_of_chunk(voxel_chunk_and_index(anchor).0) == region;
+    let mut records = capture_structure_records(world);
+    records.retain(|&(_, anchor), _| is_inside(anchor));
+    world
+        .resource_mut::<DormantStructureStore>()
+        .records
+        .retain(|&(_, anchor), _| !is_inside(anchor));
+    records
 }
 
 pub(crate) fn capture_structure_records(

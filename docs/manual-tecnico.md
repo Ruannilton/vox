@@ -758,7 +758,9 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Apagar**: mundos e perfis vão para a Lixeira do Windows. Um mundo aberto não pode ser apagado.
 - **Mods**: o launcher avisa quando um mod do mundo sumiu ou mudou. O conteúdo ausente fica guardado e volta com o mod.
 - **IDs de blocos**: `vox-pack --previous-idmap` mantém os IDs entre montagens e reserva os de blocos ausentes.
-- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, e os gráficos `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
+- **Memória**: só as regiões perto do jogador ficam na RAM. Com `autosave_minutes = 0`, as regiões alteradas e deixadas para trás ficam comprimidas na RAM até `Salvar mundo` ou a saída.
+- **Região ilegível**: o menu avisa, o arquivo é mantido e aquela área não aparece até a leitura funcionar.
+- **Medição (Tracy)**: `save_capture_ecs`, `save_capture_world`, `save_capture_fluids`, `save_encode`, `save_write`, `save_load`, `save_region_read`, `save_region_restore`, `save_region_extract`, `save_region_detach`, e os gráficos `save_regions_resident`, `save_regions_detached`, `save_bytes_written`, `world_edits_chunks` e `world_edits_voxels`.
 
 ---
 
