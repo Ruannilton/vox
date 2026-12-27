@@ -176,7 +176,7 @@ void sc_mark_visible(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     int2 pixel = int2(dispatch_thread_id.xy) * 2 + jitter;
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);

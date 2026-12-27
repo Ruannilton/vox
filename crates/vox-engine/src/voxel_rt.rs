@@ -33,6 +33,8 @@ pub struct VoxelRt {
     pub wf_shadow_traverse_pipeline: vk::Pipeline,
     pub gi_restir_temporal_pipeline: vk::Pipeline,
     pub gi_restir_spatial_pipeline: vk::Pipeline,
+    pub wf_finalize_spatial_pipeline: vk::Pipeline,
+    pub gi_spatial_visibility_pipeline: vk::Pipeline,
     pub denoise_pipelines: [vk::Pipeline; 3],
     pub gi_reservoirs_a: Option<GpuBuffer>,
     pub gi_reservoirs_b: Option<GpuBuffer>,
@@ -90,6 +92,10 @@ impl VoxelRt {
             create_compute_pipeline(gpu, wf_shader_module, c"gi_restir_temporal")?;
         let gi_restir_spatial_pipeline =
             create_compute_pipeline(gpu, wf_shader_module, c"gi_restir_spatial")?;
+        let wf_finalize_spatial_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"wf_finalize_spatial_queue")?;
+        let gi_spatial_visibility_pipeline =
+            create_compute_pipeline(gpu, wf_shader_module, c"gi_spatial_visibility")?;
 
         let denoise_pipelines = [
             create_compute_pipeline(gpu, rt_shader_module, c"rt_denoise_0")?,
@@ -116,6 +122,8 @@ impl VoxelRt {
             wf_shadow_traverse_pipeline,
             gi_restir_temporal_pipeline,
             gi_restir_spatial_pipeline,
+            wf_finalize_spatial_pipeline,
+            gi_spatial_visibility_pipeline,
             denoise_pipelines,
             gi_reservoirs_a,
             gi_reservoirs_b,
@@ -207,6 +215,7 @@ impl VoxelRt {
         gi_reservoirs_temp_address: u64,
         surface_cache_globals_address: u64,
         sky_exposure_address: u64,
+        di_tile_activity_address: u64,
     ) {
         let mut flags = gi_feature_flags(&config.render_features);
         flags |= (self.gi_debug_view & 3) << RT_FLAG_DEBUG_VIEW_SHIFT;
@@ -272,7 +281,7 @@ impl VoxelRt {
             fluid_globals_address: 0,
             sky_exposure_address,
             subvoxel_globals_address: 0,
-            subvoxel_reserved: 0,
+            di_tile_activity_address,
         };
         unsafe {
             let dst = voxel_gpu
@@ -299,6 +308,8 @@ impl VoxelRt {
                 }
             }
             let wf_pipelines = [
+                &mut self.gi_spatial_visibility_pipeline,
+                &mut self.wf_finalize_spatial_pipeline,
                 &mut self.gi_restir_spatial_pipeline,
                 &mut self.gi_restir_temporal_pipeline,
                 &mut self.wf_shadow_traverse_pipeline,

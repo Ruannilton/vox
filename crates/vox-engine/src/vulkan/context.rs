@@ -10,7 +10,8 @@ use winit::window::Window;
 
 use crate::config::GraphicsDeviceKind;
 use crate::voxel_types::{
-    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_DEPTH, FRAME_PUSH_BINDING_HIZ_GLOBALS,
+    DESCRIPTOR_SET_BINDING_COUNT, FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS, FRAME_PUSH_BINDING_DEPTH,
+    FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_HIZ_GLOBALS,
     FRAME_PUSH_BINDING_HIZ_PYRAMID, FRAME_PUSH_BINDING_OIT_ACCUM, FRAME_PUSH_BINDING_OIT_REVEAL,
     FRAME_PUSH_BINDING_PREV_DEPTH,
     FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK, FRAME_PUSH_BINDING_RT_GLOBALS,
@@ -685,8 +686,14 @@ fn create_voxel_layouts(
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);
     }
-    frame_push_bindings[FRAME_PUSH_BINDING_DEPTH as usize].descriptor_type =
-        vk::DescriptorType::SAMPLED_IMAGE;
+    for sampled_binding in [
+        FRAME_PUSH_BINDING_DEPTH,
+        FRAME_PUSH_BINDING_GUIDE_NORMAL_BLOCK,
+        FRAME_PUSH_BINDING_ALBEDO_ROUGHNESS,
+    ] {
+        frame_push_bindings[sampled_binding as usize].descriptor_type =
+            vk::DescriptorType::SAMPLED_IMAGE;
+    }
     frame_push_bindings[FRAME_PUSH_BINDING_HIZ_PYRAMID as usize] =
         vk::DescriptorSetLayoutBinding::default()
             .binding(FRAME_PUSH_BINDING_HIZ_PYRAMID)
@@ -714,7 +721,7 @@ fn create_voxel_layouts(
     frame_push_bindings[FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK as usize] =
         vk::DescriptorSetLayoutBinding::default()
             .binding(FRAME_PUSH_BINDING_PREV_GUIDE_NORMAL_BLOCK)
-            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
             .descriptor_count(1)
             .stage_flags(frame_push_compute_fragment);
     frame_push_bindings[FRAME_PUSH_BINDING_OIT_ACCUM as usize] =

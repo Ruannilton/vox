@@ -43,6 +43,14 @@ float3 reconstruct_world_position(int2 pixel, float depth, float2 viewport_size,
     return world.xyz / world.w;
 }
 
+float normal_similarity(float cosine) {
+    float power_2 = cosine * cosine;
+    float power_4 = power_2 * power_2;
+    float power_8 = power_4 * power_4;
+    float power_16 = power_8 * power_8;
+    return power_16 * power_16;
+}
+
 // bits 0..16 = oct_x (0..32766) | bits 16..32 = oct_y (0..32766)
 uint pack_oct_dir16(float3 dir) {
     float3 n = normalize(dir);

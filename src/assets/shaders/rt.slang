@@ -61,19 +61,14 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                 cell_min = (world_voxel >> 3) << 3;
                 cell_size = int3(8);
             } else {
-                uint brick_index = brick_index_from_coordinate(local / BRICK_SIZE);
+                uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(local));
                 uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
-                bool descend_to_voxels = opaque_word != 0u;
-                if (!descend_to_voxels) {
-                    uint ray_candidate_bits = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
-                    descend_to_voxels = ((ray_candidate_bits >> (brick_index & 31u)) & 1u) != 0u;
-                }
-                if (!descend_to_voxels) {
+                if (opaque_word == 0u && !brick_has_ray_candidates(occupancy_base, brick_index)) {
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
                     uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
-                    uint bit = bit_index_from_local_coordinate(local % BRICK_SIZE);
+                    uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local));
                     if (all(world_voxel == ignore_voxel)) {
                         cell_min = world_voxel;
                         cell_size = int3(1);
@@ -142,7 +137,7 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                         cell_min = world_voxel;
                         cell_size = int3(1);
                     } else {
-                        if (((occupancy_word >> bit) & 1u) != 0u) {
+                        if (((occupancy_word >> bit) & 1u) != 0u && brick_has_ray_candidates(occupancy_base, brick_index)) {
                             uint block_id = read_block_identifier_fast(slot, local);
                             if (block_id != 0u) {
                                 BlockDefinition def = global_block_registry[block_id];
@@ -224,7 +219,6 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
 
 static const uint2 RT_LOW_DISCREPANCY_STEP       = uint2(3242174889u, 2447445414u);
 static const float RT_DENOISE_PLANE_SIGMA        = 4.0;
-static const float RT_DENOISE_NORMAL_POWER       = 32.0;
 static const uint  RT_DENOISE_FLAG_HISTORY_INDEX = 1u << 4u;
 static const uint  RT_DENOISE_GI_FLAG_VALID      = 1u << 30u;
 static const uint  RT_DENOISE_GI_FLAG_SKY_MISS   = 1u << 31u;
@@ -277,7 +271,7 @@ void rt_denoise_image_impl(
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    uint center_packed = guide_normal_block_image[pixel];
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
@@ -302,7 +296,7 @@ void rt_denoise_image_impl(
             int2 tap = pixel;
             tap[axis] += direction * step;
             if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
             uint tap_block_id;
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -312,7 +306,7 @@ void rt_denoise_image_impl(
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
             weighted_sum += source[tap].rgb * weight;
             weight_sum += weight;
@@ -369,7 +363,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    uint center_packed = guide_normal_block_image[pixel];
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
@@ -408,7 +402,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             int2 tap = pixel;
             tap[axis] += direction * tap_step;
             if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
             uint tap_block_id;
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -419,7 +413,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
             weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
             weight_sum += weight;
