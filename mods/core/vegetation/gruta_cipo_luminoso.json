@@ -1,0 +1,10 @@
+{
+  "name": "gruta_cipo_luminoso",
+  "block": "cipo_luminoso",
+  "layer": "cave_ceiling",
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.008,
+  "priority": 10
+}

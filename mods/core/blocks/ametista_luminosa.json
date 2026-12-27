@@ -1,0 +1,38 @@
+{
+  "name": "ametista_luminosa",
+  "mesh": "builtin:cross",
+  "texture": "amethyst_cluster",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "emission": [
+    0.55,
+    0.35,
+    0.95
+  ],
+  "light": {
+    "type": "aura",
+    "color": [
+      0.72,
+      0.5,
+      1.0
+    ],
+    "intensity": 4.5,
+    "range": 10.0,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.6,
+    "cast_shadows": false,
+    "aura_shape": "box",
+    "extents": [
+      0.4,
+      0.5,
+      0.4
+    ],
+    "pulse": 0.3,
+    "pulse_hz": 0.3
+  }
+}

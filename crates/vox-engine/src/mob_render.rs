@@ -4,6 +4,7 @@ use glam::{Quat, Vec3};
 use crate::ecs::{FixedTimeAccumulator, PreviousTransform, Transform};
 use crate::mob::{MobLocomotion, MobSpeciesCatalog, MobSpeciesId};
 use crate::mob_baker::BakedMobAtlas;
+use crate::mob_components::MobLifecycle;
 use crate::voxel_types::{
     BoneTransform, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES, MobRenderInstance, MobShadowDisc,
 };
@@ -26,6 +27,7 @@ pub(crate) fn extract_mob_render_instances_system(
         &PreviousTransform,
         &MobLocomotion,
         &crate::mob_anim::MobAnimationState,
+        Option<&MobLifecycle>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_pose_upload");
@@ -35,7 +37,7 @@ pub(crate) fn extract_mob_render_instances_system(
     frame_data.shadow_discs.clear();
 
     let frame = &mut *frame_data;
-    for (species_id, transform, previous, locomotion, anim_state) in &query {
+    for (species_id, transform, previous, locomotion, anim_state, lifecycle) in &query {
         if frame.instances.len() >= MAX_MOB_PROXY_INSTANCES {
             break;
         }
@@ -56,18 +58,21 @@ pub(crate) fn extract_mob_render_instances_system(
         let root_rot = Quat::from_rotation_y(locomotion.yaw_radians);
         let pose_offset = frame.poses.len() as u32;
 
+        let body_scale = lifecycle.map_or(1.0, |lifecycle| lifecycle.scale);
+
         crate::mob_anim::evaluate_archetype_pose(
             archetype,
             anim_state,
             root_pos,
             root_rot,
+            body_scale,
             &mut frame.poses,
         );
 
         let ground_y = root_pos.y;
         let half_extents = Vec3::from_array(locomotion.half_extents);
         let shadow_radius = half_extents.x.max(half_extents.z) * 1.15;
-        let bounds_radius = archetype.bounds_radius.max(half_extents.length());
+        let bounds_radius = (archetype.bounds_radius * body_scale).max(half_extents.length());
         frame.instances.push(MobRenderInstance {
             pose_offset,
             archetype_id,

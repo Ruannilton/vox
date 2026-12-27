@@ -29,6 +29,7 @@ use crate::voxel_types::{
     EditChunkJob, LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z,
     NEIGHBOR_OFFSETS, NEIGHBOR_SLOT_INVALID, StampChunkJob, VisibleChunk, VisibleCoarseChunk,
 };
+use crate::voxel_cave_life::CaveLife;
 use crate::voxel_vegetation::VegetationManager;
 use crate::voxel_vegetation_gpu::VegetationDispatcher;
 use crate::voxel_worker::worker_thread_process;
@@ -381,6 +382,7 @@ pub(crate) struct WorkerState {
     pub(crate) world_edits: WorldEditStore,
     pub(crate) region_gate: RegionGate,
     pub(crate) vegetation: Option<VegetationManager>,
+    pub(crate) cave_life: Option<CaveLife>,
     pub(crate) hydrology: Option<WorkerHydrology>,
     pub(crate) large_areas: LargeAreaStream,
 }
@@ -605,6 +607,7 @@ impl VoxelEngine {
             world_edits: WorldEditStore::default(),
             region_gate: RegionGate::for_saved_world(has_saved_world),
             vegetation,
+            cave_life: CaveLife::from_assets(assets),
             hydrology: worker_hydrology,
             large_areas,
         };

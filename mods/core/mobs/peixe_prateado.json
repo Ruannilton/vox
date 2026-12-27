@@ -1,0 +1,79 @@
+{
+  "name": "peixe_prateado",
+  "rig": "core:peixe_prateado",
+  "habitat": "water",
+  "tags": [
+    "aquatic",
+    "fish"
+  ],
+  "half_extents": [
+    0.22,
+    0.18,
+    0.22
+  ],
+  "base_color_hex": "#A9BCC8",
+  "animation_map": {
+    "idle": "parado",
+    "walk": "nadar",
+    "swim": "nadar",
+    "flee": "fugir",
+    "death": "death"
+  },
+  "spawn": [
+    {
+      "layer": "water",
+      "group": {
+        "min": 3,
+        "max": 6
+      },
+      "weight": 20,
+      "max_per_area": 14,
+      "area_radius": 64
+    }
+  ],
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 2.4,
+      "flee_speed": 5.0,
+      "half_extents": [
+        0.22,
+        0.18,
+        0.22
+      ],
+      "max_step_up": 0,
+      "max_safe_drop": 3
+    },
+    "vox:mob_perception": {
+      "vision_radius": 9.0,
+      "hearing_radius": 4.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_fear": {
+      "fear_mob_tag_hashes": [
+        "predator"
+      ],
+      "fear_mob_tag_count": 1,
+      "trigger_distance": 4.5,
+      "safe_distance": 8.0,
+      "fear_flags": 3
+    },
+    "vox:mob_herd": {
+      "herd_radius": 8.0,
+      "cohesion": 0.8,
+      "alert_radius": 6.0,
+      "alert_max_hops": 2
+    },
+    "vox:mob_aquatic_locomotion": {
+      "swim_speed": 2.2,
+      "flee_speed": 5.0,
+      "vertical_speed": 1.6,
+      "min_depth": 0.6,
+      "max_depth": 10.0,
+      "buoyancy": 1.0,
+      "obstacle_avoid_radius": 1.4,
+      "max_out_of_water_seconds": 12.0,
+      "aquatic_flags": 0
+    }
+  }
+}

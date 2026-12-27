@@ -22,7 +22,8 @@ use crate::wfc_structure::{WfcStructureAsset, validate_wfc_structures};
 
 pub use crate::ecs_model::*;
 
-const BIOME_FIELDS: [&str; 15] = [
+const DEFAULT_CAVE_DEPTH: [u32; 2] = [0, 160];
+const BIOME_FIELDS: [&str; 17] = [
     "name",
     "climate",
     "base_height",
@@ -37,6 +38,8 @@ const BIOME_FIELDS: [&str; 15] = [
     "custom_params",
     "layers",
     "structures",
+    "underground",
+    "depth",
     "atmosphere",
 ];
 const STATIC_STRUCTURE_FIELDS: [&str; 12] = [
@@ -1281,6 +1284,8 @@ pub struct BiomeAsset {
     pub custom_params: Vec<f32>,
     pub layers: Vec<BiomeNoiseLayerSpec>,
     pub structures: Vec<BiomeStructureSpawn>,
+    pub is_underground: bool,
+    pub cave_depth: [u32; 2],
     pub atmosphere: Option<BiomeAtmosphereSpec>,
     pub other_fields: Map<String, Value>,
 }
@@ -1303,6 +1308,8 @@ impl BiomeAsset {
             custom_params: Vec::new(),
             layers: vec![BiomeNoiseLayerSpec::default()],
             structures: Vec::new(),
+            is_underground: false,
+            cave_depth: DEFAULT_CAVE_DEPTH,
             atmosphere: None,
             other_fields: Map::new(),
         }
@@ -1372,6 +1379,13 @@ impl BiomeAsset {
                 })
                 .collect();
             obj.insert("structures".to_string(), Value::Array(structures_json));
+        }
+        if self.is_underground {
+            obj.insert("underground".to_string(), json!(true));
+            obj.insert(
+                "depth".to_string(),
+                json!({ "min": self.cave_depth[0], "max": self.cave_depth[1] }),
+            );
         }
         if let Some(atmosphere) = &self.atmosphere {
             obj.insert("atmosphere".to_string(), atmosphere.to_json_value());
@@ -1545,6 +1559,18 @@ impl BiomeAsset {
             custom_params,
             layers,
             structures,
+            is_underground: obj
+                .get("underground")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            cave_depth: std::array::from_fn(|side| {
+                obj.get("depth")
+                    .and_then(|depth| depth.get(["min", "max"][side]))
+                    .and_then(Value::as_f64)
+                    .map_or(DEFAULT_CAVE_DEPTH[side], |depth| {
+                        (depth.max(0.0) as u32).min(DEFAULT_CAVE_DEPTH[1])
+                    })
+            }),
             atmosphere: obj
                 .get("atmosphere")
                 .map(|atmosphere| BiomeAtmosphereSpec::from_json_value(atmosphere, base_height)),

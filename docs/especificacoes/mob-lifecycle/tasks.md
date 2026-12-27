@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: implementar a partir de `MLC-01`; build só quando todo o código das 4 features estiver escrito
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md).
+- **Próximo passo**: `vox test mob_lifecycle` no PC, depois conferir no jogo e `MLC-07`
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_lifecycle.rs`; `VOX_CMD_SPAWN_MOB` no SDK. Falta a documentação de `MLC-06`.
 
 ## Regras de Execução
 

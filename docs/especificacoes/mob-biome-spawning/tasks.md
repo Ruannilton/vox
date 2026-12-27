@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: Antigravity
-- **Branch**: `antigravity/mob-biome-spawning`
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: `MBS-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md) (só o filtro de hora, em `MBS-04`).
+- **Próximo passo**: `vox test mob_spawn` no PC; falta o formulário do Mod Studio (`MBS-06`) e `MBS-07`
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. `BiomeLookup` e `mob_spawn_rules.rs` são os da `main` (Antigravity), com o campo novo `layer` (`surface`, `cave`, `water`). O nascimento está em `mob_spawning.rs`; `mob_spawning_sim.py` passa.
 
 ## Regras de Execução
 
@@ -32,7 +32,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: Empacotador, `vox-vpack` e erro claro para bioma ou bloco inexistente.
   - **Validação**: `python tools/sim/pack_sim.py` e `vox test mob_spawn_rules`.
 
-- [ ] **MBS-03 — Simular populações**
+- [x] **MBS-03 — Simular populações**
   - **Depende de**: `MBS-01`, `MBS-02`
   - **Escopo**: `tools/sim/mob_spawning_sim.py`: 5 biomas, pesos, grupos e limites por 1 hora.
   - **Validação**: `python tools/sim/mob_spawning_sim.py`: proporção de espécies dentro de 15% do peso.

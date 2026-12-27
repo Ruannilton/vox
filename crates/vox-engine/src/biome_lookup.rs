@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bevy_ecs::prelude::Resource;
 use parking_lot::Mutex;
-use vox_vpack::{BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, CompiledNoiseGraphs, worldgen_column_topographic_cpu};
+use vox_vpack::{BIOME_FLAG_UNDERGROUND, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, CompiledNoiseGraphs, worldgen_column_topographic_cpu};
 
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::floor_div_i32;
@@ -174,6 +174,50 @@ impl BiomeLookup {
 
         self.drain_gpu_results();
         self.sample_gpu_tile(tile, local_x, local_z)
+    }
+
+    pub(crate) fn has_cpu_worldgen(&self) -> bool {
+        self.worldgen
+            .as_ref()
+            .is_some_and(|worldgen| worldgen.can_use_cpu_worldgen_parity)
+    }
+
+    pub(crate) fn cave_biome_at(
+        &mut self,
+        world_x: i32,
+        world_y: i32,
+        world_z: i32,
+    ) -> Option<u32> {
+        let column = self.column_info(world_x, world_z)?;
+        self.cave_biome_for_depth(column.biome_index, column.height as i32 - world_y)
+    }
+
+    pub(crate) fn cave_biome_for_depth(&self, surface_biome_index: u32, depth: i32) -> Option<u32> {
+        let worldgen = self.worldgen.as_ref()?;
+        let surface_climate = worldgen
+            .biomes
+            .get(surface_biome_index as usize)?
+            .centro_climatico;
+        worldgen
+            .biomes
+            .iter()
+            .enumerate()
+            .skip(worldgen.globals.num_biomas as usize)
+            .filter(|(_, biome)| {
+                biome.flags & BIOME_FLAG_UNDERGROUND != 0
+                    && depth >= biome.cave_depth_range[0] as i32
+                    && depth <= biome.cave_depth_range[1] as i32
+            })
+            .map(|(index, biome)| {
+                let temperature_delta = biome.centro_climatico[0] - surface_climate[0];
+                let humidity_delta = biome.centro_climatico[1] - surface_climate[1];
+                (
+                    index as u32,
+                    temperature_delta * temperature_delta + humidity_delta * humidity_delta,
+                )
+            })
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map(|(index, _)| index)
     }
 
     pub fn cached_tile_count(&self) -> usize {

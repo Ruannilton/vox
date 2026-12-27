@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: implementar a partir de `UGL-01`; build só quando todo o código das 4 features estiver escrito
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md), [`biome-tint`](../biome-tint/plan.md).
+- **Próximo passo**: `vox test cave_life` no PC, depois conferir no jogo e `UGL-07`
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Cavernas em `worldgen_api.slang`, vegetação em `voxel_cave_life.rs`; `caves_sim.py` passa. Biomas subterrâneos ficam no fim da lista e `num_biomas` conta só os de superfície. O terreno distante (LOD) não mostra as entradas. Mundos salvos antes ganham cavernas nas áreas ainda não editadas.
 
 ## Regras de Execução
 
@@ -20,7 +20,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Cavernas
 
-- [ ] **UGL-01 — Simular o formato das cavernas**
+- [x] **UGL-01 — Simular o formato das cavernas**
   - **Depende de**: —
   - **Escopo**: `tools/sim/caves_sim.py`: volume, ligação, teto mínimo e distância da água.
   - **Validação**: `python tools/sim/caves_sim.py`: de 4% a 8% do subsolo e nenhuma caverna sob água.

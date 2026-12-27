@@ -26,6 +26,12 @@ use crate::vegetation_model::{
 const TARGET_OPTIONS: [(&str, &str); 2] = [("block", "Bloco"), ("structure", "Estrutura")];
 const TARGET_KINDS: [VegetationTargetKind; 2] =
     [VegetationTargetKind::Block, VegetationTargetKind::Structure];
+const LAYER_OPTIONS: [(&str, &str); 4] = [
+    ("surface", "Superfície"),
+    ("cave_floor", "Chão de caverna"),
+    ("cave_ceiling", "Teto"),
+    ("cave_wall", "Parede"),
+];
 const RELATION_LABELS: [(&str, &str); 2] = [
     ("Fica longe de", "Escolha uma espécie ou #tag"),
     ("Só nasce perto de", "Escolha uma espécie ou #tag"),
@@ -109,6 +115,20 @@ fn render_place_section(
     let grows_underwater = species.grows_underwater();
     let is_block = matches!(species.target(), Some((VegetationTargetKind::Block, _)));
     let mut content = form_column()
+        .child(render_segmented(
+            "vegetation-layer",
+            &LAYER_OPTIONS,
+            LAYER_OPTIONS
+                .iter()
+                .position(|(key, _)| *key == species.layer())
+                .unwrap_or(0),
+            |this: &mut VoxModStudioApp, index, _, cx| {
+                this.edit_selected_vegetation(cx, |species| {
+                    species.set_layer(LAYER_OPTIONS[index].0);
+                });
+            },
+            cx,
+        ))
         .child(render_labeled("Biomas", render_chips(species, "biomes", cx)))
         .child(render_searchable_select(
             editor.select(VegetationSelect::NewBiome),

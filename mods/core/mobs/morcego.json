@@ -1,7 +1,10 @@
 {
   "name": "morcego",
   "rig": "core:morcego",
-  "tags": ["aerial", "ambient"],
+  "tags": [
+    "aerial",
+    "ambient"
+  ],
   "animation_map": {
     "idle": "pairar",
     "wander": "voar",
@@ -32,5 +35,30 @@
       "aerial_flags": 6,
       "target_altitude": 6.0
     }
-  }
+  },
+  "spawn": [
+    {
+      "time_of_day": {
+        "from": 0.75,
+        "to": 0.25
+      },
+      "group": {
+        "min": 1,
+        "max": 3
+      },
+      "weight": 5,
+      "max_per_area": 4,
+      "area_radius": 96
+    },
+    {
+      "layer": "cave",
+      "group": {
+        "min": 2,
+        "max": 4
+      },
+      "weight": 12,
+      "max_per_area": 6,
+      "area_radius": 64
+    }
+  ]
 }

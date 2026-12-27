@@ -123,7 +123,7 @@ struct NoiseNodeOp {
 };
 
 struct ColumnTileSample {
-    uint  packed_height_biome; // bits 0..15 = height | bits 16..31 = biome_index
+    uint  packed_height_biome; // bits 0..15 = height | bits 16..30 = biome_index | bit 31 = coluna aceita cavernas
     float raw_height;
 };
 
@@ -161,7 +161,7 @@ struct BiomeDefinition {
     uint     profundidade_subsuperficie;
     uint     layer_start;
     uint     layer_count;
-    uint     flags;
+    uint     flags; // bit 0 = permitePlantas | bit 1 = subterraneo
     uint     plant_block_id;
     uint     packed_structures; // bits [0..16) = first_structure_entry | bits [16..32) = structure_entry_count
     uint     generator_type_id;
@@ -169,7 +169,7 @@ struct BiomeDefinition {
     uint64_t custom_params_address;
     float    altura_ideal;
     float    peso_altura;
-    uint     topo_padding[2];
+    uint     cave_depth_range[2];
 };
 
 struct WorldgenProbeGlobals {

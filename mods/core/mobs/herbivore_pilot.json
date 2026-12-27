@@ -1,19 +1,27 @@
 {
   "name": "herbivore_pilot",
   "rig": "core:herbivore_pilot",
-  "tags": ["herbivore", "prey"],
+  "tags": [
+    "herbivore",
+    "prey"
+  ],
   "base_color_hex": "#77AA88",
   "animation_map": {
     "idle": "idle",
     "wander": "walk",
     "graze": "graze",
-    "flee": "flee"
+    "flee": "flee",
+    "death": "death"
   },
   "components": {
     "vox:mob_movement_config": {
       "walk_speed": 2.8,
       "flee_speed": 5.2,
-      "half_extents": [0.45, 0.55, 0.45],
+      "half_extents": [
+        0.45,
+        0.55,
+        0.45
+      ],
       "max_step_up": 1,
       "max_safe_drop": 3
     },
@@ -27,8 +35,67 @@
       "graze_duration_seconds": 2.0,
       "graze_satiety_gain": 0.55,
       "grazed_replacement_block_id": "core:terra"
+    },
+    "vox:mob_fear": {
+      "fear_mob_tag_hashes": [
+        "predator"
+      ],
+      "fear_mob_tag_count": 1,
+      "trigger_distance": 6.5,
+      "safe_distance": 11.0,
+      "fear_flags": 3
+    },
+    "vox:mob_herd": {
+      "herd_radius": 12.0,
+      "cohesion": 0.5,
+      "alert_radius": 10.0,
+      "alert_max_hops": 2
+    },
+    "vox:mob_needs": {
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.85,
+      "sleep_end_day_fraction": 0.22,
+      "needs_flags": 3
     }
   },
+  "lifecycle": {
+    "baby_scale": 0.45,
+    "adult_after_seconds": 900,
+    "max_age_seconds": 7200
+  },
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 8,
+    "cooldown_seconds": 900,
+    "litter": {
+      "min": 1,
+      "max": 2
+    },
+    "max_per_area": 12,
+    "area_radius": 48
+  },
+  "spawn": [
+    {
+      "biomes": [
+        "planicies",
+        "planicies 2",
+        "montanhoso"
+      ],
+      "soil": [
+        "grama"
+      ],
+      "group": {
+        "min": 2,
+        "max": 4
+      },
+      "weight": 10,
+      "max_per_area": 10,
+      "area_radius": 96
+    }
+  ],
   "particles": [
     {
       "effect": "polen",

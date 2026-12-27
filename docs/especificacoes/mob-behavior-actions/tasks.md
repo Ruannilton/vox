@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: implementar a partir de `MBA-01`; build só quando todo o código das 4 features estiver escrito
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-lifecycle`](../mob-lifecycle/plan.md).
+- **Próximo passo**: `vox test mob_ai` no PC, depois conferir no jogo e `MBA-08`
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_ai/` e `mob_herd.rs`; `ecosystem_sim.py` e `mob_predation_sim.py` passam. O simulador do Mod Studio não trata `SPAWN_MOB`.
 
 ## Regras de Execução
 
@@ -54,7 +54,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - **Escopo**: Enumeração de ações, formulários e atualização do guia de modding.
   - **Validação**: Exemplos compilam com `check.py` do portal e o Studio salva sem perda.
 
-- [ ] **MBA-07 — Simular o ecossistema**
+- [x] **MBA-07 — Simular o ecossistema**
   - **Depende de**: `MBA-06`
   - **Escopo**: `tools/sim/ecosystem_sim.py`: presa, predador e planta por 8 horas.
   - **Validação**: Nenhuma espécie some nem passa do limite em 10 sementes.

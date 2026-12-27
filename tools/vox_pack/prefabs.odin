@@ -299,6 +299,72 @@ register_native_component_schemas :: proc(schemas: ^map[string]vpack.ReflectedCo
 		{"has_target_pos", REFLECT_KIND_U32, 20, 4},
 		{"target_entity_bits", REFLECT_KIND_U64, 24, 8},
 	})
+	schemas^["vox:mob_lifecycle"] = make_schema("vox:mob_lifecycle", 64, 8, []vpack.ReflectedFieldSchema{
+		{"mother_entity_bits", REFLECT_KIND_U64, 0, 8},
+		{"damage_author_bits", REFLECT_KIND_U64, 8, 8},
+		{"last_update_tick", REFLECT_KIND_U64, 16, 8},
+		{"age_seconds", REFLECT_KIND_F32, 24, 4},
+		{"adult_age_seconds", REFLECT_KIND_F32, 28, 4},
+		{"max_age_seconds", REFLECT_KIND_F32, 32, 4},
+		{"baby_scale", REFLECT_KIND_F32, 36, 4},
+		{"scale", REFLECT_KIND_F32, 40, 4},
+		{"litter_cooldown_seconds", REFLECT_KIND_F32, 44, 4},
+		{"death_timer_seconds", REFLECT_KIND_F32, 48, 4},
+		{"lifecycle_flags", REFLECT_KIND_U32, 52, 4},
+		{"damage_cause", REFLECT_KIND_U32, 56, 4},
+	})
+	schemas^["vox:mob_predation"] = make_schema("vox:mob_predation", 64, 8, []vpack.ReflectedFieldSchema{
+		{"prey_mob_tag_hashes", REFLECT_KIND_U64, 0, 32},
+		{"prey_mob_tag_count", REFLECT_KIND_U32, 32, 4},
+		{"hunt_speed", REFLECT_KIND_F32, 36, 4},
+		{"attack_reach", REFLECT_KIND_F32, 40, 4},
+		{"attack_damage", REFLECT_KIND_F32, 44, 4},
+		{"attack_interval_seconds", REFLECT_KIND_F32, 48, 4},
+		{"satiety_gain", REFLECT_KIND_F32, 52, 4},
+		{"give_up_seconds", REFLECT_KIND_F32, 56, 4},
+		{"attack_cooldown_seconds", REFLECT_KIND_F32, 60, 4},
+	})
+	schemas^["vox:mob_herd"] = make_schema("vox:mob_herd", 48, 8, []vpack.ReflectedFieldSchema{
+		{"companion_mob_tag_hash", REFLECT_KIND_U64, 0, 8},
+		{"herd_radius", REFLECT_KIND_F32, 8, 4},
+		{"cohesion", REFLECT_KIND_F32, 12, 4},
+		{"alert_radius", REFLECT_KIND_F32, 16, 4},
+		{"alert_max_hops", REFLECT_KIND_U32, 20, 4},
+		{"alert_timer_seconds", REFLECT_KIND_F32, 24, 4},
+		{"alert_hops", REFLECT_KIND_U32, 28, 4},
+		{"alert_position", REFLECT_KIND_VEC3_F32, 32, 12},
+	})
+	schemas^["vox:mob_needs"] = make_schema("vox:mob_needs", 48, 4, []vpack.ReflectedFieldSchema{
+		{"thirst", REFLECT_KIND_F32, 0, 4},
+		{"sleepiness", REFLECT_KIND_F32, 4, 4},
+		{"loneliness", REFLECT_KIND_F32, 8, 4},
+		{"thirst_per_second", REFLECT_KIND_F32, 12, 4},
+		{"sleepiness_per_second", REFLECT_KIND_F32, 16, 4},
+		{"loneliness_per_second", REFLECT_KIND_F32, 20, 4},
+		{"drink_seconds", REFLECT_KIND_F32, 24, 4},
+		{"water_search_radius", REFLECT_KIND_F32, 28, 4},
+		{"sleep_start_day_fraction", REFLECT_KIND_F32, 32, 4},
+		{"sleep_end_day_fraction", REFLECT_KIND_F32, 36, 4},
+		{"needs_flags", REFLECT_KIND_U32, 40, 4},
+	})
+	schemas^["vox:mob_home"] = make_schema("vox:mob_home", 24, 4, []vpack.ReflectedFieldSchema{
+		{"home_position", REFLECT_KIND_VEC3_F32, 0, 12},
+		{"home_radius", REFLECT_KIND_F32, 12, 4},
+		{"home_flags", REFLECT_KIND_U32, 16, 4},
+	})
+	schemas^["vox:mob_aquatic_locomotion"] = make_schema("vox:mob_aquatic_locomotion", 48, 4, []vpack.ReflectedFieldSchema{
+		{"swim_speed", REFLECT_KIND_F32, 0, 4},
+		{"flee_speed", REFLECT_KIND_F32, 4, 4},
+		{"vertical_speed", REFLECT_KIND_F32, 8, 4},
+		{"min_depth", REFLECT_KIND_F32, 12, 4},
+		{"max_depth", REFLECT_KIND_F32, 16, 4},
+		{"buoyancy", REFLECT_KIND_F32, 20, 4},
+		{"obstacle_avoid_radius", REFLECT_KIND_F32, 24, 4},
+		{"max_out_of_water_seconds", REFLECT_KIND_F32, 28, 4},
+		{"out_of_water_seconds", REFLECT_KIND_F32, 32, 4},
+		{"target_depth", REFLECT_KIND_F32, 36, 4},
+		{"aquatic_flags", REFLECT_KIND_U32, 40, 4},
+	})
 	schemas^["vox:explosive_fuse"] = make_schema("vox:explosive_fuse", 32, 4, []vpack.ReflectedFieldSchema{
 		{"remaining_ticks", REFLECT_KIND_U32, 0, 4},
 		{"power", REFLECT_KIND_F32, 4, 4},
@@ -628,7 +694,6 @@ json_number :: proc(val: json.Value) -> (f64, bool) {
 	return 0, false
 }
 
-@(private="file")
 extract_namespace :: proc(qualified_name: string) -> string {
 	idx := strings.index_byte(qualified_name, ':')
 	if idx > 0 {

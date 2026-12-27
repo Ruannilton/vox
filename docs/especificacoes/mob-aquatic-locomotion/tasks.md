@@ -7,8 +7,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: implementar a partir de `MAQ-01`; build só quando todo o código das 4 features estiver escrito
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`mob-biome-spawning`](../mob-biome-spawning/plan.md).
+- **Próximo passo**: `vox test mob_aquatic` no PC, depois conferir no jogo e `MAQ-06`
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_aquatic.rs`; `mob_aquatic_sim.py` passa. Espécies de referência: `peixe_prateado` e `sapo`.
 
 ## Regras de Execução
 
@@ -20,7 +20,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Nado
 
-- [ ] **MAQ-01 — Simular nado e flutuação**
+- [x] **MAQ-01 — Simular nado e flutuação**
   - **Depende de**: —
   - **Escopo**: `tools/sim/mob_aquatic_sim.py`: profundidade, superfície, correnteza e encalhe.
   - **Validação**: `python tools/sim/mob_aquatic_sim.py`.

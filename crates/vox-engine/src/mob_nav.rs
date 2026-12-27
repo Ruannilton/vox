@@ -9,6 +9,7 @@ use crate::mob::{
     MobGroundLocomotion, MobLocomotion, MobMovementConfig, MobNavigation, MobSpeciesCatalog,
     MobSpeciesId, PathStatus,
 };
+use crate::mob_lifecycle::MobActionMemory;
 use crate::voxel_mirror::MirrorManager;
 use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
 
@@ -19,6 +20,7 @@ const NAV_CARDINAL_DIRS: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const STEERING_ARRIVAL_RADIUS_SQ: f32 = 0.25;
 const STEERING_EDGE_LOOKAHEAD: f32 = 0.65;
 const CONTEXT_DIRECTIONS: usize = 16;
+const DEEP_WATER_STEP_COST: u16 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavCellState {
@@ -42,6 +44,12 @@ impl Default for NavCell {
             fluid_cost: 0,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShoreSpot {
+    pub(crate) standing_voxel: [i32; 3],
+    pub(crate) water_voxel: [i32; 3],
 }
 
 pub struct LocalNavWindow {
@@ -184,6 +192,99 @@ impl LocalNavWindow {
             }
         }
         best.map(|(_, coord)| coord)
+    }
+
+    pub(crate) fn find_nearest_standable(
+        &self,
+        goal: [i32; 3],
+        search_radius: i32,
+        clearance_height: i32,
+    ) -> Option<[i32; 3]> {
+        if self.is_standable(goal, clearance_height) {
+            return Some(goal);
+        }
+        let mut best: Option<(i32, [i32; 3])> = None;
+        for offset_x in -search_radius..=search_radius {
+            for offset_z in -search_radius..=search_radius {
+                for offset_y in -NAV_WINDOW_RADIUS_Y..=NAV_WINDOW_RADIUS_Y {
+                    let distance =
+                        offset_x * offset_x + offset_y * offset_y + offset_z * offset_z;
+                    if best.is_some_and(|(best_distance, _)| distance >= best_distance) {
+                        continue;
+                    }
+                    let candidate = [goal[0] + offset_x, goal[1] + offset_y, goal[2] + offset_z];
+                    if self.is_standable(candidate, clearance_height) {
+                        best = Some((distance, candidate));
+                    }
+                }
+            }
+        }
+        best.map(|(_, candidate)| candidate)
+    }
+
+    pub(crate) fn find_nearest_shore(
+        &self,
+        feet_voxel: [i32; 3],
+        clearance_height: i32,
+    ) -> Option<ShoreSpot> {
+        let mut best: Option<(i32, ShoreSpot)> = None;
+        for (index, cell) in self.cells.iter().enumerate() {
+            if cell.fluid_cost == 0 || cell.state != NavCellState::Air {
+                continue;
+            }
+            let water_voxel = self.voxel_at_index(index);
+            for direction in NAV_CARDINAL_DIRS {
+                for rise in 0..=1 {
+                    let standing_voxel = [
+                        water_voxel[0] + direction[0],
+                        water_voxel[1] + rise,
+                        water_voxel[2] + direction[1],
+                    ];
+                    let distance = (0..3)
+                        .map(|axis| (standing_voxel[axis] - feet_voxel[axis]).pow(2))
+                        .sum();
+                    if best
+                        .as_ref()
+                        .is_some_and(|(best_distance, _)| distance >= *best_distance)
+                        || self.fluid_cost(standing_voxel) > 0
+                        || !self.is_standable(standing_voxel, clearance_height)
+                    {
+                        continue;
+                    }
+                    best = Some((
+                        distance,
+                        ShoreSpot {
+                            standing_voxel,
+                            water_voxel,
+                        },
+                    ));
+                }
+            }
+        }
+        best.map(|(_, spot)| spot)
+    }
+
+    pub(crate) fn find_nearest_water(&self, origin_voxel: [i32; 3]) -> Option<[i32; 3]> {
+        self.cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| {
+                cell.state == NavCellState::Air && cell.fluid_cost >= DEEP_WATER_STEP_COST
+            })
+            .map(|(index, _)| self.voxel_at_index(index))
+            .min_by_key(|voxel| {
+                (0..3)
+                    .map(|axis| (voxel[axis] - origin_voxel[axis]).pow(2))
+                    .sum::<i32>()
+            })
+    }
+
+    fn voxel_at_index(&self, index: usize) -> [i32; 3] {
+        [
+            self.origin[0] + (index % self.size_x) as i32,
+            self.origin[1] + (index / (self.size_x * self.size_z)) as i32,
+            self.origin[2] + (index / self.size_x % self.size_z) as i32,
+        ]
     }
 
     fn index_of(&self, world_voxel: [i32; 3]) -> Option<usize> {
@@ -473,6 +574,7 @@ pub(crate) fn mob_steering_system(
         &mut MobNavigation,
         Option<&MobGroundLocomotion>,
         Option<&MobMovementConfig>,
+        Option<&MobActionMemory>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_steering");
@@ -488,13 +590,17 @@ pub(crate) fn mob_steering_system(
         mut nav,
         ground_locomotion,
         movement_config,
+        memory,
     ) in &mut query
     {
         if nav.replan_cooldown_ticks > 0 {
             nav.replan_cooldown_ticks -= 1;
         }
         if locomotion.frozen != 0
-            || locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL
+            || matches!(
+                locomotion.locomotion_mode,
+                vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL | vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC
+            )
             || nav.path_status != PathStatus::Ready
         {
             continue;
@@ -557,7 +663,10 @@ pub(crate) fn mob_steering_system(
             continue;
         }
 
-        let speed = walk_speed;
+        let speed = memory
+            .map(|memory| memory.move_speed)
+            .filter(|move_speed| *move_speed > 0.0)
+            .unwrap_or(walk_speed);
         locomotion.yaw_radians = dir_x.atan2(dir_z);
         locomotion.desired_velocity_xz = [dir_x * speed, dir_z * speed];
     }
@@ -801,6 +910,6 @@ pub fn aquatic_step_cost(fluid_sample: crate::voxel_fluid::FluidSample) -> u32 {
     if fluid_sample.fill_fraction < 0.6 {
         20
     } else {
-        80
+        u32::from(DEEP_WATER_STEP_COST)
     }
 }

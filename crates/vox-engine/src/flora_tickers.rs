@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, Resource, With};
+use bevy_ecs::prelude::{Commands, Entity, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::system::SystemParam;
 use glam::Vec3;
 use serde_json::Value;
 use vox_mod_abi::{
@@ -21,8 +22,12 @@ use crate::growth_clock::{
     chunk_in_growth_radius, chunk_seed, hash_mix, should_fire,
 };
 use crate::mob::{
+    DormantEntityStore, MOB_DEFAULT_MAX_ACTIVE, MobSpawnRequest, MobSpawnerState,
     MobSpeciesCatalog, MobSpeciesId, MobVitals, spawn_mob_with_commands,
 };
+use crate::mob_components::MobLifecycle;
+use crate::mob_lifecycle::{MobDying, damage_mob};
+use crate::mob_spawning::{find_open_position_near, standing_position};
 use crate::stateful_voxel::StructureInstance;
 use crate::tick_schedule::{
     SimulationClock, TICK_PERIOD_FAST, TICK_PERIOD_SLOW, period_elapsed_since_last_run,
@@ -48,6 +53,28 @@ const TOP_LAYER_HEIGHT: u16 = CHUNK_SIZE as u16 - 1;
 const DEFAULT_MAX_NEIGHBORS_IN_RADIUS: u32 = 4;
 const MAX_SPREAD_RADIUS: i32 = 3;
 const MAX_LEAF_DECAY_DISTANCE: i32 = 7;
+const AMBIENT_SPAWN_AREA_RADIUS: f32 = 48.0;
+const AMBIENT_SPAWN_SEARCH_RADIUS: i32 = 4;
+
+#[derive(SystemParam)]
+pub(crate) struct MobPopulation<'w> {
+    catalog: Res<'w, MobSpeciesCatalog>,
+    dormant: Option<Res<'w, DormantEntityStore>>,
+    spawner: Option<Res<'w, MobSpawnerState>>,
+}
+
+type ActiveMobQuery<'world, 'state> = Query<
+    'world,
+    'state,
+    (
+        Entity,
+        &'static MobSpeciesId,
+        &'static Transform,
+        &'static mut MobVitals,
+        Option<&'static mut MobLifecycle>,
+    ),
+    Without<MobDying>,
+>;
 
 #[derive(Clone, Debug)]
 pub enum VoxelTickerRuleKind {
@@ -117,6 +144,7 @@ pub enum StructureTickerRuleKind {
     AmbientSpawn {
         mob_species_id: u16,
         max_nearby: usize,
+        spawn_offset: Option<[i32; 3]>,
     },
 }
 
@@ -165,6 +193,20 @@ pub struct NativeTickerCatalog {
     tracked_structures: HashSet<u32>,
     growth_clock: GrowthClock,
     growth_rules: Option<GrowthRules>,
+}
+
+impl MobPopulation<'_> {
+    fn max_active(&self) -> usize {
+        self.spawner
+            .as_ref()
+            .map_or(MOB_DEFAULT_MAX_ACTIVE, |spawner| spawner.max_active)
+    }
+
+    fn dormant_near(&self, species_id: u16, center: Vec3) -> usize {
+        self.dormant.as_ref().map_or(0, |dormant| {
+            dormant.count_species_near(species_id, center, AMBIENT_SPAWN_AREA_RADIUS)
+        })
+    }
 }
 
 impl NativeTickerCatalog {
@@ -463,6 +505,7 @@ impl NativeTickerCatalog {
                                 kind: StructureTickerRuleKind::AmbientSpawn {
                                     mob_species_id: species_id as u16,
                                     max_nearby,
+                                    spawn_offset: json_offset(obj.get("spawn_offset")),
                                 },
                             });
                         }
@@ -661,7 +704,6 @@ pub(crate) fn flora_ticker_apply_system(
     clock: Res<SimulationClock>,
     mut catalog: ResMut<NativeTickerCatalog>,
     conditions: Res<WorldConditionCatalog>,
-    mob_catalog: Res<MobSpeciesCatalog>,
     frame_ctx: Option<Res<WasmFrameContext>>,
     mirror_handle: Option<Res<MirrorHandle>>,
     fluid_handle: Option<Res<FluidHandle>>,
@@ -672,13 +714,15 @@ pub(crate) fn flora_ticker_apply_system(
     mut pending_world: ResMut<PendingWorldCommands>,
     players: Query<&Transform, With<PlayerTag>>,
     structure_query: Query<(Entity, &StructureInstance)>,
-    mut mob_query: Query<(Entity, &MobSpeciesId, &Transform, &mut MobVitals)>,
+    mob_population: MobPopulation,
+    mut mob_query: ActiveMobQuery,
 ) {
     let _zone = vox_tracy::zone_span("flora_ticker_apply");
     let Some(mirror_handle) = mirror_handle else {
         return;
     };
     let mirror = mirror_handle.0.read();
+    let mob_catalog = &*mob_population.catalog;
     let empty_tags = HashMap::new();
     let block_tags_map = block_tags.as_deref().map_or(&empty_tags, |t| &t.0);
     let mob_tags_map = mob_tags.as_deref().map_or(&empty_tags, |t| &t.0);
@@ -726,7 +770,7 @@ pub(crate) fn flora_ticker_apply_system(
     if !catalog.structure_rules.is_empty() && period_elapsed(STRUCTURE_RULE_PERIOD_TICKS) {
         let existing_structures: Vec<StructureInstance> =
             structure_query.iter().map(|(_, instance)| *instance).collect();
-        let active_mob_count = mob_query.iter().count();
+        let active_mobs = active_mob_positions(&mob_query);
         for (entity, instance) in &structure_query {
             let chunk = chunk_coordinate_from_world(instance.anchor.map(|axis| axis as f32));
             let Some(rules) = catalog.structure_rules.get(&instance.structure_id) else {
@@ -754,8 +798,9 @@ pub(crate) fn flora_ticker_apply_system(
                     block_tags_map,
                     structure_tags_map,
                     &existing_structures,
-                    active_mob_count,
-                    &mob_catalog,
+                    &active_mobs,
+                    &mob_population,
+                    mob_catalog,
                     fluid_handle.as_deref().map(|handle| handle.0.as_ref()),
                     &mut commands,
                     &mut pending_world,
@@ -765,7 +810,9 @@ pub(crate) fn flora_ticker_apply_system(
     }
 
     if !catalog.mob_rules.is_empty() && period_elapsed(MOB_RULE_PERIOD_TICKS) {
-        for (entity, &MobSpeciesId(species_id), transform, mut vitals) in &mut mob_query {
+        for (entity, &MobSpeciesId(species_id), transform, mut vitals, mut lifecycle) in
+            &mut mob_query
+        {
             let chunk = chunk_coordinate_from_world(transform.position.to_array());
             if !chunk_in_growth_radius(chunk, moment.player_chunk) {
                 continue;
@@ -814,7 +861,13 @@ pub(crate) fn flora_ticker_apply_system(
                                 .get(&hazard_block_tag_hash)
                                 .is_some_and(|list| list.binary_search(&u32::from(sample.block_id)).is_ok())
                         {
-                            vitals.health = (vitals.health - damage).max(0.0);
+                            damage_mob(
+                                &mut vitals,
+                                lifecycle.as_deref_mut(),
+                                damage,
+                                vox_mod_abi::MOB_DEATH_CAUSE_HAZARD,
+                                0,
+                            );
                         }
                     }
                 }
@@ -824,9 +877,14 @@ pub(crate) fn flora_ticker_apply_system(
 
     if !catalog.chunk_spawners.is_empty() && period_elapsed(TICK_PERIOD_SLOW) {
         let seed = hash_mix(moment.world_seed, moment.tick);
-        let mut active_mobs = mob_query.iter().count();
+        let mut active_mobs = active_mob_positions(&mob_query);
         for (rule_index, spawner) in catalog.chunk_spawners.iter().enumerate() {
-            if active_mobs >= spawner.max_active
+            let species_count = active_mobs
+                .iter()
+                .filter(|(species_id, _)| *species_id == spawner.mob_species_id)
+                .count();
+            if species_count >= spawner.max_active
+                || active_mobs.len() >= mob_population.max_active()
                 || !should_fire(
                     seed,
                     rule_index as u64,
@@ -856,8 +914,8 @@ pub(crate) fn flora_ticker_apply_system(
                 ai_phase: (spawn_seed as u16) % 6,
                 ..Default::default()
             };
-            spawn_mob_with_commands(&mut commands, spec, position, 0.0, vitals);
-            active_mobs += 1;
+            spawn_mob_with_commands(&mut commands, ticker_spawn(spec.id, position, vitals));
+            active_mobs.push((spec.id, position));
         }
     }
 }
@@ -1059,7 +1117,8 @@ fn apply_structure_rule(
     block_tags: &HashMap<u64, Vec<u32>>,
     structure_tags: &HashMap<u64, Vec<u32>>,
     existing_structures: &[StructureInstance],
-    active_mob_count: usize,
+    active_mobs: &[(u16, Vec3)],
+    mob_population: &MobPopulation,
     mob_catalog: &MobSpeciesCatalog,
     fluid: Option<&FluidBridge>,
     commands: &mut Commands,
@@ -1115,23 +1174,73 @@ fn apply_structure_rule(
         StructureTickerRuleKind::AmbientSpawn {
             mob_species_id,
             max_nearby,
+            spawn_offset,
         } => {
-            if active_mob_count >= max_nearby {
+            let center = Vec3::from_array(anchor.map(|axis| axis as f32 + 0.5));
+            let nearby = active_mobs
+                .iter()
+                .filter(|(species_id, position)| {
+                    *species_id == mob_species_id
+                        && position.distance(center) <= AMBIENT_SPAWN_AREA_RADIUS
+                })
+                .count()
+                + mob_population.dormant_near(mob_species_id, center);
+            if nearby >= max_nearby || active_mobs.len() >= mob_population.max_active() {
                 return;
             }
             let Some(spec) = mob_catalog.get(mob_species_id) else {
                 return;
             };
-            if !spec.can_spawn_at([anchor[0] + 1, anchor[1] + 1, anchor[2] + 1], fluid) {
-                return;
-            }
-            let pos = Vec3::new(
-                anchor[0] as f32 + 1.5,
-                anchor[1] as f32 + 1.0 + spec.half_extents.y,
-                anchor[2] as f32 + 1.5,
+            let feet_voxel = spawn_offset.map_or_else(
+                || {
+                    find_open_position_near(
+                        spec,
+                        mirror,
+                        fluid,
+                        [anchor[0], anchor[1] + 1, anchor[2]],
+                        AMBIENT_SPAWN_SEARCH_RADIUS,
+                        rng_seed,
+                    )
+                },
+                |offset| {
+                    let feet_voxel = std::array::from_fn(|axis| anchor[axis] + offset[axis]);
+                    spec.can_spawn_at(feet_voxel, fluid).then_some(feet_voxel)
+                },
             );
-            spawn_mob_with_commands(commands, spec, pos, 0.0, MobVitals::default());
+            let Some(feet_voxel) = feet_voxel else {
+                return;
+            };
+            spawn_mob_with_commands(
+                commands,
+                ticker_spawn(
+                    spec.id,
+                    standing_position(feet_voxel, spec),
+                    MobVitals {
+                        ai_phase: (rng_seed % 6) as u16,
+                        ..Default::default()
+                    },
+                ),
+            );
         }
+    }
+}
+
+fn active_mob_positions(mob_query: &ActiveMobQuery) -> Vec<(u16, Vec3)> {
+    mob_query
+        .iter()
+        .map(|(_, species_id, transform, _, _)| (species_id.0, transform.position))
+        .collect()
+}
+
+fn ticker_spawn(species_id: u16, position: Vec3, vitals: MobVitals) -> MobSpawnRequest {
+    MobSpawnRequest {
+        species_id,
+        position,
+        yaw_radians: 0.0,
+        vitals,
+        age_seconds: None,
+        mother: None,
+        cause: vox_mod_abi::MOB_SPAWN_CAUSE_TICKER,
     }
 }
 
@@ -1158,6 +1267,18 @@ fn count_block_in_cube(
         }
     }
     count
+}
+
+fn json_offset(value: Option<&Value>) -> Option<[i32; 3]> {
+    let axes = value?.as_array()?;
+    if axes.len() != 3 {
+        return None;
+    }
+    let mut offset = [0; 3];
+    for (axis, value) in axes.iter().enumerate() {
+        offset[axis] = json_as_i64(value)? as i32;
+    }
+    Some(offset)
 }
 
 fn json_as_i64(value: &Value) -> Option<i64> {

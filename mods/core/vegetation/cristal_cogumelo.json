@@ -1,0 +1,15 @@
+{
+  "name": "cristal_cogumelo",
+  "block": "red_mushroom",
+  "layer": "cave_floor",
+  "biomes": [
+    "gruta_de_cristal"
+  ],
+  "density": 0.05,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.1
+  },
+  "priority": 5
+}

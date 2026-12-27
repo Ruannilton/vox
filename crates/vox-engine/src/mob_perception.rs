@@ -1,12 +1,15 @@
 use bevy_ecs::prelude::{Entity, Query, Res, With};
 use glam::Vec3;
 use vox_mod_abi::{
-    FEAR_FLAG_BLOCKS, FEAR_FLAG_MOBS, FEAR_FLAG_PLAYER, SPATIAL_FILTER_MOB_TAG, THREAT_KIND_BLOCK,
+    FEAR_FLAG_BLOCKS, FEAR_FLAG_MOBS, FEAR_FLAG_PLAYER, SPATIAL_FILTER_MOB_SPECIES,
+    SPATIAL_FILTER_MOB_TAG, THREAT_KIND_BLOCK,
     THREAT_KIND_MOB, THREAT_KIND_NONE, THREAT_KIND_PLAYER,
 };
 
 use crate::ecs::{PlayerTag, Transform};
-use crate::mob::{MobFear, MobPerception, MobVitals};
+use crate::mob::{MobFear, MobPerception, MobSpeciesId, MobVitals};
+use crate::mob_components::{MobHerd, MobPredation};
+use crate::mob_lifecycle::MobSenses;
 use crate::spatial_index::{SpatialEntityFilter, SpatialEntityGrid};
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_mirror::MirrorManager;
@@ -16,6 +19,9 @@ const PERCEPTION_PHASE_BUCKETS: u64 = 6;
 const MAX_BLOCK_SCAN_RADIUS: i32 = 8;
 const BLOCK_SCAN_MIN_Y: i32 = -2;
 const BLOCK_SCAN_MAX_Y: i32 = 3;
+const PREY_CANDIDATES: usize = 4;
+const HERD_CANDIDATES: usize = 9;
+const HERD_SEARCH_FACTOR: f32 = 2.0;
 
 pub(crate) fn mob_perception_system(
     clock: Res<SimulationClock>,
@@ -29,6 +35,12 @@ pub(crate) fn mob_perception_system(
         &MobVitals,
         &mut MobPerception,
         Option<&MobFear>,
+        (
+            Option<&MobSpeciesId>,
+            Option<&MobPredation>,
+            Option<&MobHerd>,
+            Option<&mut MobSenses>,
+        ),
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_perception");
@@ -39,7 +51,7 @@ pub(crate) fn mob_perception_system(
     let mirror_guard = mirror_handle.as_ref().map(|handle| handle.0.read());
     let mirror_ref = mirror_guard.as_deref();
 
-    for (entity, transform, vitals, mut perception, fear_opt) in &mut mob_query {
+    for (entity, transform, vitals, mut perception, fear_opt, social) in &mut mob_query {
         let phase_due =
             (clock.tick / 3) % PERCEPTION_PHASE_BUCKETS == (vitals.ai_phase as u64 % PERCEPTION_PHASE_BUCKETS);
         if !phase_due {
@@ -147,6 +159,115 @@ pub(crate) fn mob_perception_system(
         perception.nearest_threat_dist = best_dist;
         perception.threat_kind = best_kind;
         perception.nearest_threat_entity_bits = best_entity_bits;
+
+        let (species_id, predation, herd, senses) = social;
+        if let Some(mut senses) = senses {
+            *senses = MobSenses::default();
+            if let Some(predation) = predation {
+                sense_prey(
+                    &mut senses,
+                    &spatial_grid,
+                    mirror_ref.filter(|_| require_los),
+                    entity,
+                    transform.position,
+                    predation,
+                    detect_radius,
+                );
+            }
+            if let Some(herd) = herd {
+                sense_herd(
+                    &mut senses,
+                    &spatial_grid,
+                    entity,
+                    transform.position,
+                    herd,
+                    species_id.map_or(0, |species_id| species_id.0),
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn companion_filter(herd: &MobHerd, species_id: u16) -> SpatialEntityFilter {
+    if herd.companion_mob_tag_hash != 0 {
+        SpatialEntityFilter {
+            kind: SPATIAL_FILTER_MOB_TAG,
+            value: herd.companion_mob_tag_hash,
+        }
+    } else {
+        SpatialEntityFilter {
+            kind: SPATIAL_FILTER_MOB_SPECIES,
+            value: u64::from(species_id),
+        }
+    }
+}
+
+fn sense_prey(
+    senses: &mut MobSenses,
+    spatial_grid: &SpatialEntityGrid,
+    occluding_mirror: Option<&MirrorManager>,
+    entity: Entity,
+    position: Vec3,
+    predation: &MobPredation,
+    detect_radius: f32,
+) {
+    let tag_count =
+        (predation.prey_mob_tag_count as usize).min(predation.prey_mob_tag_hashes.len());
+    let nearest = predation.prey_mob_tag_hashes[..tag_count]
+        .iter()
+        .filter(|&&tag_hash| tag_hash != 0)
+        .flat_map(|&tag_hash| {
+            spatial_grid.query_sphere(
+                position,
+                detect_radius,
+                SpatialEntityFilter {
+                    kind: SPATIAL_FILTER_MOB_TAG,
+                    value: tag_hash,
+                },
+                PREY_CANDIDATES,
+            )
+        })
+        .filter(|hit| {
+            hit.entity_bits != entity.to_bits()
+                && occluding_mirror.is_none_or(|mirror| {
+                    has_line_of_sight(mirror, position, Vec3::from_array(hit.position))
+                })
+        })
+        .min_by(|left, right| {
+            left.distance_sq
+                .total_cmp(&right.distance_sq)
+                .then_with(|| left.entity_bits.cmp(&right.entity_bits))
+        });
+    if let Some(prey) = nearest {
+        senses.prey_entity_bits = prey.entity_bits;
+        senses.prey_position = Vec3::from_array(prey.position);
+    }
+}
+
+fn sense_herd(
+    senses: &mut MobSenses,
+    spatial_grid: &SpatialEntityGrid,
+    entity: Entity,
+    position: Vec3,
+    herd: &MobHerd,
+    species_id: u16,
+) {
+    let companions = spatial_grid.query_sphere(
+        position,
+        herd.herd_radius * HERD_SEARCH_FACTOR,
+        companion_filter(herd, species_id),
+        HERD_CANDIDATES,
+    );
+    let mut position_sum = Vec3::ZERO;
+    for companion in companions {
+        if companion.entity_bits == entity.to_bits() {
+            continue;
+        }
+        position_sum += Vec3::from_array(companion.position);
+        senses.herd_size += 1;
+    }
+    if senses.herd_size > 0 {
+        senses.herd_center = position_sum / senses.herd_size as f32;
     }
 }
 

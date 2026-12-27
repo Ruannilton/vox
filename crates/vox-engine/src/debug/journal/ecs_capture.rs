@@ -21,6 +21,9 @@ use crate::mob::{
     MobPerception, MobSpawnerState, MobSpeciesId, MobVitals,
 };
 use crate::mob_anim::MobAnimationState;
+use crate::mob_components::{
+    MobAquaticLocomotion, MobHerd, MobHome, MobLifecycle, MobNeeds, MobPredation,
+};
 use crate::physics::PhysicsRayHit;
 use crate::physics_world::{FrozenInUnknownChunk, PhysicsHandle, RigidBodyDesc};
 use crate::stateful_voxel::{
@@ -488,6 +491,95 @@ fn component_snapshots(
             target_pos,
             has_target_pos,
             target_entity_bits,
+        }
+    );
+    component!(
+        "mob_lifecycle",
+        MobLifecycle {
+            mother_entity_bits,
+            damage_author_bits,
+            last_update_tick,
+            age_seconds,
+            adult_age_seconds,
+            max_age_seconds,
+            baby_scale,
+            scale,
+            litter_cooldown_seconds,
+            death_timer_seconds,
+            lifecycle_flags,
+            damage_cause,
+            reserved,
+        }
+    );
+    component!(
+        "mob_predation",
+        MobPredation {
+            prey_mob_tag_hashes,
+            prey_mob_tag_count,
+            hunt_speed,
+            attack_reach,
+            attack_damage,
+            attack_interval_seconds,
+            satiety_gain,
+            give_up_seconds,
+            attack_cooldown_seconds,
+        }
+    );
+    component!(
+        "mob_herd",
+        MobHerd {
+            companion_mob_tag_hash,
+            herd_radius,
+            cohesion,
+            alert_radius,
+            alert_max_hops,
+            alert_timer_seconds,
+            alert_hops,
+            alert_position,
+            reserved,
+        }
+    );
+    component!(
+        "mob_needs",
+        MobNeeds {
+            thirst,
+            sleepiness,
+            loneliness,
+            thirst_per_second,
+            sleepiness_per_second,
+            loneliness_per_second,
+            drink_seconds,
+            water_search_radius,
+            sleep_start_day_fraction,
+            sleep_end_day_fraction,
+            needs_flags,
+            reserved,
+        }
+    );
+    component!(
+        "mob_home",
+        MobHome {
+            home_position,
+            home_radius,
+            home_flags,
+            reserved,
+        }
+    );
+    component!(
+        "mob_aquatic_locomotion",
+        MobAquaticLocomotion {
+            swim_speed,
+            flee_speed,
+            vertical_speed,
+            min_depth,
+            max_depth,
+            buoyancy,
+            obstacle_avoid_radius,
+            max_out_of_water_seconds,
+            out_of_water_seconds,
+            target_depth,
+            aquatic_flags,
+            reserved,
         }
     );
     component!(

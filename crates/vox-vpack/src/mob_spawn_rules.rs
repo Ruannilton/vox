@@ -11,6 +11,15 @@ pub const MOB_SPAWN_DEFAULT_AREA_RADIUS: f32 = 96.0;
 pub const MOB_SPAWN_MAX_GROUP_SIZE: u32 = 32;
 pub const MOB_SPAWN_MAX_PER_AREA_LIMIT: usize = 256;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MobSpawnLayer {
+    #[default]
+    Surface,
+    Cave,
+    Water,
+}
+
 pub struct MobSpawnCatalog<'a> {
     pub biome_names: &'a [String],
     pub biome_count: usize,
@@ -28,6 +37,7 @@ pub struct TimeOfDayRange {
 pub struct MobSpawnRule {
     pub species_id: u16,
     pub species_name: String,
+    pub layer: MobSpawnLayer,
     pub biomes: Vec<u32>,
     pub soil_blocks: Vec<u16>,
     pub altitude_min: Option<i32>,
@@ -44,6 +54,7 @@ pub struct MobSpawnRule {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MobSpawnSite {
+    pub layer: MobSpawnLayer,
     pub biome_index: u32,
     pub soil_block_id: u16,
     pub altitude: i32,
@@ -74,12 +85,16 @@ pub enum MobSpawnRulesError {
 #[derive(Deserialize)]
 struct MobDocument {
     #[serde(default)]
+    habitat: Option<String>,
+    #[serde(default)]
     spawn: Option<Vec<SpawnRuleDocument>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnRuleDocument {
+    #[serde(default)]
+    layer: Option<MobSpawnLayer>,
     #[serde(default)]
     biomes: Vec<String>,
     #[serde(default)]
@@ -167,6 +182,10 @@ impl MobSpawnRules {
             let Some(spawn_list) = document.spawn else {
                 continue;
             };
+            let default_layer = match document.habitat.as_deref() {
+                Some("water") => MobSpawnLayer::Water,
+                _ => MobSpawnLayer::Surface,
+            };
             let mod_namespace = entry
                 .species_name
                 .split(':')
@@ -179,6 +198,7 @@ impl MobSpawnRules {
                     &entry.species_name,
                     mod_namespace,
                     rule_pos,
+                    default_layer,
                     raw_rule,
                     catalog,
                 )?;
@@ -217,6 +237,9 @@ impl MobSpawnRules {
         let Some(rule) = self.rules.get(rule_index) else {
             return false;
         };
+        if rule.layer != site.layer {
+            return false;
+        }
         if !rule.biomes.is_empty() && !rule.biomes.contains(&site.biome_index) {
             return false;
         }
@@ -270,6 +293,7 @@ fn compile_rule(
     species_name: &str,
     mod_namespace: &str,
     rule_pos: usize,
+    default_layer: MobSpawnLayer,
     raw: SpawnRuleDocument,
     catalog: &MobSpawnCatalog<'_>,
 ) -> Result<MobSpawnRule, MobSpawnRulesError> {
@@ -469,6 +493,7 @@ fn compile_rule(
     Ok(MobSpawnRule {
         species_id,
         species_name: species_name.to_owned(),
+        layer: raw.layer.unwrap_or(default_layer),
         biomes,
         soil_blocks,
         altitude_min,
@@ -554,6 +579,7 @@ mod tests {
         assert!(rules.rules_for_biome(2).is_empty());
 
         let night_site = MobSpawnSite {
+            layer: MobSpawnLayer::Surface,
             biome_index: 0,
             soil_block_id: 1,
             altitude: 40,
@@ -579,6 +605,30 @@ mod tests {
             ..night_site
         };
         assert!(!rules.matches_conditions(0, &unknown_water));
+
+        let cave_site = MobSpawnSite {
+            layer: MobSpawnLayer::Cave,
+            ..night_site
+        };
+        assert!(!rules.matches_conditions(0, &cave_site));
+    }
+
+    #[test]
+    fn mob_spawn_rules_take_the_layer_from_the_rule_or_the_habitat() {
+        let rules = compile_one(
+            r#"{"habitat":"water","spawn":[{},{"layer":"cave"},{"layer":"surface"}]}"#,
+        )
+        .expect("regras validas");
+        let layers: Vec<MobSpawnLayer> = rules.rules.iter().map(|rule| rule.layer).collect();
+        assert_eq!(
+            layers,
+            [
+                MobSpawnLayer::Water,
+                MobSpawnLayer::Cave,
+                MobSpawnLayer::Surface
+            ]
+        );
+        assert!(compile_one(r#"{"spawn":[{"layer":"sky"}]}"#).is_err());
     }
 
     #[test]

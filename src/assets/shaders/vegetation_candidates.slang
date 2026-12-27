@@ -270,6 +270,7 @@ void vegetation_candidates(uint3 group_id : SV_GroupID, uint3 local_id : SV_Grou
             column.biome_index = biome_index;
             column.raw_height = float(height);
             column.slope = slope;
+            column.allows_carving = column_allows_caves(position.x, position.y, column.height) ? 1u : 0u;
             uint surface_block = worldgen_block_at(
                 biome_definitions[biome_index],
                 column,
@@ -281,7 +282,8 @@ void vegetation_candidates(uint3 group_id : SV_GroupID, uint3 local_id : SV_Grou
             float water_distance = ((vegetation.flags & VEGETATION_FLAG_WATER) != 0u)
                 ? vegetation_water_distance(local_position)
                 : VEGETATION_WATER_DISTANCE_LIMIT;
-            for (uint member = 0u; member < members.y; member++) {
+            uint member_count = surface_block == 0u ? 0u : members.y;
+            for (uint member = 0u; member < member_count; member++) {
                 VegetationSiteRule rule = rules[biome_members[members.x + member]];
                 if (vegetation_accepts(
                     rule, soil_blocks, seed, position, height, surface_block, slope, climate, water_distance

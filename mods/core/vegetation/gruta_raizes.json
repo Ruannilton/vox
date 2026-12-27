@@ -1,0 +1,9 @@
+{
+  "name": "gruta_raizes",
+  "block": "hanging_roots",
+  "layer": "cave_ceiling",
+  "biomes": [
+    "gruta_de_musgo"
+  ],
+  "density": 0.12
+}
