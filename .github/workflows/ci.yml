@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.100.1"
+  SLANG_VERSION: "2026.24.2"
+  ODIN_VERSION: "dev-2026-12a"
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  build-test:
+    name: Build e testes (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Instalar Vulkan SDK (spirv-val)
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          stripdown: true
+          cache: true
+
+      - name: Instalar OpenGL por software (testes do Mod Studio)
+        uses: ssciwr/setup-mesa-dist-win@v3
+
+      - name: Instalar slangc e Odin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools="$(cygpath -u "$RUNNER_TEMP")/tools"
+          mkdir -p "$tools/slang" "$tools/odin"
+          curl -fsSL --retry 3 -o "$tools/slang.zip" "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-windows-x86_64.zip"
+          gh release download "$ODIN_VERSION" --repo odin-lang/Odin --pattern 'odin-windows-amd64*.zip' --output "$tools/odin.zip"
+          7z x -y "-o$(cygpath -w "$tools/slang")" "$(cygpath -w "$tools/slang.zip")" > /dev/null
+          7z x -y "-o$(cygpath -w "$tools/odin")" "$(cygpath -w "$tools/odin.zip")" > /dev/null
+          odin_executable="$(find "$tools/odin" -name odin.exe | head -n 1)"
+          cygpath -w "$(cygpath -u "$VULKAN_SDK")/Bin" >> "$GITHUB_PATH"
+          echo "VULKAN_SDK=" >> "$GITHUB_ENV"
+          cygpath -w "$tools/slang/bin" >> "$GITHUB_PATH"
+          cygpath -w "$(dirname "$odin_executable")" >> "$GITHUB_PATH"
+
+      - name: Build do jogo (shaders, conteúdo e engine)
+        run: python tools/vox_cli build
+
+      - name: Build do workspace
+        run: cargo build --workspace
+
+      - name: Testes Rust
+        run: python tools/vox_cli test --no-fail-fast
+
+      - name: Testes do comando vox
+        if: ${{ !cancelled() }}
+        run: python tools/vox_cli/tests/test_vox_cli.py
