@@ -2,7 +2,7 @@
 id: backlog
 titulo: Backlog consolidado
 tipo: tracking
-ultima_atualizacao: 2026-12-26
+ultima_atualizacao: 2026-12-27
 ---
 
 # Backlog consolidado
@@ -37,11 +37,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | ID | Item | Notas |
 | --- | --- | --- |
 | BLK-95 | **Chunks sem gerar por causa das exportações do mirror** | Em `voxel_worker.rs`, as exportações passam na frente da geração; a 51 mil blocos da origem, 9 chunks ficaram em `generating`, com e sem mundo salvo. Só visto na nuvem, com placa simulada; conferir no PC |
-
-### Otimização
-
-| ID | Item | Notas |
-| --- | --- | --- |
 
 ### Feature
 
@@ -97,8 +92,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 O que falta em features já iniciadas, quase sempre validação e documentação.
 
-- `lighting-feature-toggles` (`LFT-01`..`LFT-11` sem marcação, mas presets, painel `Graficos`, gravação no `vox.ini`, variantes do composite e buffers sob demanda já estão no código; conferir task a task e fazer a validação final).
-- `conservative-fluids` (`tasks.md` ainda marca `FLU-08`, `FLU-09`, `FLU-12`..`FLU-15` e `FLU-18` como abertas, embora parte delas exista no código; conferir task a task, replay `--full-teardown` e captura Tracy).
+- `conservative-fluids` (o passo das partículas, `FLU-12`, e a água no LOD coarse, `FLU-13` e `FLU-14`, têm pipelines criados que o frame graph não grava; o Modo Reservatório de `FLU-08` não é chamado pelo jogo; corpos `rapier3d` não têm empuxo, `FLU-15`; conferir `FLU-09`; replay `--full-teardown` e captura Tracy, `FLU-18`).
 - `game-launcher` (`GLN-05`, `GLN-07`..`GLN-10`, `GLN-12`, `GLN-15`..`GLN-17` — validações no PC e medições).
 - `world-saves` (`WSV-07` — conferir o clique em `Salvar mundo` no jogo).
 - `debug-web-api` (`DWA-09` — diferença de tempo de quadro e memória).
@@ -110,6 +104,8 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 - `fluid-system-hardening` (`FLH-20` — validação final, captura Tracy e documentação).
 - `fluid-visual-smoothness` (`FVS-05` — documentação).
 - `water-resting-state` (`WRS-06` — documentação consolidada dos fluidos).
+- `volumetric-translucent-opacity` (`VTO-06`, `VTO-07` — validação final e documentação).
+- `runtime-streaming-reconfig` (`RSR-05`..`RSR-07` — testes, validação com captura Tracy e documentação).
 
 ## Regras
 
