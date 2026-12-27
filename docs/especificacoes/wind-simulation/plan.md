@@ -4,7 +4,7 @@
 
 O mundo tem vento com direção e força que mudam com a hora e a região. Ele desvia de paredes e morros, move plantas, água e partículas, e, quando é muito forte, empurra o jogador e os mobs.
 
-Item `BLK-115` do backlog, seção `evolucao`. Estudo que originou o plano: [Vento no Vox](https://claude.ai/artifact/6Xm3jDAWwf6aJDbQk7GTRX).
+Item `BLK-119` do backlog, seção `evolucao`. Estudo que originou o plano: [Vento no Vox](https://claude.ai/artifact/6Xm3jDAWwf6aJDbQk7GTRX).
 
 ## 2. Escopo
 

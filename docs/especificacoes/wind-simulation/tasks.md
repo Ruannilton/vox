@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Claude
+- **Branch**: `claude/project-thread-az0lz9`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `WND-01`
+- **Próximo passo**: `WND-01`; build e testes pelo CI do GitHub, por pedido do Ruan
 - **Bloqueios e achados**: planejado a partir da leitura do código na `main` `dc3c6d6`; nada foi implementado na engine. Decisões do Ruan (2026-12-27): vento muito forte pode empurrar jogador e mobs; direção e intensidade podem mudar com o tempo e a região. Em aberto: o ventilador (`WND-12`). Protótipo do campo local fora da engine, só com vento alinhado a um eixo: 50 a 85 ms por cálculo com 80 iterações em um núcleo de 2,1 GHz na nuvem; vento de 1% em casa fechada, 17% com uma porta e 33% com duas portas opostas. Sem a etapa de abrigo, o vento já volta a 45% a 4 blocos atrás da casa.
 
 ## Regras de Execução
