@@ -19,7 +19,6 @@ use vox_engine::voxel_rt::VoxelRt;
 use vox_engine::voxel_sky_exposure::VoxelSkyExposure;
 use vox_engine::voxel_surface_cache::VoxelSurfaceCache;
 use vox_engine::vulkan::{GpuContext, SwapchainState};
-use vox_engine::world_save::InitialEdits;
 use vox_framegraph::{TransientPoolConfig, TransientResourcePool};
 use vox_ui::{DEFAULT_MAX_ELEMENTS, UiSetup, UiSystem};
 use winit::dpi::LogicalSize;
@@ -164,14 +163,14 @@ impl EngineState {
             voxel_gpu.albedo_palette.view,
         )?;
 
-        let initial_edits = Self::init_world_session(vox_app, &voxel_assets, event_loop)?;
+        let has_saved_world = Self::init_world_session(vox_app, &voxel_assets, event_loop)?;
 
         let voxel_engine = Self::init_voxel_engine(
             &gpu,
             &voxel_gpu,
             &vox_app.config,
             &voxel_assets,
-            initial_edits,
+            has_saved_world,
         )?;
 
         #[cfg(debug_assertions)]
@@ -532,10 +531,10 @@ impl EngineState {
         voxel_gpu: &VoxelGpu,
         config: &Config,
         assets: &VoxelAssets,
-        initial_edits: InitialEdits,
+        has_saved_world: bool,
     ) -> Result<VoxelEngine, Box<dyn std::error::Error>> {
         let voxel_engine =
-            VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, initial_edits);
+            VoxelEngine::start(Arc::clone(gpu), voxel_gpu, config, assets, has_saved_world);
         Ok(voxel_engine)
     }
 
@@ -543,15 +542,15 @@ impl EngineState {
         vox_app: &mut VoxApp,
         assets: &VoxelAssets,
         event_loop: &ActiveEventLoop,
-    ) -> Result<InitialEdits, Box<dyn std::error::Error>> {
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         let Some(loaded_world) = vox_app.loaded_world.take() else {
-            return Ok(InitialEdits::default());
+            return Ok(false);
         };
         match loaded_world.into_session(assets) {
             Ok(session) => {
                 vox_app.restored_world = Some(session.restored);
                 vox_app.world_save = Some(session.controller);
-                Ok(session.edits)
+                Ok(true)
             }
             Err(err) => {
                 error!("Falha ao carregar o mundo: {}", err);

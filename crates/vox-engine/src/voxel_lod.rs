@@ -197,7 +197,7 @@ impl CoarseLodManager {
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
         vegetation: Option<&mut VegetationManager>,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
@@ -484,6 +484,10 @@ impl CoarseLodManager {
         self.cursor.center == camera_chunk && self.cursor.pending_unload.is_empty()
     }
 
+    pub(crate) fn has_records_in(&self, is_inside: impl Fn(ChunkCoordinate) -> bool) -> bool {
+        self.records.keys().any(|&coordinate| is_inside(coordinate))
+    }
+
     pub(crate) fn reads_region(&self, region: [i32; 2]) -> bool {
         self.submitted_batches
             .iter()
@@ -719,7 +723,7 @@ impl CoarseLodManager {
         handles: &WorkerGpuHandles,
         requested_frame: u64,
         camera_chunk: ChunkCoordinate,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        mut is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) {
         if !self.cursor.center_initialized {
             self.cursor.center = camera_chunk;

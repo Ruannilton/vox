@@ -313,26 +313,21 @@ bool trace_occluded_emitter(
                 cell_min = (world_voxel >> 3) << 3;
                 cell_size = int3(8);
             } else {
-                uint brick_index = brick_index_from_coordinate(local_voxel / BRICK_SIZE);
+                uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(local_voxel));
                 uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
-                bool descend_to_voxels = opaque_word != 0u;
-                if (!descend_to_voxels) {
-                    uint ray_candidate_bits = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
-                    descend_to_voxels = ((ray_candidate_bits >> (brick_index & 31u)) & 1u) != 0u;
-                }
-                if (!descend_to_voxels) {
+                if (opaque_word == 0u && !brick_has_ray_candidates(occupancy_base, brick_index)) {
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
                     uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
-                    uint bit = bit_index_from_local_coordinate(local_voxel % BRICK_SIZE);
+                    uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local_voxel));
                     if (all(world_voxel == ignore_voxel) || all(world_voxel == ignore_emitter_voxel)) {
                         cell_min = world_voxel;
                         cell_size = int3(1);
                     } else if (((opaque_word >> bit) & 1u) != 0u) {
                         return true;
                     } else {
-                        if (((occupancy_word >> bit) & 1u) != 0u) {
+                        if (((occupancy_word >> bit) & 1u) != 0u && brick_has_ray_candidates(occupancy_base, brick_index)) {
                             uint block_id = read_block_identifier_fast(slot, local_voxel);
                             if (block_id != 0u) {
                                 BlockDefinition block_definition = global_block_registry[block_id];

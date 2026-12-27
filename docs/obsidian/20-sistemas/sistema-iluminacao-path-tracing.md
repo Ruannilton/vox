@@ -45,7 +45,7 @@ Implementado em `src/assets/shaders/render.slang` (`shade_voxel`) e `src/assets/
 Implementado em `src/assets/shaders/entity_light.slang`, `src/assets/shaders/lib/restir_reservoir.slang` e `crates/vox-engine/src/voxel_entity_light.rs`:
 
 - **Coleta e Grade 3D**: blocos emissores (`chunk_emitter_masks`) e luzes dinâmicas (ex.: tocha em `F6`) são convertidos em `LightInstance` (64 B) e inseridos em uma grade 3D `64×32×64` centrada na câmera (`light_collect_emitters` → `light_grid_count` → `light_grid_allocate` → `light_grid_scatter`).
-- **ReSTIR DI**: `light_direct_initial_temporal` sorteia candidatos na célula e combina com o reservatório anterior (`di_reservoirs_a/b`, **16 B/px** via BDA); `light_direct_spatial` faz reuso com 3 vizinhos espaciais e testa oclusão via `trace_occluded_emitter`; `light_direct_atrous_1/2/3` aplica 3 passes à-trous 5-tap em cruz gravando `direct_filtered` (`B10G11R11_UFLOAT_PACK32`).
+- **ReSTIR DI**: `light_direct_initial_temporal` sorteia candidatos na célula e combina com o reservatório anterior (`di_reservoirs_a/b`, **16 B/px** via BDA); `light_direct_spatial` faz reuso com 3 vizinhos espaciais e testa oclusão via `trace_occluded_emitter` se essa luz ainda não foi testada no pixel no quadro; os passes espacial e à-trous pulam os blocos de tela 8×8 sem luz por perto; `light_direct_atrous_1/2/3` aplica 3 passes à-trous 5-tap em cruz gravando `direct_filtered` (`B10G11R11_UFLOAT_PACK32`).
 
 ---
 
@@ -74,8 +74,9 @@ O path tracing roda em **checkerboard 1/2 resolução** (metade dos pixels por f
 ## 4. ReSTIR GI (1/2 res) e Denoise
 
 - **`gi_restir_temporal`** (`wavefront_pt.slang`, 1/2 res): combina a amostra nova do frame com o reservatório reprojetado de `prev_gi_reservoirs` (`GiReservoir` 24 B), validando `prev_depth` (tolerância relativa 5%), normal (`dot > 0.9`) e `block_id`, com **Jacobian geométrico** limitado a `2.0`, confiança `M <= 12` e idade máxima `24`. Grava em `gi_reservoirs_temp`.
-- **`gi_restir_spatial`** (`wavefront_pt.slang`, 1/2 res): combina com até 3 vizinhos espaciais de mesma superfície/profundidade/normal. Se um vizinho vencer o sorteio RIS (e não for céu), executa 1 teste `trace_occluded` para evitar vazamento de luz através de paredes finas. Grava em `curr_gi_reservoirs`.
-- **`rt_denoise_0/1/2`** (`rt.slang`, full-res): `rt_denoise_0` reconstrói o checkerboard 1/2 res para full-res diretamente a partir de `curr_gi_reservoirs` (pixels traçados usam centro + 4 vizinhos passo 2; não traçados usam os 4 vizinhos imediatos passo 1), seguido por `rt_denoise_1` (passo 2 → `rt_denoise_scratch`) e `rt_denoise_2` (passo 4 → `filtered_output_image`), todos guiados por `depth`, normal e `block_id`.
+- **`gi_restir_spatial`** (`wavefront_pt.slang`, 1/2 res): combina com até 3 vizinhos espaciais de mesma superfície/profundidade/normal. Se um vizinho vencer o sorteio RIS (e não for céu), enfileira 1 raio de visibilidade para evitar vazamento de luz através de paredes finas. Grava em `curr_gi_reservoirs`.
+- **`gi_spatial_visibility`** (`wavefront_pt.slang`, indireto): traça os raios enfileirados com `trace_occluded` e, quando bloqueados, restaura o reservatório temporal do pixel. Não roda em `reduced`.
+- **`rt_denoise_0/1/2`** (`rt.slang`): `rt_denoise_0` (passo 2, a partir de `curr_gi_reservoirs`) e `rt_denoise_1` (passo 4 → `rt_denoise_scratch`) filtram só os pixels traçados do checkerboard, guardados em meia largura. `rt_denoise_2` reconstrói a resolução cheia em `filtered_output_image`: pixels traçados usam centro + 4 vizinhos passo 2; os demais usam os 4 vizinhos imediatos. Todos são guiados por `depth`, normal e `block_id`.
 
 ---
 
@@ -108,4 +109,4 @@ Em `src/assets/shaders/render.slang` (`composite_image`), um triângulo fullscre
 
 - **Controles**: `F10` liga/desliga a GI; `F12` cicla o modo de debug do composite; `lighting.path_tracing_radius` no `.ini` ajusta o raio máximo de GI em chunks (`0` desativa).
 - **Invalidação temporal**: o histórico do ReSTIR GI é invalidado automaticamente em edições de bloco (E1), corte de câmera (`dist² > RT_CAMERA_CUT_DISTANCE_SQUARED`) e resize da janela.
-- **Zonas GPU Tracy**: `WfRayGen`, `WfIntersect`, `WfHitShade`, `WfShadowTraverse`, `GiRestirTemporal`, `GiRestirSpatial`, `RtDenoise` e `Composite`.
+- **Zonas GPU Tracy**: `WfRayGen`, `WfIntersect`, `WfHitShade`, `WfShadowTraverse`, `GiRestirTemporal`, `GiRestirSpatial`, `GiSpatialVisibility`, `RtDenoise` e `Composite`.

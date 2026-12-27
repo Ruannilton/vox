@@ -61,19 +61,14 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                 cell_min = (world_voxel >> 3) << 3;
                 cell_size = int3(8);
             } else {
-                uint brick_index = brick_index_from_coordinate(local / BRICK_SIZE);
+                uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(local));
                 uint opaque_word = occupancy_pool[occupancy_base + OPAQUE_WORD_BASE + brick_index];
-                bool descend_to_voxels = opaque_word != 0u;
-                if (!descend_to_voxels) {
-                    uint ray_candidate_bits = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
-                    descend_to_voxels = ((ray_candidate_bits >> (brick_index & 31u)) & 1u) != 0u;
-                }
-                if (!descend_to_voxels) {
+                if (opaque_word == 0u && !brick_has_ray_candidates(occupancy_base, brick_index)) {
                     cell_min = int3((world_voxel.x >> 2) << 2, (world_voxel.y >> 1) << 1, (world_voxel.z >> 2) << 2);
                     cell_size = BRICK_SIZE;
                 } else {
                     uint occupancy_word = occupancy_pool[occupancy_base + brick_index];
-                    uint bit = bit_index_from_local_coordinate(local % BRICK_SIZE);
+                    uint bit = bit_index_from_local_coordinate(coordinate_inside_brick(local));
                     if (all(world_voxel == ignore_voxel)) {
                         cell_min = world_voxel;
                         cell_size = int3(1);
@@ -142,7 +137,7 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                         cell_min = world_voxel;
                         cell_size = int3(1);
                     } else {
-                        if (((occupancy_word >> bit) & 1u) != 0u) {
+                        if (((occupancy_word >> bit) & 1u) != 0u && brick_has_ray_candidates(occupancy_base, brick_index)) {
                             uint block_id = read_block_identifier_fast(slot, local);
                             if (block_id != 0u) {
                                 BlockDefinition def = global_block_registry[block_id];
@@ -224,7 +219,6 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
 
 static const uint2 RT_LOW_DISCREPANCY_STEP       = uint2(3242174889u, 2447445414u);
 static const float RT_DENOISE_PLANE_SIGMA        = 4.0;
-static const float RT_DENOISE_NORMAL_POWER       = 32.0;
 static const uint  RT_DENOISE_FLAG_HISTORY_INDEX = 1u << 4u;
 static const uint  RT_DENOISE_GI_FLAG_VALID      = 1u << 30u;
 static const uint  RT_DENOISE_GI_FLAG_SKY_MISS   = 1u << 31u;
@@ -267,42 +261,58 @@ bool rt_gi_reservoir_has_samples(GiReservoir* reservoirs, int2 pixel, uint half_
     return ((reservoirs[half_index].weight_and_meta >> 16u) & 0xFFu) != 0u;
 }
 
+bool rt_pixel_traced(int2 pixel) {
+    return (((uint(pixel.x) ^ uint(pixel.y) ^ uint(rt_globals.viewport_and_flags.z)) & 1u) == 0u);
+}
+
+bool rt_traced_pixel_from_half(int2 half_pixel, out int2 pixel) {
+    uint viewport_width = uint(rt_globals.viewport_and_flags.x);
+    int traced_column = half_pixel.x * 2 + int((uint(half_pixel.y) ^ uint(rt_globals.viewport_and_flags.z)) & 1u);
+    pixel = int2(min(traced_column, int(viewport_width) - 1), half_pixel.y);
+    return uint(half_pixel.x) < ((viewport_width + 1u) >> 1u);
+}
+
 void rt_denoise_image_impl(
     RWTexture2D<float4> source,
     RWTexture2D<float4> destination,
     int2 pixel,
-    int step
+    int step,
+    bool half_destination
 ) {
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    uint center_packed = guide_normal_block_image[pixel];
+    int2 destination_pixel = half_destination ? int2(pixel.x >> 1, pixel.y) : pixel;
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
     if (center_block_id == 0u) {
-        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        destination[destination_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
     float2 viewport_size = rt_globals.viewport_and_flags.xy;
     float center_depth = depth_image.Load(int3(pixel, 0));
     float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
     if (!rt_within_radius(center_world_pos)) {
-        destination[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        destination[destination_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
-    float3 weighted_sum = source[pixel].rgb;
-    float weight_sum = 1.0;
+    bool center_traced = rt_pixel_traced(pixel);
+    int2 half_pixel = int2(pixel.x >> 1, pixel.y);
+    float3 weighted_sum = center_traced ? source[half_pixel].rgb : float3(0.0);
+    float weight_sum = center_traced ? 1.0 : 0.0;
+    int tap_step = center_traced ? step : 1;
     [unroll]
     for (int axis = 0; axis < 2; axis++) {
         [unroll]
         for (int direction = -1; direction <= 1; direction += 2) {
             int2 tap = pixel;
-            tap[axis] += direction * step;
+            tap[axis] += direction * tap_step;
             if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
             uint tap_block_id;
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -312,13 +322,17 @@ void rt_denoise_image_impl(
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
-            weighted_sum += source[tap].rgb * weight;
+            weighted_sum += source[int2(tap.x >> 1, tap.y)].rgb * weight;
             weight_sum += weight;
         }
     }
-    destination[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
+    if (weight_sum <= 1e-4) {
+        weighted_sum = source[half_pixel].rgb;
+        weight_sum = 1.0;
+    }
+    destination[destination_pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
 }
 
 float3 rt_cosine_hemisphere_sample(float2 random_values, float3 normal) {
@@ -364,17 +378,19 @@ float3 rt_sample_triplanar_albedo(float3 world_position, float3 world_normal, ui
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    int2 pixel = int2(dispatch_thread_id.xy);
+    int2 half_pixel = int2(dispatch_thread_id.xy);
+    int2 pixel;
+    if (!rt_traced_pixel_from_half(half_pixel, pixel)) return;
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     if (uint(pixel.x) >= viewport_width || uint(pixel.y) >= viewport_height) return;
 
-    uint center_packed = guide_normal_block_image[pixel];
+    uint center_packed = guide_normal_block_image.Load(int3(pixel, 0));
     uint center_block_id;
     float3 center_normal;
     unpack_guide_normal_block(center_packed, center_normal, center_block_id);
     if (center_block_id == 0u) {
-        filtered_output_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        filtered_output_image[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -382,7 +398,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     float center_depth = depth_image.Load(int3(pixel, 0));
     float3 center_world_pos = reconstruct_world_position(pixel, center_depth, viewport_size, rt_globals.inv_view_projection_matrix);
     if (!rt_within_radius(center_world_pos)) {
-        filtered_output_image[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        filtered_output_image[half_pixel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -408,7 +424,7 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             int2 tap = pixel;
             tap[axis] += direction * tap_step;
             if (uint(tap.x) >= viewport_width || uint(tap.y) >= viewport_height) continue;
-            uint tap_packed = guide_normal_block_image[tap];
+            uint tap_packed = guide_normal_block_image.Load(int3(tap, 0));
             uint tap_block_id;
             float3 tap_normal;
             unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -419,24 +435,26 @@ void rt_denoise_0(uint3 dispatch_thread_id : SV_DispatchThreadID) {
             if (!rt_within_radius(tap_world_pos)) continue;
             float plane_distance = abs(dot(center_normal, tap_world_pos - center_world_pos));
             float position_weight = exp(-plane_distance * RT_DENOISE_PLANE_SIGMA);
-            float normal_weight = pow(max(dot(center_normal, tap_normal), 0.0), RT_DENOISE_NORMAL_POWER);
+            float normal_weight = normal_similarity(max(dot(center_normal, tap_normal), 0.0));
             float weight = position_weight * normal_weight;
             weighted_sum += rt_resolve_gi_reservoir(curr_reservoirs, tap, half_width, tap_world_pos, tap_normal) * weight;
             weight_sum += weight;
         }
     }
-    filtered_output_image[pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
+    filtered_output_image[half_pixel] = float4(weighted_sum / max(weight_sum, 1e-5), 1.0);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_1(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_image_impl(filtered_output_image, history_a_image, int2(dispatch_thread_id.xy), 2);
+    int2 pixel;
+    if (!rt_traced_pixel_from_half(int2(dispatch_thread_id.xy), pixel)) return;
+    rt_denoise_image_impl(filtered_output_image, history_a_image, pixel, 4, true);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void rt_denoise_2(uint3 dispatch_thread_id : SV_DispatchThreadID) {
-    rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 4);
+    rt_denoise_image_impl(history_a_image, filtered_output_image, int2(dispatch_thread_id.xy), 2, false);
 }
 

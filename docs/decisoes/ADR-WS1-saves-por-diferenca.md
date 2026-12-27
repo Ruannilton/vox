@@ -3,8 +3,8 @@ id: ADR-WS1
 titulo: Mundos salvos por diferença, em regiões com manifesto
 tipo: decisao
 status: aceita
-specs_afetadas: [world-saves]
-ultima_atualizacao: 2026-12-26
+specs_afetadas: [world-saves, save-region-streaming]
+ultima_atualizacao: 2026-12-27
 ---
 
 # ADR-WS1 — Mundos salvos por diferença, em regiões com manifesto
@@ -40,6 +40,7 @@ Opção A, em regiões de 16³ chunks. As regiões nunca são sobrescritas: cada
 - Uma gravação interrompida recua para a anterior.
 - Conteúdo de mods ausentes é preservado e volta com o mod.
 - Atualizar um mod que altera a geração pode mudar o terreno não editado; o launcher avisa antes de jogar.
+- Cada região pode ser lida e gravada sozinha, e por isso só as próximas do jogador ficam na RAM (`save-region-streaming`).
 - Mudar o formato exige nova versão e conversão.
 
 ## Histórico

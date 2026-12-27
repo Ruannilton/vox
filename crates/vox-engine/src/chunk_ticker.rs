@@ -10,6 +10,7 @@ use vox_mod_abi::{
     TICKER_DOMAIN_CHUNK, TICKER_DOMAIN_MOB, TICKER_DOMAIN_STRUCTURE, TICKER_DOMAIN_SURFACE,
     TICKER_DOMAIN_VOXEL_3D, TICKER_SCALE_PER_ENTITY, fnv1a_64_hash,
 };
+use vox_save::region_of_chunk;
 
 use crate::ecs::{PlayerTag, Transform};
 use crate::spatial_index::SpatialEntityGrid;
@@ -21,6 +22,7 @@ use crate::voxel_engine::chunk_coordinate_from_world;
 use crate::voxel_mirror::{MIRROR_HEIGHT_EMPTY, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
 use crate::wasm_ecs_runtime::{DynamicMessageBus, EventRouter, MirrorHandle, WasmFrameContext};
+use crate::world_regions::RegionCoordinate;
 
 pub const MAX_TICKER_CHUNKS_PER_TICK: usize = 32;
 pub const MAX_RANDOM_TICK_EVENTS_PER_TICK: usize = 256;
@@ -378,12 +380,30 @@ impl ChunkTickerRegistry {
         ticks
     }
 
-    pub(crate) fn restore_chunk_ticks(&mut self, ticks: &BTreeMap<ChunkCoordinate, u64>) {
-        self.loaded_chunks.clear();
-        self.last_chunk_tick = ticks
-            .iter()
-            .map(|(&coordinate, &tick)| (coordinate, tick))
+    pub(crate) fn restore_chunk_ticks(&mut self, ticks: BTreeMap<ChunkCoordinate, u64>) {
+        for (coordinate, tick) in ticks {
+            if !self.loaded_chunks.contains(&coordinate) {
+                self.last_chunk_tick.entry(coordinate).or_insert(tick);
+            }
+        }
+    }
+
+    pub(crate) fn extract_chunk_ticks(
+        &mut self,
+        region: RegionCoordinate,
+        tick: u64,
+    ) -> BTreeMap<ChunkCoordinate, u64> {
+        let is_inside = |coordinate: ChunkCoordinate| region_of_chunk(coordinate) == region;
+        let mut ticks: BTreeMap<ChunkCoordinate, u64> = self
+            .last_chunk_tick
+            .extract_if(|&coordinate, _| is_inside(coordinate))
             .collect();
+        ticks.extend(
+            self.loaded_chunks
+                .extract_if(|&coordinate| is_inside(coordinate))
+                .map(|coordinate| (coordinate, tick)),
+        );
+        ticks
     }
 
     pub fn drain_pending_catchup(&mut self) -> Vec<(ChunkCoordinate, u32)> {

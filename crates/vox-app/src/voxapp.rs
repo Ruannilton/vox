@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk::{self};
 use tracing::{error, info};
+use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
 use vox_engine::config::{Config, StreamingPoolSignature};
 #[cfg(debug_assertions)]
@@ -27,7 +28,8 @@ use vox_engine::render_graph_bridge::{
     TELEMETRY_TAG_DRAW_MESH_P1, TELEMETRY_TAG_DRAW_MESH_P2, TELEMETRY_TAG_DRAW_TRANSLUCENT,
     TELEMETRY_TAG_ENTITY_LIGHT_CLEAR, TELEMETRY_TAG_FINALIZE_WORK_QUEUE,
     TELEMETRY_TAG_FLUID_BUILD_WQ, TELEMETRY_TAG_GI_RESTIR_SPATIAL,
-    TELEMETRY_TAG_GI_RESTIR_TEMPORAL, TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
+    TELEMETRY_TAG_GI_RESTIR_TEMPORAL, TELEMETRY_TAG_GI_SPATIAL_VISIBILITY,
+    TELEMETRY_TAG_HEAVY_WQ_BEGIN, TELEMETRY_TAG_HEAVY_WQ_END,
     TELEMETRY_TAG_HIZ_BUILD_P1, TELEMETRY_TAG_HIZ_BUILD_P2, TELEMETRY_TAG_LIGHT_COLLECT_EMITTERS,
     TELEMETRY_TAG_LIGHT_GRID_ALLOCATE, TELEMETRY_TAG_LIGHT_GRID_COUNT,
     TELEMETRY_TAG_LIGHT_GRID_SCATTER, TELEMETRY_TAG_LOD_WQ_BEGIN, TELEMETRY_TAG_LOD_WQ_END,
@@ -68,6 +70,7 @@ pub struct VoxApp {
     ui_hud: UiHudState,
     engine_state: Option<EngineState>,
     ecs: EcsWorld,
+    camera_chunk_tracker: CameraChunkTracker,
     last_snapshot: WorldSnapshotMeta,
     peak_loaded_chunks: u32,
     peak_visible_chunks: u32,
@@ -115,6 +118,7 @@ impl VoxApp {
             ui_hud: UiHudState::new(),
             engine_state: None,
             ecs: EcsWorld::new(),
+            camera_chunk_tracker: CameraChunkTracker::default(),
             last_snapshot: WorldSnapshotMeta::default(),
             peak_loaded_chunks: 0,
             peak_visible_chunks: 0,
@@ -424,7 +428,7 @@ impl VoxApp {
 
         let pose = self.ecs.render_pose();
         let camera_position = pose.position.to_array();
-        let camera_chunk = chunk_coordinate_from_world(camera_position);
+        let camera_chunk = self.camera_chunk_tracker.follow(camera_position);
         voxel_engine.request_frame(self.total_frames, camera_chunk);
 
         let frame = &gpu.frames[self.frame_index];
@@ -1293,6 +1297,17 @@ impl VoxApp {
                         );
                         BREADCRUMB_FRAME_GRAPH_PASS
                     }
+                    TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
+                        tel.timestamp_begin(
+                            &gpu_ref.device,
+                            cmd,
+                            current_frame_index,
+                            90,
+                            91,
+                            "GiSpatialVisibility",
+                        );
+                        BREADCRUMB_FRAME_GRAPH_PASS
+                    }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_begin(
                             &gpu_ref.device,
@@ -1441,6 +1456,9 @@ impl VoxApp {
                     }
                     TELEMETRY_TAG_SUBVOXEL_HASH_BUILD => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 89)
+                    }
+                    TELEMETRY_TAG_GI_SPATIAL_VISIBILITY => {
+                        tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 91)
                     }
                     TELEMETRY_TAG_UI_PASS => {
                         tel.timestamp_end(&gpu_ref.device, cmd, current_frame_index, 47)

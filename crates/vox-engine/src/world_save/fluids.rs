@@ -4,13 +4,13 @@ use vox_save::{NamePalette, RegionData, SavedFluidRun, region_of_chunk};
 
 use crate::voxel_fluid::DormantFluidRun;
 use crate::voxel_fluid_worker::FluidCapture;
-use crate::voxel_types::{CHUNK_VOXEL_COUNT, ChunkCoordinate};
+use crate::voxel_types::CHUNK_VOXEL_COUNT;
 
 pub(super) type FluidSections = BTreeMap<[i32; 3], BTreeMap<[i32; 3], Vec<SavedFluidRun>>>;
 
 #[derive(Debug, Default)]
 pub(super) struct RestoredFluids {
-    pub(super) chunks: Vec<(ChunkCoordinate, Vec<DormantFluidRun>)>,
+    pub(super) chunks: FluidCapture,
     pub(super) loaded_sections: FluidSections,
 }
 
@@ -49,7 +49,7 @@ pub(super) fn take_fluid_chunks(
                 false
             });
             if was_drained || !known.is_empty() {
-                restored.chunks.push((coordinate, known));
+                restored.chunks.insert(coordinate, known);
             }
         }
         region.fluids.retain(|_, runs| !runs.is_empty());

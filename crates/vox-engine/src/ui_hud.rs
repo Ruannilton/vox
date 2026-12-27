@@ -960,6 +960,9 @@ fn world_save_message(status: &WorldSaveStatus) -> Option<String> {
         WorldSaveStatus::Recovered => Some("Gravacao anterior recuperada".to_owned()),
         WorldSaveStatus::Saving => Some("Salvando...".to_owned()),
         WorldSaveStatus::Saved => Some("Mundo salvo".to_owned()),
+        WorldSaveStatus::RegionUnreadable => {
+            Some("Uma parte do mundo nao pode ser lida; o arquivo dela foi mantido".to_owned())
+        }
         WorldSaveStatus::Failed(message) => Some(format!("Erro ao salvar: {message}")),
     }
 }

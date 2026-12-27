@@ -370,7 +370,7 @@ struct RtGlobals {
     uint64_t fluid_globals_address;
     uint64_t sky_exposure_address;
     uint64_t subvoxel_globals_address;
-    uint64_t subvoxel_reserved;
+    uint64_t di_tile_activity_address;
 };
 
 struct SubvoxelGridHeader {

@@ -155,7 +155,7 @@ void wf_raygen(uint3 dispatch_thread_id : SV_DispatchThreadID) {
 
     bool gi_enabled = (uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_ENABLED) != 0u;
     if (gi_enabled && uint(pixel.x) < viewport_width) {
-        uint packed_guide = guide_normal_block_image[pixel];
+        uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
         uint block_id;
         float3 normal;
         unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -254,7 +254,7 @@ void wf_intersect(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         float3 direction = unpack_oct_dir16(ray_item.oct_dir);
         float3 surface_normal;
         uint surface_block_id;
-        unpack_guide_normal_block(guide_normal_block_image[pixel], surface_normal, surface_block_id);
+        unpack_guide_normal_block(guide_normal_block_image.Load(int3(pixel, 0)), surface_normal, surface_block_id);
         float origin_bias = voxel_ray_bias(origin, surface_block_id);
         int3 own_voxel = int3(floor(origin - surface_normal * (origin_bias * 2.0)));
         float secondary_t_max = rt_globals.gi_parameters.y;
@@ -574,7 +574,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         return;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
@@ -624,7 +624,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                 int2 prev_pixel = base_prev_pixel;
                 bool matched_guide = false;
                 if ((uint(base_prev_pixel.x) & 1u) == prev_parity) {
-                    uint prev_packed = prev_guide_normal_block_image[prev_pixel];
+                    uint prev_packed = prev_guide_normal_block_image.Load(int3(prev_pixel, 0));
                     uint prev_block_id;
                     float3 prev_normal;
                     unpack_guide_normal_block(prev_packed, prev_normal, prev_block_id);
@@ -637,7 +637,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         ? (subpixel_x > 0.0 ? 1 : -1)
                         : (((frame_index & 1u) != 0u) ? 1 : -1);
                     int2 cand_a = int2(clamp(base_prev_pixel.x + preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
-                    uint packed_a = prev_guide_normal_block_image[cand_a];
+                    uint packed_a = prev_guide_normal_block_image.Load(int3(cand_a, 0));
                     uint block_a;
                     float3 norm_a;
                     unpack_guide_normal_block(packed_a, norm_a, block_a);
@@ -646,7 +646,7 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
                         matched_guide = true;
                     } else {
                         int2 cand_b = int2(clamp(base_prev_pixel.x - preferred, 0, int(viewport_width) - 1), base_prev_pixel.y);
-                        uint packed_b = prev_guide_normal_block_image[cand_b];
+                        uint packed_b = prev_guide_normal_block_image.Load(int3(cand_b, 0));
                         uint block_b;
                         float3 norm_b;
                         unpack_guide_normal_block(packed_b, norm_b, block_b);
@@ -706,14 +706,36 @@ void gi_restir_temporal(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     gi_reservoirs_temp_ptr()[half_index] = selected;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+// bits 0..2 = x + 1 | bits 2..4 = y + 1 | bits 4..6 = z + 1 | bit 6 = nenhum voxel ignorado
+uint pack_ignored_voxel(float3 ray_origin, int3 ignored_voxel) {
+    int3 offset = ignored_voxel - int3(floor(ray_origin)) + 1;
+    if (any(offset < 0) || any(offset > 2)) {
+        return 1u << 6u;
+    }
+    return uint(offset.x) | (uint(offset.y) << 2u) | (uint(offset.z) << 4u);
+}
+
+int3 unpack_ignored_voxel(float3 ray_origin, uint packed) {
+    if ((packed & (1u << 6u)) != 0u) {
+        return int3(2147483647, 2147483647, 2147483647);
+    }
+    int3 offset = int3(int(packed & 3u), int((packed >> 2u) & 3u), int((packed >> 4u) & 3u));
+    return int3(floor(ray_origin)) + offset - 1;
+}
+
+bool write_spatial_reservoir(uint3 dispatch_thread_id, out WfShadowRayItem visibility_item) {
+    visibility_item.origin_x = 0.0;
+    visibility_item.origin_y = 0.0;
+    visibility_item.origin_z = 0.0;
+    visibility_item.oct_dir = 0u;
+    visibility_item.t_max = 0.0;
+    visibility_item.radiance_rgb9e5 = 0u;
+    visibility_item.pixel_and_flags = 0u;
     uint viewport_width = uint(rt_globals.viewport_and_flags.x);
     uint viewport_height = uint(rt_globals.viewport_and_flags.y);
     uint half_width = (viewport_width + 1u) >> 1u;
     if (dispatch_thread_id.x >= half_width || dispatch_thread_id.y >= viewport_height) {
-        return;
+        return false;
     }
 
     uint frame_index = uint(rt_globals.viewport_and_flags.z);
@@ -724,20 +746,20 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     GiReservoir center_res = gi_reservoirs_temp_ptr()[half_index];
     if ((uint(rt_globals.viewport_and_flags.w) & RT_FLAG_GI_REDUCED) != 0u) {
         curr_gi_reservoirs_ptr()[half_index] = center_res;
-        return;
+        return false;
     }
     if (uint(pixel.x) >= viewport_width) {
         curr_gi_reservoirs_ptr()[half_index] = center_res;
-        return;
+        return false;
     }
 
-    uint packed_guide = guide_normal_block_image[pixel];
+    uint packed_guide = guide_normal_block_image.Load(int3(pixel, 0));
     uint block_id;
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
     if (block_id == 0u) {
         curr_gi_reservoirs_ptr()[half_index] = center_res;
-        return;
+        return false;
     }
 
     float2 viewport_size = rt_globals.viewport_and_flags.xy;
@@ -746,7 +768,7 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         pixel, depth, viewport_size, rt_globals.inv_view_projection_matrix);
     if (!rt_within_radius(world_position)) {
         curr_gi_reservoirs_ptr()[half_index] = center_res;
-        return;
+        return false;
     }
 
     float center_weight_y;
@@ -781,7 +803,7 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         int2 tap_pixel = int2(tap_half.x * 2 + int(tap_parity), tap_half.y);
         if (uint(tap_pixel.x) >= viewport_width) continue;
 
-        uint tap_packed = guide_normal_block_image[tap_pixel];
+        uint tap_packed = guide_normal_block_image.Load(int3(tap_pixel, 0));
         uint tap_block_id;
         float3 tap_normal;
         unpack_guide_normal_block(tap_packed, tap_normal, tap_block_id);
@@ -822,15 +844,20 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
         }
     }
 
+    bool needs_visibility = false;
     if (switched_from_neighbor) {
         int3 own_voxel;
         float3 ray_origin = compute_voxel_ray_origin(world_position, normal, block_id, own_voxel);
         bool is_sky = (selected.hit_normal_flags & GI_FLAG_SKY_MISS) != 0u;
         float check_t_max = is_sky ? rt_globals.gi_parameters.y : max(sel_dist - 0.08, 0.02);
-        if ((is_sky || sel_dist > 0.15) && trace_occluded(ray_origin, sel_dir, check_t_max, own_voxel)) {
-            curr_gi_reservoirs_ptr()[half_index] = center_res;
-            return;
-        }
+        needs_visibility = is_sky || sel_dist > 0.15;
+        visibility_item.origin_x = ray_origin.x;
+        visibility_item.origin_y = ray_origin.y;
+        visibility_item.origin_z = ray_origin.z;
+        visibility_item.oct_dir = pack_oct_dir16(sel_dir);
+        visibility_item.t_max = check_t_max;
+        visibility_item.radiance_rgb9e5 = pack_ignored_voxel(ray_origin, own_voxel);
+        visibility_item.pixel_and_flags = pack_wf_pixel(dispatch_thread_id.x, dispatch_thread_id.y, 0u);
     }
 
     float final_weight = (total_m > 0u && selected_p_hat > 1e-6)
@@ -839,4 +866,51 @@ void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
     uint out_m = min(total_m, GI_RESTIR_MAX_M);
     selected.weight_and_meta = pack_gi_weight_meta(final_weight, out_m, age);
     curr_gi_reservoirs_ptr()[half_index] = selected;
+    return needs_visibility;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void gi_restir_spatial(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    WfShadowRayItem visibility_item;
+    bool needs_visibility = write_spatial_reservoir(dispatch_thread_id, visibility_item);
+
+    uint lane_offset = WavePrefixCountBits(needs_visibility);
+    uint wave_total = WaveActiveCountBits(needs_visibility);
+    uint wave_base = 0u;
+    if (WaveIsFirstLane() && wave_total > 0u) {
+        InterlockedAdd(wf_counters_ptr()[3], wave_total, wave_base);
+    }
+    wave_base = WaveReadLaneFirst(wave_base);
+    if (needs_visibility) {
+        wf_shadow_queue_ptr()[wave_base + lane_offset] = visibility_item;
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void wf_finalize_spatial_queue() {
+    uint* counters = wf_counters_ptr();
+    counters[12] = (counters[3] + 63u) / 64u;
+    counters[13] = 1u;
+    counters[14] = 1u;
+    counters[15] = 0u;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void gi_spatial_visibility(uint3 dispatch_thread_id : SV_DispatchThreadID) {
+    uint index = dispatch_thread_id.x;
+    if (index >= wf_counters_ptr()[3]) {
+        return;
+    }
+    WfShadowRayItem item = wf_shadow_queue_ptr()[index];
+    float3 origin = float3(item.origin_x, item.origin_y, item.origin_z);
+    int3 ignored_voxel = unpack_ignored_voxel(origin, item.radiance_rgb9e5);
+    if (trace_occluded(origin, unpack_oct_dir16(item.oct_dir), item.t_max, ignored_voxel)) {
+        int2 half_pixel = unpack_wf_half_pixel(item.pixel_and_flags);
+        uint half_width = (uint(rt_globals.viewport_and_flags.x) + 1u) >> 1u;
+        uint half_index = uint(half_pixel.x) + uint(half_pixel.y) * half_width;
+        curr_gi_reservoirs_ptr()[half_index] = gi_reservoirs_temp_ptr()[half_index];
+    }
 }

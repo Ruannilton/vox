@@ -6,8 +6,8 @@ use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 use tracing::{error, info, warn};
 use wasmtime::{
-    Caller, Config, Engine, ExternType, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
-    ValType,
+    Caller, Config, Engine, ExternType, InstancePre, Linker, Module, PoolingAllocationConfig,
+    Store, StoreLimits, StoreLimitsBuilder, ValType,
 };
 
 pub const DEFAULT_WASM_GENERATE_FUEL: u64 = 5_000_000;
@@ -15,6 +15,10 @@ pub const MAX_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_WASM_EMITTED_VOXELS: usize = 32_768;
 pub const MAX_WASM_KEY_BYTES: usize = 256;
 pub const MAX_WASM_LOG_BYTES: usize = 512;
+
+const POOLED_INSTANCES: u32 = 4;
+const POOLED_TABLES_PER_MODULE: u32 = 4;
+const POOLED_RESIDENT_MEMORY_BYTES: usize = 2 * 1024 * 1024;
 
 const _: () = assert!(size_of::<EmittedVoxel>() == 16);
 
@@ -52,28 +56,32 @@ pub enum WasmRuntimeError {
     },
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct WasmInvocationContext {
-    pub anchor: [i32; 3],
+#[derive(Debug, Default)]
+pub struct WasmStructureBindings {
     pub anchor_offset: [i32; 3],
-    pub rotation_yaw: u32,
-    pub instance_seed: u32,
     pub palette: HashMap<String, u16>,
     pub params: HashMap<String, f32>,
-    pub block_ids: HashMap<String, u16>,
+    pub block_ids: Arc<HashMap<String, u16>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct WasmInvocationContext {
+    pub bindings: Arc<WasmStructureBindings>,
+    pub anchor: [i32; 3],
+    pub rotation_yaw: u32,
+    pub instance_seed: u32,
 }
 
 pub struct WasmModRuntime {
     engine: Arc<Engine>,
-    linker: Arc<Linker<WasmHostState>>,
+    linker: Linker<WasmHostState>,
 }
 
 #[derive(Clone)]
 pub struct WasmStructureHandler {
     handler_name: Arc<str>,
     engine: Arc<Engine>,
-    linker: Arc<Linker<WasmHostState>>,
-    module: Arc<Module>,
+    instance_template: InstancePre<WasmHostState>,
     has_on_generate: bool,
 }
 
@@ -86,16 +94,13 @@ struct WasmHostState {
 
 impl WasmModRuntime {
     pub fn new() -> Result<Self, WasmRuntimeError> {
-        let mut config = Config::new();
-        config.consume_fuel(true);
-        let engine = Engine::new(&config)
-            .map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
+        let engine = create_engine()?;
         let mut linker = Linker::<WasmHostState>::new(&engine);
         register_host_functions(&mut linker)
             .map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))?;
         Ok(Self {
             engine: Arc::new(engine),
-            linker: Arc::new(linker),
+            linker,
         })
     }
 
@@ -133,11 +138,16 @@ impl WasmModRuntime {
             ],
             "(u32, u32, i32, i32, i32) -> ()",
         )?;
+        let instance_template = self.linker.instantiate_pre(&module).map_err(|error| {
+            WasmRuntimeError::Instantiate {
+                handler: handler_name.to_owned(),
+                message: error.to_string(),
+            }
+        })?;
         Ok(WasmStructureHandler {
             handler_name: Arc::from(handler_name),
             engine: Arc::clone(&self.engine),
-            linker: Arc::clone(&self.linker),
-            module: Arc::new(module),
+            instance_template,
             has_on_generate,
         })
     }
@@ -166,8 +176,8 @@ impl WasmStructureHandler {
         let instance_seed = context.instance_seed;
         let mut store = self.create_store(context, fuel)?;
         let instance = self
-            .linker
-            .instantiate(&mut store, &self.module)
+            .instance_template
+            .instantiate(&mut store)
             .map_err(|error| WasmRuntimeError::Instantiate {
                 handler: self.handler_name.to_string(),
                 message: error.to_string(),
@@ -219,6 +229,27 @@ impl WasmStructureHandler {
     }
 }
 
+fn create_engine() -> Result<Engine, WasmRuntimeError> {
+    let mut pool = PoolingAllocationConfig::new();
+    pool.total_core_instances(POOLED_INSTANCES)
+        .total_memories(POOLED_INSTANCES)
+        .total_tables(POOLED_INSTANCES * POOLED_TABLES_PER_MODULE)
+        .max_tables_per_module(POOLED_TABLES_PER_MODULE)
+        .max_memory_size(MAX_WASM_MEMORY_BYTES)
+        .linear_memory_keep_resident(POOLED_RESIDENT_MEMORY_BYTES);
+    let mut config = Config::new();
+    config.consume_fuel(true);
+    config.allocation_strategy(pool);
+    Engine::new(&config)
+        .or_else(|error| {
+            warn!("Reserva de instancias WASM indisponivel, alocando sob demanda: {error}");
+            let mut on_demand = Config::new();
+            on_demand.consume_fuel(true);
+            Engine::new(&on_demand)
+        })
+        .map_err(|error| WasmRuntimeError::EngineInit(error.to_string()))
+}
+
 fn validate_optional_export(
     module: &Module,
     handler_name: &str,
@@ -264,6 +295,7 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
             caller
                 .data()
                 .context
+                .bindings
                 .palette
                 .get(&key)
                 .copied()
@@ -283,6 +315,7 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
             caller
                 .data()
                 .context
+                .bindings
                 .block_ids
                 .get(&name)
                 .copied()
@@ -306,6 +339,7 @@ fn register_host_functions(linker: &mut Linker<WasmHostState>) -> Result<(), was
             caller
                 .data()
                 .context
+                .bindings
                 .params
                 .get(&key)
                 .copied()
@@ -426,10 +460,11 @@ fn transform_relative_voxel(context: &WasmInvocationContext, relative_voxel: [i3
         3 => [relative_voxel[2], relative_voxel[1], -relative_voxel[0]],
         _ => relative_voxel,
     };
+    let anchor_offset = context.bindings.anchor_offset;
     [
-        context.anchor[0] + context.anchor_offset[0] + rotated[0],
-        context.anchor[1] + context.anchor_offset[1] + rotated[1],
-        context.anchor[2] + context.anchor_offset[2] + rotated[2],
+        context.anchor[0] + anchor_offset[0] + rotated[0],
+        context.anchor[1] + anchor_offset[1] + rotated[1],
+        context.anchor[2] + anchor_offset[2] + rotated[2],
     ]
 }
 
@@ -471,17 +506,17 @@ mod tests {
             .expect("compilacao wasm");
         assert!(handler.has_on_generate());
 
-        let mut context = WasmInvocationContext {
+        let context = WasmInvocationContext {
+            bindings: Arc::new(WasmStructureBindings {
+                anchor_offset: [0, 1, 0],
+                palette: HashMap::from([("main".to_owned(), 7)]),
+                params: HashMap::from([("height".to_owned(), 5.0)]),
+                ..Default::default()
+            }),
             anchor: [10, 20, 30],
-            anchor_offset: [0, 1, 0],
             rotation_yaw: 1,
             instance_seed: 42,
-            palette: HashMap::new(),
-            params: HashMap::new(),
-            ..Default::default()
         };
-        context.palette.insert("main".to_owned(), 7);
-        context.params.insert("height".to_owned(), 5.0);
 
         let emitted = handler
             .invoke_generate(context, DEFAULT_WASM_GENERATE_FUEL)

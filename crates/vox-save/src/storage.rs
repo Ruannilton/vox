@@ -29,9 +29,10 @@ pub struct SaveSession {
 pub struct OpenedWorld {
     pub session: SaveSession,
     pub manifest: WorldManifest,
-    pub regions: BTreeMap<[i32; 3], RegionData>,
     pub recovered: bool,
 }
+
+pub type RegionChanges = BTreeMap<[i32; 3], Option<Vec<u8>>>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommitReport {
@@ -115,11 +116,11 @@ impl SaveDirectory {
 
     pub fn open(path: &Path) -> Result<OpenedWorld, SaveError> {
         let lock = acquire_lock(path)?;
-        let (manifest, regions, recovered) = match load(path, MANIFEST_FILE) {
-            Ok((manifest, regions)) => (manifest, regions, false),
+        let (manifest, recovered) = match load_checked(path, MANIFEST_FILE) {
+            Ok(manifest) => (manifest, false),
             Err(error) if !allows_recovery(&error) => return Err(error),
-            Err(error) => match load(path, PREVIOUS_MANIFEST_FILE) {
-                Ok((manifest, regions)) => (manifest, regions, true),
+            Err(error) => match load_checked(path, PREVIOUS_MANIFEST_FILE) {
+                Ok(manifest) => (manifest, true),
                 Err(_) => return Err(error),
             },
         };
@@ -132,17 +133,33 @@ impl SaveDirectory {
         Ok(OpenedWorld {
             session,
             manifest,
-            regions,
             recovered,
         })
+    }
+
+    pub fn read_region(path: &Path, reference: &RegionReference) -> Result<RegionData, SaveError> {
+        let file = path.join(REGIONS_DIRECTORY).join(&reference.file);
+        let bytes = fs::read(&file).map_err(io_error(&file))?;
+        if crc32fast::hash(&bytes) != reference.crc32 {
+            return Err(SaveError::RegionChecksumMismatch { path: file });
+        }
+        RegionData::decode(&bytes)
     }
 }
 
 impl SaveSession {
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn regions(&self) -> &BTreeMap<[i32; 3], RegionReference> {
+        &self.committed_regions
+    }
+
     pub fn commit(
         &mut self,
         mut manifest: WorldManifest,
-        regions: &BTreeMap<[i32; 3], RegionData>,
+        changes: &RegionChanges,
     ) -> Result<CommitReport, SaveError> {
         let regions_directory = self.directory.join(REGIONS_DIRECTORY);
         fs::create_dir_all(&regions_directory).map_err(io_error(&regions_directory))?;
@@ -150,35 +167,40 @@ impl SaveSession {
 
         let mut report = CommitReport::default();
         let revisions = latest_revisions(&regions_directory)?;
-        let mut references = Vec::new();
-        for (coordinate, region) in regions.iter().filter(|(_, region)| !region.is_empty()) {
-            let bytes = region.encode()?;
-            let crc32 = crc32fast::hash(&bytes);
+        let mut references = self.committed_regions.clone();
+        for (coordinate, change) in changes {
+            let Some(bytes) = change else {
+                references.remove(coordinate);
+                continue;
+            };
+            let crc32 = crc32fast::hash(bytes);
             if let Some(reference) = self.committed_regions.get(coordinate)
                 && reference.crc32 == crc32
                 && fs::read(regions_directory.join(&reference.file))
-                    .is_ok_and(|existing| existing == bytes)
+                    .is_ok_and(|existing| existing == *bytes)
             {
-                references.push(reference.clone());
                 continue;
             }
             let revision = revisions.get(coordinate).map_or(1, |latest| latest + 1);
             let [x, y, z] = *coordinate;
             let file = format!("{x}.{y}.{z}.{revision}.{REGION_EXTENSION}");
-            write_region(&regions_directory.join(&file), &bytes)?;
+            write_region(&regions_directory.join(&file), bytes)?;
             report.bytes_written += bytes.len() as u64;
             report.regions_written += 1;
-            references.push(RegionReference {
-                coordinate: *coordinate,
-                file,
-                crc32,
-            });
+            references.insert(
+                *coordinate,
+                RegionReference {
+                    coordinate: *coordinate,
+                    file,
+                    crc32,
+                },
+            );
         }
         sync_directory(&regions_directory)?;
         interruption_point(CommitStep::RegionsSynced)?;
 
         manifest.format_version = MANIFEST_FORMAT_VERSION;
-        manifest.regions = references;
+        manifest.regions = references.values().cloned().collect();
         let file = self.directory.join(MANIFEST_FILE);
         let bytes = manifest_bytes(&file, &manifest)?;
         if self.current_manifest_trusted {
@@ -189,7 +211,7 @@ impl SaveSession {
         interruption_point(CommitStep::ManifestStaged)?;
         fs::rename(&temporary, &file).map_err(io_error(&file))?;
         self.current_manifest_trusted = true;
-        self.committed_regions = references_by_coordinate(&manifest.regions);
+        self.committed_regions = references;
         interruption_point(CommitStep::ManifestReplaced)?;
         sync_directory(&self.directory)?;
         report.bytes_written += bytes.len() as u64;
@@ -261,22 +283,21 @@ fn acquire_lock(directory: &Path) -> Result<File, SaveError> {
     }
 }
 
-fn load(
-    directory: &Path,
-    manifest_file: &str,
-) -> Result<(WorldManifest, BTreeMap<[i32; 3], RegionData>), SaveError> {
-    let manifest_path = directory.join(manifest_file);
-    let manifest = read_manifest_file(&manifest_path)?;
-    let mut regions = BTreeMap::new();
+fn load_checked(directory: &Path, manifest_file: &str) -> Result<WorldManifest, SaveError> {
+    let manifest = read_manifest_file(&directory.join(manifest_file))?;
+    let block_count = manifest.palettes.blocks.names().len();
     for reference in &manifest.regions {
-        let path = directory.join(REGIONS_DIRECTORY).join(&reference.file);
-        let bytes = fs::read(&path).map_err(io_error(&path))?;
-        if crc32fast::hash(&bytes) != reference.crc32 {
-            return Err(SaveError::RegionChecksumMismatch { path });
+        let region = SaveDirectory::read_region(directory, reference)?;
+        if let Some(edit) = region
+            .voxel_edits
+            .values()
+            .flatten()
+            .find(|edit| edit.block as usize >= block_count)
+        {
+            return Err(SaveError::BlockOutsidePalette { index: edit.block });
         }
-        regions.insert(reference.coordinate, RegionData::decode(&bytes)?);
     }
-    Ok((manifest, regions))
+    Ok(manifest)
 }
 
 fn read_manifest_file(path: &Path) -> Result<WorldManifest, SaveError> {
@@ -508,10 +529,43 @@ mod tests {
         ])
     }
 
+    fn changes(regions: &BTreeMap<[i32; 3], RegionData>) -> RegionChanges {
+        regions
+            .iter()
+            .map(|(&coordinate, region)| {
+                let bytes = (!region.is_empty()).then(|| region.encode().unwrap());
+                (coordinate, bytes)
+            })
+            .collect()
+    }
+
+    fn stored_regions(path: &Path, world: &OpenedWorld) -> BTreeMap<[i32; 3], RegionData> {
+        world
+            .session
+            .regions()
+            .iter()
+            .map(|(&coordinate, reference)| {
+                let region = SaveDirectory::read_region(path, reference).unwrap();
+                (coordinate, region)
+            })
+            .collect()
+    }
+
+    fn manifest_with_blocks(block: u32) -> WorldManifest {
+        let mut manifest = WorldManifest::new("Teste", 7, 100);
+        for index in 0..=block + 100 {
+            manifest
+                .palettes
+                .blocks
+                .index_of_or_insert(&format!("core:{index}"));
+        }
+        manifest
+    }
+
     fn commit(world: &mut OpenedWorld, block: u32) -> Result<CommitReport, SaveError> {
-        let mut manifest = world.manifest.clone();
+        let mut manifest = manifest_with_blocks(block);
         manifest.played_seconds = u64::from(block);
-        world.session.commit(manifest, &regions(block))
+        world.session.commit(manifest, &changes(&regions(block)))
     }
 
     fn save(path: &Path, block: u32) -> CommitReport {
@@ -522,7 +576,7 @@ mod tests {
     fn assert_generation(path: &Path, block: u32, recovered: bool) {
         let world = SaveDirectory::open(path).unwrap();
         assert_eq!(world.manifest.played_seconds, u64::from(block));
-        assert_eq!(world.regions, regions(block));
+        assert_eq!(stored_regions(path, &world), regions(block));
         assert_eq!(world.recovered, recovered);
     }
 
@@ -531,7 +585,7 @@ mod tests {
         let world = TemporaryWorld::new();
         let opened = SaveDirectory::open(&world.0).unwrap();
         assert_eq!(opened.manifest, WorldManifest::new("Teste", 7, 100));
-        assert!(opened.regions.is_empty());
+        assert!(opened.session.regions().is_empty());
         assert!(!opened.recovered);
         assert!(matches!(
             SaveDirectory::create(&world.0, &opened.manifest),
@@ -576,12 +630,50 @@ mod tests {
         changed.insert([-1, 0, -2], RegionData::default());
         let report = opened
             .session
-            .commit(opened.manifest.clone(), &changed)
+            .commit(manifest_with_blocks(9), &changes(&changed))
             .unwrap();
         assert_eq!(report.regions_written, 1);
         let manifest = SaveDirectory::read_manifest(&world.0).unwrap();
         assert_eq!(manifest.regions.len(), 1);
         assert_eq!(manifest.regions[0].file, "0.0.0.2.vxr");
+    }
+
+    #[test]
+    fn save_commit_keeps_regions_that_are_not_mentioned() {
+        let world = TemporaryWorld::new();
+        save(&world.0, 1);
+        for block in 2..5 {
+            let mut opened = SaveDirectory::open(&world.0).unwrap();
+            let changed = BTreeMap::from([([0, 0, 0], sample_region(block))]);
+            let report = opened
+                .session
+                .commit(manifest_with_blocks(block), &changes(&changed))
+                .unwrap();
+            assert_eq!(report.regions_written, 1);
+        }
+        let opened = SaveDirectory::open(&world.0).unwrap();
+        let mut expected = regions(1);
+        expected.insert([0, 0, 0], sample_region(4));
+        assert_eq!(stored_regions(&world.0, &opened), expected);
+        assert!(!opened.recovered);
+    }
+
+    #[test]
+    fn save_format_block_outside_the_palette_recovers_previous() {
+        let world = TemporaryWorld::new();
+        save(&world.0, 1);
+        let mut opened = SaveDirectory::open(&world.0).unwrap();
+        opened
+            .session
+            .commit(manifest_with_blocks(1), &changes(&regions(900)))
+            .unwrap();
+        drop(opened);
+        assert_generation(&world.0, 1, true);
+        fs::remove_file(world.0.join(PREVIOUS_MANIFEST_FILE)).unwrap();
+        assert!(matches!(
+            SaveDirectory::open(&world.0),
+            Err(SaveError::BlockOutsidePalette { index: 1000 })
+        ));
     }
 
     #[test]

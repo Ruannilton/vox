@@ -60,8 +60,8 @@ import lib.gpu_types;
 [[vk::binding(51, 0)]] StructuredBuffer<VegetationGlobals>          vegetation_globals;
 
 [[vk::binding(0, 1)]]  Texture2D<float>           depth_image;
-[[vk::binding(1, 1)]]  RWTexture2D<uint>          guide_normal_block_image;
-[[vk::binding(2, 1)]]  RWTexture2D<float4>        albedo_roughness_image;
+[[vk::binding(1, 1)]]  Texture2D<uint>            guide_normal_block_image;
+[[vk::binding(2, 1)]]  Texture2D<float4>          albedo_roughness_image;
 [[vk::binding(3, 1)]]  RWTexture2D<float4>        radiance_image;
 [[vk::binding(4, 1)]]  RWTexture2D<float4>        history_a_image;
 [[vk::binding(5, 1)]]  RWTexture2D<float4>        history_b_image;
@@ -72,7 +72,7 @@ import lib.gpu_types;
 [[vk::binding(10, 1)]] ConstantBuffer<RtGlobals>  rt_globals;
 [[vk::binding(11, 1)]] ConstantBuffer<HiZGlobals> hiz_globals;
 [[vk::binding(12, 1)]] Texture2D<float>           prev_depth_image;
-[[vk::binding(13, 1)]] RWTexture2D<uint>          prev_guide_normal_block_image;
+[[vk::binding(13, 1)]] Texture2D<uint>            prev_guide_normal_block_image;
 [[vk::binding(14, 1)]] Texture2D<float4>          oit_accum_image;
 [[vk::binding(15, 1)]] Texture2D<float>           oit_reveal_image;
 
@@ -91,6 +91,8 @@ uint2*         entity_light_grid_headers_ptr() { return (uint2*)rt_globals.light
 uint*          entity_light_grid_indices_ptr() { return (uint*)rt_globals.light_grid_indices_address; }
 uint4*         entity_di_reservoirs_a_ptr()    { return (uint4*)rt_globals.di_reservoirs_a_address; }
 uint4*         entity_di_reservoirs_b_ptr()    { return (uint4*)rt_globals.di_reservoirs_b_address; }
+
+uint*          entity_di_tile_activity_ptr()   { return (uint*)rt_globals.di_tile_activity_address; }
 
 WfRayItem*       wf_ray_queue_ptr()            { return (WfRayItem*)rt_globals.wf_ray_queue_address; }
 WfHitItem*       wf_hit_queue_ptr()            { return (WfHitItem*)rt_globals.wf_hit_queue_address; }

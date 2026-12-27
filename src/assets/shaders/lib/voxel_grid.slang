@@ -20,6 +20,14 @@ int3 brick_coordinate_from_index(uint index) {
     return int3(int(index & 7u), int(index >> 6u), int((index >> 3u) & 7u));
 }
 
+int3 brick_coordinate_from_local(int3 local_coordinate) {
+    return local_coordinate >> BRICK_SIZE_LOG2;
+}
+
+int3 coordinate_inside_brick(int3 local_coordinate) {
+    return local_coordinate & (BRICK_SIZE - 1);
+}
+
 uint bit_index_from_local_coordinate(int3 coordinate) {
     return uint(coordinate.x) + 4u * (uint(coordinate.z) + 4u * uint(coordinate.y));
 }
@@ -211,8 +219,8 @@ bool triangle_survives_culling(uint packed_triangle, uint rotation, uint face_ma
 }
 
 uint read_block_identifier(uint slot, ChunkHeader header, int3 coordinate) {
-    uint brick_index = brick_index_from_coordinate(coordinate / BRICK_SIZE);
-    uint bit_index = bit_index_from_local_coordinate(coordinate % BRICK_SIZE);
+    uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(coordinate));
+    uint bit_index = bit_index_from_local_coordinate(coordinate_inside_brick(coordinate));
 
     uint palette_index = 0;
     for (uint plane = 0; plane < header.plane_count; plane++) {
@@ -223,8 +231,8 @@ uint read_block_identifier(uint slot, ChunkHeader header, int3 coordinate) {
 }
 
 uint read_palette_index_at(uint slot, uint plane_count, int3 coordinate) {
-    uint brick_index = brick_index_from_coordinate(coordinate / BRICK_SIZE);
-    uint bit_index = bit_index_from_local_coordinate(coordinate % BRICK_SIZE);
+    uint brick_index = brick_index_from_coordinate(brick_coordinate_from_local(coordinate));
+    uint bit_index = bit_index_from_local_coordinate(coordinate_inside_brick(coordinate));
     uint palette_index = 0;
     for (uint plane = 0; plane < plane_count; plane++) {
         uint plane_word = material_plane_pool[slot * MATERIAL_WORDS_PER_CHUNK + plane * BRICKS_PER_CHUNK + brick_index];
@@ -238,6 +246,11 @@ uint read_block_identifier_fast(uint slot, int3 coordinate) {
     uint palette_size = chunk_headers[slot].palette_size;
     uint palette_index = read_palette_index_at(slot, plane_count, coordinate);
     return chunk_headers[slot].palette[min(palette_index, max(palette_size, 1u) - 1u)];
+}
+
+bool brick_has_ray_candidates(uint occupancy_base, uint brick_index) {
+    uint candidate_bits = occupancy_pool[occupancy_base + HEAVY_BRICK_WORD_BASE + (brick_index >> 5u)];
+    return ((candidate_bits >> (brick_index & 31u)) & 1u) != 0u;
 }
 
 bool block_occludes_light(BlockDefinition block_definition) {
