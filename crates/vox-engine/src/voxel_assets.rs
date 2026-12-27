@@ -10,7 +10,8 @@ use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
     PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
-    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, VpackBlockRule,
+    STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC,
+    VpackBiomeProperties, VpackBlockRule,
     VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig,
     VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
 };
@@ -106,6 +107,7 @@ pub struct VoxelAssets {
     pub compiled_noise_graphs: CompiledNoiseGraphs,
     pub can_use_cpu_worldgen_parity: bool,
     pub biomes: VoxelBiomes,
+    pub biome_properties: Vec<VpackBiomeProperties>,
     pub stats_load_ms: f64,
     pub stats_file_bytes: u64,
 }
@@ -306,6 +308,7 @@ impl VoxelAssets {
             compiled_noise_graphs,
             can_use_cpu_worldgen_parity,
             biomes,
+            biome_properties: decoded.biome_properties,
             stats_load_ms,
             stats_file_bytes,
         };

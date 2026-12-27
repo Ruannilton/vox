@@ -23,7 +23,7 @@ use tracing::{error, info, warn};
 use vox_save::{OpenedWorld, PlayerState, SaveDirectory, SaveError, SimulationState};
 use vox_vpack::BiomeGlobals;
 
-pub(crate) use crate::world_save::capture::{VoxelCapture, collect_voxel_capture};
+pub(crate) use crate::world_save::capture::{ReloadCapture, VoxelCapture, collect_voxel_capture};
 pub(crate) use crate::world_save::content::ContentNames;
 pub use crate::world_save::ecs_state::restore_ecs_state;
 

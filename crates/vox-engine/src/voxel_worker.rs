@@ -281,6 +281,9 @@ fn service_region_commands(shared: &VoxelEngineShared, state: &mut WorkerState) 
                     spawned_structures: shared.multiblock.lock().extract_spawned_structures(region),
                 });
             }
+            RegionCommand::CaptureGate { reply } => {
+                let _ = reply.send(state.region_gate.clone());
+            }
             RegionCommand::Capture { reply } => {
                 let _ = reply.send(collect_voxel_capture(
                     &state.world_edits,

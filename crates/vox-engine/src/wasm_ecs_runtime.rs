@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use bevy_ecs::component::{ComponentCloneBehavior, ComponentDescriptor, ComponentId, StorageType};
 use bevy_ecs::prelude::{
-    Commands, Entity, IntoScheduleConfigs, Local, Res, ResMut, Resource, Schedule, World,
+    Commands, Entity, IntoScheduleConfigs, Local, Res, ResMut, Resource, Schedule, With, World,
 };
 use bevy_ecs::ptr::OwningPtr;
 use bevy_ecs::system::{
     IntoSystem, ParamBuilder, QueryParamBuilder, SystemParamBuilder, SystemState,
 };
 use bevy_ecs::world::FilteredEntityMut;
+use glam::Vec3;
 use parking_lot::{Mutex, RwLock};
 use thiserror::Error;
 use tracing::{error, info, warn};

@@ -311,7 +311,14 @@ impl VoxApp {
             return;
         }
 
-        let preserved_edits = engine_state.voxel_engine.capture_for_reload();
+        let Some(reload_capture) = engine_state.voxel_engine.capture_for_reload() else {
+            error!("Streaming mantido: o estado do mundo nao foi capturado a tempo");
+            self.config.rollback_pending_vision_limit();
+            self.ui_hud
+                .set_save_status("Erro: visao mantida, tente de novo".to_owned());
+            return;
+        };
+        let has_saved_world = engine_state.voxel_engine.has_saved_world();
         engine_state.voxel_engine.stop_workers();
         let _ = engine_state.gpu.wait_idle();
         self.ecs.prepare_for_streaming_reload();
@@ -351,8 +358,11 @@ impl VoxApp {
             &engine_state.voxel_gpu,
             &new_config,
             &engine_state.voxel_assets,
-            preserved_edits,
+            has_saved_world,
         );
+        engine_state
+            .voxel_engine
+            .restore_after_reload(reload_capture);
         #[cfg(debug_assertions)]
         if let Some(debug_api) = self.debug_api.as_ref() {
             debug_api.replace_world_port(engine_state.voxel_engine.debug_port());

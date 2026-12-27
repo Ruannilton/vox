@@ -694,7 +694,6 @@ json_number :: proc(val: json.Value) -> (f64, bool) {
 	return 0, false
 }
 
-@(private="file")
 extract_namespace :: proc(qualified_name: string) -> string {
 	idx := strings.index_byte(qualified_name, ':')
 	if idx > 0 {

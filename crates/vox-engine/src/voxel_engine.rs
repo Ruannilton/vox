@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ash::vk;
 use parking_lot::{Condvar, Mutex, RwLock};
@@ -36,13 +36,14 @@ use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
 use crate::world_regions::{RegionCommand, RegionCoordinate, RegionGate, STRUCTURE_REACH_CHUNKS};
-use crate::world_save::VoxelCapture;
+use crate::world_save::{ReloadCapture, VoxelCapture};
 
 pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
 pub const STREAMING_TICK_INTERVAL: usize = 64;
 pub const PUBLISH_SNAPSHOT_SLOT_COUNT: usize = 3;
 pub const TASK_DISTANCE_BUCKET_COUNT: usize = 64;
 pub const TASK_DISTANCE_BUCKET_SHIFT: u32 = 4;
+const RELOAD_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const OPPOSITE_NEIGHBOR_INDEX: [usize; 6] = [1, 0, 3, 2, 5, 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,6 +369,7 @@ pub struct VoxelEngine {
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
     region_load_radius: i32,
+    has_saved_world: bool,
 }
 
 impl VoxelEngine {
@@ -623,40 +625,50 @@ impl VoxelEngine {
             region_load_radius: (config.lod_radius_coarse_unload as i32)
                 .max(config.full_radius_unload as i32 + STRUCTURE_REACH_CHUNKS)
                 + 1,
+            has_saved_world,
         }
     }
 
-    pub fn capture_for_reload(&self) -> InitialEdits {
+    pub fn has_saved_world(&self) -> bool {
+        self.has_saved_world
+    }
+
+    pub fn capture_for_reload(&self) -> Option<ReloadCapture> {
         let _zone = vox_tracy::zone_span("streaming_capture_reload");
-        let timeout = std::time::Duration::from_secs(5);
+        let (gate_reply, gate_receiver) = mpsc::channel();
+        self.enqueue_region_command(RegionCommand::CaptureGate { reply: gate_reply });
         let voxel_receiver = self.request_world_capture();
         let fluid_receiver = self.request_fluid_capture();
-        let voxel_capture = voxel_receiver.recv_timeout(timeout).unwrap_or_default();
-        let fluids: Vec<(ChunkCoordinate, Vec<crate::voxel_fluid::DormantFluidRun>)> =
-            fluid_receiver
-                .and_then(|receiver| receiver.recv_timeout(timeout).ok())
-                .map(|capture| capture.into_iter().collect())
-                .unwrap_or_default();
-        let chunks: HashMap<ChunkCoordinate, crate::world_edits::ChunkEdits> = voxel_capture
-            .chunks
-            .into_iter()
-            .map(|(coordinate, edits)| {
-                (
-                    coordinate,
-                    Arc::try_unwrap(edits).unwrap_or_else(|shared| (*shared).clone()),
-                )
-            })
-            .collect();
+        let mut region_gate = gate_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?;
+        let voxels = voxel_receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?;
+        let fluids = match fluid_receiver {
+            Some(receiver) => receiver.recv_timeout(RELOAD_CAPTURE_TIMEOUT).ok()?,
+            None => FluidCapture::default(),
+        };
+        for region in self.shared.quiet_regions.lock().drain(..) {
+            region_gate.begin_closing(region);
+        }
         info!(
             "Streaming reload capturado: chunks_editados={} estruturas={} fluidos={}",
-            chunks.len(),
-            voxel_capture.spawned_structures.len(),
+            voxels.chunks.len(),
+            voxels.spawned_structures.len(),
             fluids.len()
         );
-        InitialEdits {
-            store: WorldEditStore::from_chunks(chunks),
+        Some(ReloadCapture {
+            voxels,
             fluids,
-            spawned_structures: voxel_capture.spawned_structures,
+            region_gate,
+        })
+    }
+
+    pub fn restore_after_reload(&self, capture: ReloadCapture) {
+        let _zone = vox_tracy::zone_span("streaming_restore_reload");
+        let closing_regions = capture.region_gate.closing_regions().to_vec();
+        for (region, (voxels, fluids)) in capture.into_regions() {
+            self.restore_region(region, voxels, fluids);
+        }
+        for region in closing_regions {
+            self.close_region(region);
         }
     }
 
