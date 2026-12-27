@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use vox_journal::{
-    JournalReader, ReportFilters, write_list, write_state, write_text, write_timeline,
+    JournalReader, ReportFilters, separate_subjects, write_list, write_state, write_text,
+    write_timeline,
 };
 
 const USAGE: &str = "uso: vox-journal <comando> <pasta|arquivo.vjl> [opções]
@@ -15,6 +16,7 @@ comandos:
   text      mudanças de cada sujeito (--output <pasta> grava um .txt por sujeito)
   timeline  todos os sujeitos em ordem de sequência (--output <arquivo>)
   state     estado completo de cada sujeito no fim do tick (--tick <n>)
+  separate  grava um .vjl por sujeito quando o jogo não fechou normalmente
 
 opções:
   --subject <texto>    filtra por tipo/nome (pode repetir)
@@ -30,6 +32,7 @@ enum Command {
     Text,
     Timeline,
     State(u64),
+    Separate,
 }
 
 struct Arguments {
@@ -65,6 +68,11 @@ fn main() -> ExitCode {
 }
 
 fn run(arguments: Arguments) -> io::Result<()> {
+    if matches!(arguments.command, Command::Separate) {
+        let separated = separate_subjects(&arguments.input)?;
+        println!("{separated} sujeitos separados");
+        return Ok(());
+    }
     let reader = JournalReader::open(&arguments.input)?;
     let filters = &arguments.filters;
     let mut output: Box<dyn Write> = match (&arguments.command, &arguments.output) {
@@ -76,6 +84,7 @@ fn run(arguments: Arguments) -> io::Result<()> {
         Command::Text => write_text(&reader, filters, arguments.output.as_deref(), &mut output),
         Command::Timeline => write_timeline(&reader, filters, &mut output),
         Command::State(tick) => write_state(&reader, tick, filters, &mut output),
+        Command::Separate => Ok(()),
     }?;
     output.flush()?;
     for warning in reader.warnings() {
@@ -116,6 +125,7 @@ fn parse(raw: Vec<String>) -> Result<Arguments, String> {
         "text" => Command::Text,
         "timeline" => Command::Timeline,
         "state" => Command::State(tick.ok_or("state exige --tick <n>")?),
+        "separate" => Command::Separate,
         _ => return Err(format!("comando desconhecido: {command}")),
     };
     if tick.is_some() && !matches!(command, Command::State(_)) {

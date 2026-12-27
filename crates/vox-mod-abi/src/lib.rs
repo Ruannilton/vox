@@ -103,6 +103,7 @@ pub const COMPONENT_EXPLOSIVE_FUSE: &str = "vox:explosive_fuse";
 pub const COMPONENT_FUEL_BURNER: &str = "vox:fuel_burner";
 pub const COMPONENT_LIGHT_ANIMATOR: &str = "vox:light_animator";
 pub const COMPONENT_STRUCTURE_INSTANCE: &str = "vox:structure_instance";
+pub const COMPONENT_SUBVOXEL_RECIPE: &str = "vox:subvoxel_recipe";
 
 pub const MOB_LOCOMOTION_MODE_GROUND: u8 = 0;
 pub const MOB_LOCOMOTION_MODE_AERIAL: u8 = 1;
@@ -589,6 +590,19 @@ pub struct AbiDynamicVoxelLight {
     pub flicker_boost: f32,
     pub active: u32,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct AbiSubvoxelRecipe {
+    pub generator_hash: u64,
+    pub seed: u32,
+    pub stage: u16,
+    pub flags: u16,
+    pub params: [u32; 4],
+}
+
+const _: () = assert!(size_of::<AbiSubvoxelRecipe>() == 32);
+const _: () = assert!(align_of::<AbiSubvoxelRecipe>() == 8);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

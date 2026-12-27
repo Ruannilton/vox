@@ -2,13 +2,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use tracing::warn;
-use vox_save::{NamePalette, NamePalettes, RegionData, SavedMod, SavedVoxelEdit, region_of_chunk};
+use vox_save::{
+    NamePalette, NamePalettes, RegionData, SaveError, SavedMod, SavedVoxelEdit, region_of_chunk,
+};
 
 use crate::mob::MobSpeciesCatalog;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_types::ChunkCoordinate;
 use crate::world_edits::ChunkEdits;
-use crate::world_save::WorldLoadError;
 
 pub(super) type RegionEdits = BTreeMap<[i32; 3], BTreeMap<[i32; 3], Vec<SavedVoxelEdit>>>;
 
@@ -22,15 +23,15 @@ pub(crate) struct ContentNames {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct PaletteBinding {
-    pub blocks: Vec<Option<u32>>,
-    pub mobs: Vec<Option<u32>>,
-    pub structures: Vec<Option<u32>>,
-    pub fluids: Vec<Option<u32>>,
+pub(super) struct PaletteBinding {
+    pub(super) blocks: Vec<Option<u32>>,
+    pub(super) mobs: Vec<Option<u32>>,
+    pub(super) structures: Vec<Option<u32>>,
+    pub(super) fluids: Vec<Option<u32>>,
 }
 
 pub(super) struct DecodedEdits {
-    pub(super) chunks: HashMap<ChunkCoordinate, ChunkEdits>,
+    pub(super) chunks: HashMap<ChunkCoordinate, Arc<ChunkEdits>>,
     pub(super) orphan_count: usize,
 }
 
@@ -55,7 +56,7 @@ impl ContentNames {
 }
 
 impl PaletteBinding {
-    pub(crate) fn resolve(palettes: &NamePalettes, names: &ContentNames) -> Self {
+    pub(super) fn resolve(palettes: &NamePalettes, names: &ContentNames) -> Self {
         Self {
             blocks: bind_palette(&palettes.blocks, &names.blocks),
             mobs: bind_palette(&palettes.mobs, &names.mobs),
@@ -68,7 +69,7 @@ impl PaletteBinding {
 pub(super) fn decode_voxel_edits(
     regions: &BTreeMap<[i32; 3], RegionData>,
     bindings: &PaletteBinding,
-) -> Result<DecodedEdits, WorldLoadError> {
+) -> Result<DecodedEdits, SaveError> {
     let mut chunks: HashMap<ChunkCoordinate, ChunkEdits> = HashMap::new();
     let mut orphan_count = 0;
     for region in regions.values() {
@@ -78,7 +79,7 @@ pub(super) fn decode_voxel_edits(
                 let binding = bindings
                     .blocks
                     .get(edit.block as usize)
-                    .ok_or(WorldLoadError::BlockOutsidePalette { index: edit.block })?;
+                    .ok_or(SaveError::BlockOutsidePalette { index: edit.block })?;
                 match binding {
                     Some(block_id) => {
                         chunk.set(edit.voxel_index, *block_id as u16);
@@ -92,7 +93,10 @@ pub(super) fn decode_voxel_edits(
         }
     }
     Ok(DecodedEdits {
-        chunks,
+        chunks: chunks
+            .into_iter()
+            .map(|(coordinate, edits)| (coordinate, Arc::new(edits)))
+            .collect(),
         orphan_count,
     })
 }

@@ -6,8 +6,10 @@ use crate::model::{
 };
 
 pub(crate) const MAGIC: &[u8; 8] = b"VOXJRNL\0";
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
 pub(crate) const EXTENSION: &str = "vjl";
+pub(crate) const FILE_HEADER_BYTES: usize = MAGIC.len() + 4;
+pub(crate) const SEGMENT_HEADER_BYTES: usize = 12;
 
 pub(crate) const RECORD_DEFINITION: u8 = 1;
 pub(crate) const RECORD_UPDATE: u8 = 2;
@@ -77,6 +79,12 @@ pub(crate) struct FieldDefinition {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SegmentHeader {
+    pub(crate) subject_number: u32,
+    pub(crate) length: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RecordMeta {
     pub(crate) sequence: u64,
     pub(crate) tick: u64,
@@ -121,6 +129,10 @@ pub(crate) struct Decoder<'a> {
 impl<'a> Decoder<'a> {
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes }
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.bytes.len()
     }
 
     pub(crate) fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
@@ -192,20 +204,51 @@ pub(crate) fn put_string(buffer: &mut Vec<u8>, text: &str) {
     buffer.extend_from_slice(text.as_bytes());
 }
 
-pub(crate) fn put_header(buffer: &mut Vec<u8>, subject: &SubjectId) {
-    buffer.extend_from_slice(MAGIC);
-    buffer.extend_from_slice(&VERSION.to_le_bytes());
-    buffer.push(subject.kind as u8);
-    put_string(buffer, &subject.name);
+pub(crate) fn file_header() -> [u8; FILE_HEADER_BYTES] {
+    let mut header = [0; FILE_HEADER_BYTES];
+    header[..MAGIC.len()].copy_from_slice(MAGIC);
+    header[MAGIC.len()..].copy_from_slice(&VERSION.to_le_bytes());
+    header
 }
 
-pub(crate) fn read_header(decoder: &mut Decoder) -> io::Result<SubjectId> {
+pub(crate) fn read_file_header(decoder: &mut Decoder) -> io::Result<()> {
     if decoder.take(MAGIC.len())? != MAGIC {
         return Err(invalid_data("não é um arquivo de journal"));
     }
     if decoder.take(4)? != VERSION.to_le_bytes() {
         return Err(invalid_data("versão de journal não suportada"));
     }
+    Ok(())
+}
+
+pub(crate) fn segment_header(header: SegmentHeader) -> [u8; SEGMENT_HEADER_BYTES] {
+    let mut bytes = [0; SEGMENT_HEADER_BYTES];
+    bytes[..4].copy_from_slice(&header.subject_number.to_le_bytes());
+    bytes[4..8].copy_from_slice(&header.length.to_le_bytes());
+    let checksum = crc32fast::hash(&bytes[..8]);
+    bytes[8..].copy_from_slice(&checksum.to_le_bytes());
+    bytes
+}
+
+pub(crate) fn read_segment_header(bytes: &[u8; SEGMENT_HEADER_BYTES]) -> io::Result<SegmentHeader> {
+    let ([number, length, checksum], _) = bytes.as_chunks::<4>() else {
+        return Err(invalid_data("segmento incompleto"));
+    };
+    if crc32fast::hash(&bytes[..8]).to_le_bytes() != *checksum {
+        return Err(invalid_data("segmento inválido"));
+    }
+    Ok(SegmentHeader {
+        subject_number: u32::from_le_bytes(*number),
+        length: u32::from_le_bytes(*length),
+    })
+}
+
+pub(crate) fn put_subject(buffer: &mut Vec<u8>, subject: &SubjectId) {
+    buffer.push(subject.kind as u8);
+    put_string(buffer, &subject.name);
+}
+
+pub(crate) fn read_subject(decoder: &mut Decoder) -> io::Result<SubjectId> {
     let kind = lookup(&SUBJECT_KINDS, decoder.byte()?)?;
     Ok(SubjectId {
         kind,
@@ -515,8 +558,18 @@ mod tests {
     fn every_record_round_trips() {
         let subject = SubjectId::new(SubjectKind::Chunk, "3_-1_7");
         let mut header = Vec::new();
-        put_header(&mut header, &subject);
-        assert_eq!(read_header(&mut Decoder::new(&header)).unwrap(), subject);
+        put_subject(&mut header, &subject);
+        assert_eq!(read_subject(&mut Decoder::new(&header)).unwrap(), subject);
+        assert!(read_file_header(&mut Decoder::new(&file_header())).is_ok());
+
+        let segment = SegmentHeader {
+            subject_number: 70_000,
+            length: 123_456,
+        };
+        let mut segment_bytes = segment_header(segment);
+        assert_eq!(read_segment_header(&segment_bytes).unwrap(), segment);
+        segment_bytes[5] ^= 1;
+        assert!(read_segment_header(&segment_bytes).is_err());
 
         let signature = Signature {
             tag: TAG_ARRAY,

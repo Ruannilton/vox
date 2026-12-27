@@ -37,12 +37,12 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
+| BLK-95 | **Chunks sem gerar por causa das exportações do mirror** | Em `voxel_worker.rs`, as exportações passam na frente da geração; a 51 mil blocos da origem, 9 chunks ficaram em `generating`, com e sem mundo salvo. Só visto na nuvem, com placa simulada; conferir no PC |
 
 ### Otimização
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-73 | **Save lido do disco sob demanda** | Carregar regiões conforme o jogador se move, em vez de manter o save inteiro na RAM |
 
 ### Feature
 
@@ -63,7 +63,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-81 | **Travadas de segundos com `--journal`** | Ao abrir o mundo e em teleportes a fila de 256 MiB enche e as threads esperam até 8,5 s. Gravar os arquivos em 8 threads não reduziu (medido na 0.1.129). Próximo passo: zonas Tracy na thread do gravador para separar codificação, criação e escrita de arquivos |
 | BLK-87 | **Custo da vegetação no teleporte distante** | p95 do quadro de 9,2 / 7,2 ms contra 5,2 / 5,0 antes das regras; `vegetation_resolve` chega a 115 ms na worker quando gera uma masmorra WFC, e `wasm_on_generate` passou de 542 para 2.590 chamadas no replay. Ideia: gerar as masmorras fora do orçamento da vegetação e montar as árvores em lotes menores |
 
 ### Feature

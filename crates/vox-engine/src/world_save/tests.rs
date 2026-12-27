@@ -17,44 +17,129 @@ use vox_vpack::BiomeGlobals;
 
 use super::capture::{collect_voxel_capture, overlay_edits};
 use super::content::{encode_voxel_edits, merge_mods};
-use super::ecs_state::{EcsCapture, capture_ecs_state};
+use super::ecs_state::{EcsCapture, EcsRecords, capture_ecs_state};
+use super::region_content::WorldContent;
+use super::residency::RegionOwners;
 use super::*;
 use crate::block_behaviors::FuelBurner;
 use crate::chunk_ticker::ChunkTickerRegistry;
 use crate::config::Config;
-use crate::mob::{DormantEntityStore, MobChunkIndex, MobSpeciesId, MobVitals, spawn_mob_entity};
+use crate::mob::{
+    DormantEntityStore, DormantMobRecord, MobChunkIndex, MobSpeciesId, MobVitals, spawn_mob_entity,
+};
 use crate::stateful_voxel::{
-    DormantDynamicComponent, DormantStructureStore, DormantVoxelStore, DynamicVoxelLight,
-    LastSimulatedTick, StructureInstance, VoxelBlockId, VoxelChunk, VoxelPosition,
-    capture_structure_records, capture_voxel_records, dehydrate_structure_entity, hydrate_chunk,
+    DormantDynamicComponent, DormantVoxelStore, DynamicVoxelLight, LastSimulatedTick,
+    StructureInstance, VoxelBlockId, VoxelChunk, VoxelPosition, capture_structure_records,
+    capture_voxel_records, dehydrate_structure_entity, hydrate_chunk, restore_structure_records,
     spawn_or_hydrate_structure_entity,
 };
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_edit::{EditChunkTarget, EditManager, UnconfirmedEdit, voxel_chunk_and_index};
 use crate::voxel_engine::{GenerationTask, StructureInstanceRef, WorldLifecycleEvent};
 use crate::voxel_fluid::FluidManager;
-use crate::voxel_fluid_worker::{
-    FluidBridge, FluidRestore, spawn_fluid_worker,
-};
+use crate::voxel_fluid_worker::{FluidBridge, spawn_fluid_worker};
 use crate::voxel_mirror::MirrorManager;
 use crate::voxel_multiblock::{
-    MultiblockAssetsView, MultiblockRegistry, STRUCTURE_HANDLER_INVALID,
+    MultiblockAssetsView, MultiblockRegistry, STRUCTURE_HANDLER_INVALID, SpawnedStructure,
 };
+use crate::voxel_types::ChunkCoordinate;
 use crate::voxel_types::{
     BiomeDefinition, CHUNK_VOXEL_COUNT, EditChunkJob, MAX_EDIT_JOBS_PER_FLUSH, MAX_EDITS_PER_FLUSH,
     StampChunkJob,
 };
 use crate::wasm_ecs_runtime::{AlignedRawBytes, ComponentRegistry, WasmFrameContext};
-use crate::world_edits::ChunkEdits;
+use crate::world_edits::{ChunkEdits, WorldEditStore};
+use crate::world_regions::{RegionCoordinate, RegionGate};
 
 struct TemporaryWorld {
     path: PathBuf,
+}
+
+struct OpenedSession {
+    edits: OpenedEdits,
+    records: EcsRecords,
+    restored: RestoredState,
+    controller: WorldSaveController,
+}
+
+#[derive(Default)]
+struct OpenedEdits {
+    store: WorldEditStore,
+    fluids: FluidCapture,
+    spawned_structures: Vec<SpawnedStructure>,
+}
+
+struct CaptureOnly<Capture>(Capture);
+
+trait DriveWithCapture {
+    fn update_with(
+        &mut self,
+        now: Instant,
+        autosave_minutes: u32,
+        capture: impl FnMut() -> Option<SaveParts>,
+    );
+    fn save_on_exit_with(
+        &mut self,
+        now: Instant,
+        capture: impl FnMut() -> Option<SaveParts>,
+    ) -> Result<(), String>;
 }
 
 struct FakeCapture {
     ecs: EcsCapture,
     pending: Vec<Sender<VoxelCapture>>,
     taken: usize,
+}
+
+impl DriveWithCapture for WorldSaveController {
+    fn update_with(
+        &mut self,
+        now: Instant,
+        autosave_minutes: u32,
+        capture: impl FnMut() -> Option<SaveParts>,
+    ) {
+        self.update_with_owners(now, autosave_minutes, &mut CaptureOnly(capture));
+    }
+
+    fn save_on_exit_with(
+        &mut self,
+        now: Instant,
+        capture: impl FnMut() -> Option<SaveParts>,
+    ) -> Result<(), String> {
+        self.save_on_exit_with_owners(now, &mut CaptureOnly(capture))
+    }
+}
+
+impl<Capture: FnMut() -> Option<SaveParts>> RegionOwners for CaptureOnly<Capture> {
+    fn camera_chunk(&self) -> ChunkCoordinate {
+        [0, 0, 0]
+    }
+
+    fn load_radius(&self) -> i32 {
+        0
+    }
+
+    fn restore_region(&mut self, _: RegionCoordinate, _: WorldContent) {}
+
+    fn close_region(&mut self, _: RegionCoordinate) {}
+
+    fn reopen_region(&mut self, _: RegionCoordinate) {}
+
+    fn take_quiet_regions(&mut self) -> Vec<RegionCoordinate> {
+        Vec::new()
+    }
+
+    fn extract_region(&mut self, _: RegionCoordinate) -> SaveParts {
+        unreachable!()
+    }
+
+    fn active_mob_regions(&mut self) -> HashSet<RegionCoordinate> {
+        HashSet::new()
+    }
+
+    fn capture(&mut self) -> Option<SaveParts> {
+        self.0()
+    }
 }
 
 impl TemporaryWorld {
@@ -71,15 +156,47 @@ impl TemporaryWorld {
     }
 
     fn commit(&self, manifest: WorldManifest, regions: &BTreeMap<[i32; 3], RegionData>) {
+        let changes = regions
+            .iter()
+            .map(|(&region, data)| (region, Some(data.encode().unwrap())))
+            .collect();
         let mut opened = SaveDirectory::open(&self.path).unwrap();
-        opened.session.commit(manifest, regions).unwrap();
+        opened.session.commit(manifest, &changes).unwrap();
     }
 
-    fn open(&self, names: &ContentNames) -> WorldSession {
+    fn session(&self, names: &ContentNames) -> WorldSession {
         LoadedWorld::open(&self.path)
             .unwrap()
             .into_session_with(names.clone())
             .unwrap()
+    }
+
+    fn open(&self, names: &ContentNames) -> OpenedSession {
+        let mut session = self.session(names);
+        let mut loaded = WorldContent {
+            fluids: Some(FluidCapture::new()),
+            ..WorldContent::default()
+        };
+        for content in session.controller.residency.load_all() {
+            loaded.fill_from(content);
+        }
+        let mut edits = OpenedEdits {
+            fluids: loaded.fluids.unwrap_or_default(),
+            spawned_structures: loaded.voxel.spawned_structures,
+            ..OpenedEdits::default()
+        };
+        edits.store.restore(loaded.voxel.chunks);
+        OpenedSession {
+            edits,
+            records: loaded.records,
+            restored: session.restored,
+            controller: session.controller,
+        }
+    }
+
+    fn region(&self, region: RegionCoordinate) -> RegionData {
+        let opened = SaveDirectory::open(&self.path).unwrap();
+        SaveDirectory::read_region(&self.path, &opened.session.regions()[&region]).unwrap()
     }
 }
 
@@ -121,7 +238,7 @@ fn chunk_edits(voxels: &[(u16, u16)]) -> Arc<ChunkEdits> {
     Arc::new(edits)
 }
 
-fn voxels_of(session: &WorldSession, chunk: [i32; 3]) -> Vec<(u16, u16, bool)> {
+fn voxels_of(session: &OpenedSession, chunk: [i32; 3]) -> Vec<(u16, u16, bool)> {
     let edits = session.edits.store.chunk(chunk).unwrap();
     let mut voxels: Vec<(u16, u16, bool)> = edits
         .iter()
@@ -152,7 +269,7 @@ fn drive_until_idle(
 }
 
 fn save_once(
-    session: &mut WorldSession,
+    session: &mut OpenedSession,
     ecs: EcsCapture,
     chunks: &HashMap<[i32; 3], Arc<ChunkEdits>>,
 ) {
@@ -170,7 +287,7 @@ fn save_once(
 }
 
 fn save_capture(
-    session: &mut WorldSession,
+    session: &mut OpenedSession,
     ecs: EcsCapture,
     voxel: &VoxelCapture,
     fluid: Option<FluidCapture>,
@@ -217,7 +334,7 @@ fn save_load_applies_the_world_seed() {
 }
 
 #[test]
-fn save_load_refuses_a_block_outside_the_palette() {
+fn save_load_recovers_from_a_block_outside_the_palette() {
     let world = TemporaryWorld::create();
     let mut region = RegionData::default();
     region.voxel_edits.insert(
@@ -231,13 +348,16 @@ fn save_load_refuses_a_block_outside_the_palette() {
         WorldManifest::new("teste", 4321, 0),
         &BTreeMap::from([([0, 0, 0], region)]),
     );
-    let result = LoadedWorld::open(&world.path)
-        .unwrap()
-        .into_session_with(full_names());
-    assert!(matches!(
-        result,
-        Err(WorldLoadError::BlockOutsidePalette { index: 9 })
-    ));
+    let session = world.session(&full_names());
+    assert_eq!(session.controller.status(), WorldSaveStatus::Recovered);
+    assert!(
+        session
+            .controller
+            .residency
+            .catalog()
+            .stored_regions()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -346,8 +466,8 @@ fn save_load_preserves_sections_that_are_not_captured() {
     save_once(&mut session, EcsCapture::default(), &chunks);
     drop(session);
 
+    let saved = world.region([0, 0, 0]);
     let opened = SaveDirectory::open(&world.path).unwrap();
-    let saved = &opened.regions[&[0, 0, 0]];
     assert_eq!(saved.voxel_entities, region.voxel_entities);
     assert_eq!(saved.mobs, region.mobs);
     assert_eq!(saved.unknown_sections, region.unknown_sections);
@@ -628,7 +748,7 @@ fn save_player_and_clock_round_trip() {
     }
     let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
     assert_eq!(
-        captured.chunk_ticks,
+        captured.records.chunk_ticks,
         BTreeMap::from([([0, 0, 0], 900), ([5, 0, 0], 20)])
     );
     let mut session = world.open(&full_names());
@@ -639,6 +759,7 @@ fn save_player_and_clock_round_trip() {
     let mut restored = EcsWorld::new();
     restored.spawn_player(Vec3::new(0.5, 80.0, 0.5), 640, 360, &config);
     restore_ecs_state(&mut restored, &session.restored, &block_names);
+    restore_region_records(&mut restored.world, session.records.clone());
     let pose = restored.render_pose();
     assert!(
         pose.position
@@ -697,7 +818,6 @@ fn save_player_with_invalid_values_uses_the_default_spawn() {
                 elapsed_seconds: f64::NAN,
                 ..SimulationState::default()
             }),
-            ..RestoredState::default()
         };
         restore_ecs_state(&mut ecs, &restored, &[]);
         assert_eq!(ecs.render_pose().position, spawn);
@@ -775,9 +895,10 @@ fn spawn_voxel(ecs: &mut EcsWorld, world_voxel: [i32; 3]) -> bevy_ecs::prelude::
         .id()
 }
 
-fn restored_ecs(session: &WorldSession, component_size: usize) -> EcsWorld {
+fn restored_ecs(session: &OpenedSession, component_size: usize) -> EcsWorld {
     let mut ecs = ecs_with_components(component_size);
     restore_ecs_state(&mut ecs, &session.restored, &living_names().blocks);
+    restore_region_records(&mut ecs.world, session.records.clone());
     ecs
 }
 
@@ -823,7 +944,7 @@ fn save_voxel_entities_round_trip_native_mod_and_resized_components() {
     drop(session);
 
     let mut session = world.open(&living_names());
-    assert_eq!(session.restored.voxel_entities, expected[..1]);
+    assert_eq!(session.records.voxel_entities, expected[..1]);
     let mut resized = restored_ecs(&session, 8);
     hydrate_chunk(&mut resized.world, [0, 0, 0]);
     let entity = resized
@@ -870,15 +991,15 @@ fn save_voxel_entities_of_missing_blocks_and_components_are_preserved() {
         ..living_names()
     };
     let mut session = world.open(&without_mod);
-    assert!(session.restored.voxel_entities.is_empty());
+    assert!(session.records.voxel_entities.is_empty());
     let chunks = session.edits.store.snapshot();
     save_once(&mut session, EcsCapture::default(), &chunks);
     drop(session);
 
     let session = world.open(&living_names());
-    assert_eq!(session.restored.voxel_entities.len(), 1);
+    assert_eq!(session.records.voxel_entities.len(), 1);
     assert_eq!(
-        session.restored.voxel_entities[0].dynamic_components,
+        session.records.voxel_entities[0].dynamic_components,
         [component(&9u32.to_le_bytes())]
     );
 }
@@ -985,7 +1106,7 @@ fn save_structures_keep_broken_generated_and_spawned_blocks() {
 
     let session = world.open(&living_names());
     assert_eq!(session.edits.spawned_structures.len(), 1);
-    assert!(session.restored.structures.is_empty());
+    assert!(session.records.structures.is_empty());
     let mut restored = post_registry();
     restored.restore_spawned_structures(&session.edits.spawned_structures);
     stamp_chunk(&mut restored, &session.edits.store);
@@ -1014,13 +1135,15 @@ fn save_structures_keep_entity_components_and_missing_definitions() {
         anchor: [40, 10, -3],
     };
     let mut ecs = ecs_with_components(4);
-    ecs.world.resource_mut::<DormantStructureStore>().restore(
-        0,
-        instance.anchor,
-        crate::stateful_voxel::DormantStructureRecord {
-            last_simulated_tick: 12,
-            dynamic_components: vec![component(&3u32.to_le_bytes())],
-        },
+    restore_structure_records(
+        &mut ecs.world,
+        BTreeMap::from([(
+            (0, instance.anchor),
+            crate::stateful_voxel::DormantStructureRecord {
+                last_simulated_tick: 12,
+                dynamic_components: vec![component(&3u32.to_le_bytes())],
+            },
+        )]),
     );
     let entity = spawn_or_hydrate_structure_entity(&mut ecs.world, instance, &[]).unwrap();
     assert!(ecs.world.get::<StructureInstance>(entity).is_some());
@@ -1036,7 +1159,7 @@ fn save_structures_keep_entity_components_and_missing_definitions() {
         ..living_names()
     };
     let mut session = world.open(&without_structure);
-    assert!(session.restored.structures.is_empty());
+    assert!(session.records.structures.is_empty());
     save_once(&mut session, EcsCapture::default(), &HashMap::new());
     drop(session);
 
@@ -1081,7 +1204,7 @@ fn save_mobs_keep_the_count_across_two_loads() {
     drop(session);
 
     let mut session = world.open(&living_names());
-    assert_eq!(session.restored.mobs.len(), 2);
+    assert_eq!(session.records.mobs.len(), 2);
     assert!(session.restored.simulation.unwrap().mobs_seeded);
     let mut restored = restored_ecs(&session, 4);
     MobChunkIndex::default().hydrate_chunk(&mut restored.world, [0, 0, 0]);
@@ -1098,7 +1221,7 @@ fn save_mobs_keep_the_count_across_two_loads() {
     drop(session);
 
     let session = world.open(&living_names());
-    let mobs = &session.restored.mobs;
+    let mobs = &session.records.mobs;
     assert_eq!(mobs.len(), 2);
     let ground = mobs.iter().find(|mob| mob.position.x > 0.0).unwrap();
     assert_eq!(ground.vitals, vitals);
@@ -1129,10 +1252,10 @@ fn save_mobs_of_a_missing_species_are_preserved() {
         ..living_names()
     };
     let mut session = world.open(&without_species);
-    assert!(session.restored.mobs.is_empty());
+    assert!(session.records.mobs.is_empty());
     save_once(&mut session, EcsCapture::default(), &HashMap::new());
     drop(session);
-    assert_eq!(world.open(&living_names()).restored.mobs.len(), 1);
+    assert_eq!(world.open(&living_names()).records.mobs.len(), 1);
 }
 
 fn filled_fluid() -> FluidManager {
@@ -1146,13 +1269,13 @@ fn filled_fluid() -> FluidManager {
     fluid
 }
 
-fn restored_mass(session: &WorldSession) -> (u64, bool) {
+fn restored_mass(session: &OpenedSession) -> (u64, bool) {
     let mut fluid = FluidManager::new(8, 1024);
     for (coordinate, runs) in &session.edits.fluids {
         fluid.dormant_store.restore_chunk(*coordinate, runs.clone());
     }
     let drained = fluid.dormant_store.is_chunk_drained([2, 0, 0]);
-    for (coordinate, _) in &session.edits.fluids {
+    for coordinate in session.edits.fluids.keys() {
         fluid.hydrate_chunk(*coordinate);
     }
     (fluid.total_dense_mass(), drained)
@@ -1205,11 +1328,16 @@ fn save_fluids_round_trip_through_the_fluid_thread() {
         8,
         1024,
         20,
-        FluidRestore {
-            chunks: expected.clone().into_iter().collect(),
-            edited_solids: Vec::new(),
-        },
+        RegionGate::for_saved_world(true),
     );
+    for region in [[0, 0, 0], [0, 0, 1]] {
+        let chunks = expected
+            .iter()
+            .filter(|(chunk, _)| vox_save::region_of_chunk(**chunk) == region)
+            .map(|(&chunk, runs)| (chunk, runs.clone()))
+            .collect();
+        bridge.enqueue_restore_region(region, chunks, HashMap::new(), Arc::new(Vec::new()));
+    }
     let captured = bridge
         .request_capture()
         .recv_timeout(Duration::from_secs(10));
@@ -1233,13 +1361,15 @@ fn save_world_controller_round_trips_every_living_section() {
         MobVitals::default(),
     )
     .unwrap();
-    ecs.world.resource_mut::<DormantStructureStore>().restore(
-        0,
-        [4, 5, 6],
-        crate::stateful_voxel::DormantStructureRecord {
-            last_simulated_tick: 2,
-            dynamic_components: Vec::new(),
-        },
+    restore_structure_records(
+        &mut ecs.world,
+        BTreeMap::from([(
+            (0, [4, 5, 6]),
+            crate::stateful_voxel::DormantStructureRecord {
+                last_simulated_tick: 2,
+                dynamic_components: Vec::new(),
+            },
+        )]),
     );
     let mut session = world.open(&living_names());
     let captured = capture_ecs_state(&mut ecs, &block_names).unwrap();
@@ -1260,9 +1390,9 @@ fn save_world_controller_round_trips_every_living_section() {
     drop(session);
 
     let session = world.open(&living_names());
-    assert_eq!(session.restored.voxel_entities.len(), 1);
-    assert_eq!(session.restored.structures.len(), 1);
-    assert_eq!(session.restored.mobs.len(), 1);
+    assert_eq!(session.records.voxel_entities.len(), 1);
+    assert_eq!(session.records.structures.len(), 1);
+    assert_eq!(session.records.mobs.len(), 1);
     assert_eq!(restored_mass(&session), (2200, true));
     let mut restored = restored_ecs(&session, 4);
     assert_eq!(
@@ -1273,5 +1403,359 @@ fn save_world_controller_round_trips_every_living_section() {
         1
     );
     let recaptured = capture_ecs_state(&mut restored, &block_names).unwrap();
-    assert_eq!(recaptured.voxel_entities, session.restored.voxel_entities);
+    assert_eq!(
+        recaptured.records.voxel_entities,
+        session.records.voxel_entities
+    );
+}
+
+struct FakeWorld {
+    camera_chunk: ChunkCoordinate,
+    store: WorldEditStore,
+    records: EcsRecords,
+    structures: Vec<SpawnedStructure>,
+    open_regions: HashSet<RegionCoordinate>,
+    closing_regions: Vec<RegionCoordinate>,
+    mob_regions: HashSet<RegionCoordinate>,
+}
+
+impl FakeWorld {
+    fn new() -> Self {
+        Self {
+            camera_chunk: [8, 8, 8],
+            store: WorldEditStore::default(),
+            records: EcsRecords::default(),
+            structures: Vec::new(),
+            open_regions: HashSet::new(),
+            closing_regions: Vec::new(),
+            mob_regions: HashSet::new(),
+        }
+    }
+
+    fn edit(&mut self, chunk: ChunkCoordinate, voxel_index: u16, block_id: u16) {
+        self.store.record(chunk, voxel_index, block_id);
+    }
+
+    fn block(&self, chunk: ChunkCoordinate, voxel_index: u16) -> Option<u16> {
+        self.store
+            .chunk(chunk)
+            .and_then(|edits| edits.block(voxel_index))
+    }
+
+    fn parts(voxel: VoxelCapture, records: EcsRecords) -> SaveParts {
+        let (sender, receiver) = mpsc::channel();
+        sender.send(voxel).unwrap();
+        SaveParts {
+            ecs: EcsCapture {
+                records,
+                ..EcsCapture::default()
+            },
+            voxel: receiver,
+            fluid: None,
+        }
+    }
+}
+
+impl RegionOwners for FakeWorld {
+    fn camera_chunk(&self) -> ChunkCoordinate {
+        self.camera_chunk
+    }
+
+    fn load_radius(&self) -> i32 {
+        4
+    }
+
+    fn restore_region(&mut self, region: RegionCoordinate, content: WorldContent) {
+        assert!(self.open_regions.insert(region));
+        self.store.restore(content.voxel.chunks);
+        self.structures.extend(content.voxel.spawned_structures);
+        self.records.mobs.extend(content.records.mobs);
+        self.records.chunk_ticks.extend(content.records.chunk_ticks);
+    }
+
+    fn close_region(&mut self, region: RegionCoordinate) {
+        self.closing_regions.push(region);
+    }
+
+    fn reopen_region(&mut self, region: RegionCoordinate) {
+        self.closing_regions.retain(|&closing| closing != region);
+    }
+
+    fn take_quiet_regions(&mut self) -> Vec<RegionCoordinate> {
+        std::mem::take(&mut self.closing_regions)
+    }
+
+    fn extract_region(&mut self, region: RegionCoordinate) -> SaveParts {
+        assert!(self.open_regions.remove(&region));
+        let region_of_voxel =
+            |world_voxel| vox_save::region_of_chunk(voxel_chunk_and_index(world_voxel).0);
+        let voxel = VoxelCapture {
+            chunks: self.store.extract_region(region),
+            spawned_structures: self
+                .structures
+                .extract_if(.., |structure| region_of_voxel(structure.anchor) == region)
+                .collect(),
+        };
+        let mobs = self
+            .records
+            .mobs
+            .extract_if(.., |mob| {
+                region_of_voxel(mob.position.floor().as_ivec3().to_array()) == region
+            })
+            .collect();
+        Self::parts(
+            voxel,
+            EcsRecords {
+                mobs,
+                ..EcsRecords::default()
+            },
+        )
+    }
+
+    fn active_mob_regions(&mut self) -> HashSet<RegionCoordinate> {
+        self.mob_regions.clone()
+    }
+
+    fn capture(&mut self) -> Option<SaveParts> {
+        Some(Self::parts(
+            VoxelCapture {
+                chunks: self.store.snapshot(),
+                spawned_structures: self.structures.clone(),
+            },
+            self.records.clone(),
+        ))
+    }
+}
+
+fn run_until(
+    controller: &mut WorldSaveController,
+    fake: &mut FakeWorld,
+    is_done: impl Fn(&WorldSaveController, &FakeWorld) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.update_with_owners(Instant::now(), 0, fake);
+        if is_done(controller, fake) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "o ciclo das regioes parou");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn travel(
+    controller: &mut WorldSaveController,
+    fake: &mut FakeWorld,
+    camera_chunk: ChunkCoordinate,
+) {
+    fake.camera_chunk = camera_chunk;
+    let destination = vox_save::region_of_chunk(camera_chunk);
+    run_until(controller, fake, |_, fake| {
+        fake.open_regions == HashSet::from([destination])
+    });
+}
+
+fn save_fake(controller: &mut WorldSaveController, fake: &mut FakeWorld) {
+    controller.request_save();
+    run_until(controller, fake, |controller, _| {
+        controller.status() == WorldSaveStatus::Saved
+    });
+}
+
+fn mob_at(position: [f32; 3]) -> DormantMobRecord {
+    DormantMobRecord {
+        species_id: 0,
+        position: Vec3::from_array(position),
+        yaw_radians: 0.0,
+        vitals: MobVitals::default(),
+        dynamic_components: Vec::new(),
+    }
+}
+
+const HOME: ChunkCoordinate = [8, 8, 8];
+const AWAY: ChunkCoordinate = [72, 8, 8];
+const FAR_AWAY: ChunkCoordinate = [136, 8, 8];
+
+#[test]
+fn save_regions_edit_leave_return_save_and_reopen_keeps_everything() {
+    let world = TemporaryWorld::create();
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    fake.edit([1, 1, 1], 7, 2);
+    fake.records.mobs.push(mob_at([40.0, 40.0, 40.0]));
+    fake.structures.push(SpawnedStructure {
+        definition_index: 0,
+        anchor: [33, 34, 35],
+        rotation_yaw: 1,
+        instance_seed: 9,
+    });
+
+    travel(&mut session.controller, &mut fake, AWAY);
+    assert_eq!(fake.store.voxel_count(), 0);
+    assert!(fake.records.mobs.is_empty() && fake.structures.is_empty());
+    assert!(region_files(&world.path).is_empty());
+
+    travel(&mut session.controller, &mut fake, HOME);
+    assert_eq!(fake.block([1, 1, 1], 7), Some(2));
+    assert_eq!(fake.records.mobs.len(), 1);
+    assert_eq!(fake.structures.len(), 1);
+    fake.edit([1, 1, 1], 8, 1);
+
+    travel(&mut session.controller, &mut fake, AWAY);
+    fake.edit([72, 8, 8], 3, 1);
+    save_fake(&mut session.controller, &mut fake);
+    assert!(session.controller.residency.catalog().detached().is_empty());
+    travel(&mut session.controller, &mut fake, FAR_AWAY);
+    save_fake(&mut session.controller, &mut fake);
+    drop(session);
+
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    assert_eq!(fake.store.voxel_count(), 2);
+    assert_eq!(fake.block([1, 1, 1], 7), Some(2));
+    assert_eq!(fake.block([1, 1, 1], 8), Some(1));
+    assert_eq!(fake.records.mobs.len(), 1);
+    assert_eq!(fake.structures.len(), 1);
+    travel(&mut session.controller, &mut fake, AWAY);
+    assert_eq!(fake.store.voxel_count(), 1);
+    assert_eq!(fake.block([72, 8, 8], 3), Some(1));
+}
+
+#[test]
+fn save_regions_far_from_the_player_are_neither_loaded_nor_rewritten() {
+    let world = TemporaryWorld::create();
+    let mut manifest = WorldManifest::new("teste", 4321, 0);
+    manifest.palettes.blocks.index_of_or_insert("core:stone");
+    let regions = (0..200)
+        .map(|region_x| {
+            let mut data = RegionData::default();
+            data.voxel_edits.insert(
+                [region_x * 16, 0, 0],
+                vec![SavedVoxelEdit {
+                    voxel_index: 5,
+                    block: 0,
+                }],
+            );
+            ([region_x, 0, 0], data)
+        })
+        .collect();
+    world.commit(manifest, &regions);
+    let mut before = region_files(&world.path);
+    before.sort();
+
+    let mut session = world.session(&full_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    assert_eq!(fake.store.voxel_count(), 1);
+    save_fake(&mut session.controller, &mut fake);
+    travel(&mut session.controller, &mut fake, AWAY);
+    assert_eq!(fake.store.voxel_count(), 1);
+    assert!(session.controller.residency.catalog().detached().is_empty());
+    save_fake(&mut session.controller, &mut fake);
+    drop(session);
+
+    let mut after = region_files(&world.path);
+    after.sort();
+    assert_eq!(after, before);
+    for (&region, data) in &regions {
+        assert_eq!(&world.region(region), data);
+    }
+}
+
+#[test]
+fn save_regions_receive_changes_made_while_they_are_absent() {
+    let world = TemporaryWorld::create();
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    fake.edit([1, 1, 1], 7, 2);
+    fake.edit([1, 1, 1], 8, 2);
+    travel(&mut session.controller, &mut fake, AWAY);
+    fake.edit([1, 1, 1], 8, 1);
+    save_fake(&mut session.controller, &mut fake);
+    drop(session);
+
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    assert_eq!(fake.block([1, 1, 1], 7), Some(2));
+    assert_eq!(fake.block([1, 1, 1], 8), Some(1));
+}
+
+#[test]
+fn save_regions_with_a_wandering_mob_are_loaded_before_the_save() {
+    let world = TemporaryWorld::create();
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    fake.records.mobs.push(mob_at([40.0, 40.0, 40.0]));
+    travel(&mut session.controller, &mut fake, AWAY);
+    save_fake(&mut session.controller, &mut fake);
+
+    fake.records.mobs.push(mob_at([50.0, 40.0, 40.0]));
+    fake.mob_regions.insert([0, 0, 0]);
+    save_fake(&mut session.controller, &mut fake);
+    fake.mob_regions.clear();
+    travel(&mut session.controller, &mut fake, FAR_AWAY);
+    save_fake(&mut session.controller, &mut fake);
+    save_fake(&mut session.controller, &mut fake);
+    drop(session);
+    assert_eq!(world.open(&living_names()).records.mobs.len(), 2);
+}
+
+#[test]
+fn save_regions_that_cannot_be_read_keep_their_file() {
+    let world = TemporaryWorld::create();
+    let mut session = world.session(&full_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    fake.edit([1, 1, 1], 7, 2);
+    save_fake(&mut session.controller, &mut fake);
+    travel(&mut session.controller, &mut fake, AWAY);
+    let file = region_files(&world.path).pop().unwrap();
+    let valid_bytes = fs::read(&file).unwrap();
+    fs::write(&file, b"ilegivel").unwrap();
+
+    fake.camera_chunk = HOME;
+    run_until(&mut session.controller, &mut fake, |controller, _| {
+        controller.status() == WorldSaveStatus::RegionUnreadable
+    });
+    assert!(!fake.open_regions.contains(&[0, 0, 0]));
+    fake.edit([1, 1, 1], 9, 1);
+    session
+        .controller
+        .save_on_exit_with_owners(Instant::now(), &mut fake)
+        .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"ilegivel");
+    fs::write(&file, &valid_bytes).unwrap();
+    drop(session);
+
+    let mut session = world.session(&full_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    assert_eq!(fake.block([1, 1, 1], 7), Some(2));
+}
+
+#[test]
+fn save_regions_emptied_while_away_lose_their_file() {
+    let world = TemporaryWorld::create();
+    let mut session = world.session(&living_names());
+    let mut fake = FakeWorld::new();
+    travel(&mut session.controller, &mut fake, HOME);
+    fake.records.mobs.push(mob_at([40.0, 40.0, 40.0]));
+    save_fake(&mut session.controller, &mut fake);
+    fake.records.mobs.clear();
+    travel(&mut session.controller, &mut fake, AWAY);
+    travel(&mut session.controller, &mut fake, HOME);
+    assert!(fake.records.mobs.is_empty());
+    travel(&mut session.controller, &mut fake, AWAY);
+    session
+        .controller
+        .save_on_exit_with_owners(Instant::now(), &mut fake)
+        .unwrap();
+    drop(session);
+    let opened = SaveDirectory::open(&world.path).unwrap();
+    assert!(opened.session.regions().is_empty());
 }

@@ -8,13 +8,14 @@ use std::time::Instant;
 use ash::vk;
 use parking_lot::{Condvar, Mutex, RwLock};
 use tracing::info;
+use vox_save::region_of_chunk;
 use vox_vpack::worldgen_column_topographic_cpu;
 
 use crate::config::{Config, MAX_FRAMES_IN_FLIGHT};
 use crate::physics::{BlockPhysicsTables, PhysicsRayHit, physics_raycast_with_mirror};
 use crate::voxel_assets::VoxelAssets;
-use crate::voxel_edit::EditManager;
-use crate::voxel_fluid_worker::{FluidCapture, FluidRestore};
+use crate::voxel_edit::{EditManager, voxel_chunk_and_index};
+use crate::voxel_fluid_worker::FluidCapture;
 use crate::voxel_gpu::VoxelGpu;
 use crate::voxel_hydrology::{HYDRO_TILE_TEXELS, HydroTileSample, HydrologyTableSlot};
 use crate::voxel_hydrology_stream::{GeneratedTerrain, HydrologyStream, spawn_hydrology_stream};
@@ -32,7 +33,8 @@ use crate::voxel_vegetation_gpu::VegetationDispatcher;
 use crate::voxel_worker::worker_thread_process;
 use crate::vulkan::GpuContext;
 use crate::world_edits::WorldEditStore;
-use crate::world_save::{InitialEdits, VoxelCapture};
+use crate::world_regions::{RegionCommand, RegionCoordinate, RegionGate, STRUCTURE_REACH_CHUNKS};
+use crate::world_save::VoxelCapture;
 
 pub const STREAMING_SLICE_BUDGET_MS: f64 = 6.0;
 pub const STREAMING_TICK_INTERVAL: usize = 64;
@@ -173,6 +175,20 @@ pub struct RetiringSlot {
     pub release_coarse_value: Option<u64>,
 }
 
+impl WorldLifecycleEvent {
+    fn chunk_coordinate(&self) -> ChunkCoordinate {
+        match *self {
+            Self::StructureSpawned { instance } | Self::StructureUnloaded { instance } => {
+                voxel_chunk_and_index(instance.anchor).0
+            }
+            Self::StructureVoxelBroken { world_voxel, .. }
+            | Self::StructureVoxelReplaced { world_voxel, .. }
+            | Self::VoxelEdited { world_voxel, .. } => voxel_chunk_and_index(world_voxel).0,
+            Self::ChunkLoaded { coordinate } | Self::ChunkUnloaded { coordinate } => coordinate,
+        }
+    }
+}
+
 impl RetiringSlot {
     pub(crate) fn is_released(&self, completed_graphics: u64, completed_coarse: u64) -> bool {
         self.release_frame_value <= completed_graphics
@@ -284,7 +300,8 @@ pub(crate) struct VoxelEngineShared {
     pub(crate) solid_table: Arc<Vec<bool>>,
     pub(crate) physics_chunk_requests: Mutex<Vec<ChunkCoordinate>>,
     pub(crate) lifecycle_events: Mutex<VecDeque<WorldLifecycleEvent>>,
-    pub(crate) capture_requests: Mutex<Vec<mpsc::Sender<VoxelCapture>>>,
+    pub(crate) region_commands: Mutex<Vec<RegionCommand>>,
+    pub(crate) quiet_regions: Mutex<Vec<RegionCoordinate>>,
     pub(crate) last_generate_us_bits: AtomicU64,
     pub(crate) last_pack_us_bits: AtomicU64,
     #[cfg(debug_assertions)]
@@ -330,6 +347,7 @@ pub(crate) struct WorkerState {
     pub(crate) consumed_publish_bump: u64,
     pub(crate) coarse_lod: CoarseLodManager,
     pub(crate) world_edits: WorldEditStore,
+    pub(crate) region_gate: RegionGate,
     pub(crate) vegetation: Option<VegetationManager>,
     pub(crate) hydrology: Option<WorkerHydrology>,
 }
@@ -345,6 +363,7 @@ pub struct VoxelEngine {
     hydrology_worker: Option<JoinHandle<()>>,
     gpu_ring_publish_id: [u64; MAX_FRAMES_IN_FLIGHT as usize],
     frames_in_flight: u32,
+    region_load_radius: i32,
 }
 
 impl VoxelEngine {
@@ -362,7 +381,7 @@ impl VoxelEngine {
         voxel_gpu: &VoxelGpu,
         config: &Config,
         assets: &VoxelAssets,
-        initial_edits: InitialEdits,
+        has_saved_world: bool,
     ) -> Self {
         let visible_capacity = config.visible_capacity as usize;
         let coarse_visible_capacity = config.coarse_visible_capacity as usize;
@@ -395,29 +414,6 @@ impl VoxelEngine {
             );
         }
 
-        multiblock_registry.restore_spawned_structures(&initial_edits.spawned_structures);
-        let fluid_restore = FluidRestore {
-            chunks: initial_edits.fluids,
-            edited_solids: initial_edits
-                .store
-                .snapshot()
-                .into_iter()
-                .map(|(coordinate, edits)| {
-                    let solids = edits
-                        .iter()
-                        .map(|(voxel_index, block_id)| {
-                            let is_solid = solid_table
-                                .get(usize::from(block_id))
-                                .copied()
-                                .unwrap_or(false);
-                            (voxel_index, is_solid)
-                        })
-                        .collect();
-                    (coordinate, solids)
-                })
-                .collect(),
-        };
-
         let shared = Arc::new(VoxelEngineShared {
             requested_camera_packed: AtomicU64::new(pack_chunk_coordinate([
                 i16::MAX as i32,
@@ -440,7 +436,8 @@ impl VoxelEngine {
             solid_table,
             physics_chunk_requests: Mutex::new(Vec::new()),
             lifecycle_events: Mutex::new(VecDeque::new()),
-            capture_requests: Mutex::new(Vec::new()),
+            region_commands: Mutex::new(Vec::new()),
+            quiet_regions: Mutex::new(Vec::new()),
             last_generate_us_bits: AtomicU64::new(0),
             last_pack_us_bits: AtomicU64::new(0),
             #[cfg(debug_assertions)]
@@ -560,7 +557,8 @@ impl VoxelEngine {
             has_published: false,
             consumed_publish_bump: 0,
             coarse_lod: CoarseLodManager::new(config),
-            world_edits: initial_edits.store,
+            world_edits: WorldEditStore::default(),
+            region_gate: RegionGate::for_saved_world(has_saved_world),
             vegetation,
             hydrology: worker_hydrology,
         };
@@ -588,7 +586,7 @@ impl VoxelEngine {
                 config.fluid_max_dense_pages as usize,
                 config.fluid_active_brick_budget_per_tick,
                 config.fluid_sim_hz,
-                fluid_restore,
+                RegionGate::for_saved_world(has_saved_world),
             ))
         } else {
             None
@@ -613,19 +611,87 @@ impl VoxelEngine {
             hydrology_worker,
             gpu_ring_publish_id: [0; MAX_FRAMES_IN_FLIGHT as usize],
             frames_in_flight: config.frames_in_flight,
+            region_load_radius: (config.lod_radius_coarse_unload as i32)
+                .max(config.full_radius_unload as i32 + STRUCTURE_REACH_CHUNKS)
+                + 1,
         }
     }
 
-    pub(crate) fn request_world_capture(&self) -> mpsc::Receiver<VoxelCapture> {
-        let (sender, receiver) = mpsc::channel();
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| !worker.is_finished())
-        {
-            self.shared.capture_requests.lock().push(sender);
-            worker_wake(&self.shared);
+    pub(crate) fn region_load_radius(&self) -> i32 {
+        self.region_load_radius
+    }
+
+    pub(crate) fn restore_region(
+        &self,
+        region: RegionCoordinate,
+        voxels: VoxelCapture,
+        fluids: FluidCapture,
+    ) {
+        if self.fluid_worker.is_some() {
+            self.shared.fluid_bridge.enqueue_restore_region(
+                region,
+                fluids,
+                voxels.chunks.clone(),
+                Arc::clone(&self.shared.solid_table),
+            );
         }
+        self.enqueue_region_command(RegionCommand::Restore {
+            region,
+            edits: voxels.chunks,
+            spawned_structures: voxels.spawned_structures,
+        });
+    }
+
+    pub(crate) fn close_region(&self, region: RegionCoordinate) {
+        self.forget_quiet_region(region);
+        self.enqueue_region_command(RegionCommand::Close { region });
+    }
+
+    pub(crate) fn reopen_region(&self, region: RegionCoordinate) {
+        self.forget_quiet_region(region);
+        self.enqueue_region_command(RegionCommand::Reopen { region });
+    }
+
+    pub(crate) fn take_quiet_regions(&self) -> Vec<RegionCoordinate> {
+        let mut quiet_regions = self.shared.quiet_regions.lock();
+        if quiet_regions.is_empty() {
+            return Vec::new();
+        }
+        let lifecycle_events = self.shared.lifecycle_events.lock();
+        let has_pending_events = |region: RegionCoordinate| {
+            lifecycle_events
+                .iter()
+                .any(|event| region_of_chunk(event.chunk_coordinate()) == region)
+        };
+        quiet_regions
+            .extract_if(.., |region| !has_pending_events(*region))
+            .collect()
+    }
+
+    pub(crate) fn extract_region_voxels(
+        &self,
+        region: RegionCoordinate,
+    ) -> mpsc::Receiver<VoxelCapture> {
+        let (reply, receiver) = mpsc::channel();
+        self.enqueue_region_command(RegionCommand::Extract { region, reply });
+        receiver
+    }
+
+    pub(crate) fn extract_region_fluids(
+        &self,
+        region: RegionCoordinate,
+    ) -> Option<mpsc::Receiver<FluidCapture>> {
+        let worker = self.fluid_worker.as_ref()?;
+        Some(if worker.is_finished() {
+            mpsc::channel().1
+        } else {
+            self.shared.fluid_bridge.request_region_extraction(region)
+        })
+    }
+
+    pub(crate) fn request_world_capture(&self) -> mpsc::Receiver<VoxelCapture> {
+        let (reply, receiver) = mpsc::channel();
+        self.enqueue_region_command(RegionCommand::Capture { reply });
         receiver
     }
 
@@ -801,6 +867,35 @@ impl VoxelEngine {
         )
     }
 
+    pub fn raycast_with_subvoxels<'a, F>(
+        &self,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+        subvoxel_lookup: F,
+    ) -> PhysicsRayHit
+    where
+        F: Fn(
+            [i32; 3],
+            u32,
+        ) -> Option<(
+            &'a crate::subvoxel_grid::SubvoxelSlotGpu,
+            u8,
+            crate::voxel_types::SubvoxelCollisionMode,
+        )>,
+    {
+        crate::physics::physics_raycast_with_mirror_and_subvoxels(
+            &self.shared.mirror,
+            &self.block_physics_tables,
+            &self.raycast_pending_requests,
+            &self.raycast_pending_count,
+            origin,
+            direction,
+            max_distance,
+            subvoxel_lookup,
+        )
+    }
+
     pub fn pump_physics_chunk_requests(&self) {
         if self.raycast_pending_count.load(Ordering::Acquire) > 0 {
             let mut pending = self.raycast_pending_requests.lock();
@@ -920,6 +1015,24 @@ impl VoxelEngine {
         }
         if let Some(handle) = self.hydrology_worker.take() {
             let _ = handle.join();
+        }
+    }
+
+    fn forget_quiet_region(&self, region: RegionCoordinate) {
+        self.shared
+            .quiet_regions
+            .lock()
+            .retain(|&quiet| quiet != region);
+    }
+
+    fn enqueue_region_command(&self, command: RegionCommand) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            self.shared.region_commands.lock().push(command);
+            worker_wake(&self.shared);
         }
     }
 }

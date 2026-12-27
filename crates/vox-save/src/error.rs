@@ -27,6 +27,10 @@ pub enum SaveError {
     UnsupportedRegionVersion { version: u32 },
     #[error("região corrompida: {reason}.")]
     CorruptRegion { reason: String },
+    #[error(
+        "o mundo usa o bloco de índice {index}, que não existe na paleta. O arquivo está corrompido."
+    )]
+    BlockOutsidePalette { index: u32 },
     #[error("a região '{}' não confere com o manifesto.", path.display())]
     RegionChecksumMismatch { path: PathBuf },
     #[error("dados de região inválidos para gravação: {reason}.")]

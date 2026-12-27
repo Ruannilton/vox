@@ -119,6 +119,7 @@ pub struct VoxelGpu {
     pub mob_indirect_draw: GpuBuffer,
     pub mob_pose_capacity: usize,
     pub mob_render_instance_capacity: usize,
+    pub subvoxel_gpu: crate::subvoxel_pool::SubvoxelGpu,
     pub fluid_gpu: Option<crate::voxel_fluid_gpu::VoxelFluidGpu>,
     pub fluid_render_shader_module: vk::ShaderModule,
     pub fluid_particles_shader_module: vk::ShaderModule,
@@ -185,6 +186,15 @@ pub struct VoxelGpu {
     pub mob_proxy_pipeline: vk::Pipeline,
     pub mob_cull_pipeline: vk::Pipeline,
     pub mob_mesh_pipeline: vk::Pipeline,
+    pub subvoxel_shader_module: vk::ShaderModule,
+    pub subvoxel_cull_reset_pipeline: vk::Pipeline,
+    pub subvoxel_cull_pipeline: vk::Pipeline,
+    pub subvoxel_cull_finalize_pipeline: vk::Pipeline,
+    pub subvoxel_hash_clear_pipeline: vk::Pipeline,
+    pub subvoxel_hash_build_pipeline: vk::Pipeline,
+    pub subvoxel_opaque_outside_pipeline: vk::Pipeline,
+    pub subvoxel_opaque_inside_pipeline: vk::Pipeline,
+    pub subvoxel_translucent_pipeline: vk::Pipeline,
     pub compute_command_pool: vk::CommandPool,
     pub compute_command_buffers: Vec<vk::CommandBuffer>,
     pub coarse_command_pool: vk::CommandPool,
@@ -975,6 +985,7 @@ impl VoxelGpu {
             mob_indirect_draw,
             mob_pose_capacity: MAX_MOB_POSE_BONES,
             mob_render_instance_capacity: MAX_MOB_PROXY_INSTANCES,
+            subvoxel_gpu: crate::subvoxel_pool::SubvoxelGpu::create(gpu, config)?,
             fluid_gpu: if config.fluids_enabled {
                 Some(crate::voxel_fluid_gpu::VoxelFluidGpu::create(
                     gpu,
@@ -1012,6 +1023,15 @@ impl VoxelGpu {
             mob_proxy_pipeline_layout: vk::PipelineLayout::null(),
             mob_render_shader_module: vk::ShaderModule::null(),
             mob_pipeline_layout: vk::PipelineLayout::null(),
+            subvoxel_shader_module: vk::ShaderModule::null(),
+            subvoxel_cull_reset_pipeline: vk::Pipeline::null(),
+            subvoxel_cull_pipeline: vk::Pipeline::null(),
+            subvoxel_cull_finalize_pipeline: vk::Pipeline::null(),
+            subvoxel_hash_clear_pipeline: vk::Pipeline::null(),
+            subvoxel_hash_build_pipeline: vk::Pipeline::null(),
+            subvoxel_opaque_outside_pipeline: vk::Pipeline::null(),
+            subvoxel_opaque_inside_pipeline: vk::Pipeline::null(),
+            subvoxel_translucent_pipeline: vk::Pipeline::null(),
             worldgen_columns_pipeline: vk::Pipeline::null(),
             generation_pipeline: vk::Pipeline::null(),
             worldgen_probe_pipeline: vk::Pipeline::null(),
@@ -1244,6 +1264,14 @@ impl VoxelGpu {
                 &mut self.fluid_finalize_wq_pipeline,
                 &mut self.fluid_build_wq_pipeline,
                 &mut self.mob_mesh_pipeline,
+                &mut self.subvoxel_cull_reset_pipeline,
+                &mut self.subvoxel_cull_pipeline,
+                &mut self.subvoxel_cull_finalize_pipeline,
+                &mut self.subvoxel_hash_clear_pipeline,
+                &mut self.subvoxel_hash_build_pipeline,
+                &mut self.subvoxel_opaque_outside_pipeline,
+                &mut self.subvoxel_opaque_inside_pipeline,
+                &mut self.subvoxel_translucent_pipeline,
                 &mut self.mob_cull_pipeline,
                 &mut self.mob_proxy_pipeline,
                 &mut self.coarse_mesh_p2_pipeline,
@@ -1289,6 +1317,7 @@ impl VoxelGpu {
                 &mut self.fluid_particles_shader_module,
                 &mut self.fluid_render_shader_module,
                 &mut self.mob_render_shader_module,
+                &mut self.subvoxel_shader_module,
                 &mut self.mob_proxy_shader_module,
                 &mut self.light_shader_module,
                 &mut self.lod_shader_module,
@@ -1352,6 +1381,7 @@ impl VoxelGpu {
         if let Some(mut fluid_gpu) = self.fluid_gpu.take() {
             fluid_gpu.destroy(gpu);
         }
+        self.subvoxel_gpu.destroy(gpu);
         self.mob_indirect_draw.destroy(gpu);
         self.mob_visible_meshlets.destroy(gpu);
         self.mob_shadow_discs.destroy(gpu);

@@ -1,4 +1,5 @@
 import common;
+import subvoxel_dda;
 
 static const float INTERSECT_TRIANGLE_EPSILON = 1e-8;
 static const float SHADOW_RAY_MESH_EPSILON    = 1e-3;
@@ -335,7 +336,20 @@ bool trace_occluded_emitter(
                             uint block_id = read_block_identifier_fast(slot, local_voxel);
                             if (block_id != 0u) {
                                 BlockDefinition block_definition = global_block_registry[block_id];
-                                if (block_occludes_light(block_definition)) {
+                                if ((block_definition.flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) != 0u) {
+                                    uint s_slot;
+                                    uint s_rot;
+                                    if (subvoxel_hash_lookup(world_voxel, s_slot, s_rot)) {
+                                        SubvoxelSlotGpu* s_ptr = ((SubvoxelSlotGpu*)subvoxel_globals_ptr().shape_slots_address) + s_slot;
+                                        float s_t = maximum_distance;
+                                        float3 s_normal;
+                                        float3 s_color;
+                                        if (subvoxel_dda_opaque(s_ptr, world_voxel, s_rot, ray_origin, ray_direction,
+                                                                t + SHADOW_RAY_MESH_EPSILON, s_t, s_normal, s_color, true)) {
+                                            return true;
+                                        }
+                                    }
+                                } else if (block_occludes_light(block_definition)) {
                                     MeshTemplate mesh_template = mesh_templates[block_definition.mesh_template_index];
                                     bool shadow_candidate = (mesh_template.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
                                         ((mesh_template.flags & TEMPLATE_FLAG_VMESH) != 0u &&
