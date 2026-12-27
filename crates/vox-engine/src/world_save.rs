@@ -225,6 +225,10 @@ impl WorldSaveController {
         self.status.clone()
     }
 
+    pub fn loaded_regions_for_reload(&mut self) -> Vec<[i32; 3]> {
+        self.residency.keep_loaded_regions()
+    }
+
     pub fn request_save(&mut self) {
         self.manual_requested = true;
     }

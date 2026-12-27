@@ -253,10 +253,8 @@ mod tests {
         clock.restore_elapsed_days(3.9);
         assert!((clock.day_fraction() - 0.9).abs() < 1e-5);
         assert_eq!(clock.day_index(), 3);
-        let config = Config {
-            day_length_minutes: 60,
-            ..Config::default()
-        };
+        let mut config = Config::default();
+        config.day_length_minutes = 60;
         clock.configure(&config, None, false);
         assert!((clock.day_fraction() - 0.9).abs() < 1e-5);
     }
@@ -264,10 +262,8 @@ mod tests {
     #[test]
     fn world_clock_fixed_hour_ignores_ticks() {
         let mut clock = WorldClock::default();
-        let config = Config {
-            fixed_time: Some(0.5),
-            ..Config::default()
-        };
+        let mut config = Config::default();
+        config.fixed_time = Some(0.5);
         clock.configure(&config, None, false);
         clock.synchronize(DAY_TICKS / 3);
         assert_eq!(clock.day_fraction(), 0.5);

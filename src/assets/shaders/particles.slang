@@ -1,7 +1,7 @@
 import common;
+import lib.sky_exposure_common;
 import lib.atmospheric_fog;
 import lib.pbr;
-import lib.sky_exposure_common;
 
 static const uint  PARTICLES_PER_MESH_GROUP   = 32u;
 static const uint  PARTICLE_EFFECT_NONE       = 255u;

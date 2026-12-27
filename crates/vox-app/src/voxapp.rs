@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ash::vk::{self};
 use tracing::{error, info};
+use vox_engine::atmosphere::AtmosphereInput;
 use vox_engine::camera_chunk_tracker::CameraChunkTracker;
 use vox_engine::cli::CliOptions;
 use vox_engine::config::{Config, StreamingPoolSignature};
@@ -355,8 +356,16 @@ impl VoxApp {
             &engine_state.voxel_gpu,
             &new_config,
             &engine_state.voxel_assets,
-            preserved_edits,
+            self.world_save.is_some(),
         );
+        let loaded_regions = self
+            .world_save
+            .as_mut()
+            .map(WorldSaveController::loaded_regions_for_reload)
+            .unwrap_or_default();
+        engine_state
+            .voxel_engine
+            .restore_after_reload(preserved_edits, loaded_regions);
         #[cfg(debug_assertions)]
         if let Some(debug_api) = self.debug_api.as_ref() {
             debug_api.replace_world_port(engine_state.voxel_engine.debug_port());
