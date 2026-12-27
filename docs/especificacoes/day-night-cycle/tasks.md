@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/day-night-cycle`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `DNC-01`
+- **Próximo passo**: `DNC-01`
 - **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
 
 ## Regras de Execução
