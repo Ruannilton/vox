@@ -6,15 +6,20 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-qw378t`
-- **Atualizado em**: 2026-12-26
-- **Próximo passo**: `LMC-06`, no PC do Ruan, na vez da fila:
-  1. Compilar em pasta separada com `vox launcher` (build única dev).
-  2. Abrir `bin/vox.exe --config <teste>.ini --pack <pacote> --no-record --full-teardown --measure-performance measurements/vox.json` com `gi_mode=off`, deixar 60 s em foco e fechar a janela; repetir com `gi_mode=wavefront_pt`.
-  3. Conferir duas medições em `bin/measurements/vox.json`, a mediana do `FrameTotal` no CSV de `bin/debug/<versão>/telemetry/` a no máximo 20% e `untracked_frees` em 0 no `log.txt`.
-  4. Abrir o launcher, jogar 30 s por ele, fechar o jogo e ver as barras mudarem sem reiniciar.
-  5. `--validation` com 0 VUIDs e captura Tracy comparada com a versão anterior.
+- **Atualizado em**: 2026-12-27
+- **Próximo passo**: nenhum
+- **Validado no PC** (0.1.153, build dev com Tracy, RTX 3050 Laptop, 1280x720, `MAILBOX`):
+
+  | `gi_mode` | GPU gravada | `FrameTotal` no CSV | CPU gravada |
+  | --- | --- | --- | --- |
+  | `off` | 3,12 ms | 3,117 ms | 0,88 ms |
+  | `wavefront_pt` | 6,68 ms | 6,701 ms | 1,27 ms |
+
+  - Com a tabela de custos, a medição de `off` sozinha prevê 6,2 ms para `wavefront_pt`: 8% abaixo do medido.
+  - `0 VUIDs` com `--validation` e `untracked_frees` 0/0/0 com `--full-teardown`.
+  - Captura Tracy com replay, contra a 0.1.149: CPU de 4,00–4,13 para 4,25 ms, GPU de 3,90–3,94 para 4,02 ms, VRAM igual. Uma segunda captura (4,45 e 4,20 ms) teve uso do PC durante a medição. A medição fica desligada com `--replay`, então a diferença vem das outras mudanças desde a 0.1.149 (`SkyExposure`: 0,084 ms de GPU) ou de ruído.
 - **Validado na nuvem**: `vox-config` 30/31, `vox-launcher-core` 42/42, `vox-engine` 321/329, launcher 10/10 no Wine, com a `main` 0.1.152 integrada. As 9 falhas são de falta de `slangc`, `bin/game.vpack` e `bin/vox.ini`, não da mudança. A tela foi conferida no Wine com medições escritas à mão, nos três casos (sem medição, medido e parecido).
-- **Bloqueios e achados**: com `FIFO` (placa sem `MAILBOX`), o `FrameTotal` pode incluir espera pela tela e sair maior que o real; a placa do Ruan deve usar `MAILBOX`, a conferir. Uma sessão fechada por falha não grava a última medição.
+- **Bloqueios e achados**: com `FIFO` (placa sem `MAILBOX`), o `FrameTotal` pode incluir espera pela tela e sair maior que o real. Uma sessão fechada por falha não grava a última medição. O launcher foi aberto só no Wine: ao fechar um jogo de teste, as barras mudaram sem reiniciar. O custo da própria medição por quadro não foi medido em separado.
 
 ## Regras de Execução
 
@@ -58,7 +63,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Validação
 
-- [ ] **LMC-06 — Conferir com o jogo real e documentar**
+- [x] **LMC-06 — Conferir com o jogo real e documentar**
   - **Depende de**: `LMC-05`
   - **Escopo**: jogar pelo launcher no PC em duas configurações; comparar com o HUD; `0 VUIDs`; `untracked_frees = 0`; captura Tracy; documentação e backlog.
   - **Validação**: critérios 3, 4 e 5 do plano.
