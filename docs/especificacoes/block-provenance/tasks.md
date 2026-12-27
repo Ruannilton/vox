@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/terrain-adaptation-block-provenance` (as duas features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `BPR-01`
+- **Próximo passo**: `BPR-01` (registrar blocos do jogador em `block_provenance.rs`)
 - **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
 
 ## Regras de Execução

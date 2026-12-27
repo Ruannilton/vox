@@ -4,10 +4,10 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/terrain-adaptation-block-provenance` (as duas features na mesma branch, a pedido do Ruan)
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `TAD-01`
+- **Próximo passo**: `TAD-01` (simular o ajuste do relevo em `tools/sim/terrain_fit_sim.py`)
 - **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
 
 ## Regras de Execução

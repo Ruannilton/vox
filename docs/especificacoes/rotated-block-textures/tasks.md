@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: livre
-- **Branch**: —
+- **Responsável**: Antigravity
+- **Branch**: `antigravity/rotated-block-textures`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: revisão do plano pelo Ruan; depois, `RBT-01`
-- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
+- **Próximo passo**: `RBT-01`
+- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; implementação iniciada.
 
 ## Regras de Execução
 
