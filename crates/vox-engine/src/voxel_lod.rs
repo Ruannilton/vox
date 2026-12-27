@@ -78,6 +78,12 @@ struct CoarseTransition {
     to_coarse: bool,
 }
 
+#[derive(Clone, Copy)]
+struct CoarseCachedEntry {
+    coordinate: ChunkCoordinate,
+    storage_slot_index: u32,
+}
+
 pub(crate) struct CoarseLodManager {
     config: Config,
     records: HashMap<ChunkCoordinate, CoarseChunkRecord>,
@@ -109,12 +115,13 @@ pub(crate) struct CoarseLodManager {
     last_now_ms: u32,
     last_camera: ChunkCoordinate,
     last_camera_initialized: bool,
-    cached_coordinates: Vec<ChunkCoordinate>,
+    cached_entries: Vec<CoarseCachedEntry>,
     cached_index: HashMap<ChunkCoordinate, usize>,
     visible_cache: Vec<VisibleCoarseChunk>,
     visible_cache_coordinates: Vec<ChunkCoordinate>,
     visible_cache_index: HashMap<ChunkCoordinate, usize>,
     visible_cache_dirty: HashSet<ChunkCoordinate>,
+    border_faces_dirty: HashSet<ChunkCoordinate>,
     visible_cache_camera: ChunkCoordinate,
     visible_cache_initialized: bool,
     full_chunks_changed: bool,
@@ -163,12 +170,13 @@ impl CoarseLodManager {
             last_now_ms: 0,
             last_camera: [0, 0, 0],
             last_camera_initialized: false,
-            cached_coordinates: Vec::new(),
+            cached_entries: Vec::new(),
             cached_index: HashMap::new(),
             visible_cache: Vec::new(),
             visible_cache_coordinates: Vec::new(),
             visible_cache_index: HashMap::new(),
             visible_cache_dirty: HashSet::new(),
+            border_faces_dirty: HashSet::new(),
             visible_cache_camera: [0, 0, 0],
             visible_cache_initialized: false,
             full_chunks_changed: false,
@@ -204,6 +212,12 @@ impl CoarseLodManager {
         self.update_transitions(active_chunks, camera_chunk);
         self.full_chunks_changed = false;
         self.report();
+    }
+
+    fn is_always_coarse(&self, coordinate: ChunkCoordinate, distance_squared: i64) -> bool {
+        let sticky_limit = (self.config.full_radius_vision as i64) + 2;
+        distance_squared > sticky_limit * sticky_limit
+            && !self.transitions.contains_key(&coordinate)
     }
 
     fn is_coarse_level(&mut self, coordinate: ChunkCoordinate, distance_squared: i64) -> bool {
@@ -324,14 +338,28 @@ impl CoarseLodManager {
             self.visible_cache_coordinates.clear();
             self.visible_cache_index.clear();
             self.visible_cache_dirty.clear();
+            self.border_faces_dirty.clear();
+            self.visible_cache_initialized = false;
 
-            for coordinate in self.cached_coordinates.clone() {
+            for cached in self.cached_entries.clone() {
+                let coordinate = cached.coordinate;
+                let distance_squared = calculate_squared_distance(camera_chunk, coordinate);
+                if distance_squared > coarse_radius_squared {
+                    continue;
+                }
+                if self.is_always_coarse(coordinate, distance_squared) {
+                    self.visible_append(coordinate, cached.storage_slot_index, 0, 0);
+                    continue;
+                }
                 self.visible_sync_entry(
                     coordinate,
                     active_chunks,
                     camera_chunk,
                     coarse_radius_squared,
                 );
+            }
+            for index in 0..self.visible_cache.len() {
+                self.expose_faces_toward_full_chunks(index, camera_chunk);
             }
             self.visible_cache_camera = camera_chunk;
             self.visible_cache_initialized = true;
@@ -358,8 +386,14 @@ impl CoarseLodManager {
                     coarse_radius_squared,
                 );
             }
+            let border_coordinates: Vec<ChunkCoordinate> =
+                self.border_faces_dirty.drain().collect();
+            for coordinate in border_coordinates {
+                if let Some(&index) = self.visible_cache_index.get(&coordinate) {
+                    self.expose_faces_toward_full_chunks(index, camera_chunk);
+                }
+            }
         }
-        self.expose_faces_toward_full_chunks(camera_chunk);
 
         let count = self.visible_cache.len().min(destination.len());
         if count > 0 {
@@ -552,7 +586,7 @@ impl CoarseLodManager {
                                 record.pending_generation = 0;
                                 record.state = CoarseChunkState::Cached;
                                 self.records.insert(task.coordinate, record);
-                                self.cached_add(task.coordinate);
+                                self.cached_add(task.coordinate, task.storage_slot_index);
                                 self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
                                 self.visible_mark_dirty_with_neighbors(task.coordinate);
                                 self.world_revision += 1;
@@ -573,7 +607,7 @@ impl CoarseLodManager {
                                 record.state = CoarseChunkState::Cached;
                                 record.revision = task.revision;
                                 self.records.insert(task.coordinate, record);
-                                self.cached_add(task.coordinate);
+                                self.cached_add(task.coordinate, task.storage_slot_index);
                                 self.link_slot_neighbors(task.coordinate, task.storage_slot_index);
                                 self.visible_mark_dirty_with_neighbors(task.coordinate);
                                 self.world_revision += 1;
@@ -1265,7 +1299,7 @@ impl CoarseLodManager {
     }
 
     fn report(&mut self) {
-        let cached = self.cached_coordinates.len();
+        let cached = self.cached_entries.len();
         let priority_pending = self
             .priority_tasks
             .len()
@@ -1370,22 +1404,26 @@ impl CoarseLodManager {
         }
     }
 
-    fn cached_add(&mut self, coordinate: ChunkCoordinate) {
-        if self.cached_index.contains_key(&coordinate) {
+    fn cached_add(&mut self, coordinate: ChunkCoordinate, storage_slot_index: u32) {
+        if let Some(&index) = self.cached_index.get(&coordinate) {
+            self.cached_entries[index].storage_slot_index = storage_slot_index;
             return;
         }
         self.cached_index
-            .insert(coordinate, self.cached_coordinates.len());
-        self.cached_coordinates.push(coordinate);
+            .insert(coordinate, self.cached_entries.len());
+        self.cached_entries.push(CoarseCachedEntry {
+            coordinate,
+            storage_slot_index,
+        });
     }
 
     fn cached_remove(&mut self, coordinate: ChunkCoordinate) {
         let Some(index) = self.cached_index.remove(&coordinate) else {
             return;
         };
-        self.cached_coordinates.swap_remove(index);
-        if let Some(&moved_coordinate) = self.cached_coordinates.get(index) {
-            self.cached_index.insert(moved_coordinate, index);
+        self.cached_entries.swap_remove(index);
+        if let Some(moved_entry) = self.cached_entries.get(index) {
+            self.cached_index.insert(moved_entry.coordinate, index);
         }
     }
 
@@ -1414,10 +1452,28 @@ impl CoarseLodManager {
         }
     }
 
+    fn mark_border_faces_dirty(&mut self, coordinate: ChunkCoordinate, includes_neighbors: bool) {
+        if !self.visible_cache_initialized {
+            return;
+        }
+        self.border_faces_dirty.insert(coordinate);
+        if !includes_neighbors {
+            return;
+        }
+        for offset in NEIGHBOR_OFFSETS {
+            self.border_faces_dirty.insert([
+                coordinate[0] + offset[0],
+                coordinate[1] + offset[1],
+                coordinate[2] + offset[2],
+            ]);
+        }
+    }
+
     fn visible_remove(&mut self, coordinate: ChunkCoordinate) {
         let Some(index) = self.visible_cache_index.remove(&coordinate) else {
             return;
         };
+        self.mark_border_faces_dirty(coordinate, true);
         let moved_entry = self.visible_cache.pop().unwrap();
         let moved_coordinate = self.visible_cache_coordinates.pop().unwrap();
         if index < self.visible_cache.len() {
@@ -1453,24 +1509,48 @@ impl CoarseLodManager {
             self.visible_remove(coordinate);
             return;
         };
-        let entry = VisibleCoarseChunk {
+        if let Some(&existing_index) = self.visible_cache_index.get(&coordinate) {
+            let previous_mode = self.visible_cache[existing_index].transition_flags;
+            self.visible_cache[existing_index] =
+                self.visible_entry(coordinate, record.storage_slot_index, mode, weight);
+            self.mark_border_faces_dirty(coordinate, (previous_mode == 0) != (mode == 0));
+        } else {
+            self.mark_border_faces_dirty(coordinate, true);
+            self.visible_append(coordinate, record.storage_slot_index, mode, weight);
+        }
+    }
+
+    fn visible_append(
+        &mut self,
+        coordinate: ChunkCoordinate,
+        storage_slot_index: u32,
+        mode: u32,
+        weight: u32,
+    ) {
+        let entry = self.visible_entry(coordinate, storage_slot_index, mode, weight);
+        self.visible_cache_index
+            .insert(coordinate, self.visible_cache.len());
+        self.visible_cache.push(entry);
+        self.visible_cache_coordinates.push(coordinate);
+    }
+
+    fn visible_entry(
+        &self,
+        coordinate: ChunkCoordinate,
+        storage_slot_index: u32,
+        mode: u32,
+        weight: u32,
+    ) -> VisibleCoarseChunk {
+        VisibleCoarseChunk {
             chunk_world_origin: [
                 coordinate[0] * CHUNK_SIZE,
                 coordinate[1] * CHUNK_SIZE,
                 coordinate[2] * CHUNK_SIZE,
             ],
-            storage_slot_index: record.storage_slot_index,
-            neighbor_slots: self.slot_neighbors[record.storage_slot_index as usize],
+            storage_slot_index,
+            neighbor_slots: self.slot_neighbors[storage_slot_index as usize],
             transition_flags: mode,
             transition_param: weight,
-        };
-        if let Some(&existing_index) = self.visible_cache_index.get(&coordinate) {
-            self.visible_cache[existing_index] = entry;
-        } else {
-            let index = self.visible_cache.len();
-            self.visible_cache_index.insert(coordinate, index);
-            self.visible_cache.push(entry);
-            self.visible_cache_coordinates.push(coordinate);
         }
     }
 
@@ -1481,6 +1561,9 @@ impl CoarseLodManager {
         active_chunks: &HashMap<ChunkCoordinate, ChunkRecord>,
         distance_squared: i64,
     ) -> Option<(u32, u32)> {
+        if self.is_always_coarse(coordinate, distance_squared) {
+            return Some((0, 0));
+        }
         let is_coarse = self.is_coarse_level(coordinate, distance_squared);
         if !full_chunk_covers(active_chunks, coordinate) {
             self.hold_coarse_until_full_is_ready(coordinate, distance_squared);
@@ -1517,32 +1600,32 @@ impl CoarseLodManager {
         }
     }
 
-    fn expose_faces_toward_full_chunks(&mut self, camera_chunk: ChunkCoordinate) {
+    fn expose_faces_toward_full_chunks(&mut self, index: usize, camera_chunk: ChunkCoordinate) {
         let border_radius = (self.config.full_radius_vision as i64) + 3;
-        for index in 0..self.visible_cache.len() {
-            let coordinate = self.visible_cache_coordinates[index];
-            if calculate_squared_distance(camera_chunk, coordinate) > border_radius * border_radius
-            {
+        let coordinate = self.visible_cache_coordinates[index];
+        if calculate_squared_distance(camera_chunk, coordinate) > border_radius * border_radius {
+            return;
+        }
+        let slot_index = self.visible_cache[index].storage_slot_index;
+        let mut neighbor_slots = self.slot_neighbors[slot_index as usize];
+        for (neighbor_slot, offset) in neighbor_slots.iter_mut().zip(NEIGHBOR_OFFSETS) {
+            if *neighbor_slot == NEIGHBOR_SLOT_INVALID {
                 continue;
             }
-            let slot_index = self.visible_cache[index].storage_slot_index;
-            let mut neighbor_slots = self.slot_neighbors[slot_index as usize];
-            for (neighbor_slot, offset) in neighbor_slots.iter_mut().zip(NEIGHBOR_OFFSETS) {
-                let neighbor = [
-                    coordinate[0] + offset[0],
-                    coordinate[1] + offset[1],
-                    coordinate[2] + offset[2],
-                ];
-                let is_neighbor_only_coarse = self
-                    .visible_cache_index
-                    .get(&neighbor)
-                    .is_some_and(|&neighbor| self.visible_cache[neighbor].transition_flags == 0);
-                if !is_neighbor_only_coarse {
-                    *neighbor_slot = NEIGHBOR_SLOT_INVALID;
-                }
+            let neighbor = [
+                coordinate[0] + offset[0],
+                coordinate[1] + offset[1],
+                coordinate[2] + offset[2],
+            ];
+            let is_neighbor_only_coarse = self
+                .visible_cache_index
+                .get(&neighbor)
+                .is_some_and(|&neighbor| self.visible_cache[neighbor].transition_flags == 0);
+            if !is_neighbor_only_coarse {
+                *neighbor_slot = NEIGHBOR_SLOT_INVALID;
             }
-            self.visible_cache[index].neighbor_slots = neighbor_slots;
         }
+        self.visible_cache[index].neighbor_slots = neighbor_slots;
     }
 
     fn link_slot_neighbors(&mut self, coordinate: ChunkCoordinate, slot_index: u32) {
@@ -1667,7 +1750,7 @@ mod tests {
                 pending_generation: 0,
             },
         );
-        manager.cached_add(coordinate);
+        manager.cached_add(coordinate, slot_index);
         manager.link_slot_neighbors(coordinate, slot_index);
     }
 
@@ -1803,7 +1886,7 @@ mod tests {
     #[test]
     fn coarse_keeps_the_previous_mesh_while_regenerating_without_full_chunk() {
         let camera = [0, 0, 0];
-        let coordinate = [12, 0, 0];
+        let coordinate = [9, 0, 0];
         let mut manager = CoarseLodManager::new(&derived_config());
         insert_cached(&mut manager, coordinate, 0, true);
         assert_eq!(
@@ -1814,7 +1897,7 @@ mod tests {
         let active_chunks = HashMap::from([(coordinate, full_record(ChunkState::Renderable))]);
         manager.full_chunk_changed(coordinate);
         assert!(published(&mut manager, &active_chunks, camera).is_empty());
-        assert_eq!(manager.full_draw_transition(coordinate, 144), Some((0, 0)));
+        assert_eq!(manager.full_draw_transition(coordinate, 81), Some((0, 0)));
     }
 
     #[test]
@@ -1834,6 +1917,77 @@ mod tests {
         };
         assert_eq!(neighbors_of(8)[..2], [2, NEIGHBOR_SLOT_INVALID]);
         assert_eq!(neighbors_of(9)[..2], [3, 1]);
+    }
+
+    #[test]
+    fn border_faces_updated_incrementally_match_a_full_rebuild() {
+        let camera = [0, 0, 0];
+        let mut manager = CoarseLodManager::new(&derived_config());
+        let mut coordinates = Vec::new();
+        for chunk_x in -13..=13 {
+            for chunk_z in -13..=13 {
+                for chunk_y in -1..=1 {
+                    coordinates.push([chunk_x, chunk_y, chunk_z]);
+                }
+            }
+        }
+        for (slot_index, &coordinate) in coordinates.iter().enumerate() {
+            insert_cached(&mut manager, coordinate, slot_index as u32, false);
+        }
+        let mut active_chunks = HashMap::new();
+        published(&mut manager, &active_chunks, camera);
+        let snapshot = |manager: &CoarseLodManager| {
+            let mut entries: Vec<_> = manager
+                .visible_cache_coordinates
+                .iter()
+                .zip(&manager.visible_cache)
+                .map(|(&coordinate, entry)| (coordinate, entry.neighbor_slots))
+                .collect();
+            entries.sort_unstable();
+            entries
+        };
+        let mut seed = 86u32;
+        let mut exposed_faces = 0;
+        for step in 0..60 {
+            for _ in 0..40 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let coordinate = coordinates[(seed >> 8) as usize % coordinates.len()];
+                match seed >> 30 {
+                    0 => {
+                        active_chunks.remove(&coordinate);
+                    }
+                    1 | 2 => {
+                        active_chunks.insert(coordinate, full_record(ChunkState::Renderable));
+                    }
+                    _ => {
+                        manager.transitions.insert(
+                            coordinate,
+                            CoarseTransition {
+                                start_ms: 0,
+                                to_coarse: seed & 1 == 0,
+                            },
+                        );
+                    }
+                }
+                manager.full_chunk_changed(coordinate);
+            }
+            if step % 5 == 0 {
+                for coordinate in manager.transitions.keys().copied().collect::<Vec<_>>() {
+                    manager.cancel_transition(coordinate);
+                }
+            }
+            published(&mut manager, &active_chunks, camera);
+            let incremental = snapshot(&manager);
+            exposed_faces += incremental
+                .iter()
+                .flat_map(|(_, neighbors)| neighbors)
+                .filter(|&&neighbor| neighbor == NEIGHBOR_SLOT_INVALID)
+                .count();
+            manager.invalidate_visible_cache();
+            published(&mut manager, &active_chunks, camera);
+            assert_eq!(incremental, snapshot(&manager), "passo {step}");
+        }
+        assert!(exposed_faces > 0);
     }
 
     #[test]
