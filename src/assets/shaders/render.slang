@@ -869,7 +869,9 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
                     light_globals.sky_horizon.rgb,
                     light_globals.sky_zenith.rgb,
                     normal.y * 0.5 + 0.5) * 0.45;
-                float ao_sc = (!is_dynamic_entity_guide(block_id) && (light_globals.counts.z & RENDER_FLAG_VOXEL_AO) != 0u)
+                float ao_sc = (!is_dynamic_entity_guide(block_id)
+                        && (global_block_registry[block_id & 0x7FFFFFFFu].flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) == 0u
+                        && (light_globals.counts.z & RENDER_FLAG_VOXEL_AO) != 0u)
                     ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
                     : 1.0;
                 float3 chosen_gi = (sc_sample.a > 0.0) ? sc_sample.rgb : sky_ambient;

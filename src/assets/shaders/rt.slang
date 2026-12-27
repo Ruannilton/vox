@@ -1,5 +1,6 @@
 import common;
 import lighting;
+import lib.subvoxel_dda;
 
 struct RayHit {
     int3   voxel;
@@ -145,7 +146,28 @@ RayHit trace_ray(float3 ray_origin, float3 ray_direction_in, float t_max, int3 i
                             uint block_id = read_block_identifier_fast(slot, local);
                             if (block_id != 0u) {
                                 BlockDefinition def = global_block_registry[block_id];
-                                if (block_occludes_light(def)) {
+                                if ((def.flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) != 0u) {
+                                    uint s_slot;
+                                    uint s_rot;
+                                    if (subvoxel_hash_lookup(world_voxel, s_slot, s_rot)) {
+                                        SubvoxelSlotGpu* s_ptr = ((SubvoxelSlotGpu*)subvoxel_globals_ptr().shape_slots_address) + s_slot;
+                                        float s_t = t_max;
+                                        float3 s_normal;
+                                        float3 s_color;
+                                        if (subvoxel_dda_opaque(s_ptr, world_voxel, s_rot, ray_origin, ray_direction,
+                                                                t + RT_RAY_EPSILON, s_t, s_normal, s_color, false)) {
+                                            RayHit result;
+                                            result.voxel = world_voxel;
+                                            result.face_normal = s_normal;
+                                            result.t = s_t;
+                                            result.block_id = block_id;
+                                            result.hit = true;
+                                            result.template_color = s_color;
+                                            result.has_template_color = true;
+                                            return result;
+                                        }
+                                    }
+                                } else if (block_occludes_light(def)) {
                                     MeshTemplate tmpl = mesh_templates[def.mesh_template_index];
                                     bool rt_candidate = (tmpl.flags & TEMPLATE_FLAG_HEAVY) != 0u ||
                                         ((tmpl.flags & TEMPLATE_FLAG_VMESH) != 0u &&

@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: antigravity/dynamic-subvoxels
-- **Atualizado em**: 2026-12-27 00:10
-- **Próximo passo**: SUBV-07 — Criar biblioteca Slang src/assets/shaders/lib/subvoxel_dda.slang e structs GPU.
+- **Atualizado em**: 2026-12-27 00:17
+- **Próximo passo**: Finalizar nós de passe no render_graph_bridge.rs (subvoxel_cull, subvoxel_hash_build, draw_subvoxels_opaque, draw_subvoxels_translucent) e seguir para Fase 5 (SUBV-12..SUBV-13).
 - **Bloqueios e achados**: —
 
 ## Regras de Execução
@@ -71,14 +71,14 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 3 — Shaders DDA `16³` e Passe Opaco no Frame Graph
 
-- [ ] **SUBV-07 — Criar biblioteca Slang `src/assets/shaders/lib/subvoxel_dda.slang` e structs GPU**
+- [x] **SUBV-07 — Criar biblioteca Slang `src/assets/shaders/lib/subvoxel_dda.slang` e structs GPU**
   - **Depende de**: `SUBV-02`, `SUBV-05`
   - **Escopo**:
     - `src/assets/shaders/lib/constants.slang`, `gpu_types.slang` e `bindings.slang`: espelhar `BLOCK_DEFINITION_FLAG_SUBVOXEL`, `SubvoxelGridHeader`, `SubvoxelSlotGpu`, `SubvoxelRenderInstance`, `SubvoxelHashEntry`, `SubvoxelGlobals` e helper `subvoxel_globals_ptr()` via `rt_globals.subvoxel_globals_address`.
     - Criar `src/assets/shaders/lib/subvoxel_dda.slang`: `unpack_rgb565_srgb_to_linear`, `subvoxel_read_alpha4`, `subvoxel_dda_opaque` (2 níveis `4³` → `16³`, máx. 48 passos, normal exata do eixo de entrada + rotação yaw) e `subvoxel_dda_translucent_accumulate` (composição front-to-back limitada por `t_limit`).
   - **Validação**: compilar shaders via `.\vox build` sem erros de importação Slang.
 
-- [ ] **SUBV-08 — Criar `src/assets/shaders/subvoxel.slang` (`subvoxel_cull` + `draw_subvoxels_opaque`)**
+- [x] **SUBV-08 — Criar `src/assets/shaders/subvoxel.slang` (`subvoxel_cull` + `draw_subvoxels_opaque`)**
   - **Depende de**: `SUBV-07`
   - **Escopo**:
     - Criar `src/assets/shaders/subvoxel.slang`:

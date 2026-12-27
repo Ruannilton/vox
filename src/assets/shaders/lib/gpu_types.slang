@@ -368,7 +368,52 @@ struct RtGlobals {
     uint64_t gi_reservoirs_temp_address;
     uint64_t mob_shadow_discs_address;
     uint64_t fluid_globals_address;
-    uint64_t fluid_reserved;
+    uint64_t subvoxel_globals_address;
+};
+
+struct SubvoxelGridHeader {
+    uint coarse_mask[2];
+    // bits 0..3 = min_x | bits 4..7 = min_y | bits 8..11 = min_z | bits 12..15 = max_x | bits 16..19 = max_y | bits 20..23 = max_z | bit 24 = has_opaque | bit 25 = has_translucent
+    uint packed_bounds_and_flags;
+    uint occupied_count;
+};
+
+struct SubvoxelSlotGpu {
+    SubvoxelGridHeader header;
+    uint occupancy[128];
+    uint color_rgb565_packed[2048];
+    uint alpha4[512];
+};
+
+struct SubvoxelRenderInstance {
+    int3 world_voxel;
+    uint block_id;
+    uint shape_slot;
+    uint packed_bounds_and_flags;
+    uint rotation_and_meta;
+    uint reserved;
+};
+
+struct SubvoxelHashEntry {
+    int3 world_voxel;
+    // 0xFFFF_FFFF = vazio | bits 0..23 = shape_slot | bits 24..25 = rotation_yaw
+    uint slot_and_rot;
+};
+
+struct SubvoxelGlobals {
+    uint64_t shape_slots_address;
+    uint64_t instances_address;
+    uint64_t opaque_outside_items_address;
+    uint64_t opaque_inside_items_address;
+    uint64_t translucent_items_address;
+    uint64_t indirect_cmds_address;
+    uint64_t hash_table_address;
+    uint     instance_count;
+    uint     max_instances;
+    uint     hash_mask;
+    float    render_distance_sq;
+    uint     flags;
+    uint     padding[5];
 };
 
 struct FluidDefinition {
