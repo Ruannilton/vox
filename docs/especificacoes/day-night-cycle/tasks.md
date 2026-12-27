@@ -1,0 +1,67 @@
+# day-night-cycle — Tasks
+
+Checklist de execução derivado de [`plan.md`](plan.md).
+
+## Estado
+
+- **Responsável**: livre
+- **Branch**: —
+- **Atualizado em**: 2026-12-27
+- **Próximo passo**: revisão do plano pelo Ruan; depois, `DNC-01`
+- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido.
+
+## Regras de Execução
+
+- Marcar `[x]` apenas após a validação da task passar.
+- Respeitar as regras do `AGENTS.md`.
+- Os testes citados são os que a task cria ou estende. Seção do `.vpack` e versão de formato: usar a próxima livre na `main` no momento da implementação.
+
+---
+
+## Fase 1 — Relógio e céu na CPU
+
+- [ ] **DNC-01 — Criar o relógio do mundo**
+  - **Depende de**: —
+  - **Escopo**: `world_clock.rs`, recurso no `EcsWorld`, chaves `[world]` em `vox-config` e no catálogo do launcher, `--time-of-day <0..1>` na CLI.
+  - **Validação**: `vox test world_clock`: fração, virada do dia e hora fixa.
+
+- [ ] **DNC-02 — Salvar e restaurar a hora**
+  - **Depende de**: `DNC-01`
+  - **Escopo**: Campo opcional em `SimulationState` (`vox-save/src/manifest.rs`), captura e restauração em `world_save/`.
+  - **Validação**: `vox test world_save`: ida e volta e manifesto antigo sem o campo.
+
+- [ ] **DNC-03 — Calcular `sky_state` e simular as curvas**
+  - **Depende de**: `DNC-01`
+  - **Escopo**: `sky_state` em Rust e `tools/sim/sky_cycle_sim.py` com as curvas de cor, intensidade e troca sol/lua.
+  - **Validação**: `python tools/sim/sky_cycle_sim.py`: sem salto de luz entre passos e noite nunca totalmente preta.
+
+## Fase 2 — Desenho
+
+- [ ] **DNC-04 — Alimentar `LightGlobals` pela hora**
+  - **Depende de**: `DNC-03`
+  - **Escopo**: `update_light_globals` recebe `SkyState`; conferir sol direto, água, WBOIT, path tracing e Surface Cache.
+  - **Validação**: `python tools/sim/lighting_shader_check.py`, `slangc` e `spirv-val --target-env vulkan1.4`.
+
+- [ ] **DNC-05 — Desenhar céu, sol, lua e estrelas**
+  - **Depende de**: `DNC-04`
+  - **Escopo**: `lib/sky.slang`; trocar os 2 usos de `SKY_BACKGROUND_LINEAR_COLOR` em `render.slang`. A neblina de distância passa a usar a cor do céu na direção do olhar.
+  - **Validação**: Capturas às 6h, 12h, 18h e 0h, sem emenda entre terreno distante e céu.
+
+- [ ] **DNC-06 — Fazer a luz indireta acompanhar a hora**
+  - **Depende de**: `DNC-04`
+  - **Escopo**: Limitar a idade do histórico em `surface_cache.slang` e nos reservatórios quando a luz principal muda.
+  - **Validação**: Avançar de 12h para 0h em 2 s: nenhuma parede externa fica iluminada depois de 2 s.
+
+## Fase 3 — Uso pelo jogo
+
+- [ ] **DNC-07 — Expor a hora a regras e mods**
+  - **Depende de**: `DNC-01`
+  - **Escopo**: Condição `time_of_day`, import e função no SDK, mensagem `vox:day_phase_changed`, `LIGHT_ANIM_DAY_NIGHT` ligado ao relógio.
+  - **Validação**: `vox test time_of_day` e um módulo WASM de teste que lê a hora.
+
+## Fase 4 — Fechamento
+
+- [ ] **DNC-08 — Medir no PC e documentar**
+  - **Depende de**: `DNC-02`, `DNC-05`, `DNC-06`, `DNC-07`
+  - **Escopo**: conferência no jogo, `--validation`, `--full-teardown`, `vox perf -OutputName day-night-cycle` contra a `main`, guia de modding e atualização de `00-especificacao-raiz.md`, `backlog.md`, `arquitetura.md` e `manual-tecnico.md`.
+  - **Validação**: critérios de aceite do plano, com os números registrados em `## Estado`.

@@ -27,7 +27,6 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 | ID | Item | Notas |
 | --- | --- | --- |
-| BLK-08 | **Rotação yaw × UV direcional** | Suportar unwraps simétricos à rotação ou templates por rotação para blocos com texturas direcionais |
 | BLK-09 | **Normais e tangentes por atributo** | Substituir derivadas de tela nos templates/malhas `.vmesh`; pré-requisito de normal mapping |
 
 ## Mundo e Streaming
@@ -88,6 +87,55 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 | BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
 
+## evolucao
+
+O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. Cada item já tem `plan.md` e `tasks.md`; nenhum foi iniciado. A ordem dos grupos é a sugerida.
+
+### Base
+
+| ID | Item | Plano | Depende de | Notas |
+| --- | --- | --- | --- | --- |
+| BLK-96 | **Ciclo de dia e noite** | [day-night-cycle](../especificacoes/day-night-cycle/plan.md) | — | Relógio do mundo, sol, lua, estrelas e hora disponível para regras e mods. Hoje o sol é fixo |
+| BLK-105 | **Nascimento de mobs por bioma** | [mob-biome-spawning](../especificacoes/mob-biome-spawning/plan.md) | `BLK-96`, só na `MBS-04` | Nascimento por bioma, solo e hora, com limite por espécie e área. Hoje o bioma é ignorado e o limite é global |
+| BLK-08 | **Blocos e texturas que giram** | [rotated-block-textures](../especificacoes/rotated-block-textures/plan.md) | — | Porta, escada e telhado corretos em 4 direções, também dentro de estruturas giradas |
+| BLK-103 | **Terreno sob estruturas e caminhos** | [terrain-adaptation](../especificacoes/terrain-adaptation/plan.md) | — | Fundação, corte do terreno, espaço interno limpo e caminhos entre povoados |
+| BLK-110 | **Proteção de construções contra a natureza** | [block-provenance](../especificacoes/block-provenance/plan.md) | — | Saber o que é construção do jogador ou de estrutura, para a natureza não destruir |
+
+### Mundo vivo
+
+| ID | Item | Plano | Depende de | Notas |
+| --- | --- | --- | --- | --- |
+| BLK-106 | **Vida dos mobs: criar, crescer, reproduzir e morrer** | [mob-lifecycle](../especificacoes/mob-lifecycle/plan.md) | `BLK-105` | Criar mob por código, filhotes, reprodução, envelhecimento e morte |
+| BLK-107 | **Ações e relações entre mobs** | [mob-behavior-actions](../especificacoes/mob-behavior-actions/plan.md) | `BLK-106` | Perseguir, caçar, seguir, dormir, beber, alertar o grupo e voltar ao abrigo |
+| BLK-109 | **Crescimento conforme o ambiente** | [growth-conditions](../especificacoes/growth-conditions/plan.md) | `BLK-96`, `BLK-105` | Ritmo de crescimento por luz, água e bioma, e recuperação de vários estágios perdidos |
+| BLK-108 | **Mobs na água** | [mob-aquatic-locomotion](../especificacoes/mob-aquatic-locomotion/plan.md) | `BLK-105` | Peixes, anfíbios e flutuação de mobs terrestres |
+| BLK-111 | **Cavernas e vida subterrânea** | [underground-life](../especificacoes/underground-life/plan.md) | `BLK-105`, `BLK-99` | Cavernas com biomas, vegetação e mobs próprios |
+
+### Atmosfera
+
+| ID | Item | Plano | Depende de | Notas |
+| --- | --- | --- | --- | --- |
+| BLK-99 | **Cor e atmosfera por bioma** | [biome-tint](../especificacoes/biome-tint/plan.md) | `BLK-96`, `BLK-105` | Tom de grama, folhas, água e céu por bioma, com mistura na divisa |
+| BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão |
+| BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe |
+| BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON |
+| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio |
+| BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento |
+
+### Jogador
+
+| ID | Item | Plano | Depende de | Notas |
+| --- | --- | --- | --- | --- |
+| BLK-104 | **Ponto inicial do jogador** | [player-start-location](../especificacoes/player-start-location/plan.md) | `BLK-105` | Mundo novo começa em bioma acolhedor e chão seco. Hoje é sempre a coluna `(0, 0)` |
+| BLK-112 | **Usar blocos** | [block-interaction](../especificacoes/block-interaction/plan.md) | `BLK-08` | Ação de usar: portas, portões, lanternas e interações de mods |
+| BLK-113 | **Vida e perigos do jogador** | [player-vitals](../especificacoes/player-vitals/plan.md) | `BLK-107`, `BLK-104` | Vida, dano, renascimento e modo pacífico |
+| BLK-114 | **Itens, coleta e inventário** | [inventory-items](../especificacoes/inventory-items/plan.md) | `BLK-112` | Itens, coleta, inventário, baús e recompensas |
+
+Cuidados comuns:
+
+- Vários itens mudam o `.vpack` (hoje na versão 13), a ABI dos mods, `LightGlobals` e o save. Quem implementar usa a próxima versão ou seção livre na `main`, e só um item por vez mexe em cada formato.
+- Do `mob-biome-spawning`, outros itens só precisam da task `MBS-01`, que pode ser integrada antes.
+
 ## Especificações com tasks em aberto
 
 O que falta em features já iniciadas, quase sempre validação e documentação.
@@ -110,5 +158,5 @@ O que falta em features já iniciadas, quase sempre validação e documentação
 ## Regras
 
 1. Todo item futuro entra aqui com ID único `BLK-XX`, na subseção `Correção`, `Otimização` ou `Feature` da sua categoria.
-2. Ao iniciar uma feature, mover o item para `docs/especificacoes/<slug>/plan.md` + `tasks.md` e remover/atualizar a entrada aqui.
+2. Ao iniciar uma feature, mover o item para `docs/especificacoes/<slug>/plan.md` + `tasks.md` e remover/atualizar a entrada aqui. Exceção: os itens da seção `evolucao` são planejados antes e ficam aqui até a conclusão.
 3. Item concluído sai da lista; o registro fica na especificação da feature.
