@@ -89,7 +89,7 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 
 ## evolucao
 
-O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
+O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. O conteúdo do mod é feito em [core-living-world](../especificacoes/core-living-world/plan.md), sem esperar os itens adiados. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
 
 ### Base
 
@@ -119,17 +119,17 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 | BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON. **Código pronto (0.1.169); falta validar no jogo e medir** |
-| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio |
-| BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento |
+| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento. **Adiado pelo Ruan em 2026-12-27** |
 
 ### Jogador
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-104 | **Ponto inicial do jogador** | [player-start-location](../especificacoes/player-start-location/plan.md) | `BLK-105` | Mundo novo começa em bioma acolhedor e chão seco. Hoje é sempre a coluna `(0, 0)` |
-| BLK-112 | **Usar blocos** | [block-interaction](../especificacoes/block-interaction/plan.md) | `BLK-08` | Ação de usar: portas, portões, lanternas e interações de mods |
-| BLK-113 | **Vida e perigos do jogador** | [player-vitals](../especificacoes/player-vitals/plan.md) | `BLK-107`, `BLK-104` | Vida, dano, renascimento e modo pacífico |
-| BLK-114 | **Itens, coleta e inventário** | [inventory-items](../especificacoes/inventory-items/plan.md) | `BLK-112` | Itens, coleta, inventário, baús e recompensas |
+| BLK-104 | **Ponto inicial do jogador** | [player-start-location](../especificacoes/player-start-location/plan.md) | `BLK-105` | Mundo novo começa em bioma acolhedor e chão seco. Hoje é sempre a coluna `(0, 0)`. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-112 | **Usar blocos** | [block-interaction](../especificacoes/block-interaction/plan.md) | `BLK-08` | Ação de usar: portas, portões, lanternas e interações de mods. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-113 | **Vida e perigos do jogador** | [player-vitals](../especificacoes/player-vitals/plan.md) | `BLK-107`, `BLK-104` | Vida, dano, renascimento e modo pacífico. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-114 | **Itens, coleta e inventário** | [inventory-items](../especificacoes/inventory-items/plan.md) | `BLK-112` | Itens, coleta, inventário, baús e recompensas. **Adiado pelo Ruan em 2026-12-27** |
 
 Cuidados comuns:
 
