@@ -14,6 +14,10 @@ use crate::voxel_types::{
 use crate::vulkan::{GpuBuffer, GpuContext, submit_one_time_graphics};
 
 const SURFACE_CACHE_FLAG_GLOBAL_RESET: u32 = 1 << 0;
+const PLAYER_LIGHT_RADIUS: f32 = 14.0;
+const PLAYER_LIGHT_MAX_SAMPLES: u32 = 4;
+const PLAYER_LIGHT_DIRTY_BOOST: u32 = 48;
+const PLAYER_LIGHT_MOVE_DISTANCE: f32 = 0.5;
 const SURFACE_CACHE_OFFSCREEN_ALLOC_LIMIT: u32 = 4096;
 const SURFACE_CACHE_NEAR_DISTANCE_METERS: f32 = 24.0;
 const SURFACE_CACHE_MAX_RADIANCE: f32 = 16.0;
@@ -48,6 +52,7 @@ pub struct VoxelSurfaceCache {
     pub buffers: Option<SurfaceCacheBuffers>,
     dirty_spheres: Vec<SurfaceCacheDirtySphere>,
     pending_global_reset: bool,
+    player_light_anchor: Option<[f32; 3]>,
     frame_counter: u32,
 }
 
@@ -242,6 +247,7 @@ impl VoxelSurfaceCache {
             buffers,
             dirty_spheres: Vec::with_capacity(SURFACE_CACHE_MAX_DIRTY_SPHERES),
             pending_global_reset: false,
+            player_light_anchor: None,
             frame_counter: 0,
         })
     }
@@ -275,6 +281,21 @@ impl VoxelSurfaceCache {
             center_and_radius: [center[0], center[1], center[2], radius.max(0.5)],
             max_m_and_flags: [max_m.min(255), dirty_boost.min(255), 0, 0],
         });
+    }
+
+    pub(crate) fn track_player_light(&mut self, position: Option<[f32; 3]>) {
+        if !player_light_changed(self.player_light_anchor, position) {
+            return;
+        }
+        for center in [self.player_light_anchor, position].into_iter().flatten() {
+            self.push_dirty_sphere(
+                center,
+                PLAYER_LIGHT_RADIUS,
+                PLAYER_LIGHT_MAX_SAMPLES,
+                PLAYER_LIGHT_DIRTY_BOOST,
+            );
+        }
+        self.player_light_anchor = position;
     }
 
     pub fn request_global_reset(&mut self) {
@@ -385,6 +406,21 @@ fn align_up(value: u64, alignment: u64) -> u64 {
     value.div_ceil(alignment) * alignment
 }
 
+fn player_light_changed(anchor: Option<[f32; 3]>, position: Option<[f32; 3]>) -> bool {
+    match (anchor, position) {
+        (Some(previous), Some(current)) => {
+            let distance_squared: f32 = previous
+                .iter()
+                .zip(current)
+                .map(|(before, after)| (after - before).powi(2))
+                .sum();
+            distance_squared >= PLAYER_LIGHT_MOVE_DISTANCE * PLAYER_LIGHT_MOVE_DISTANCE
+        }
+        (None, None) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +452,7 @@ mod tests {
             buffers: None,
             dirty_spheres: Vec::new(),
             pending_global_reset: false,
+            player_light_anchor: None,
             frame_counter: 0,
         };
         for i in 0..40 {
@@ -426,5 +463,16 @@ mod tests {
         assert!(cache.pending_global_reset);
         cache.clear_frame_dirty_spheres();
         assert_eq!(cache.dirty_sphere_count(), 0);
+    }
+
+    #[test]
+    fn player_light_invalidates_only_when_it_moves_or_toggles() {
+        let position = [10.0, 64.0, -3.0];
+        assert!(!player_light_changed(None, None));
+        assert!(player_light_changed(None, Some(position)));
+        assert!(player_light_changed(Some(position), None));
+        assert!(!player_light_changed(Some(position), Some(position)));
+        assert!(!player_light_changed(Some(position), Some([10.2, 64.0, -3.2])));
+        assert!(player_light_changed(Some(position), Some([10.5, 64.0, -3.0])));
     }
 }

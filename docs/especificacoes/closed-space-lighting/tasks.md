@@ -14,7 +14,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
   - `spirv-val` do Ubuntu recusa todos os mesh shaders, também os da `main` (VUID-PrimitiveTriangleIndicesEXT-07054); os outros pontos de entrada foram validados em separado.
   - Com um único ponto de entrada, o `slangc` grava o nome `main` no SPIR-V; o pipeline da exposição ao céu usa `c"main"`, como o `edit.slang`.
   - Na placa simulada (lavapipe 25.2.8) o jogo abriu em Low e desenhou terreno e água ao ar livre em uma de várias tentativas. Nas outras o driver caiu quando os chunks apareceram, também com `ao = off`. A sala fechada não chegou a ser vista no jogo.
-  - Aparência em sala fechada, custo, VUIDs e `untracked_frees` só no PC.
+  - No PC, a cintilação do Surface Cache com o jogador parado vinha da tocha do jogador (F6): ela limitava o histórico a 4 amostras em todo quadro, também na `main`. `track_player_light` agora invalida só quando ela liga, desliga ou anda 0,5 voxel.
 
 ## Regras de Execução
 

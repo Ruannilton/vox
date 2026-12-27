@@ -531,7 +531,7 @@ Quando `gi_mode = surface_cache` (`GiMode::SurfaceCacheGi`), `LightGlobals.count
 
 Barreiras `vkCmdPipelineBarrier2` e aliasing de blocos VMA transientes gerenciados automaticamente pelo `vox-framegraph` (`compile_vulkan`, `0 VUIDs` incluindo `SYNCHRONIZATION_VALIDATION`, `untracked_frees = 0`).
 
-Um raio que acerta um bloco com `emitter_def_index != 0` não soma a emissão dele quando a grade de luzes está ativa, porque a mesma luz já entra pela amostragem direta. As direções dos raios do Surface Cache e do modo `reduced` seguem uma sequência R2 deslocada por luxel ou pixel.
+Um raio que acerta um bloco com `emitter_def_index != 0` não soma a emissão dele quando a grade de luzes está ativa, porque a mesma luz já entra pela amostragem direta. As direções dos raios do Surface Cache e do modo `reduced` seguem uma sequência R2 deslocada por luxel ou pixel. A tocha do jogador (F6) reduz o histórico do Surface Cache num raio de 14 voxels só quando liga, desliga ou anda 0,5 voxel; parado, a luz estabiliza.
 
 ### 16.3.1 Exposição ao céu (`sky_exposure.slang`, `closed-space-lighting`)
 

@@ -3561,18 +3561,12 @@ where
                 sc_freelist_1x1,
             )
         {
-            if input.torch_enabled {
-                input.surface_cache.push_dirty_sphere(
-                    [
-                        input.camera_position[0],
-                        input.camera_position[1] - 0.25,
-                        input.camera_position[2],
-                    ],
-                    14.0,
-                    4,
-                    48,
-                );
-            }
+            let player_light = input.torch_enabled.then_some([
+                input.camera_position[0],
+                input.camera_position[1] - 0.25,
+                input.camera_position[2],
+            ]);
+            input.surface_cache.track_player_light(player_light);
             let sc_ptr = input.surface_cache as *const VoxelSurfaceCache as usize;
             let ray_budget = input.config.surface_cache_ray_budget;
 
