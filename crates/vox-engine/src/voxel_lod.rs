@@ -197,7 +197,7 @@ impl CoarseLodManager {
         camera_chunk: ChunkCoordinate,
         world_edits: &WorldEditStore,
         vegetation: Option<&mut VegetationManager>,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) {
         let _zone = vox_tracy::zone_span("coarse_lod_update");
         self.process_completions(handles);
@@ -723,7 +723,7 @@ impl CoarseLodManager {
         handles: &WorkerGpuHandles,
         requested_frame: u64,
         camera_chunk: ChunkCoordinate,
-        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+        mut is_terrain_ready: impl FnMut(ChunkCoordinate) -> bool,
     ) {
         if !self.cursor.center_initialized {
             self.cursor.center = camera_chunk;
