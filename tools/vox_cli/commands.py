@@ -94,7 +94,8 @@ def handle_run(options: argparse.Namespace, extra_arguments: list[str]) -> int:
 def handle_tracy(options: argparse.Namespace, extra_arguments: list[str]) -> int:
     open_profiler()
     build_all(options, EngineOptions(tracy=True, release=options.release))
-    return launch_engine(extra_arguments, wait=True)
+    arguments = extra_arguments if "--tracy" in extra_arguments else ["--tracy", *extra_arguments]
+    return launch_engine(arguments, wait=True)
 
 
 def handle_build(options: argparse.Namespace, _: list[str]) -> int:

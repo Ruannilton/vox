@@ -86,9 +86,20 @@ static const uint BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL      = 16;
 static const uint BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES   = 32;
 static const uint BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK      = 64;
 static const uint BLOCK_DEFINITION_FLAG_TRANSLUCENT          = 128;
+static const uint BLOCK_DEFINITION_FLAG_SUBVOXEL             = 512u;
 static const uint TRANSITION_FACE_SHIFT              = 16u;
 static const uint TRANSITION_COARSE_MESH_BIT         = 1u << 19u;
 static const uint NO_TEMPLATE_UV_OFFSET              = 0xFFFFFFFFu;
+
+static const uint SUBVOXEL_GRID_DIMENSION              = 16u;
+static const uint SUBVOXEL_OCCUPANCY_WORDS             = 128u;
+static const uint SUBVOXEL_CELL_COUNT                  = 4096u;
+static const uint SUBVOXEL_ALPHA_WORDS                 = 512u;
+static const uint SUBVOXEL_ALPHA_OPAQUE                = 15u;
+static const uint SUBVOXEL_HEADER_FLAG_HAS_OPAQUE      = 1u << 24u;
+static const uint SUBVOXEL_HEADER_FLAG_HAS_TRANSLUCENT = 1u << 25u;
+static const uint SUBVOXEL_HASH_EMPTY_SLOT             = 0xFFFFFFFFu;
+static const uint SUBVOXEL_DDA_MAX_STEPS               = 48u;
 
 static const uint LIGHT_EMITTER_CAPACITY                    = 256;
 static const uint CHUNK_EMITTER_MASK_WORDS_PER_SLOT         = 33;

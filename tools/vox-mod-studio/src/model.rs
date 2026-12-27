@@ -252,6 +252,8 @@ pub struct BlockPhysicsSpec {
     pub hittable: bool,
     pub friction: f32,
     pub restitution: f32,
+    pub collision_shape: Option<String>,
+    pub hittable_explicit: bool,
 }
 
 impl Default for BlockPhysicsSpec {
@@ -261,6 +263,8 @@ impl Default for BlockPhysicsSpec {
             hittable: true,
             friction: PHYSICS_DEFAULT_FRICTION,
             restitution: PHYSICS_DEFAULT_RESTITUTION,
+            collision_shape: None,
+            hittable_explicit: false,
         }
     }
 }
@@ -423,6 +427,7 @@ pub fn format_mtth_preview(mean_interval_seconds: f32) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockAsset {
     pub name: String,
+    pub subvoxel: bool,
     pub mesh: BlockMeshSpec,
     pub texture: BlockTextureSpec,
     pub solid: bool,
@@ -454,6 +459,7 @@ impl BlockAsset {
     pub fn default_new(name: String, default_texture: String) -> Self {
         Self {
             name,
+            subvoxel: false,
             mesh: BlockMeshSpec::BuiltinCube,
             texture: BlockTextureSpec::All(default_texture),
             solid: true,
@@ -485,40 +491,44 @@ impl BlockAsset {
     pub fn to_json_value(&self) -> Value {
         let mut object = Map::new();
         object.insert("name".to_string(), json!(self.name));
-        let mesh_value = match &self.mesh {
-            BlockMeshSpec::BuiltinCube => json!("builtin:cube"),
-            BlockMeshSpec::BuiltinCross => json!("builtin:cross"),
-            BlockMeshSpec::BuiltinInsetCube { inset } => {
-                json!({ "builtin": "inset_cube", "inset": inset })
-            }
-            BlockMeshSpec::Vmesh(path) => json!(path),
-        };
-        object.insert("mesh".to_string(), mesh_value);
+        if self.subvoxel {
+            object.insert("subvoxel".to_string(), json!(true));
+        } else {
+            let mesh_value = match &self.mesh {
+                BlockMeshSpec::BuiltinCube => json!("builtin:cube"),
+                BlockMeshSpec::BuiltinCross => json!("builtin:cross"),
+                BlockMeshSpec::BuiltinInsetCube { inset } => {
+                    json!({ "builtin": "inset_cube", "inset": inset })
+                }
+                BlockMeshSpec::Vmesh(path) => json!(path),
+            };
+            object.insert("mesh".to_string(), mesh_value);
 
-        let texture_value = match &self.texture {
-            BlockTextureSpec::All(name) => json!(name),
-            BlockTextureSpec::TopSidesBottom { top, sides, bottom } => json!({
-                "top": top,
-                "sides": sides,
-                "bottom": bottom,
-            }),
-            BlockTextureSpec::SixFaces {
-                top,
-                bottom,
-                front,
-                back,
-                left,
-                right,
-            } => json!({
-                "top": top,
-                "bottom": bottom,
-                "front": front,
-                "back": back,
-                "left": left,
-                "right": right,
-            }),
-        };
-        object.insert("texture".to_string(), texture_value);
+            let texture_value = match &self.texture {
+                BlockTextureSpec::All(name) => json!(name),
+                BlockTextureSpec::TopSidesBottom { top, sides, bottom } => json!({
+                    "top": top,
+                    "sides": sides,
+                    "bottom": bottom,
+                }),
+                BlockTextureSpec::SixFaces {
+                    top,
+                    bottom,
+                    front,
+                    back,
+                    left,
+                    right,
+                } => json!({
+                    "top": top,
+                    "bottom": bottom,
+                    "front": front,
+                    "back": back,
+                    "left": left,
+                    "right": right,
+                }),
+            };
+            object.insert("texture".to_string(), texture_value);
+        }
 
         if self.transparent {
             object.insert("transparent".to_string(), json!(true));
@@ -611,15 +621,21 @@ impl BlockAsset {
         }
 
         let default_blocking = self.solid;
-        if self.physics.blocking != default_blocking
+        if self.physics.collision_shape.is_some()
+            || self.physics.blocking != default_blocking
             || !self.physics.hittable
+            || self.physics.hittable_explicit
             || (self.physics.friction - PHYSICS_DEFAULT_FRICTION).abs() > 1e-4
             || (self.physics.restitution - PHYSICS_DEFAULT_RESTITUTION).abs() > 1e-4
         {
             let mut phys_obj = Map::new();
-            phys_obj.insert("blocking".to_string(), json!(self.physics.blocking));
-            if !self.physics.hittable {
-                phys_obj.insert("hittable".to_string(), json!(false));
+            if let Some(shape) = &self.physics.collision_shape {
+                phys_obj.insert("collision_shape".to_string(), json!(shape));
+            } else {
+                phys_obj.insert("blocking".to_string(), json!(self.physics.blocking));
+            }
+            if !self.physics.hittable || self.physics.hittable_explicit {
+                phys_obj.insert("hittable".to_string(), json!(self.physics.hittable));
             }
             if (self.physics.friction - PHYSICS_DEFAULT_FRICTION).abs() > 1e-4 {
                 phys_obj.insert("friction".to_string(), json!(self.physics.friction));
@@ -783,6 +799,10 @@ impl BlockAsset {
             _ => BlockTextureSpec::All(String::new()),
         };
 
+        let subvoxel = obj
+            .get("subvoxel")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let solid = obj.get("solid").and_then(Value::as_bool).unwrap_or(true);
         let transparent = obj
             .get("transparent")
@@ -835,13 +855,20 @@ impl BlockAsset {
             hittable: true,
             friction: PHYSICS_DEFAULT_FRICTION,
             restitution: PHYSICS_DEFAULT_RESTITUTION,
+            collision_shape: None,
+            hittable_explicit: false,
         };
         if let Some(phys_obj) = obj.get("physics").and_then(Value::as_object) {
+            if let Some(shape) = phys_obj.get("collision_shape").and_then(Value::as_str) {
+                physics.collision_shape = Some(shape.to_string());
+                physics.blocking = shape != "none";
+            }
             if let Some(b) = phys_obj.get("blocking").and_then(Value::as_bool) {
                 physics.blocking = b;
             }
             if let Some(h) = phys_obj.get("hittable").and_then(Value::as_bool) {
                 physics.hittable = h;
+                physics.hittable_explicit = true;
             }
             if let Some(f) = phys_obj.get("friction").and_then(Value::as_f64) {
                 physics.friction = f as f32;
@@ -1069,6 +1096,7 @@ impl BlockAsset {
 
         Ok(Self {
             name,
+            subvoxel,
             mesh,
             texture,
             solid,

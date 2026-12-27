@@ -216,6 +216,7 @@ def t4_s6_full_teardown_zero_vuid_zero_leaks() -> tuple[bool, str]:
         FIXTURES_DIR / "e2e_base.ini",
         FIXTURES_DIR / "e2e_replay_s6_full_teardown.jsonl",
         full_teardown=True,
+        tracy=True,
     )
     after = snapshot_all_telemetry_jsons()
     for f in after - before:

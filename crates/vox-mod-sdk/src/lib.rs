@@ -556,6 +556,9 @@ impl Component for AbiLightAnimator {
 impl Component for AbiStructureInstance {
     const NAME: &'static str = COMPONENT_STRUCTURE_INSTANCE;
 }
+impl Component for AbiSubvoxelRecipe {
+    const NAME: &'static str = COMPONENT_SUBVOXEL_RECIPE;
+}
 
 pub type Transform = AbiTransform;
 pub type Velocity = AbiVelocity;
@@ -581,6 +584,7 @@ pub type ExplosiveFuse = AbiExplosiveFuse;
 pub type FuelBurner = AbiFuelBurner;
 pub type LightAnimator = AbiLightAnimator;
 pub type StructureInstance = AbiStructureInstance;
+pub type SubvoxelRecipe = AbiSubvoxelRecipe;
 
 pub mod nav {
     use super::*;

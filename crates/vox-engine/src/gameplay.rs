@@ -99,8 +99,47 @@ impl GameplayManager {
         conditions: &WorldConditionCatalog,
         block_tags: &HashMap<u64, Vec<u32>>,
     ) {
+        let target = voxel_engine.raycast(origin, direction, GAMEPLAY_REACH_DISTANCE);
+        self.apply_resolved_target(
+            voxel_engine,
+            voxel_gpu,
+            frame_index,
+            target,
+            conditions,
+            block_tags,
+        );
+    }
+
+    pub fn update_target_with_conditions_and_subvoxels(
+        &mut self,
+        voxel_engine: &VoxelEngine,
+        voxel_gpu: &VoxelGpu,
+        frame_index: u32,
+        target: PhysicsRayHit,
+        conditions: &WorldConditionCatalog,
+        block_tags: &HashMap<u64, Vec<u32>>,
+    ) {
+        self.apply_resolved_target(
+            voxel_engine,
+            voxel_gpu,
+            frame_index,
+            target,
+            conditions,
+            block_tags,
+        );
+    }
+
+    fn apply_resolved_target(
+        &mut self,
+        voxel_engine: &VoxelEngine,
+        voxel_gpu: &VoxelGpu,
+        frame_index: u32,
+        target: PhysicsRayHit,
+        conditions: &WorldConditionCatalog,
+        block_tags: &HashMap<u64, Vec<u32>>,
+    ) {
         let _zone = vox_tracy::zone_span("gameplay_target_update");
-        self.target = voxel_engine.raycast(origin, direction, GAMEPLAY_REACH_DISTANCE);
+        self.target = target;
         self.last_placement_allowed = true;
         let mut highlight = TargetHighlightUbo::default();
         match self.target.result {
