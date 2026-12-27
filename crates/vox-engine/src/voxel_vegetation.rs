@@ -10,7 +10,7 @@ use vox_vpack::vegetation::{
 };
 
 use crate::voxel_edit::voxel_chunk_and_index;
-use crate::voxel_fluid_worker::FluidBridge;
+use crate::voxel_hydrology_window::chunk_reads_region;
 use crate::voxel_multiblock::{MultiblockRegistry, prepare_large_areas};
 use crate::voxel_types::{CHUNK_SIZE, ChunkCoordinate, pack_voxel_edit};
 use crate::voxel_vegetation_gpu::{
@@ -70,7 +70,6 @@ struct VegetationWorld {
 pub(crate) struct VegetationManager {
     world: VegetationWorld,
     dispatcher: VegetationDispatcher,
-    fluid_bridge: Arc<FluidBridge>,
     requested: HashSet<Tile>,
     offsets: Vec<(Tile, bool)>,
     cursor: usize,
@@ -83,14 +82,12 @@ impl VegetationManager {
         rules: Arc<VegetationRules>,
         seed: u32,
         dispatcher: VegetationDispatcher,
-        fluid_bridge: Arc<FluidBridge>,
         full_radius: u32,
         coarse_radius: u32,
     ) -> Self {
         Self {
             world: VegetationWorld::new(rules, seed),
             dispatcher,
-            fluid_bridge,
             requested: HashSet::new(),
             offsets: tile_offsets(full_radius as i32, coarse_radius as i32),
             cursor: 0,
@@ -103,11 +100,10 @@ impl VegetationManager {
         &mut self,
         registry: &Mutex<MultiblockRegistry>,
         camera_chunk: ChunkCoordinate,
+        generated_water: &GeneratedWater,
+        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
     ) {
         let _zone = vox_tracy::zone_span("vegetation_update");
-        let Some(generated_water) = self.fluid_bridge.generated_water() else {
-            return;
-        };
         let center = [camera_chunk[0], camera_chunk[2]];
         self.dispatcher.collect(|tile, mut columns| {
             restrict_to_water(&self.world.rules, generated_water, tile, &mut columns);
@@ -121,23 +117,30 @@ impl VegetationManager {
         if self.is_settled {
             return;
         }
-        let missing_tiles = self.resolve_tiles(registry, center);
+        let missing_tiles = self.resolve_tiles(registry, center, is_terrain_ready);
         self.request_tiles(missing_tiles);
         self.discard_used_candidates(center);
+    }
+
+    pub(crate) fn restart(&mut self) {
+        self.is_settled = false;
+    }
+
+    pub(crate) fn reads_region(&self, region: [i32; 2]) -> bool {
+        self.requested
+            .iter()
+            .any(|tile| chunk_reads_region([tile[0], 0, tile[1]], region))
     }
 
     pub(crate) fn has_work(&self) -> bool {
         self.dispatcher.has_ready_batch()
             || (!self.is_settled
                 && !self.dispatcher.has_in_flight()
-                && self.dispatcher.compiled_pipeline().is_some()
-                && self.fluid_bridge.generated_water().is_some())
+                && self.dispatcher.compiled_pipeline().is_some())
     }
 
     pub(crate) fn has_in_flight(&self) -> bool {
-        self.dispatcher.has_in_flight()
-            || self.dispatcher.is_compiling()
-            || self.fluid_bridge.generated_water().is_none()
+        self.dispatcher.has_in_flight() || self.dispatcher.is_compiling()
     }
 
     pub(crate) fn wait_all_in_flight(&self) {
@@ -188,7 +191,12 @@ impl VegetationManager {
             .retain(|tile| squared_length(difference(tile, center)) <= radius * radius);
     }
 
-    fn resolve_tiles(&mut self, registry: &Mutex<MultiblockRegistry>, center: Tile) -> Vec<Tile> {
+    fn resolve_tiles(
+        &mut self,
+        registry: &Mutex<MultiblockRegistry>,
+        center: Tile,
+        is_terrain_ready: impl Fn(ChunkCoordinate) -> bool,
+    ) -> Vec<Tile> {
         let _zone = vox_tracy::zone_span("vegetation_resolve");
         let start = Instant::now();
         let request_capacity = if self.dispatcher.can_submit() {
@@ -198,10 +206,15 @@ impl VegetationManager {
         };
         let mut missing_tiles = Vec::new();
         let mut is_settled = true;
+        let mut has_blocked_tile = false;
         for index in self.cursor..self.offsets.len() {
             let (offset, needs_blocks) = self.offsets[index];
             let tile = [center[0] + offset[0], center[1] + offset[1]];
             if !self.world.is_resolved(tile, needs_blocks) {
+                if !is_terrain_ready([tile[0], 0, tile[1]]) {
+                    has_blocked_tile = true;
+                    continue;
+                }
                 let mut wanted_tiles: Vec<Tile> = neighbourhood(tile)
                     .filter(|near| !self.world.field.contains(*near))
                     .collect();
@@ -221,7 +234,7 @@ impl VegetationManager {
                     break;
                 }
             }
-            if is_settled {
+            if is_settled && !has_blocked_tile {
                 self.cursor = index + 1;
             }
         }

@@ -2,6 +2,7 @@ import common;
 import lighting;
 import rt;
 import lib.surface_cache_common;
+import lib.distance_fog;
 
 [[vk::constant_id(0)]] const uint MESH_PASS_PHASE = 0u;
 [[vk::constant_id(1)]] const uint COMPOSITE_SPEC_VARIANT = 2u;
@@ -103,8 +104,6 @@ float3 face_normal_from_derivatives(float3 world_pos_ddx, float3 world_pos_ddy, 
     float3 view_dir = normalize(push_constants.camera_position - world_position);
     return dot(normal, view_dir) < 0.0 ? -normal : normal;
 }
-
-static const uint TRANSITION_FACE_SHIFT = 16u;
 
 float4 fetch_albedo(MeshVertex input, BlockDefinition block_definition, float3 normal, AlbedoGradients gradients) {
     float3 abs_normal = abs(normal);
@@ -686,7 +685,8 @@ GBufferOutput shade_voxel(MeshVertex input) {
     BlockDefinition block_definition = global_block_registry[input.block_id];
     float4 albedo = resolve_albedo(input, block_definition, normal, gradients);
 
-    if ((block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
+    bool is_coarse_mesh = (input.transition & TRANSITION_COARSE_MESH_BIT) != 0u;
+    if (!is_coarse_mesh && (block_definition.flags & BLOCK_DEFINITION_FLAG_TRANSPARENT) != 0u && albedo.a < 0.5) {
         discard;
     }
 
@@ -766,6 +766,7 @@ WboitOutput shade_translucent(MeshVertex input) {
         input.block_id,
         shaded_color,
         effective_alpha);
+    effective_alpha *= 1.0 - distance_fog_amount(view_distance);
 
     float weight = wboit_weight(view_distance, effective_alpha);
     WboitOutput output;
@@ -791,6 +792,38 @@ float3 aces_tonemap(float3 color) {
     return saturate((color * (a * color + b)) / (color * (c * color + d) + e));
 }
 
+bool camera_fluid_definition(out FluidDefinition definition) {
+    definition = {};
+    if (rt_globals.fluid_globals_address == 0ull) return false;
+    FluidGlobals* fg = fluid_globals_ptr();
+    if (fg.camera_fluid_state.x <= 0.5) return false;
+    FluidDefinition* definitions = (FluidDefinition*)fg.fluid_definitions_address;
+    definition = definitions[min(uint(fg.camera_fluid_state.x), max(fg.counts.w, 1u) - 1u)];
+    return true;
+}
+
+float3 absorb_through_fluid(FluidDefinition definition, float3 color, float fluid_distance) {
+    float3 transmittance = exp(-definition.absorption_rgb * (fluid_distance * 0.25));
+    return lerp(definition.scattering_tint_and_alpha.rgb, color, transmittance);
+}
+
+float submerged_sky_distance(int2 pixel) {
+    float2 viewport_size = rt_globals.viewport_and_flags.xy;
+    float3 ray_point = reconstruct_world_position(pixel, SUBMERGED_RAY_DEPTH, viewport_size, rt_globals.inv_view_projection_matrix);
+    float3 ray_direction = normalize(ray_point - push_constants.camera_position);
+    float sea_level = fluid_globals_ptr().camera_fluid_state.w;
+    float surface_height = max(sea_level - push_constants.camera_position.y, SUBMERGED_MINIMUM_SURFACE_HEIGHT);
+    return surface_height / max(ray_direction.y, 1e-3);
+}
+
+float3 resolve_translucent_layers(int2 pixel, float3 background_color) {
+    float revealage = oit_reveal_image.Load(int3(pixel, 0));
+    if (revealage >= 0.9995) return background_color;
+    float4 accum = oit_accum_image.Load(int3(pixel, 0));
+    float3 average_color = accum.rgb / max(accum.a, 1e-4);
+    return lerp(average_color, background_color, saturate(revealage));
+}
+
 [shader("fragment")]
 float4 composite_image(CompositeVertexOutput input) : SV_Target {
     int2 pixel = int2(input.clip_position.xy);
@@ -800,16 +833,14 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     float3 normal;
     unpack_guide_normal_block(packed_guide, normal, block_id);
     if (block_id == 0u) {
-        float3 sky_color = float3(0.0, 0.2, 0.8);
-        float revealage = oit_reveal_image.Load(int3(pixel, 0));
-        if (revealage < 0.9995) {
-            float4 accum = oit_accum_image.Load(int3(pixel, 0));
-            float3 average_color = accum.rgb / max(accum.a, 1e-4);
-            float3 sky_linear = float3(0.0, 0.14, 1.0);
-            sky_color = lerp(average_color, sky_linear, saturate(revealage));
-            if (light_globals.counts.y == 0u) {
-                sky_color = aces_tonemap(sky_color);
-            }
+        FluidDefinition sky_fluid;
+        bool camera_in_fluid = camera_fluid_definition(sky_fluid);
+        float3 sky_color = resolve_translucent_layers(pixel, SKY_BACKGROUND_LINEAR_COLOR);
+        if (camera_in_fluid) {
+            sky_color = absorb_through_fluid(sky_fluid, sky_color, submerged_sky_distance(pixel));
+        }
+        if (light_globals.counts.y == 0u) {
+            sky_color = aces_tonemap(sky_color);
         }
         return float4(sky_color, 1.0);
     }
@@ -918,22 +949,17 @@ float4 composite_image(CompositeVertexOutput input) : SV_Target {
     }
 
     if (light_globals.counts.y == 0u) {
-        float revealage = oit_reveal_image.Load(int3(pixel, 0));
-        if (revealage < 0.9995) {
-            float4 accum = oit_accum_image.Load(int3(pixel, 0));
-            float3 average_color = accum.rgb / max(accum.a, 1e-4);
-            final_color = lerp(average_color, final_color, saturate(revealage));
-        }
-        if (rt_globals.fluid_globals_address != 0ull) {
-            FluidGlobals* fg = fluid_globals_ptr();
-            if (fg.camera_fluid_state.x > 0.5) {
-                FluidDefinition* defs = (FluidDefinition*)fg.fluid_definitions_address;
-                uint fid = min(uint(fg.camera_fluid_state.x), max(fg.counts.w, 1u) - 1u);
-                FluidDefinition def = defs[fid];
-                float cam_dist = length(world_position - push_constants.camera_position);
-                float3 underwater_t = exp(-def.absorption_rgb * (cam_dist * 0.25));
-                final_color = lerp(def.scattering_tint_and_alpha.rgb, final_color, underwater_t);
-            }
+        float camera_distance = length(world_position - push_constants.camera_position);
+        FluidDefinition camera_fluid;
+        if (camera_fluid_definition(camera_fluid)) {
+            final_color = absorb_through_fluid(
+                camera_fluid,
+                resolve_translucent_layers(pixel, final_color),
+                camera_distance);
+        } else {
+            final_color = resolve_translucent_layers(
+                pixel,
+                lerp(final_color, SKY_BACKGROUND_LINEAR_COLOR, distance_fog_amount(camera_distance)));
         }
         final_color = aces_tonemap(final_color);
     }

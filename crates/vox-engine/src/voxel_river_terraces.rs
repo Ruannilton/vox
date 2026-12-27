@@ -35,6 +35,7 @@ pub(crate) fn terrace_river_beds(
     let Some(mut grid) = RiverGrid::from_tiles(tiles) else {
         return Vec::new();
     };
+    grid.dry_border();
     let containment_levels = grid.containment_levels(sea_level, &sample_height);
     let pools = grid.split_into_pools(&containment_levels);
     grid.carve_pools(&pools, sea_level);
@@ -92,6 +93,23 @@ impl RiverGrid {
             samples,
             springs: tile.springs.clone(),
             revision: tile.revision,
+        }
+    }
+
+    fn dry_border(&mut self) {
+        for index in 0..self.samples.len() {
+            let texel_x = index % self.width;
+            let texel_z = index / self.width;
+            let is_border = texel_x == 0
+                || texel_z == 0
+                || texel_x + 1 == self.width
+                || texel_z + 1 == self.depth;
+            if is_border && self.samples[index].water_kind() != HYDRO_WATER_KIND_OCEAN {
+                self.samples[index] = HydroTileSample {
+                    river_bed_y: self.samples[index].river_bed_y,
+                    ..HydroTileSample::default()
+                };
+            }
         }
     }
 
@@ -411,7 +429,20 @@ mod tests {
         let terraced = terrace_river_beds(&tiles, SEA_LEVEL, sloped_valley);
         for (before, after) in tiles.iter().zip(&terraced) {
             assert_eq!(before.region_coord, after.region_coord);
-            for (old_sample, new_sample) in before.samples.iter().zip(after.samples.iter()) {
+            for (index, (old_sample, new_sample)) in
+                before.samples.iter().zip(after.samples.iter()).enumerate()
+            {
+                let texel_x =
+                    before.region_coord[0] as usize * HYDRO_TILE_RES + index % HYDRO_TILE_RES;
+                let texel_z = index / HYDRO_TILE_RES;
+                let is_border = texel_x == 0
+                    || texel_x + 1 == 2 * HYDRO_TILE_RES
+                    || texel_z == 0
+                    || texel_z + 1 == HYDRO_TILE_RES;
+                if is_border {
+                    assert!(new_sample.water_kind() <= HYDRO_WATER_KIND_OCEAN);
+                    continue;
+                }
                 assert_eq!(old_sample.water_kind(), new_sample.water_kind());
                 match old_sample.water_kind() {
                     HYDRO_WATER_KIND_RIVER => {}

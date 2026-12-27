@@ -54,6 +54,8 @@ pub mod voxel_gpu_pipelines;
 pub mod voxel_gpu_uploads;
 pub mod voxel_hiz;
 pub mod voxel_hydrology;
+pub(crate) mod voxel_hydrology_stream;
+pub(crate) mod voxel_hydrology_window;
 pub mod voxel_light;
 pub mod voxel_lod;
 pub mod voxel_mirror;

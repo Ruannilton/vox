@@ -17,7 +17,7 @@ O jogador cria mundos no Vox Launcher, joga, fecha e volta para encontrar tudo c
 
 Vai para `docs/tracking/backlog.md`:
 
-- Buracos em terreno gerado vistos de longe, no LOD coarse (`BLK-71`). Blocos colocados aparecem.
+- Buracos em terreno gerado vistos de longe, no LOD coarse (feito em `distant-terrain-fixes`). Blocos colocados aparecem.
 - Renomear, duplicar, exportar e miniatura de mundos (`BLK-72`).
 - Ler regiões do disco sob demanda (`BLK-73`). O save inteiro fica na RAM, como já ficam os registros dormentes.
 

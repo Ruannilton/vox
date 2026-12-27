@@ -58,7 +58,7 @@ main :: proc() {
 	}
 
 	if options.idmap_output_path != "" {
-		write_idmap_file(options.idmap_output_path, pack_data.block_names, resolved.absent_block_ids)
+		write_idmap_file(options.idmap_output_path, pack_data.block_names, &resolved)
 	}
 
 	fmt.printfln(
@@ -172,24 +172,19 @@ parse_u32_simple :: proc(text: string) -> (u32, bool) {
 }
 
 @(private="file")
-write_idmap_file :: proc(output_path: string, block_names: []string, absent_block_ids: map[u32]string) {
-	highest_id := u32(len(block_names) - 1)
-	for block_id in absent_block_ids {
-		highest_id = max(highest_id, block_id)
-	}
-
+write_idmap_file :: proc(output_path: string, block_names: []string, resolved: ^ResolvedPack) {
 	builder := strings.builder_make(context.temp_allocator)
 	strings.write_string(&builder, "{")
 	separator := "\n"
-	for block_id in 0 ..= highest_id {
-		name := block_names[block_id] if int(block_id) < len(block_names) else ""
-		if name == "" {
-			name = absent_block_ids[block_id]
-		}
-		if name == "" do continue
-		fmt.sbprintf(&builder, "%s  \"%s\": %d", separator, name, block_id)
-		separator = ",\n"
-	}
+	write_id_entries(&builder, &separator, "", block_names, resolved.absent_block_ids, first_id = 0)
+	write_id_entries(
+		&builder,
+		&separator,
+		FLUID_IDMAP_PREFIX,
+		resolved.fluid_id_order[:],
+		resolved.absent_fluid_ids,
+		first_id = WATER_FLUID_ID,
+	)
 	strings.write_string(&builder, "\n}\n")
 
 	parent_directory := filepath.dir(output_path)
@@ -199,5 +194,29 @@ write_idmap_file :: proc(output_path: string, block_names: []string, absent_bloc
 	write_error := os.write_entire_file_from_bytes(output_path, transmute([]u8)strings.to_string(builder))
 	if write_error != nil {
 		fatal("falha ao gravar idmap '{}': {}", output_path, write_error)
+	}
+}
+
+@(private="file")
+write_id_entries :: proc(
+	builder: ^strings.Builder,
+	separator: ^string,
+	key_prefix: string,
+	names: []string,
+	absent_ids: map[u32]string,
+	first_id: u32,
+) {
+	id_count := u32(len(names))
+	for absent_id in absent_ids {
+		id_count = max(id_count, absent_id + 1)
+	}
+	for entry_id in first_id ..< id_count {
+		name := names[entry_id] if int(entry_id) < len(names) else ""
+		if name == "" {
+			name = absent_ids[entry_id]
+		}
+		if name == "" do continue
+		fmt.sbprintf(builder, "%s  \"%s%s\": %d", separator^, key_prefix, name, entry_id)
+		separator^ = ",\n"
 	}
 }

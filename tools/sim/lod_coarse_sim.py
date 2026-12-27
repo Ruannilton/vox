@@ -2,7 +2,9 @@
 """Simulação offline do culling e geração coarse 8³ (VS-27 / Etapa 2-3).
 
 Espelha src/assets/shaders/lod.slang:
-- lod_generate (4³ -> 1 com TEMPLATE_FLAG_FULL_CUBE e desempate pelo menor ID)
+- lod_generate (4³ -> 1 com TEMPLATE_FLAG_FULL_CUBE e desempate pelo menor ID; blocos
+  recortados, como folhas, só ocupam a célula a partir de COARSE_CUTOUT_MIN_VOXELS)
+- lod_stamp_cells (COARSE_STAMP_ONLY_EMPTY_BIT não troca o material de célula ocupada)
 - coarse_cell_occupied / coarse_grid_cell (fronteira via neighbor_slots[6])
 - build_coarse_work_queue (chunk frustum, early-out soterrado, coarse_region_has_exposed_face,
   prefix sum em groupshared)
@@ -16,6 +18,8 @@ COARSE_GRID_SIZE = 8
 COARSE_CELL_COUNT = 512
 COARSE_VOXEL_SCALE = 4
 COARSE_REGION_SIZE = 2
+COARSE_CUTOUT_MIN_VOXELS = 6
+COARSE_STAMP_ONLY_EMPTY_BIT = 1 << 9
 COARSE_REGIONS_PER_CHUNK = 64
 
 NEIGHBOR_SLOT_INVALID = 0xFFFFFFFF
@@ -35,9 +39,10 @@ FACE_NORMALS = (
 
 
 class BlockRegistryEntry:
-    def __init__(self, opaque: bool, full_cube: bool):
+    def __init__(self, opaque: bool, full_cube: bool, cutout: bool = False):
         self.opaque = opaque
         self.full_cube = full_cube
+        self.cutout = cutout
 
 
 class CoarseSlotStorage:
@@ -57,6 +62,39 @@ def cell_from_linear(index):
     return (index & 7, index >> 6, (index >> 3) & 7)
 
 
+def block_coverage(registry, block_id):
+    entry = registry.get(block_id)
+    if block_id == 0 or entry is None or not entry.full_cube:
+        return None
+    if entry.opaque:
+        return "opaque"
+    return "cutout" if entry.cutout else None
+
+
+def dominant_block(counts, registry):
+    opaque_voxels = sum(count for bid, count in counts.items() if block_coverage(registry, bid) == "opaque")
+    cutout_voxels = sum(counts.values()) - opaque_voxels
+    if opaque_voxels == 0 and cutout_voxels < COARSE_CUTOUT_MIN_VOXELS:
+        return 0
+    return min(counts, key=lambda bid: (-counts[bid], bid))
+
+
+def pack_coarse_stamp(cell, block_id, registry):
+    only_empty = COARSE_STAMP_ONLY_EMPTY_BIT if block_coverage(registry, block_id) == "cutout" else 0
+    return cell | only_empty | (block_id << 16)
+
+
+def lod_stamp_cells(slot, stamp_words):
+    for word in stamp_words:
+        cell = word & 0x1FF
+        occupied = (slot.occupancy_words[cell >> 5] >> (cell & 31)) & 1
+        if word & COARSE_STAMP_ONLY_EMPTY_BIT and occupied:
+            continue
+        slot.materials[cell] = word >> 16
+        slot.occupancy_words[cell >> 5] |= 1 << (cell & 31)
+        slot.occupied_count += 1 - occupied
+
+
 def lod_generate_slot(voxels_32, registry):
     slot = CoarseSlotStorage()
     occupied_count = 0
@@ -70,24 +108,16 @@ def lod_generate_slot(voxels_32, registry):
                     wy = cy * COARSE_VOXEL_SCALE + sy
                     wz = cz * COARSE_VOXEL_SCALE + sz
                     block_id = voxels_32.get((wx, wy, wz), 0)
-                    if block_id == 0:
-                        continue
-                    entry = registry[block_id]
-                    if not entry.opaque or not entry.full_cube:
+                    if block_coverage(registry, block_id) is None:
                         continue
                     samples.append(block_id)
-        if not samples:
-            slot.materials[index] = 0
-            continue
         counts = {}
         for bid in samples:
             counts[bid] = counts.get(bid, 0) + 1
-        best_id = 0
-        best_count = 0
-        for bid, count in counts.items():
-            if count > best_count or (count == best_count and bid < best_id):
-                best_id = bid
-                best_count = count
+        best_id = dominant_block(counts, registry)
+        if best_id == 0:
+            slot.materials[index] = 0
+            continue
         slot.materials[index] = best_id
         slot.occupancy_words[index >> 5] |= 1 << (index & 31)
         occupied_count += 1
@@ -484,41 +514,40 @@ def dense_voxel_position(voxel_index):
     return (voxel_index & 31, voxel_index >> 10, (voxel_index >> 5) & 31)
 
 
-def is_coarse_opaque_full_cube(registry, block_id):
-    entry = registry.get(block_id)
-    return block_id != 0 and entry is not None and entry.opaque and entry.full_cube
-
-
 def build_coarse_stamp_cells(edits, structure_voxels, registry):
     counts = {}
     removed_cells = set()
     for voxel_index, block_id in edits.items():
         x, y, z = dense_voxel_position(voxel_index)
         cell = cell_linear((x // COARSE_VOXEL_SCALE, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE))
-        if is_coarse_opaque_full_cube(registry, block_id):
+        if block_coverage(registry, block_id) is not None:
             cell_counts = counts.setdefault(cell, {})
             cell_counts[block_id] = cell_counts.get(block_id, 0) + 1
         else:
             removed_cells.add(cell)
-    stamps = {
-        cell: min(cell_counts, key=lambda block_id: (-cell_counts[block_id], block_id))
-        for cell, cell_counts in counts.items()
-    }
+    stamps = {}
+    for cell, cell_counts in counts.items():
+        block_id = dominant_block(cell_counts, registry)
+        if block_id != 0:
+            stamps[cell] = block_id
+        else:
+            removed_cells.add(cell)
     structure_stamps = {}
     survivors = {}
     for voxel_index, block_id in structure_voxels:
-        if not is_coarse_opaque_full_cube(registry, block_id):
+        if block_coverage(registry, block_id) is None:
             continue
         x, y, z = dense_voxel_position(voxel_index)
         cell = cell_linear((x // COARSE_VOXEL_SCALE, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE))
-        structure_stamps[cell] = block_id
+        cell_counts = structure_stamps.setdefault(cell, {})
+        cell_counts[block_id] = cell_counts.get(block_id, 0) + 1
         if voxel_index not in edits:
-            survivors.setdefault(cell, block_id)
-    for cell, block_id in structure_stamps.items():
-        if cell not in removed_cells:
-            stamps.setdefault(cell, block_id)
-    for cell, block_id in survivors.items():
-        if cell in removed_cells:
+            cell_counts = survivors.setdefault(cell, {})
+            cell_counts[block_id] = cell_counts.get(block_id, 0) + 1
+    for cell in structure_stamps:
+        cell_counts = survivors.get(cell, {}) if cell in removed_cells else structure_stamps[cell]
+        block_id = dominant_block(cell_counts, registry) if cell_counts else 0
+        if block_id != 0:
             stamps.setdefault(cell, block_id)
     return stamps
 
@@ -547,7 +576,153 @@ def test_coarse_world_edits():
     assert sorted(build_coarse_stamp_cells(full, [], registry)) == list(range(COARSE_CELL_COUNT))
 
 
+def build_edit_mask(edits):
+    mask = [0] * (CHUNK_SIZE ** 3 // 32)
+    for voxel_index in edits:
+        mask[voxel_index >> 5] |= 1 << (voxel_index & 31)
+    return mask
+
+
+def lod_generate_edited_slot(terrain, edits, registry):
+    mask = build_edit_mask(edits)
+    untouched = {
+        (x, y, z): block_id
+        for (x, y, z), block_id in terrain.items()
+        if (mask[z | (y << 5)] >> x) & 1 == 0
+    }
+    slot = lod_generate_slot(untouched, registry)
+    for cell, block_id in build_coarse_stamp_cells(edits, [], registry).items():
+        slot.materials[cell] = block_id
+        slot.occupancy_words[cell >> 5] |= 1 << (cell & 31)
+    return slot
+
+
+def test_coarse_edit_mask_matches_loaded_chunk():
+    registry = {
+        1: BlockRegistryEntry(opaque=True, full_cube=True),
+        2: BlockRegistryEntry(opaque=True, full_cube=True),
+        4: BlockRegistryEntry(opaque=False, full_cube=True),
+    }
+    generator = random.Random(71)
+    terrain = {
+        (x, y, z): 1
+        for x in range(CHUNK_SIZE)
+        for z in range(CHUNK_SIZE)
+        for y in range(10 + (x + z) % 7)
+    }
+    edits = {}
+    for x in range(8, 20):
+        for z in range(4, 17):
+            for y in range(CHUNK_SIZE):
+                edits[x | (z << 5) | (y << 10)] = 0
+    for _ in range(400):
+        voxel_index = generator.randrange(CHUNK_SIZE ** 3)
+        edits[voxel_index] = generator.choice((0, 2, 4))
+
+    loaded = dict(terrain)
+    for voxel_index, block_id in edits.items():
+        loaded[dense_voxel_position(voxel_index)] = block_id
+    expected = lod_generate_slot({voxel: block for voxel, block in loaded.items() if block != 0}, registry)
+    edited = lod_generate_edited_slot(terrain, edits, registry)
+    assert edited.occupancy_words == expected.occupancy_words
+    assert edited.occupancy_words != lod_generate_slot(terrain, registry).occupancy_words
+
+    everything = {voxel_index: 0 for voxel_index in range(CHUNK_SIZE ** 3)}
+    assert not any(lod_generate_edited_slot(terrain, everything, registry).occupancy_words)
+
+
+def count_border_cracks(pool, neighbor_slots, full_heights):
+    cracks = 0
+    for z in range(CHUNK_SIZE):
+        for y in range(full_heights[z], CHUNK_SIZE):
+            cell = (0, y // COARSE_VOXEL_SCALE, z // COARSE_VOXEL_SCALE)
+            if not coarse_cell_occupied(pool, 1, cell, neighbor_slots):
+                continue
+            outside = (cell[0] - 1, cell[1], cell[2])
+            if coarse_cell_occupied(pool, 1, outside, neighbor_slots):
+                cracks += 1
+    return cracks
+
+
+def test_coarse_border_has_no_cracks():
+    registry = {1: BlockRegistryEntry(opaque=True, full_cube=True)}
+
+    def height(x, z):
+        return 9 + (x * 3 + z * 5) % 6
+
+    def terrain(origin_x):
+        return {
+            (x, y, z): 1
+            for x in range(CHUNK_SIZE)
+            for z in range(CHUNK_SIZE)
+            for y in range(height(origin_x + x, z))
+        }
+
+    pool = [lod_generate_slot(terrain(-CHUNK_SIZE), registry), lod_generate_slot(terrain(0), registry)]
+    full_heights = [height(-1, z) for z in range(CHUNK_SIZE)]
+    linked = [NEIGHBOR_SLOT_INVALID] * 6
+    linked[1] = 0
+    exposed = [NEIGHBOR_SLOT_INVALID] * 6
+    assert count_border_cracks(pool, linked, full_heights) > 0
+    assert count_border_cracks(pool, exposed, full_heights) == 0
+
+
+def test_cutout_crowns():
+    log, leaves, glass, ground = 1, 2, 3, 4
+    registry = {
+        log: BlockRegistryEntry(opaque=True, full_cube=True),
+        leaves: BlockRegistryEntry(opaque=False, full_cube=True, cutout=True),
+        glass: BlockRegistryEntry(opaque=False, full_cube=True),
+        ground: BlockRegistryEntry(opaque=True, full_cube=True),
+    }
+
+    def cell_voxels(count, block_id):
+        return {(i & 3, i >> 4, (i >> 2) & 3): block_id for i in range(count)}
+
+    def material(voxels):
+        return lod_generate_slot(voxels, registry).materials[0]
+
+    assert material(cell_voxels(COARSE_CUTOUT_MIN_VOXELS - 1, leaves)) == 0
+    assert material(cell_voxels(COARSE_CUTOUT_MIN_VOXELS, leaves)) == leaves
+    assert material(cell_voxels(64, glass)) == 0
+    assert material({**cell_voxels(20, leaves), (0, 0, 0): log}) == leaves
+    assert material({(0, 0, 0): log, (1, 0, 0): leaves}) == log
+
+    rng = random.Random(85)
+    for trial in range(30):
+        voxels = {}
+        crown = tuple(rng.randrange(8, 24) for _ in range(3))
+        radius = rng.randrange(2, 7)
+        for y in range(0, crown[1]):
+            voxels[(crown[0], y, crown[2])] = log
+        for x in range(CHUNK_SIZE):
+            for y in range(CHUNK_SIZE):
+                for z in range(CHUNK_SIZE):
+                    offset = (x - crown[0], y - crown[1], z - crown[2])
+                    if sum(axis * axis for axis in offset) <= radius * radius and rng.random() < 0.8:
+                        voxels.setdefault((x, y, z), leaves)
+        generated = lod_generate_slot(voxels, registry)
+        structure = [(x | (z << 5) | (y << 10), block_id) for (x, y, z), block_id in voxels.items()]
+        stamps = build_coarse_stamp_cells({}, structure, registry)
+        stamped = lod_generate_slot({}, registry)
+        lod_stamp_cells(stamped, [pack_coarse_stamp(cell, bid, registry) for cell, bid in stamps.items()])
+        assert stamped.materials == generated.materials
+        assert stamped.occupancy_words == generated.occupancy_words
+        assert stamped.occupied_count == generated.occupied_count
+        assert leaves in stamped.materials
+        for region in range(COARSE_REGIONS_PER_CHUNK):
+            vertices, triangles = build_coarse_region_mesh_counts([stamped], 0, region, [NEIGHBOR_SLOT_INVALID] * 6)
+            assert vertices <= 192 and triangles <= 96
+
+    terrain = make_coarse_slot_from_fn(lambda c: ground if c[1] == 0 else 0)
+    occupied_before = terrain.occupied_count
+    lod_stamp_cells(terrain, [pack_coarse_stamp(0, leaves, registry), pack_coarse_stamp(1, log, registry), pack_coarse_stamp(64, leaves, registry)])
+    assert [terrain.materials[cell] for cell in (0, 1, 64)] == [ground, log, leaves]
+    assert terrain.occupied_count == occupied_before + 1
+
+
 if __name__ == "__main__":
+    test_cutout_crowns()
     test_full_cube_aggregation()
     test_buried_solid_and_neighbors()
     test_random_equivalence_and_terrain_reduction()
@@ -555,3 +730,5 @@ if __name__ == "__main__":
     test_coarse_empty_flag_and_stamp_override()
     test_coarse_streaming_cap_and_sticky_starvation()
     test_coarse_world_edits()
+    test_coarse_edit_mask_matches_loaded_chunk()
+    test_coarse_border_has_no_cracks()

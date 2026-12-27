@@ -15,11 +15,12 @@ use crate::voxel_types::{
     BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, BlockDefinition,
     CHUNK_EMITTER_MASK_WORDS_PER_SLOT, CHUNK_SIZE, CHUNK_VOXEL_COUNT, COARSE_BATCHES_IN_FLIGHT,
     COARSE_CELL_COUNT, COARSE_CHUNKS_PER_BATCH, COARSE_OCCUPANCY_WORDS_PER_SLOT,
-    ChunkGenerationJob, ChunkHeader, CoarseChunkHeader, CoarseGenerationJob, CoarseStampJob,
+    COARSE_STAMP_BUFFER_WORDS, ChunkGenerationJob, ChunkHeader, CoarseChunkHeader,
+    CoarseGenerationJob, CoarseStampJob,
     EditChunkJob, HEAVY_QUEUE_CAPACITY, HeavyTemplate, HeavyWorkItem, HiZGlobals,
     LIGHT_GRID_CELL_COUNT, LIGHT_GRID_DIM_X, LIGHT_GRID_DIM_Y, LIGHT_GRID_DIM_Z, LIGHT_SKY_HORIZON,
     LIGHT_SKY_ZENITH, LIGHT_SUN_COLOR, LIGHT_SUN_DIRECTION, LightEmitterDefinition, LightGlobals,
-    LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_COARSE_STAMP_CELLS_PER_BATCH, MAX_EDIT_JOBS_PER_FLUSH,
+    LightJob, MATERIAL_WORDS_PER_CHUNK, MAX_EDIT_JOBS_PER_FLUSH,
     MAX_EDITS_PER_FLUSH, MAX_LIGHT_JOBS_PER_FLUSH, MAX_MOB_POSE_BONES, MAX_MOB_PROXY_INSTANCES,
     MAX_MOB_VISIBLE_MESHLETS, MeshTemplate, MobArchetypeGpu,
     MobGpuTable, MobMeshletHeader, MobPartFrameDesc, MobProxyInstance, MobRenderInstance,
@@ -65,7 +66,6 @@ pub struct VoxelGpu {
     pub hydrology_table_header: GpuBuffer,
     pub hydrology_table_slots: GpuBuffer,
     pub hydrology_tiles_pool: GpuBuffer,
-    pub prewarmed_hydro_tiles: Vec<std::sync::Arc<crate::voxel_hydrology::HydroTile>>,
     pub biome_custom_params: GpuBuffer,
     pub noise_graph_headers: GpuBuffer,
     pub noise_graph_ops: GpuBuffer,
@@ -614,19 +614,25 @@ impl VoxelGpu {
         )?;
         let hydrology_table_slots = GpuBuffer::create_host_sequential(
             gpu,
-            32 * (size_of::<crate::voxel_hydrology::HydrologyTableSlot>() as u64),
+            vox_config::hydrology_entries_bytes(config.hydrology_window_side()),
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
         let hydrology_tiles_pool = GpuBuffer::create_host_sequential(
             gpu,
-            16 * (crate::voxel_hydrology::HYDRO_TILE_TEXELS as u64)
-                * (size_of::<crate::voxel_hydrology::HydroTileSample>() as u64),
+            vox_config::hydrology_tiles_bytes(config.hydrology_window_side()),
             vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
         )?;
+        unsafe {
+            std::ptr::write_bytes(
+                hydrology_table_slots.mapped_ptr,
+                u8::MAX,
+                hydrology_table_slots.size as usize,
+            )
+        };
         let biome_custom_params = GpuBuffer::create(
             gpu,
             (assets.biome_custom_params.len() as u64).max(16),
@@ -741,9 +747,7 @@ impl VoxelGpu {
         )?;
         let coarse_stamp_cells = GpuBuffer::create_host_sequential(
             gpu,
-            (COARSE_BATCHES_IN_FLIGHT as u64)
-                * (MAX_COARSE_STAMP_CELLS_PER_BATCH as u64)
-                * (size_of::<u32>() as u64),
+            (COARSE_STAMP_BUFFER_WORDS as u64) * (size_of::<u32>() as u64),
             vk::BufferUsageFlags::STORAGE_BUFFER,
         )?;
         let coarse_visible_chunks = GpuBuffer::create_host_sequential(
@@ -918,7 +922,6 @@ impl VoxelGpu {
             hydrology_table_header,
             hydrology_table_slots,
             hydrology_tiles_pool,
-            prewarmed_hydro_tiles: Vec::new(),
             biome_custom_params,
             noise_graph_headers,
             noise_graph_ops,

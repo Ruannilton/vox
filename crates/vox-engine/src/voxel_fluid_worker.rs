@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -14,12 +14,11 @@ use crate::voxel_fluid::{
 use crate::voxel_fluid_bodies::WaterBodyRegistry;
 use crate::voxel_fluid_equilibrium::EquilibriumPlanRunner;
 use crate::voxel_fluid_gpu::{FLUID_OCCUPANCY_WORDS_PER_SLOT, pack_fluid_page_y_to_x};
-use crate::voxel_hydrology::HydroTile;
+use crate::voxel_hydrology::hydrology_region_coord;
+use crate::voxel_hydrology_stream::HydrologyStream;
 use crate::voxel_mirror::{MirrorManager, MirrorPageState};
 use crate::voxel_types::{CHUNK_SIZE, CHUNK_VOXEL_COUNT, ChunkCoordinate};
-use crate::voxel_water_settlement::{
-    GeneratedWater, SETTLED_LEVELS_PER_VOXEL, SettledWaterTile, settle_generated_water,
-};
+use crate::voxel_water_settlement::{GeneratedWater, SETTLED_LEVELS_PER_VOXEL, SettledWaterTile};
 
 const FLUID_FRONTIER_AUDIT_INTERVAL_MS: u64 = 250;
 const FLUID_FRONTIER_AUDIT_CHUNKS_PER_TICK: usize = 2;
@@ -30,24 +29,28 @@ const FLUID_RESERVED_PAGE_DIVISOR: usize = 4;
 
 const GENERATED_STATE_MASS_TOLERANCE: u16 = FLUID_MASS_UNIT / 64;
 
+pub(crate) type EditedSolids = Vec<(ChunkCoordinate, Vec<(u16, bool)>)>;
 pub(crate) type FluidCapture = BTreeMap<ChunkCoordinate, Vec<DormantFluidRun>>;
 
 #[derive(Default)]
 pub(crate) struct FluidRestore {
     pub(crate) chunks: Vec<(ChunkCoordinate, Vec<DormantFluidRun>)>,
-    pub(crate) edited_solids: Vec<(ChunkCoordinate, Vec<(u16, bool)>)>,
-}
-
-pub(crate) struct GeneratedWaterSource {
-    pub(crate) hydrology_tiles: Vec<Arc<HydroTile>>,
-    pub(crate) sea_level: i32,
-    pub(crate) sample_height: Box<dyn Fn(i32, i32) -> i32 + Send + Sync>,
+    pub(crate) edited_solids: EditedSolids,
 }
 
 struct FluidSolidSources {
     mirror: Arc<RwLock<MirrorManager>>,
     generated_water: GeneratedWater,
     edited_chunks: HashMap<ChunkCoordinate, [u32; 1024]>,
+}
+
+struct SettledRegions {
+    stream: Option<Arc<HydrologyStream>>,
+    revision: u64,
+    tiles: BTreeMap<[i32; 2], Arc<SettledWaterTile>>,
+    departing: Vec<[i32; 2]>,
+    pending_solids: HashMap<[i32; 2], EditedSolids>,
+    delayed_commands: Vec<FluidCommand>,
 }
 
 struct FluidStepPacer {
@@ -57,6 +60,11 @@ struct FluidStepPacer {
 
 pub enum FluidCommand {
     VoxelEdited {
+        chunk: ChunkCoordinate,
+        world_voxel: [i32; 3],
+        new_is_solid: bool,
+    },
+    VegetationPlaced {
         chunk: ChunkCoordinate,
         world_voxel: [i32; 3],
         new_is_solid: bool,
@@ -146,10 +154,9 @@ pub struct FluidBridge {
     commands: Mutex<VecDeque<FluidCommand>>,
     wake_condvar: Condvar,
     gpu_deltas: Mutex<HashMap<ChunkCoordinate, FluidGpuDelta>>,
-    settled_water: Mutex<Vec<Arc<SettledWaterTile>>>,
-    generated_water: OnceLock<GeneratedWater>,
     read_snapshot: Mutex<Arc<FluidReadSnapshot>>,
     stop_requested: AtomicBool,
+    water_is_streamed: AtomicBool,
 }
 
 impl Default for FluidBridge {
@@ -164,26 +171,35 @@ impl FluidBridge {
             commands: Mutex::new(VecDeque::new()),
             wake_condvar: Condvar::new(),
             gpu_deltas: Mutex::new(HashMap::new()),
-            settled_water: Mutex::new(Vec::new()),
-            generated_water: OnceLock::new(),
             read_snapshot: Mutex::new(Arc::new(FluidReadSnapshot::default())),
             stop_requested: AtomicBool::new(false),
+            water_is_streamed: AtomicBool::new(false),
         }
     }
 
-    pub(crate) fn take_settled_water(&self) -> Vec<Arc<SettledWaterTile>> {
-        self.settled_water
-            .try_lock()
-            .map(|mut tiles| std::mem::take(&mut *tiles))
-            .unwrap_or_default()
+    pub(crate) fn generated_water(&self) -> GeneratedWater {
+        self.read_snapshot.lock().generated_water.clone()
     }
 
-    pub(crate) fn publish_generated_water(&self, generated_water: GeneratedWater) {
-        let _ = self.generated_water.set(generated_water);
+    pub(crate) fn is_water_known(&self, world_voxel: [i32; 3]) -> bool {
+        !self.water_is_streamed.load(Ordering::Acquire)
+            || self
+                .read_snapshot
+                .lock()
+                .generated_water
+                .region_tile(world_voxel[0], world_voxel[2])
+                .is_some()
     }
 
-    pub(crate) fn generated_water(&self) -> Option<&GeneratedWater> {
-        self.generated_water.get()
+    pub(crate) fn mark_water_streamed(&self) {
+        self.water_is_streamed.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_uniform_water(&self, surface_y: u16) {
+        let mut snapshot = FluidReadSnapshot::clone(&self.read_snapshot.lock());
+        snapshot.generated_water = GeneratedWater::uniform([0, 0], 0, surface_y);
+        *self.read_snapshot.lock() = Arc::new(snapshot);
     }
 
     pub fn enqueue_voxel_edit(
@@ -197,6 +213,22 @@ impl FluidBridge {
             world_voxel,
             new_is_solid,
         });
+        self.wake_condvar.notify_one();
+    }
+
+    pub(crate) fn enqueue_vegetation(
+        &self,
+        chunk: ChunkCoordinate,
+        world_voxel: [i32; 3],
+        new_is_solid: bool,
+    ) {
+        self.commands
+            .lock()
+            .push_back(FluidCommand::VegetationPlaced {
+                chunk,
+                world_voxel,
+                new_is_solid,
+            });
         self.wake_condvar.notify_one();
     }
 
@@ -276,46 +308,38 @@ impl FluidBridge {
 pub(crate) fn spawn_fluid_worker(
     bridge: Arc<FluidBridge>,
     mirror: Arc<RwLock<MirrorManager>>,
-    generation: GeneratedWaterSource,
+    sea_level: i32,
+    hydrology: Option<Arc<HydrologyStream>>,
     max_dense_pages: usize,
     active_brick_budget: u32,
     sim_hz: u32,
     restore: FluidRestore,
 ) -> JoinHandle<()> {
+    if hydrology.is_some() {
+        bridge.mark_water_streamed();
+    }
     thread::Builder::new()
         .name("vox-fluid-sim".to_owned())
         .spawn(move || {
             let mut fluid = FluidManager::new(max_dense_pages, active_brick_budget);
             let mut bodies = WaterBodyRegistry::new();
             let mut equilibrium_runner = EquilibriumPlanRunner::default();
-            let sea_level = generation.sea_level;
-            let settled_tiles = {
-                let _zone = vox_tracy::zone_span("water_settlement");
-                settle_generated_water(
-                    &generation.hydrology_tiles,
-                    sea_level,
-                    &generation.sample_height,
-                )
-            };
-            let generated_water = GeneratedWater::from_tiles(&settled_tiles);
-            *bridge.settled_water.lock() = settled_tiles;
-            bridge.publish_generated_water(generated_water.clone());
-            let mut snapshot_state = FluidReadSnapshot {
-                generated_water: generated_water.clone(),
-                ..FluidReadSnapshot::default()
-            };
-            *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
+            let mut snapshot_state = FluidReadSnapshot::default();
             let mut solid_sources = FluidSolidSources {
                 mirror,
-                generated_water: generated_water.clone(),
+                generated_water: GeneratedWater::default(),
                 edited_chunks: HashMap::new(),
             };
+            let mut settled_regions = SettledRegions::new(hydrology, restore.edited_solids);
             let restored_chunks = restore.chunks.len();
-            apply_restore(restore, &mut fluid, &mut snapshot_state, &mut solid_sources);
+            for (coord, runs) in restore.chunks {
+                fluid.dormant_store.restore_chunk(coord, runs);
+                snapshot_state.drained_or_dormant.insert(coord);
+            }
             if restored_chunks > 0 {
                 *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
             }
-            let mut departed_chunks: HashSet<ChunkCoordinate> = HashSet::new();
+            let mut nearby_chunks: HashSet<ChunkCoordinate> = HashSet::new();
             let mut solid_cache = FluidSolidChunkCache::new();
             let step_interval = Duration::from_secs(1) / sim_hz.max(1);
             let mut pacer = FluidStepPacer::new(step_interval, Instant::now());
@@ -341,11 +365,38 @@ pub(crate) fn spawn_fluid_worker(
                     }
                 }
 
+                if settled_regions.follow_stream(
+                    &mut fluid,
+                    &mut snapshot_state,
+                    &mut solid_sources,
+                ) {
+                    *bridge.read_snapshot.lock() = Arc::new(snapshot_state.clone());
+                    pending_commands.splice(0..0, settled_regions.take_delayed_commands());
+                }
+                settled_regions.delay_unsettled_commands(&mut pending_commands);
+                let generated_water = solid_sources.generated_water.clone();
+
                 if !pending_commands.is_empty() {
                     let commands_batch = std::mem::take(&mut pending_commands);
                     for cmd in commands_batch {
+                        let cmd = match cmd {
+                            FluidCommand::VegetationPlaced {
+                                chunk,
+                                world_voxel,
+                                new_is_solid,
+                            } if !fluid.has_own_water_state(chunk) => {
+                                solid_sources.remember_edit(chunk, world_voxel, new_is_solid);
+                                continue;
+                            }
+                            cmd => cmd,
+                        };
                         match cmd {
                             FluidCommand::VoxelEdited {
+                                chunk,
+                                world_voxel,
+                                new_is_solid,
+                            }
+                            | FluidCommand::VegetationPlaced {
                                 chunk,
                                 world_voxel,
                                 new_is_solid,
@@ -370,9 +421,7 @@ pub(crate) fn spawn_fluid_worker(
                                                 near_water = true;
                                                 break 'scan;
                                             }
-                                            if fluid
-                                                .fluid_sample_at([wx, world_voxel[1], wz])
-                                                .mass
+                                            if fluid.fluid_sample_at([wx, world_voxel[1], wz]).mass
                                                 > 0
                                             {
                                                 near_water = true;
@@ -410,10 +459,10 @@ pub(crate) fn spawn_fluid_worker(
                                 }
                             }
                             FluidCommand::DehydrateChunk { coord } => {
-                                departed_chunks.insert(coord);
+                                nearby_chunks.remove(&coord);
                             }
                             FluidCommand::RehydrateChunk { coord } => {
-                                departed_chunks.remove(&coord);
+                                nearby_chunks.insert(coord);
                                 if fluid.hydrate_chunk(coord) {
                                     bodies.label_chunk_and_merge(&mut fluid, coord);
                                     snapshot_state.drained_or_dormant.remove(&coord);
@@ -459,8 +508,12 @@ pub(crate) fn spawn_fluid_worker(
                 #[cfg(debug_assertions)]
                 journal_capture.capture_active(&fluid);
 
-                for coord in select_evictions(&fluid, &departed_chunks, &equilibrium_runner) {
-                    departed_chunks.remove(&coord);
+                for coord in select_evictions(
+                    &fluid,
+                    &nearby_chunks,
+                    &settled_regions,
+                    &equilibrium_runner,
+                ) {
                     fluid.dehydrate_chunk(coord);
                     bridge
                         .gpu_deltas
@@ -509,12 +562,10 @@ pub(crate) fn spawn_fluid_worker(
                     let survey_coords = collect_dense_and_neighbors(&fluid);
                     solid_sources.snapshot(&survey_coords, &mut solid_cache);
                     let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
-                    let is_known_chunk = |coord| solid_cache.contains_chunk(coord);
-                    for coord in
-                        equilibrium_runner.start_next_plan(&fluid, &is_solid, &is_known_chunk)
-                    {
+                    for coord in equilibrium_runner.start_next_plan(&fluid, &solid_cache) {
                         hydrate_or_reserve_chunk(
                             &mut fluid,
+                            &settled_regions,
                             &generated_water,
                             &mut bodies,
                             coord,
@@ -540,6 +591,7 @@ pub(crate) fn spawn_fluid_worker(
                         fluid.step_simulation_with_seeder(is_solid, |fm, nb_coord| {
                             hydrate_or_reserve_chunk(
                                 fm,
+                                &settled_regions,
                                 &generated_water,
                                 &mut bodies,
                                 nb_coord,
@@ -553,9 +605,8 @@ pub(crate) fn spawn_fluid_worker(
                     && let Some(plan) = equilibrium_runner.active_plan()
                 {
                     solid_sources.snapshot(plan.chunks(), &mut solid_cache);
-                    let is_solid = |p: [i32; 3]| solid_cache.is_solid_world(p);
                     for _ in 0..due_substeps {
-                        equilibrium_runner.step_plan(&mut fluid, &is_solid);
+                        equilibrium_runner.step_plan(&mut fluid, &solid_cache);
                     }
                 }
 
@@ -583,7 +634,8 @@ pub(crate) fn spawn_fluid_worker(
                         match fluid.chunks.get(&coord).copied() {
                             Some(FluidChunkStorage::Dense(page_index)) => {
                                 let page = &fluid.pages[page_index];
-                                let mut occupancy = Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
+                                let mut occupancy =
+                                    Box::new([0u32; FLUID_OCCUPANCY_WORDS_PER_SLOT]);
                                 let mut cells = Box::new([0u32; CHUNK_VOXEL_COUNT]);
                                 pack_fluid_page_y_to_x(page, &mut occupancy, &mut cells);
                                 deltas.insert(
@@ -642,7 +694,191 @@ pub(crate) fn spawn_fluid_worker(
         .expect("Failed to spawn vox-fluid-sim thread")
 }
 
+impl SettledRegions {
+    fn new(stream: Option<Arc<HydrologyStream>>, edited_solids: EditedSolids) -> Self {
+        let mut pending_solids: HashMap<_, Vec<_>> = HashMap::new();
+        for (coord, edits) in edited_solids {
+            pending_solids
+                .entry(chunk_region(coord))
+                .or_default()
+                .push((coord, edits));
+        }
+        Self {
+            stream,
+            revision: 0,
+            tiles: BTreeMap::new(),
+            departing: Vec::new(),
+            pending_solids,
+            delayed_commands: Vec::new(),
+        }
+    }
+
+    fn is_settled(&self, coord: ChunkCoordinate) -> bool {
+        self.stream.is_none() || self.tiles.contains_key(&chunk_region(coord))
+    }
+
+    fn is_departing(&self, coord: ChunkCoordinate) -> bool {
+        self.departing.contains(&chunk_region(coord))
+    }
+
+    fn follow_stream(
+        &mut self,
+        fluid: &mut FluidManager,
+        snapshot: &mut FluidReadSnapshot,
+        solid_sources: &mut FluidSolidSources,
+    ) -> bool {
+        let Some(stream) = &self.stream else {
+            return false;
+        };
+        let revision = stream.revision();
+        if revision == self.revision && self.departing.is_empty() {
+            return false;
+        }
+        let _zone = vox_tracy::zone_span("fluid_follow_hydrology");
+        let mut has_changed = false;
+        if revision != self.revision {
+            let streamed_water = stream.snapshot().settled_water;
+            self.revision = revision;
+            self.departing = self
+                .tiles
+                .keys()
+                .copied()
+                .filter(|&region| streamed_water.tile(region).is_none())
+                .collect();
+            for tile in streamed_water.tiles() {
+                if self
+                    .tiles
+                    .insert(tile.region_coord, Arc::clone(tile))
+                    .is_none()
+                {
+                    has_changed = true;
+                }
+            }
+        }
+        let removed = self.take_departed_regions(fluid);
+        for &region in &removed {
+            for coord in fluid
+                .dormant_store
+                .chunks_in(|coord| chunk_region(coord) == region)
+            {
+                let is_generated = fluid
+                    .dormant_store
+                    .runs(coord)
+                    .is_some_and(|runs| solid_sources.is_generated_state(coord, runs));
+                if is_generated {
+                    fluid.dormant_store.take_chunk(coord);
+                    snapshot.drained_or_dormant.remove(&coord);
+                }
+            }
+            self.tiles.remove(&region);
+        }
+        if !has_changed && removed.is_empty() {
+            return false;
+        }
+        solid_sources.generated_water = GeneratedWater::from_tiles(self.tiles.values());
+        snapshot.generated_water = solid_sources.generated_water.clone();
+        self.restore_solids(solid_sources);
+        true
+    }
+
+    fn take_departed_regions(&mut self, fluid: &FluidManager) -> Vec<[i32; 2]> {
+        if self.departing.is_empty() {
+            return Vec::new();
+        }
+        let occupied: HashSet<[i32; 2]> = fluid
+            .chunks
+            .iter()
+            .filter(|(_, storage)| matches!(storage, FluidChunkStorage::Dense(_)))
+            .map(|(&coord, _)| chunk_region(coord))
+            .collect();
+        let (occupied_regions, departed_regions) = std::mem::take(&mut self.departing)
+            .into_iter()
+            .partition(|region| occupied.contains(region));
+        self.departing = occupied_regions;
+        departed_regions
+    }
+
+    fn restore_solids(&mut self, solid_sources: &mut FluidSolidSources) {
+        let settled: Vec<[i32; 2]> = self
+            .pending_solids
+            .keys()
+            .copied()
+            .filter(|region| self.tiles.contains_key(region))
+            .collect();
+        for region in settled {
+            for (coord, edits) in self.pending_solids.remove(&region).unwrap_or_default() {
+                solid_sources.restore_edits(coord, edits);
+            }
+        }
+    }
+
+    fn take_delayed_commands(&mut self) -> Vec<FluidCommand> {
+        std::mem::take(&mut self.delayed_commands)
+    }
+
+    fn delay_unsettled_commands(&mut self, commands: &mut Vec<FluidCommand>) {
+        if self.stream.is_none() {
+            return;
+        }
+        for command in std::mem::take(commands) {
+            let is_ready = command
+                .touched_chunks()
+                .iter()
+                .all(|&coord| self.is_settled(coord));
+            if is_ready {
+                commands.push(command);
+                continue;
+            }
+            match command {
+                FluidCommand::DehydrateChunk { coord } => {
+                    self.delayed_commands.retain(|delayed| {
+                        !matches!(delayed, FluidCommand::RehydrateChunk { coord: delayed_coord }
+                            if *delayed_coord == coord)
+                    });
+                    commands.push(command);
+                }
+                command => self.delayed_commands.push(command),
+            }
+        }
+    }
+}
+
+impl FluidCommand {
+    fn touched_chunks(&self) -> Vec<ChunkCoordinate> {
+        match *self {
+            Self::VoxelEdited {
+                chunk, world_voxel, ..
+            }
+            | Self::VegetationPlaced {
+                chunk, world_voxel, ..
+            } => candidate_chunks_for_edit(chunk, world_voxel),
+            Self::DehydrateChunk { coord } | Self::RehydrateChunk { coord } => vec![coord],
+            Self::AddMass { world_voxel, .. } => vec![fluid_chunk_and_local(world_voxel).0],
+            Self::Capture { .. } => Vec::new(),
+        }
+    }
+}
+
 impl FluidSolidSources {
+    fn restore_edits(&mut self, coord: ChunkCoordinate, edits: Vec<(u16, bool)>) {
+        let Some(mut solid_bits) = self
+            .edited_chunks
+            .get(&coord)
+            .copied()
+            .or_else(|| self.generated_water.terrain_solid_bits(coord))
+        else {
+            return;
+        };
+        for (voxel_index, is_solid) in edits {
+            let voxel_index = usize::from(voxel_index);
+            let (local_x, local_z, local_y) =
+                (voxel_index & 31, (voxel_index >> 5) & 31, voxel_index >> 10);
+            let word = &mut solid_bits[local_z | (local_x << 5)];
+            *word = (*word & !(1 << local_y)) | (u32::from(is_solid) << local_y);
+        }
+        self.edited_chunks.insert(coord, solid_bits);
+    }
+
     fn remember_edit(&mut self, chunk: ChunkCoordinate, world_voxel: [i32; 3], is_solid: bool) {
         let Some(mut solid_bits) = self.current_bits(&self.mirror.read(), chunk) else {
             return;
@@ -655,7 +891,9 @@ impl FluidSolidSources {
 
     fn is_generated_state(&self, coord: ChunkCoordinate, runs: &[DormantFluidRun]) -> bool {
         if self.edited_chunks.contains_key(&coord)
-            || runs.iter().any(|run| run.fluid_id != GENERATED_WATER_FLUID_ID)
+            || runs
+                .iter()
+                .any(|run| run.fluid_id != GENERATED_WATER_FLUID_ID)
         {
             return false;
         }
@@ -742,29 +980,8 @@ impl FluidStepPacer {
     }
 }
 
-fn apply_restore(
-    restore: FluidRestore,
-    fluid: &mut FluidManager,
-    snapshot: &mut FluidReadSnapshot,
-    solid_sources: &mut FluidSolidSources,
-) {
-    for (coord, runs) in restore.chunks {
-        fluid.dormant_store.restore_chunk(coord, runs);
-        snapshot.drained_or_dormant.insert(coord);
-    }
-    for (coord, edits) in restore.edited_solids {
-        let Some(mut solid_bits) = solid_sources.generated_water.terrain_solid_bits(coord) else {
-            continue;
-        };
-        for (voxel_index, is_solid) in edits {
-            let voxel_index = usize::from(voxel_index);
-            let (local_x, local_z, local_y) =
-                (voxel_index & 31, (voxel_index >> 5) & 31, voxel_index >> 10);
-            let word = &mut solid_bits[local_z | (local_x << 5)];
-            *word = (*word & !(1 << local_y)) | (u32::from(is_solid) << local_y);
-        }
-        solid_sources.edited_chunks.insert(coord, solid_bits);
-    }
+fn chunk_region(coord: ChunkCoordinate) -> [i32; 2] {
+    hydrology_region_coord(coord[0] * CHUNK_SIZE, coord[2] * CHUNK_SIZE)
 }
 
 fn publish_interval(
@@ -808,6 +1025,7 @@ fn candidate_chunks_for_edit(
 
 fn hydrate_or_reserve_chunk<F>(
     fluid: &mut FluidManager,
+    settled_regions: &SettledRegions,
     generated_water: &GeneratedWater,
     bodies: &mut WaterBodyRegistry,
     coord: ChunkCoordinate,
@@ -815,12 +1033,10 @@ fn hydrate_or_reserve_chunk<F>(
 ) where
     F: Fn([i32; 3]) -> bool,
 {
-    if fluid.hydrate_chunk_from_generation(
-        coord,
-        generated_water,
-        is_solid,
-        bodies,
-    ) {
+    if !settled_regions.is_settled(coord) {
+        return;
+    }
+    if fluid.hydrate_chunk_from_generation(coord, generated_water, is_solid, bodies) {
         bodies.label_chunk_and_merge(fluid, coord);
     } else {
         let _ = fluid.ensure_dense_page(coord);
@@ -862,26 +1078,36 @@ fn collect_pages_and_neighbors(
 
 fn select_evictions(
     fluid: &FluidManager,
-    departed_chunks: &HashSet<ChunkCoordinate>,
+    nearby_chunks: &HashSet<ChunkCoordinate>,
+    settled_regions: &SettledRegions,
     equilibrium_runner: &EquilibriumPlanRunner,
 ) -> Vec<ChunkCoordinate> {
     let reserved_pages = fluid.pages.len() / FLUID_RESERVED_PAGE_DIVISOR;
     let missing_pages = reserved_pages.saturating_sub(fluid.free_page_count());
-    if missing_pages == 0 {
+    if missing_pages == 0 && settled_regions.departing.is_empty() {
         return Vec::new();
     }
-    departed_chunks
+    let _zone = vox_tracy::zone_span("fluid_select_evictions");
+    let moving_chunks: HashSet<ChunkCoordinate> =
+        collect_active_and_neighbors(fluid).into_iter().collect();
+    let planned_chunks = equilibrium_runner
+        .active_plan()
+        .map_or(&[][..], |plan| plan.chunks());
+    let (leaving_chunks, distant_chunks): (Vec<ChunkCoordinate>, Vec<ChunkCoordinate>) = fluid
+        .chunks
         .iter()
-        .copied()
+        .filter(|(_, storage)| matches!(storage, FluidChunkStorage::Dense(_)))
+        .map(|(&coord, _)| coord)
         .filter(|coord| {
-            matches!(
-                fluid.chunks.get(coord),
-                Some(FluidChunkStorage::Dense(index)) if !fluid.pages[*index].has_active_bricks()
-            ) && equilibrium_runner
-                .active_plan()
-                .is_none_or(|plan| !plan.chunks().contains(coord))
+            !nearby_chunks.contains(coord)
+                && !moving_chunks.contains(coord)
+                && !planned_chunks.contains(coord)
         })
-        .take(missing_pages)
+        .partition(|&coord| settled_regions.is_departing(coord));
+    let evicted_distant = missing_pages.saturating_sub(leaving_chunks.len());
+    leaving_chunks
+        .into_iter()
+        .chain(distant_chunks.into_iter().take(evicted_distant))
         .collect()
 }
 
@@ -899,7 +1125,10 @@ mod tests {
             .collect();
         assert_eq!(taken, vec![1; 12]);
         let after_stall = start + Duration::from_secs(5);
-        assert_eq!(pacer.take_due_substeps(after_stall), FLUID_SUBSTEPS_PER_TICK);
+        assert_eq!(
+            pacer.take_due_substeps(after_stall),
+            FLUID_SUBSTEPS_PER_TICK
+        );
         assert_eq!(pacer.take_due_substeps(after_stall), 0);
         assert_eq!(
             pacer.time_until_next_substep(after_stall),
@@ -964,5 +1193,162 @@ mod tests {
             captured(&fluid, &sources),
             vec![[1, 0, 0], [2, 0, 0], [3, 0, 0]]
         );
+    }
+
+    struct StreamedFluid {
+        stream: Arc<HydrologyStream>,
+        regions: SettledRegions,
+        fluid: FluidManager,
+        snapshot: FluidReadSnapshot,
+        solid_sources: FluidSolidSources,
+    }
+
+    impl StreamedFluid {
+        fn new(edited_solids: EditedSolids) -> Self {
+            let stream = Arc::new(HydrologyStream::new());
+            Self {
+                regions: SettledRegions::new(Some(Arc::clone(&stream)), edited_solids),
+                stream,
+                fluid: FluidManager::new(8, 64),
+                snapshot: FluidReadSnapshot::default(),
+                solid_sources: FluidSolidSources {
+                    mirror: Arc::new(RwLock::new(MirrorManager::new(4, 2))),
+                    generated_water: GeneratedWater::default(),
+                    edited_chunks: HashMap::new(),
+                },
+            }
+        }
+
+        fn follow(&mut self) -> bool {
+            self.regions
+                .follow_stream(&mut self.fluid, &mut self.snapshot, &mut self.solid_sources)
+        }
+
+        fn hydrate_generated(&mut self, coord: ChunkCoordinate) {
+            let mut solid_cache = FluidSolidChunkCache::new();
+            self.solid_sources.snapshot(&[coord], &mut solid_cache);
+            assert!(self.fluid.hydrate_chunk_from_generation(
+                coord,
+                &self.solid_sources.generated_water,
+                &|voxel| solid_cache.is_solid_world(voxel),
+                &mut WaterBodyRegistry::new(),
+            ));
+        }
+    }
+
+    #[test]
+    fn fluid_commands_wait_until_their_region_is_settled() {
+        let far_chunk = [160, 1, 0];
+        let mut streamed = StreamedFluid::new(vec![(far_chunk, vec![(0, false)])]);
+        streamed
+            .stream
+            .publish_settled(GeneratedWater::uniform([0, 0], 10, 20));
+        assert!(streamed.follow());
+        let mut commands = vec![
+            FluidCommand::RehydrateChunk { coord: far_chunk },
+            FluidCommand::RehydrateChunk { coord: [161, 1, 0] },
+            FluidCommand::RehydrateChunk { coord: [1, 0, 1] },
+            FluidCommand::DehydrateChunk { coord: [161, 1, 0] },
+        ];
+        streamed.regions.delay_unsettled_commands(&mut commands);
+        assert!(matches!(
+            commands[..],
+            [
+                FluidCommand::RehydrateChunk { coord: [1, 0, 1] },
+                FluidCommand::DehydrateChunk { coord: [161, 1, 0] },
+            ]
+        ));
+        assert!(streamed.solid_sources.edited_chunks.is_empty());
+
+        streamed
+            .stream
+            .publish_settled(GeneratedWater::uniform([10, 0], 40, 50));
+        assert!(streamed.follow());
+        let mut delayed = streamed.regions.take_delayed_commands();
+        streamed.regions.delay_unsettled_commands(&mut delayed);
+        assert!(matches!(
+            delayed[..],
+            [FluidCommand::RehydrateChunk { coord }] if coord == far_chunk
+        ));
+        let solid_bits = streamed.solid_sources.edited_chunks[&far_chunk];
+        assert_eq!(solid_bits[0] & 0x3FF, 0x1FE);
+    }
+
+    #[test]
+    fn departed_regions_forget_only_water_that_can_be_generated_again() {
+        let mut streamed = StreamedFluid::new(Vec::new());
+        streamed
+            .stream
+            .publish_settled(GeneratedWater::uniform([0, 0], 10, 20));
+        streamed.follow();
+        let (untouched, changed) = ([1, 0, 1], [3, 0, 3]);
+        streamed.hydrate_generated(untouched);
+        streamed.hydrate_generated(changed);
+        streamed.fluid.add_mass([100, 15, 100], 1, -200);
+        streamed.stream.publish_settled(GeneratedWater::default());
+
+        assert!(!streamed.follow());
+        assert!(streamed.regions.is_settled(untouched) && streamed.regions.is_departing(untouched));
+        streamed.fluid.dehydrate_chunk(untouched);
+        assert!(!streamed.follow());
+        streamed.fluid.dehydrate_chunk(changed);
+        assert!(streamed.follow());
+        assert!(!streamed.regions.is_settled(untouched));
+        assert!(!streamed.fluid.dormant_store.contains_chunk(untouched));
+        assert!(streamed.fluid.dormant_store.contains_chunk(changed));
+        assert!(!streamed.follow());
+    }
+
+    #[test]
+    fn distant_resting_water_gives_its_pages_back() {
+        let mut streamed = StreamedFluid::new(Vec::new());
+        streamed
+            .stream
+            .publish_settled(GeneratedWater::uniform([0, 0], 10, 20));
+        streamed.follow();
+        let resting: Vec<ChunkCoordinate> = (0..7).map(|chunk_x| [chunk_x, 0, 0]).collect();
+        for &coord in &resting {
+            streamed.hydrate_generated(coord);
+        }
+        streamed.fluid.wake_region([112, 15, 16], 0);
+        let nearby_chunks = HashSet::from([resting[0]]);
+        let runner = EquilibriumPlanRunner::default();
+        let evictions =
+            select_evictions(&streamed.fluid, &nearby_chunks, &streamed.regions, &runner);
+        assert_eq!(evictions.len(), 1);
+        assert!([[1, 0, 0], [5, 0, 0], [6, 0, 0]].contains(&evictions[0]));
+        streamed.stream.publish_settled(GeneratedWater::default());
+        streamed.follow();
+        let mut evictions =
+            select_evictions(&streamed.fluid, &nearby_chunks, &streamed.regions, &runner);
+        evictions.sort_unstable();
+        assert_eq!(evictions, [[1, 0, 0], [5, 0, 0], [6, 0, 0]]);
+    }
+
+    #[test]
+    fn vegetation_does_not_take_pages_from_resting_water() {
+        let stream = Arc::new(HydrologyStream::new());
+        stream.publish_settled(GeneratedWater::uniform([0, 0], 10, 20));
+        let bridge = Arc::new(FluidBridge::new());
+        let worker = spawn_fluid_worker(
+            Arc::clone(&bridge),
+            Arc::new(RwLock::new(MirrorManager::new(4, 2))),
+            0,
+            Some(stream),
+            16,
+            64,
+            20,
+            FluidRestore::default(),
+        );
+        let captured_chunks = || {
+            let capture = bridge.request_capture();
+            capture.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        bridge.enqueue_vegetation([1, 0, 1], [40, 12, 40], true);
+        assert!(captured_chunks().is_empty());
+        bridge.enqueue_voxel_edit([1, 0, 1], [41, 12, 40], true);
+        assert!(captured_chunks().contains_key(&[1, 0, 1]));
+        bridge.request_stop();
+        worker.join().unwrap();
     }
 }

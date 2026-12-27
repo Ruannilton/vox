@@ -303,11 +303,11 @@ Push constants de voxel.slang/render.slang/edit.slang. Casar com o pipeline layo
 | 112 | `albedo_mip_level` | `u32` | Nível explícito passado a `SampleLevel` em `rt_sample_triplanar_albedo` (`voxel_gpu.albedo_mip_levels - 1`, ou `0` com `mipmaps=false` — VS-29). |
 | 116–124 | `padding_0..2` | `u32` | Alinhamento final para 128 B. |
 
-### 2.11 Contratos de emissão unificada (`LightEmitterDefinition` 80 B, `LightInstance` 64 B, `LightGlobals` 176 B — VS-31)
+### 2.11 Contratos de emissão unificada (`LightEmitterDefinition` 80 B, `LightInstance` 64 B, `LightGlobals` 192 B — VS-31)
 
 - **`LightEmitterDefinition`** (**80 B**, `#assert(size_of(LightEmitterDefinition) == 80)`, Set 0 binding 40): `color` `[3]f32` @0, `intensity` `f32` @12, `local_offset` `[3]f32` @16, `range` `f32` @28, `direction` `[3]f32` @32, `type_and_flags` `u32` @44 (`bits 0..3` tipo `Point|Spot|Directional|Aura`, `bits 4..15` flags `CAST_SHADOWS`/`LOCAL_ROTATION`/`FLICKER`/`AURA_BOX`), `shape_params` `[4]f32` @48, `anim_params` `[4]f32` @64.
 - **`LightInstance`** (**64 B**, `#assert(size_of(LightInstance) == 64)`, Set 3 bindings 1–2): `position` `[3]f32` @0, `range` `f32` @12, `color_intensity` `[3]f32` @16, `packed_meta` `u32` @28 (`bits 0..3` tipo | `bits 4..11` flags | `bits 12..31` `stable_id` 20 bits), `param_vec` `[3]f32` @32 (direção ou half-extents), `param_scalar` `f32` @44 (softness), `emitter_voxel` `[3]i32` @48 (`ignore_emitter_voxel`), `packed_extra` `u32` @60 (ângulos Q0.16 do Spot ou dimensões Q8.8 do Directional).
-- **`LightGlobals`** (**176 B**, `#assert(size_of(LightGlobals) == 176)`, Set 0 binding 25 UBO dinâmico): substitui os arrays fixos da tocha anterior por `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell` (`64×32×64` células de `8 u`), `entity_grid_dims` e `viewport_and_frame`.
+- **`LightGlobals`** (**192 B**, `#assert(size_of(LightGlobals) == 192)`, Set 0 binding 25 UBO dinâmico): substitui os arrays fixos da tocha anterior por `params.x = shadow_max_distance`, `params.w = time_seconds`, `counts = {dynamic_entity_count, debug_mode, entity_light_flags, max_light_instances}`, `entity_grid_origin_cell` (`64×32×64` células de `8 u`), `entity_grid_dims`, `viewport_and_frame` e `distance_fog` (`inicio`, `fim`).
 
 ### 2.12 Structs CPU-only (não espelhadas no Slang)
 
