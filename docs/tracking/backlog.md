@@ -96,7 +96,7 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
 | BLK-96 | **Ciclo de dia e noite** | [day-night-cycle](../especificacoes/day-night-cycle/plan.md) | — | Relógio do mundo, sol, lua, estrelas e hora disponível para regras e mods. Hoje o sol é fixo |
-| BLK-105 | **Nascimento de mobs por bioma** | [mob-biome-spawning](../especificacoes/mob-biome-spawning/plan.md) | `BLK-96`, só na `MBS-04` | Nascimento por bioma, solo e hora, com limite por espécie e área. Hoje o bioma é ignorado e o limite é global |
+| BLK-105 | **Nascimento de mobs por bioma** | [mob-biome-spawning](../especificacoes/mob-biome-spawning/plan.md) | `BLK-96`, só na `MBS-04` | Nascimento por bioma, solo e hora, com limite por espécie e área, com formulário no Mod Studio. **Código pronto (0.1.171); falta validar no jogo e medir** |
 | BLK-08 | **Blocos e texturas que giram** | [rotated-block-textures](../especificacoes/rotated-block-textures/plan.md) | — | Porta, escada e telhado corretos em 4 direções, também dentro de estruturas giradas |
 | BLK-103 | **Terreno sob estruturas e caminhos** | [terrain-adaptation](../especificacoes/terrain-adaptation/plan.md) | — | Fundação, corte do terreno, espaço interno limpo e caminhos entre povoados |
 | BLK-110 | **Proteção de construções contra a natureza** | [block-provenance](../especificacoes/block-provenance/plan.md) | — | Saber o que é construção do jogador ou de estrutura, para a natureza não destruir |
@@ -105,11 +105,11 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-106 | **Vida dos mobs: criar, crescer, reproduzir e morrer** | [mob-lifecycle](../especificacoes/mob-lifecycle/plan.md) | `BLK-105` | Criar mob por código, filhotes, reprodução, envelhecimento e morte |
-| BLK-107 | **Ações e relações entre mobs** | [mob-behavior-actions](../especificacoes/mob-behavior-actions/plan.md) | `BLK-106` | Perseguir, caçar, seguir, dormir, beber, alertar o grupo e voltar ao abrigo |
+| BLK-106 | **Vida dos mobs: criar, crescer, reproduzir e morrer** | [mob-lifecycle](../especificacoes/mob-lifecycle/plan.md) | `BLK-105` | Criar mob por código, filhotes, reprodução, envelhecimento e morte. **Código pronto (0.1.170); falta validar no jogo e medir** |
+| BLK-107 | **Ações e relações entre mobs** | [mob-behavior-actions](../especificacoes/mob-behavior-actions/plan.md) | `BLK-106` | Perseguir, caçar, seguir, dormir, beber, alertar o grupo e voltar ao abrigo. **Código pronto (0.1.170); falta validar no jogo e medir**. No Mod Studio, os componentes novos usam o editor genérico e o simulador não trata `SPAWN_MOB` |
 | BLK-109 | **Crescimento conforme o ambiente** | [growth-conditions](../especificacoes/growth-conditions/plan.md) | `BLK-96`, `BLK-105` | Ritmo de crescimento por luz, água e bioma, e recuperação de vários estágios perdidos |
-| BLK-108 | **Mobs na água** | [mob-aquatic-locomotion](../especificacoes/mob-aquatic-locomotion/plan.md) | `BLK-105` | Peixes, anfíbios e flutuação de mobs terrestres |
-| BLK-111 | **Cavernas e vida subterrânea** | [underground-life](../especificacoes/underground-life/plan.md) | `BLK-105`, `BLK-99` | Cavernas com biomas, vegetação e mobs próprios |
+| BLK-108 | **Mobs na água** | [mob-aquatic-locomotion](../especificacoes/mob-aquatic-locomotion/plan.md) | `BLK-105` | Peixes, anfíbios e flutuação de mobs terrestres. **Código pronto (0.1.170); falta validar no jogo e medir** |
+| BLK-111 | **Cavernas e vida subterrânea** | [underground-life](../especificacoes/underground-life/plan.md) | `BLK-105`, `BLK-99` | Cavernas com biomas, vegetação e mobs próprios. **Código pronto (0.1.170); falta validar no jogo e medir**. O terreno distante não mostra as entradas |
 
 ### Atmosfera
 

@@ -2197,10 +2197,10 @@ sim_hz = 20</pre>
           <details>
             <summary><code>biomes/*.json</code>, <code>emitters/*.json</code>, <code>structures/*.json</code>, <code>mobs/*.json</code>, <code>textures/</code> e <code>meshes/</code></summary>
             <ul>
-              <li><strong><code>biomes/*.json</code>:</strong> <code>name</code>, <code>climate</code> (<code>temperature</code>/<code>humidity</code> em <code>[-1, 1]</code>), <code>base_height</code>, <code>ideal_height</code>, <code>height_weight</code>, <code>surface_block</code>, <code>subsurface_block</code>, <code>deep_block</code>, <code>subsurface_depth</code>, <code>plant_block</code>, <code>layers</code> (<code>simplex|perlin|cellular</code>, <code>op: add|subtract</code>, <code>amplitude</code>, <code>frequency</code>, <code>octaves: 1..8</code>), <code>structures</code> (<code>structure</code>, <code>chance_per_mille: 0..1000</code>, <code>min_terrain_y</code>, <code>max_terrain_y</code>), <code>generator</code>, <code>custom_params</code>.</li>
+              <li><strong><code>biomes/*.json</code>:</strong> <code>name</code>, <code>climate</code> (<code>temperature</code>/<code>humidity</code> em <code>[-1, 1]</code>), <code>base_height</code>, <code>ideal_height</code>, <code>height_weight</code>, <code>surface_block</code>, <code>subsurface_block</code>, <code>deep_block</code>, <code>subsurface_depth</code>, <code>plant_block</code>, <code>layers</code> (<code>simplex|perlin|cellular</code>, <code>op: add|subtract</code>, <code>amplitude</code>, <code>frequency</code>, <code>octaves: 1..8</code>), <code>structures</code> (<code>structure</code>, <code>chance_per_mille: 0..1000</code>, <code>min_terrain_y</code>, <code>max_terrain_y</code>), <code>generator</code>, <code>custom_params</code>, <code>underground</code> e <code>depth</code> (biomas de caverna).</li>
               <li><strong><code>emitters/*.json</code>:</strong> objeto único, array ou <code>{"emitters": [...]}</code> com <code>name</code> e <code>type</code> (<code>point|spot|directional|aura</code>) para reutilizar em vários blocos via <code>"light": "meu_mod:fogo_suave"</code>.</li>
               <li><strong><code>structures/*.json</code>:</strong> <code>kind: "static"</code> (<code>size</code> até <code>[32, 64, 32]</code>, <code>palette</code>, <code>layers_y</code> ou <code>voxels</code>) ou <code>kind: "procedural"</code> (<code>max_extents</code> até <code>[32, 64, 32]</code>, <code>handler</code>, <code>palette</code>, <code>params</code>) ou <code>kind: "wfc"</code> (peças que se encaixam, em <button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6</button>); comuns: <code>anchor_offset</code>, <code>random_yaw</code>, <code>events</code> (<code>on_spawn</code>, <code>on_broken</code>, <code>on_replaced</code>, <code>on_tick</code> com <code>tick_interval_ms &gt; 0</code>).</li>
-              <li><strong><code>mobs/*.json</code>:</strong> <code>name</code>, <code>rig</code> (<code>.rig.json</code> ou <code>.bbmodel</code>), <code>tags</code> (usadas por <code>vox:mob_fear</code>, filtros de eventos e tickers), <code>base_color_hex</code>, <code>animation_map</code> (<code>idle</code>, <code>wander</code>/<code>walk</code>, <code>graze</code>, <code>flee</code>) e <code>components</code> (composição modular com <code>vox:mob_perception</code>, <code>vox:mob_diet</code>, <code>vox:mob_fear</code>, <code>vox:mob_ground_locomotion</code>, <code>vox:mob_aerial_locomotion</code>, <code>vox:mob_movement_config</code> ou componentes WASM customizados).</li>
+              <li><strong><code>mobs/*.json</code>:</strong> <code>name</code>, <code>rig</code> (<code>.rig.json</code> ou <code>.bbmodel</code>), <code>tags</code> (usadas por <code>vox:mob_fear</code>, filtros de eventos e tickers), <code>base_color_hex</code>, <code>animation_map</code> (<code>idle</code>, <code>wander</code>/<code>walk</code>, <code>graze</code>, <code>flee</code>, <code>run</code>, <code>attack</code>, <code>swim</code>, <code>drink</code>, <code>sleep</code>, <code>death</code>) <code>habitat</code> (<code>land|water|amphibious</code>), <code>spawn</code>, <code>lifecycle</code> e <code>reproduction</code> (os quatro em <button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4</button>) e <code>components</code> (composição modular com os componentes <code>vox:mob_*</code> ou componentes WASM customizados).</li>
               <li><strong><code>fluids/*.json</code>:</strong> cor, transparência, viscosidade e brilho de um líquido. Os campos estão em <button type="button" class="page-link" onclick="goToPage('v1-fluidos')">1.5</button>.</li>
               <li><strong><code>textures/*.png</code> e <code>meshes/*</code>:</strong> PNG válido de <code>1..=256 px</code> com a <strong>mesma dimensão</strong> em todos os blocos do <code>.vpack</code>. Em <code>meshes/*.json</code>: <code>name</code>, <code>vertices</code> em <code>[0,1]³</code>, <code>triangles</code>, <code>cull_tags</code> (<code>0..=5</code> para faces ou <code>7</code> = <code>CULL_FACE_NEVER</code>; nota: <code>255</code> em versões anteriores do schema JSON) e <code>uvs</code> em <code>[0,1]²</code>. Malhas <code>.vmesh</code> são geradas de <code>.vox</code> com <code>vox2vmesh.exe</code>.</li>
             </ul>
@@ -2423,9 +2423,9 @@ print(f"VMSH v{ver}: {lod_n} LODs, {meshlet_n} meshlets, {vert_n} verts, {tri_n}
           </div>
 
           <div class="filter-chips" id="native-comp-chips">
-            <button type="button" class="chip-btn is-active" onclick="filterNativeComponents('all', this)">Todos (24)</button>
+            <button type="button" class="chip-btn is-active" onclick="filterNativeComponents('all', this)">Todos (30)</button>
             <button type="button" class="chip-btn" onclick="filterNativeComponents('core', this)">Núcleo &amp; Física (7)</button>
-            <button type="button" class="chip-btn" onclick="filterNativeComponents('mob', this)">Mobs (13)</button>
+            <button type="button" class="chip-btn" onclick="filterNativeComponents('mob', this)">Mobs (19)</button>
             <button type="button" class="chip-btn" onclick="filterNativeComponents('block', this)">Blocos &amp; Estruturas (4)</button>
           </div>
           <div class="table-wrap">
@@ -2452,6 +2452,12 @@ print(f"VMSH v{ver}: {lod_n} LODs, {meshlet_n} meshlets, {vert_n} verts, {tri_n}
                 <tr data-ncat="mob"><td><code>MobGroundLocomotion</code></td><td><code>vox:mob_ground_locomotion</code></td><td><code>64 B</code></td><td><code>avoid_block_tag_hashes: [u64; 4]</code>, <code>avoid_block_tag_count</code>, <code>walk_speed</code>, <code>flee_speed</code>, <code>half_extents</code>, <code>max_step_up</code>, <code>max_safe_drop</code>.</td></tr>
                 <tr data-ncat="mob"><td><code>MobAerialLocomotion</code></td><td><code>vox:mob_aerial_locomotion</code></td><td><code>64 B</code></td><td><code>perch_block_tag_hashes: [u64; 2]</code>, <code>perch_block_tag_count</code>, <code>cruise_speed</code>, <code>flee_speed</code>, <code>min_agl</code>, <code>max_agl</code>, <code>vertical_speed</code>, <code>obstacle_avoid_radius</code>, <code>perch_chance</code>, <code>perch_timer</code>, <code>aerial_flags</code>, <code>target_altitude</code>.</td></tr>
                 <tr data-ncat="mob"><td><code>MobBrainOverride</code></td><td><code>vox:mob_brain_override</code></td><td><code>32 B</code></td><td><code>override_action</code>, <code>override_priority</code>, <code>active</code>, <code>ttl_ticks</code>, <code>target_pos</code>, <code>has_target_pos</code>, <code>target_entity_bits</code>.</td></tr>
+                <tr data-ncat="mob"><td><code>MobLifecycle</code></td><td><code>vox:mob_lifecycle</code></td><td><code>64 B</code></td><td><code>mother_entity_bits</code>, <code>age_seconds</code>, <code>adult_age_seconds</code>, <code>max_age_seconds</code>, <code>baby_scale</code>, <code>scale</code>, <code>litter_cooldown_seconds</code>, <code>lifecycle_flags</code>, <code>damage_cause</code>.</td></tr>
+                <tr data-ncat="mob"><td><code>MobPredation</code></td><td><code>vox:mob_predation</code></td><td><code>64 B</code></td><td><code>prey_mob_tag_hashes: [u64; 4]</code>, <code>prey_mob_tag_count</code>, <code>hunt_speed</code>, <code>attack_reach</code>, <code>attack_damage</code>, <code>attack_interval_seconds</code>, <code>satiety_gain</code>, <code>give_up_seconds</code>.</td></tr>
+                <tr data-ncat="mob"><td><code>MobHerd</code></td><td><code>vox:mob_herd</code></td><td><code>48 B</code></td><td><code>companion_mob_tag_hash</code>, <code>herd_radius</code>, <code>cohesion</code>, <code>alert_radius</code>, <code>alert_max_hops</code>.</td></tr>
+                <tr data-ncat="mob"><td><code>MobNeeds</code></td><td><code>vox:mob_needs</code></td><td><code>48 B</code></td><td><code>thirst</code>, <code>sleepiness</code>, <code>loneliness</code>, as taxas por segundo, <code>water_search_radius</code>, <code>sleep_start_day_fraction</code>, <code>sleep_end_day_fraction</code>, <code>needs_flags</code> (<code>1</code> sede, <code>2</code> sono, <code>4</code> companhia).</td></tr>
+                <tr data-ncat="mob"><td><code>MobHome</code></td><td><code>vox:mob_home</code></td><td><code>24 B</code></td><td><code>home_position</code>, <code>home_radius</code>, <code>home_flags</code> (<code>1</code> definido, <code>2</code> marca o lugar onde nasceu, <code>4</code> volta para dormir).</td></tr>
+                <tr data-ncat="mob"><td><code>MobAquaticLocomotion</code></td><td><code>vox:mob_aquatic_locomotion</code></td><td><code>48 B</code></td><td><code>swim_speed</code>, <code>flee_speed</code>, <code>vertical_speed</code>, <code>min_depth</code>, <code>max_depth</code>, <code>buoyancy</code>, <code>max_out_of_water_seconds</code>, <code>aquatic_flags</code>.</td></tr>
                 <tr data-ncat="block"><td><code>ExplosiveFuse</code></td><td><code>vox:explosive_fuse</code></td><td><code>32 B</code></td><td><code>remaining_ticks</code>, <code>power</code>, <code>radius</code>, <code>knockback_impulse</code>, <code>entity_damage</code>, <code>fire_chance</code>, <code>chain_delay_ticks</code>, <code>flags</code>.</td></tr>
                 <tr data-ncat="block"><td><code>FuelBurner</code></td><td><code>vox:fuel_burner</code></td><td><code>24 B</code></td><td><code>remaining_seconds</code>, <code>max_seconds</code>, <code>low_fuel_threshold</code>, <code>depleted_block_id</code>, <code>burn_rate</code>, <code>flags</code>.</td></tr>
                 <tr data-ncat="block"><td><code>LightAnimator</code></td><td><code>vox:light_animator</code></td><td><code>24 B</code></td><td><code>profile</code> (<code>0..=4</code>), <code>base_intensity</code>, <code>base_range</code>, <code>amplitude</code>, <code>frequency_hz</code>, <code>phase_offset</code>.</td></tr>
@@ -3126,6 +3132,11 @@ public struct CanyonBiomeGen : IBiomeGenerator {
                 <tr><td><code>vox:mob_fear</code></td><td>Dispara fuga com histerese entre <code>trigger_distance</code> e <code>safe_distance</code>.</td><td><code>bit 0 (1) = jogador</code>, <code>bit 1 (2) = mobs</code>, <code>bit 2 (4) = blocos</code> (<code>7</code> = todos).</td></tr>
                 <tr><td><code>vox:mob_ground_locomotion</code></td><td>Caminhada terrestre com degrau, queda segura e evasão de blocos.</td><td><code>max_step_up</code>, <code>max_safe_drop</code>, <code>avoid_block_tag_hashes</code>.</td></tr>
                 <tr><td><code>vox:mob_aerial_locomotion</code></td><td>Voo 3D com faixa AGL, desvio de obstáculos e pouso.</td><td><code>bit 0 (1) = pousado</code>, <code>bit 1 (2) = pairar</code>, <code>bit 2 (4) = permitir pouso</code> (<code>6</code> = pairar + pouso).</td></tr>
+                <tr><td><code>vox:mob_predation</code></td><td>Caça, persegue e morde mobs com a tag da presa.</td><td><code>prey_mob_tag_hashes</code>, <code>hunt_speed</code>, <code>attack_damage</code>.</td></tr>
+                <tr><td><code>vox:mob_herd</code></td><td>Mantém o grupo junto e espalha o susto.</td><td><code>herd_radius</code>, <code>cohesion</code>, <code>alert_radius</code>.</td></tr>
+                <tr><td><code>vox:mob_needs</code></td><td>Sede, sono e companhia, conforme a hora do mundo.</td><td><code>needs_flags</code>: <code>1</code> sede, <code>2</code> sono, <code>4</code> companhia.</td></tr>
+                <tr><td><code>vox:mob_home</code></td><td>Lugar para onde o mob volta para dormir.</td><td><code>home_radius</code>, <code>home_flags</code>.</td></tr>
+                <tr><td><code>vox:mob_aquatic_locomotion</code></td><td>Nado de peixes e anfíbios.</td><td><code>min_depth</code>, <code>max_depth</code>, <code>swim_speed</code>.</td></tr>
                 <tr><td><code>vox:mob_brain_override</code></td><td>Permite que scripts WASM assumam o controle temporariamente.</td><td><code>override_action</code>, <code>override_priority</code>, <code>ttl_ticks</code>.</td></tr>
               </tbody>
             </table>
@@ -3600,8 +3611,9 @@ fn init(app: &amp;mut App) {
               <tbody>
                 <tr><td><code>PreFixed</code> (frame)</td><td><code>camera_look_system</code> → <code>player_movement_system</code></td><td>Apenas entrada e intenção de movimento do jogador.</td></tr>
                 <tr><td><code>FixedTickSet::EveryTick</code> (60 Hz)</td><td><code>spawn_physics_bodies</code> → <code>sync_ecs_to_physics</code> → <code>step_physics_world</code> → <code>sync_physics_to_ecs</code> → <code>mob_locomotion_system</code> → <code>update_spatial_entity_grid_system</code> → <code>mob_animation_controller_system</code></td><td>Física autoritativa, locomoção de mobs, índice espacial <code>spatial::*</code> e crossfade de animação.</td></tr>
-                <tr><td><code>FixedTickSet::Fast</code> (20 Hz)</td><td><code>mob_perception_system</code> → <code>mob_utility_ai_system</code> → <code>mob_astar_step_system</code> → <code>mob_steering_system</code> → <code>mob_aerial_locomotion_system</code> → <code>explosion_wavefront_system</code> → <code>fuel_burner_tick_system</code> → <code>light_animator_system</code> → <code>chunk_ticker_step_system</code> → <code>flora_ticker_apply_system</code></td><td>IA modular, A* orçado, voo, pavios/explosões DDA, combustível, luzes animadas e todos os tickers nativos/customizados.</td></tr>
-                <tr><td><code>FixedTickSet::Slow</code> (2 Hz)</td><td><code>mob_pilot_spawner_system</code></td><td>População periódica de mobs no mundo.</td></tr>
+                <tr><td><code>FixedTickSet::Fast</code> (20 Hz)</td><td><code>mob_death_system</code> → <code>mob_perception_system</code> → <code>mob_herd_alert_system</code> → <code>mob_utility_ai_system</code> → <code>mob_attack_resolution_system</code> → <code>mob_astar_step_system</code> → <code>mob_steering_system</code> → <code>mob_aerial_locomotion_system</code> → <code>mob_aquatic_locomotion_system</code> → <code>mob_shore_seek_system</code> → <code>explosion_wavefront_system</code> → <code>fuel_burner_tick_system</code> → <code>light_animator_system</code> → <code>chunk_ticker_step_system</code> → <code>flora_ticker_apply_system</code></td><td>IA modular, A* orçado, voo, pavios/explosões DDA, combustível, luzes animadas e todos os tickers nativos/customizados.</td></tr>
+                <tr><td><code>FixedTickSet::Medium</code> (6 Hz)</td><td><code>mob_growth_system</code></td><td>Idade, tamanho e chegada à vida adulta.</td></tr>
+                <tr><td><code>FixedTickSet::Slow</code> (2 Hz)</td><td><code>mob_reproduction_system</code> → <code>mob_spawning_system</code></td><td>Ninhadas e nascimento de mobs por bioma, solo e hora.</td></tr>
                 <tr><td><code>PostFixed</code> (frame)</td><td><code>route_wasm_events_system</code> → <code>consume_collision_events_system</code> → <code>sync_camera_rig_system</code> → <code>extract_render_pose_system</code> → <code>extract_mob_render_instances_system</code> → <code>extract_mob_render_proxies_system</code></td><td>Entrega de mensagens filtradas via <code>on_event</code> e extração visual para a GPU.</td></tr>
                 <tr><td>Síncrono / Observadores</td><td><code>evaluate_neighbor_support_collapse</code> e Edit Guards (<code>on_before_block_place</code> / <code>break</code>)</td><td>Avaliados imediatamente durante edições para bloquear ou colapsar blocos sem suporte.</td></tr>
               </tbody>
@@ -4835,8 +4847,12 @@ export_mod!(init);</pre>
                 <tr><td>Floresta que se espalha</td><td>Muda + estrutura + dispersão</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · floresta viva</button></td><td>A árvore precisa de um componente</td></tr>
                 <tr><td>Cipó que cresce para baixo</td><td>Sistema ECS sobre sorteio de voxel</td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · cipó</button></td><td>Usa um relógio próprio</td></tr>
                 <tr><td>Árvore com formato próprio</td><td>Script WASM ou <code>tree_style</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-vegetacao')">4.3 · árvores</button></td><td>Oito estilos prontos no core</td></tr>
-                <tr><td>Predador e presa</td><td>Componente próprio + <code>MobBrainOverride</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · lobo e ovelha</button></td><td>Não há ação nativa de perseguir</td></tr>
-                <tr><td>Rebanho, enxame, companheiro</td><td>Consultas espaciais</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · grupos</button></td><td>Sem barra de vida do jogador</td></tr>
+                <tr><td>Predador e presa</td><td><code>vox:mob_predation</code>, sem código</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · lobo e ovelha</button></td><td>Caça mobs, não o jogador</td></tr>
+                <tr><td>Rebanho, enxame, companheiro</td><td><code>vox:mob_herd</code> e consultas espaciais</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · grupos</button></td><td>Sem barra de vida do jogador</td></tr>
+                <tr><td>Mob que nasce no lugar e na hora certos</td><td><code>spawn</code> no JSON do mob</td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · onde nascem</button></td><td>Entre 24 e 96 blocos do jogador</td></tr>
+                <tr><td>Filhotes, reprodução e morte</td><td><code>lifecycle</code> e <code>reproduction</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · ciclo de vida</button></td><td>Limite de população por área</td></tr>
+                <tr><td>Peixes e anfíbios</td><td><code>habitat</code> + <code>vox:mob_aquatic_locomotion</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4 · vida na água</button></td><td>—</td></tr>
+                <tr><td>Caverna com plantas e mobs próprios</td><td>Bioma <code>underground</code></td><td><button type="button" class="page-link" onclick="goToPage('v4-terreno')">4.2 · biomas de caverna</button></td><td>Até 160 blocos de profundidade</td></tr>
                 <tr><td>Dominó, fogo, circuito, gravidade</td><td>Eventos de bloco</td><td><button type="button" class="page-link" onclick="goToPage('v4-eventos')">4.5 · reações</button></td><td>256 blocos por busca</td></tr>
                 <tr><td>Explosões em cadeia</td><td><code>explosive</code> no JSON do bloco</td><td><button type="button" class="page-link" onclick="goToPage('v3-tnt')">3.3 · TNT</button></td><td>—</td></tr>
                 <tr><td>Masmorra que nunca se repete</td><td>Peças com <button type="button" class="glossary-link" data-term="wfc">WFC</button></td><td><button type="button" class="page-link" onclick="goToPage('v2-wfc')">2.6 · áreas modulares</button></td><td>—</td></tr>
@@ -4863,7 +4879,7 @@ export_mod!(init);</pre>
                 <tr><td>2</td><td>Você coloca um bloco de fogo</td><td><code>fogo.rs</code></td><td><code>BlockPlacedMessage</code></td></tr>
                 <tr><td>3</td><td>O fogo passa para troncos e folhas vizinhos</td><td><code>fogo.rs</code></td><td><code>inflamavel</code></td></tr>
                 <tr><td>4</td><td>As ovelhas veem o fogo e fogem</td><td><code>ovelha.json</code>, sem código</td><td><code>hazard</code></td></tr>
-                <tr><td>5</td><td>O rebanho inteiro corre junto</td><td><code>manada.rs</code></td><td><code>prey</code></td></tr>
+                <tr><td>5</td><td>O rebanho inteiro corre junto</td><td><code>vox:mob_herd</code> em <code>ovelha.json</code></td><td><code>prey</code></td></tr>
                 <tr><td>6</td><td>As mudas que sobraram crescem</td><td><code>muda_floresta.json</code></td><td><code>sapling_growth</code></td></tr>
               </tbody>
             </table>
@@ -4882,8 +4898,6 @@ export_mod!(init);</pre>
           <ul>
             <li><strong>Vida do jogador, inventário e receitas de fabricação:</strong> não existem. Um mob pode empurrar o jogador, mas não ferir.</li>
             <li><strong>Clicar em um bloco para usar:</strong> o jogador só coloca e quebra. Portas e alavancas precisam reagir a uma dessas duas ações.</li>
-            <li><strong>Criar um mob por código:</strong> <code>commands.spawn()</code> não monta um mob completo. Use <code>vox:structure_ambient_spawn</code> ou <code>vox:chunk_mob_spawner</code>.</li>
-            <li><strong>Morte automática:</strong> quando <code>health</code> chega a zero, nada acontece sozinho. O mod precisa remover a entidade, como faz <button type="button" class="page-link" onclick="goToPage('v4-mobs')"><code>morte.rs</code></button>.</li>
             <li><strong>Sons e telas próprias:</strong> o SDK não tem funções para isso.</li>
           </ul>
         </section>
@@ -5277,6 +5291,44 @@ fn param(key: &amp;str, default_value: f32) -&gt; f32 {
             <span class="callout-title">Cuidado com o combustível</span>
             <p>O WASM tem um limite de instruções, o <button type="button" class="glossary-link" data-term="fuel">fuel</button>. A primeira versão deste arco comparava cada voxel novo com todos os anteriores e foi interrompida pela engine, que não gerou nada. Percorrer cada ponto da caixa uma única vez resolveu.</p>
           </div>
+        </section>
+
+        <section class="section-block">
+          <h2>5. Biomas de caverna</h2>
+          <p>O gerador do <code>core</code> já cava túneis com entradas na superfície, longe da água. Um bioma com <code>underground</code> não aparece no mapa de cima: ele veste as cavernas na faixa de profundidade que você escolher, de 0 a 160 blocos abaixo do chão.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/biomes/gruta_rosa.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "gruta_rosa",
+  "underground": true,
+  "depth": { "min": 20, "max": 120 },
+  "climate": { "temperature": 0.4, "humidity": 0.5 },
+  "surface_block": "core:moss_block",
+  "subsurface_block": "core:rooted_dirt",
+  "deep_block": "core:stone",
+  "layers": []
+}</pre>
+          </div>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/vegetation/cipo_da_gruta.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "cipo_da_gruta",
+  "block": "core:cipo_luminoso",
+  "layer": "cave_ceiling",
+  "biomes": ["gruta_rosa"],
+  "density": 0.01,
+  "priority": 10
+}</pre>
+          </div>
+
+          <ul>
+            <li><strong>Plantas:</strong> <code>layer</code> aceita <code>cave_floor</code>, <code>cave_ceiling</code> e <code>cave_wall</code>. Sem ele, a planta é da superfície.</li>
+            <li><strong>Mobs:</strong> use uma regra de nascimento com <code>"layer": "cave"</code>, como em <button type="button" class="page-link" onclick="goToPage('v4-mobs')">4.4</button>.</li>
+            <li><strong>De longe:</strong> as entradas das cavernas não aparecem no terreno distante.</li>
+            <li><strong>Mundos antigos:</strong> ganham cavernas nas áreas que ainda não foram editadas.</li>
+          </ul>
         </section>
       </article>
 
@@ -5923,7 +5975,24 @@ export_mod!(init);</pre>
 
         <section class="section-block">
           <h2>O que a IA já faz sozinha</h2>
-          <p>Todo mob tem quatro ações: parar, passear, pastar e fugir. Com os <button type="button" class="glossary-link" data-term="mob-modular">componentes</button> certos no JSON, ele come o que tiver a tag da dieta e foge de quem tiver a tag do medo. O que falta é <strong>perseguir</strong>, e é isso que o código abaixo acrescenta.</p>
+          <p>A engine tem onze ações prontas. A cada instante o mob compara as que pode fazer e escolhe a mais urgente. Quais ele pode fazer depende dos <button type="button" class="glossary-link" data-term="mob-modular">componentes</button> no JSON, então boa parte do comportamento sai <strong>sem código</strong>.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>O que o mob faz</th><th>Ação</th><th>O que colocar no JSON</th></tr></thead>
+              <tbody>
+                <tr><td>Parar e passear</td><td><code>idle</code>, <code>wander</code></td><td>Nada, todo mob com IA faz</td></tr>
+                <tr><td>Pastar</td><td><code>graze</code></td><td><code>vox:mob_diet</code></td></tr>
+                <tr><td>Fugir</td><td><code>flee</code></td><td><code>vox:mob_fear</code></td></tr>
+                <tr><td>Caçar e morder</td><td><code>chase</code>, <code>attack</code></td><td><code>vox:mob_predation</code></td></tr>
+                <tr><td>Andar em grupo e espalhar o susto</td><td><code>follow</code></td><td><code>vox:mob_herd</code></td></tr>
+                <tr><td>Beber e dormir</td><td><code>drink</code>, <code>sleep</code></td><td><code>vox:mob_needs</code></td></tr>
+                <tr><td>Voltar ao abrigo para dormir</td><td><code>shelter</code></td><td><code>vox:mob_home</code> junto com <code>vox:mob_needs</code></td></tr>
+                <tr><td>Seguir a mãe</td><td><code>follow</code></td><td><code>lifecycle</code>, enquanto for filhote</td></tr>
+                <tr><td>Ir até um ponto</td><td><code>go_to</code></td><td>Só por código, com <code>MobBrainOverride</code></td></tr>
+              </tbody>
+            </table>
+          </div>
 
           <figure class="figure-card">
             <button type="button" class="figure-zoom" onclick="openImage(this)" aria-label="Ampliar imagem"><img src="imagens/modding-rotas.webp" alt="Três gráficos vistos de cima: o lobo alcança uma ovelha, quatro ovelhas se afastam de uma árvore em chamas e duas vespas voam até o jogador" width="1572" height="556" loading="lazy" decoding="async"></button>
@@ -5932,8 +6001,8 @@ export_mod!(init);</pre>
         </section>
 
         <section class="section-block">
-          <h2>O truque para perseguir</h2>
-          <p>O componente <button type="button" class="glossary-link" data-term="mob-brain-override"><code>MobBrainOverride</code></button> assume o controle da IA por um tempo. Ele aceita uma ação e um ponto de perigo. A ação <code>3</code> é fugir <em>para longe</em> do ponto. Então, para correr <em>até</em> um alvo, basta fugir do ponto espelhado:</p>
+          <h2>Correr até um ponto, por código</h2>
+          <p>O componente <button type="button" class="glossary-link" data-term="mob-brain-override"><code>MobBrainOverride</code></button> assume o controle da IA por um tempo. Ele aceita uma ação e um ponto. A ação <code>MOB_ACTION_GOTO</code> leva o mob <em>andando</em> até o ponto. Para ele chegar <em>correndo</em>, como nas vespas e no companheiro abaixo, use a ação <code>3</code>, que é fugir para longe do ponto, com o ponto espelhado:</p>
 
           <div class="code-box">
             <div class="code-head"><span>A conta</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
@@ -5949,14 +6018,13 @@ export_mod!(init);</pre>
 
         <section class="section-block">
           <h2>1. Lobo e ovelha</h2>
-          <p>O lobo procura a presa mais próxima quando está com fome, corre e morde. Cada mordida tira vida da ovelha e mata a fome do lobo. Quando a fome acaba, ele para, e o rebanho respira.</p>
+          <p>O lobo procura a presa mais próxima quando está com fome, corre e morde. Cada mordida tira vida da ovelha. Quando ela morre, a fome do lobo cai e o rebanho respira. As duas fichas são só JSON: a engine cuida da caçada e da morte.</p>
 
           <div class="code-box">
             <div class="code-tabs">
               <button type="button" class="code-tab-btn is-active" onclick="switchCodeTab(this, 'av-24')">Lobo</button>
               <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-25')">Ovelha</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-26')">Caçada</button>
-              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-27')">Morte</button>
+              <button type="button" class="code-tab-btn" onclick="switchCodeTab(this, 'av-27')">Restos (opcional)</button>
             </div>
             <div id="av-24" class="code-tab-panel is-active">
               <div class="code-head"><span>mods/meu_mod/mobs/lobo.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
@@ -5965,12 +6033,22 @@ export_mod!(init);</pre>
   "rig": "core:herbivore_pilot",
   "tags": ["predator"],
   "base_color_hex": "#5A5F6B",
+  "hunger_decay_per_second": 0.002,
   "animation_map": { "idle": "idle", "wander": "walk", "graze": "graze", "flee": "flee" },
   "components": {
     "vox:mob_ground_locomotion": { "walk_speed": 2.6, "flee_speed": 5.4, "half_extents": [0.45, 0.55, 0.45], "max_step_up": 1, "max_safe_drop": 4 },
     "vox:mob_perception": { "vision_radius": 20.0, "hearing_radius": 10.0, "block_scan_radius": 6, "fov_cos": -1.0, "require_los": 0 },
     "vox:mob_fear": { "fear_block_tag_hashes": "hazard", "fear_block_tag_count": 1, "trigger_distance": 4.0, "safe_distance": 8.0, "fear_flags": 4 },
-    "meu_mod:cacador": { "vision_radius": 20.0, "bite_damage": 0.35, "bite_interval_seconds": 0.8, "bite_cooldown": 0.0 }
+    "vox:mob_predation": {
+      "prey_mob_tag_hashes": "prey",
+      "prey_mob_tag_count": 1,
+      "hunt_speed": 5.4,
+      "attack_reach": 1.7,
+      "attack_damage": 0.35,
+      "attack_interval_seconds": 0.8,
+      "satiety_gain": 0.8,
+      "give_up_seconds": 4.0
+    }
   }
 }</pre>
             </div>
@@ -6017,143 +6095,29 @@ export_mod!(init);</pre>
   }
 }</pre>
             </div>
-            <div id="av-26" class="code-tab-panel">
-              <div class="code-head"><span>mods/meu_mod/ecs/cacada.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-              <pre>use std::cell::RefCell;
-use std::rc::Rc;
-
-use vox_mod_sdk::{
-    App, Component, EntityId, MobBrainOverride, MobVitals, Pod, Query, SPATIAL_FILTER_MOB_TAG,
-    Stage, Transform, Zeroable, export_mod, fnv1a_64_hash, spatial,
-};
-
-const FLEE_ACTION: u8 = 3;
-const CHASE_AI_STEPS: u32 = 10;
-const HUNGER_TO_HUNT: f32 = 0.4;
-const HUNGER_PER_BITE: f32 = 0.2;
-const BITE_REACH: f32 = 1.8;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Component)]
-#[component(name = "meu_mod:cacador")]
-pub struct Hunter {
-    pub vision_radius: f32,
-    pub bite_damage: f32,
-    pub bite_interval_seconds: f32,
-    pub bite_cooldown: f32,
-}
-
-fn init(app: &amp;mut App) {
-    app.register_component::&lt;MobBrainOverride&gt;();
-    app.register_component::&lt;Hunter&gt;();
-    let bites = Rc::new(RefCell::new(Vec::&lt;(u64, f32)&gt;::new()));
-    let prey_tag = fnv1a_64_hash(b"prey");
-
-    let new_bites = Rc::clone(&amp;bites);
-    app.add_system(
-        Stage::FixedFast,
-        move |mut query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static mut MobVitals, &amp;'static mut Hunter)&gt;,
-              mut commands,
-              time,
-              _world| {
-            for (entity, transform, vitals, hunter) in query.iter_mut() {
-                hunter.bite_cooldown = (hunter.bite_cooldown - time.fixed_delta_seconds() * 3.0).max(0.0);
-                if vitals.hunger &lt; HUNGER_TO_HUNT {
-                    continue;
-                }
-                let Some(prey) = spatial::find_nearest_entity(
-                    transform.position,
-                    hunter.vision_radius,
-                    SPATIAL_FILTER_MOB_TAG,
-                    prey_tag,
-                ) else {
-                    continue;
-                };
-                if prey.distance_sq &gt; BITE_REACH * BITE_REACH {
-                    commands
-                        .entity(entity)
-                        .insert(run_towards(transform.position, prey.position));
-                } else if hunter.bite_cooldown &lt;= 0.0 {
-                    hunter.bite_cooldown = hunter.bite_interval_seconds;
-                    vitals.hunger = (vitals.hunger - HUNGER_PER_BITE).max(0.0);
-                    new_bites.borrow_mut().push((prey.entity_bits, hunter.bite_damage));
-                }
-            }
-        },
-    );
-
-    app.add_system(
-        Stage::PostFixed,
-        move |mut query: Query&lt;(EntityId, &amp;'static mut MobVitals)&gt;, _commands, _time, _world| {
-            let mut pending_bites = bites.borrow_mut();
-            if pending_bites.is_empty() {
-                return;
-            }
-            for (entity, vitals) in query.iter_mut() {
-                for (_, damage) in pending_bites.iter().filter(|(target, _)| *target == entity.0) {
-                    vitals.health = (vitals.health - damage).max(0.0);
-                }
-            }
-            pending_bites.clear();
-        },
-    );
-}
-
-fn run_towards(origin: [f32; 3], target: [f32; 3]) -&gt; MobBrainOverride {
-    MobBrainOverride {
-        override_action: FLEE_ACTION,
-        active: 1,
-        ttl_ticks: CHASE_AI_STEPS,
-        has_target_pos: 1,
-        target_pos: [
-            origin[0] * 2.0 - target[0],
-            origin[1],
-            origin[2] * 2.0 - target[2],
-        ],
-        ..Default::default()
-    }
-}
-
-export_mod!(init);</pre>
-            </div>
             <div id="av-27" class="code-tab-panel">
-              <div class="code-head"><span>mods/meu_mod/ecs/morte.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
-              <pre>use vox_mod_sdk::{
-    App, EntityId, MobVitals, ModMessage, Pod, Query, Stage, Transform, Zeroable, export_mod, voxel,
-};
+              <div class="code-head"><span>mods/meu_mod/ecs/restos.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+              <pre>use vox_mod_sdk::{App, MobDiedMessage, Query, Stage, export_mod, voxel};
 
 const SURFACE_SEARCH_HEIGHT: i32 = 4;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, ModMessage)]
-#[message(name = "meu_mod:mob_morreu")]
-pub struct MobDiedMessage {
-    pub position: [f32; 3],
-    pub reserved: u32,
-}
 
 fn init(app: &amp;mut App) {
     app.register_message::&lt;MobDiedMessage&gt;();
     let remains_id = voxel::resolve_block("core:bone_block");
 
-    app.add_system(
-        Stage::PostFixed,
-        move |query: Query&lt;(EntityId, &amp;'static Transform, &amp;'static MobVitals)&gt;, mut commands, _time, _world| {
-            for (entity, transform, vitals) in query.iter() {
-                if vitals.health &gt; 0.0 {
-                    continue;
-                }
-                commands.despawn(entity);
-                commands.emit_message(MobDiedMessage { position: transform.position, reserved: 0 });
-                let [x, y, z] = transform.position.map(|value| value.floor() as i32);
+    app.on_event::&lt;MobDiedMessage&gt;()
+        .in_stage(Stage::PostFixed)
+        .for_mob_tag("prey")
+        .run(move |_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
+            for event in messages.iter() {
+                let [x, y, z] = event.position.map(|value| value.floor() as i32);
                 if let (Some(block_id), Some(surface_y)) =
                     (remains_id, voxel::get_surface_y(x, z, y + SURFACE_SEARCH_HEIGHT))
                 {
                     commands.queue_set_block([x, surface_y + 1, z], block_id);
                 }
             }
-        },
-    );
+        });
 }
 
 export_mod!(init);</pre>
@@ -6161,103 +6125,70 @@ export_mod!(init);</pre>
           </div>
 
           <ul>
-            <li><strong>Qualquer mob pode caçar.</strong> O componente <code>meu_mod:cacador</code> está no JSON do lobo. Copie a linha para uma coruja e ela também caça.</li>
-            <li><strong>Por que dois sistemas?</strong> A mordida acontece no lobo, mas a vida está na ovelha. O primeiro sistema anota as mordidas e o segundo aplica o dano.</li>
-            <li><strong>Ajuste o equilíbrio pela velocidade.</strong> O lobo corre a 5,4 e a ovelha a 4,4. Com valores iguais, ele nunca alcança.</li>
+            <li><strong>Qualquer mob pode caçar.</strong> Copie <code>vox:mob_predation</code> para uma coruja e ela também caça. A presa é escolhida pela tag, não pelo nome.</li>
+            <li><strong>A morte é da engine.</strong> Com <code>health</code> em zero, o mob toca o clipe <code>death</code>, se houver, some e a engine emite <code>MobDiedMessage</code>, com a causa e o autor. O código dos restos só escuta essa mensagem.</li>
+            <li><strong>Ajuste o equilíbrio pela velocidade.</strong> O lobo caça a 5,4 (<code>hunt_speed</code>) e a ovelha foge a 4,4. Com valores iguais, ele nunca alcança.</li>
           </ul>
         </section>
 
         <section class="section-block">
           <h2>2. Rebanho em pânico</h2>
-          <p>Uma ovelha assustada avisa as vizinhas num raio de 8 blocos, e cada uma avisa as próximas. Se alguém morrer, o raio sobe para 20 e o pânico dura mais.</p>
+          <p>Para o rebanho andar junto e fugir junto, basta um componente na ovelha. Quem se assusta avisa os companheiros em <code>alert_radius</code>, e o aviso passa adiante até <code>alert_max_hops</code> vezes.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/mobs/ovelha.json, dentro de components</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>"vox:mob_herd": { "herd_radius": 12.0, "cohesion": 0.5, "alert_radius": 8.0, "alert_max_hops": 2 }</pre>
+          </div>
+
+          <p>O código abaixo acrescenta o que o JSON não faz: quando uma ovelha morre, todas num raio de 20 blocos entram em pânico por mais tempo.</p>
 
           <div class="code-box">
             <div class="code-head"><span>mods/meu_mod/ecs/manada.rs</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
             <pre>use vox_mod_sdk::{
-    App, Commands, EntityId, MobBrainOverride, MobBrainState, MobPerception, ModMessage, Pod, Query,
-    SPATIAL_FILTER_MOB_TAG, SpatialEntityHit, Stage, THREAT_KIND_NONE, Transform, Zeroable,
-    export_mod, fnv1a_64_hash, spatial,
+    App, EntityId, MobBrainOverride, MobDiedMessage, Query, SPATIAL_FILTER_MOB_TAG,
+    SpatialEntityHit, Stage, export_mod, fnv1a_64_hash, spatial,
 };
 
 const FLEE_ACTION: u8 = 3;
-const ALARM_RADIUS: f32 = 8.0;
 const PANIC_RADIUS: f32 = 20.0;
-const ALARM_AI_STEPS: u32 = 20;
 const PANIC_AI_STEPS: u32 = 80;
 const MAX_HERD: usize = 32;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, ModMessage)]
-#[message(name = "meu_mod:mob_morreu")]
-pub struct MobDiedMessage {
-    pub position: [f32; 3],
-    pub reserved: u32,
-}
 
 fn init(app: &amp;mut App) {
     app.register_component::&lt;MobBrainOverride&gt;();
     app.register_message::&lt;MobDiedMessage&gt;();
 
-    app.add_system(
-        Stage::FixedFast,
-        |query: Query&lt;(&amp;'static Transform, &amp;'static MobBrainState, &amp;'static MobPerception)&gt;,
-         mut commands,
-         _time,
-         _world| {
-            for (transform, brain, perception) in query.iter() {
-                if brain.active_action == FLEE_ACTION &amp;&amp; perception.threat_kind != THREAT_KIND_NONE {
-                    scare_herd(
-                        transform.position,
-                        ALARM_RADIUS,
-                        perception.nearest_threat_pos,
-                        ALARM_AI_STEPS,
-                        &amp;mut commands,
-                    );
-                }
-            }
-        },
-    );
-
     app.on_event::&lt;MobDiedMessage&gt;()
         .in_stage(Stage::PostFixed)
+        .for_mob_tag("prey")
         .run(|_query: Query&lt;()&gt;, mut commands, messages, _writer, _time| {
             for event in messages.iter() {
-                scare_herd(event.position, PANIC_RADIUS, event.position, PANIC_AI_STEPS, &amp;mut commands);
+                let mut herd = [SpatialEntityHit::default(); MAX_HERD];
+                let count = spatial::query_entities_in_sphere(
+                    event.position,
+                    PANIC_RADIUS,
+                    SPATIAL_FILTER_MOB_TAG,
+                    fnv1a_64_hash(b"prey"),
+                    &amp;mut herd,
+                );
+                for member in &amp;herd[..count] {
+                    commands.entity(EntityId(member.entity_bits)).insert(MobBrainOverride {
+                        override_action: FLEE_ACTION,
+                        active: 1,
+                        ttl_ticks: PANIC_AI_STEPS,
+                        has_target_pos: 1,
+                        target_pos: event.position,
+                        ..Default::default()
+                    });
+                }
             }
         });
-}
-
-fn scare_herd(
-    center: [f32; 3],
-    radius: f32,
-    danger: [f32; 3],
-    ai_steps: u32,
-    commands: &amp;mut Commands,
-) {
-    let mut herd = [SpatialEntityHit::default(); MAX_HERD];
-    let count = spatial::query_entities_in_sphere(
-        center,
-        radius,
-        SPATIAL_FILTER_MOB_TAG,
-        fnv1a_64_hash(b"prey"),
-        &amp;mut herd,
-    );
-    for member in &amp;herd[..count] {
-        commands.entity(EntityId(member.entity_bits)).insert(MobBrainOverride {
-            override_action: FLEE_ACTION,
-            active: 1,
-            ttl_ticks: ai_steps,
-            has_target_pos: 1,
-            target_pos: danger,
-            ..Default::default()
-        });
-    }
 }
 
 export_mod!(init);</pre>
           </div>
 
-          <p>Repare que <code>morte.rs</code> e <code>manada.rs</code> não se conhecem. O primeiro emite a <button type="button" class="glossary-link" data-term="mensagem-propria">mensagem própria</button> <code>meu_mod:mob_morreu</code> e o segundo escuta. Um terceiro mod pode escutar também, por exemplo para contar pontos.</p>
+          <p>Repare que <code>restos.rs</code> e <code>manada.rs</code> não se conhecem: os dois escutam a mesma mensagem da engine. Para avisar outros sistemas de algo só do seu mod, crie uma <button type="button" class="glossary-link" data-term="mensagem-propria">mensagem própria</button>.</p>
         </section>
 
         <section class="section-block">
@@ -6592,8 +6523,109 @@ export_mod!(init);</pre>
           <div class="step-card">
             <span class="step-label">Desafio</span>
             <h3>Junte tudo: um cão pastor</h3>
-            <p>Dê ao cão a tag <code>predator</code>. As ovelhas passam a fugir dele e <code>manada.rs</code> espalha o susto pelo grupo. Você ganhou um cão que conduz o rebanho sem escrever código.</p>
+            <p>Dê ao cão a tag <code>predator</code>. As ovelhas passam a fugir dele e <code>vox:mob_herd</code> espalha o susto pelo grupo. Você ganhou um cão que conduz o rebanho sem escrever código.</p>
           </div>
+        </section>
+
+        <section class="section-block">
+          <h2>6. Onde e quando nascem</h2>
+          <p>A lista <code>spawn</code> diz onde a espécie aparece sozinha. Cada item é uma regra, e basta uma servir. Sem <code>spawn</code>, o mob só nasce por ticker, por código ou com a tecla <code>E</code>. No Mod Studio, as regras ficam no painel direito da aba <strong>Mobs</strong>, em <strong>Nascimento</strong>.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/mobs/ovelha.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>"spawn": [
+  {
+    "layer": "surface",
+    "biomes": ["core:planicies"],
+    "soil": ["#soil"],
+    "altitude": { "min": 60, "max": 120 },
+    "water_distance": { "max": 24 },
+    "time_of_day": { "from": 0.25, "to": 0.75 },
+    "group": { "min": 2, "max": 4 },
+    "weight": 10,
+    "max_per_area": 10,
+    "area_radius": 96
+  }
+]</pre>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Campo</th><th>Sem ele</th><th>O que faz</th></tr></thead>
+              <tbody>
+                <tr><td><code>layer</code></td><td><code>surface</code>, ou <code>water</code> se o <code>habitat</code> for água</td><td><code>surface</code>, <code>cave</code> ou <code>water</code></td></tr>
+                <tr><td><code>biomes</code></td><td>Qualquer bioma</td><td>Nomes de biomas. Os de outro mod levam o prefixo, como <code>core:planicies</code></td></tr>
+                <tr><td><code>soil</code></td><td>Qualquer chão</td><td>Blocos ou <code>#tag</code></td></tr>
+                <tr><td><code>altitude</code></td><td>Qualquer altura</td><td>Altura do chão no mundo, em números inteiros</td></tr>
+                <tr><td><code>water_distance</code></td><td>Qualquer distância</td><td>Blocos até a água. A busca vai até 32</td></tr>
+                <tr><td><code>time_of_day</code></td><td>O dia todo</td><td><code>0</code> é meia-noite e <code>0.5</code> é meio-dia. De <code>0.75</code> a <code>0.25</code> é a noite</td></tr>
+                <tr><td><code>group</code></td><td>1 por vez</td><td>De 1 a 32</td></tr>
+                <tr><td><code>weight</code></td><td><code>10</code></td><td>Chance em relação às outras regras que servem no mesmo lugar</td></tr>
+                <tr><td><code>max_per_area</code> e <code>area_radius</code></td><td><code>8</code> em <code>96</code> blocos</td><td>Não nasce mais nenhum quando a área já tem esse número. O máximo vai até 256</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>Os mobs nascem entre 24 e 96 blocos do jogador. Um campo escrito errado, um bioma ou um bloco que não existe interrompem a montagem do pacote com o nome do mob e da regra.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>7. Crescer, reproduzir e morrer</h2>
+          <p>Dois blocos no JSON dão à espécie um ciclo de vida. Eles são independentes: dá para ter filhotes que crescem sem reprodução automática.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/mobs/ovelha.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>"lifecycle": { "baby_scale": 0.5, "adult_after_seconds": 900, "max_age_seconds": 7200 },
+"reproduction": {
+  "min_satiety": 0.6,
+  "partner_radius": 8,
+  "cooldown_seconds": 900,
+  "litter": { "min": 1, "max": 2 },
+  "max_per_area": 12,
+  "area_radius": 48
+}</pre>
+          </div>
+
+          <ul>
+            <li><strong>Filhote:</strong> nasce com <code>baby_scale</code> do tamanho, segue a mãe e vira adulto depois de <code>adult_after_seconds</code>. Com <code>max_age_seconds</code>, morre de velhice.</li>
+            <li><strong>Reprodução:</strong> dois adultos alimentados e sem medo, a até <code>partner_radius</code> blocos, têm uma ninhada. <code>max_per_area</code> impede que a população cresça sem fim.</li>
+            <li><strong>Mensagens:</strong> <code>MobSpawnedMessage</code>, <code>MobGrewUpMessage</code>, <code>MobDiedMessage</code>, <code>MobAttackedMessage</code> e <code>MobAlertedMessage</code> avisam o seu código.</li>
+          </ul>
+
+          <p>Para criar um mob por código, com todos os componentes da ficha:</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>Dentro de um sistema</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>commands.spawn_adult_mob("meu_mod:ovelha", [x, y, z], 0.0);
+commands.spawn_mob("meu_mod:ovelha", [x, y, z], 0.0, 0.0);</pre>
+          </div>
+
+          <p>O último número do segundo comando é a idade em segundos: <code>0.0</code> cria um filhote. Se o lugar não servir ou houver mobs demais, a engine recusa e emite <code>MobSpawnRefusedMessage</code> com o motivo.</p>
+        </section>
+
+        <section class="section-block">
+          <h2>8. Vida na água</h2>
+          <p>O campo <code>habitat</code> aceita <code>land</code> (o padrão), <code>water</code> e <code>amphibious</code>. O peixe nada entre <code>min_depth</code> e <code>max_depth</code> e morre se ficar tempo demais fora d'água. O anfíbio anda e nada, e troca de modo na margem. Mobs terrestres boiam e procuram a margem.</p>
+
+          <div class="code-box">
+            <div class="code-head"><span>mods/meu_mod/mobs/lambari.json</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copiar</button></div>
+            <pre>{
+  "name": "lambari",
+  "rig": "core:peixe_prateado",
+  "habitat": "water",
+  "tags": ["fish"],
+  "half_extents": [0.22, 0.18, 0.22],
+  "animation_map": { "idle": "parado", "walk": "nadar", "swim": "nadar", "flee": "fugir", "death": "death" },
+  "spawn": [{ "layer": "water", "group": { "min": 3, "max": 6 }, "max_per_area": 14, "area_radius": 64 }],
+  "components": {
+    "vox:mob_perception": { "vision_radius": 9.0, "hearing_radius": 4.0, "block_scan_radius": 1, "fov_cos": -1.0 },
+    "vox:mob_fear": { "trigger_distance": 4.5, "safe_distance": 8.0, "fear_flags": 1 },
+    "vox:mob_aquatic_locomotion": { "swim_speed": 2.2, "flee_speed": 5.0, "vertical_speed": 1.6, "min_depth": 0.6, "max_depth": 10.0 }
+  }
+}</pre>
+          </div>
+
+          <p>Para um anfíbio completo, com regras de nascimento na margem e na água, veja <code>mods/core/mobs/sapo.json</code>.</p>
         </section>
       </article>
 
@@ -6614,6 +6646,7 @@ export_mod!(init);</pre>
                 <tr><td><code>BlockPlacedMessage</code></td><td>Depois que um bloco foi colocado, por qualquer causa</td><td>Acender fogo, ligar circuito</td></tr>
                 <tr><td><code>BlockBrokenMessage</code></td><td>Depois que um bloco virou ar</td><td>Colheita, vingança, derrubar árvore</td></tr>
                 <tr><td><code>NeighborChangedMessage</code></td><td>Quando um dos 6 vizinhos mudou</td><td>Dominó, gravidade, suporte</td></tr>
+                <tr><td><code>MobDiedMessage</code> e semelhantes</td><td>Quando um mob nasce, cresce, ataca, se assusta ou morre</td><td>Restos, vingança, pontuação</td></tr>
                 <tr><td><code>RandomVoxelTickMessage</code> e semelhantes</td><td>Quando o bloco, mob ou estrutura é sorteado</td><td>Crescimento, desgaste, polinização</td></tr>
                 <tr><td><code>StructureSpawnedMessage</code> e semelhantes</td><td>Quando uma estrutura nasce ou perde um bloco</td><td>Alarmes, armadilhas</td></tr>
                 <tr><td><code>on_before_block_place</code> e <code>on_before_block_break</code></td><td><strong>Antes</strong> da mudança, com poder de impedir (<button type="button" class="glossary-link" data-term="edit-guard">Edit Guard</button>)</td><td>Áreas protegidas, trocar o bloco</td></tr>
@@ -7465,7 +7498,7 @@ export_mod!(init);</pre>
         pages: ['v2-pacotes', 'v2-suite'] },
       { id: 'mob-modular', title: 'Mobs Modulares (Percepção/Dieta/Medo)', cat: 'Modding & ECS',
         what: 'Arquitetura de IA por composição em que cada espécie combina apenas os sentidos e comportamentos de que precisa.',
-        vox: 'Une vox:mob_perception, vox:mob_diet, vox:mob_fear, vox:mob_ground_locomotion e vox:mob_aerial_locomotion em mobs/*.json.',
+        vox: 'Une em mobs/*.json os componentes vox:mob_* de percepção, dieta, medo, caça, rebanho, necessidades, abrigo e locomoção terrestre, aérea ou aquática.',
         pages: ['v1-fisica', 'v2-pacotes', 'v2-sdk', 'v2-suite'] },
       { id: 'explosao-dda', title: 'Explosão DDA & Cadeia', cat: 'Mundo & Voxels',
         what: 'Simulação de explosão que lança raios a partir do epicentro e reduz a força conforme a resistência dos materiais atravessados.',
@@ -7505,7 +7538,7 @@ export_mod!(init);</pre>
         pages: ['v4-eventos', 'v2-suite'] },
       { id: 'mob-brain-override', title: 'MobBrainOverride', cat: 'Modding & ECS',
         what: 'Componente que assume o controle da IA de um mob por um tempo.',
-        vox: 'Define ação, ponto de perigo e duração em passos da IA (20 por segundo). Com a ação fugir e o ponto espelhado, o mob persegue o alvo.',
+        vox: 'Define ação, ponto e duração em passos da IA (20 por segundo). A ação go_to leva o mob andando até o ponto; fugir do ponto espelhado o leva correndo.',
         pages: ['v4-mobs'] },
       { id: 'mensagem-propria', title: 'Mensagem Própria', cat: 'Modding & ECS',
         what: 'Evento criado por um mod para avisar outros sistemas, sem que um precise conhecer o outro.',

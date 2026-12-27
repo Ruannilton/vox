@@ -712,6 +712,32 @@ Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e sua
 - **Orçamentos e limites**: `MAX_TICKER_CHUNKS_PER_TICK = 32`, `MAX_RANDOM_TICK_EVENTS_PER_TICK = 256`, `MAX_BFS_EXPANSIONS_PER_TICK = 512`, `MAX_EXPLOSION_EDITS_PER_TICK = 512`, `MAX_NEIGHBOR_CASCADE_DEPTH = 4`, `MAX_GUARD_FUEL_PER_CALL = 50_000`.
 - **Captura Tracy verificada (`modding_standard_suite.tracy`, dev+tracy, validation ON)**: `5170` frames (`178.8 FPS` mediano), `mean = 5.698 ms`, `median = 5.592 ms`, `p95 = 8.364 ms`, `p99 = 11.486 ms`, `>16.67ms = 0.15%`, `>33.33ms = 0.08%`; `ecs_fixed_tick` inclusive `0.7465 ms`; nenhum dos novos sistemas entrou no Top 15 CPU; `--full-teardown` validado com `0 VUIDs` e `untracked_frees ram=0 vram=0 vram_blocks=0`.
 
+## Vida dos mobs (`mob-biome-spawning`, `mob-lifecycle`, `mob-behavior-actions`, `mob-aquatic-locomotion`)
+
+- **Regras `spawn`**: campos, padrões e limites em [estrutura-mod-vmod.md](sdk/estrutura-mod-vmod.md). O empacotador e `MobSpawnRules::compile` recusam campo desconhecido, bioma ou bloco inexistente e faixa invertida.
+- **Lugar do nascimento**: entre `24` e `96` blocos do jogador, até `6` tentativas por passo a 2 Hz. Na camada `cave` vale o bioma da caverna e, sem um, o da superfície; o chão precisa de `8` blocos de teto e fica a até `160` de profundidade.
+- **Mod Studio**: seção `Nascimento` da aba `Mobs` (`mob_spawn_model.rs`, `ui/mob_spawn_form.rs`, `ui/app_shell_mob_spawn.rs`). A edição troca só a lista `spawn`; o resto do JSON fica como está, e um arquivo que não pode ser lido nunca é regravado. A validação roda também o compilador de regras da engine.
+- **Ações**: `0` idle, `1` wander, `2` graze, `3` flee, `4` go_to, `5` chase, `6` attack, `7` follow, `8` sleep, `9` drink, `10` shelter.
+- **Limiares da escolha**: caça com fome a partir de `0,35`; bebe com sede a partir de `0,4`; dorme na faixa de horário da espécie ou com sono a partir de `0,95`; foge com medo a partir de `0,35`.
+- **Componentes novos**: `vox:mob_lifecycle` (`64 B`), `vox:mob_predation` (`64 B`), `vox:mob_herd` (`48 B`), `vox:mob_needs` (`48 B`), `vox:mob_home` (`24 B`) e `vox:mob_aquatic_locomotion` (`48 B`).
+- **Morte**: `health` em zero toca o clipe `death` por até `1,5 s` e remove a entidade. Causas: `1` script, `2` explosão, `3` bloco perigoso, `4` predador, `5` idade, `6` fora d'água.
+- **Mensagens**: `vox:mob_spawned`, `vox:mob_spawn_refused`, `vox:mob_grew_up`, `vox:mob_died`, `vox:mob_attacked` e `vox:mob_alerted`.
+- **SDK**: `commands.spawn_mob(espécie, posição, rotação, idade)` e `spawn_adult_mob` em Rust; `VOX_CMD_SPAWN_MOB` com `VoxSpawnMobParams` em C. O simulador do Mod Studio ainda não trata esse comando.
+- **Medição (Tracy)**: `mob_spawning`, `mob_death`, `mob_growth`, `mob_reproduction`, `mob_utility_ai`, `mob_attack_resolution`, `mob_herd_alert`, `mob_aquatic_locomotion` e `mob_shore_seek`.
+- **Simulações** (`tools/sim/`): `mob_spawning_sim.py`, `mob_population_sim.py`, `mob_predation_sim.py`, `ecosystem_sim.py` e `mob_aquatic_sim.py`.
+
+---
+
+## Cavernas (`underground-life`)
+
+- **Formato**: túneis onde dois ruídos 3D ficam perto de zero, até `160` blocos abaixo do chão e a partir da altura `4`. O teto tem `8` blocos, menos nas entradas. Colunas perto da água ou a até `3` blocos acima do mar não são cavadas.
+- **Biomas**: `"underground": true` e `depth` de `0` a `160`. Ficam no fim da lista, e `num_biomas` conta só os de superfície.
+- **Vegetação**: `layer` com `cave_floor`, `cave_ceiling` ou `cave_wall`. `voxel_cave_life.rs` gasta até `1 ms` por atualização e só planta com pelo menos `5` blocos de cobertura.
+- **Limites**: o LOD coarse não mostra as entradas. Mundos salvos antes ganham cavernas nas áreas sem edição.
+- **Medição (Tracy)**: `cave_vegetation`. **Simulação**: `python tools/sim/caves_sim.py`.
+
+---
+
 ## 25. Launcher (`game-launcher`)
 
 - **Uso**: `vox launcher` compila tudo e abre a janela; `vox run` continua abrindo o jogo direto com `bin/vox.ini`.

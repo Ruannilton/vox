@@ -8,7 +8,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Branch**: `claude/project-thread-afeiep`
 - **Atualizado em**: 2026-12-27
 - **Próximo passo**: `vox test mob_ai` no PC, depois conferir no jogo e `MBA-08`
-- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_ai/` e `mob_herd.rs`; `ecosystem_sim.py` e `mob_predation_sim.py` passam. O simulador do Mod Studio não trata `SPAWN_MOB`.
+- **Bloqueios e achados**: A engine, os shaders e o pacote do `core` compilaram na nuvem depois da integração da `main` `39d3efd`; os testes Rust foram escritos mas não executados e o Mod Studio não foi compilado. Código em `mob_ai/` e `mob_herd.rs`; `ecosystem_sim.py` e `mob_predation_sim.py` passam. O simulador do Mod Studio não trata `SPAWN_MOB`. O guia de modding cobre as 11 ações; os exemplos novos não foram compilados com `check.py`. Documentação geral pronta (0.1.171); falta a medição no PC.
 
 ## Regras de Execução
 

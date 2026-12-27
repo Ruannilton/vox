@@ -11,6 +11,7 @@ mod gl_renderer;
 mod ide_project;
 mod io;
 mod item_folders;
+mod mob_spawn_model;
 mod model;
 mod noise_preview;
 mod presets;

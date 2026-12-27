@@ -100,6 +100,7 @@ Aceita um objeto único, um array `[...]` ou `{"blocks": [...]}`.
 - `layers`: `[{"type": "simplex"|"perlin"|"cellular", "op": "add"|"subtract", "amplitude": 12.0, "frequency": 0.01, "octaves": 1..8}]`.
 - `structures`: `[{"structure": "ns:nome", "chance_per_mille": 0..1000, "min_terrain_y": 1, "max_terrain_y": 32767}]`.
 - `generator`, `custom_params` (`float[]`).
+- `underground` (`true` para bioma de caverna) e `depth` (`{"min", "max"}` em blocos abaixo do chão, de `0` a `160`).
 
 ### `vegetation/*.json`
 
@@ -203,8 +204,26 @@ As plantas são colocadas depois que o terreno fica pronto. O mesmo mundo tem se
 
 ### `mobs/*.json`
 - `name` *(obrigatório, sem `:`)*, `rig` (nome do `.rig.json` ou `.bbmodel`), `base_color_hex` (opcional).
-- `animation_map`: mapa opcional `idle`, `wander`/`walk`, `graze`, `flee` → nome do clipe no rig/modelo.
+- `animation_map`: mapa opcional `idle`, `wander`/`walk`, `graze`, `flee`, `run`, `attack`, `swim`, `drink`, `sleep`, `death` → nome do clipe no rig/modelo.
 - `components`: mapa de componentes iniciais anexados ao mob (ex.: `vox:mob_movement_config`, `vox:mob_herbivore_ai` ou componentes próprios do mod).
+- `habitat`: `land` (padrão), `water` ou `amphibious`.
+- `spawn`: lista de regras de nascimento. Basta uma servir; sem a lista, a espécie não nasce sozinha. Campo desconhecido é erro.
+
+  | Campo | Padrão | Limites |
+  | --- | --- | --- |
+  | `layer` | `surface` (`water` se `habitat` for `water`) | `surface`, `cave`, `water` |
+  | `biomes` | qualquer | nomes de biomas |
+  | `soil` | qualquer | blocos ou `#tag` |
+  | `altitude` | qualquer | `{"min", "max"}` inteiros |
+  | `water_distance` | qualquer | `{"min", "max"}` a partir de `0`; a busca alcança `32` |
+  | `time_of_day` | o dia todo | `{"from", "to"}` em `[0, 1]`, os dois obrigatórios; `from > to` atravessa a meia-noite |
+  | `group` | `1` | `{"min", "max"}` de `1` a `32` |
+  | `weight` | `10` | maior que `0` |
+  | `max_per_area` | `8` | de `1` a `256` |
+  | `area_radius` | `96` | maior que `0` |
+
+- `lifecycle`: `baby_scale` (padrão `0.5`), `adult_after_seconds` e `max_age_seconds`.
+- `reproduction`: `min_satiety`, `partner_radius`, `cooldown_seconds`, `litter` (`{"min", "max"}`), `max_per_area` e `area_radius`.
 
 ### `textures/*.png` e `meshes/*`
 - `textures/*.png`: PNG válido `1..=256 × 1..=256`. Todas as texturas referenciadas por blocos no mesmo `.vpack` devem ter **a mesma dimensão**.
