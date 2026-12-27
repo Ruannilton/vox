@@ -1,0 +1,25 @@
+diff --git a/src/assets/shaders/lighting.slang b/src/assets/shaders/lighting.slang
+index 9f2732c..13a0b21 100644
+--- a/src/assets/shaders/lighting.slang
++++ b/src/assets/shaders/lighting.slang
+@@ -254,7 +254,10 @@ float3 shade_surface(
+ 
+     float3 sun_direction = light_globals.sun_direction.xyz;
+     float  normal_dot_sun = max(dot(normal, sun_direction), 0.0);
+-    float  sky_exposure = sky_exposure_at_surface(world_position, normal);
++    bool   indirect_covers_ambient = ambient_weight <= 0.0 && light_globals.counts.y == 0u;
++    float  sky_exposure = indirect_covers_ambient
++        ? sky_exposure_at_ray_end(world_position + normal * 0.95)
++        : sky_exposure_at_surface(world_position, normal);
+     float  untraced_sun = sky_exposure_untraced_sun(sky_exposure);
+     float  sun_visibility = 0.0;
+     if (normal_dot_sun > 0.0) {
+@@ -282,7 +285,7 @@ float3 shade_surface(
+         safe_metallic,
+         f0);
+ 
+-    float ao = (!is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u)
++    float ao = (!indirect_covers_ambient && !is_dynamic_entity && (render_flags & RENDER_FLAG_VOXEL_AO) != 0u)
+         ? lerp(1.0, voxel_ao(world_position, normal), light_globals.params.y)
+         : 1.0;
+     float sky_factor = sky_exposure_ambient_factor(sky_exposure);
