@@ -62,6 +62,8 @@ Levantado na `main` em 2026-12-27 (`8a1722d`).
 | EST-08 | Grama, folhagem, céu e neblina mudam de cor conforme o bioma | Dois biomas vizinhos têm atmosferas distintas na mesma captura | I | ENG-09 |
 | EST-09 | O ar tem vida: pétalas, pólen, folhas caindo, esporos e brilhos | Ao menos 5 efeitos, ligados a bioma ou planta | I | ENG-08 |
 | EST-10 | O mundo tem som ambiente por bioma, além de sons de mobs, água e passos | Cada bioma tem um ambiente sonoro reconhecível | D | ENG-10 |
+| EST-11 | O céu tem nuvens em blocos macios, com sombra leve no chão | Capturas de manhã, ao meio-dia, no entardecer e à noite | I | ENG-15 |
+| EST-12 | Vales, pântanos e florestas têm neblina baixa que muda com a hora | O pântano amanhece enevoado e limpa até o meio-dia | I | ENG-16 |
 
 ## 4. Biomas
 
@@ -292,24 +294,26 @@ A lista soma 34 espécies; as 28 do mínimo deixam margem para cortes. Outros no
 
 ## 11. O que depende da engine
 
-Conferido no código atual. Cada item vira uma entrada no backlog se for aprovado.
+Conferido no código atual. Todos os itens têm plano e tasks e estão na seção `evolucao` do [backlog](../tracking/backlog.md). Também entraram lá [seasons](seasons/plan.md), pelo VID-14, e [rotated-block-textures](rotated-block-textures/plan.md) (`BLK-08`), pelo CON-05.
 
-| ID | Mudança | Situação atual | Atende | Dá para começar sem ela? |
-|---|---|---|---|---|
-| ENG-01 | Nascimento de mobs por bioma, ambiente, grupo e limite por espécie e área | O nascimento automático ignora o bioma, e o limite conta todos os mobs do mundo | MOB-01, 04, 05, INT-06, STR-08 | Em parte: tocas e ninhos podem ser estruturas do bioma que criam mobs, mas o limite continua global |
-| ENG-02 | Ações nativas de ir até, perseguir, seguir, dormir e atacar | Só há parar, passear, pastar e fugir | MOB-06, INT-01 | Sim: o guia de modding tem um contorno em código, mas a cabeça do mob olha para o lado errado |
-| ENG-03 | Locomoção na água | O habitat de água existe no código, sem natação | MOB-07 | Não |
-| ENG-04 | Dia, noite e relógio do mundo | O sol é fixo | MOB-04, 08, STR-11, VID-14 | Não |
-| ENG-05 | Criar um mob completo por código | O código do mod não consegue montar um mob | MOB-09, INT-05, 06 | Em parte: abrigos podem criar mobs, sem relação com os pais |
-| ENG-06 | Preparar o terreno sob estruturas e ligar pontos por caminhos | O terreno não é nivelado para as áreas modulares | STR-07, 14 | Sim, limitando povoados a terreno plano |
-| ENG-07 | Usar blocos com clique, coletar itens, inventário e vida do jogador | O jogador só coloca e quebra blocos | CON-01, STR-13 | Sim: o mundo fica bonito e vivo, mas sem portas que abrem, colheita guardada ou perigo |
-| ENG-08 | Partículas ambientes | Não existem para mods | EST-09 | Em parte: borboletas e vaga-lumes podem ser mobs |
-| ENG-09 | Cor de grama, folhas, céu e neblina por bioma | A cor vem só da textura do bloco | EST-08, VID-14 | Sim: cada bioma usa um bloco de solo próprio |
-| ENG-10 | Som | A engine não tem áudio | EST-10 | Não |
-| ENG-11 | Condições de luz e de água para o crescimento | As regras sabem de blocos vizinhos, céu aberto, espaço e altitude | VID-13 | Sim, usando céu aberto como luz |
-| ENG-12 | Saber quem colocou um bloco e completar vários estágios perdidos de uma vez | A causa só existe no momento da mudança; a volta recupera um estágio por vez | VID-11, 12 | Em parte: o mod pode marcar blocos do jogador enquanto a área está carregada |
-| ENG-13 | Vegetação e mobs em cavernas | As regras de vegetação trabalham com a superfície; a caverna em si pode ser feita no gerador do mod | BIO-10 | Em parte: a vida pode vir de estruturas enterradas |
-| ENG-14 | Escolher o ponto inicial do jogador por bioma e estrutura | O jogador sempre nasce na coluna `(0, 0)` de um mundo novo | BIO-11 | Sim, escolhendo a semente do mundo |
+| ID | Mudança | Situação atual | Atende | Dá para começar sem ela? | Plano |
+|---|---|---|---|---|---|
+| ENG-01 | Nascimento de mobs por bioma, ambiente, grupo e limite por espécie e área | O nascimento automático ignora o bioma, e o limite conta todos os mobs do mundo | MOB-01, 04, 05, INT-06, STR-08 | Em parte: tocas e ninhos podem ser estruturas do bioma que criam mobs, mas o limite continua global | [mob-biome-spawning](mob-biome-spawning/plan.md) |
+| ENG-02 | Ações nativas de ir até, perseguir, seguir, dormir e atacar | Só há parar, passear, pastar e fugir | MOB-06, INT-01 | Sim: o guia de modding tem um contorno em código, mas a cabeça do mob olha para o lado errado | [mob-behavior-actions](mob-behavior-actions/plan.md) |
+| ENG-03 | Locomoção na água | O habitat de água existe no código, sem natação | MOB-07 | Não | [mob-aquatic-locomotion](mob-aquatic-locomotion/plan.md) |
+| ENG-04 | Dia, noite e relógio do mundo | O sol é fixo | MOB-04, 08, STR-11, VID-14 | Não | [day-night-cycle](day-night-cycle/plan.md) |
+| ENG-05 | Criar um mob completo por código | O código do mod não consegue montar um mob | MOB-09, INT-05, 06 | Em parte: abrigos podem criar mobs, sem relação com os pais | [mob-lifecycle](mob-lifecycle/plan.md) |
+| ENG-06 | Preparar o terreno sob estruturas e ligar pontos por caminhos | O terreno não é nivelado para as áreas modulares | STR-07, 14 | Sim, limitando povoados a terreno plano | [terrain-adaptation](terrain-adaptation/plan.md) |
+| ENG-07 | Usar blocos com clique, coletar itens, inventário e vida do jogador | O jogador só coloca e quebra blocos | CON-01, STR-13 | Sim: o mundo fica bonito e vivo, mas sem portas que abrem, colheita guardada ou perigo | [block-interaction](block-interaction/plan.md), [player-vitals](player-vitals/plan.md), [inventory-items](inventory-items/plan.md) |
+| ENG-08 | Partículas ambientes | Não existem para mods | EST-09 | Em parte: borboletas e vaga-lumes podem ser mobs | [ambient-particles](ambient-particles/plan.md) |
+| ENG-09 | Cor de grama, folhas, céu e neblina por bioma | A cor vem só da textura do bloco | EST-08, VID-14 | Sim: cada bioma usa um bloco de solo próprio | [biome-tint](biome-tint/plan.md) |
+| ENG-10 | Som | A engine não tem áudio | EST-10 | Não | [game-audio](game-audio/plan.md) |
+| ENG-11 | Condições de luz e de água para o crescimento | As regras sabem de blocos vizinhos, céu aberto, espaço e altitude | VID-13 | Sim, usando céu aberto como luz | [growth-conditions](growth-conditions/plan.md) |
+| ENG-12 | Saber quem colocou um bloco e completar vários estágios perdidos de uma vez | A causa só existe no momento da mudança; a volta recupera um estágio por vez | VID-11, 12 | Em parte: o mod pode marcar blocos do jogador enquanto a área está carregada | [block-provenance](block-provenance/plan.md), [growth-conditions](growth-conditions/plan.md) |
+| ENG-13 | Vegetação e mobs em cavernas | As regras de vegetação trabalham com a superfície; a caverna em si pode ser feita no gerador do mod | BIO-10 | Em parte: a vida pode vir de estruturas enterradas | [underground-life](underground-life/plan.md) |
+| ENG-14 | Escolher o ponto inicial do jogador por bioma e estrutura | O jogador sempre nasce na coluna `(0, 0)` de um mundo novo | BIO-11 | Sim, escolhendo a semente do mundo | [player-start-location](player-start-location/plan.md) |
+| ENG-15 | Nuvens | Não existem | EST-11 | Sim | [sky-clouds](sky-clouds/plan.md) |
+| ENG-16 | Neblina baixa por bioma e hora | Só há a neblina de distância, que esconde a borda do mundo | EST-12 | Sim | [ground-fog](ground-fog/plan.md) |
 
 **Recomendação**: ENG-01, ENG-02, ENG-04 e ENG-05 vêm primeiro. São elas que separam um cenário bonito de um mundo vivo.
 
@@ -338,7 +342,7 @@ Conferido no código atual. Cada item vira uma entrada no backlog se for aprovad
 | 3. Fauna | Herbívoros, predadores, noturnos, polinizadores e pássaros, com reprodução e equilíbrio | ENG-01, 02, 04 e 05 | INT-01 a INT-06 prontos |
 | 4. Lugares | Casas, povoados, dungeons, castelos, gnomos, fadas, guardiões e Colinas do Pomar | ENG-06, se aprovada | STR-01 a STR-10 prontos |
 | 5. Mundo inteiro | Os 10 biomas restantes, vida aquática e cavernas | ENG-03 e ENG-13 | BIO-01 e BIO-03 prontos |
-| 6. Atmosfera | Partículas, som e estações | ENG-08, 09 e 10 | EST-08 a EST-10 prontos |
+| 6. Atmosfera | Partículas, som e estações | ENG-08, 09, 10, 15 e 16 | EST-08 a EST-12 prontos |
 
 A etapa 1 é pequena de propósito: valida a estética e o ciclo de vida juntos, antes de multiplicar o conteúdo.
 
@@ -350,13 +354,13 @@ A etapa 1 é pequena de propósito: valida a estética e o ciclo de vida juntos,
 - Dimensões além do mundo principal.
 - Povoados maiores que `128 × 128` blocos.
 
-## 14. Decisões que faltam
+## 14. Decisões
 
 | # | Decisão | Recomendação | Por quê |
 |---|---|---|---|
 | 1 | Qual é a origem das texturas atuais do `core`? | Confirmar a origem e refazer o que não tiver licença, começando pela etapa 1 | Os nomes e o desenho de muitas são muito próximos dos do Minecraft. Se vierem de lá, não podem ser distribuídas com o jogo |
-| 2 | As mudanças de engine entram junto ou o mod começa só com o que existe? | Fazer a etapa 0 e a 1 já, com ENG-01 e ENG-02 em paralelo | A amostra não fica parada, e a fauna completa não nasce sobre contornos |
-| 3 | O mundo terá dia e noite? | Sim, antes da etapa 3 | Vaga-lumes, corujas, lanternas e rotina dos moradores dependem disso |
+| 2 | As mudanças de engine entram junto ou o mod começa só com o que existe? | **Decidido pelo Ruan em 2026-12-27**: a engine evolui junto | Itens planejados na seção `evolucao` do backlog |
+| 3 | O mundo terá dia e noite? | **Decidido pelo Ruan em 2026-12-27**: sim, com nuvens e neblina | Ver [day-night-cycle](day-night-cycle/plan.md) |
 | 4 | Quanta magia? | Fadas, gnomos e espíritos raros e discretos | Mantém o equilíbrio entre os três pilares |
 | 5 | Quão perigoso é o mundo? | Superfície pacífica e desafio só nas dungeons | Combina com a estética; e hoje o jogador não tem vida |
 | 6 | Mundos salvos antigos precisam continuar iguais? | Não: avisar e recomendar mundo novo a cada etapa | Preservar o terreno antigo exigiria manter gerações anteriores dentro do mod |
