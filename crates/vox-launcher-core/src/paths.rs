@@ -84,6 +84,20 @@ impl LauncherPaths {
         self.executable("vox-mod-studio")
     }
 
+    pub fn tracy_profiler(&self) -> Option<PathBuf> {
+        let local = self.executable("tracy-profiler");
+        if local.is_file() {
+            return Some(local);
+        }
+        let tool = self.root.parent().map(|parent| {
+            parent
+                .join("tools")
+                .join("tracy")
+                .join(format!("tracy-profiler{EXE_SUFFIX}"))
+        })?;
+        tool.is_file().then_some(tool)
+    }
+
     pub fn debug_directory(&self) -> PathBuf {
         self.root.join("debug")
     }

@@ -130,17 +130,34 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		context_label := fmt.tprintf("bloco '{}'", block_entry.canonical_name)
 		fields := block_entry.fields
 
-		mesh_value, has_mesh := fields["mesh"]
-		if !has_mesh {
-			fatal("{}: campo 'mesh' obrigatório", context_label)
+		is_subvoxel := false
+		if subvoxel_val, has_subvoxel := fields["subvoxel"]; has_subvoxel {
+			bool_val, ok := subvoxel_val.(bool)
+			if !ok do fatal("{}: 'subvoxel' deve ser booleano", context_label)
+			is_subvoxel = bool_val
 		}
-		template_index := resolve_and_append_mesh(&state, resolved, context_label, mesh_value)
+
+		mesh_value, has_mesh := fields["mesh"]
+		template_index: u32 = 0
+		if is_subvoxel {
+			if has_mesh do fatal("{}: bloco subvoxel não usa 'mesh' estático", context_label)
+		} else {
+			if !has_mesh {
+				fatal("{}: campo 'mesh' obrigatório", context_label)
+			}
+			template_index = resolve_and_append_mesh(&state, resolved, context_label, mesh_value)
+		}
 
 		texture_value, has_texture := fields["texture"]
-		if !has_texture {
-			fatal("{}: campo 'texture' obrigatório", context_label)
+		albedo_faces: [6]u32
+		if is_subvoxel && !has_texture {
+			albedo_faces = {0, 0, 0, 0, 0, 0}
+		} else {
+			if !has_texture {
+				fatal("{}: campo 'texture' obrigatório", context_label)
+			}
+			albedo_faces = resolve_texture_faces(&state, resolved, context_label, texture_value)
 		}
-		albedo_faces := resolve_texture_faces(&state, resolved, context_label, texture_value)
 
 		transparent := false
 		if transparent_val, has_transparent := fields["transparent"]; has_transparent {
@@ -203,7 +220,13 @@ build_vpack_data :: proc(resolved: ^ResolvedPack, max_mip_levels: u32) -> vpack.
 		template_info := state.templates[template_index]
 		is_vmesh := (template_info.flags & vpack.TEMPLATE_FLAG_VMESH) != 0
 		is_full_cube := (template_info.flags & vpack.TEMPLATE_FLAG_FULL_CUBE) != 0
-		if is_vmesh && !is_full_cube && !solid_explicit {
+		if is_subvoxel {
+			flags |= vpack.BLOCK_DEFINITION_FLAG_SUBVOXEL | vpack.BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL
+			if !solid_explicit {
+				flags |= vpack.BLOCK_DEFINITION_FLAG_NON_SOLID
+				solid_value = false
+			}
+		} else if is_vmesh && !is_full_cube && !solid_explicit {
 			flags |= vpack.BLOCK_DEFINITION_FLAG_NON_SOLID
 			solid_value = false
 		}
@@ -2122,6 +2145,24 @@ parse_physics_object :: proc(context_label: string, value: json.Value, default_f
 			v, ok := json_number(field)
 			if !ok || v < 0 || v > 1 do fatal("{}: 'physics.restitution' deve estar em [0, 1]", context_label)
 			definition.restitution = f32(v)
+		case "collision_shape":
+			shape_str, ok := field.(string)
+			if !ok do fatal("{}: 'physics.collision_shape' deve ser string", context_label)
+			switch shape_str {
+			case "none":
+				definition.flags &= ~u32(vpack.PHYSICS_FLAG_BLOCKING | vpack.PHYSICS_FLAG_SUBVOXEL_EXACT | vpack.PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB)
+			case "bounding_box":
+				definition.flags |= vpack.PHYSICS_FLAG_BLOCKING
+				definition.flags &= ~u32(vpack.PHYSICS_FLAG_SUBVOXEL_EXACT | vpack.PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB)
+			case "tight_aabb":
+				definition.flags |= vpack.PHYSICS_FLAG_BLOCKING | vpack.PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB
+				definition.flags &= ~u32(vpack.PHYSICS_FLAG_SUBVOXEL_EXACT)
+			case "exact":
+				definition.flags |= vpack.PHYSICS_FLAG_BLOCKING | vpack.PHYSICS_FLAG_SUBVOXEL_EXACT
+				definition.flags &= ~u32(vpack.PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB)
+			case:
+				fatal("{}: 'physics.collision_shape' inválido '{}'", context_label, shape_str)
+			}
 		case:
 			fatal("{}: chave física desconhecida 'physics.{}'", context_label, key)
 		}

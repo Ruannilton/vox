@@ -90,8 +90,8 @@ def publish_executable(binary_name: str, published_name: str, release: bool) -> 
 
 
 def publish_debug_engine(options: EngineOptions) -> None:
-    if options.release:
-        run_checked([find_tool("cargo"), "build", "--workspace", "--bin", "vox"])
+    if options.release or not options.tracy:
+        run_checked([find_tool("cargo"), "build", "--workspace", "--bin", "vox", "--features", "tracy"])
     publish_executable("vox", options.debug_output_name, False)
 
 

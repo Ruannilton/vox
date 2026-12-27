@@ -60,8 +60,18 @@ pub const BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL: u32 = 1 << 4;
 pub const BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES: u32 = 1 << 5;
 pub const BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK: u32 = 1 << 6;
 pub const BLOCK_DEFINITION_FLAG_TRANSLUCENT: u32 = 1 << 7;
-// bit 8 = HAS_ECS_ENTITY
+// bit 8 = HAS_ECS_ENTITY | bit 9 = SUBVOXEL
 pub const BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY: u32 = 1 << 8;
+pub const BLOCK_DEFINITION_FLAG_SUBVOXEL: u32 = 1 << 9;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubvoxelCollisionMode {
+    #[default]
+    None,
+    BoundingBox,
+    TightAabb,
+    Exact,
+}
 pub use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BlockBehaviorDefinition,
@@ -333,6 +343,8 @@ pub struct RtGlobals {
     pub mob_shadow_discs_address: u64,
     pub fluid_globals_address: u64,
     pub sky_exposure_address: u64,
+    pub subvoxel_globals_address: u64,
+    pub subvoxel_reserved: u64,
 }
 
 pub const WF_COUNTERS_BYTES: u64 = 64;
@@ -356,6 +368,57 @@ pub const SURFACE_CACHE_LUXELS_PER_4X4: usize = 16;
 pub const SURFACE_CACHE_MAX_DIRTY_SPHERES: usize = 32;
 pub const SURFACE_CACHE_TILE_INVALID: u32 = u32::MAX;
 pub const SURFACE_CACHE_COUNTERS_WORDS: usize = 32;
+
+pub const SUBVOXEL_HASH_CAPACITY: usize = 65_536;
+pub const SUBVOXEL_HASH_EMPTY_SLOT: u32 = u32::MAX;
+pub const SUBVOXEL_MAX_UPLOADS_PER_FRAME: usize = 64;
+pub const SUBVOXEL_INDIRECT_COMMAND_WORDS: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct SubvoxelRenderInstance {
+    pub world_voxel: [i32; 3],
+    pub block_id: u32,
+    pub shape_slot: u32,
+    // bits 0..23 = min/max bounds | bit 24 = has_opaque | bit 25 = has_translucent
+    pub packed_bounds_and_flags: u32,
+    // bits 0..1 = rotation_yaw | bits 2..3 = collision_mode
+    pub rotation_and_meta: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct SubvoxelHashEntry {
+    pub world_voxel: [i32; 3],
+    // 0xFFFF_FFFF = vazio | bits 0..23 = shape_slot | bits 24..25 = rotation_yaw
+    pub slot_and_rot: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct SubvoxelGlobals {
+    pub shape_slots_address: u64,
+    pub instances_address: u64,
+    pub opaque_outside_items_address: u64,
+    pub opaque_inside_items_address: u64,
+    pub translucent_items_address: u64,
+    pub indirect_cmds_address: u64,
+    pub hash_table_address: u64,
+    pub instance_count: u32,
+    pub max_instances: u32,
+    pub hash_mask: u32,
+    pub render_distance_sq: f32,
+    pub flags: u32,
+    pub padding: [u32; 5],
+}
+
+const _: () = assert!(std::mem::size_of::<SubvoxelRenderInstance>() == 32);
+const _: () = assert!(std::mem::align_of::<SubvoxelRenderInstance>() == 4);
+const _: () = assert!(std::mem::size_of::<SubvoxelHashEntry>() == 16);
+const _: () = assert!(std::mem::align_of::<SubvoxelHashEntry>() == 4);
+const _: () = assert!(std::mem::size_of::<SubvoxelGlobals>() == 96);
+const _: () = assert!(std::mem::align_of::<SubvoxelGlobals>() == 8);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -827,7 +890,9 @@ mod tests {
         assert_eq!(size_of::<HeavyWorkItem>(), 12);
         assert_eq!(size_of::<LightJob>(), 16);
         assert_eq!(size_of::<LightGlobals>(), 192);
-        assert_eq!(size_of::<RtGlobals>(), 400);
+        assert_eq!(size_of::<RtGlobals>(), 416);
+        assert_eq!(offset_of!(RtGlobals, sky_exposure_address), 392);
+        assert_eq!(offset_of!(RtGlobals, subvoxel_globals_address), 400);
         assert_eq!(offset_of!(RtGlobals, albedo_mip_level), 112);
         assert_eq!(offset_of!(RtGlobals, surface_cache_globals_address), 120);
         assert_eq!(offset_of!(RtGlobals, light_state_address), 128);

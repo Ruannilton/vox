@@ -348,6 +348,38 @@ const SETTING_CATALOG: &[SettingDescriptor] = &[
     )
     .advanced(),
     basic(
+        "subvoxels",
+        "max_shapes",
+        "Máximo de formas de subvoxel na GPU",
+        SettingGroup::World,
+        integer(64, 32_768, 64),
+    )
+    .advanced(),
+    basic(
+        "subvoxels",
+        "max_instances",
+        "Máximo de instâncias de subvoxel",
+        SettingGroup::World,
+        integer(256, 131_072, 256),
+    )
+    .advanced(),
+    basic(
+        "subvoxels",
+        "render_radius",
+        "Alcance de renderização de subvoxels (chunks)",
+        SettingGroup::World,
+        integer(1, 25, 1),
+    )
+    .advanced(),
+    basic(
+        "subvoxels",
+        "exact_collider_rebuild_budget",
+        "Colisores exatos de subvoxel reconstruídos por quadro",
+        SettingGroup::World,
+        integer(1, 64, 1),
+    )
+    .advanced(),
+    basic(
         "fluids",
         "upload_chunks_per_frame",
         "Chunks de líquido enviados por quadro",
@@ -562,6 +594,16 @@ pub fn read_setting(configuration: &Config, descriptor: &SettingDescriptor) -> S
         }
         ("fluids", "upload_chunks_per_frame") => {
             SettingValue::Integer(configuration.fluid_upload_chunks_per_frame)
+        }
+        ("subvoxels", "max_shapes") => SettingValue::Integer(configuration.subvoxel_max_shapes),
+        ("subvoxels", "max_instances") => {
+            SettingValue::Integer(configuration.subvoxel_max_instances)
+        }
+        ("subvoxels", "render_radius") => {
+            SettingValue::Integer(configuration.subvoxel_render_radius)
+        }
+        ("subvoxels", "exact_collider_rebuild_budget") => {
+            SettingValue::Integer(configuration.subvoxel_exact_collider_rebuild_budget)
         }
         ("occlusion", "hiz") => SettingValue::Toggle(configuration.occlusion_hiz),
         ("compute", "chunks_per_batch") => SettingValue::Integer(configuration.chunks_per_batch),
