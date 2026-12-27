@@ -18,14 +18,14 @@ use crate::voxel_types::ChunkCoordinate;
 use crate::world_edits::ChunkEdits;
 use crate::world_save::VoxelCapture;
 use crate::world_save::content::{ContentNames, PaletteBinding};
-use crate::world_save::ecs_state::EcsCapture;
+use crate::world_save::ecs_state::EcsRecords;
 
 pub(super) const MAXIMUM_WORLD_COORDINATE: f32 = 1_000_000.0;
 
 #[derive(Debug, Default)]
 pub(super) struct RestoredLiving {
     pub(super) voxel_entities: Vec<DormantVoxelRecord>,
-    pub(super) structures: Vec<((u32, [i32; 3]), DormantStructureRecord)>,
+    pub(super) structures: BTreeMap<(u32, [i32; 3]), DormantStructureRecord>,
     pub(super) spawned_structures: Vec<SpawnedStructure>,
     pub(super) mobs: Vec<DormantMobRecord>,
 }
@@ -48,7 +48,7 @@ impl PaletteWriter<'_> {
 pub(super) fn take_living_records(
     regions: &mut BTreeMap<[i32; 3], RegionData>,
     bindings: &PaletteBinding,
-    edits: &HashMap<ChunkCoordinate, ChunkEdits>,
+    edits: &HashMap<ChunkCoordinate, Arc<ChunkEdits>>,
 ) -> RestoredLiving {
     let mut living = RestoredLiving::default();
     for region in regions.values_mut() {
@@ -92,13 +92,13 @@ pub(super) fn take_living_records(
                 }
                 let has_state = record.last_simulated_tick != 0 || !record.components.is_empty();
                 if record.spawned.is_none() || has_state {
-                    living.structures.push((
+                    living.structures.insert(
                         (structure_id, record.anchor),
                         DormantStructureRecord {
                             last_simulated_tick: record.last_simulated_tick,
                             dynamic_components: restore_components(&record.components),
                         },
-                    ));
+                    );
                 }
                 false
             });
@@ -145,7 +145,7 @@ pub(super) fn encode_living_records(
     regions: &mut BTreeMap<[i32; 3], RegionData>,
     palettes: &mut NamePalettes,
     names: &ContentNames,
-    ecs: &EcsCapture,
+    ecs: &EcsRecords,
     voxel: &VoxelCapture,
 ) {
     encode_voxel_entities(
@@ -229,7 +229,7 @@ fn encode_voxel_entities(
 fn encode_structures(
     regions: &mut BTreeMap<[i32; 3], RegionData>,
     mut palette: PaletteWriter<'_>,
-    ecs: &EcsCapture,
+    ecs: &EcsRecords,
     spawned: &[SpawnedStructure],
 ) {
     let mut structures: BTreeMap<
