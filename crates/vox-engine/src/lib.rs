@@ -1,5 +1,6 @@
 pub use vox_config as config;
 
+pub mod biome_lookup;
 pub mod block_behaviors;
 pub mod camera;
 pub mod camera_chunk_tracker;
