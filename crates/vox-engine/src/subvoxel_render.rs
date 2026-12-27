@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::mem::{align_of, size_of};
 
 use bevy_ecs::prelude::{
-    Add, Component, Entity, On, Query, Remove, Res, ResMut, Resource,
+    Add, Component, DetectChanges, Entity, On, Query, Ref, Remove, Res, ResMut, Resource,
 };
 use bytemuck::{Pod, Zeroable};
 use vox_mod_abi::fnv1a_64_hash;
 
 use crate::stateful_voxel::{VoxelBlockId, VoxelPosition};
-use crate::subvoxel_grid::SubvoxelSlotGpu;
+use crate::subvoxel_grid::{SUBVOXEL_ALPHA_OPAQUE, SubvoxelSlotGpu, pack_rgb565_srgb};
 use crate::subvoxel_pool::{SubvoxelCacheKey, SubvoxelShapeId, SubvoxelShapePool};
 use crate::voxel_engine::chunk_coordinate_from_world;
 use crate::voxel_types::{ChunkCoordinate, SubvoxelRenderInstance};
@@ -27,6 +27,11 @@ pub struct SubvoxelRecipe {
 
 const _: () = assert!(size_of::<SubvoxelRecipe>() == 32);
 const _: () = assert!(align_of::<SubvoxelRecipe>() == 8);
+const _: () = assert!(size_of::<SubvoxelRecipe>() == size_of::<vox_mod_abi::AbiSubvoxelRecipe>());
+const _: () = assert!(align_of::<SubvoxelRecipe>() == align_of::<vox_mod_abi::AbiSubvoxelRecipe>());
+
+pub const SUBVOXEL_GENERATOR_FILAMENT_PLANT: &str = "core:filament_plant";
+pub const SUBVOXEL_GENERATOR_PLANTA_FILAMENTO: &str = "core:planta_filamento";
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubvoxelInstanceState {
@@ -51,6 +56,13 @@ pub struct SubvoxelGeneratorRegistry {
 }
 
 impl SubvoxelGeneratorRegistry {
+    pub fn with_defaults() -> Self {
+        let mut registry = Self::default();
+        registry.register(SUBVOXEL_GENERATOR_FILAMENT_PLANT, generate_filament_plant);
+        registry.register(SUBVOXEL_GENERATOR_PLANTA_FILAMENTO, generate_filament_plant);
+        registry
+    }
+
     pub fn register(&mut self, name: &str, generator: NativeSubvoxelGeneratorFn) -> u64 {
         let hash = fnv1a_64_hash(name.as_bytes());
         self.generators.insert(hash, generator);
@@ -165,7 +177,7 @@ pub(crate) fn sync_subvoxel_render_instances_system(
     mut query: Query<(
         &VoxelPosition,
         &VoxelBlockId,
-        Option<&SubvoxelRecipe>,
+        Option<Ref<SubvoxelRecipe>>,
         &mut SubvoxelInstanceState,
     )>,
 ) {
@@ -175,8 +187,11 @@ pub(crate) fn sync_subvoxel_render_instances_system(
 
     for (&VoxelPosition(world_voxel), &VoxelBlockId(block_id), recipe_opt, mut state) in &mut query
     {
-        if (state.dirty || !state.shape_id.is_valid())
-            && let Some(recipe) = recipe_opt
+        let recipe_changed = recipe_opt
+            .as_ref()
+            .is_some_and(|recipe| recipe.is_changed());
+        if (state.dirty || recipe_changed || !state.shape_id.is_valid())
+            && let Some(recipe) = recipe_opt.as_deref()
         {
             let cache_key = recipe_cache_key(recipe);
             let new_shape = pool.acquire_cached(cache_key).or_else(|| {
@@ -206,6 +221,73 @@ pub(crate) fn sync_subvoxel_render_instances_system(
                 rotation_and_meta: (state.rotation_yaw & 3) as u32,
                 reserved: 0,
             });
+        }
+    }
+}
+
+pub fn default_subvoxel_recipe_for_voxel(world_voxel: [i32; 3], block_name: &str) -> SubvoxelRecipe {
+    let mut seed = (world_voxel[0] as u32).wrapping_mul(0x9E37_79B1);
+    seed ^= (world_voxel[1] as u32).wrapping_mul(0x85EB_CA77);
+    seed ^= (world_voxel[2] as u32).wrapping_mul(0xC2B2_AE3D);
+    SubvoxelRecipe {
+        generator_hash: fnv1a_64_hash(block_name.as_bytes()),
+        seed,
+        stage: 2,
+        flags: 0,
+        params: [0; 4],
+    }
+}
+
+fn generate_filament_plant(recipe: &SubvoxelRecipe, grid: &mut SubvoxelSlotGpu) {
+    let stem_color = pack_rgb565_srgb(52, 132, 46);
+    let branch_color = pack_rgb565_srgb(78, 172, 62);
+    let tip_color = pack_rgb565_srgb(142, 232, 118);
+    let mut rng = recipe.seed ^ 0x6D2B_79F5;
+    let next_rand = |state: &mut u32| -> u32 {
+        *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *state >> 16
+    };
+
+    let stage = recipe.stage.min(3) as i32;
+    let stem_height = 5 + stage * 3;
+    let mut head_x = 8i32;
+    let mut head_z = 8i32;
+    for y in 0..stem_height {
+        grid.set_voxel(
+            head_x.clamp(1, 14) as u32,
+            y.clamp(0, 15) as u32,
+            head_z.clamp(1, 14) as u32,
+            stem_color,
+            SUBVOXEL_ALPHA_OPAQUE,
+        );
+        if (next_rand(&mut rng) & 3) == 0 {
+            head_x = (head_x + ((next_rand(&mut rng) % 3) as i32 - 1)).clamp(5, 10);
+            head_z = (head_z + ((next_rand(&mut rng) % 3) as i32 - 1)).clamp(5, 10);
+        }
+    }
+
+    let filament_count = 3 + (stage as usize) + ((next_rand(&mut rng) % 2) as usize);
+    for _ in 0..filament_count {
+        let base_y = 2 + (next_rand(&mut rng) as i32 % stem_height.max(1));
+        let dir_x = ((next_rand(&mut rng) % 3) as i32) - 1;
+        let dir_z = ((next_rand(&mut rng) % 3) as i32) - 1;
+        if dir_x == 0 && dir_z == 0 {
+            continue;
+        }
+        let length = 2 + (next_rand(&mut rng) % (2 + stage as u32 + 1)) as i32;
+        let mut x = 8i32;
+        let mut y = base_y;
+        let mut z = 8i32;
+        for step in 0..length {
+            x = (x + dir_x).clamp(0, 15);
+            z = (z + dir_z).clamp(0, 15);
+            if (step & 1) == 0 {
+                y = (y + 1).clamp(0, 15);
+            }
+            let is_tip = step + 1 == length;
+            let color = if is_tip { tip_color } else { branch_color };
+            let alpha = if is_tip { 8 } else { SUBVOXEL_ALPHA_OPAQUE };
+            grid.set_voxel(x as u32, y as u32, z as u32, color, alpha);
         }
     }
 }
@@ -319,5 +401,70 @@ mod tests {
         world.despawn(e1);
         assert_eq!(world.resource::<SubvoxelWorldIndex>().len(), 2);
         assert!(world.resource::<SubvoxelShapePool>().get_grid(slot_2).is_some());
+    }
+
+    #[test]
+    fn test_filament_plant_variation_and_dehydrate_hydrate() {
+        use crate::stateful_voxel::{DormantVoxelStore, VoxelChunk, VoxelEntityIndex, dehydrate_chunk, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position};
+        use crate::wasm_ecs_runtime::ComponentRegistry;
+
+        let mut world = World::new();
+        world.insert_resource(SubvoxelShapePool::new(16));
+        let registry = SubvoxelGeneratorRegistry::with_defaults();
+        world.insert_resource(registry);
+        world.insert_resource(SubvoxelWorldIndex::default());
+        world.insert_resource(SubvoxelRenderBuffer::default());
+        world.insert_resource(VoxelEntityIndex::default());
+        world.insert_resource(DormantVoxelStore::default());
+        let component_registry = ComponentRegistry::with_native_components(&mut world);
+        world.insert_resource(component_registry);
+        world.add_observer(on_add_voxel_position);
+        world.add_observer(on_remove_voxel_position);
+        world.add_observer(on_add_subvoxel_instance_state);
+        world.add_observer(on_remove_subvoxel_instance_state);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_subvoxel_render_instances_system);
+
+        let recipe = SubvoxelRecipe {
+            generator_hash: fnv1a_64_hash(SUBVOXEL_GENERATOR_FILAMENT_PLANT.as_bytes()),
+            seed: 123,
+            stage: 2,
+            flags: 0,
+            params: [0; 4],
+        };
+        let chunk = [0, 0, 0];
+        let e = world
+            .spawn((
+                VoxelPosition([2, 3, 4]),
+                VoxelChunk(chunk),
+                VoxelBlockId(15),
+                recipe,
+                SubvoxelInstanceState::default(),
+            ))
+            .id();
+        schedule.run(&mut world);
+        let original_slot = world.get::<SubvoxelInstanceState>(e).unwrap().shape_id;
+        assert!(original_slot.is_valid());
+        assert!(
+            world
+                .resource::<SubvoxelShapePool>()
+                .get_header(original_slot)
+                .unwrap()
+                .occupied_count
+                > 5
+        );
+
+        dehydrate_chunk(&mut world, chunk);
+        assert_eq!(world.resource::<SubvoxelWorldIndex>().len(), 0);
+        hydrate_chunk(&mut world, chunk);
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<SubvoxelWorldIndex>().len(), 1);
+        let restored_entity = world.resource::<SubvoxelWorldIndex>().get([2, 3, 4]).unwrap();
+        let restored_slot = world
+            .get::<SubvoxelInstanceState>(restored_entity)
+            .unwrap()
+            .shape_id;
+        assert_eq!(restored_slot.slot, original_slot.slot);
     }
 }

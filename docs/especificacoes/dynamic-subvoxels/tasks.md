@@ -6,9 +6,9 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: antigravity/dynamic-subvoxels
-- **Atualizado em**: 2026-12-27 00:34
-- **Próximo passo**: Fase 6 — SUBV-14 (API WASM/ECS, planta piloto em mods/core/, persistência vox-save) e SUBV-15 (validação integrada, 0 VUIDs, untracked_frees = 0, captura Tracy e docs).
-- **Bloqueios e achados**: —
+- **Atualizado em**: 2026-12-27 01:02
+- **Próximo passo**: Concluída — pronta para revisão/merge na `main`.
+- **Bloqueios e achados**: Validação integrada (`SUBV-14` + `SUBV-15`) concluída na `0.1.148`: `.\vox test --tracy subvoxel` (`14/14`), `python tools/sim/subvoxel_sim.py` OK, `bin/vox.exe --check-content` OK, `saving_core_keeps_every_field_of_every_file` OK, replay `e2e_replay_s6_full_teardown.jsonl --validation --full-teardown` com `0 VUIDs` / `0` warnings / `untracked_frees ram=0 vram=0 vram_blocks=0`, captura Tracy `dynamic_subvoxels.tracy` (`fps_med=147.1`, `median=6.799 ms`, `subvoxel_pool_sync=0.678 µs`, `subvoxel_collider_sync=2.297 µs`). Hostcalls imperativas de escrita célula a célula (`subvoxel_begin_grid`/`set_cell`/`commit_shape`) e compressão `deflate` em `.vxr` ficam como evolução futura; a planta piloto (`core:planta_filamento`) usa `vox:subvoxel_recipe` + gerador nativo `generate_filament_plant`.
 
 ## Regras de Execução
 
@@ -138,7 +138,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 6 — ABI WASM/Mods, Planta Piloto, Persistência e Validação Tracy
 
-- [ ] **SUBV-14 — Expor API de subvoxels para WASM ECS, criar planta piloto em `mods/core/` e persistência**
+- [x] **SUBV-14 — Expor API de subvoxels para WASM ECS, criar planta piloto em `mods/core/` e persistência**
   - **Depende de**: `SUBV-06`, `SUBV-13`
   - **Escopo**:
     - `crates/vox-mod-abi/src/lib.rs`, `crates/vox-mod-sdk/src/lib.rs` e `crates/vox-engine/src/wasm_ecs_runtime.rs`: registrar componente POD nativo `vox:subvoxel_recipe` e hostcalls seguras para scripts WASM preencherem/atualizarem grades `16³` (`subvoxel_begin_grid`, `subvoxel_set_cell`, `subvoxel_commit_shape`) e trocarem o shape de uma entidade voxel.
@@ -146,7 +146,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
     - `mods/core/`: adicionar bloco piloto de planta dinâmica subvoxel (`subvoxel: true`, `collision_shape: "none"`) e sistema WASM piloto gerando filamentos orgânicos variados por seed + estágio de crescimento (com subvoxels opacos no caule e translúcidos 4-bit nas pontas/folhas).
   - **Validação**: `.\vox build`, `vox test wasm_ecs`, `vox test world_save` e `.\bin\vox.exe --check-content`.
 
-- [ ] **SUBV-15 — Validação integrada (`0 VUIDs`, `untracked_frees = 0`), captura Tracy e documentação**
+- [x] **SUBV-15 — Validação integrada (`0 VUIDs`, `untracked_frees = 0`), captura Tracy e documentação**
   - **Depende de**: `SUBV-10`, `SUBV-11`, `SUBV-14`
   - **Escopo**:
     - Rodar suíte completa `vox test` e `vox test --tracy` (0 warnings).

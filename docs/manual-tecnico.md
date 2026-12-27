@@ -761,3 +761,17 @@ Guia de uso com todos os campos: [api-de-debug.md](obsidian/api-de-debug.md).
 - **Editor**: aba `Vegetação` do Mod Studio (`vegetation_model.rs`, `vegetation_rules.rs`, `vegetation_preview.rs`). Uma faixa nova do formato entra em `VEGETATION_RANGE_FIELDS`; formulário, gravação e validação saem dessa tabela. Com `VOX_VEGETATION_MAPS=<pasta>`, o teste `every_core_species_grows_somewhere_in_its_map` grava o mapa de cada espécie em PNG.
 - **Simulação**: `python tools/sim/vegetation_sim.py` compara a decisão local com a escolha gulosa do mundo inteiro.
 - **Medição (Tracy)**: `vegetation_update`, `vegetation_resolve`, `vegetation_submit`, `vegetation_collect`, `vegetation_apply`, `vegetation_compose`, `vegetation_stage` e `vegetation_pipeline_create`.
+
+---
+
+## 29. Subvoxels dinâmicos `16³` (`dynamic-subvoxels`)
+
+- **Dados e layout (`subvoxel_grid.rs`)**: `SubvoxelSlotGpu` (`10.768 B`, x-contíguo `x | (z<<4) | (y<<8)`) com `SubvoxelGridHeader` (`16 B`: `coarse_mask [u32; 2]` `4³`, tight sub-AABB e flags), `occupancy[128]` (1 bit), `color_rgb565` (16 bits sRGB decodificado para linear no shader; `color_rgb565_packed[2048]` no Slang para portabilidade BDA) e `alpha4[512]` (4 bits).
+- **Configuração `[subvoxels]` (`crates/vox-config`)**: `max_shapes = 4096`, `max_instances = 32768`, `render_radius = 6`, `exact_collider_rebuild_budget = 4`, contabilizados em `provisioned_device_bytes`.
+- **Flags `.vpack` / conteúdo**: `"subvoxel": true` e `"physics.collision_shape": "none" | "bounding_box" | "tight_aabb" | "exact"` em `blocks/*.json` (bloco piloto `mods/core/blocks/planta_filamento.json`), com round-trip preservado em `tools/vox-mod-studio/src/model.rs`.
+- **ABI WASM e persistência**: `COMPONENT_SUBVOXEL_RECIPE = "vox:subvoxel_recipe"` (`AbiSubvoxelRecipe`, `32 B`, align `8`) registrado em `wasm_ecs_runtime.rs` e preservado no `DormantVoxelStore` (`stateful_voxel.rs`).
+- **Frame Graph e telemetria**: passes `subvoxel_cull`, `subvoxel_hash_build`, `draw_subvoxels_opaque` (outside + inside) e `draw_subvoxels_translucent` (WBOIT sem depth attachment, clipando contra `depth_buffer`), zonas CPU `subvoxel_pool_sync`/`subvoxel_collider_sync` e tags GPU `80..87` (`SubvoxelCull`, `SubvoxelDrawOpaque`, `SubvoxelDrawTranslucent`, `SubvoxelHashBuild`).
+- **Validação e benchmark (`0.1.148`)**:
+  - `.\vox test --tracy subvoxel`: `14/14` aprovados.
+  - Replay `e2e_replay_s6_full_teardown.jsonl --validation --full-teardown`: `REPLAY_EXIT=0`, `0 VUIDs`, `0` warnings, `Vulkan instance destroyed successfully`, `tracing_memory_on_shutdown: untracked_frees ram=0 vram=0 vram_blocks=0`.
+  - Captura Tracy (`bin/debug/0.1.148/tracy/dynamic_subvoxels.tracy`, `dev+tracy`, validation off, `3409` frames, `95.683` zonas GPU): `fps_med = 147.1`, `median = 6.799 ms`, `mean = 8.546 ms`, `p95 = 17.869 ms`, `p99 = 21.643 ms`; overhead CPU inativo: `subvoxel_pool_sync` média `0.678 µs`, `subvoxel_collider_sync` média `2.297 µs`. (Baseline `after_water_optmization.tracy`: `fps_med = 141.5`, `median = 7.066 ms`, `mean = 7.442 ms`, `p95 = 10.923 ms`).

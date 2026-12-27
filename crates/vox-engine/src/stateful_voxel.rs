@@ -542,6 +542,14 @@ pub fn hydrate_chunk(world: &mut World, chunk: ChunkCoordinate) {
         }
         let spawned_entity = entity_mut.id();
         insert_dynamic_components(world, spawned_entity, &record.dynamic_components);
+        if world
+            .get::<crate::subvoxel_render::SubvoxelRecipe>(spawned_entity)
+            .is_some()
+        {
+            let _ = world
+                .entity_mut(spawned_entity)
+                .insert(crate::subvoxel_render::SubvoxelInstanceState::default());
+        }
     }
 }
 
@@ -751,6 +759,7 @@ fn capture_voxel_record(world: &World, entity: Entity) -> Option<DormantVoxelRec
             vox_mod_abi::COMPONENT_FUEL_BURNER,
             vox_mod_abi::COMPONENT_LIGHT_ANIMATOR,
             vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE,
+            vox_mod_abi::COMPONENT_SUBVOXEL_RECIPE,
         ],
     );
     if dynamic_light.is_none() && dynamic_components.is_empty() {

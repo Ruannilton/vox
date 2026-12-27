@@ -32,11 +32,11 @@ use crate::player::{
     PLAYER_SPRINT_FACTOR, PLAYER_WALK_SPEED,
 };
 use crate::stateful_voxel::{
-    DormantStructureStore, DormantVoxelStore, EntityPrefabsCatalog, ScannedPrefabChunks,
-    StructureEntityIndex, VoxelEntityIndex, clear_voxel_entity_at, collect_active_voxel_lights,
-    dehydrate_chunk, dehydrate_structure_entity, hydrate_chunk, on_add_voxel_position,
-    on_remove_voxel_position, scan_chunk_block_prefabs, spawn_block_prefab_entity,
-    spawn_or_hydrate_structure_entity,
+    DormantStructureStore, DormantVoxelStore, EntityPrefabsCatalog, LastSimulatedTick,
+    ScannedPrefabChunks, StructureEntityIndex, VoxelBlockId, VoxelChunk, VoxelEntityIndex,
+    VoxelPosition, clear_voxel_entity_at, collect_active_voxel_lights, dehydrate_chunk,
+    dehydrate_structure_entity, hydrate_chunk, on_add_voxel_position, on_remove_voxel_position,
+    scan_chunk_block_prefabs, spawn_block_prefab_entity, spawn_or_hydrate_structure_entity,
 };
 use crate::tick_schedule::{FixedTickSet, SimulationClock, configure_fixed_tick_sets};
 use crate::voxel_assets::VoxelAssets;
@@ -394,7 +394,7 @@ impl EcsWorld {
         world.insert_resource(crate::subvoxel_pool::SubvoxelShapePool::new(
             crate::config::SUBVOXEL_MAX_SHAPES_DEFAULT,
         ));
-        world.insert_resource(crate::subvoxel_render::SubvoxelGeneratorRegistry::default());
+        world.insert_resource(crate::subvoxel_render::SubvoxelGeneratorRegistry::with_defaults());
         world.insert_resource(crate::subvoxel_render::SubvoxelWorldIndex::default());
         world.insert_resource(crate::subvoxel_render::SubvoxelRenderBuffer::default());
         world.insert_resource(crate::physics_world::SubvoxelColliderCache::default());
@@ -879,6 +879,42 @@ impl EcsWorld {
                     )
                 })
         };
+        {
+            let subvoxel_instances: Vec<(
+                [i32; 3],
+                u32,
+                crate::subvoxel_pool::SubvoxelShapeId,
+                u8,
+            )> = self
+                .world
+                .query::<(
+                    &VoxelPosition,
+                    &VoxelBlockId,
+                    &crate::subvoxel_render::SubvoxelInstanceState,
+                )>()
+                .iter(&self.world)
+                .map(|(pos, block_id, state)| (pos.0, block_id.0, state.shape_id, state.rotation_yaw))
+                .collect();
+            self.world.resource_scope(
+                |world, mut cache: Mut<crate::physics_world::SubvoxelColliderCache>| {
+                    world.resource_scope(
+                        |world, pool: Mut<crate::subvoxel_pool::SubvoxelShapePool>| {
+                            let mut physics_world = world.resource_mut::<PhysicsWorld>();
+                            cache.sync_from_subvoxels(
+                                &mut physics_world,
+                                &pool,
+                                assets,
+                                &subvoxel_instances,
+                                camera_chunk,
+                                4,
+                                crate::config::SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT
+                                    as usize,
+                            );
+                        },
+                    );
+                },
+            );
+        }
 
         {
             let _sync_zone = vox_tracy::zone_span("ecs_stateful_sync");
@@ -928,7 +964,56 @@ impl EcsWorld {
                                 new_block_id,
                                 assets.block_prefabs(new_block_id),
                             );
+                            if (def.flags & crate::voxel_types::BLOCK_DEFINITION_FLAG_SUBVOXEL) != 0
+                            {
+                                let block_name = assets
+                                    .block_names
+                                    .get(new_block_id as usize)
+                                    .map(String::as_str)
+                                    .unwrap_or(
+                                        crate::subvoxel_render::SUBVOXEL_GENERATOR_FILAMENT_PLANT,
+                                    );
+                                let mut entity_mut = self.world.entity_mut(entity);
+                                entity_mut.insert(
+                                    crate::subvoxel_render::SubvoxelInstanceState::default(),
+                                );
+                                if !entity_mut.contains::<crate::subvoxel_render::SubvoxelRecipe>() {
+                                    entity_mut.insert(
+                                        crate::subvoxel_render::default_subvoxel_recipe_for_voxel(
+                                            world_voxel,
+                                            block_name,
+                                        ),
+                                    );
+                                }
+                            }
                             mob_chunk_index.track(&self.world, entity);
+                        } else if new_block_id != 0
+                            && assets.block_is_subvoxel(new_block_id)
+                        {
+                            let chunk = chunk_coordinate_from_world([
+                                world_voxel[0] as f32,
+                                world_voxel[1] as f32,
+                                world_voxel[2] as f32,
+                            ]);
+                            let tick = self.world.resource::<SimulationClock>().tick;
+                            let block_name = assets
+                                .block_names
+                                .get(new_block_id as usize)
+                                .map(String::as_str)
+                                .unwrap_or(
+                                    crate::subvoxel_render::SUBVOXEL_GENERATOR_FILAMENT_PLANT,
+                                );
+                            self.world.spawn((
+                                VoxelPosition(world_voxel),
+                                VoxelChunk(chunk),
+                                VoxelBlockId(new_block_id),
+                                LastSimulatedTick(tick),
+                                crate::subvoxel_render::default_subvoxel_recipe_for_voxel(
+                                    world_voxel,
+                                    block_name,
+                                ),
+                                crate::subvoxel_render::SubvoxelInstanceState::default(),
+                            ));
                         }
                         let msg_name = if new_block_id == 0 {
                             vox_mod_abi::MESSAGE_BLOCK_BROKEN
@@ -1281,16 +1366,50 @@ impl EcsWorld {
             .get_resource::<BlockTagLookup>()
             .map(|lookup| Arc::clone(&lookup.0))
             .unwrap_or_default();
+        let target = {
+            let subvoxel_index = self
+                .world
+                .resource::<crate::subvoxel_render::SubvoxelWorldIndex>();
+            if subvoxel_index.is_empty() {
+                voxel_engine.raycast(
+                    pose.position.to_array(),
+                    pose.direction.to_array(),
+                    crate::gameplay::GAMEPLAY_REACH_DISTANCE,
+                )
+            } else {
+                let pool = self
+                    .world
+                    .resource::<crate::subvoxel_pool::SubvoxelShapePool>();
+                voxel_engine.raycast_with_subvoxels(
+                    pose.position.to_array(),
+                    pose.direction.to_array(),
+                    crate::gameplay::GAMEPLAY_REACH_DISTANCE,
+                    |pos, _block_id| {
+                        let entity = subvoxel_index.get(pos)?;
+                        let state = self
+                            .world
+                            .get::<crate::subvoxel_render::SubvoxelInstanceState>(entity)?;
+                        let grid = pool.get_grid(state.shape_id)?;
+                        Some((
+                            grid,
+                            state.rotation_yaw,
+                            crate::voxel_types::SubvoxelCollisionMode::Exact,
+                        ))
+                    },
+                )
+            }
+        };
         let mut gameplay_state = self.world.resource_mut::<GameplayState>();
-        gameplay_state.manager.update_target_with_conditions(
-            voxel_engine,
-            voxel_gpu,
-            frame_index,
-            pose.position.to_array(),
-            pose.direction.to_array(),
-            &conditions,
-            &block_tags,
-        );
+        gameplay_state
+            .manager
+            .update_target_with_conditions_and_subvoxels(
+                voxel_engine,
+                voxel_gpu,
+                frame_index,
+                target,
+                &conditions,
+                &block_tags,
+            );
     }
 
     pub fn resize_camera(&mut self, width: u32, height: u32, config: &Config) {
