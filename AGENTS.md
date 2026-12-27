@@ -77,7 +77,7 @@ Os papéis **modelo forte** e **modelo rápido** são definidos no arquivo espec
   - `vox launcher`: compila tudo e abre o launcher (perfis, configurações e mods). Publica também `bin/vox-debug.exe`, a build de debug (compilada com a feature `tracy`) que o perfil pode escolher; com `--release`, `vox.exe` sai otimizado e `vox-debug.exe` continua de debug.
   - `vox perf -OutputName <nome> [-BuildProfile dev|release] [-DisableValidation]`: captura headless (`run_perf_capture.ps1`); depois, `python .agents/skills/vox-performance-analysis/scripts/extract_tracy_data.py "<TRACE_PATH>"`.
   - `vox test [--tracy] [filtro ou opções do cargo test]`: `cargo test --workspace`.
-  - `vox journal list|text|timeline|state <pasta> [filtros]`: converte para texto uma gravação feita com `vox run --journal` (guia: `docs/obsidian/journal-de-estado.md`).
+  - `vox journal list|text|timeline|state <pasta> [filtros]`: converte para texto uma gravação feita com `vox run --journal`; `separate <pasta>` cria um arquivo por sujeito se o jogo não fechou normalmente (guia: `docs/obsidian/journal-de-estado.md`).
   - `vox clean [--days <n>] [--all] [--yes]`: mostra o que sairia da `target` (versões antigas dos crates do Vox e caches incrementais sem uso há 7 dias) e pergunta antes de apagar. `--yes` só com autorização do Ruan.
   - `run`, `tracy` e `build` aceitam `--release` e `--shader-debug` (ou `VOX_SHADER_DEBUG=1`).
 - **Espaço em disco**: preferir `vox test <filtro>` a `cargo test -p <crate>`; `-p` muda as features das dependências e duplica artefatos na `target`.

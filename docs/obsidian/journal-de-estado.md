@@ -52,10 +52,10 @@ O jogo fica bem mais lento e a gravação cresce rápido. Medido em uma RTX 3050
 
 | | Quadro mediano | p95 | Maior travada | Gravação |
 | --- | --- | --- | --- | --- |
-| Sem `--journal` | 3,4 a 3,6 ms | 6,8 ms | 25 ms | — |
-| Com `--journal` | 25 ms | 142 ms | 8,5 s | 68 MiB, 12 mil arquivos |
+| Sem `--journal` | 4,1 ms | 7,8 ms | 35 ms | — |
+| Com `--journal` | 32 ms | 42 ms | 87 ms | 233 MiB, 12,9 mil arquivos |
 
-As travadas de segundos acontecem ao abrir o mundo e em teleportes, quando milhares de chunks entram de uma vez e a fila do gravador enche. O replay segue o relógio, então durante uma travada os eventos se acumulam e chegam juntos no quadro seguinte: deixe alguns segundos de `Wait` depois de abrir e de cada teleporte. Para diminuir o custo:
+Ao fechar, separar essa gravação por sujeito levou 15,6 s com uma thread; a versão atual usa até 8 e ainda não foi medida no Windows. O replay segue o relógio: deixe alguns segundos de `Wait` depois de abrir e de cada teleporte, para o mundo carregar. Para diminuir o custo:
 
 - `--journal-vram-mib 0` quando a dúvida não envolver a placa de vídeo;
 - um replay curto;

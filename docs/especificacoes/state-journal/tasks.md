@@ -7,7 +7,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Responsável**: Claude
 - **Branch**: `claude/project-thread-w6ssc8`
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: `JRN-13`: captura Tracy no PC com `--journal`
+- **Próximo passo**: cronometrar no PC a separação paralela ao fechar (`vox-journal separate`)
 - **Bloqueios e achados**:
   - Replay padrão com `--journal` no PC (dev, RTX 3050; capturas em `C:\vox-agua\bin\debug\0.1.154\tracy/`, `journal_antes`, `journal_depois` e `journal_desligado`): maior quadro de 9386 para 87 ms, p99 de 8415 para 53 ms, mediana de 61 para 32 ms; sem o journal, 35, 10 e 4 ms. Maior espera na fila: 42 ms. `untracked_frees = 0`. O replay completou 894 quadros, contra 71 antes, e por isso gravou mais (243 MB contra 65 MB).
   - Separar 12,9 mil arquivos ao fechar levou 15,6 s com uma thread; a separação passou a usar até 8.
@@ -86,7 +86,7 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 5 — Travadas do gravador (`BLK-81`)
 
-- [ ] **JRN-13 — Gravar por tipo e separar por sujeito ao fechar**
+- [x] **JRN-13 — Gravar por tipo e separar por sujeito ao fechar**
   - **Depende de**: `JRN-12`
   - **Escopo**: `writer.rs`, `separate.rs`, `reader.rs`, `report.rs`, comando `vox journal separate`, zonas Tracy do gravador.
   - **Validação**: `cargo test -p vox-journal`; no PC, replay padrão com `--journal` e captura Tracy, comparando a maior travada com os 8,5 s anteriores.
