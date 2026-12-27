@@ -9,6 +9,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 - **Atualizado em**: 2026-12-27
 - **Próximo passo**: `JRN-13`: captura Tracy no PC com `--journal`
 - **Bloqueios e achados**:
+  - Replay padrão com `--journal` no PC (dev, RTX 3050; capturas em `C:\vox-agua\bin\debug\0.1.154\tracy/`, `journal_antes`, `journal_depois` e `journal_desligado`): maior quadro de 9386 para 87 ms, p99 de 8415 para 53 ms, mediana de 61 para 32 ms; sem o journal, 35, 10 e 4 ms. Maior espera na fila: 42 ms. `untracked_frees = 0`. O replay completou 894 quadros, contra 71 antes, e por isso gravou mais (243 MB contra 65 MB).
+  - Separar 12,9 mil arquivos ao fechar levou 15,6 s com uma thread; a separação passou a usar até 8.
   - Causa das travadas (`BLK-81`): no PC, criar 12 mil arquivos leva 3,6 a 4,3 s e acrescentar neles 2,5 a 2,7 s por gravação; o mesmo volume (68 MiB) em um arquivo só leva 0,1 s. A codificação passa de 1,5 GB/s (medida na nuvem) e não é o gargalo das travadas.
   - Custo (replay padrão, dev, RTX 3050, capturas em `bin/debug/0.1.127/tracy/`): mediana de 3,4–3,6 ms sem o journal e 25,3 ms com ele, com travadas de até 8,5 s (`BLK-81`). Sem `--journal`, nenhuma zona `journal_*` aparece. Não houve captura da `main` anterior para comparar.
   - Conferido no PC (RTX 3050): 0 VUIDs com `--journal --validation --full-teardown`; a quebra na beira do lago aparece como entrada, pedido, bloco, água e VRAM.
