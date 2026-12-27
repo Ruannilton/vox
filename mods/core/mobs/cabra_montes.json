@@ -3,7 +3,8 @@
   "rig": "core:cabra_montes",
   "tags": [
     "prey",
-    "herbivore"
+    "herbivore",
+    "rival"
   ],
   "half_extents": [
     0.4,

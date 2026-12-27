@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "core:domestic_company",
+  "fn_name": "domestic_company_system",
+  "stage": "post_fixed",
+  "include_entity_id": true,
+  "query": [
+    {
+      "component": "vox:transform",
+      "access": "read",
+      "binding": "transform"
+    },
+    {
+      "component": "vox:mob_species_id",
+      "access": "with"
+    }
+  ],
+  "message_read": "vox:random_mob_tick",
+  "event_filters": [
+    {
+      "kind": "mob_tag",
+      "values": [
+        "domestic"
+      ]
+    }
+  ],
+  "target_language": "rust"
+}

@@ -129,11 +129,11 @@ def write_grazers() -> None:
     for name, coat in (("ovelha", "#EFE6D4"), ("ovelha_escura", "#6B5747")):
         write_species(quadruped(name, 1.0, colors(coat, "#D8CBB4", "#4C4038", "#4C4038"), (0.46, 0.44, 0.82), 0.36, 0.14, wool=True), ["prey", "domestic", "herbivore", "fertilizer"], (0.42, 0.5),
             {**walker(1.8, 4.2), "vox:mob_fear": fear(FEARS_MOBS, ["predator"], 7.0, 13.0), "vox:mob_diet": grazing(), "vox:mob_herd": herd(12, 0.7, "domestic"), "vox:mob_needs": needs(NIGHT_SLEEP)}, [spawn([PRADO, LAVANDA, POMAR], (2, 5) if name == "ovelha" else (1, 1), 9 if name == "ovelha" else 3, 9)], coat)
-    write_species(quadruped("veado", 1.15, colors("#A9774A", "#EBDCC2", "#A9774A", "#7E5836", horn="#D9C6A0"), (0.36, 0.42, 0.92), 0.62, 0.36, (0.07, 0.16), horns="branched"), ["prey", "herbivore", "seed_carrier"], (0.4, 0.72),
+    write_species(quadruped("veado", 1.15, colors("#A9774A", "#EBDCC2", "#A9774A", "#7E5836", horn="#D9C6A0"), (0.36, 0.42, 0.92), 0.62, 0.36, (0.07, 0.16), horns="branched"), ["prey", "herbivore", "seed_carrier", "rival", "large_herbivore"], (0.4, 0.72),
         {**walker(2.6, 6.8, 20), "vox:mob_fear": timid, "vox:mob_diet": grazing(), "vox:mob_herd": herd(16, 0.6), "vox:mob_needs": needs(NIGHT_SLEEP)}, [spawn([ANTIGO, BETULAS, CEREJEIRAS, OUTONAL, FADAS], (2, 4), 9, 8)], "#A9774A")
-    write_species(quadruped("cabra_montes", 1.0, colors("#D9D2C2", "#F2EDE2", "#CFC6B2", "#8C8272", horn="#6E6252"), (0.38, 0.44, 0.78), 0.46, 0.22, horns="curved"), ["prey", "herbivore"], (0.4, 0.58),
+    write_species(quadruped("cabra_montes", 1.0, colors("#D9D2C2", "#F2EDE2", "#CFC6B2", "#8C8272", horn="#6E6252"), (0.38, 0.44, 0.78), 0.46, 0.22, horns="curved"), ["prey", "herbivore", "rival"], (0.4, 0.58),
         {**walker(2.4, 6.0, 18, 2, 6), "vox:mob_fear": timid, "vox:mob_diet": grazing("core:pedra_musgosa"), "vox:mob_herd": herd(14, 0.55), "vox:mob_needs": needs(NIGHT_SLEEP)}, [spawn([SERRA, VALE], (2, 5), 12, 9)], "#D9D2C2")
-    write_species(quadruped("alce", 1.55, colors("#5E452F", "#8A6B4B", "#5E452F", "#3F2E20", horn="#C9B48E"), (0.44, 0.5, 0.96), 0.66, 0.22, horns="broad"), ["prey", "herbivore", "seed_carrier"], (0.45, 1.0),
+    write_species(quadruped("alce", 1.55, colors("#5E452F", "#8A6B4B", "#5E452F", "#3F2E20", horn="#C9B48E"), (0.44, 0.5, 0.96), 0.66, 0.22, horns="broad"), ["prey", "herbivore", "seed_carrier", "large_herbivore"], (0.45, 1.0),
         {**walker(2.0, 5.6, 16), "vox:mob_fear": fear(FEARS_MOBS, ["predator"], 5.0, 11.0), "vox:mob_diet": grazing(), "vox:mob_needs": needs(NIGHT_SLEEP)}, [spawn([PINHAL, OUTONAL, PANTANO, VALE], (1, 2), 5, 4)], "#5E452F", litter=(1, 1), area_limit=4)
     write_species(quadruped("antilope", 1.05, colors("#C98F55", "#F0E0C4", "#B87B45", "#8E5E34", horn="#3E3128"), (0.34, 0.4, 0.84), 0.62, 0.32, horns="straight"), ["prey", "herbivore", "seed_carrier"], (0.38, 0.68),
         {**walker(2.8, 7.4, 24), "vox:mob_fear": timid, "vox:mob_diet": grazing(), "vox:mob_herd": herd(18, 0.7), "vox:mob_needs": needs(NIGHT_SLEEP)}, [spawn([SAVANA, DESERTO], (3, 6), 12, 12)], "#C98F55")
@@ -167,12 +167,12 @@ def write_predators() -> None:
 
 def write_insects() -> None:
     pollinators = [PRADO, POMAR, LAVANDA, BETULAS, CEREJEIRAS, FADAS, ANTIGO, DESERTO, SAVANA]
-    write_species(insect("abelha", 0.42, colors("#E3A82F", "#3B2B20", "#3B2B20", "#EAF2F4", wing="#DCE8EE"), (0.55, 0.4)), ["pollinator", "aerial", "small"], (0.12, 0.12),
+    write_species(insect("abelha", 0.42, colors("#E3A82F", "#3B2B20", "#3B2B20", "#EAF2F4", wing="#DCE8EE"), (0.55, 0.4)), ["pollinator", "aerial", "small", "hive_defender"], (0.12, 0.12),
         {**flyer(2.6, 4.2, (0.8, 4.0), HOVERS, 0.0), "vox:mob_needs": needs(NIGHT_SLEEP, False), **HOME}, [spawn(pollinators, (2, 4), 14, 10, time_of_day=DAY_HOURS)], "#E3A82F", minutes=(4, 60), litter=(1, 3), area_limit=10)
     for name, wing, limb, biomes in (("borboleta", "#E9A23B", "#4A3226", pollinators), ("borboleta_azul", "#6E8FCB", "#33456F", [ANTIGO, FADAS, LAVANDA, BETULAS]), ("borboleta_rosa", "#E3A0B4", "#A8627B", [CEREJEIRAS, FADAS, POMAR])):
         write_species(insect(name, 0.42, colors("#3E3028", "#5A4636", "#3E3028", limb, wing=wing), (0.95, 0.9)), ["pollinator", "aerial", "small"], (0.14, 0.12),
             {**flyer(1.8, 3.2, (0.8, 5.0), HOVERS, 0.2), "vox:mob_fear": fear(FEARS_PLAYER, [], 1.6, 4.0), "vox:mob_needs": needs(NIGHT_SLEEP, False)}, [spawn(biomes, (1, 3), 10, 8, time_of_day=DAY_HOURS)], wing, minutes=(4, 45), litter=(1, 2), area_limit=8)
-    write_species(insect("vagalume", 0.26, colors("#3A3428", "#4C4433", "#7E3F2E", "#5A5340", wing="#6E664E", glow="#F4F48C"), (0.6, 0.5), glow=True), ["aerial", "small", "nocturnal", "luminous"], (0.08, 0.08),
+    write_species(insect("vagalume", 0.26, colors("#3A3428", "#4C4433", "#7E3F2E", "#5A5340", wing="#6E664E", glow="#F4F48C"), (0.6, 0.5), glow=True), ["aerial", "small", "nocturnal", "luminous", "firefly"], (0.08, 0.08),
         {**flyer(1.2, 2.4, (0.6, 4.0), HOVERS, 0.1), "vox:mob_needs": needs(DAY_SLEEP, False)}, [spawn([ANTIGO, PANTANO, FADAS, CEREJEIRAS, PRADO, POMAR, COGUMELOS], (3, 6), 16, 14, time_of_day=NIGHT_HOURS)], "#F4F48C", minutes=(3, 30), litter=(1, 3), area_limit=12,
         particles=[{"effect": "vagalume", "rate": 1.6, "offset": [0, 0, 0], "area": [0.1, 0.1, 0.1]}])
     write_species(insect("libelula", 0.5, colors("#3F8E86", "#2F6E72", "#2F6E72", "#CFE8E4", wing="#CFE8E4"), (0.9, 0.3), slender=True), ["aerial", "small"], (0.12, 0.1),
