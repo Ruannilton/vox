@@ -31,6 +31,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "praia_das_conchas"
       ],

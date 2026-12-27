@@ -133,9 +133,9 @@ class Checker:
                 self.expect_block(soil, owner)
             self.expect_soil_in_biomes(plant, owner)
 
-    def expect_soil_in_biomes(self, plant: dict, owner: str) -> None:
-        soils = plant.get("soil", [])
-        for biome_name in plant.get("biomes", []) if soils else []:
+    def expect_soil_in_biomes(self, rule: dict, owner: str) -> None:
+        soils = rule.get("soil", [])
+        for biome_name in rule.get("biomes", []) if soils else []:
             surface = local(self.biomes.get(local(biome_name), {}).get("surface_block", "air"))
             surface_tags = self.blocks.get(surface, {}).get("tags", [])
             accepted = any(soil[1:] in surface_tags if soil.startswith("#") else local(soil) == surface for soil in soils)
@@ -151,6 +151,8 @@ class Checker:
                     self.expect(clip in clips, f"{owner}: animacao '{clip}' nao existe no modelo")
             for rule in mob.get("spawn", []):
                 self.expect_biomes(rule.get("biomes", []), owner)
+                if rule.get("layer") not in ("cave", "water"):
+                    self.expect_soil_in_biomes(rule, owner)
                 for soil in rule.get("soil", []):
                     self.expect_block(soil, owner)
             self.check_particles(mob, owner)

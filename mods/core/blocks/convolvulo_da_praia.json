@@ -3,9 +3,6 @@
   "mesh": "meshes/rasteira.json",
   "texture": "plants/convolvulo_da_praia",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true,
   "cast_shadows": false,
   "tags": [

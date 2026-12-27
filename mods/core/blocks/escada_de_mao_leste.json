@@ -3,8 +3,5 @@
   "mesh": "meshes/escada_de_mao_leste.json",
   "texture": "escada_de_mao",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true
 }

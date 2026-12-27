@@ -33,6 +33,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "prado_florido",
         "colinas_do_pomar",

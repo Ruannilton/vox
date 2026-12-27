@@ -7,9 +7,6 @@
     "bottom": "pote_de_vagalumes"
   },
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "emission": [
     0.55,
     0.6,

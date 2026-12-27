@@ -66,7 +66,8 @@ class BlockSet:
         self.add(name, "builtin:cube", texture, **fields)
 
     def shaped(self, name: str, mesh: str, texture, blocking: bool = True, **fields) -> None:
-        self.add(name, f"meshes/{mesh}.json", texture, solid=False, physics={"blocking": blocking}, **fields)
+        physics = {"physics": {"blocking": True}} if blocking else {}
+        self.add(name, f"meshes/{mesh}.json", texture, solid=False, **physics, **fields)
 
     def cross(self, name: str, texture: str, **fields) -> None:
         self.add(name, "builtin:cross", texture, transparent=True, solid=False, cast_shadows=False, **fields)

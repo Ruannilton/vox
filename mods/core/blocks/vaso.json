@@ -7,9 +7,6 @@
     "bottom": "terra_de_vaso"
   },
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true,
   "tags": [
     "nectar"

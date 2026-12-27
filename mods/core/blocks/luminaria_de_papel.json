@@ -3,9 +3,6 @@
   "mesh": "meshes/luminaria.json",
   "texture": "luminaria_de_papel",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "emission": [
     0.95,
     0.7,

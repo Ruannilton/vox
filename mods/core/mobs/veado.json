@@ -35,6 +35,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "bosque_antigo",
         "bosque_de_betulas",

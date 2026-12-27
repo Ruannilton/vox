@@ -33,6 +33,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "bosque_antigo",
         "clareira_das_fadas"

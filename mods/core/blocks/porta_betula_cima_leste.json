@@ -3,9 +3,6 @@
   "mesh": "meshes/porta_leste.json",
   "texture": "porta_betula_cima",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "tags": [
     "flammable"
   ]

@@ -53,7 +53,13 @@
       },
       "weight": 3,
       "max_per_area": 2,
-      "area_radius": 96
+      "area_radius": 96,
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ]
     }
   ],
   "components": {

@@ -31,6 +31,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "vale_nevado",
         "geleira_azul"

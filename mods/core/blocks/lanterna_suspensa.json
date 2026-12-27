@@ -7,9 +7,6 @@
     "bottom": "ferro_escuro"
   },
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "emission": [
     1.0,
     0.7,

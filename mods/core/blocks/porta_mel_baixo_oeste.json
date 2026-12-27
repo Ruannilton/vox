@@ -3,9 +3,6 @@
   "mesh": "meshes/porta_oeste.json",
   "texture": "porta_mel_baixo",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "tags": [
     "flammable"
   ]

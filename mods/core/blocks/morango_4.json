@@ -3,9 +3,6 @@
   "mesh": "meshes/cultivo.json",
   "texture": "plants/morango_4",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true,
   "cast_shadows": false,
   "tags": [

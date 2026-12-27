@@ -3,9 +3,6 @@
   "mesh": "meshes/portao_x.json",
   "texture": "tabuas_nogueira",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "tags": [
     "flammable"
   ]

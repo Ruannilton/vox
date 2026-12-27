@@ -31,6 +31,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "bosque_antigo",
         "pantano_dos_salgueiros",

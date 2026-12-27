@@ -33,6 +33,7 @@ use crate::model::{ModProject, StaticStructureAsset};
 
 pub const SIM_WASM_GENERATE_FUEL: u64 = 5_000_000;
 pub const SIM_WASM_ECS_FUEL: u64 = 1_000_000;
+const SIMULATED_TIME_OF_DAY: f32 = 0.5;
 pub const SIM_MAX_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 pub const SIM_MAX_EMITTED_VOXELS: usize = 32_768;
 pub const SIM_MAX_EVENT_MUTATIONS: usize = 4_096;
@@ -1254,6 +1255,10 @@ fn register_sim_ecs_host_functions(
         },
     )?;
 
+    linker.func_wrap("engine", "voxel_get_provenance", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32| -> u32 { vox_mod_abi::VOXEL_PROVENANCE_NATURAL })?;
+    linker.func_wrap("engine", "world_time_of_day", |_c: Caller<'_, SimEcsHostState>| -> f32 { SIMULATED_TIME_OF_DAY })?;
+    linker.func_wrap("engine", "world_fluid_get", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _out: u32| -> u32 { 0 })?;
+    linker.func_wrap("engine", "world_fluid_add_mass", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _fid: u32, _dm: i32| -> i32 { 0 })?;
     linker.func_wrap("engine", "voxel_block_has_tag", |_c: Caller<'_, SimEcsHostState>, _b: u32, _t: u64| -> u32 { 0 })?;
     linker.func_wrap("engine", "voxel_find_nearest_with_tag", |_c: Caller<'_, SimEcsHostState>, _x: i32, _y: i32, _z: i32, _rx: i32, _ry: i32, _t: u64, _ch: i32, _out: u32| -> u32 { 0 })?;
     linker.func_wrap("engine", "voxel_count_with_tag_in_box", |_c: Caller<'_, SimEcsHostState>, _ax: i32, _ay: i32, _az: i32, _bx: i32, _by: i32, _bz: i32, _t: u64| -> u32 { 0 })?;

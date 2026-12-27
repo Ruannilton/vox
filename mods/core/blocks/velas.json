@@ -3,9 +3,6 @@
   "mesh": "meshes/velas.json",
   "texture": "vela",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "emission": [
     0.7,
     0.45,

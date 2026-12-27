@@ -3,9 +3,6 @@
   "mesh": "meshes/porta_sul.json",
   "texture": "porta_cerejeira_baixo",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "tags": [
     "flammable"
   ]

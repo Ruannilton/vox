@@ -58,8 +58,15 @@ def herd(radius: float, cohesion: float, companion: str | None = None) -> dict:
     return content | ({"companion_mob_tag_hash": companion} if companion else {})
 
 
+WALKABLE_GROUND = ["#soil", "#sand", "snow", "ice"]
+
+
 def spawn(biomes: list[str], group: tuple[int, int], weight: int, maximum: int, **rules) -> dict:
     return {"biomes": biomes, "group": {"min": group[0], "max": group[1]}, "weight": weight, "max_per_area": maximum, "area_radius": 96, **rules}
+
+
+def grounded(rule: dict) -> dict:
+    return rule if "soil" in rule or rule.get("layer") == "water" else {"soil": WALKABLE_GROUND, **rule}
 
 
 def resident(soil: list[str], group: tuple[int, int], weight: int, maximum: int, **rules) -> dict:
@@ -77,7 +84,7 @@ def write_species(rig: Rig, tags: list[str], extents: tuple[float, float], compo
         "name": rig.name, "rig": f"core:{rig.name}", "tags": tags, "half_extents": half_extents, "base_color_hex": color,
         "hunger_decay_per_second": 0.0016, "animation_map": animations,
         "lifecycle": {"baby_scale": 0.5, "adult_after_seconds": minutes[0] * 60, "max_age_seconds": minutes[1] * 60},
-        "spawn": spawns, "components": components, **fields,
+        "spawn": [grounded(rule) for rule in spawns] if "vox:mob_ground_locomotion" in components else spawns, "components": components, **fields,
     }
     if litter:
         content["reproduction"] = {
@@ -234,12 +241,13 @@ def update_existing_mobs() -> None:
     fox = read_json("mobs/raposa.json")
     fox["tags"] = ["predator"]
     fox["spawn"][0]["biomes"] = [PRADO, ANTIGO, OUTONAL, BETULAS, LAVANDA, SAVANA]
-    fox["spawn"][0].pop("soil", None)
+    fox["spawn"][0]["soil"] = WALKABLE_GROUND
     fox["components"]["vox:mob_predation"] |= {"prey_mob_tag_hashes": ["small_prey"]}
     fox["components"]["vox:mob_fear"] = fear(FEARS_PLAYER | FEARS_MOBS, ["guardian"], 4.0, 9.0)
     write_json("mobs/raposa.json", fox)
     frog = read_json("mobs/sapo.json")
     frog["spawn"][0]["biomes"] = [PANTANO, PRADO, ANTIGO, CEREJEIRAS, COGUMELOS]
+    frog["spawn"][0]["soil"] = WALKABLE_GROUND
     frog["spawn"][1]["biomes"] = [PANTANO, CEREJEIRAS]
     write_json("mobs/sapo.json", frog)
     minnow = read_json("mobs/peixe_prateado.json")

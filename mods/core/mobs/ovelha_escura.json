@@ -34,6 +34,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "prado_florido",
         "charneca_de_lavanda",

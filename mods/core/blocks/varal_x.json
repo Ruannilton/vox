@@ -3,8 +3,5 @@
   "mesh": "meshes/varal_x.json",
   "texture": "varal",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true
 }

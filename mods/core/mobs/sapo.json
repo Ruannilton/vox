@@ -40,7 +40,13 @@
       },
       "weight": 10,
       "max_per_area": 8,
-      "area_radius": 64
+      "area_radius": 64,
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ]
     },
     {
       "layer": "water",

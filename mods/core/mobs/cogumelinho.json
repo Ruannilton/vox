@@ -33,6 +33,12 @@
   },
   "spawn": [
     {
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ],
       "biomes": [
         "floresta_de_cogumelos",
         "clareira_das_fadas"

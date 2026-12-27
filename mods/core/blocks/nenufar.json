@@ -3,9 +3,6 @@
   "mesh": "meshes/nenufar.json",
   "texture": "plants/nenufar",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "transparent": true,
   "cast_shadows": false,
   "tags": [

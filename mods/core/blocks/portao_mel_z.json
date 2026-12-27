@@ -3,9 +3,6 @@
   "mesh": "meshes/portao_z.json",
   "texture": "tabuas_mel",
   "solid": false,
-  "physics": {
-    "blocking": false
-  },
   "tags": [
     "flammable"
   ]
