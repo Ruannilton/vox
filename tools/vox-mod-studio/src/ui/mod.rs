@@ -1,5 +1,6 @@
 pub mod app_shell;
 mod app_shell_ecs;
+mod app_shell_mob_spawn;
 mod app_shell_vegetation;
 mod app_shell_wfc;
 pub mod biomes_tab;
@@ -12,6 +13,7 @@ pub mod event_bindings;
 mod folder_list;
 pub mod graphs_tab;
 pub mod manifest_tab;
+mod mob_spawn_form;
 pub mod mobs_tab;
 pub mod scripts_tab;
 pub mod structures_tab;

@@ -1,6 +1,6 @@
 [package]
 name = "vulkan-engine"
-version = "0.1.173"
+version = "0.1.174"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -26,4 +26,6 @@ vox-vpack.workspace = true
 winit.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_SystemInformation"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_System_SystemInformation",
+] }
