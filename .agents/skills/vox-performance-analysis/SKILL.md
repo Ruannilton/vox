@@ -21,7 +21,7 @@ Workflow reproduzível para compilar, capturar via Tracy headless com a configur
   2. `look_around` (`5.0–10.0 s`): rotação completa de câmera (~360° yaw + varredura vertical).
   3. `walk_sprint` (`10.0–16.5 s`): corrida com `W` + `LEFT_SHIFT`, movimento diagonal `W` + `D` e pulo (`SPACE`).
   4. `block_edits` (`16.5–22.0 s`): teleporte para `[32, 56, 50]`, 12× `AddBlock` e 12× `RemoveBlock` + `Wait` para flush/relight.
-  5. `distant_teleport` (`22.0–30.0 s`): teleporte para `[2048, 96, 2048]` (fora do raio `unload`/`radius_coarse_unload`), pan de câmera, caminhada com `W` e `CloseRequested`.
+  5. `distant_teleport` (`22.0–30.0 s`): teleporte para `[2048, 160, 2048]` (fora do raio `unload`/`radius_coarse_unload`), pan de câmera, caminhada com `W` e `CloseRequested`.
 
 ## Passo 1 — Pré-requisitos e Verificação Rápida
 
