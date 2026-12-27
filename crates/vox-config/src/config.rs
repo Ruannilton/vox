@@ -26,6 +26,14 @@ pub const FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT: u32 = 65536;
 pub const FLUID_ACTIVE_BRICK_BUDGET_DEFAULT: u32 = 4096;
 pub const FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT: u32 = 8;
 
+pub const SUBVOXEL_MAX_SHAPES_DEFAULT: u32 = 4096;
+pub const SUBVOXEL_MAX_INSTANCES_DEFAULT: u32 = 32768;
+pub const SUBVOXEL_RENDER_RADIUS_DEFAULT: u32 = 6;
+pub const SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT: u32 = 4;
+
+const SUBVOXEL_SLOT_GPU_BYTES: u64 = 10_768;
+const SUBVOXEL_HASH_CAPACITY: u64 = 65_536;
+
 pub const AUTOSAVE_MINUTES_DEFAULT: u32 = 5;
 pub const AUTOSAVE_MINUTES_MAX: u32 = 60;
 
@@ -416,6 +424,10 @@ pub struct Config {
     pub fluid_micro_particle_capacity: u32,
     pub fluid_active_brick_budget_per_tick: u32,
     pub fluid_upload_chunks_per_frame: u32,
+    pub subvoxel_max_shapes: u32,
+    pub subvoxel_max_instances: u32,
+    pub subvoxel_render_radius: u32,
+    pub subvoxel_exact_collider_rebuild_budget: u32,
     pub autosave_minutes: u32,
 }
 
@@ -496,6 +508,10 @@ impl Default for Config {
             fluid_micro_particle_capacity: FLUID_MICRO_PARTICLE_CAPACITY_DEFAULT,
             fluid_active_brick_budget_per_tick: FLUID_ACTIVE_BRICK_BUDGET_DEFAULT,
             fluid_upload_chunks_per_frame: FLUID_UPLOAD_CHUNKS_PER_FRAME_DEFAULT,
+            subvoxel_max_shapes: SUBVOXEL_MAX_SHAPES_DEFAULT,
+            subvoxel_max_instances: SUBVOXEL_MAX_INSTANCES_DEFAULT,
+            subvoxel_render_radius: SUBVOXEL_RENDER_RADIUS_DEFAULT,
+            subvoxel_exact_collider_rebuild_budget: SUBVOXEL_EXACT_COLLIDER_REBUILD_BUDGET_DEFAULT,
             autosave_minutes: AUTOSAVE_MINUTES_DEFAULT,
         };
         configuration.requested_distances = configuration.current_distances();
@@ -1183,6 +1199,12 @@ pub(crate) fn parse_ini(text: &str, path: &str, configuration: &mut Config) -> R
                 &mut configuration.fluid_active_brick_budget_per_tick
             }
             "fluids.upload_chunks_per_frame" => &mut configuration.fluid_upload_chunks_per_frame,
+            "subvoxels.max_shapes" => &mut configuration.subvoxel_max_shapes,
+            "subvoxels.max_instances" => &mut configuration.subvoxel_max_instances,
+            "subvoxels.render_radius" => &mut configuration.subvoxel_render_radius,
+            "subvoxels.exact_collider_rebuild_budget" => {
+                &mut configuration.subvoxel_exact_collider_rebuild_budget
+            }
             "streaming.vision" => &mut configuration.radius_vision,
             "streaming.generation" => &mut configuration.radius_generation,
             "streaming.unload" => &mut configuration.radius_unload,
@@ -1431,6 +1453,30 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
             configuration.fluid_upload_chunks_per_frame
         )));
     }
+    if !(64..=32768).contains(&configuration.subvoxel_max_shapes) {
+        return Err(ConfigError::Invalid(format!(
+            "[subvoxels] max_shapes = {} fora do intervalo valido 64..32768",
+            configuration.subvoxel_max_shapes
+        )));
+    }
+    if !(256..=131072).contains(&configuration.subvoxel_max_instances) {
+        return Err(ConfigError::Invalid(format!(
+            "[subvoxels] max_instances = {} fora do intervalo valido 256..131072",
+            configuration.subvoxel_max_instances
+        )));
+    }
+    if !(1..=25).contains(&configuration.subvoxel_render_radius) {
+        return Err(ConfigError::Invalid(format!(
+            "[subvoxels] render_radius = {} fora do intervalo valido 1..25",
+            configuration.subvoxel_render_radius
+        )));
+    }
+    if !(1..=64).contains(&configuration.subvoxel_exact_collider_rebuild_budget) {
+        return Err(ConfigError::Invalid(format!(
+            "[subvoxels] exact_collider_rebuild_budget = {} fora do intervalo valido 1..64",
+            configuration.subvoxel_exact_collider_rebuild_budget
+        )));
+    }
 
     if !(RENDER_SCALE_PERCENT_MIN..=RENDER_SCALE_PERCENT_MAX)
         .contains(&configuration.render_scale_percent)
@@ -1585,6 +1631,14 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
     } else {
         0
     };
+    let subvoxel_pool_bytes = (configuration.subvoxel_max_shapes as u64) * SUBVOXEL_SLOT_GPU_BYTES;
+    let subvoxel_instances_and_queues_bytes = (configuration.frames_in_flight as u64)
+        * (configuration.subvoxel_max_instances as u64)
+        * 32
+        + (configuration.subvoxel_max_instances as u64) * 3 * 4;
+    let subvoxel_hash_bytes = SUBVOXEL_HASH_CAPACITY * 16;
+    let subvoxel_bytes = subvoxel_pool_bytes + subvoxel_instances_and_queues_bytes + subvoxel_hash_bytes;
+
     configuration.provisioned_device_bytes = scratch_bytes
         + full_pool_bytes
         + work_queue_bytes
@@ -1594,7 +1648,8 @@ pub(crate) fn derive_and_validate(configuration: &mut Config) -> Result<(), Conf
         + legacy_light_bytes
         + entity_light_bytes
         + surface_cache_bytes
-        + fluid_bytes;
+        + fluid_bytes
+        + subvoxel_bytes;
 
     Ok(())
 }
@@ -1611,6 +1666,7 @@ fn is_valid_ini_section(section: &str) -> bool {
             | "occlusion"
             | "assets"
             | "fluids"
+            | "subvoxels"
             | "save"
     )
 }

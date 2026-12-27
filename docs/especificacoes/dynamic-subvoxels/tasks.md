@@ -6,8 +6,8 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 - **Responsável**: Antigravity
 - **Branch**: antigravity/dynamic-subvoxels
-- **Atualizado em**: 2026-12-26 23:54
-- **Próximo passo**: SUBV-01 — Implementar SubvoxelGrid16 (SoA 1b+16b+4b) e helper de superfície 16³.
+- **Atualizado em**: 2026-12-27 00:00
+- **Próximo passo**: SUBV-04 — Implementar SubvoxelShapePool CPU com cache LRU, refcount e anti-ABA.
 - **Bloqueios e achados**: —
 
 ## Regras de Execução
@@ -20,20 +20,20 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Fase 1 — Contratos, Simulador Python e Flags de Conteúdo
 
-- [ ] **SUBV-01 — Implementar `SubvoxelGrid16` (SoA 1b+16b+4b) e helper de superfície `16³`**
+- [x] **SUBV-01 — Implementar `SubvoxelGrid16` (SoA 1b+16b+4b) e helper de superfície `16³`**
   - **Depende de**: —
   - **Escopo**:
     - Criar `crates/vox-engine/src/subvoxel_grid.rs` (exportar em `lib.rs`): `SubvoxelGridHeader` (`16 B`), `SubvoxelSlotGpu` (`10.768 B` com asserts de tamanho/alinhamento), layout x-contíguo `x | (z << 4) | (y << 8)`, getters/setters `set_voxel(x, y, z, rgb565, alpha4)`, `clear_voxel`, `rebuild_header()` (`coarse_mask [u32; 2]` `4³`, tight sub-AABB e flags `has_opaque`/`has_translucent`), `pack_rgb565_srgb`/`unpack_rgb565_linear` e `extract_surface_subvoxels_16(&[u32; 128])`.
     - Cobrir casos de borda com testes unitários: grade vazia, cheia, 1 subvoxel em cada canto, mistura opaco+translúcido e extração de superfície em xadrez 3D.
   - **Validação**: `vox test subvoxel_grid`.
 
-- [ ] **SUBV-02 — Criar simulador de referência `tools/sim/subvoxel_sim.py`**
+- [x] **SUBV-02 — Criar simulador de referência `tools/sim/subvoxel_sim.py`**
   - **Depende de**: `SUBV-01`
   - **Escopo**:
     - Criar `tools/sim/subvoxel_sim.py` simulando: empacotamento `SubvoxelSlotGpu`, DDA 2 níveis (`4³` coarse → `16³` fine, máx. 48 passos) comparado contra interseção brute-force em raios arbitrários (incluindo raios tangentes e câmera dentro do `[0, 1]³`), conversão RGB565 sRGB→linear, composição front-to-back de `alpha4` (`1..14`) limitada por `depth` opaco e extração de superfície `16³`.
   - **Validação**: `python tools/sim/subvoxel_sim.py`.
 
-- [ ] **SUBV-03 — Adicionar flags de bloco/física `SUBVOXEL` e seção `[subvoxels]` na config**
+- [x] **SUBV-03 — Adicionar flags de bloco/física `SUBVOXEL` e seção `[subvoxels]` na config**
   - **Depende de**: —
   - **Escopo**:
     - `crates/vox-vpack/src/types.rs` e `tools/vpack/vpack_format.odin`: adicionar `BLOCK_DEFINITION_FLAG_SUBVOXEL = 1 << 9`, `PHYSICS_FLAG_SUBVOXEL_EXACT = 1 << 4` e `PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB = 1 << 5` (mantendo `.vpack` v13 retrocompatível).

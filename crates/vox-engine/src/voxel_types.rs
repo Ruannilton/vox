@@ -60,8 +60,18 @@ pub const BLOCK_DEFINITION_FLAG_NO_NEIGHBOR_CULL: u32 = 1 << 4;
 pub const BLOCK_DEFINITION_FLAG_RENDER_INNER_FACES: u32 = 1 << 5;
 pub const BLOCK_DEFINITION_FLAG_CULL_SAME_BLOCK: u32 = 1 << 6;
 pub const BLOCK_DEFINITION_FLAG_TRANSLUCENT: u32 = 1 << 7;
-// bit 8 = HAS_ECS_ENTITY
+// bit 8 = HAS_ECS_ENTITY | bit 9 = SUBVOXEL
 pub const BLOCK_DEFINITION_FLAG_HAS_ECS_ENTITY: u32 = 1 << 8;
+pub const BLOCK_DEFINITION_FLAG_SUBVOXEL: u32 = 1 << 9;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubvoxelCollisionMode {
+    #[default]
+    None,
+    BoundingBox,
+    TightAabb,
+    Exact,
+}
 pub use vox_vpack::{
     BLOCK_BEHAVIOR_DEPLETED_KEEP_SAME, BLOCK_BEHAVIOR_FLAG_FUEL_CONSUMER,
     BLOCK_BEHAVIOR_FLAG_MODULATE_LIGHT, BlockBehaviorDefinition,

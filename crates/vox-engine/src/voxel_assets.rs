@@ -9,6 +9,7 @@ use vox_vpack::vegetation::{VegetationCatalog, VegetationRules};
 use vox_vpack::{
     CompiledNoiseGraphs, MAX_STRUCTURE_EXTENT_XZ, MAX_STRUCTURE_EXTENT_Y,
     PHYSICS_DEFAULT_RESTITUTION, PHYSICS_FLAG_BLOCKING, PHYSICS_FLAG_HITTABLE,
+    PHYSICS_FLAG_SUBVOXEL_EXACT, PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB,
     STRUCTURE_KEY_CAPACITY, STRUCTURE_KIND_PROCEDURAL, STRUCTURE_KIND_STATIC, STRUCTURE_KIND_WFC, VpackBlockRule,
     VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEntityPrefab, VpackMobRig,
     VpackMobSpecies, VpackMobTag, VpackStructureTag, VpackWorldTicker, decode_vpack,
@@ -16,10 +17,10 @@ use vox_vpack::{
 
 use crate::structure_wfc::{WfcArea, build_wfc_areas};
 use crate::voxel_types::{
-    BLOCK_DEFINITION_FLAG_NON_SOLID, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
+    BLOCK_DEFINITION_FLAG_NON_SOLID, BLOCK_DEFINITION_FLAG_SUBVOXEL, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer,
     BiomeStructureEntry, BlockBehaviorDefinition, BlockDefinition, HeavyTemplate,
     LightEmitterDefinition, MeshTemplate, PhysicsDefinition, SparseTemplateDescriptor,
-    StructureDefinition, StructurePaletteEntry, StructureParam, TemplateMeshlet, TextureMipChain,
+    StructureDefinition, StructurePaletteEntry, StructureParam, SubvoxelCollisionMode, TemplateMeshlet, TextureMipChain,
     VpackEcsWasmModule, VpackModInfo, VpackWasmModule, VpackWorldgenConfig, VpackWorldgenModule,
 };
 
@@ -427,9 +428,39 @@ impl VoxelAssets {
         ids
     }
 
+    pub fn block_is_subvoxel(&self, block_id: u32) -> bool {
+        if block_id == 0 {
+            return false;
+        }
+        self.registry
+            .get(block_id as usize)
+            .map(|definition| (definition.flags & BLOCK_DEFINITION_FLAG_SUBVOXEL) != 0)
+            .unwrap_or(false)
+    }
+
+    pub fn block_subvoxel_collision_mode(&self, block_id: u32) -> SubvoxelCollisionMode {
+        let Some(physics) = self.block_physics.get(block_id as usize) else {
+            return SubvoxelCollisionMode::None;
+        };
+        if (physics.flags & PHYSICS_FLAG_BLOCKING) == 0 {
+            return SubvoxelCollisionMode::None;
+        }
+        if (physics.flags & PHYSICS_FLAG_SUBVOXEL_EXACT) != 0 {
+            SubvoxelCollisionMode::Exact
+        } else if (physics.flags & PHYSICS_FLAG_SUBVOXEL_TIGHT_AABB) != 0 {
+            SubvoxelCollisionMode::TightAabb
+        } else {
+            SubvoxelCollisionMode::BoundingBox
+        }
+    }
+
     pub fn block_is_solid(&self, block_id: u32) -> bool {
         if block_id == 0 {
             return false;
+        }
+        if self.block_is_subvoxel(block_id) {
+            return self.block_subvoxel_collision_mode(block_id)
+                == SubvoxelCollisionMode::BoundingBox;
         }
         self.registry
             .get(block_id as usize)
