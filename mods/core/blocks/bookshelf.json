@@ -5,5 +5,8 @@
     "top": "oak_planks",
     "sides": "bookshelf",
     "bottom": "oak_planks"
-  }
+  },
+  "tags": [
+    "flammable"
+  ]
 }

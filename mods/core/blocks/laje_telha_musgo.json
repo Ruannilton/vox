@@ -1,0 +1,9 @@
+{
+  "name": "laje_telha_musgo",
+  "mesh": "meshes/laje.json",
+  "texture": "telha_musgo",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

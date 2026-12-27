@@ -6,5 +6,8 @@
   "cast_shadows": false,
   "biome_tint": {
     "kind": "foliage"
-  }
+  },
+  "tags": [
+    "leaves"
+  ]
 }

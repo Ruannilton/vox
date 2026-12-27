@@ -1,0 +1,104 @@
+{
+  "name": "pantano_dos_salgueiros",
+  "climate": {
+    "temperature": 0.2,
+    "humidity": 0.86
+  },
+  "base_height": 144.6,
+  "ideal_height": 0.13,
+  "height_weight": 1.3,
+  "surface_block": "lama_do_pantano",
+  "subsurface_block": "terra",
+  "deep_block": "terra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 1.6,
+      "frequency": 0.03,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.56,
+      "frequency": 0.09,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "torre_de_vigia_floresta",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "circulo_de_cogumelos_fadas",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cabana_de_pescador_pantano",
+      "chance_per_mille": 14,
+      "min_terrain_y": 128,
+      "max_terrain_y": 131
+    },
+    {
+      "structure": "labirinto_das_raizes",
+      "chance_per_mille": 160,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      0.78,
+      0.82,
+      0.6
+    ],
+    "foliage": [
+      0.8,
+      0.86,
+      0.6
+    ],
+    "water": [
+      0.85,
+      0.88,
+      0.64
+    ],
+    "sky": [
+      1.05,
+      1.02,
+      0.9
+    ],
+    "fog": {
+      "color": [
+        0.6,
+        0.68,
+        0.57
+      ],
+      "density": 0.024,
+      "base": 145,
+      "height": 9
+    }
+  },
+  "particles": [
+    {
+      "effect": "esporos",
+      "density": 0.3
+    },
+    {
+      "effect": "brilho_de_fada",
+      "density": 0.06,
+      "time_of_day": {
+        "from": 0.8,
+        "to": 0.22
+      }
+    }
+  ]
+}

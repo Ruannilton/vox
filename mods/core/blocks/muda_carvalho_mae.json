@@ -1,0 +1,57 @@
+{
+  "name": "muda_carvalho_mae",
+  "mesh": "builtin:cross",
+  "texture": "plants/muda_carvalho_mae",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "tags": [
+    "sapling"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "core:carvalho_mae",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 1800.0
+    },
+    {
+      "ticker": "vox:sapling_growth",
+      "structure": "core:carvalho_mae",
+      "replaceable_tag": "leaves",
+      "mean_interval_seconds": 5400.0,
+      "condition": {
+        "block_at_offset": [
+          0,
+          -1,
+          0
+        ],
+        "tag": "fertile_soil"
+      }
+    },
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:flor_murcha",
+      "mean_interval_seconds": 9000.0
+    }
+  ],
+  "placement_rules": {
+    "block_at_offset": [
+      0,
+      -1,
+      0
+    ],
+    "tag": "soil"
+  },
+  "support_rules": {
+    "condition": {
+      "block_at_offset": [
+        0,
+        -1,
+        0
+      ],
+      "tag": "soil"
+    },
+    "on_lost": "break"
+  }
+}

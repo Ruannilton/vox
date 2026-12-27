@@ -5,9 +5,14 @@
     "junco"
   ],
   "biomes": [
-    "planicies",
-    "planicies 2",
-    "deserto"
+    "prado_florido",
+    "bosque_antigo",
+    "deserto_florido",
+    "pantano_dos_salgueiros",
+    "savana_dourada",
+    "colinas_do_pomar",
+    "bosque_de_betulas",
+    "bosque_outonal"
   ],
   "density": 0.35,
   "soil": [

@@ -1,0 +1,21 @@
+{
+  "name": "cogumelo_luminoso",
+  "block": "cogumelo_luminoso",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "floresta_de_cogumelos",
+    "clareira_das_fadas",
+    "pantano_dos_salgueiros"
+  ],
+  "density": 0.05,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

@@ -5,5 +5,9 @@
     "top": "podzol_top",
     "sides": "podzol_side",
     "bottom": "dirt"
-  }
+  },
+  "tags": [
+    "fertile_soil",
+    "soil"
+  ]
 }

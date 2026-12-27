@@ -1,0 +1,110 @@
+{
+  "name": "floresta_de_cogumelos",
+  "climate": {
+    "temperature": -0.03,
+    "humidity": 0.83
+  },
+  "base_height": 128.0,
+  "ideal_height": 0.0,
+  "height_weight": 1.2,
+  "surface_block": "mycelium",
+  "subsurface_block": "terra_fertil",
+  "deep_block": "pedra",
+  "subsurface_depth": 8,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 2.4,
+      "frequency": 0.02,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.84,
+      "frequency": 0.06,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "casa_cogumelo_fadas",
+      "chance_per_mille": 6,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "circulo_de_cogumelos_fadas",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "torre_de_vigia_floresta",
+      "chance_per_mille": 5,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "vila_dos_gnomos",
+      "chance_per_mille": 240,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "labirinto_das_raizes",
+      "chance_per_mille": 120,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      0.82,
+      0.88,
+      0.98
+    ],
+    "foliage": [
+      0.84,
+      0.9,
+      0.98
+    ],
+    "water": [
+      0.92,
+      0.94,
+      1.06
+    ],
+    "sky": [
+      0.98,
+      0.96,
+      1.06
+    ],
+    "fog": {
+      "color": [
+        0.66,
+        0.63,
+        0.75
+      ],
+      "density": 0.018,
+      "base": 130,
+      "height": 10
+    }
+  },
+  "particles": [
+    {
+      "effect": "esporos",
+      "density": 0.55
+    },
+    {
+      "effect": "brilho_de_fada",
+      "density": 0.15,
+      "time_of_day": {
+        "from": 0.8,
+        "to": 0.22
+      }
+    }
+  ]
+}

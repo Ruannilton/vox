@@ -1,0 +1,83 @@
+{
+  "name": "labirinto_das_raizes_curva",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "musgo_denso",
+    "B": "terra_fertil",
+    "C": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CCCACCAC",
+      "CCCCCCCA",
+      "CCCCCACC",
+      "CCCAAAAA",
+      "CCAAAAAA",
+      "CCCAACCC",
+      "CCBAACAC",
+      "BCBAACCC"
+    ],
+    [
+      "CCCCCCCA",
+      "BCCCCBAA",
+      "CCCCCCCB",
+      "CAC.....",
+      "CAC.....",
+      "CCC..BCC",
+      "CAB..CCA",
+      "CCA..CCC"
+    ],
+    [
+      "CBCCCCBC",
+      "CCACBCAA",
+      "ABCCCBCC",
+      "BCB.....",
+      "CCC.....",
+      "CCC..BBA",
+      "CAC..BCC",
+      "CBB..CCC"
+    ],
+    [
+      "BCCACCCA",
+      "CCCCCCBA",
+      "CCCCBACA",
+      "CBC.....",
+      "CCA.....",
+      "CCC..CCA",
+      "CCC..ACC",
+      "CCB..CCC"
+    ],
+    [
+      "CACCCCAC",
+      "CCACBCCC",
+      "CBCCACCC",
+      "CCCCCBCC",
+      "CCCBCACC",
+      "CCCCCBCC",
+      "CCCCCCBC",
+      "CACCBCCC"
+    ],
+    [
+      "CCCCCCCC",
+      "CCCCACCC",
+      "CCCCCCCA",
+      "CCCCCCCC",
+      "CCCCACCC",
+      "CCCCBCCC",
+      "CBCCCCCC",
+      "CACCCCCC"
+    ]
+  ]
+}

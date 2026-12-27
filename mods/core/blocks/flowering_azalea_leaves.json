@@ -3,5 +3,9 @@
   "mesh": "builtin:cube",
   "texture": "flowering_azalea_leaves",
   "transparent": true,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "leaves",
+    "nectar"
+  ]
 }

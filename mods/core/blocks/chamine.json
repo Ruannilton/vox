@@ -1,0 +1,25 @@
+{
+  "name": "chamine",
+  "mesh": "meshes/pilar.json",
+  "texture": "lareira_lado",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "particles": [
+    {
+      "effect": "fumaca",
+      "rate": 0.8,
+      "offset": [
+        0,
+        0.6,
+        0
+      ],
+      "area": [
+        0.2,
+        0.1,
+        0.2
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "muro_creme_x",
+  "mesh": "meshes/muro_x.json",
+  "texture": "pedra_creme",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

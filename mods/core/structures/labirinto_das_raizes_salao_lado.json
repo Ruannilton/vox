@@ -1,0 +1,85 @@
+{
+  "name": "labirinto_das_raizes_salao_lado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barba_de_velho",
+    "B": "musgo_denso",
+    "C": "musgo_rasteiro",
+    "D": "terra_fertil",
+    "E": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "EEEBBEEE",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB"
+    ],
+    [
+      "EBE..EEE",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "......C.",
+      "........"
+    ],
+    [
+      "EBE..DDE",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "BED..EED",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "EEEDEEEE",
+      "......A.",
+      "........",
+      "........",
+      "........",
+      "........",
+      "......A.",
+      "........"
+    ],
+    [
+      "EBEEEBEE",
+      "EBEBEBEE",
+      "DEEEEEDE",
+      "EBEDBEEE",
+      "EEEEDEBE",
+      "BEEEEDEB",
+      "BEEEEEEE",
+      "EEEBEEED"
+    ]
+  ]
+}

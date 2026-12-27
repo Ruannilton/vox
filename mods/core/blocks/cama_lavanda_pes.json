@@ -1,0 +1,17 @@
+{
+  "name": "cama_lavanda_pes",
+  "mesh": "meshes/cama_pes.json",
+  "texture": {
+    "top": "tecido_lavanda",
+    "sides": "tabuas_mel",
+    "bottom": "tabuas_mel"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable",
+    "shelter"
+  ]
+}

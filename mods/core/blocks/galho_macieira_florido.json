@@ -1,0 +1,34 @@
+{
+  "name": "galho_macieira_florido",
+  "mesh": "builtin:cube",
+  "texture": "galho_macieira_florido",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves",
+    "nectar"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:galho_macieira_com_frutos",
+      "mean_interval_seconds": 900.0
+    }
+  ],
+  "particles": [
+    {
+      "effect": "petalas",
+      "rate": 0.04,
+      "offset": [
+        0,
+        -0.7,
+        0
+      ],
+      "area": [
+        0.9,
+        0.1,
+        0.9
+      ]
+    }
+  ]
+}

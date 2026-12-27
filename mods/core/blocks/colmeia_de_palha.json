@@ -1,0 +1,28 @@
+{
+  "name": "colmeia_de_palha",
+  "mesh": "meshes/barril.json",
+  "texture": {
+    "sides": "colmeia",
+    "top": "palha",
+    "bottom": "tabuas_mel"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "shelter",
+    "nectar"
+  ],
+  "particles": [
+    {
+      "effect": "polen",
+      "rate": 0.2,
+      "area": [
+        1.2,
+        0.8,
+        1.2
+      ]
+    }
+  ]
+}

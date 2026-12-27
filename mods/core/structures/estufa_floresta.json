@@ -1,0 +1,185 @@
+{
+  "name": "estufa_floresta",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    13,
+    8,
+    11
+  ],
+  "anchor_offset": [
+    -6,
+    0,
+    -5
+  ],
+  "tags": [
+    "home"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:gnoma",
+      "mean_interval_seconds": 200.0,
+      "max_nearby": 1
+    },
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:borboleta",
+      "mean_interval_seconds": 100.0,
+      "max_nearby": 3
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "barril",
+    "B": "cadeira_leste",
+    "C": "campanula",
+    "D": "canteiro",
+    "E": "cenoura_2",
+    "F": "cenoura_4",
+    "G": "cesto_de_frutas",
+    "H": "ervas_1",
+    "I": "ervas_2",
+    "J": "ervas_3",
+    "K": "ervas_4",
+    "L": "fern",
+    "M": "grama",
+    "N": "janela_betula_x",
+    "O": "janela_betula_z",
+    "P": "laje_betula",
+    "Q": "lanterna_suspensa",
+    "R": "lily_of_the_valley",
+    "S": "mesa",
+    "T": "morango_1",
+    "U": "morango_2",
+    "V": "morango_3",
+    "W": "morango_4",
+    "X": "pedra_musgosa",
+    "Y": "pilar_betula",
+    "Z": "porta_betula_baixo_oeste",
+    "a": "porta_betula_cima_oeste",
+    "b": "repolho_1",
+    "c": "repolho_2",
+    "d": "repolho_3",
+    "e": "repolho_4",
+    "f": "short_grass",
+    "g": "tabuas_betula",
+    "h": "tijolo_musgosa",
+    "i": "trilha_batida",
+    "j": "vaso",
+    "k": "violeta"
+  },
+  "layers_y": [
+    [
+      "MMMMMMMMMMMMM",
+      "MMXXXXXXXXXXM",
+      "MMXXDDDDDDDXM",
+      "MMXhDDDDDDDXM",
+      "MMXiiiiiiiiXM",
+      "iiXiiiiiiiiXM",
+      "MMXiiiiiiiiXM",
+      "MMXXDDDDDDDXM",
+      "MMXXDDDDDDDXM",
+      "MMXhXXXXXXXXM",
+      "MMMMMMMMMMMMM"
+    ],
+    [
+      "..R.f..k....f",
+      "C.XXXhXXXXXXC",
+      "..XAWWVTWUUXL",
+      ".CX.KIHJIKKXk",
+      "..Xj.......Xk",
+      "..Z......BSX.",
+      "kRXj.......XR",
+      ".Ch.EFFEFFFXk",
+      ".kXGbdcedeeX.",
+      "C.XXXXXXXXXXC",
+      ".C.R.k.C.LCfC"
+    ],
+    [
+      ".............",
+      "..YNNYNNNYNY.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..a........O.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..YNNYNNNYNY.",
+      "............."
+    ],
+    [
+      ".............",
+      "..YNNYNNNYNY.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..O........O.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..YNNYNNNYNY.",
+      "............."
+    ],
+    [
+      ".............",
+      "..YNNYNNNYNY.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..O........O.",
+      "..Y........O.",
+      "..O........Y.",
+      "..O........O.",
+      "..YNNYNNNYNY.",
+      "............."
+    ],
+    [
+      ".............",
+      "..NPNNPNNPNN.",
+      "..OPNNPNNPNO.",
+      "..O........O.",
+      "..O........O.",
+      "..O........O.",
+      "..O........O.",
+      "..O........O.",
+      "..OPNNPNNPNO.",
+      "..NPNNPNNPNN.",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      "..OPNNPNNPNO.",
+      "..OPNNPNNPNO.",
+      "..O..Q..Q..O.",
+      "..OPNNPNNPNO.",
+      "..OPNNPNNPNO.",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      "..gPPPPPPPPg.",
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      "............."
+    ]
+  ]
+}

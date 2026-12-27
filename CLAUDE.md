@@ -53,6 +53,7 @@ Atualizar quando a estrutura mudar.
 | `tools/vox-mod-studio`, `tools/vox-desktop-ui` | Mod Studio; componentes das interfaces desktop |
 | `src/assets/shaders` | Shaders Slang (`lib/` é compartilhada) |
 | `mods/core`, `mods/minecraft`, `sdk/` | Conteúdo do jogo; SDK para autores de mods (C e Rust) |
+| `tools/core_content` | Gerador do conteúdo do `core` (texturas, blocos, biomas, mobs, estruturas) e verificador `check.py` |
 | `tools/vox_mod`, `vox_pack`, `vpack` | Empacotadores e formatos em Odin |
 | `tools/vox_cli`, `tools/sim`, `tests/e2e_vs34` | Comando `vox`; simulações Python; suíte E2E |
 | `docs/` | `especificacoes/`, `decisoes/`, `tracking/backlog.md`, `arquitetura.md`, `manual-tecnico.md` |

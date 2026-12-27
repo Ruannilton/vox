@@ -1,0 +1,19 @@
+{
+  "name": "capim_do_mar",
+  "block": "capim_do_mar",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "praia_das_conchas"
+  ],
+  "density": 0.2,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#sand"
+  ]
+}

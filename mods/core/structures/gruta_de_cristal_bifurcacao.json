@@ -1,0 +1,82 @@
+{
+  "name": "gruta_de_cristal_bifurcacao",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_ardosia",
+    "B": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "AAAAAAAA",
+      "ABAAAAAA",
+      "AAAABAAB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "AAABBAAB",
+      "AAABBAAA",
+      "AABBBAAA"
+    ],
+    [
+      "AAAAABAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "........",
+      "........",
+      "AAA..BBA",
+      "BAA..AAB",
+      "AAA..AAA"
+    ],
+    [
+      "AAAAAAAA",
+      "AAAABAAA",
+      "AAAAAAAA",
+      "........",
+      "........",
+      "AAA..AAA",
+      "AAA..AAA",
+      "AAA..AAA"
+    ],
+    [
+      "AABAAAAA",
+      "AABAAAAA",
+      "BAAAAABA",
+      "........",
+      "........",
+      "AAA..AAA",
+      "AAA..ABA",
+      "AAA..AAA"
+    ],
+    [
+      "AAAAABAA",
+      "AAAABAAA",
+      "ABAABAAB",
+      "AAABAAAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAAAAABA",
+      "AAAAAAAA"
+    ],
+    [
+      "AAAAABAB",
+      "ABAAAAAA",
+      "BAAAAABA",
+      "AABAAAAA",
+      "AAAAAAAA",
+      "AAAABAAA",
+      "AAAAAAAA",
+      "ABAAAAAA"
+    ]
+  ]
+}

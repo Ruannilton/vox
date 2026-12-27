@@ -1,0 +1,29 @@
+{
+  "name": "spruce_pine_ancia",
+  "structure": "spruce_pine_ancia",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "pinhal_nevoento"
+  ],
+  "density": 0.00096,
+  "spacing": 9,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

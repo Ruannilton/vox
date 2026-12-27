@@ -14,71 +14,70 @@
   ],
   "palette": {
     ".": "core:air",
-    "B": "stone_bricks",
-    "C": "cracked_stone_bricks",
-    "K": "cobblestone",
-    "M": "mossy_stone_bricks"
+    "A": "musgo_denso",
+    "B": "pedra_musgosa",
+    "C": "tijolo_musgosa"
   },
   "layers_y": [
     [
+      "CCCCCCCC",
+      "ABCACCCA",
+      "CACCBCAB",
       "BBBBBBBB",
-      "MCBMBBBM",
-      "BMBBCBMC",
-      "KKKKKKKK",
-      "KKKKKKKK",
-      "MMBKKBMC",
-      "MBMKKMBB",
-      "BBCKKBBB"
+      "BBBBBBBB",
+      "AACBBCAB",
+      "ACABBACC",
+      "CCBBBCCC"
     ],
     [
-      "BBBBBCBB",
-      "BBBMBBBM",
-      "BBMBBBBM",
+      "CCCCCBCC",
+      "CCCACCCA",
+      "CCACCCCA",
       "........",
       "........",
-      "MMB..CCB",
-      "CBB..MBC",
-      "BBB..BBB"
+      "AAC..BBC",
+      "BCC..ACB",
+      "CCC..CCC"
     ],
     [
-      "BBMMBBBB",
-      "BBBBCBBB",
-      "MBBBMBBB",
+      "CCAACCCC",
+      "CCCCBCCC",
+      "ACCCACCC",
       "........",
       "........",
-      "BBB..BBB",
-      "BBB..BBB",
-      "BBB..BBB"
+      "CCC..CCC",
+      "CCC..CCC",
+      "CCC..CCC"
     ],
     [
-      "BBCBBMBB",
-      "BBCBBBBB",
-      "CBMBBBCB",
+      "CCBCCACC",
+      "CCBCCCCC",
+      "BCACCCBC",
       "........",
       "........",
-      "MBB..BBB",
-      "BBB..BCB",
-      "BBB..BBB"
+      "ACC..CCC",
+      "CCC..CBC",
+      "CCC..CCC"
     ],
     [
-      "BBBBBCBB",
-      "BBMBCBBB",
-      "MCMBCBBC",
-      "MBBCBBBB",
-      "MBBMBBMB",
-      "BBBBBMBB",
-      "BMBBMBCB",
-      "BBBBBBBB"
+      "CCCCCBCC",
+      "CCACBCCC",
+      "ABACBCCB",
+      "ACCBCCCC",
+      "ACCACCAC",
+      "CCCCCACC",
+      "CACCACBC",
+      "CCCCCCCC"
     ],
     [
-      "BBBBBCBC",
-      "BCBMBBBB",
-      "CBBMBBCM",
-      "BBCBMBBB",
-      "BBMBBBBB",
-      "MBBBCBBB",
-      "BBBBBMBB",
-      "BCBBBBMB"
+      "CCCCCBCB",
+      "CBCACCCC",
+      "BCCACCBA",
+      "CCBCACCC",
+      "CCACCCCC",
+      "ACCCBCCC",
+      "CCCCCACC",
+      "CBCCCCAC"
     ]
   ]
 }

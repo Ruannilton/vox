@@ -1,0 +1,88 @@
+{
+  "name": "cripta_do_jardim_tesouro",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "estante",
+    "C": "pedra_creme",
+    "D": "roseira_trepadeira",
+    "E": "tijolo_creme",
+    "F": "tijolo_musgosa",
+    "G": "vaso",
+    "H": "velas"
+  },
+  "layers_y": [
+    [
+      "FEECEEEE",
+      "EEEEEEEE",
+      "FEEEEEEE",
+      "FEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEF",
+      "EEEEEEEF",
+      "FEEEEEEE"
+    ],
+    [
+      "EEEEEEFE",
+      "EH....HE",
+      "CB.....E",
+      "EC......",
+      "EC......",
+      "EG.....E",
+      "EE....HE",
+      "EEEEEEEE"
+    ],
+    [
+      "FCEFEEEE",
+      "F......F",
+      "E......E",
+      "EA......",
+      "FA......",
+      "E......F",
+      "E......C",
+      "EEEEEEEE"
+    ],
+    [
+      "FEECEEEE",
+      "C......E",
+      "E......E",
+      "E.......",
+      "C.......",
+      "E......E",
+      "F......E",
+      "EEEEEEFF"
+    ],
+    [
+      "CEEFEEEF",
+      "ED....DE",
+      "F......E",
+      "F......E",
+      "E......E",
+      "E......E",
+      "E......E",
+      "EEEEEEEF"
+    ],
+    [
+      "EECEEEEE",
+      "CEEEEFEE",
+      "EEEFCEFE",
+      "CEEECEEE",
+      "EEECEEEE",
+      "EEECEEEE",
+      "EEECECEE",
+      "EEEEEEEE"
+    ]
+  ]
+}

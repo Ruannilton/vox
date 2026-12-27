@@ -1,0 +1,17 @@
+{
+  "name": "floreira_x",
+  "mesh": "meshes/floreira_x.json",
+  "texture": {
+    "sides": "floreira",
+    "top": "terra_de_vaso",
+    "bottom": "terra_de_vaso"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "transparent": true,
+  "tags": [
+    "nectar"
+  ]
+}

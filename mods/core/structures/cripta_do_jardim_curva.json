@@ -1,0 +1,83 @@
+{
+  "name": "cripta_do_jardim_curva",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa"
+  },
+  "layers_y": [
+    [
+      "BBBCBBCB",
+      "BBBBBBBC",
+      "BBBBBCBB",
+      "BBBBBBBB",
+      "BBCBBBBB",
+      "BBBBBBBB",
+      "BBABBBCB",
+      "ABABBBBB"
+    ],
+    [
+      "BBBBBBBC",
+      "ABBBBACC",
+      "BBBBBBBA",
+      "BCB.....",
+      "BCB.....",
+      "BBB..ABB",
+      "BCA..BBC",
+      "BBC..BBB"
+    ],
+    [
+      "BABBBBAB",
+      "BBCBABCC",
+      "CABBBABB",
+      "ABA.....",
+      "BBB.....",
+      "BBB..AAC",
+      "BCB..ABB",
+      "BAA..BBB"
+    ],
+    [
+      "ABBCBBBC",
+      "BBBBBBAC",
+      "BBBBACBC",
+      "BAB.....",
+      "BBC.....",
+      "BBB..BBC",
+      "BBB..CBB",
+      "BBA..BBB"
+    ],
+    [
+      "BCBBBBCB",
+      "BBCBABBB",
+      "BABBCBBB",
+      "BBBBBABB",
+      "BBBABCBB",
+      "BBBBBABB",
+      "BBBBBBAB",
+      "BCBBABBB"
+    ],
+    [
+      "BBBBBBBB",
+      "BBBBCBBB",
+      "BBBBBBBC",
+      "BBBBBBBB",
+      "BBBBCBBB",
+      "BBBBABBB",
+      "BABBBBBB",
+      "BCBBBBBB"
+    ]
+  ]
+}

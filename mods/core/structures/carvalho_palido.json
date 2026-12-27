@@ -1,0 +1,49 @@
+{
+  "name": "carvalho_palido",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:pale_oak_log",
+    "leaves": "core:pale_oak_leaves"
+  },
+  "params": {
+    "tree_style": 0.0,
+    "min_height": 10.0,
+    "max_height": 15.0,
+    "leaf_cluster_radius": 3.0,
+    "min_trunk_radius": 2.0,
+    "max_trunk_radius": 2.0,
+    "min_branches": 5.0,
+    "max_branches": 8.0,
+    "max_offset_xz": 13.0,
+    "max_offset_y": 23.0,
+    "canopy_start_frac": 0.42,
+    "vine_length": 4.0,
+    "root_chance": 0.8
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    27,
+    28,
+    27
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:pale_oak_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

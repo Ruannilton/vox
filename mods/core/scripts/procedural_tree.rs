@@ -365,7 +365,7 @@ pub extern "C" fn mod_on_generate(
     let max_branches = (param("max_branches", 7.0).round() as i32).clamp(min_branches, 12);
 
     let p = TreeParams {
-        style: (param("tree_style", 0.0).round() as i32).clamp(0, 7),
+        style: (param("tree_style", 0.0).round() as i32).clamp(0, 11),
         min_radius,
         max_radius,
         min_height,
@@ -413,15 +413,28 @@ pub extern "C" fn mod_on_generate(
         5 => generate_alpine_windswept(&mut canvas, &p),
         6 => generate_palm(&mut canvas, &p),
         7 => generate_dead_gnarled(&mut canvas, &p),
+        8 => generate_giant_mushroom(&mut canvas, &p),
+        9 => generate_baobab(&mut canvas, &p),
+        10 => generate_mother_oak(&mut canvas, &p),
+        11 => generate_poplar(&mut canvas, &p),
         _ => generate_broadleaf(&mut canvas, &p),
     }
 
+    let accent_id = palette_block("accent");
+    let accent_chance = if accent_id == 0 {
+        0.0
+    } else {
+        param("accent_chance", 0.0).clamp(0.0, 1.0)
+    };
     let mut batch = Vec::with_capacity(canvas.occupied.len());
     for idx in canvas.occupied {
         let idx = idx as usize;
-        let block_id = canvas.grid[idx];
+        let mut block_id = canvas.grid[idx];
         if block_id == 0 {
             continue;
+        }
+        if block_id == leaves_id && accent_chance > 0.0 && canvas.rng.float01() < accent_chance {
+            block_id = accent_id;
         }
         let ix = idx % canvas.size_x;
         let rem = idx / canvas.size_x;
@@ -442,9 +455,6 @@ pub extern "C" fn mod_on_generate(
     }
 }
 
-// ============================================================================
-// STYLE 0: BROADLEAF / CARVALHO (Carvalho médio, gigante antigo ou arbustivo)
-// ============================================================================
 fn generate_broadleaf(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius);
     let height_span = (p.max_height - p.min_height).max(1);
@@ -575,9 +585,6 @@ fn generate_broadleaf(c: &mut TreeCanvas, p: &TreeParams) {
     );
 }
 
-// ============================================================================
-// STYLE 1: CONIFER / PINHEIRO DE TAIGA (Saias cônicas em camadas + topo agudo)
-// ============================================================================
 fn generate_conifer(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius);
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
@@ -679,9 +686,6 @@ fn generate_conifer(c: &mut TreeCanvas, p: &TreeParams) {
     }
 }
 
-// ============================================================================
-// STYLE 2: SWAMP WILLOW / MANGROVE (Raízes em arco + galhos caídos + vinhas)
-// ============================================================================
 fn generate_swamp_willow(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius);
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
@@ -758,9 +762,6 @@ fn generate_swamp_willow(c: &mut TreeCanvas, p: &TreeParams) {
     }
 }
 
-// ============================================================================
-// STYLE 3: ACACIA / GUARDA-CHUVA (Tronco bifurcado em Y + copas largas planas)
-// ============================================================================
 fn generate_acacia(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius).min(2);
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
@@ -829,9 +830,6 @@ fn paint_flat_disc(c: &mut TreeCanvas, center: [i32; 3], radius: f32, edge_spars
     }
 }
 
-// ============================================================================
-// STYLE 4: SLENDER BIRCH / ÁLAMO ESGUIO (Tronco fino alto + copa oval vertical)
-// ============================================================================
 fn generate_slender_birch(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
     let lean_az = c.rng.float01() * TAU;
@@ -885,9 +883,6 @@ fn generate_slender_birch(c: &mut TreeCanvas, p: &TreeParams) {
     }
 }
 
-// ============================================================================
-// STYLE 5: ALPINE WINDSWEPT (Tronco envergado pelo vento + copa bandeira)
-// ============================================================================
 fn generate_alpine_windswept(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius).min(2);
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
@@ -964,9 +959,6 @@ fn generate_alpine_windswept(c: &mut TreeCanvas, p: &TreeParams) {
     );
 }
 
-// ============================================================================
-// STYLE 6: OASIS PALM (Tronco arqueado fino + folhas/frondes em leque)
-// ============================================================================
 fn generate_palm(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
     let lean_az = c.rng.float01() * TAU;
@@ -1038,9 +1030,6 @@ fn generate_palm(c: &mut TreeCanvas, p: &TreeParams) {
     }
 }
 
-// ============================================================================
-// STYLE 7: DEAD / GNARLED SCRUB (Tronco seco retorcido; folhas via leaf_density)
-// ============================================================================
 fn generate_dead_gnarled(c: &mut TreeCanvas, p: &TreeParams) {
     let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius).min(2);
     let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
@@ -1113,6 +1102,130 @@ fn generate_dead_gnarled(c: &mut TreeCanvas, p: &TreeParams) {
                 0.5,
             );
         }
+    }
+}
+
+fn generate_giant_mushroom(c: &mut TreeCanvas, p: &TreeParams) {
+    let trunk_radius = c.rng.range_i32(p.min_radius, p.max_radius);
+    let stem_height = c.rng.range_i32(p.min_height, p.max_height);
+    let lean_angle = c.rng.float01() * TAU;
+    let lean_reach = c.rng.range_f32(0.0, 1.6) * p.lean_scale;
+    for y in -1..=stem_height {
+        let progress = (y.max(0) as f32) / (stem_height as f32);
+        let bend = (progress * PI).sin() * lean_reach;
+        let radius = if y <= 1 { trunk_radius + 1 } else { trunk_radius };
+        c.paint_disk(
+            safe_round_i32(lean_angle.cos() * bend),
+            y,
+            safe_round_i32(lean_angle.sin() * bend),
+            radius.min(3),
+            c.log_id,
+            true,
+        );
+    }
+    let cap_radius = p.leaf_radius as f32 + c.rng.range_f32(0.2, 1.4);
+    let cap_height = (cap_radius * p.canopy_start_frac * 1.6).max(2.0);
+    let layers = safe_round_i32(cap_height);
+    for layer in 0..=layers {
+        let height_fraction = (layer as f32) / cap_height;
+        let radius = cap_radius * (1.0 - height_fraction * height_fraction).max(0.08).sqrt();
+        paint_cap_ring(c, stem_height + layer - 1, radius, if layer == layers { 0.0 } else { radius - 1.7 });
+    }
+    paint_cap_ring(c, stem_height - 2, cap_radius, cap_radius - 1.1);
+}
+
+fn paint_cap_ring(c: &mut TreeCanvas, y: i32, outer: f32, inner: f32) {
+    let reach = outer.ceil() as i32;
+    for dx in -reach..=reach {
+        for dz in -reach..=reach {
+            let distance = ((dx * dx + dz * dz) as f32).sqrt();
+            if distance <= outer + 0.25 && distance >= inner {
+                c.set([dx, y, dz], c.leaves_id, false);
+            }
+        }
+    }
+}
+
+fn generate_baobab(c: &mut TreeCanvas, p: &TreeParams) {
+    let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
+    for y in -2..=trunk_height {
+        let progress = (y.max(0) as f32) / (trunk_height as f32);
+        let bulge = 1.0 + (progress * PI).sin() * 0.35 - progress * 0.25;
+        let radius = 2.6 * bulge;
+        let reach = radius.ceil() as i32;
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
+                if ((dx * dx + dz * dz) as f32) <= radius * radius + 0.6 {
+                    c.set([dx, y, dz], c.log_id, true);
+                }
+            }
+        }
+    }
+    let branch_count = c.rng.range_i32(p.min_branches, p.max_branches);
+    let base_angle = c.rng.float01() * TAU;
+    for branch in 0..branch_count {
+        let angle = base_angle + (branch as f32) * (TAU / (branch_count as f32)) + c.rng.range_f32(-0.25, 0.25);
+        let reach = c.rng.range_f32(5.0, 8.5);
+        let rise = c.rng.range_f32(3.0, 5.5);
+        let start = [angle.cos() * 1.5, (trunk_height - 1) as f32, angle.sin() * 1.5];
+        let end = [angle.cos() * reach, trunk_height as f32 + rise, angle.sin() * reach];
+        let middle = [end[0] * 0.75, trunk_height as f32 + rise * 0.3, end[2] * 0.75];
+        c.paint_bezier_branch(start, middle, end, c.log_id, true, true);
+        let center = [safe_round_i32(end[0]), safe_round_i32(end[1]) + 1, safe_round_i32(end[2])];
+        let radius = p.leaf_radius as f32 + c.rng.range_f32(-0.4, 0.8);
+        c.paint_ellipsoid_canopy(center, radius, 1.6, radius, 0.4, 0.0);
+    }
+}
+
+fn generate_mother_oak(c: &mut TreeCanvas, p: &TreeParams) {
+    let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
+    for y in -2..=trunk_height {
+        let progress = (y.max(0) as f32) / (trunk_height as f32);
+        let radius = 3.6 - progress * 1.8 + if y < 3 { (3 - y) as f32 * 0.35 } else { 0.0 };
+        let reach = radius.ceil() as i32;
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
+                if ((dx * dx + dz * dz) as f32) <= radius * radius {
+                    c.set([dx, y, dz], c.log_id, true);
+                }
+            }
+        }
+    }
+    c.paint_roots(3, 1, 4, 5, false);
+    let branch_count = c.rng.range_i32(p.min_branches, p.max_branches);
+    let base_angle = c.rng.float01() * TAU;
+    let mut canopy_centers = Vec::with_capacity(branch_count as usize);
+    for branch in 0..branch_count {
+        let progress = p.canopy_start_frac + (0.95 - p.canopy_start_frac) * (branch as f32) / (branch_count as f32);
+        let start_y = trunk_height as f32 * progress;
+        let angle = base_angle + (branch as f32) * TREE_GOLDEN_ANGLE;
+        let reach = (10.5 - progress * 4.5) * c.rng.range_f32(0.85, 1.05);
+        let end = [angle.cos() * reach, start_y + c.rng.range_f32(2.0, 4.5), angle.sin() * reach];
+        let middle = [end[0] * 0.5, start_y + 0.6, end[2] * 0.5];
+        c.paint_bezier_branch([0.0, start_y, 0.0], middle, end, c.log_id, true, true);
+        let center = end.map(safe_round_i32);
+        let radius = p.leaf_radius as f32 + c.rng.range_f32(-0.6, 0.4);
+        c.paint_ellipsoid_canopy(center, radius, radius * 0.6, radius, 0.3, 0.4);
+        canopy_centers.push((center, radius));
+    }
+    let crown = p.leaf_radius as f32 + 1.0;
+    c.paint_ellipsoid_canopy([0, trunk_height + 1, 0], crown, crown * 0.6, crown, 0.28, 0.4);
+    for (center, radius) in canopy_centers {
+        c.paint_hanging_vines(center, radius, p.vine_length, p.vine_chance);
+    }
+}
+
+fn generate_poplar(c: &mut TreeCanvas, p: &TreeParams) {
+    let trunk_height = c.rng.range_i32(p.min_height, p.max_height);
+    for y in -1..=trunk_height {
+        c.set([0, y, 0], c.log_id, true);
+    }
+    let canopy_bottom = ((trunk_height as f32) * p.canopy_start_frac) as i32;
+    let canopy_top = trunk_height + 3;
+    for y in canopy_bottom..=canopy_top {
+        let progress = ((y - canopy_bottom) as f32) / ((canopy_top - canopy_bottom).max(1) as f32);
+        let radius = p.leaf_radius as f32 * (progress * PI * 0.92 + 0.22).sin().max(0.2);
+        paint_flat_disc(c, [0, y, 0], radius, 0.3);
     }
 }
 

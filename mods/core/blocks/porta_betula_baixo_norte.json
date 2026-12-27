@@ -1,0 +1,9 @@
+{
+  "name": "porta_betula_baixo_norte",
+  "mesh": "meshes/porta_norte.json",
+  "texture": "porta_betula_baixo",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

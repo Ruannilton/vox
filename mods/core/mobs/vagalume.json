@@ -1,0 +1,133 @@
+{
+  "name": "vagalume",
+  "rig": "core:vagalume",
+  "tags": [
+    "aerial",
+    "small",
+    "nocturnal",
+    "luminous",
+    "firefly"
+  ],
+  "half_extents": [
+    0.08,
+    0.08,
+    0.08
+  ],
+  "base_color_hex": "#F4F48C",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "swim": "walk",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 180,
+    "max_age_seconds": 1800
+  },
+  "spawn": [
+    {
+      "biomes": [
+        "bosque_antigo",
+        "pantano_dos_salgueiros",
+        "clareira_das_fadas",
+        "bosque_de_cerejeiras",
+        "prado_florido",
+        "colinas_do_pomar",
+        "floresta_de_cogumelos"
+      ],
+      "group": {
+        "min": 3,
+        "max": 6
+      },
+      "weight": 16,
+      "max_per_area": 14,
+      "area_radius": 96,
+      "time_of_day": {
+        "from": 0.76,
+        "to": 0.24
+      }
+    }
+  ],
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 1.2,
+      "flee_speed": 2.4,
+      "half_extents": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 10
+    },
+    "vox:mob_aerial_locomotion": {
+      "cruise_speed": 1.2,
+      "flee_speed": 2.4,
+      "min_agl": 0.6,
+      "max_agl": 4.0,
+      "vertical_speed": 2.2,
+      "obstacle_avoid_radius": 2.0,
+      "perch_chance": 0.1,
+      "perch_timer": 0.0,
+      "aerial_flags": 2,
+      "target_altitude": 2.3,
+      "perch_block_tag_hashes": [
+        "leaves",
+        "log"
+      ],
+      "perch_block_tag_count": 2
+    },
+    "vox:mob_perception": {
+      "vision_radius": 12.0,
+      "hearing_radius": 6.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.3,
+      "sleep_end_day_fraction": 0.72,
+      "needs_flags": 2
+    }
+  },
+  "particles": [
+    {
+      "effect": "vagalume",
+      "rate": 1.6,
+      "offset": [
+        0,
+        0,
+        0
+      ],
+      "area": [
+        0.1,
+        0.1,
+        0.1
+      ]
+    }
+  ],
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 12,
+    "cooldown_seconds": 1200,
+    "litter": {
+      "min": 1,
+      "max": 3
+    },
+    "max_per_area": 12,
+    "area_radius": 64
+  }
+}

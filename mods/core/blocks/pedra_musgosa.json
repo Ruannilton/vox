@@ -1,0 +1,8 @@
+{
+  "name": "pedra_musgosa",
+  "mesh": "builtin:cube",
+  "texture": "pedra_musgosa",
+  "tags": [
+    "ruin_stone"
+  ]
+}

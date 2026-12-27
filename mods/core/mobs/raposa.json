@@ -40,15 +40,12 @@
   "spawn": [
     {
       "biomes": [
-        "planicies",
-        "planicies 2",
-        "montanhoso",
-        "gelado"
-      ],
-      "soil": [
-        "grama",
-        "snow",
-        "terra"
+        "prado_florido",
+        "bosque_antigo",
+        "bosque_outonal",
+        "bosque_de_betulas",
+        "charneca_de_lavanda",
+        "savana_dourada"
       ],
       "group": {
         "min": 1,
@@ -56,7 +53,13 @@
       },
       "weight": 3,
       "max_per_area": 2,
-      "area_radius": 96
+      "area_radius": 96,
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ]
     }
   ],
   "components": {
@@ -80,11 +83,15 @@
     "vox:mob_fear": {
       "trigger_distance": 4.0,
       "safe_distance": 9.0,
-      "fear_flags": 1
+      "fear_flags": 3,
+      "fear_mob_tag_hashes": [
+        "guardian"
+      ],
+      "fear_mob_tag_count": 1
     },
     "vox:mob_predation": {
       "prey_mob_tag_hashes": [
-        "prey"
+        "small_prey"
       ],
       "prey_mob_tag_count": 1,
       "hunt_speed": 5.8,

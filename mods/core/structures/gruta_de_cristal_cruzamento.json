@@ -1,0 +1,82 @@
+{
+  "name": "gruta_de_cristal_cruzamento",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_ardosia",
+    "B": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "AAABBAAA",
+      "AAABBAAA",
+      "AAABBBAA",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "AAABBAAA",
+      "AAABBAAA",
+      "AAABBABA"
+    ],
+    [
+      "AAA..AAA",
+      "AAA..AAA",
+      "ABA..BAB",
+      "........",
+      "........",
+      "BAA..AAA",
+      "AAA..BAA",
+      "AAA..ABB"
+    ],
+    [
+      "AAA..AAA",
+      "AAA..AAA",
+      "AAB..AAB",
+      "........",
+      "........",
+      "AAA..AAA",
+      "AAA..AAA",
+      "AAA..AAA"
+    ],
+    [
+      "AAA..BAA",
+      "AAA..AAA",
+      "AAA..AAA",
+      "........",
+      "........",
+      "AAA..AAA",
+      "AAA..ABA",
+      "AAA..AAA"
+    ],
+    [
+      "AAAAABBA",
+      "AAAAAAAA",
+      "BAAAABAA",
+      "AAAAAAAA",
+      "AAAAAAAA",
+      "AAABAAAA",
+      "AAAAABAA",
+      "AAAAAAAA"
+    ],
+    [
+      "AAAAABAA",
+      "AAABAAAA",
+      "BAAAAAAA",
+      "ABAAAAAA",
+      "AAABABBA",
+      "AAAABAAA",
+      "AAAAABBA",
+      "AAAABAAA"
+    ]
+  ]
+}

@@ -1902,7 +1902,7 @@ mod tests {
             payloads[VpackSectionId::VegetationRules as usize] =
                 string_table(&["core:rose", r#"{"name":"core:rose"}"#]);
         }
-        if version >= VPCK_VERSION {
+        if version >= VPCK_VERSION_V14 {
             payloads[VpackSectionId::BiomeDefinitions as usize] =
                 vec![0; size_of::<BiomeDefinition>()];
             payloads[VpackSectionId::BiomeGenerators as usize] = string_table(&[""]);
@@ -1911,15 +1911,14 @@ mod tests {
 
         let mut counts = vec![0u32; count_fields];
         counts[1] = 1;
-        if version >= VPCK_VERSION {
-            counts[12] = 1;
-        }
         counts[33] = 1;
         if version >= VPCK_VERSION_V13 {
             counts[34] = 1;
         }
-        if version >= VPCK_VERSION {
+        if version >= VPCK_VERSION_V14 {
             counts[12] = 1;
+        }
+        if version >= VPCK_VERSION {
             counts[35] = 1;
         }
 

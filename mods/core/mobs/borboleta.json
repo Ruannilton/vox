@@ -1,0 +1,122 @@
+{
+  "name": "borboleta",
+  "rig": "core:borboleta",
+  "tags": [
+    "pollinator",
+    "aerial",
+    "small"
+  ],
+  "half_extents": [
+    0.14,
+    0.12,
+    0.14
+  ],
+  "base_color_hex": "#E9A23B",
+  "hunger_decay_per_second": 0.0016,
+  "animation_map": {
+    "idle": "idle",
+    "walk": "walk",
+    "wander": "walk",
+    "graze": "graze",
+    "flee": "run",
+    "run": "run",
+    "swim": "walk",
+    "drink": "graze",
+    "sleep": "sleep",
+    "death": "death"
+  },
+  "lifecycle": {
+    "baby_scale": 0.5,
+    "adult_after_seconds": 240,
+    "max_age_seconds": 2700
+  },
+  "spawn": [
+    {
+      "biomes": [
+        "prado_florido",
+        "colinas_do_pomar",
+        "charneca_de_lavanda",
+        "bosque_de_betulas",
+        "bosque_de_cerejeiras",
+        "clareira_das_fadas",
+        "bosque_antigo",
+        "deserto_florido",
+        "savana_dourada"
+      ],
+      "group": {
+        "min": 1,
+        "max": 3
+      },
+      "weight": 10,
+      "max_per_area": 8,
+      "area_radius": 96,
+      "time_of_day": {
+        "from": 0.24,
+        "to": 0.76
+      }
+    }
+  ],
+  "components": {
+    "vox:mob_movement_config": {
+      "walk_speed": 1.8,
+      "flee_speed": 3.2,
+      "half_extents": [
+        0.14,
+        0.12,
+        0.14
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 10
+    },
+    "vox:mob_aerial_locomotion": {
+      "cruise_speed": 1.8,
+      "flee_speed": 3.2,
+      "min_agl": 0.8,
+      "max_agl": 5.0,
+      "vertical_speed": 2.2,
+      "obstacle_avoid_radius": 2.0,
+      "perch_chance": 0.2,
+      "perch_timer": 0.0,
+      "aerial_flags": 2,
+      "target_altitude": 2.9,
+      "perch_block_tag_hashes": [
+        "leaves",
+        "log"
+      ],
+      "perch_block_tag_count": 2
+    },
+    "vox:mob_perception": {
+      "vision_radius": 12.0,
+      "hearing_radius": 6.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_fear": {
+      "trigger_distance": 1.6,
+      "safe_distance": 4.0,
+      "fear_flags": 1
+    },
+    "vox:mob_needs": {
+      "thirst": 0.0,
+      "sleepiness": 0.1,
+      "thirst_per_second": 0.002,
+      "sleepiness_per_second": 0.0008,
+      "drink_seconds": 3.0,
+      "water_search_radius": 16.0,
+      "sleep_start_day_fraction": 0.85,
+      "sleep_end_day_fraction": 0.22,
+      "needs_flags": 2
+    }
+  },
+  "reproduction": {
+    "min_satiety": 0.6,
+    "partner_radius": 12,
+    "cooldown_seconds": 1200,
+    "litter": {
+      "min": 1,
+      "max": 2
+    },
+    "max_per_area": 8,
+    "area_radius": 64
+  }
+}

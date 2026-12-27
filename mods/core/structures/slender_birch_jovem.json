@@ -1,0 +1,48 @@
+{
+  "name": "slender_birch_jovem",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "max_extents": [
+    15,
+    26,
+    15
+  ],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "leaves": "core:birch_leaves",
+    "log": "core:birch_log"
+  },
+  "params": {
+    "canopy_start_frac": 0.3799999952316284,
+    "leaf_cluster_radius": 2.0,
+    "lean_scale": 0.800000011920929,
+    "max_branches": 6.0,
+    "max_height": 13.0,
+    "max_offset_xz": 7.0,
+    "max_offset_y": 21.0,
+    "max_trunk_radius": 1.0,
+    "min_branches": 3.0,
+    "min_height": 7.0,
+    "min_trunk_radius": 1.0,
+    "tree_style": 4.0
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:birch_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

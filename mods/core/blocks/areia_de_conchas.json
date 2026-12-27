@@ -1,0 +1,12 @@
+{
+  "name": "areia_de_conchas",
+  "mesh": "builtin:cube",
+  "texture": {
+    "top": "areia_de_conchas",
+    "sides": "areia_clara",
+    "bottom": "areia_clara"
+  },
+  "tags": [
+    "sand"
+  ]
+}

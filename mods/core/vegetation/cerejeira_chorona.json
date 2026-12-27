@@ -1,0 +1,29 @@
+{
+  "name": "cerejeira_chorona",
+  "structure": "cerejeira_chorona",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_de_cerejeiras"
+  ],
+  "density": 0.002,
+  "spacing": 14,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 14
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "name": "praia_das_conchas",
+  "climate": {
+    "temperature": 0.35,
+    "humidity": 0.23
+  },
+  "base_height": 128.0,
+  "ideal_height": 0.0,
+  "height_weight": 5.0,
+  "surface_block": "areia_de_conchas",
+  "subsurface_block": "sand",
+  "deep_block": "sandstone",
+  "subsurface_depth": 5,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 0.9,
+      "frequency": 0.03,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.32,
+      "frequency": 0.09,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "acampamento_praia",
+      "chance_per_mille": 10,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cabana_de_pescador_praia",
+      "chance_per_mille": 14,
+      "min_terrain_y": 128,
+      "max_terrain_y": 131
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.12,
+      1.05,
+      0.8
+    ],
+    "foliage": [
+      1.08,
+      1.05,
+      0.84
+    ],
+    "water": [
+      0.95,
+      1.05,
+      1.05
+    ],
+    "sky": [
+      1.04,
+      1.01,
+      1
+    ],
+    "fog": {
+      "color": [
+        0.8,
+        0.86,
+        0.88
+      ],
+      "density": 0.004,
+      "base": 130,
+      "height": 9
+    }
+  },
+  "particles": []
+}

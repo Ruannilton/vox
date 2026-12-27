@@ -1,0 +1,7 @@
+{
+  "name": "varal_z",
+  "mesh": "meshes/varal_z.json",
+  "texture": "varal",
+  "solid": false,
+  "transparent": true
+}

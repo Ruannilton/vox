@@ -1,0 +1,14 @@
+{
+  "name": "vaso",
+  "mesh": "meshes/vaso.json",
+  "texture": {
+    "sides": "vaso",
+    "top": "terra_de_vaso",
+    "bottom": "terra_de_vaso"
+  },
+  "solid": false,
+  "transparent": true,
+  "tags": [
+    "nectar"
+  ]
+}

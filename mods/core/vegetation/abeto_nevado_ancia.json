@@ -1,0 +1,30 @@
+{
+  "name": "abeto_nevado_ancia",
+  "structure": "abeto_nevado_ancia",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "vale_nevado",
+    "pinhal_nevoento"
+  ],
+  "density": 0.0006,
+  "spacing": 9,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

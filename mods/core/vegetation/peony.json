@@ -1,0 +1,20 @@
+{
+  "name": "peony",
+  "block": "peony",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_de_cerejeiras",
+    "prado_florido"
+  ],
+  "density": 0.05,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

@@ -5,5 +5,8 @@
     "top": "acacia_log_top",
     "sides": "acacia_log",
     "bottom": "acacia_log_top"
-  }
+  },
+  "tags": [
+    "log"
+  ]
 }

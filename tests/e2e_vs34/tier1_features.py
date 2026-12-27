@@ -277,9 +277,9 @@ def t1_fa3_01_build_vox_mod_and_vox_pack() -> tuple[bool, str]:
     return True, "vox-mod and vox-pack build cleanly"
 
 
-def t1_fa3_02_mods_core_stone_monolith_and_planicies() -> tuple[bool, str]:
-    mono_path = MODS_CORE_DIR / "structures" / "stone_monolith.json"
-    plan_path = MODS_CORE_DIR / "biomes" / "planicies.json"
+def t1_fa3_02_mods_core_poco_dos_desejos_prado_and_prado_florido() -> tuple[bool, str]:
+    mono_path = MODS_CORE_DIR / "structures" / "poco_dos_desejos_prado.json"
+    plan_path = MODS_CORE_DIR / "biomes" / "prado_florido.json"
     if not mono_path.is_file():
         return False, f"missing {mono_path}"
     if not plan_path.is_file():
@@ -288,11 +288,11 @@ def t1_fa3_02_mods_core_stone_monolith_and_planicies() -> tuple[bool, str]:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     mono_str = json.dumps(mono)
     if "pedra" not in mono_str or "cristal" not in mono_str:
-        return False, "stone_monolith.json must reference pedra and cristal"
+        return False, "poco_dos_desejos_prado.json must reference pedra and cristal"
     structs = plan.get("structures", [])
-    if not isinstance(structs, list) or not any("stone_monolith" in str(item.get("structure", "")) for item in structs if isinstance(item, dict)):
-        return False, "planicies.json missing stone_monolith link in 'structures'"
-    return True, "mods/core/structures/stone_monolith.json linked in planicies.json"
+    if not isinstance(structs, list) or not any("poco_dos_desejos_prado" in str(item.get("structure", "")) for item in structs if isinstance(item, dict)):
+        return False, "prado_florido.json missing poco_dos_desejos_prado link in 'structures'"
+    return True, "mods/core/structures/poco_dos_desejos_prado.json linked in prado_florido.json"
 
 
 def t1_fa3_03_vox_mod_packs_core_with_structure_json() -> tuple[bool, str]:
@@ -308,9 +308,9 @@ def t1_fa3_03_vox_mod_packs_core_with_structure_json() -> tuple[bool, str]:
         res_insp = run_cmd([str(vox_mod), "--inspect", str(vmod_out)])
         if res_insp.returncode != 0:
             return False, f"vox-mod --inspect failed: {res_insp.stderr.strip()}"
-        if "STRUCTURE_JSON" not in res_insp.stdout or "stone_monolith.json" not in res_insp.stdout:
-            return False, f"STRUCTURE_JSON or stone_monolith.json missing from --inspect output:\n{res_insp.stdout}"
-    return True, "vox-mod --inspect lists STRUCTURE_JSON and stone_monolith.json"
+        if "STRUCTURE_JSON" not in res_insp.stdout or "poco_dos_desejos_prado.json" not in res_insp.stdout:
+            return False, f"STRUCTURE_JSON or poco_dos_desejos_prado.json missing from --inspect output:\n{res_insp.stdout}"
+    return True, "vox-mod --inspect lists STRUCTURE_JSON and poco_dos_desejos_prado.json"
 
 
 def t1_fa3_04_vox_pack_builds_v2_and_idmap() -> tuple[bool, str]:
@@ -774,7 +774,7 @@ def get_tests() -> list[TestCase]:
         TestCase("T1_FA2_05_biomes_and_pack_sims_pass", 1, "FA2", "biomes_sim.py and pack_sim.py pass", t1_fa2_05_biomes_and_pack_sims_pass),
         TestCase("T1_FA2_06_vpack_v2_header_from_cli", 1, "FA2", "CLI-generated .vpack binary header is VPCK v2 (27 sections)", t1_fa2_06_vpack_v2_header_from_cli),
         TestCase("T1_FA3_01_build_vox_mod_and_vox_pack", 1, "FA3", "odin build ./tools/vox_mod and ./tools/vox_pack succeed", t1_fa3_01_build_vox_mod_and_vox_pack),
-        TestCase("T1_FA3_02_mods_core_stone_monolith_and_planicies", 1, "FA3", "mods/core/structures/stone_monolith.json linked in planicies.json", t1_fa3_02_mods_core_stone_monolith_and_planicies),
+        TestCase("T1_FA3_02_mods_core_poco_dos_desejos_prado_and_prado_florido", 1, "FA3", "mods/core/structures/poco_dos_desejos_prado.json linked in prado_florido.json", t1_fa3_02_mods_core_poco_dos_desejos_prado_and_prado_florido),
         TestCase("T1_FA3_03_vox_mod_packs_core_with_structure_json", 1, "FA3", "vox-mod packs mods/core and --inspect shows STRUCTURE_JSON", t1_fa3_03_vox_mod_packs_core_with_structure_json),
         TestCase("T1_FA3_04_vox_pack_builds_v2_and_idmap", 1, "FA3", "vox-pack outputs v2 .vpack and valid --idmap-out", t1_fa3_04_vox_pack_builds_v2_and_idmap),
         TestCase("T1_FA3_05_vox_pack_mods_json_with_structures", 1, "FA3", "vox-pack --mods compiles multi-mod pack with static structure", t1_fa3_05_vox_pack_mods_json_with_structures),

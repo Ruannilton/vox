@@ -31,5 +31,18 @@
     "min_trunk_radius": 1.0,
     "root_chance": 0.3499999940395355,
     "tree_style": 3.0
-  }
+  },
+  "tags": [
+    "tree"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:acacia_sapling",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
 }

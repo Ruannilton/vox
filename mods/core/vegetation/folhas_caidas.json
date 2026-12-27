@@ -1,0 +1,21 @@
+{
+  "name": "folhas_caidas",
+  "block": "folhas_caidas",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_outonal",
+    "bosque_antigo",
+    "bosque_de_betulas"
+  ],
+  "density": 0.24,
+  "group": {
+    "radius": 20,
+    "distance": 30,
+    "outside": 0.1
+  },
+  "soil": [
+    "#soil"
+  ]
+}

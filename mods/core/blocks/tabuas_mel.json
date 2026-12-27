@@ -1,0 +1,8 @@
+{
+  "name": "tabuas_mel",
+  "mesh": "builtin:cube",
+  "texture": "tabuas_mel",
+  "tags": [
+    "flammable"
+  ]
+}

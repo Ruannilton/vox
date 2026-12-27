@@ -24,9 +24,11 @@
     {
       "layer": "surface",
       "biomes": [
-        "pantano",
-        "planicies",
-        "planicies 2"
+        "pantano_dos_salgueiros",
+        "prado_florido",
+        "bosque_antigo",
+        "bosque_de_cerejeiras",
+        "floresta_de_cogumelos"
       ],
       "water_distance": {
         "min": 0,
@@ -38,12 +40,19 @@
       },
       "weight": 10,
       "max_per_area": 8,
-      "area_radius": 64
+      "area_radius": 64,
+      "soil": [
+        "#soil",
+        "#sand",
+        "snow",
+        "ice"
+      ]
     },
     {
       "layer": "water",
       "biomes": [
-        "pantano"
+        "pantano_dos_salgueiros",
+        "bosque_de_cerejeiras"
       ],
       "group": {
         "min": 1,

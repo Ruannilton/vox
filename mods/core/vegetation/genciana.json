@@ -1,0 +1,21 @@
+{
+  "name": "genciana",
+  "block": "genciana",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "serra_musgosa",
+    "vale_nevado",
+    "pinhal_nevoento"
+  ],
+  "density": 0.07,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

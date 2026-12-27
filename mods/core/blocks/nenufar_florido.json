@@ -1,0 +1,30 @@
+{
+  "name": "nenufar_florido",
+  "mesh": "meshes/nenufar.json",
+  "texture": "plants/nenufar_florido",
+  "solid": false,
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "aquatic_plant",
+    "flower",
+    "nectar"
+  ],
+  "placement_rules": {
+    "is_solid_at_offset": [
+      0,
+      -1,
+      0
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "is_solid_at_offset": [
+        0,
+        -1,
+        0
+      ]
+    },
+    "on_lost": "break"
+  }
+}

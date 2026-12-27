@@ -1269,6 +1269,9 @@ fn load_dependencies(project: &mut ModProject, root: &Path) -> Result<(), Studio
             let mesh = decode_vmesh_bytes(name.clone(), bytes)?;
             assets.vmeshes.insert(name, mesh);
         }
+        for (rel, _) in collect_files(&directory, "meshes", ".json")? {
+            assets.json_meshes.insert(format!("{dependency}:{rel}"));
+        }
     }
     project
         .dependency_ecs_components

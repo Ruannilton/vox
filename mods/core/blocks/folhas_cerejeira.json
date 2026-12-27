@@ -1,0 +1,27 @@
+{
+  "name": "folhas_cerejeira",
+  "mesh": "builtin:cube",
+  "texture": "folhas_cerejeira",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves",
+    "nectar"
+  ],
+  "particles": [
+    {
+      "effect": "petalas",
+      "rate": 0.06,
+      "offset": [
+        0,
+        -0.7,
+        0
+      ],
+      "area": [
+        0.9,
+        0.1,
+        0.9
+      ]
+    }
+  ]
+}

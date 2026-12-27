@@ -1,0 +1,25 @@
+{
+  "name": "carvalho_mae",
+  "structure": "carvalho_mae",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_antigo"
+  ],
+  "density": 0.00012,
+  "spacing": 32,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.0
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 14
+    }
+  ],
+  "priority": 200
+}

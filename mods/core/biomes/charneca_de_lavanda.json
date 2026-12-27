@@ -1,0 +1,130 @@
+{
+  "name": "charneca_de_lavanda",
+  "climate": {
+    "temperature": 0.09,
+    "humidity": -0.52
+  },
+  "base_height": 128.0,
+  "ideal_height": 0.0,
+  "height_weight": 0.8,
+  "surface_block": "grama",
+  "subsurface_block": "terra",
+  "deep_block": "pedra",
+  "subsurface_depth": 7,
+  "layers": [
+    {
+      "name": "Ondulacao",
+      "amplitude": 2.8,
+      "frequency": 0.017,
+      "octaves": 2,
+      "type": "simplex",
+      "op": "add"
+    },
+    {
+      "name": "Detalhe",
+      "amplitude": 0.98,
+      "frequency": 0.051,
+      "octaves": 2,
+      "type": "perlin",
+      "op": "add"
+    }
+  ],
+  "structures": [
+    {
+      "structure": "chale_lavanda",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "casa_do_apicultor_lavanda",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "moinho_lavanda",
+      "chance_per_mille": 2,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "circulo_de_pedras_lavanda",
+      "chance_per_mille": 4,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "coreto_prado",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "colmeia_silvestre_prado",
+      "chance_per_mille": 3,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "aldeia_do_prado",
+      "chance_per_mille": 140,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "castelo_das_roseiras",
+      "chance_per_mille": 60,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    },
+    {
+      "structure": "cripta_do_jardim",
+      "chance_per_mille": 120,
+      "min_terrain_y": 129,
+      "max_terrain_y": 360
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1.02,
+      0.98,
+      0.98
+    ],
+    "foliage": [
+      1.0,
+      0.98,
+      0.96
+    ],
+    "water": [
+      1,
+      0.99,
+      1.04
+    ],
+    "sky": [
+      1.03,
+      0.98,
+      1.05
+    ],
+    "fog": {
+      "color": [
+        0.77,
+        0.73,
+        0.84
+      ],
+      "density": 0.009,
+      "base": 130,
+      "height": 11
+    }
+  },
+  "particles": [
+    {
+      "effect": "polen",
+      "density": 0.26,
+      "time_of_day": {
+        "from": 0.3,
+        "to": 0.74
+      }
+    }
+  ]
+}

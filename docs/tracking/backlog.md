@@ -86,10 +86,14 @@ Lista única do que ainda precisa ser implementado na Vox Engine. Itens saem daq
 | BLK-21 | **Comandos de sensibilidade e velocidade** | `SetMouseSensitivity` e `SetMoveSpeed` configuráveis em runtime |
 | BLK-45 | **Entidades voxel dinâmicas com queda livre e rotação 3D** | Instanciar corpos `rapier3d` dinâmicos e render para sub-estruturas desconectadas retornadas por `MultiblockRegistry::find_disconnected_bfs6` |
 | BLK-60 | **Queda d'água entre patamares de rio** | Desenhar a água caindo de um patamar para o outro nos rios em encosta |
+| BLK-115 | **Animais selvagens que se aproximam de quem anda devagar** | Parte que faltou da interação INT-12 do [core-living-world](../especificacoes/core-living-world/plan.md): hoje só os domésticos chegam perto |
+| BLK-116 | **Estruturas pequenas que podem se sobrepor** | Duas estruturas comuns em células vizinhas de 16 blocos podem ocupar o mesmo lugar |
+| BLK-117 | **Texturas do `core` de origem não confirmada** | Refazer as listadas em [texturas-do-core](../obsidian/texturas-do-core.md) antes de distribuir o jogo |
+| BLK-118 | **Subir por escadas de mão e cipós** | A engine não tem escalada; as casas na árvore usam degraus |
 
 ## evolucao
 
-O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
+O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00-requisitos-mod-core.md) ser possível. O conteúdo do mod é feito em [core-living-world](../especificacoes/core-living-world/plan.md), sem esperar os itens adiados. Cada item já tem `plan.md` e `tasks.md`; o andamento está no `## Estado` do `tasks.md`. A ordem dos grupos é a sugerida.
 
 ### Base
 
@@ -119,18 +123,18 @@ O que a engine precisa ganhar para o [mod `core` planejado](../especificacoes/00
 | BLK-97 | **Nuvens** | [sky-clouds](../especificacoes/sky-clouds/plan.md) | `BLK-96` | Camada de nuvens em blocos, com vento e sombra no chão. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-98 | **Neblina atmosférica** | [ground-fog](../especificacoes/ground-fog/plan.md) | `BLK-96`, `BLK-99` | Neblina baixa por altura, bioma e hora. Soma-se à neblina de distância, que já existe. **Código pronto (0.1.169); falta validar no jogo e medir** |
 | BLK-101 | **Partículas ambientes** | [ambient-particles](../especificacoes/ambient-particles/plan.md) | `BLK-99`, `BLK-96` | Pétalas, folhas, pólen, esporos, brilhos e fumaça criados em JSON. **Código pronto (0.1.169); falta validar no jogo e medir** |
-| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio |
-| BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento |
+| BLK-102 | **Som do jogo** | [game-audio](../especificacoes/game-audio/plan.md) | `BLK-105`, `BLK-96` | Som ambiente, passos, blocos e mobs. A engine não tem áudio. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-100 | **Estações do ano** | [seasons](../especificacoes/seasons/plan.md) | `BLK-96`, `BLK-99`, `BLK-109` | 4 estações mudando cores, floradas e crescimento. **Adiado pelo Ruan em 2026-12-27** |
 | BLK-115 | **Vento** | [wind-simulation](../especificacoes/wind-simulation/plan.md) | — | Direção e força por hora e região, abrigo atrás de paredes, balanço de plantas e água, e empurrão em jogador e mobs quando é muito forte |
 
 ### Jogador
 
 | ID | Item | Plano | Depende de | Notas |
 | --- | --- | --- | --- | --- |
-| BLK-104 | **Ponto inicial do jogador** | [player-start-location](../especificacoes/player-start-location/plan.md) | `BLK-105` | Mundo novo começa em bioma acolhedor e chão seco. Hoje é sempre a coluna `(0, 0)` |
-| BLK-112 | **Usar blocos** | [block-interaction](../especificacoes/block-interaction/plan.md) | `BLK-08` | Ação de usar: portas, portões, lanternas e interações de mods |
-| BLK-113 | **Vida e perigos do jogador** | [player-vitals](../especificacoes/player-vitals/plan.md) | `BLK-107`, `BLK-104` | Vida, dano, renascimento e modo pacífico |
-| BLK-114 | **Itens, coleta e inventário** | [inventory-items](../especificacoes/inventory-items/plan.md) | `BLK-112` | Itens, coleta, inventário, baús e recompensas |
+| BLK-104 | **Ponto inicial do jogador** | [player-start-location](../especificacoes/player-start-location/plan.md) | `BLK-105` | Mundo novo começa em bioma acolhedor e chão seco. Hoje é sempre a coluna `(0, 0)`. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-112 | **Usar blocos** | [block-interaction](../especificacoes/block-interaction/plan.md) | `BLK-08` | Ação de usar: portas, portões, lanternas e interações de mods. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-113 | **Vida e perigos do jogador** | [player-vitals](../especificacoes/player-vitals/plan.md) | `BLK-107`, `BLK-104` | Vida, dano, renascimento e modo pacífico. **Adiado pelo Ruan em 2026-12-27** |
+| BLK-114 | **Itens, coleta e inventário** | [inventory-items](../especificacoes/inventory-items/plan.md) | `BLK-112` | Itens, coleta, inventário, baús e recompensas. **Adiado pelo Ruan em 2026-12-27** |
 
 Cuidados comuns:
 

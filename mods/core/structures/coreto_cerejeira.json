@@ -1,0 +1,193 @@
+{
+  "name": "coreto_cerejeira",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    13,
+    9,
+    13
+  ],
+  "anchor_offset": [
+    -6,
+    0,
+    -6
+  ],
+  "tags": [
+    "landmark"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:passaro_canoro",
+      "mean_interval_seconds": 100.0,
+      "max_nearby": 3
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cadeira_oeste",
+    "B": "cerca_cerejeira_x",
+    "C": "cerca_cerejeira_z",
+    "D": "escada_cerejeira_leste",
+    "E": "grama",
+    "F": "iris",
+    "G": "luminaria_de_papel",
+    "H": "pedra_creme",
+    "I": "pedra_musgosa",
+    "J": "peony",
+    "K": "petalas_caidas",
+    "L": "pilar_cerejeira",
+    "M": "short_grass",
+    "N": "tabuas_cerejeira",
+    "O": "tapete_lavanda",
+    "P": "telha_rosa",
+    "Q": "tijolo_creme",
+    "R": "trilha_batida",
+    "S": "vaso",
+    "T": "violeta"
+  },
+  "layers_y": [
+    [
+      "EEEEERRREEEEE",
+      "EEERRRRRRREEE",
+      "EERRRHIHRRREE",
+      "ERRHHHHHHHRRE",
+      "ERRHHIHHHHRRE",
+      "RRHHHQHHHHIRR",
+      "RRHHHHHHHHHRR",
+      "RRHHHHHHHHHRR",
+      "ERRHHHHHHHRRE",
+      "ERRIHHHHIHRRE",
+      "EERRRHHHRRREE",
+      "EEERRRRRRREEE",
+      "EEEEERRREEEEE"
+    ],
+    [
+      "TMK.....TT...",
+      ".KK.......T..",
+      "F....NNN.....",
+      "K..NNNNNNN..M",
+      "J..NNNNNNN...",
+      ".DNNNNNNNNN..",
+      ".DNNNNNNNNN..",
+      ".DNNNNNNNNN..",
+      "F..NNNNNNN...",
+      "...NNNNNNN..K",
+      ".....NNN.....",
+      ".FF.........F",
+      "K........M.K."
+    ],
+    [
+      ".............",
+      ".............",
+      ".....BLB.....",
+      "...LB...BL...",
+      "...C....SC...",
+      "......O..AC..",
+      "..L..OOO..L..",
+      "......O..AC..",
+      "...C....SC...",
+      "...LB...BL...",
+      ".....BLB.....",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      "......L......",
+      "...L.....L...",
+      ".............",
+      ".............",
+      "..L.......L..",
+      ".............",
+      ".............",
+      "...L.....L...",
+      "......L......",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      "......L......",
+      "...L.....L...",
+      ".............",
+      ".............",
+      "..L...G...L..",
+      ".............",
+      ".............",
+      "...L.....L...",
+      "......L......",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".....PPP.....",
+      "...PPPPPPP...",
+      "..PPPPPPPPP..",
+      "..PPPPPPPPP..",
+      ".PPPPPPPPPPP.",
+      ".PPPPPPPPPPP.",
+      ".PPPPPPPPPPP.",
+      "..PPPPPPPPP..",
+      "..PPPPPPPPP..",
+      "...PPPPPPP...",
+      ".....PPP.....",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      "......P......",
+      "....PPPPP....",
+      "...PPPPPPP...",
+      "...PPPPPPP...",
+      "..PPPPPPPPP..",
+      "...PPPPPPP...",
+      "...PPPPPPP...",
+      "....PPPPP....",
+      "......P......",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      ".....PPP.....",
+      "....PPPPP....",
+      "....PPPPP....",
+      "....PPPPP....",
+      ".....PPP.....",
+      ".............",
+      ".............",
+      ".............",
+      "............."
+    ],
+    [
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      "......P......",
+      ".....PPP.....",
+      "......P......",
+      ".............",
+      ".............",
+      ".............",
+      ".............",
+      "............."
+    ]
+  ]
+}

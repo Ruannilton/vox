@@ -1,0 +1,9 @@
+{
+  "name": "porta_mel_cima_oeste",
+  "mesh": "meshes/porta_oeste.json",
+  "texture": "porta_mel_cima",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

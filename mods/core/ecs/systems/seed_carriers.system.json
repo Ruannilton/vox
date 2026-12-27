@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "core:seed_carriers",
+  "fn_name": "seed_carriers_system",
+  "stage": "post_fixed",
+  "include_entity_id": true,
+  "query": [
+    {
+      "component": "vox:transform",
+      "access": "read",
+      "binding": "transform"
+    },
+    {
+      "component": "vox:mob_species_id",
+      "access": "with"
+    }
+  ],
+  "message_read": "vox:random_mob_tick",
+  "event_filters": [
+    {
+      "kind": "mob_tag",
+      "values": [
+        "seed_carrier"
+      ]
+    }
+  ],
+  "target_language": "rust"
+}

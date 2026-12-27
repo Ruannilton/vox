@@ -1,0 +1,30 @@
+{
+  "name": "copa_seca",
+  "mesh": "builtin:cube",
+  "texture": "copa_seca",
+  "transparent": true,
+  "cast_shadows": false,
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:air",
+      "mean_interval_seconds": 45.0
+    }
+  ],
+  "particles": [
+    {
+      "effect": "folhas",
+      "rate": 0.1,
+      "offset": [
+        0,
+        -0.7,
+        0
+      ],
+      "area": [
+        0.9,
+        0.1,
+        0.9
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "muro_ardosia_x",
+  "mesh": "meshes/muro_x.json",
+  "texture": "pedra_ardosia",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

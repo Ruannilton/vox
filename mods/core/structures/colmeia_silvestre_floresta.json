@@ -1,0 +1,168 @@
+{
+  "name": "colmeia_silvestre_floresta",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    9,
+    11,
+    9
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "tags": [
+    "home"
+  ],
+  "carve_air": true,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 5,
+    "max_cut": 4,
+    "margin": 3
+  },
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_ambient_spawn",
+      "mob_species": "core:abelha",
+      "mean_interval_seconds": 50.0,
+      "max_nearby": 6
+    }
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "birch_leaves",
+    "B": "birch_log",
+    "C": "campanula",
+    "D": "colmeia_de_palha",
+    "E": "fern",
+    "F": "grama",
+    "G": "lily_of_the_valley",
+    "H": "short_grass",
+    "I": "violeta"
+  },
+  "layers_y": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFBFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "HC.GICIE.",
+      "CHH.IGCHE",
+      "GGE.G.CEE",
+      ".EGHEGGGI",
+      ".HGHBEI.E",
+      "I.IHEII..",
+      "EE.GGGG.I",
+      "HH.H.....",
+      "I.H.E.IG."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....B....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....B....",
+      ".........",
+      ".........",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      ".........",
+      "....B....",
+      ".........",
+      "....D....",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "....D....",
+      "....B....",
+      "....B....",
+      "....B....",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "...AAA...",
+      "...ABA...",
+      "...AAA...",
+      "....A....",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      "...AAA...",
+      "..AAAAA..",
+      ".AAAAAA..",
+      ".AAABAAA.",
+      "..AAAAA..",
+      "..AAAAA..",
+      "...AAA...",
+      "........."
+    ],
+    [
+      ".........",
+      "..AAAAA..",
+      "..AAAAAA.",
+      ".AAAAAAA.",
+      ".AAAAAAA.",
+      ".AAAAAAA.",
+      ".AAAAAA..",
+      "...AAA...",
+      "........."
+    ],
+    [
+      ".........",
+      "...AAA...",
+      "..AAAAA..",
+      ".AAAAAAA.",
+      ".AAAAAAA.",
+      "..AAAAA..",
+      "..AAAAA..",
+      "....AA...",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "....A....",
+      "...AAA...",
+      "..AAAA...",
+      "...AAA...",
+      "....A....",
+      ".........",
+      "........."
+    ]
+  ]
+}

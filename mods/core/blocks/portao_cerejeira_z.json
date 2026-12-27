@@ -1,0 +1,9 @@
+{
+  "name": "portao_cerejeira_z",
+  "mesh": "meshes/portao_z.json",
+  "texture": "tabuas_cerejeira",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

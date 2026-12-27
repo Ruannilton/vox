@@ -54,8 +54,8 @@ def t3_01_override_vpack_v2_and_vox_replay() -> tuple[bool, str]:
             dependencies=["core"],
             structures={"e2e_obelisk": static_struct},
             overrides={
-                "patch_planicies": {
-                    "override": "core:planicies",
+                "patch_prado_florido": {
+                    "override": "core:prado_florido",
                     "mode": "patch",
                     "structures": [{"structure": "e2e_override_mod:e2e_obelisk", "chance_per_mille": 30}],
                 }

@@ -504,15 +504,23 @@ mod tests {
             .mob_spawn_rules
             .rules
             .iter()
-            .filter(|rule| rule.layer == MobSpawnLayer::Surface && !rule.soil_blocks.is_empty())
+            .filter(|rule| {
+                rule.layer == MobSpawnLayer::Surface
+                    && !rule.soil_blocks.is_empty()
+                    && !rule.biomes.is_empty()
+                    && rule.time_of_day.is_none()
+                    && rule.water_distance_min.is_none()
+                    && rule.water_distance_max.is_none()
+            })
             .collect();
-        let soil_block = grass_rules[0].soil_blocks[0];
-        let center = (0..400)
+        let (center, soil_block) = (0..400)
             .map(|step| [step * 64, step * 37])
-            .find(|&[x, z]| {
-                lookup.column_info(x, z).is_some_and(|column| {
-                    column.height > 90 && grass_rules[0].biomes.contains(&column.biome_index)
-                })
+            .find_map(|[x, z]| {
+                let column = lookup.column_info(x, z)?;
+                let rule = grass_rules
+                    .iter()
+                    .find(|rule| rule.biomes.contains(&column.biome_index))?;
+                (column.height > 90).then_some(([x, z], rule.soil_blocks[0]))
             })
             .expect("bioma com regra");
         let ground = lookup.column_info(center[0], center[1]).unwrap().height as i32;

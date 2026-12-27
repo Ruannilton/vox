@@ -1,0 +1,12 @@
+{
+  "name": "cadeira_oeste",
+  "mesh": "meshes/cadeira_oeste.json",
+  "texture": "mesa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

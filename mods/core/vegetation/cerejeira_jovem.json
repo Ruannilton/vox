@@ -1,0 +1,30 @@
+{
+  "name": "cerejeira_jovem",
+  "structure": "cerejeira_jovem",
+  "tags": [
+    "arvore"
+  ],
+  "biomes": [
+    "bosque_de_cerejeiras",
+    "clareira_das_fadas"
+  ],
+  "density": 0.00315,
+  "spacing": 9,
+  "soil": [
+    "#soil"
+  ],
+  "slope": {
+    "max": 1.6
+  },
+  "avoid": [
+    {
+      "tag": "arvore",
+      "radius": 9
+    }
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "escada_de_mao_leste",
+  "mesh": "meshes/escada_de_mao_leste.json",
+  "texture": "escada_de_mao",
+  "solid": false,
+  "transparent": true
+}

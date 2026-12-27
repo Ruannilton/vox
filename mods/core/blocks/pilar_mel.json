@@ -1,0 +1,12 @@
+{
+  "name": "pilar_mel",
+  "mesh": "meshes/pilar.json",
+  "texture": "tabuas_mel",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

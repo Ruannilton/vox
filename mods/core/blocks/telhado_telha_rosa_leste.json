@@ -1,0 +1,9 @@
+{
+  "name": "telhado_telha_rosa_leste",
+  "mesh": "meshes/telhado_leste.json",
+  "texture": "telha_rosa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  }
+}

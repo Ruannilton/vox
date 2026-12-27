@@ -1,0 +1,9 @@
+{
+  "name": "porta_mel_baixo_sul",
+  "mesh": "meshes/porta_sul.json",
+  "texture": "porta_mel_baixo",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

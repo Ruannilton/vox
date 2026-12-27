@@ -1,0 +1,86 @@
+{
+  "name": "cripta_do_jardim_salao_lado",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "flor_da_lua",
+    "B": "pedra_creme",
+    "C": "rose_bush",
+    "D": "roseira_trepadeira",
+    "E": "tijolo_creme",
+    "F": "tijolo_musgosa"
+  },
+  "layers_y": [
+    [
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE",
+      "EEEEEEEE"
+    ],
+    [
+      "EFE..EEE",
+      ".A....C.",
+      "........",
+      "........",
+      "........",
+      "........",
+      "......A.",
+      "........"
+    ],
+    [
+      "EFE..BBE",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "FEB..EEB",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........",
+      "........"
+    ],
+    [
+      "EEEBEEEE",
+      ".D......",
+      "........",
+      "........",
+      "........",
+      "........",
+      "......D.",
+      "........"
+    ],
+    [
+      "EFEEEFEE",
+      "EFEFEFEE",
+      "BEEEEEBE",
+      "EFEBFEEE",
+      "EEEEBEFE",
+      "FEEEEBEF",
+      "FEEEEEEE",
+      "EEEFEEEB"
+    ]
+  ]
+}

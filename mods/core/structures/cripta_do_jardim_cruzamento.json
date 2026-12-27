@@ -1,0 +1,83 @@
+{
+  "name": "cripta_do_jardim_cruzamento",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBABB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBBAB"
+    ],
+    [
+      "BBC..BBB",
+      "BCB..CBB",
+      "BAB..ABA",
+      "........",
+      "........",
+      "ABB..BBB",
+      "BBB..ABC",
+      "BCB..BAA"
+    ],
+    [
+      "BBC..BBB",
+      "BBB..BBB",
+      "BBA..BBA",
+      "........",
+      "........",
+      "BBB..BBB",
+      "BBB..BCB",
+      "BBB..BBB"
+    ],
+    [
+      "BCC..ABC",
+      "BBB..BCB",
+      "BBB..BBB",
+      "........",
+      "........",
+      "CBC..CBC",
+      "CCB..CAB",
+      "BBB..BBB"
+    ],
+    [
+      "BBBBBAAB",
+      "BBBCCBCB",
+      "ABBBBABC",
+      "BBCCBBBC",
+      "BBBBBBCB",
+      "BBCABBBB",
+      "BBBBCACC",
+      "BCBBBBBB"
+    ],
+    [
+      "BBBBBABB",
+      "BCBACCBB",
+      "ABBBBBBB",
+      "BABBBBBB",
+      "BBBABAAB",
+      "BBCCABCC",
+      "BBBBCAAC",
+      "CBBBABBB"
+    ]
+  ]
+}

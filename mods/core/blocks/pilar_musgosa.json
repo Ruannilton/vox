@@ -1,0 +1,12 @@
+{
+  "name": "pilar_musgosa",
+  "mesh": "meshes/pilar.json",
+  "texture": "tijolo_musgosa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "ruin_stone"
+  ]
+}

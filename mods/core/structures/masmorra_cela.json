@@ -14,72 +14,73 @@
   ],
   "palette": {
     ".": "core:air",
-    "B": "stone_bricks",
-    "C": "cracked_stone_bricks",
-    "K": "cobblestone",
-    "M": "mossy_stone_bricks",
-    "T": "tocha"
+    "A": "barril",
+    "B": "hera",
+    "C": "lanterna",
+    "D": "musgo_denso",
+    "E": "pedra_musgosa",
+    "F": "tijolo_musgosa"
   },
   "layers_y": [
     [
-      "MBBCBBBB",
-      "BKKKKKKB",
-      "MKKKKKKB",
-      "MKKKKKKK",
-      "BKKKKKKK",
-      "BKKKKKKM",
-      "BKKKKKKM",
-      "MBBBBBBB"
+      "DFFEFFFF",
+      "FEEEEEEF",
+      "DEEEEEEF",
+      "DEEEEEEE",
+      "FEEEEEEE",
+      "FEEEEEED",
+      "FEEEEEED",
+      "DFFFFFFF"
     ],
     [
-      "BBBBBBMB",
-      "BT.....B",
-      "C......B",
-      "B.......",
-      "B.......",
-      "B......B",
-      "BK.....B",
-      "BBBBBBBB"
+      "FFFFFFDF",
+      "FC.....F",
+      "E......F",
+      "F.......",
+      "F.......",
+      "F......F",
+      "FE....AF",
+      "FFFFFFFF"
     ],
     [
-      "MCBMBBBB",
-      "M......M",
-      "B......B",
-      "B.......",
-      "M.......",
-      "B......M",
-      "B......C",
-      "BBBBBBBB"
+      "DEFDFFFF",
+      "D......D",
+      "F......F",
+      "F.......",
+      "D.......",
+      "F......D",
+      "F......E",
+      "FFFFFFFF"
     ],
     [
-      "MBBCBBBB",
-      "C......B",
-      "B......B",
-      "B.......",
-      "C.......",
-      "B......B",
-      "M......B",
-      "BBBBBBMM"
+      "DFFEFFFF",
+      "E......F",
+      "F......F",
+      "F.......",
+      "E.......",
+      "F......F",
+      "D......F",
+      "FFFFFFDD"
     ],
     [
-      "CBBMBBBM",
-      "B......B",
-      "M......B",
-      "M......B",
-      "B......B",
-      "B......B",
-      "B......B",
-      "BBBBBBBM"
+      "EFFDFFFD",
+      "FB....BF",
+      "D......F",
+      "D......F",
+      "F......F",
+      "F......F",
+      "F......F",
+      "FFFFFFFD"
     ],
     [
-      "BBCBBBBB",
-      "CBBBBMBB",
-      "BBBMCBMB",
-      "CBBBCBBB",
-      "BBBCBBBB",
-      "BBBCBBBB",
-      "BBBCBCBB",
-      "BBBBBBBB"
+      "FFEFFFFF",
+      "EFFFFDFF",
+      "FFFDEFDF",
+      "EFFFEFFF",
+      "FFFEFFFF",
+      "FFFEFFFF",
+      "FFFEFEFF",
+      "FFFFFFFF"
     ]
   ]
 }

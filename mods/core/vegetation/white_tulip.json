@@ -1,0 +1,20 @@
+{
+  "name": "white_tulip",
+  "block": "white_tulip",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "bosque_de_betulas"
+  ],
+  "density": 0.06,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

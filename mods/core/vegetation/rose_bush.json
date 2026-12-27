@@ -1,0 +1,21 @@
+{
+  "name": "rose_bush",
+  "block": "rose_bush",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "colinas_do_pomar",
+    "bosque_de_cerejeiras"
+  ],
+  "density": 0.03,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

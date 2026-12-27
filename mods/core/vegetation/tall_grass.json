@@ -1,0 +1,21 @@
+{
+  "name": "tall_grass",
+  "block": "tall_grass",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "prado_florido",
+    "savana_dourada",
+    "colinas_do_pomar"
+  ],
+  "density": 0.1,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

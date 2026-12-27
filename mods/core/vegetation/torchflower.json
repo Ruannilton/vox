@@ -1,0 +1,20 @@
+{
+  "name": "torchflower",
+  "block": "torchflower",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "clareira_das_fadas",
+    "savana_dourada"
+  ],
+  "density": 0.02,
+  "soil": [
+    "#soil"
+  ],
+  "group": {
+    "radius": 9,
+    "distance": 46,
+    "outside": 0.02
+  }
+}

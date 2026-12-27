@@ -1,0 +1,85 @@
+{
+  "name": "labirinto_das_raizes_sala",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cogumelo_lampada",
+    "B": "musgo_denso",
+    "C": "terra_fertil",
+    "D": "tronco_macieira",
+    "E": "tronco_mae"
+  },
+  "layers_y": [
+    [
+      "CEEBBEEE",
+      "EBBBBBBE",
+      "EBBBBBBE",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "EBBBBBBE",
+      "BBBBBBBE",
+      "EEEBBCCE"
+    ],
+    [
+      "EEE..ECE",
+      "EDA...DE",
+      "E......E",
+      "........",
+      "........",
+      "E......E",
+      "CD...ADE",
+      "EEE..ECE"
+    ],
+    [
+      "CEC..EEE",
+      "ED....DE",
+      "E......E",
+      "........",
+      "........",
+      "E......E",
+      "ED....DE",
+      "EEE..BEB"
+    ],
+    [
+      "ECB..EEE",
+      "ED....DE",
+      "E......E",
+      "........",
+      "........",
+      "E......E",
+      "BD....DB",
+      "CCC..EEE"
+    ],
+    [
+      "CEEEEEEC",
+      "ED....DB",
+      "E......E",
+      "E......E",
+      "B......E",
+      "E......E",
+      "ED....DE",
+      "EEEEEEEE"
+    ],
+    [
+      "CEEBEEEE",
+      "EEEEEEEC",
+      "BEBEEEEB",
+      "CCEEEEEE",
+      "EEBEEEEE",
+      "EBEEEEEE",
+      "EEEEEEEE",
+      "BEEEEEBC"
+    ]
+  ]
+}

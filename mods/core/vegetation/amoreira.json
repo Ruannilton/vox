@@ -1,0 +1,22 @@
+{
+  "name": "amoreira",
+  "block": "amoreira",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "colinas_do_pomar",
+    "bosque_outonal",
+    "pinhal_nevoento"
+  ],
+  "density": 0.03,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

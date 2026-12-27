@@ -1,0 +1,13 @@
+{
+  "name": "chapeu_luminoso",
+  "mesh": "builtin:cube",
+  "texture": "chapeu_luminoso",
+  "tags": [
+    "leaves"
+  ],
+  "emission": [
+    0.18,
+    0.5,
+    0.46
+  ]
+}

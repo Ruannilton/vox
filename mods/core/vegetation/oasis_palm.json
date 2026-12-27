@@ -5,28 +5,27 @@
     "arvore"
   ],
   "biomes": [
-    "deserto"
+    "praia_das_conchas",
+    "deserto_florido"
   ],
-  "density": 0.02,
-  "spacing": 8,
+  "density": 0.004,
+  "spacing": 9,
   "soil": [
-    "sand"
+    "#soil",
+    "#sand"
   ],
-  "altitude": {
-    "min": 128,
-    "max": 160
-  },
   "slope": {
-    "max": 1.0
+    "max": 1.6
   },
-  "water_distance": {
-    "max": 12
-  },
-  "priority": 120,
   "avoid": [
     {
       "tag": "arvore",
-      "radius": 6
+      "radius": 9
     }
-  ]
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
 }

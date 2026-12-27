@@ -1,0 +1,25 @@
+{
+  "name": "alga_marinha",
+  "block": "alga_marinha",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "mar_de_algas"
+  ],
+  "density": 0.35,
+  "group": {
+    "radius": 24,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "gravel",
+    "sand",
+    "areia_de_conchas"
+  ],
+  "water_depth": {
+    "min": 2,
+    "max": 26
+  }
+}

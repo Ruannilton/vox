@@ -1,0 +1,9 @@
+{
+  "name": "portao_nogueira_z",
+  "mesh": "meshes/portao_z.json",
+  "texture": "tabuas_nogueira",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

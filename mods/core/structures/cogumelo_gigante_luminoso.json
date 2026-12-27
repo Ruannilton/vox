@@ -1,0 +1,47 @@
+{
+  "name": "cogumelo_gigante_luminoso",
+  "kind": "procedural",
+  "handler": "procedural_tree",
+  "random_yaw": true,
+  "events": [],
+  "anchor_offset": [
+    0,
+    0,
+    0
+  ],
+  "palette": {
+    "log": "core:haste_de_cogumelo",
+    "leaves": "core:chapeu_luminoso"
+  },
+  "params": {
+    "tree_style": 8.0,
+    "min_height": 9.0,
+    "max_height": 15.0,
+    "leaf_cluster_radius": 4.0,
+    "min_trunk_radius": 1.0,
+    "max_trunk_radius": 1.0,
+    "min_branches": 3.0,
+    "max_branches": 6.0,
+    "max_offset_xz": 8.0,
+    "max_offset_y": 23.0,
+    "canopy_start_frac": 0.5
+  },
+  "tags": [
+    "tree"
+  ],
+  "max_extents": [
+    17,
+    28,
+    17
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:structure_seed_dispersal",
+      "sapling_block": "core:muda_cogumelo_luminoso",
+      "min_radius": 6,
+      "max_radius": 15,
+      "min_spacing_tag": "tree",
+      "mean_interval_seconds": 3600.0
+    }
+  ]
+}

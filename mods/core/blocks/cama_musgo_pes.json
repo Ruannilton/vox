@@ -1,0 +1,17 @@
+{
+  "name": "cama_musgo_pes",
+  "mesh": "meshes/cama_pes.json",
+  "texture": {
+    "top": "tecido_musgo",
+    "sides": "tabuas_mel",
+    "bottom": "tabuas_mel"
+  },
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable",
+    "shelter"
+  ]
+}

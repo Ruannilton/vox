@@ -1,0 +1,62 @@
+{
+  "name": "mar_de_algas",
+  "climate": {
+    "temperature": 0.0,
+    "humidity": 0.0
+  },
+  "base_height": 60.2,
+  "ideal_height": -0.53,
+  "height_weight": 1.5,
+  "surface_block": "gravel",
+  "subsurface_block": "gravel",
+  "deep_block": "gravel",
+  "subsurface_depth": 6,
+  "layers": [],
+  "structures": [
+    {
+      "structure": "cabana_de_pescador_praia",
+      "chance_per_mille": 7,
+      "min_terrain_y": 122,
+      "max_terrain_y": 126
+    },
+    {
+      "structure": "cabana_de_pescador_pantano",
+      "chance_per_mille": 7,
+      "min_terrain_y": 122,
+      "max_terrain_y": 126
+    }
+  ],
+  "atmosphere": {
+    "grass": [
+      1,
+      1,
+      0.95
+    ],
+    "foliage": [
+      1,
+      1,
+      0.95
+    ],
+    "water": [
+      0.9,
+      1.04,
+      1.04
+    ],
+    "sky": [
+      0.95,
+      1,
+      1.02
+    ],
+    "fog": {
+      "color": [
+        0.66,
+        0.76,
+        0.84
+      ],
+      "density": 0.005,
+      "base": 130,
+      "height": 14
+    }
+  },
+  "particles": []
+}

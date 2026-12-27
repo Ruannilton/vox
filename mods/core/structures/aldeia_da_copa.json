@@ -1,0 +1,285 @@
+{
+  "name": "aldeia_da_copa",
+  "kind": "wfc",
+  "random_yaw": false,
+  "events": [],
+  "anchor_offset": [
+    -40,
+    0,
+    -40
+  ],
+  "piece_size": [
+    16,
+    22,
+    16
+  ],
+  "grid": [
+    5,
+    1,
+    5
+  ],
+  "carve_air": true,
+  "max_attempts": 48,
+  "terrain_fit": {
+    "mode": "level",
+    "max_fill": 14,
+    "max_cut": 10,
+    "margin": 6
+  },
+  "tags": [
+    "home"
+  ],
+  "border": {
+    "east": [
+      "campo"
+    ],
+    "west": [
+      "campo"
+    ],
+    "south": [
+      "campo"
+    ],
+    "north": [
+      "campo"
+    ],
+    "up": [
+      "campo"
+    ],
+    "down": [
+      "campo"
+    ]
+  },
+  "passages": [
+    "ponte"
+  ],
+  "pieces": [
+    {
+      "weight": 50,
+      "allow_rotation": false,
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "campo",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_mirante",
+      "weight": 4,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "ponte",
+        "east": "ponte",
+        "south": "ponte",
+        "west": "ponte",
+        "up": "campo",
+        "down": "campo"
+      },
+      "min_count": 1,
+      "max_count": 1
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_reta_1",
+      "weight": 14,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "ponte",
+        "east": "campo",
+        "south": "ponte",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_reta_2",
+      "weight": 14,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "ponte",
+        "south": "campo",
+        "west": "ponte",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_curva_1",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "ponte",
+        "south": "ponte",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_curva_2",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "ponte",
+        "west": "ponte",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_curva_3",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "ponte",
+        "north": "ponte",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_curva_4",
+      "weight": 9,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "ponte",
+        "east": "ponte",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_bifurcacao_1",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "ponte",
+        "south": "ponte",
+        "west": "ponte",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_bifurcacao_2",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "ponte",
+        "west": "ponte",
+        "north": "ponte",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_bifurcacao_3",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "ponte",
+        "north": "ponte",
+        "east": "ponte",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_ponte_bifurcacao_4",
+      "weight": 8,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "ponte",
+        "east": "ponte",
+        "south": "ponte",
+        "up": "campo",
+        "down": "campo"
+      }
+    },
+    {
+      "structure": "aldeia_da_copa_casa_1",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "north": "campo",
+        "east": "campo",
+        "south": "ponte",
+        "west": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_da_copa_casa_2",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "east": "campo",
+        "south": "campo",
+        "west": "ponte",
+        "north": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_da_copa_casa_3",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "south": "campo",
+        "west": "campo",
+        "north": "ponte",
+        "east": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    },
+    {
+      "structure": "aldeia_da_copa_casa_4",
+      "weight": 12,
+      "allow_rotation": false,
+      "terrain": "surface",
+      "faces": {
+        "west": "campo",
+        "north": "campo",
+        "east": "ponte",
+        "south": "campo",
+        "up": "campo",
+        "down": "campo"
+      },
+      "max_count": 3
+    }
+  ]
+}

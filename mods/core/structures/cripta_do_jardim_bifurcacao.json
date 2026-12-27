@@ -1,0 +1,83 @@
+{
+  "name": "cripta_do_jardim_bifurcacao",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "pedra_creme",
+    "B": "tijolo_creme",
+    "C": "tijolo_musgosa"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "CABCBBBC",
+      "BCBBABCA",
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "CCBBBBCA",
+      "CBCBBCBB",
+      "BBABBBBB"
+    ],
+    [
+      "BBBBBABB",
+      "BBBCBBBC",
+      "BBCBBBBC",
+      "........",
+      "........",
+      "CCB..AAB",
+      "ABB..CBA",
+      "BBB..BBB"
+    ],
+    [
+      "BBCCBBBB",
+      "BBBBABBB",
+      "CBBBCBBB",
+      "........",
+      "........",
+      "BBB..BBB",
+      "BBB..BBB",
+      "BBB..BBB"
+    ],
+    [
+      "BBABBCBB",
+      "BBABBBBB",
+      "ABCBBBAB",
+      "........",
+      "........",
+      "CBB..BBB",
+      "BBB..BAB",
+      "BBB..BBB"
+    ],
+    [
+      "BBBBBABB",
+      "BBCBABBB",
+      "CACBABBA",
+      "CBBABBBB",
+      "CBBCBBCB",
+      "BBBBBCBB",
+      "BCBBCBAB",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBABA",
+      "BABCBBBB",
+      "ABBCBBAC",
+      "BBABCBBB",
+      "BBCBBBBB",
+      "CBBBABBB",
+      "BBBBBCBB",
+      "BABBBBCB"
+    ]
+  ]
+}

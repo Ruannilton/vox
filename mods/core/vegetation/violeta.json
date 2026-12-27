@@ -1,0 +1,22 @@
+{
+  "name": "violeta",
+  "block": "violeta",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_de_betulas",
+    "bosque_antigo",
+    "bosque_de_cerejeiras",
+    "clareira_das_fadas"
+  ],
+  "density": 0.14,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

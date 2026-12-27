@@ -1,0 +1,12 @@
+{
+  "name": "escada_betula_oeste",
+  "mesh": "meshes/escada_oeste.json",
+  "texture": "tabuas_betula",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "flammable"
+  ]
+}

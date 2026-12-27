@@ -4,5 +4,8 @@
   "texture": "short_dry_grass",
   "transparent": true,
   "solid": false,
-  "cast_shadows": false
+  "cast_shadows": false,
+  "tags": [
+    "edible_grass"
+  ]
 }

@@ -1,0 +1,12 @@
+{
+  "name": "estante",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "estante",
+    "top": "tabuas_nogueira",
+    "bottom": "tabuas_nogueira"
+  },
+  "tags": [
+    "flammable"
+  ]
+}

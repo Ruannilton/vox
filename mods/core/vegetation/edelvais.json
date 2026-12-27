@@ -1,0 +1,20 @@
+{
+  "name": "edelvais",
+  "block": "edelvais",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "serra_musgosa",
+    "vale_nevado"
+  ],
+  "density": 0.08,
+  "group": {
+    "radius": 10,
+    "distance": 40,
+    "outside": 0.05
+  },
+  "soil": [
+    "#soil"
+  ]
+}

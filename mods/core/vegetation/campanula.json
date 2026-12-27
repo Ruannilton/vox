@@ -1,0 +1,21 @@
+{
+  "name": "campanula",
+  "block": "campanula",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "bosque_antigo",
+    "clareira_das_fadas",
+    "bosque_de_betulas"
+  ],
+  "density": 0.16,
+  "group": {
+    "radius": 14,
+    "distance": 44,
+    "outside": 0.04
+  },
+  "soil": [
+    "#soil"
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "name": "gruta_de_cristal_escada_topo",
+  "kind": "static",
+  "random_yaw": false,
+  "size": [
+    8,
+    6,
+    8
+  ],
+  "anchor_offset": [
+    -4,
+    0,
+    -4
+  ],
+  "palette": {
+    ".": "core:air",
+    "A": "cristal_suave",
+    "B": "pedra_ardosia",
+    "C": "tijolo_ardosia"
+  },
+  "layers_y": [
+    [
+      "BBBBBBBB",
+      "CC.....B",
+      "BC.....B",
+      "BCCCCCCC",
+      "BCCCCCCC",
+      "CCCCCCCB",
+      "BCCCCCCB",
+      "BBBBCCBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B.....AC",
+      "BBCBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "B......B",
+      "B......B",
+      "B.......",
+      "B.......",
+      "C......B",
+      "B......B",
+      "CBBBCBBB"
+    ],
+    [
+      "BBBBCBBB",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "B......B",
+      "BBBBBBBB"
+    ],
+    [
+      "BBBBBBBB",
+      "BBBBBBBB",
+      "BBBBBCBB",
+      "BBBBCCBC",
+      "BBBBBBBB",
+      "BBBCBBCC",
+      "BBBBBBBB",
+      "BBCBBBBB"
+    ]
+  ]
+}

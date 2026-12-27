@@ -1,0 +1,12 @@
+{
+  "name": "laje_musgosa",
+  "mesh": "meshes/laje.json",
+  "texture": "tijolo_musgosa",
+  "solid": false,
+  "physics": {
+    "blocking": true
+  },
+  "tags": [
+    "ruin_stone"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "flor_do_deserto",
+  "block": "flor_do_deserto",
+  "tags": [
+    "rasteira"
+  ],
+  "biomes": [
+    "deserto_florido"
+  ],
+  "density": 0.12,
+  "group": {
+    "radius": 18,
+    "distance": 48,
+    "outside": 0.02
+  },
+  "soil": [
+    "#sand"
+  ]
+}

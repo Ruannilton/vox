@@ -1,0 +1,13 @@
+{
+  "name": "tronco_mae",
+  "mesh": "builtin:cube",
+  "texture": {
+    "sides": "tronco_mae",
+    "top": "tronco_mae_topo",
+    "bottom": "tronco_mae_topo"
+  },
+  "tags": [
+    "log",
+    "flammable"
+  ]
+}

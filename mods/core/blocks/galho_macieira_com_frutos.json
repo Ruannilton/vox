@@ -1,0 +1,18 @@
+{
+  "name": "galho_macieira_com_frutos",
+  "mesh": "builtin:cube",
+  "texture": "galho_macieira_com_frutos",
+  "transparent": true,
+  "cast_shadows": false,
+  "tags": [
+    "leaves",
+    "edible_fruit"
+  ],
+  "random_tickers": [
+    {
+      "ticker": "vox:stage_transform",
+      "next_block": "core:galho_macieira",
+      "mean_interval_seconds": 2400.0
+    }
+  ]
+}

@@ -5,27 +5,27 @@
     "arvore"
   ],
   "biomes": [
-    "deserto"
+    "deserto_florido",
+    "savana_dourada"
   ],
-  "density": 0.0006,
+  "density": 0.0008,
   "spacing": 20,
   "soil": [
-    "sand"
+    "#soil",
+    "#sand"
   ],
-  "altitude": {
-    "min": 138,
-    "max": 220
-  },
   "slope": {
-    "max": 1.2
-  },
-  "water_distance": {
-    "min": 16
+    "max": 1.6
   },
   "avoid": [
     {
       "tag": "arvore",
-      "radius": 10
+      "radius": 14
     }
-  ]
+  ],
+  "group": {
+    "radius": 40,
+    "distance": 120,
+    "outside": 0.12
+  }
 }

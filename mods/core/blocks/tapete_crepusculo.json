@@ -1,0 +1,9 @@
+{
+  "name": "tapete_crepusculo",
+  "mesh": "meshes/tapete.json",
+  "texture": "tecido_crepusculo",
+  "solid": false,
+  "tags": [
+    "flammable"
+  ]
+}

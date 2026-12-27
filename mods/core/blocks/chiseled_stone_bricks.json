@@ -1,5 +1,8 @@
 {
   "name": "chiseled_stone_bricks",
   "mesh": "builtin:cube",
-  "texture": "chiseled_stone_bricks"
+  "texture": "chiseled_stone_bricks",
+  "tags": [
+    "ruin_stone"
+  ]
 }

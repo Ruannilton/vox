@@ -1,0 +1,49 @@
+{
+  "name": "cristal_suave",
+  "mesh": "builtin:cross",
+  "texture": "cristal_suave",
+  "transparent": true,
+  "solid": false,
+  "cast_shadows": false,
+  "emission": [
+    0.5,
+    0.42,
+    0.85
+  ],
+  "light": {
+    "type": "point",
+    "color": [
+      0.76,
+      0.68,
+      1.0
+    ],
+    "intensity": 2.2,
+    "range": 9.0,
+    "offset": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "softness": 0.4,
+    "cast_shadows": false,
+    "pulse": 0.2,
+    "pulse_hz": 0.25
+  },
+  "placement_rules": {
+    "is_solid_at_offset": [
+      0,
+      -1,
+      0
+    ]
+  },
+  "support_rules": {
+    "condition": {
+      "is_solid_at_offset": [
+        0,
+        -1,
+        0
+      ]
+    },
+    "on_lost": "break"
+  }
+}
