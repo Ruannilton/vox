@@ -637,6 +637,8 @@ Todos os buffers de `entity_light` (`light_state`, `light_instances`, `dynamic_e
 
 **Build (`vox`, `tools/vox_cli/`):** cada etapa guarda em `bin/.build/state.json` o comando, a identidade da ferramenta e o hash das entradas e saídas; só recompila quando algo disso muda. As dependências dos shaders vêm do `-depfile` do `slangc`. Os crates de biblioteca ficam na versão fixa `0.1.0`, para que um commit recompile apenas o `vox-app`. Para forçar tudo exceto o Cargo, apague `bin/.build/`.
 
+**CI (`.github/workflows/ci.yml`):** em cada PR (abertura e commits novos) e em cada push na `main`, que também aquece o cache do Cargo, um runner Windows do GitHub instala `slangc` e Odin nas versões fixadas no topo do arquivo e roda `vox build`, `cargo build --workspace`, `vox test --no-fail-fast` e os testes do comando `vox`. O runner não tem GPU: conferência de VUIDs, captura Tracy e o jogo aberto continuam no PC.
+
 `crates/vox-app/Cargo.toml` (`version = "0.1.N"`) é a fonte única da versão do motor (lida em tempo de compilação via `env!("CARGO_PKG_VERSION")`). O hook `tools/git-hooks/pre-commit`, ativado localmente por `git config core.hooksPath tools/git-hooks`, lê a versão atual nesse arquivo, incrementa `N`, atualiza a entrada `vulkan-engine` do `Cargo.lock` quando ele não tem mudanças pendentes, adiciona os dois ao commit e valida a documentação via `cargo doc --workspace --no-deps`.
 
 Com cwd em `bin/`, `debug_paths::DebugPaths::init` cria `debug/<VERSION>/` e suas subpastas (`log.txt`, `telemetry/`, `events/`, `tracy/`).
