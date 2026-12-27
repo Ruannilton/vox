@@ -57,10 +57,8 @@ struct BlockDefinition {
     float  base_roughness;
     float  base_metallic;
     float  volume_absorption;
-    // bits 0..1 = tipo de tom (0 nenhum, 1 grama, 2 folhagem) | bits 8..13 = faces +X, -X, +Y, -Y, +Z, -Z
-    uint   biome_tint;
-    // 0 = sem máscara; n = camada n - 1 da textura
-    uint   biome_tint_mask;
+    uint   padding_5;
+    uint   padding_6;
 };
 
 struct LightEmitterDefinition {

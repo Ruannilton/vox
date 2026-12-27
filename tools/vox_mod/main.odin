@@ -151,7 +151,6 @@ compile_mod_directory :: proc(source_directory: string, output_path: string) {
 	collect_category(source_directory, "fluids", ".json", .FLUID_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "structures", ".json", .STRUCTURE_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "vegetation", ".json", .VEGETATION_JSON, &entries, &owned_buffers, &owned_paths)
-	collect_category(source_directory, "particles", ".json", .PARTICLE_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".json", .MESH_JSON, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "meshes", ".vmesh", .MESH_VMESH, &entries, &owned_buffers, &owned_paths)
 	collect_category(source_directory, "textures", ".png", .TEXTURE_PNG, &entries, &owned_buffers, &owned_paths)
@@ -256,7 +255,7 @@ walk_files_recursive :: proc(
 @(private="file")
 validate_entry :: proc(logical_path: string, kind: vpack.VmodEntryKind, data: []u8) {
 	#partial switch kind {
-	case .BLOCK_JSON, .OVERRIDE_JSON, .BIOME_JSON, .EMITTER_JSON, .FLUID_JSON, .MESH_JSON, .WORLDGEN_GRAPH, .PARTICLE_JSON:
+	case .BLOCK_JSON, .OVERRIDE_JSON, .BIOME_JSON, .EMITTER_JSON, .FLUID_JSON, .MESH_JSON, .WORLDGEN_GRAPH:
 		parsed_value, parse_error := json.parse(data, allocator = context.temp_allocator)
 		if parse_error != .None {
 			fatal("{}: JSON inválido ({})", logical_path, parse_error)

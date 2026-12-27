@@ -1,8 +1,8 @@
 use tracing::info;
 
 use crate::config::{
-    AoMode, CloudMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, ParticleMode,
-    RenderQualityPreset, ShadowMode, SurfaceCacheFilterMode,
+    AoMode, Config, DirectLightMode, GiMode, GiQuality, LightingMode, RenderQualityPreset,
+    ShadowMode, SurfaceCacheFilterMode,
 };
 use crate::world_save::WorldSaveStatus;
 
@@ -519,7 +519,6 @@ impl UiHudState {
                     });
 
                 draw_resolution_and_distance_settings(ui, config);
-                draw_atmosphere_settings(ui, config);
 
                 ui.separator();
 
@@ -723,41 +722,6 @@ pub fn display_item_name(full_name: &str) -> &str {
     match full_name.split_once(':') {
         Some((_, suffix)) if !suffix.is_empty() => suffix,
         _ => full_name,
-    }
-}
-
-fn draw_atmosphere_settings(ui: &mut egui::Ui, config: &mut Config) {
-    let settings = &mut config.render_features;
-    egui::ComboBox::from_label("Nuvens")
-        .selected_text(cloud_mode_label(settings.clouds))
-        .show_ui(ui, |ui| {
-            for mode in [CloudMode::Off, CloudMode::Simple, CloudMode::Full] {
-                ui.selectable_value(&mut settings.clouds, mode, cloud_mode_label(mode));
-            }
-        });
-    egui::ComboBox::from_label("Particulas")
-        .selected_text(particle_mode_label(settings.particles))
-        .show_ui(ui, |ui| {
-            for mode in [ParticleMode::Off, ParticleMode::Low, ParticleMode::Full] {
-                ui.selectable_value(&mut settings.particles, mode, particle_mode_label(mode));
-            }
-        });
-    ui.checkbox(&mut settings.ground_fog, "Neblina junto ao chao");
-}
-
-fn cloud_mode_label(mode: CloudMode) -> &'static str {
-    match mode {
-        CloudMode::Off => "Desativadas",
-        CloudMode::Simple => "Sem sombra no chao",
-        CloudMode::Full => "Completas",
-    }
-}
-
-fn particle_mode_label(mode: ParticleMode) -> &'static str {
-    match mode {
-        ParticleMode::Off => "Desativadas",
-        ParticleMode::Low => "Poucas",
-        ParticleMode::Full => "Completas",
     }
 }
 

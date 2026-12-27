@@ -4,11 +4,11 @@ Checklist de execução derivado de [`plan.md`](plan.md).
 
 ## Estado
 
-- **Responsável**: Claude
-- **Branch**: `claude/project-thread-lobe0s` (as cinco features na mesma branch, a pedido do Ruan)
+- **Responsável**: livre
+- **Branch**: —
 - **Atualizado em**: 2026-12-27
-- **Próximo passo**: terminar o código e compilar
-- **Bloqueios e achados**: Usa a base de `day-night-cycle` e `biome-tint` feitas nesta branch. Build só depois de todo o código escrito; a conferência no jogo é manual, pelo Ruan.
+- **Próximo passo**: revisão do plano pelo Ruan; depois, `GFG-01`
+- **Bloqueios e achados**: planejado a partir da leitura do código na `main` `a034873`; nada foi implementado nem medido. Depende de: [`day-night-cycle`](../day-night-cycle/plan.md), [`biome-tint`](../biome-tint/plan.md).
 
 ## Regras de Execução
 

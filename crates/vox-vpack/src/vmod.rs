@@ -35,7 +35,6 @@ pub enum VmodEntryKind {
     EcsSystemJson = 19,
     FluidJson = 20,
     VegetationJson = 21,
-    ParticleJson = 22,
 }
 
 impl VmodEntryKind {
@@ -63,7 +62,6 @@ impl VmodEntryKind {
             19 => Some(Self::EcsSystemJson),
             20 => Some(Self::FluidJson),
             21 => Some(Self::VegetationJson),
-            22 => Some(Self::ParticleJson),
             _ => None,
         }
     }

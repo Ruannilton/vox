@@ -10,12 +10,12 @@ use vox_mod_abi::{
 use crate::ecs::{MAX_NEIGHBOR_CASCADE_DEPTH, NeighborCascadeTracker, PendingWorldCommands};
 use crate::stateful_voxel::{DynamicVoxelLight, LastSimulatedTick, VoxelBlockId, VoxelPosition};
 use crate::tick_schedule::SimulationClock;
-use crate::world_clock::WorldClock;
 use crate::voxel_types::NEIGHBOR_OFFSETS;
 use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
 use crate::world_conditions::{SupportLostAction, WorldConditionCatalog};
 
 const TICKS_PER_SECOND: f32 = 60.0;
+const DAY_CYCLE_TICKS: f32 = 20_000.0;
 
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -215,7 +215,6 @@ pub(crate) fn fuel_burner_tick_system(
 
 pub(crate) fn light_animator_system(
     clock: Res<SimulationClock>,
-    world_clock: Option<Res<WorldClock>>,
     mut query: Query<(
         &VoxelPosition,
         &LightAnimator,
@@ -225,7 +224,6 @@ pub(crate) fn light_animator_system(
 ) {
     let _zone = vox_tracy::zone_span("light_animator_tick");
     let time_seconds = clock.tick as f32 / TICKS_PER_SECOND;
-    let day_fraction = world_clock.map_or(0.5, |world_clock| world_clock.day_fraction());
     for (&VoxelPosition(coord), animator, mut light, burner_opt) in &mut query {
         if light.active == 0 {
             continue;
@@ -268,7 +266,8 @@ pub(crate) fn light_animator_system(
                 }
             }
             LIGHT_ANIM_DAY_NIGHT => {
-                let night_factor = 0.5 + 0.5 * (day_fraction * TAU).cos();
+                let cycle = ((clock.tick as f32 / DAY_CYCLE_TICKS) * TAU + phase).sin();
+                let night_factor = (0.5 - 0.5 * cycle).clamp(0.0, 1.0);
                 (1.0 - animator.amplitude.clamp(0.0, 1.0)) + animator.amplitude.clamp(0.0, 1.0) * night_factor
             }
             _ => 1.0,

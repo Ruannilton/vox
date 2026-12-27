@@ -13,10 +13,6 @@ pub use performance_log::*;
 pub use resource_cost::*;
 
 pub const SKY_EXPOSURE_BYTES: u64 = 256 * 128 * 256 / 2;
-pub const BIOME_TINT_MAP_BYTES: u64 = 512 * 512 * 8;
-pub const CLOUD_MAP_BYTES: u64 = 256 * 256;
-pub const PARTICLE_CAPACITY: u32 = 32_768;
-pub const PARTICLE_POOL_BYTES: u64 = PARTICLE_CAPACITY as u64 * 32;
 pub const HYDROLOGY_REGION_COLUMNS: u32 = 512;
 pub const HYDROLOGY_CHUNK_REACH: u32 = 576;
 const HYDROLOGY_TILE_BYTES: u64 = 128 * 128 * 8;

@@ -11,9 +11,9 @@ pub mod wfc;
 pub mod worldgen;
 
 pub use format::{
-    VpackBiomeProperties, VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
+    VpackBlockRule, VpackBlockTag, VpackBlockbenchModel, VpackData, VpackEcsWasmModule,
     VpackEntityPrefab, VpackError, VpackHeader, VpackMobRig, VpackMobSpecies, VpackMobTag,
-    VpackModInfo, VpackParticleEffect, VpackSection, VpackSectionId, VpackStructureTag, VpackVegetationRule,
+    VpackModInfo, VpackSection, VpackSectionId, VpackStructureTag, VpackVegetationRule,
     VpackWasmModule, VpackWfcRules, VpackWorldTicker, VpackWorldgenConfig, VpackWorldgenGraph,
     VpackWorldgenModule, decode_vpack, decode_vpack_header, fnv1a_64, structure_key_equals, structure_palette_lookup,
     structure_param_lookup,
