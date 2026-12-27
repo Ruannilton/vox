@@ -56,9 +56,6 @@ pub(crate) struct MobDying;
 pub(crate) struct MobSenses {
     pub(crate) prey_entity_bits: u64,
     pub(crate) prey_position: Vec3,
-    pub(crate) prey_distance: f32,
-    pub(crate) companion_entity_bits: u64,
-    pub(crate) companion_position: Vec3,
     pub(crate) herd_center: Vec3,
     pub(crate) herd_size: u32,
 }
@@ -73,6 +70,21 @@ pub(crate) struct MobActionMemory {
     pub(crate) blocked_until_tick: [u64; MOB_ACTION_COUNT],
     pub(crate) shore_target: Option<[i32; 3]>,
     pub(crate) next_shore_search_tick: u64,
+    pub(crate) fright_position: Vec3,
+    pub(crate) fright_entity_bits: u64,
+    pub(crate) fright_until_tick: u64,
+}
+
+impl MobActionMemory {
+    pub(crate) fn frighten(&mut self, position: Vec3, entity_bits: u64, until_tick: u64) {
+        self.fright_position = position;
+        self.fright_entity_bits = entity_bits;
+        self.fright_until_tick = until_tick;
+    }
+
+    pub(crate) fn is_frightened(&self, tick: u64) -> bool {
+        tick < self.fright_until_tick
+    }
 }
 
 impl MobLifecycle {

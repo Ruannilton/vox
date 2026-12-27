@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::{Component, Query, Res};
+use bevy_ecs::prelude::{Component, Has, Query, Res};
 use glam::{Quat, Vec3};
 use vox_vpack::bbmodel::{
     ParsedAnimationClip, quat_from_euler_deg_xyz, quat_nlerp, sample_clip_time,
@@ -7,14 +7,24 @@ use vox_vpack::bbmodel::{
 
 use crate::ecs::{FixedTimeAccumulator, Transform};
 use crate::mob::{
-    MOB_ACTION_FLEE, MOB_ACTION_GRAZE, MOB_ACTION_WANDER, MOB_STAGE_EXECUTING, MobAnimationIntent,
-    MobLocomotion, MobSpeciesCatalog, MobSpeciesId,
+    MOB_ACTION_ATTACK, MOB_ACTION_CHASE, MOB_ACTION_DRINK, MOB_ACTION_FLEE, MOB_ACTION_GRAZE,
+    MOB_ACTION_SLEEP, MOB_ACTION_WANDER, MOB_STAGE_EXECUTING, MobAnimationIntent, MobLocomotion,
+    MobSpeciesCatalog, MobSpeciesId, MobSpeciesSpec,
 };
 use crate::mob_baker::BakedMobArchetype;
+use crate::mob_components::MobAquaticLocomotion;
+use crate::mob_lifecycle::{MOB_DEATH_CLIP_KEY, MobDying};
 use crate::mob_render::MobRenderFrameData;
 use crate::voxel_types::BoneTransform;
 
 pub const MOB_ANIM_CROSSFADE_SECONDS: f32 = 0.18;
+const MOVING_SPEED_RATIO: f32 = 0.12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MobPoseContext {
+    is_dying: bool,
+    is_swimming: bool,
+}
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MobAnimationState {
@@ -67,12 +77,14 @@ pub(crate) fn mob_animation_controller_system(
         &MobLocomotion,
         &MobAnimationIntent,
         &mut MobAnimationState,
+        Option<&MobAquaticLocomotion>,
+        Has<MobDying>,
     )>,
 ) {
     let _zone = vox_tracy::zone_span("mob_anim_control");
     let dt = fixed_time.fixed_delta_seconds.max(1e-4);
 
-    for (species_id, transform, locomotion, intent, mut state) in &mut query {
+    for (species_id, transform, locomotion, intent, mut state, aquatic, is_dying) in &mut query {
         let Some(species) = catalog.get(species_id.0) else {
             continue;
         };
@@ -83,20 +95,20 @@ pub(crate) fn mob_animation_controller_system(
             continue;
         };
 
-        let target_clip_name = if intent.action_id == MOB_ACTION_FLEE {
-            species.anim_flee.as_str()
-        } else if intent.action_id == MOB_ACTION_GRAZE && intent.sub_stage == MOB_STAGE_EXECUTING {
-            species.anim_graze.as_str()
-        } else if intent.action_id == MOB_ACTION_WANDER || intent.speed_ratio > 0.12 {
-            species.anim_walk.as_str()
-        } else {
-            species.anim_idle.as_str()
+        let pose_context = MobPoseContext {
+            is_dying,
+            is_swimming: aquatic.is_some_and(|aquatic| {
+                aquatic.aquatic_flags & vox_mod_abi::AQUATIC_FLAG_IN_WATER != 0
+            }),
         };
-
-        let target_index = archetype
-            .find_clip_index(target_clip_name)
-            .or_else(|| archetype.find_clip_index("idle"))
-            .unwrap_or(0);
+        let clip_keys = clip_key_candidates(intent, pose_context);
+        let (target_index, is_moving_clip) = clip_keys
+            .iter()
+            .find_map(|key| {
+                let clip_index = archetype.find_clip_index(clip_name_for_key(species, key))?;
+                Some((clip_index, matches!(*key, "walk" | "flee" | "run" | "swim")))
+            })
+            .unwrap_or((0, false));
         if target_index != state.active_clip_index {
             state.previous_clip_index = state.active_clip_index;
             state.previous_clip_time = state.clip_time;
@@ -106,9 +118,7 @@ pub(crate) fn mob_animation_controller_system(
             state.has_previous = true;
         }
 
-        state.playback_speed = if target_clip_name == species.anim_walk.as_str()
-            || target_clip_name == species.anim_flee.as_str()
-        {
+        state.playback_speed = if is_moving_clip {
             intent.speed_ratio.clamp(0.5, 2.0)
         } else {
             1.0
@@ -178,6 +188,7 @@ pub(crate) fn evaluate_archetype_pose(
     state: &MobAnimationState,
     root_pos: Vec3,
     root_rot: Quat,
+    root_scale: f32,
     out_poses: &mut Vec<BoneTransform>,
 ) {
     let bone_count = archetype.bones.len();
@@ -243,7 +254,7 @@ pub(crate) fn evaluate_archetype_pose(
         let (parent_t, parent_r, parent_s) = if parent_index >= 0 && (parent_index as usize) < idx {
             world_bones[parent_index as usize]
         } else {
-            (root_pos, root_rot, 1.0)
+            (root_pos, root_rot, root_scale)
         };
         let world_t = parent_t + parent_r * (local_t[idx] * parent_s);
         let world_r = (parent_r * local_r[idx]).normalize();
@@ -254,6 +265,44 @@ pub(crate) fn evaluate_archetype_pose(
             translation: world_t.to_array(),
             scale: world_s,
         });
+    }
+}
+
+fn clip_key_candidates(
+    intent: &MobAnimationIntent,
+    context: MobPoseContext,
+) -> &'static [&'static str] {
+    if context.is_dying {
+        return &[MOB_DEATH_CLIP_KEY, "idle"];
+    }
+    if context.is_swimming {
+        return match intent.action_id {
+            MOB_ACTION_FLEE | MOB_ACTION_CHASE => &["flee", "swim", "walk", "idle"],
+            MOB_ACTION_ATTACK => &["attack", "swim", "walk", "idle"],
+            _ => &["swim", "walk", "idle"],
+        };
+    }
+    let is_executing = intent.sub_stage == MOB_STAGE_EXECUTING;
+    match intent.action_id {
+        MOB_ACTION_FLEE => &["flee", "idle"],
+        MOB_ACTION_CHASE => &["run", "flee", "walk", "idle"],
+        MOB_ACTION_ATTACK => &["attack", "graze", "idle"],
+        MOB_ACTION_GRAZE if is_executing => &["graze", "idle"],
+        MOB_ACTION_DRINK if is_executing => &["drink", "graze", "idle"],
+        MOB_ACTION_SLEEP if is_executing => &["sleep", "idle"],
+        MOB_ACTION_WANDER => &["walk", "idle"],
+        _ if intent.speed_ratio > MOVING_SPEED_RATIO => &["walk", "idle"],
+        _ => &["idle"],
+    }
+}
+
+fn clip_name_for_key<'a>(species: &'a MobSpeciesSpec, key: &'a str) -> &'a str {
+    match key {
+        "idle" => &species.anim_idle,
+        "walk" => &species.anim_walk,
+        "graze" => &species.anim_graze,
+        "flee" => &species.anim_flee,
+        _ => species.animation_clips.get(key).map_or(key, String::as_str),
     }
 }
 
@@ -377,12 +426,41 @@ mod tests {
             ..MobAnimationState::default()
         };
         let mut poses = Vec::new();
-        evaluate_archetype_pose(&archetype, &state, Vec3::ZERO, Quat::IDENTITY, &mut poses);
+        evaluate_archetype_pose(&archetype, &state, Vec3::ZERO, Quat::IDENTITY, 1.0, &mut poses);
         assert_eq!(poses.len(), 4);
         assert!((poses[0].translation[1] - 0.1).abs() < 1e-4);
         assert!(poses[1].rotation[1].abs() > 0.05);
         assert!(poses[2].rotation[1].abs() > 0.05);
         assert!((poses[3].translation[1] - 0.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn new_actions_fall_back_to_existing_clips() {
+        let land = MobPoseContext {
+            is_dying: false,
+            is_swimming: false,
+        };
+        let intent = |action_id, sub_stage| MobAnimationIntent {
+            action_id,
+            sub_stage,
+            ..Default::default()
+        };
+        assert_eq!(
+            clip_key_candidates(&intent(MOB_ACTION_CHASE, 0), land),
+            &["run", "flee", "walk", "idle"]
+        );
+        assert_eq!(
+            clip_key_candidates(&intent(MOB_ACTION_DRINK, MOB_STAGE_EXECUTING), land)[1],
+            "graze"
+        );
+        let dying = MobPoseContext {
+            is_dying: true,
+            is_swimming: true,
+        };
+        assert_eq!(
+            clip_key_candidates(&intent(MOB_ACTION_FLEE, 0), dying)[0],
+            MOB_DEATH_CLIP_KEY
+        );
     }
 
     #[test]

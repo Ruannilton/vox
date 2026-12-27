@@ -58,7 +58,11 @@ impl BiomeLookup {
     pub fn from_assets(assets: &VoxelAssets) -> Self {
         Self {
             source: BiomeColumnSource::from_assets(assets).map(Arc::new),
-            names: Arc::default(),
+            names: assets
+                .biome_properties
+                .iter()
+                .map(|biome| biome.name.clone())
+                .collect(),
             cached_areas: HashMap::new(),
         }
     }

@@ -9,13 +9,13 @@ use crate::mob::{
     DormantEntityStore, MobHabitat, MobSpawnRequest, MobSpawnerState, MobSpeciesCatalog,
     MobSpeciesId, MobSpeciesSpec, MobVitals, is_swimmable, spawn_mob_with_commands,
 };
-use crate::mob_ai::needs::{day_fraction, is_within_day_window};
 use crate::mob_lifecycle::MobDying;
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_fluid_worker::FluidBridge;
 use crate::voxel_mirror::MirrorManager;
 use crate::wasm_ecs_runtime::{MirrorHandle, WasmFrameContext};
+use crate::world_clock::{WorldClock, is_inside_day_range};
 
 pub(crate) const MOB_SPAWN_MIN_DISTANCE: f32 = 24.0;
 pub(crate) const MOB_SPAWN_MAX_DISTANCE: f32 = 96.0;
@@ -117,6 +117,7 @@ impl MobSpawnCatalog {
 pub(crate) fn mob_spawning_system(
     mut commands: Commands,
     clock: Res<SimulationClock>,
+    world_clock: Res<WorldClock>,
     spawn_catalog: Res<MobSpawnCatalog>,
     species_catalog: Res<MobSpeciesCatalog>,
     mut biome_lookup: ResMut<BiomeLookup>,
@@ -146,7 +147,7 @@ pub(crate) fn mob_spawning_system(
     let view = SpawnWorldView {
         mirror: &mirror,
         fluid: fluid_handle.as_deref().map(|handle| handle.0.as_ref()),
-        day_fraction: day_fraction(clock.tick),
+        day_fraction: world_clock.day_fraction(),
         player_position: player.position,
     };
     let step_seed = hash_mix(
@@ -430,7 +431,7 @@ fn rule_accepts_site(
         || world_y > rule.altitude[1]
         || rule
             .time_of_day
-            .is_some_and(|[from, to]| !is_within_day_window(view.day_fraction, from, to))
+            .is_some_and(|[from, to]| !is_inside_day_range(view.day_fraction, from, to))
         || rule
             .soil_block_ids
             .as_ref()

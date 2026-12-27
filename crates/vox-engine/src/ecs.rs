@@ -14,8 +14,8 @@ use crate::events::{EventBus, EventPayload, EventType};
 use crate::gameplay::GameplayManager;
 use crate::mob::{
     DormantEntityStore, MOB_SPECIES_HERBIVORE_ID, MobChunkIndex, MobRenderProxyBuffer,
-    MobSpawnerState, MobSpeciesCatalog, MobSpeciesId, MobVitals, VoxelReservationTable,
-    extract_mob_render_proxies_system, mob_locomotion_system, mob_pilot_spawner_system,
+    MobSpawnRequest, MobSpawnerState, MobSpeciesCatalog, MobSpeciesId, MobVitals, VoxelReservationTable,
+    extract_mob_render_proxies_system, mob_locomotion_system,
     spawn_mob_with_commands,
 };
 use crate::mob_ai::mob_utility_ai_system;
@@ -218,6 +218,7 @@ pub struct PendingRadialImpulse {
     pub radius: f32,
     pub impulse: f32,
     pub damage: f32,
+    pub cause: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -384,6 +385,8 @@ impl EcsWorld {
         world.insert_resource(crate::voxel_explosion::ExplosionWavefrontQueue::default());
         world.insert_resource(crate::voxel_multiblock::BudgetedBfsQueue::default());
         world.insert_resource(crate::flora_tickers::NativeTickerCatalog::default());
+        world.insert_resource(crate::mob_spawning::MobSpawnCatalog::default());
+        world.insert_resource(crate::mob_ai::MobAttackQueue::default());
         world.insert_resource(MobSpawnerState {
             enabled: true,
             max_active: crate::mob::MOB_DEFAULT_MAX_ACTIVE,
@@ -434,11 +437,19 @@ impl EcsWorld {
         );
         fixed_schedule.add_systems(
             (
-                crate::mob_perception::mob_perception_system,
-                mob_utility_ai_system,
-                mob_astar_step_system,
-                mob_steering_system,
-                crate::mob_aerial::mob_aerial_locomotion_system,
+                (
+                    crate::mob_lifecycle::mob_death_system,
+                    crate::mob_perception::mob_perception_system,
+                    crate::mob_herd::mob_herd_alert_system,
+                    mob_utility_ai_system,
+                    crate::mob_ai::mob_attack_resolution_system,
+                    mob_astar_step_system,
+                    mob_steering_system,
+                    crate::mob_aerial::mob_aerial_locomotion_system,
+                    crate::mob_aquatic::mob_aquatic_locomotion_system,
+                    crate::mob_aquatic::mob_shore_seek_system,
+                )
+                    .chain(),
                 crate::voxel_explosion::explosion_wavefront_system,
                 crate::block_behaviors::fuel_burner_tick_system,
                 crate::block_behaviors::light_animator_system,
@@ -448,7 +459,17 @@ impl EcsWorld {
                 .chain()
                 .in_set(FixedTickSet::Fast),
         );
-        fixed_schedule.add_systems(mob_pilot_spawner_system.in_set(FixedTickSet::Slow));
+        fixed_schedule.add_systems(
+            crate::mob_lifecycle::mob_growth_system.in_set(FixedTickSet::Medium),
+        );
+        fixed_schedule.add_systems(
+            (
+                crate::mob_lifecycle::mob_reproduction_system,
+                crate::mob_spawning::mob_spawning_system,
+            )
+                .chain()
+                .in_set(FixedTickSet::Slow),
+        );
 
         let mut pre_fixed_schedule = Schedule::default();
         pre_fixed_schedule.add_systems((camera_look_system, player_movement_system).chain());
@@ -1482,6 +1503,14 @@ impl EcsWorld {
                 .manager
                 .set_selected_mob_species(MOB_SPECIES_HERBIVORE_ID);
         }
+        let biome_lookup = crate::biome_lookup::BiomeLookup::from_assets(assets);
+        self.world
+            .insert_resource(crate::mob_spawning::MobSpawnCatalog::from_assets(
+                assets,
+                &catalog,
+                &biome_lookup,
+            ));
+        self.world.insert_resource(biome_lookup);
         self.world.insert_resource(catalog);
         self.world
             .insert_resource(EntityPrefabsCatalog::from_assets(assets));
@@ -1855,7 +1884,18 @@ fn on_spawn_mob_action(
         ai_phase: phase,
         ..Default::default()
     };
-    spawn_mob_with_commands(&mut commands, spec, spawn_position, yaw_radians, vitals);
+    spawn_mob_with_commands(
+        &mut commands,
+        MobSpawnRequest {
+            species_id: spec.id,
+            position: spawn_position,
+            yaw_radians,
+            vitals,
+            age_seconds: None,
+            mother: None,
+            cause: vox_mod_abi::MOB_SPAWN_CAUSE_PLAYER,
+        },
+    );
 }
 
 fn on_jump_action(
@@ -1955,8 +1995,9 @@ fn apply_pending_radial_impulses(world: &mut World, impulses: &[PendingRadialImp
             Option<&mut Velocity>,
             Option<&mut crate::mob::MobLocomotion>,
             Option<&mut MobVitals>,
+            Option<&mut crate::mob_components::MobLifecycle>,
         )>();
-        for (transform, velocity, locomotion, vitals) in query.iter_mut(world) {
+        for (transform, velocity, locomotion, vitals, lifecycle) in query.iter_mut(world) {
             let delta = transform.position - center;
             let distance_sq = delta.length_squared();
             if distance_sq > radius_sq {
@@ -1981,7 +2022,13 @@ fn apply_pending_radial_impulses(world: &mut World, impulses: &[PendingRadialImp
             if impulse.damage > 0.0
                 && let Some(mut mob_vitals) = vitals
             {
-                mob_vitals.health = (mob_vitals.health - impulse.damage * falloff).max(0.0);
+                crate::mob_lifecycle::damage_mob(
+                    &mut mob_vitals,
+                    lifecycle.map(|lifecycle| lifecycle.into_inner()),
+                    impulse.damage * falloff,
+                    impulse.cause,
+                    0,
+                );
             }
         }
     }

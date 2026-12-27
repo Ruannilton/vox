@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
-use bevy_ecs::prelude::{Entity, Query, Res};
+use bevy_ecs::prelude::{Entity, Query, Res, Without};
 use glam::Vec3;
 use vox_mod_abi::{
     AERIAL_FLAG_ALLOW_PERCH, AERIAL_FLAG_HOVER_IDLE, AERIAL_FLAG_IS_PERCHED,
@@ -13,6 +13,7 @@ use crate::mob::{
     MOB_ACTION_FLEE, MOB_ACTION_IDLE, MobAerialLocomotion, MobBrainState, MobLocomotion,
     MobPerception,
 };
+use crate::mob_lifecycle::{MobActionMemory, MobDying};
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_mirror::MirrorManager;
 use crate::wasm_ecs_runtime::{BlockTagLookup, MirrorHandle};
@@ -53,6 +54,17 @@ pub fn find_aerial_path_3d(
     goal: [i32; 3],
     max_expansions: usize,
 ) -> Option<Vec<[i32; 3]>> {
+    find_volumetric_path(start, goal, max_expansions, |voxel| {
+        mirror.voxel_get(voxel).is_some_and(|sample| !sample.solid)
+    })
+}
+
+pub(crate) fn find_volumetric_path(
+    start: [i32; 3],
+    goal: [i32; 3],
+    max_expansions: usize,
+    is_free: impl Fn([i32; 3]) -> bool,
+) -> Option<Vec<[i32; 3]>> {
     if start == goal {
         return Some(vec![goal]);
     }
@@ -89,10 +101,7 @@ pub fn find_aerial_path_3d(
                 current.coord[1] + dir[1],
                 current.coord[2] + dir[2],
             ];
-            let Some(sample) = mirror.voxel_get(neighbor) else {
-                continue;
-            };
-            if sample.solid {
+            if !is_free(neighbor) {
                 continue;
             }
             let tentative_g = current_g + 1;
@@ -113,14 +122,18 @@ pub(crate) fn mob_aerial_locomotion_system(
     clock: Res<SimulationClock>,
     mirror_handle: Option<Res<MirrorHandle>>,
     block_tags: Option<Res<BlockTagLookup>>,
-    mut query: Query<(
-        Entity,
-        &Transform,
-        &MobBrainState,
-        &mut MobLocomotion,
-        &mut MobAerialLocomotion,
-        Option<&MobPerception>,
-    )>,
+    mut query: Query<
+        (
+            Entity,
+            &Transform,
+            &MobBrainState,
+            &mut MobLocomotion,
+            &mut MobAerialLocomotion,
+            Option<&MobPerception>,
+            Option<&MobActionMemory>,
+        ),
+        Without<MobDying>,
+    >,
 ) {
     let _zone = vox_tracy::zone_span("mob_aerial_locomotion");
     let Some(mirror_handle) = mirror_handle else {
@@ -128,7 +141,9 @@ pub(crate) fn mob_aerial_locomotion_system(
     };
     let mirror = mirror_handle.0.read();
 
-    for (entity, transform, brain, mut locomotion, mut aerial, perception_opt) in &mut query {
+    for (entity, transform, brain, mut locomotion, mut aerial, perception_opt, memory) in
+        &mut query
+    {
         locomotion.locomotion_mode = MOB_LOCOMOTION_MODE_AERIAL;
         if locomotion.frozen != 0 {
             locomotion.velocity = [0.0, 0.0, 0.0];
@@ -195,6 +210,10 @@ pub(crate) fn mob_aerial_locomotion_system(
         let desired_y = ground_y + target_agl.clamp(aerial.min_agl, aerial.max_agl.max(aerial.min_agl));
         aerial.target_altitude = desired_y;
 
+        let desired_y = memory
+            .and_then(|memory| memory.steer_target)
+            .filter(|_| !fleeing)
+            .map_or(desired_y, |target| target.y);
         let altitude_error = desired_y - transform.position.y;
         let mut velocity_y =
             (altitude_error * 1.6).clamp(-aerial.vertical_speed, aerial.vertical_speed);
@@ -237,7 +256,7 @@ fn sample_ground_y(mirror: &MirrorManager, position: Vec3) -> f32 {
     position.y - 4.0
 }
 
-fn compute_3d_whisker_avoidance(
+pub(crate) fn compute_3d_whisker_avoidance(
     mirror: &MirrorManager,
     origin: Vec3,
     velocity: Vec3,

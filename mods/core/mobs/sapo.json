@@ -1,0 +1,96 @@
+{
+  "name": "sapo",
+  "rig": "core:sapo",
+  "habitat": "amphibious",
+  "tags": [
+    "amphibian",
+    "small"
+  ],
+  "half_extents": [
+    0.25,
+    0.2,
+    0.25
+  ],
+  "base_color_hex": "#6E8F3E",
+  "animation_map": {
+    "idle": "parado",
+    "walk": "saltar",
+    "flee": "saltar",
+    "swim": "nadar",
+    "sleep": "dormir",
+    "death": "death"
+  },
+  "spawn": [
+    {
+      "layer": "surface",
+      "biomes": [
+        "pantano",
+        "planicies",
+        "planicies 2"
+      ],
+      "water_distance": {
+        "min": 0,
+        "max": 8
+      },
+      "group": {
+        "min": 1,
+        "max": 3
+      },
+      "weight": 10,
+      "max_per_area": 8,
+      "area_radius": 64
+    },
+    {
+      "layer": "water",
+      "biomes": [
+        "pantano"
+      ],
+      "group": {
+        "min": 1,
+        "max": 2
+      },
+      "weight": 6,
+      "max_per_area": 8,
+      "area_radius": 64
+    }
+  ],
+  "components": {
+    "vox:mob_ground_locomotion": {
+      "walk_speed": 2.0,
+      "flee_speed": 4.2,
+      "half_extents": [
+        0.25,
+        0.2,
+        0.25
+      ],
+      "max_step_up": 1,
+      "max_safe_drop": 4
+    },
+    "vox:mob_perception": {
+      "vision_radius": 8.0,
+      "hearing_radius": 4.0,
+      "block_scan_radius": 1,
+      "fov_cos": -1.0
+    },
+    "vox:mob_fear": {
+      "fear_mob_tag_hashes": [
+        "predator"
+      ],
+      "fear_mob_tag_count": 1,
+      "trigger_distance": 3.5,
+      "safe_distance": 7.0,
+      "fear_flags": 3
+    },
+    "vox:mob_aquatic_locomotion": {
+      "swim_speed": 2.0,
+      "flee_speed": 3.6,
+      "vertical_speed": 1.4,
+      "min_depth": 0.2,
+      "max_depth": 4.0,
+      "buoyancy": 1.0,
+      "obstacle_avoid_radius": 1.2,
+      "max_out_of_water_seconds": 12.0,
+      "aquatic_flags": 4
+    }
+  }
+}

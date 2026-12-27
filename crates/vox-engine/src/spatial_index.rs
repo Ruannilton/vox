@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use bevy_ecs::prelude::{Entity, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Entity, Query, Res, ResMut, Resource, Without};
 use glam::Vec3;
 use vox_mod_abi::{
     SPATIAL_FILTER_ANY, SPATIAL_FILTER_MOB_SPECIES, SPATIAL_FILTER_MOB_TAG, SPATIAL_FILTER_PLAYER,
@@ -9,6 +9,7 @@ use vox_mod_abi::{
 
 use crate::ecs::{PlayerTag, Transform};
 use crate::mob::MobSpeciesId;
+use crate::mob_lifecycle::MobDying;
 use crate::voxel_engine::{chunk_coordinate_from_world, floor_div_i32};
 use crate::voxel_types::ChunkCoordinate;
 
@@ -158,7 +159,15 @@ impl SpatialEntityGrid {
 pub(crate) fn update_spatial_entity_grid_system(
     mut grid: ResMut<SpatialEntityGrid>,
     mob_tags: Option<Res<crate::wasm_ecs_runtime::MobTagLookup>>,
-    entities: Query<(Entity, &Transform, Option<&MobSpeciesId>, Option<&PlayerTag>)>,
+    entities: Query<
+        (
+            Entity,
+            &Transform,
+            Option<&MobSpeciesId>,
+            Option<&PlayerTag>,
+        ),
+        Without<MobDying>,
+    >,
 ) {
     let _zone = vox_tracy::zone_span("spatial_index_update");
     grid.clear();

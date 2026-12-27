@@ -253,6 +253,7 @@ pub(crate) fn explosion_wavefront_system(
                 radius: req.radius,
                 impulse: req.knockback_impulse,
                 damage: req.entity_damage,
+                cause: vox_mod_abi::MOB_DEATH_CAUSE_EXPLOSION,
             });
             let (broken, chained) = trace_explosion_raymarch(req, clock.tick, &mirror, &conditions);
             if req.break_blocks {

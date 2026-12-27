@@ -18,7 +18,8 @@ use thiserror::Error;
 use tracing::{error, info, warn};
 use vox_mod_abi::{
     ABI_VERSION, BatchColumnDesc, BatchHeader, CMD_ALIGNMENT, CMD_OP_DESPAWN, CMD_OP_EMIT_MESSAGE,
-    CMD_OP_INSERT, CMD_OP_QUEUE_VOXEL_EDIT, CMD_OP_REMOVE, CMD_OP_SPAWN, COLUMN_ACCESS_READ,
+    CMD_OP_INSERT, CMD_OP_QUEUE_VOXEL_EDIT, CMD_OP_REMOVE, CMD_OP_SPAWN,
+    CMD_OP_SPAWN_MOB, COLUMN_ACCESS_READ,
     COLUMN_ACCESS_WITH, COLUMN_ACCESS_WITHOUT, COLUMN_ACCESS_WRITE, COMPONENT_DYNAMIC_VOXEL_LIGHT,
     COMPONENT_LAST_SIMULATED_TICK, COMPONENT_PLAYER_TAG, COMPONENT_TRANSFORM, COMPONENT_VELOCITY,
     COMPONENT_VOXEL_BLOCK_ID, COMPONENT_VOXEL_POSITION, CommandHeader, ENTITY_TARGET_TEMP,
@@ -52,6 +53,7 @@ pub const DEFAULT_ECS_WASM_FUEL_PER_TICK: u64 = 1_000_000;
 pub const DEFAULT_ECS_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_COMPONENT_SIZE_BYTES: usize = 4_096;
 pub const MAX_COMMANDS_PER_TICK: usize = 4_096;
+const MAX_MOB_SPAWNS_PER_RUN: usize = 16;
 pub const MAX_VOXEL_MUTATIONS_PER_TICK: usize = 1_024;
 pub const MAX_BATCH_VOXEL_READS: usize = 1_024;
 pub const DEFAULT_BATCH_CAPACITY: usize = 256;
@@ -2352,6 +2354,7 @@ fn drain_guest_commands(
     let local_components = instance.store.data().local_to_global_component.clone();
     let local_messages = instance.store.data().local_to_global_message.clone();
     let mut parsed_ops: Vec<ParsedCommand> = Vec::new();
+    let mut mob_spawns_requested = 0usize;
     let mut cursor = 0usize;
     let header_size = size_of::<CommandHeader>();
 
@@ -2371,6 +2374,16 @@ fn drain_guest_commands(
             CMD_OP_SPAWN => parsed_ops.push(ParsedCommand::Spawn {
                 temp_id: header.target_entity,
             }),
+            CMD_OP_SPAWN_MOB => {
+                if payload.len() == size_of::<vox_mod_abi::AbiSpawnMobParams>() {
+                    mob_spawns_requested += 1;
+                    parsed_ops.push(ParsedCommand::SpawnMob {
+                        temp_id: header.target_entity,
+                        params: bytemuck::pod_read_unaligned(payload),
+                        is_over_module_limit: mob_spawns_requested > MAX_MOB_SPAWNS_PER_RUN,
+                    });
+                }
+            }
             CMD_OP_DESPAWN => parsed_ops.push(ParsedCommand::Despawn {
                 target_kind: header.target_kind,
                 target_id: header.target_entity,
@@ -2431,6 +2444,16 @@ fn drain_guest_commands(
                     let entity = world.spawn_empty().id();
                     temp_entities.insert(temp_id, entity);
                 }
+                ParsedCommand::SpawnMob {
+                    temp_id,
+                    params,
+                    is_over_module_limit,
+                } => match spawn_requested_mob(world, &params, is_over_module_limit) {
+                    Ok(entity) => {
+                        temp_entities.insert(temp_id, entity);
+                    }
+                    Err(reason) => refuse_mob_spawn(world, &params, reason),
+                },
                 ParsedCommand::Despawn {
                     target_kind,
                     target_id,
@@ -2480,6 +2503,11 @@ enum ParsedCommand {
     Spawn {
         temp_id: u64,
     },
+    SpawnMob {
+        temp_id: u64,
+        params: vox_mod_abi::AbiSpawnMobParams,
+        is_over_module_limit: bool,
+    },
     Despawn {
         target_kind: u8,
         target_id: u64,
@@ -2496,6 +2524,74 @@ enum ParsedCommand {
         target_id: u64,
         component_id: ComponentId,
     },
+}
+
+fn spawn_requested_mob(
+    world: &mut World,
+    params: &vox_mod_abi::AbiSpawnMobParams,
+    is_over_module_limit: bool,
+) -> Result<Entity, u32> {
+    if is_over_module_limit {
+        return Err(vox_mod_abi::MOB_SPAWN_REFUSED_MODULE_LIMIT);
+    }
+    let catalog = world.resource::<crate::mob::MobSpeciesCatalog>();
+    let Some(species_id) = catalog.species_id_by_name_hash(params.species_name_hash) else {
+        return Err(vox_mod_abi::MOB_SPAWN_REFUSED_UNKNOWN_SPECIES);
+    };
+    let Some(spec) = catalog.get(species_id) else {
+        return Err(vox_mod_abi::MOB_SPAWN_REFUSED_UNKNOWN_SPECIES);
+    };
+    let feet_position = Vec3::from_array(params.position);
+    let half_height = spec.half_extents.y;
+    let fluid = world
+        .get_resource::<crate::ecs::FluidHandle>()
+        .map(|handle| handle.0.as_ref());
+    if !feet_position.is_finite()
+        || !spec.can_spawn_at(feet_position.floor().as_ivec3().to_array(), fluid)
+    {
+        return Err(vox_mod_abi::MOB_SPAWN_REFUSED_HABITAT);
+    }
+    let max_active = world.resource::<crate::mob::MobSpawnerState>().max_active;
+    let active_mobs = world
+        .query_filtered::<(), With<crate::mob::MobSpeciesId>>()
+        .iter(world)
+        .count();
+    if active_mobs >= max_active {
+        return Err(vox_mod_abi::MOB_SPAWN_REFUSED_WORLD_LIMIT);
+    }
+    crate::mob::spawn_mob(
+        world,
+        crate::mob::MobSpawnRequest {
+            species_id,
+            position: feet_position + Vec3::Y * half_height,
+            yaw_radians: params.yaw_radians,
+            vitals: crate::mob::MobVitals {
+                ai_phase: (active_mobs % 6) as u16,
+                ..Default::default()
+            },
+            age_seconds: (params.age_seconds >= 0.0).then_some(params.age_seconds),
+            mother: None,
+            cause: vox_mod_abi::MOB_SPAWN_CAUSE_SCRIPT,
+        },
+    )
+    .ok_or(vox_mod_abi::MOB_SPAWN_REFUSED_UNKNOWN_SPECIES)
+}
+
+fn refuse_mob_spawn(world: &mut World, params: &vox_mod_abi::AbiSpawnMobParams, reason: u32) {
+    tracing::warn!(
+        "nascimento de mob recusado: espécie {:#018x}, posição {:?}, motivo {reason}",
+        params.species_name_hash,
+        params.position,
+    );
+    crate::mob_lifecycle::emit_mob_message(
+        world,
+        vox_mod_abi::MESSAGE_MOB_SPAWN_REFUSED,
+        &vox_mod_abi::MobSpawnRefusedMessage {
+            species_name_hash: params.species_name_hash,
+            position: params.position,
+            reason,
+        },
+    );
 }
 
 fn resolve_target_entity(
@@ -3532,6 +3628,7 @@ fn register_ecs_host_functions(
                 radius: clamped_radius,
                 impulse,
                 damage: damage.max(0.0),
+                cause: vox_mod_abi::MOB_DEATH_CAUSE_SCRIPT,
             });
             1
         },
