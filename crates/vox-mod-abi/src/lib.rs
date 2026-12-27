@@ -99,6 +99,12 @@ pub const COMPONENT_MOB_FEAR: &str = "vox:mob_fear";
 pub const COMPONENT_MOB_GROUND_LOCOMOTION: &str = "vox:mob_ground_locomotion";
 pub const COMPONENT_MOB_AERIAL_LOCOMOTION: &str = "vox:mob_aerial_locomotion";
 pub const COMPONENT_MOB_BRAIN_OVERRIDE: &str = "vox:mob_brain_override";
+pub const COMPONENT_MOB_LIFECYCLE: &str = "vox:mob_lifecycle";
+pub const COMPONENT_MOB_PREDATION: &str = "vox:mob_predation";
+pub const COMPONENT_MOB_HERD: &str = "vox:mob_herd";
+pub const COMPONENT_MOB_NEEDS: &str = "vox:mob_needs";
+pub const COMPONENT_MOB_HOME: &str = "vox:mob_home";
+pub const COMPONENT_MOB_AQUATIC_LOCOMOTION: &str = "vox:mob_aquatic_locomotion";
 pub const COMPONENT_EXPLOSIVE_FUSE: &str = "vox:explosive_fuse";
 pub const COMPONENT_FUEL_BURNER: &str = "vox:fuel_burner";
 pub const COMPONENT_LIGHT_ANIMATOR: &str = "vox:light_animator";
@@ -107,6 +113,58 @@ pub const COMPONENT_SUBVOXEL_RECIPE: &str = "vox:subvoxel_recipe";
 
 pub const MOB_LOCOMOTION_MODE_GROUND: u8 = 0;
 pub const MOB_LOCOMOTION_MODE_AERIAL: u8 = 1;
+pub const MOB_LOCOMOTION_MODE_AQUATIC: u8 = 2;
+pub const MOB_LOCOMOTION_MODE_AMPHIBIOUS: u8 = 3;
+
+pub const MOB_ACTION_IDLE: u8 = 0;
+pub const MOB_ACTION_WANDER: u8 = 1;
+pub const MOB_ACTION_GRAZE: u8 = 2;
+pub const MOB_ACTION_FLEE: u8 = 3;
+pub const MOB_ACTION_GOTO: u8 = 4;
+pub const MOB_ACTION_CHASE: u8 = 5;
+pub const MOB_ACTION_ATTACK: u8 = 6;
+pub const MOB_ACTION_FOLLOW: u8 = 7;
+pub const MOB_ACTION_SLEEP: u8 = 8;
+pub const MOB_ACTION_DRINK: u8 = 9;
+pub const MOB_ACTION_SHELTER: u8 = 10;
+
+pub const MOB_SPAWN_CAUSE_NATURAL: u32 = 0;
+pub const MOB_SPAWN_CAUSE_SCRIPT: u32 = 1;
+pub const MOB_SPAWN_CAUSE_LITTER: u32 = 2;
+pub const MOB_SPAWN_CAUSE_TICKER: u32 = 3;
+pub const MOB_SPAWN_CAUSE_PLAYER: u32 = 4;
+
+pub const MOB_SPAWN_REFUSED_UNKNOWN_SPECIES: u32 = 1;
+pub const MOB_SPAWN_REFUSED_HABITAT: u32 = 2;
+pub const MOB_SPAWN_REFUSED_WORLD_LIMIT: u32 = 3;
+pub const MOB_SPAWN_REFUSED_MODULE_LIMIT: u32 = 4;
+
+pub const MOB_DEATH_CAUSE_UNKNOWN: u32 = 0;
+pub const MOB_DEATH_CAUSE_SCRIPT: u32 = 1;
+pub const MOB_DEATH_CAUSE_EXPLOSION: u32 = 2;
+pub const MOB_DEATH_CAUSE_HAZARD: u32 = 3;
+pub const MOB_DEATH_CAUSE_PREDATION: u32 = 4;
+pub const MOB_DEATH_CAUSE_AGE: u32 = 5;
+pub const MOB_DEATH_CAUSE_STRANDED: u32 = 6;
+
+// bit 0 = adult | bit 1 = dying
+pub const LIFECYCLE_FLAG_ADULT: u32 = 1 << 0;
+pub const LIFECYCLE_FLAG_DYING: u32 = 1 << 1;
+
+// bit 0 = thirst | bit 1 = sleep | bit 2 = company
+pub const NEEDS_FLAG_THIRST: u32 = 1 << 0;
+pub const NEEDS_FLAG_SLEEP: u32 = 1 << 1;
+pub const NEEDS_FLAG_COMPANY: u32 = 1 << 2;
+
+// bit 0 = is_set | bit 1 = set_on_spawn | bit 2 = return_to_sleep
+pub const HOME_FLAG_IS_SET: u32 = 1 << 0;
+pub const HOME_FLAG_SET_ON_SPAWN: u32 = 1 << 1;
+pub const HOME_FLAG_RETURN_TO_SLEEP: u32 = 1 << 2;
+
+// bit 0 = in_water | bit 1 = stranded | bit 2 = amphibious
+pub const AQUATIC_FLAG_IN_WATER: u32 = 1 << 0;
+pub const AQUATIC_FLAG_STRANDED: u32 = 1 << 1;
+pub const AQUATIC_FLAG_AMPHIBIOUS: u32 = 1 << 2;
 
 pub const THREAT_KIND_NONE: u8 = 0;
 pub const THREAT_KIND_PLAYER: u8 = 1;
@@ -152,6 +210,12 @@ pub const MESSAGE_RANDOM_SURFACE_TICK: &str = "vox:random_surface_tick";
 pub const MESSAGE_RANDOM_MOB_TICK: &str = "vox:random_mob_tick";
 pub const MESSAGE_RANDOM_STRUCTURE_TICK: &str = "vox:random_structure_tick";
 pub const MESSAGE_RANDOM_CHUNK_TICK: &str = "vox:random_chunk_tick";
+pub const MESSAGE_MOB_SPAWNED: &str = "vox:mob_spawned";
+pub const MESSAGE_MOB_SPAWN_REFUSED: &str = "vox:mob_spawn_refused";
+pub const MESSAGE_MOB_GREW_UP: &str = "vox:mob_grew_up";
+pub const MESSAGE_MOB_DIED: &str = "vox:mob_died";
+pub const MESSAGE_MOB_ATTACKED: &str = "vox:mob_attacked";
+pub const MESSAGE_MOB_ALERTED: &str = "vox:mob_alerted";
 
 pub const COLUMN_ACCESS_READ: u32 = 0;
 pub const COLUMN_ACCESS_WRITE: u32 = 1;
@@ -172,6 +236,7 @@ pub const CMD_OP_INSERT: u8 = 3;
 pub const CMD_OP_REMOVE: u8 = 4;
 pub const CMD_OP_EMIT_MESSAGE: u8 = 5;
 pub const CMD_OP_QUEUE_VOXEL_EDIT: u8 = 6;
+pub const CMD_OP_SPAWN_MOB: u8 = 7;
 
 pub const ENTITY_TARGET_REAL: u8 = 0;
 pub const ENTITY_TARGET_TEMP: u8 = 1;
@@ -783,6 +848,169 @@ pub struct AbiMobBrainOverride {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobLifecycle {
+    pub mother_entity_bits: u64,
+    pub damage_author_bits: u64,
+    pub last_update_tick: u64,
+    pub age_seconds: f32,
+    pub adult_age_seconds: f32,
+    pub max_age_seconds: f32,
+    pub baby_scale: f32,
+    pub scale: f32,
+    pub litter_cooldown_seconds: f32,
+    pub death_timer_seconds: f32,
+    // bit 0 = adult | bit 1 = dying
+    pub lifecycle_flags: u32,
+    pub damage_cause: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobPredation {
+    pub prey_mob_tag_hashes: [u64; 4],
+    pub prey_mob_tag_count: u32,
+    pub hunt_speed: f32,
+    pub attack_reach: f32,
+    pub attack_damage: f32,
+    pub attack_interval_seconds: f32,
+    pub satiety_gain: f32,
+    pub give_up_seconds: f32,
+    pub attack_cooldown_seconds: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobHerd {
+    pub companion_mob_tag_hash: u64,
+    pub herd_radius: f32,
+    pub cohesion: f32,
+    pub alert_radius: f32,
+    pub alert_max_hops: u32,
+    pub alert_timer_seconds: f32,
+    pub alert_hops: u32,
+    pub alert_position: [f32; 3],
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobNeeds {
+    pub thirst: f32,
+    pub sleepiness: f32,
+    pub loneliness: f32,
+    pub thirst_per_second: f32,
+    pub sleepiness_per_second: f32,
+    pub loneliness_per_second: f32,
+    pub drink_seconds: f32,
+    pub water_search_radius: f32,
+    pub sleep_start_day_fraction: f32,
+    pub sleep_end_day_fraction: f32,
+    // bit 0 = thirst | bit 1 = sleep | bit 2 = company
+    pub needs_flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobHome {
+    pub home_position: [f32; 3],
+    pub home_radius: f32,
+    // bit 0 = is_set | bit 1 = set_on_spawn | bit 2 = return_to_sleep
+    pub home_flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiMobAquaticLocomotion {
+    pub swim_speed: f32,
+    pub flee_speed: f32,
+    pub vertical_speed: f32,
+    pub min_depth: f32,
+    pub max_depth: f32,
+    pub buoyancy: f32,
+    pub obstacle_avoid_radius: f32,
+    pub max_out_of_water_seconds: f32,
+    pub out_of_water_seconds: f32,
+    pub target_depth: f32,
+    // bit 0 = in_water | bit 1 = stranded | bit 2 = amphibious
+    pub aquatic_flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobSpawnedMessage {
+    pub entity_bits: u64,
+    pub mother_entity_bits: u64,
+    pub position: [f32; 3],
+    pub species_id: u32,
+    pub cause: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobSpawnRefusedMessage {
+    pub species_name_hash: u64,
+    pub position: [f32; 3],
+    pub reason: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobGrewUpMessage {
+    pub entity_bits: u64,
+    pub position: [f32; 3],
+    pub species_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobDiedMessage {
+    pub entity_bits: u64,
+    pub author_entity_bits: u64,
+    pub position: [f32; 3],
+    pub species_id: u32,
+    pub cause: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobAttackedMessage {
+    pub attacker_entity_bits: u64,
+    pub target_entity_bits: u64,
+    pub position: [f32; 3],
+    pub damage: f32,
+    pub attacker_species_id: u32,
+    pub target_species_id: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct MobAlertedMessage {
+    pub entity_bits: u64,
+    pub source_entity_bits: u64,
+    pub threat_position: [f32; 3],
+    pub species_id: u32,
+    pub hop: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AbiSpawnMobParams {
+    pub species_name_hash: u64,
+    pub position: [f32; 3],
+    pub yaw_radians: f32,
+    pub age_seconds: f32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct AbiExplosiveFuse {
     pub remaining_ticks: u32,
     pub power: f32,
@@ -917,6 +1145,32 @@ const _: () = assert!(size_of::<AbiMobAerialLocomotion>() == 64);
 const _: () = assert!(align_of::<AbiMobAerialLocomotion>() == 8);
 const _: () = assert!(size_of::<AbiMobBrainOverride>() == 32);
 const _: () = assert!(align_of::<AbiMobBrainOverride>() == 8);
+const _: () = assert!(size_of::<AbiMobLifecycle>() == 64);
+const _: () = assert!(align_of::<AbiMobLifecycle>() == 8);
+const _: () = assert!(size_of::<AbiMobPredation>() == 64);
+const _: () = assert!(align_of::<AbiMobPredation>() == 8);
+const _: () = assert!(size_of::<AbiMobHerd>() == 48);
+const _: () = assert!(align_of::<AbiMobHerd>() == 8);
+const _: () = assert!(size_of::<AbiMobNeeds>() == 48);
+const _: () = assert!(align_of::<AbiMobNeeds>() == 4);
+const _: () = assert!(size_of::<AbiMobHome>() == 24);
+const _: () = assert!(align_of::<AbiMobHome>() == 4);
+const _: () = assert!(size_of::<AbiMobAquaticLocomotion>() == 48);
+const _: () = assert!(align_of::<AbiMobAquaticLocomotion>() == 4);
+const _: () = assert!(size_of::<MobSpawnedMessage>() == 40);
+const _: () = assert!(align_of::<MobSpawnedMessage>() == 8);
+const _: () = assert!(size_of::<MobSpawnRefusedMessage>() == 24);
+const _: () = assert!(align_of::<MobSpawnRefusedMessage>() == 8);
+const _: () = assert!(size_of::<MobGrewUpMessage>() == 24);
+const _: () = assert!(align_of::<MobGrewUpMessage>() == 8);
+const _: () = assert!(size_of::<MobDiedMessage>() == 40);
+const _: () = assert!(align_of::<MobDiedMessage>() == 8);
+const _: () = assert!(size_of::<MobAttackedMessage>() == 40);
+const _: () = assert!(align_of::<MobAttackedMessage>() == 8);
+const _: () = assert!(size_of::<MobAlertedMessage>() == 40);
+const _: () = assert!(align_of::<MobAlertedMessage>() == 8);
+const _: () = assert!(size_of::<AbiSpawnMobParams>() == 32);
+const _: () = assert!(align_of::<AbiSpawnMobParams>() == 8);
 const _: () = assert!(size_of::<AbiExplosiveFuse>() == 32);
 const _: () = assert!(align_of::<AbiExplosiveFuse>() == 4);
 const _: () = assert!(size_of::<AbiExplosiveParams>() == 28);

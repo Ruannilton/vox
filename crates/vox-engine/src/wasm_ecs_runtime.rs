@@ -193,6 +193,36 @@ impl ComponentRegistry {
             vox_mod_abi::COMPONENT_MOB_BRAIN_OVERRIDE,
             false,
         );
+        registry.register_native::<crate::mob_components::MobLifecycle>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_LIFECYCLE,
+            false,
+        );
+        registry.register_native::<crate::mob_components::MobPredation>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_PREDATION,
+            false,
+        );
+        registry.register_native::<crate::mob_components::MobHerd>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_HERD,
+            false,
+        );
+        registry.register_native::<crate::mob_components::MobNeeds>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_NEEDS,
+            false,
+        );
+        registry.register_native::<crate::mob_components::MobHome>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_HOME,
+            false,
+        );
+        registry.register_native::<crate::mob_components::MobAquaticLocomotion>(
+            world,
+            vox_mod_abi::COMPONENT_MOB_AQUATIC_LOCOMOTION,
+            false,
+        );
         registry.register_native::<crate::voxel_explosion::ExplosiveFuse>(
             world,
             vox_mod_abi::COMPONENT_EXPLOSIVE_FUSE,
@@ -437,6 +467,36 @@ impl Default for DynamicMessageBus {
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_MOB_TICK, 48, 8);
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_STRUCTURE_TICK, 56, 8);
         let _ = bus.register_or_resolve(MESSAGE_RANDOM_CHUNK_TICK, 40, 8);
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_SPAWNED,
+            size_of::<vox_mod_abi::MobSpawnedMessage>(),
+            8,
+        );
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_SPAWN_REFUSED,
+            size_of::<vox_mod_abi::MobSpawnRefusedMessage>(),
+            8,
+        );
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_GREW_UP,
+            size_of::<vox_mod_abi::MobGrewUpMessage>(),
+            8,
+        );
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_DIED,
+            size_of::<vox_mod_abi::MobDiedMessage>(),
+            8,
+        );
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_ATTACKED,
+            size_of::<vox_mod_abi::MobAttackedMessage>(),
+            8,
+        );
+        let _ = bus.register_or_resolve(
+            vox_mod_abi::MESSAGE_MOB_ALERTED,
+            size_of::<vox_mod_abi::MobAlertedMessage>(),
+            8,
+        );
         bus
     }
 }

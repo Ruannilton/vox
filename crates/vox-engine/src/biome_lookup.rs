@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bevy_ecs::prelude::Resource;
 use vox_vpack::{
-    BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, CompiledNoiseGraphs,
+    BIOME_FLAG_UNDERGROUND, BiomeDefinition, BiomeGlobals, BiomeNoiseLayer, CompiledNoiseGraphs,
     worldgen_column_topographic_cpu,
 };
 
@@ -100,6 +100,15 @@ impl BiomeLookup {
         samples[sample_index]
     }
 
+    pub fn cave_biome_at(&mut self, world_x: i32, world_y: i32, world_z: i32) -> Option<u16> {
+        let column = self.column_at(world_x, world_z)?;
+        cave_biome_for_depth(
+            self.source.as_ref()?,
+            column.biome_index,
+            column.terrain_height - world_y,
+        )
+    }
+
     pub fn biome_name(&self, biome_index: u16) -> Option<&str> {
         self.names.get(biome_index as usize).map(String::as_str)
     }
@@ -118,6 +127,37 @@ pub fn biome_index_at_column(
     world_z: i32,
 ) -> Option<u16> {
     biome_column_at(source, world_x, world_z).map(|column| column.biome_index)
+}
+
+pub fn cave_biome_for_depth(
+    source: &BiomeColumnSource,
+    surface_biome_index: u16,
+    depth: i32,
+) -> Option<u16> {
+    let surface_climate = source
+        .biomes
+        .get(surface_biome_index as usize)?
+        .centro_climatico;
+    source
+        .biomes
+        .iter()
+        .enumerate()
+        .skip(source.globals.num_biomas as usize)
+        .filter(|(_, biome)| {
+            biome.flags & BIOME_FLAG_UNDERGROUND != 0
+                && depth >= biome.cave_depth_range[0] as i32
+                && depth <= biome.cave_depth_range[1] as i32
+        })
+        .map(|(index, biome)| {
+            let temperature_delta = biome.centro_climatico[0] - surface_climate[0];
+            let humidity_delta = biome.centro_climatico[1] - surface_climate[1];
+            (
+                index as u16,
+                temperature_delta * temperature_delta + humidity_delta * humidity_delta,
+            )
+        })
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(index, _)| index)
 }
 
 pub fn biome_column_at(

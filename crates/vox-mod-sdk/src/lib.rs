@@ -544,6 +544,24 @@ impl Component for AbiMobAerialLocomotion {
 impl Component for AbiMobBrainOverride {
     const NAME: &'static str = COMPONENT_MOB_BRAIN_OVERRIDE;
 }
+impl Component for AbiMobLifecycle {
+    const NAME: &'static str = COMPONENT_MOB_LIFECYCLE;
+}
+impl Component for AbiMobPredation {
+    const NAME: &'static str = COMPONENT_MOB_PREDATION;
+}
+impl Component for AbiMobHerd {
+    const NAME: &'static str = COMPONENT_MOB_HERD;
+}
+impl Component for AbiMobNeeds {
+    const NAME: &'static str = COMPONENT_MOB_NEEDS;
+}
+impl Component for AbiMobHome {
+    const NAME: &'static str = COMPONENT_MOB_HOME;
+}
+impl Component for AbiMobAquaticLocomotion {
+    const NAME: &'static str = COMPONENT_MOB_AQUATIC_LOCOMOTION;
+}
 impl Component for AbiExplosiveFuse {
     const NAME: &'static str = COMPONENT_EXPLOSIVE_FUSE;
 }
@@ -580,6 +598,12 @@ pub type MobFear = AbiMobFear;
 pub type MobGroundLocomotion = AbiMobGroundLocomotion;
 pub type MobAerialLocomotion = AbiMobAerialLocomotion;
 pub type MobBrainOverride = AbiMobBrainOverride;
+pub type MobLifecycle = AbiMobLifecycle;
+pub type MobPredation = AbiMobPredation;
+pub type MobHerd = AbiMobHerd;
+pub type MobNeeds = AbiMobNeeds;
+pub type MobHome = AbiMobHome;
+pub type MobAquaticLocomotion = AbiMobAquaticLocomotion;
 pub type ExplosiveFuse = AbiExplosiveFuse;
 pub type FuelBurner = AbiFuelBurner;
 pub type LightAnimator = AbiLightAnimator;
@@ -722,6 +746,54 @@ impl HasEntityTarget for RandomStructureTickMessage {
 }
 impl ModMessage for RandomChunkTickMessage {
     const NAME: &'static str = MESSAGE_RANDOM_CHUNK_TICK;
+}
+impl ModMessage for MobSpawnedMessage {
+    const NAME: &'static str = MESSAGE_MOB_SPAWNED;
+}
+impl HasMobSpeciesTarget for MobSpawnedMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(MobSpawnedMessage, species_id) as u16;
+}
+impl HasEntityTarget for MobSpawnedMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(MobSpawnedMessage, entity_bits) as u16;
+}
+impl ModMessage for MobSpawnRefusedMessage {
+    const NAME: &'static str = MESSAGE_MOB_SPAWN_REFUSED;
+}
+impl ModMessage for MobGrewUpMessage {
+    const NAME: &'static str = MESSAGE_MOB_GREW_UP;
+}
+impl HasMobSpeciesTarget for MobGrewUpMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(MobGrewUpMessage, species_id) as u16;
+}
+impl HasEntityTarget for MobGrewUpMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(MobGrewUpMessage, entity_bits) as u16;
+}
+impl ModMessage for MobDiedMessage {
+    const NAME: &'static str = MESSAGE_MOB_DIED;
+}
+impl HasMobSpeciesTarget for MobDiedMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(MobDiedMessage, species_id) as u16;
+}
+impl HasEntityTarget for MobDiedMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(MobDiedMessage, entity_bits) as u16;
+}
+impl ModMessage for MobAttackedMessage {
+    const NAME: &'static str = MESSAGE_MOB_ATTACKED;
+}
+impl HasMobSpeciesTarget for MobAttackedMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(MobAttackedMessage, target_species_id) as u16;
+}
+impl HasEntityTarget for MobAttackedMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(MobAttackedMessage, target_entity_bits) as u16;
+}
+impl ModMessage for MobAlertedMessage {
+    const NAME: &'static str = MESSAGE_MOB_ALERTED;
+}
+impl HasMobSpeciesTarget for MobAlertedMessage {
+    const SPECIES_ID_OFFSET: u16 = core::mem::offset_of!(MobAlertedMessage, species_id) as u16;
+}
+impl HasEntityTarget for MobAlertedMessage {
+    const ENTITY_BITS_OFFSET: u16 = core::mem::offset_of!(MobAlertedMessage, entity_bits) as u16;
 }
 impl ModMessage for ChunkLoadedMessage {
     const NAME: &'static str = MESSAGE_CHUNK_LOADED;
@@ -1081,12 +1153,7 @@ pub struct EntityCommands {
 
 impl Commands {
     pub fn spawn(&mut self) -> EntityCommands {
-        let temp_id = unsafe {
-            let next = NEXT_TEMP_ENTITY_ID.get_mut();
-            let id = *next;
-            *next = id.wrapping_add(1).max(1);
-            id
-        };
+        let temp_id = next_temp_entity_id();
         push_command(
             CommandHeader {
                 opcode: CMD_OP_SPAWN,
@@ -1103,6 +1170,48 @@ impl Commands {
             target_kind: ENTITY_TARGET_TEMP,
             target_id: temp_id,
         }
+    }
+
+    pub fn spawn_mob(
+        &mut self,
+        species_name: &str,
+        position: [f32; 3],
+        yaw_radians: f32,
+        age_seconds: f32,
+    ) -> EntityCommands {
+        let temp_id = next_temp_entity_id();
+        let payload = AbiSpawnMobParams {
+            species_name_hash: fnv1a_64_hash(species_name.as_bytes()),
+            position,
+            yaw_radians,
+            age_seconds,
+            reserved: 0,
+        };
+        push_command(
+            CommandHeader {
+                opcode: CMD_OP_SPAWN_MOB,
+                target_kind: ENTITY_TARGET_TEMP,
+                reserved: 0,
+                component_or_message_handle: 0,
+                target_entity: temp_id,
+                payload_len: size_of::<AbiSpawnMobParams>() as u32,
+                padding: 0,
+            },
+            bytemuck::bytes_of(&payload),
+        );
+        EntityCommands {
+            target_kind: ENTITY_TARGET_TEMP,
+            target_id: temp_id,
+        }
+    }
+
+    pub fn spawn_adult_mob(
+        &mut self,
+        species_name: &str,
+        position: [f32; 3],
+        yaw_radians: f32,
+    ) -> EntityCommands {
+        self.spawn_mob(species_name, position, yaw_radians, -1.0)
     }
 
     pub fn entity(&mut self, entity: EntityId) -> EntityCommands {
@@ -2107,6 +2216,15 @@ pub fn runtime_eval_guard(guard_id: u32, event_ptr: u32, event_len: u32) -> u64 
             return guard(slice).pack_u64();
         }
         EditGuardVerdict::allow().pack_u64()
+    }
+}
+
+fn next_temp_entity_id() -> u64 {
+    unsafe {
+        let next = NEXT_TEMP_ENTITY_ID.get_mut();
+        let id = *next;
+        *next = id.wrapping_add(1).max(1);
+        id
     }
 }
 

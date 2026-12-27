@@ -24,6 +24,7 @@ pub mod mob_aerial;
 pub mod mob_ai;
 pub mod mob_anim;
 pub mod mob_baker;
+pub mod mob_components;
 pub mod mob_nav;
 pub mod mob_perception;
 pub mod mob_render;

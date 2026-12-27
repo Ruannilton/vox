@@ -4,9 +4,24 @@ use bevy_ecs::prelude::{
     Commands, Component, Entity, Query, Res, ResMut, Resource, With, World,
 };
 use glam::Vec3;
+pub use vox_mod_abi::{
+    MOB_ACTION_ATTACK, MOB_ACTION_CHASE, MOB_ACTION_DRINK, MOB_ACTION_FLEE, MOB_ACTION_FOLLOW,
+    MOB_ACTION_GOTO, MOB_ACTION_GRAZE, MOB_ACTION_IDLE, MOB_ACTION_SHELTER, MOB_ACTION_SLEEP,
+    MOB_ACTION_WANDER,
+};
 use vox_save::region_of_chunk;
 
-use crate::ecs::{FixedTimeAccumulator, FluidHandle, PreviousTransform, Transform, Velocity};
+use crate::ecs::{
+    FixedTimeAccumulator, FluidHandle, PreviousTransform, Transform, Velocity,
+};
+use crate::mob_aquatic::{BodyWater, sample_body_water};
+use crate::mob_components::{
+    MobAquaticLocomotion, MobHerd, MobHome, MobLifecycle, MobNeeds, MobPredation,
+};
+use crate::mob_lifecycle::{
+    MobActionMemory, MobDying, MobLifecycleSpec, MobReproductionSpec, MobSenses,
+    apply_lifecycle_scale, emit_mob_message,
+};
 use crate::physics::JUMP_HEIGHT_VOXELS;
 use crate::physics_world::{
     CharacterControllerConfig, PHYSICS_GRAVITY_Y, PHYSICS_TERMINAL_VELOCITY_Y, PhysicsWorld,
@@ -16,23 +31,18 @@ use crate::stateful_voxel::{capture_dynamic_components, insert_dynamic_component
 use crate::tick_schedule::SimulationClock;
 use crate::voxel_assets::VoxelAssets;
 use crate::voxel_engine::chunk_coordinate_from_world;
+use crate::voxel_fluid::FluidSample;
 use crate::voxel_fluid_worker::FluidBridge;
-use crate::voxel_mirror::MirrorPageState;
 use crate::voxel_types::{ChunkCoordinate, MAX_MOB_PROXY_INSTANCES, MobProxyInstance};
 use crate::wasm_ecs_runtime::MirrorHandle;
 use crate::world_regions::RegionCoordinate;
-
-pub const MOB_ACTION_IDLE: u8 = 0;
-pub const MOB_ACTION_WANDER: u8 = 1;
-pub const MOB_ACTION_GRAZE: u8 = 2;
-pub const MOB_ACTION_FLEE: u8 = 3;
 
 pub const MOB_STAGE_SEEKING: u8 = 0;
 pub const MOB_STAGE_MOVING: u8 = 1;
 pub const MOB_STAGE_EXECUTING: u8 = 2;
 
 pub const MOB_SPECIES_HERBIVORE_ID: u16 = 0;
-pub const MOB_DEFAULT_MAX_ACTIVE: usize = 8;
+pub const MOB_DEFAULT_MAX_ACTIVE: usize = 256;
 
 pub const MOB_COLOR_IDLE: u32 = 0xFF88_AA77;
 pub const MOB_COLOR_WANDER: u32 = 0xFF44_BB66;
@@ -41,10 +51,19 @@ pub const MOB_COLOR_FLEE: u32 = 0xFF33_44EE;
 pub const MOB_COLOR_FROZEN: u32 = 0xFF88_8888;
 pub const MOB_HEADING_COLOR: u32 = 0xFF22_22FF;
 
+const WATER_CELL_MIN_FILL: f32 = 0.6;
+const LAND_WATER_DRAG_PER_SECOND: f32 = 3.0;
+const LAND_WATER_BUOYANCY: f32 = 1.35;
+const LAND_WATER_MAX_VERTICAL_SPEED: f32 = 3.0;
+const LAND_SWIM_SPEED_FACTOR: f32 = 0.6;
+const LAND_WATER_CURRENT_FACTOR: f32 = 0.5;
+const WATER_EXIT_SUBMERSION: f32 = 0.2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobHabitat {
     Land,
     Water,
+    Amphibious,
 }
 
 #[repr(C)]
@@ -541,6 +560,20 @@ pub struct MobSpeciesSpec {
     pub anim_walk: String,
     pub anim_graze: String,
     pub anim_flee: String,
+    pub animation_clips: BTreeMap<String, String>,
+    pub(crate) lifecycle: Option<MobLifecycleSpec>,
+    pub(crate) reproduction: Option<MobReproductionSpec>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MobSpawnRequest {
+    pub(crate) species_id: u16,
+    pub(crate) position: Vec3,
+    pub(crate) yaw_radians: f32,
+    pub(crate) vitals: MobVitals,
+    pub(crate) age_seconds: Option<f32>,
+    pub(crate) mother: Option<Entity>,
+    pub(crate) cause: u32,
 }
 
 #[derive(Resource, Clone, Debug)]
@@ -576,6 +609,9 @@ impl Default for MobSpeciesCatalog {
                 anim_walk: "walk".to_owned(),
                 anim_graze: "graze".to_owned(),
                 anim_flee: "flee".to_owned(),
+                animation_clips: BTreeMap::new(),
+                lifecycle: None,
+                reproduction: None,
             }],
             tag_blocks_by_hash: HashMap::new(),
         }
@@ -585,22 +621,32 @@ impl Default for MobSpeciesCatalog {
 impl MobSpeciesSpec {
     pub(crate) fn can_spawn_at(&self, feet_voxel: [i32; 3], fluid: Option<&FluidBridge>) -> bool {
         let Some(fluid) = fluid else {
-            return self.habitat == MobHabitat::Land;
+            return self.habitat != MobHabitat::Water;
         };
         let body_height = (self.half_extents.y * 2.0).ceil().max(1.0) as i32;
         fluid.is_water_known(feet_voxel)
             && (0..body_height).all(|offset| {
                 let voxel = [feet_voxel[0], feet_voxel[1] + offset, feet_voxel[2]];
-                self.habitat.accepts_water(fluid.sample_at(voxel).mass > 0)
+                self.habitat.accepts_water(&fluid.sample_at(voxel))
             })
     }
 }
 
 impl MobHabitat {
-    fn accepts_water(self, has_water: bool) -> bool {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "land" => Some(Self::Land),
+            "water" => Some(Self::Water),
+            "amphibious" => Some(Self::Amphibious),
+            _ => None,
+        }
+    }
+
+    fn accepts_water(self, sample: &FluidSample) -> bool {
         match self {
-            Self::Land => !has_water,
-            Self::Water => has_water,
+            Self::Land => sample.mass == 0,
+            Self::Water => is_swimmable(sample),
+            Self::Amphibious => true,
         }
     }
 }
@@ -730,8 +776,15 @@ impl MobSpeciesCatalog {
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("flee")
                         .to_owned();
+                    let animation_clips = anim_map
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(action, clip)| {
+                            Some((action.clone(), clip.as_str()?.to_owned()))
+                        })
+                        .collect();
                     parsed_species.push(MobSpeciesSpec {
-                        habitat: MobHabitat::Land,
+                        habitat: species_habitat(&entry.species_name, &value),
                         id: index as u16,
                         name: entry.species_name.clone(),
                         rig_name,
@@ -754,6 +807,9 @@ impl MobSpeciesCatalog {
                         anim_walk,
                         anim_graze,
                         anim_flee,
+                        animation_clips,
+                        lifecycle: MobLifecycleSpec::from_species_json(&value),
+                        reproduction: MobReproductionSpec::from_species_json(&value),
                     });
                 }
             }
@@ -777,6 +833,13 @@ impl MobSpeciesCatalog {
 
     pub fn get(&self, species_id: u16) -> Option<&MobSpeciesSpec> {
         self.species.get(species_id as usize)
+    }
+
+    pub(crate) fn species_id_by_name_hash(&self, name_hash: u64) -> Option<u16> {
+        self.species
+            .iter()
+            .find(|spec| vox_mod_abi::fnv1a_64_hash(spec.name.as_bytes()) == name_hash)
+            .map(|spec| spec.id)
     }
 
     pub fn species(&self) -> &[MobSpeciesSpec] {
@@ -869,6 +932,18 @@ impl DormantEntityStore {
         self.chunks.get(&chunk).map_or(0, Vec::len)
     }
 
+    pub(crate) fn count_species_near(&self, species_id: u16, center: Vec3, radius: f32) -> usize {
+        let radius_squared = radius * radius;
+        self.chunks
+            .values()
+            .flatten()
+            .filter(|record| {
+                record.species_id == species_id
+                    && record.position.distance_squared(center) <= radius_squared
+            })
+            .count()
+    }
+
     pub(crate) fn restore(&mut self, record: DormantMobRecord) {
         let chunk = chunk_coordinate_from_world(record.position.to_array());
         self.awaiting_ground.insert(chunk);
@@ -926,6 +1001,10 @@ impl MobChunkIndex {
         };
         let mut records = Vec::with_capacity(entities.len());
         for entity in entities {
+            if world.get::<MobDying>(entity).is_some() {
+                let _ = world.despawn(entity);
+                continue;
+            }
             let Some(record) = dormant_record(world, entity) else {
                 continue;
             };
@@ -970,59 +1049,53 @@ pub struct MobSpawnerState {
     pub seeded_once: bool,
 }
 
-pub(crate) fn spawn_mob_with_commands(
-    commands: &mut Commands,
-    spec: &MobSpeciesSpec,
-    position: Vec3,
-    yaw_radians: f32,
-    vitals: MobVitals,
-) {
-    let species_id = spec.id;
-    let entity_cmd = commands.spawn((
-        MobSpeciesId(spec.id),
-        Transform {
-            position,
-            rotation: Vec3::new(0.0, yaw_radians, 0.0),
-        },
-        PreviousTransform {
-            position,
-            rotation: Vec3::new(0.0, yaw_radians, 0.0),
-        },
-        Velocity::default(),
-        MobLocomotion {
-            yaw_radians,
-            max_step_up: spec.max_step_up as f32 + 0.05,
-            min_step_width: 0.25,
-            snap_to_ground: 0.5,
-            half_extents: spec.half_extents.to_array(),
-            ..Default::default()
-        },
-        vitals,
-        MobBrainState {
-            hysteresis_bonus: spec.hysteresis_bonus,
-            ..Default::default()
-        },
-        MobNavigation::default(),
-        MobAnimationIntent::default(),
-        crate::mob_anim::MobAnimationState::default(),
-    ));
-    let spawned_entity = entity_cmd.id();
-    let fallback_spec = spec.clone();
+pub(crate) fn spawn_mob_with_commands(commands: &mut Commands, request: MobSpawnRequest) {
     commands.queue(move |world: &mut World| {
-        let prefabs = world
-            .get_resource::<crate::stateful_voxel::EntityPrefabsCatalog>()
-            .map(|catalog| catalog.mob_prefabs(species_id).to_vec())
-            .unwrap_or_default();
-        if !prefabs.is_empty() {
-            crate::wasm_ecs_runtime::apply_prefab_components(world, spawned_entity, &prefabs);
-        } else if let Ok(mut entity_mut) = world.get_entity_mut(spawned_entity) {
-            entity_mut.insert((
-                MobMovementConfig::from_spec(&fallback_spec),
-                MobHerbivoreAi::from_spec(&fallback_spec),
-            ));
-        }
-        sync_mob_locomotion_from_movement_config(world, spawned_entity);
+        spawn_mob(world, request);
     });
+}
+
+pub(crate) fn spawn_mob(world: &mut World, request: MobSpawnRequest) -> Option<Entity> {
+    let entity = spawn_mob_entity(
+        world,
+        request.species_id,
+        request.position,
+        request.yaw_radians,
+        request.vitals,
+    )?;
+    if let Some(mut lifecycle) = world.get_mut::<MobLifecycle>(entity) {
+        lifecycle.mother_entity_bits = request.mother.map_or(0, Entity::to_bits);
+        if let Some(age_seconds) = request.age_seconds
+            && age_seconds < lifecycle.adult_age_seconds
+        {
+            lifecycle.age_seconds = age_seconds.max(0.0);
+            lifecycle.lifecycle_flags &= !vox_mod_abi::LIFECYCLE_FLAG_ADULT;
+        }
+    }
+    if let Some(mut home) = world.get_mut::<MobHome>(entity)
+        && home.home_flags & vox_mod_abi::HOME_FLAG_SET_ON_SPAWN != 0
+        && home.home_flags & vox_mod_abi::HOME_FLAG_IS_SET == 0
+    {
+        home.home_position = request.position.to_array();
+        home.home_flags |= vox_mod_abi::HOME_FLAG_IS_SET;
+    }
+    let height_change = apply_lifecycle_scale(world, entity);
+    if let Some(mut transform) = world.get_mut::<Transform>(entity) {
+        transform.position.y += height_change;
+    }
+    emit_mob_message(
+        world,
+        vox_mod_abi::MESSAGE_MOB_SPAWNED,
+        &vox_mod_abi::MobSpawnedMessage {
+            entity_bits: entity.to_bits(),
+            mother_entity_bits: request.mother.map_or(0, Entity::to_bits),
+            position: request.position.to_array(),
+            species_id: u32::from(request.species_id),
+            cause: request.cause,
+            reserved: 0,
+        },
+    );
+    Some(entity)
 }
 
 pub fn spawn_mob_entity(
@@ -1036,6 +1109,9 @@ pub fn spawn_mob_entity(
         .get_resource::<MobSpeciesCatalog>()?
         .get(species_id)?
         .clone();
+    let tick = world
+        .get_resource::<SimulationClock>()
+        .map_or(0, |clock| clock.tick);
     let entity = world
         .spawn((
             MobSpeciesId(species_id),
@@ -1049,17 +1125,10 @@ pub fn spawn_mob_entity(
             },
             Velocity::default(),
             MobLocomotion {
-                desired_velocity_xz: [0.0, 0.0],
-                velocity: [0.0, 0.0, 0.0],
                 yaw_radians,
-                grounded: 0,
-                frozen: 0,
-                jump_requested: 0,
-                locomotion_mode: vox_mod_abi::MOB_LOCOMOTION_MODE_GROUND,
                 max_step_up: spec.max_step_up as f32 + 0.05,
-                min_step_width: 0.25,
-                snap_to_ground: 0.5,
                 half_extents: spec.half_extents.to_array(),
+                ..Default::default()
             },
             vitals,
             MobBrainState {
@@ -1069,6 +1138,8 @@ pub fn spawn_mob_entity(
             MobNavigation::default(),
             MobAnimationIntent::default(),
             crate::mob_anim::MobAnimationState::default(),
+            MobActionMemory::default(),
+            MobLifecycleSpec::adult_component(spec.lifecycle.as_ref(), tick),
         ))
         .id();
     let prefabs = world
@@ -1083,14 +1154,103 @@ pub fn spawn_mob_entity(
             MobHerbivoreAi::from_spec(&spec),
         ));
     }
+    fill_component_defaults(world, entity);
     sync_mob_locomotion_from_movement_config(world, entity);
     Some(entity)
+}
+
+pub(crate) fn is_swimmable(sample: &FluidSample) -> bool {
+    sample.fluid_id != 0 && sample.fill_fraction >= WATER_CELL_MIN_FILL
+}
+
+fn species_habitat(species_name: &str, value: &serde_json::Value) -> MobHabitat {
+    let Some(name) = value.get("habitat").and_then(serde_json::Value::as_str) else {
+        let aquatic_flags = value
+            .pointer("/components/vox:mob_aquatic_locomotion")
+            .map(|aquatic| {
+                aquatic
+                    .get("aquatic_flags")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u32
+            });
+        return match aquatic_flags {
+            Some(flags) if flags & vox_mod_abi::AQUATIC_FLAG_AMPHIBIOUS != 0 => {
+                MobHabitat::Amphibious
+            }
+            Some(_) => MobHabitat::Water,
+            None => MobHabitat::Land,
+        };
+    };
+    MobHabitat::from_name(name).unwrap_or_else(|| {
+        tracing::warn!("mob '{species_name}': habitat '{name}' desconhecido; usando 'land'");
+        MobHabitat::Land
+    })
+}
+
+fn replace_zero(value: &mut f32, default: f32) {
+    if *value <= 0.0 {
+        *value = default;
+    }
+}
+
+fn fill_component_defaults(world: &mut World, entity: Entity) {
+    if let Some(mut predation) = world.get_mut::<MobPredation>(entity) {
+        let defaults = MobPredation::default();
+        replace_zero(&mut predation.hunt_speed, defaults.hunt_speed);
+        replace_zero(&mut predation.attack_reach, defaults.attack_reach);
+        replace_zero(
+            &mut predation.attack_interval_seconds,
+            defaults.attack_interval_seconds,
+        );
+        replace_zero(&mut predation.give_up_seconds, defaults.give_up_seconds);
+    }
+    if let Some(mut herd) = world.get_mut::<MobHerd>(entity) {
+        let defaults = MobHerd::default();
+        replace_zero(&mut herd.herd_radius, defaults.herd_radius);
+        replace_zero(&mut herd.alert_radius, defaults.alert_radius);
+    }
+    if let Some(mut needs) = world.get_mut::<MobNeeds>(entity) {
+        let defaults = MobNeeds::default();
+        replace_zero(&mut needs.drink_seconds, defaults.drink_seconds);
+        replace_zero(&mut needs.water_search_radius, defaults.water_search_radius);
+        if needs.sleep_start_day_fraction == needs.sleep_end_day_fraction {
+            needs.sleep_start_day_fraction = defaults.sleep_start_day_fraction;
+            needs.sleep_end_day_fraction = defaults.sleep_end_day_fraction;
+        }
+    }
+    if let Some(mut home) = world.get_mut::<MobHome>(entity) {
+        replace_zero(&mut home.home_radius, MobHome::default().home_radius);
+    }
+    if let Some(mut aquatic) = world.get_mut::<MobAquaticLocomotion>(entity) {
+        let defaults = MobAquaticLocomotion::default();
+        replace_zero(&mut aquatic.swim_speed, defaults.swim_speed);
+        replace_zero(&mut aquatic.flee_speed, defaults.flee_speed);
+        replace_zero(&mut aquatic.vertical_speed, defaults.vertical_speed);
+        replace_zero(&mut aquatic.max_depth, defaults.max_depth);
+        replace_zero(
+            &mut aquatic.obstacle_avoid_radius,
+            defaults.obstacle_avoid_radius,
+        );
+        replace_zero(
+            &mut aquatic.max_out_of_water_seconds,
+            defaults.max_out_of_water_seconds,
+        );
+    }
 }
 
 fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
     let config = world.get::<MobMovementConfig>(entity).copied();
     let ground = world.get::<MobGroundLocomotion>(entity).copied();
     let has_aerial = world.get::<MobAerialLocomotion>(entity).is_some();
+    let aquatic_mode = world.get::<MobAquaticLocomotion>(entity).map(|aquatic| {
+        if aquatic.aquatic_flags & vox_mod_abi::AQUATIC_FLAG_AMPHIBIOUS != 0 {
+            vox_mod_abi::MOB_LOCOMOTION_MODE_AMPHIBIOUS
+        } else {
+            vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC
+        }
+    });
+    let needs_senses = world.get::<MobPredation>(entity).is_some()
+        || world.get::<MobHerd>(entity).is_some();
     let herbivore = world.get::<MobHerbivoreAi>(entity).copied();
     let has_perception = world.get::<MobPerception>(entity).is_some();
     let has_diet = world.get::<MobDiet>(entity).is_some();
@@ -1099,6 +1259,8 @@ fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
     if let Some(mut locomotion) = world.get_mut::<MobLocomotion>(entity) {
         if has_aerial {
             locomotion.locomotion_mode = vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
+        } else if let Some(aquatic_mode) = aquatic_mode {
+            locomotion.locomotion_mode = aquatic_mode;
         }
         if let Some(ground_cfg) = ground {
             locomotion.half_extents = ground_cfg.half_extents;
@@ -1110,9 +1272,16 @@ fn sync_mob_locomotion_from_movement_config(world: &mut World, entity: Entity) {
     }
 
     if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+        if needs_senses {
+            entity_mut.insert(MobSenses::default());
+            if herbivore.is_none() && !has_perception {
+                entity_mut.insert(MobPerception::default());
+            }
+        }
         if let Some(config) = config
             && ground.is_none()
             && !has_aerial
+            && aquatic_mode != Some(vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC)
         {
             entity_mut.insert(MobGroundLocomotion {
                 walk_speed: config.walk_speed,
@@ -1184,7 +1353,11 @@ pub(crate) fn hydrate_mobs_in_chunk(world: &mut World, chunk: ChunkCoordinate) -
             continue;
         };
         hydrated.push(entity);
+        let configured_lifecycle = world.get::<MobLifecycle>(entity).copied();
+        let configured_needs = world.get::<MobNeeds>(entity).copied();
         insert_dynamic_components(world, entity, &record.dynamic_components);
+        restore_configured_values(world, entity, configured_lifecycle, configured_needs);
+        apply_lifecycle_scale(world, entity);
     }
     hydrated
 }
@@ -1246,6 +1419,7 @@ pub(crate) fn mob_locomotion_system(
     physics_world: Res<PhysicsWorld>,
     collider_cache: Res<VoxelColliderCache>,
     mirror_handle: Option<Res<MirrorHandle>>,
+    fluid_handle: Option<Res<FluidHandle>>,
     mut query: Query<(
         &mut Transform,
         &mut PreviousTransform,
@@ -1295,8 +1469,11 @@ pub(crate) fn mob_locomotion_system(
         locomotion.frozen = 0;
 
         let mut jumping_this_step = false;
-        let is_aerial = locomotion.locomotion_mode == vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL;
-        let config = if is_aerial {
+        let moves_in_volume = matches!(
+            locomotion.locomotion_mode,
+            vox_mod_abi::MOB_LOCOMOTION_MODE_AERIAL | vox_mod_abi::MOB_LOCOMOTION_MODE_AQUATIC
+        );
+        let config = if moves_in_volume {
             locomotion.jump_requested = 0;
             CharacterControllerConfig {
                 max_step_up: 0.0,
@@ -1304,9 +1481,12 @@ pub(crate) fn mob_locomotion_system(
                 snap_to_ground: 0.0,
             }
         } else {
+            let body_water = fluid_handle.as_deref().map_or(BodyWater::default(), |fluid| {
+                sample_body_water(&fluid.0, transform.position, half_extents)
+            });
             if locomotion.jump_requested != 0 {
                 locomotion.jump_requested = 0;
-                if locomotion.grounded != 0 {
+                if locomotion.grounded != 0 || body_water.submersion >= WATER_EXIT_SUBMERSION {
                     locomotion.velocity[1] =
                         (2.0 * (-PHYSICS_GRAVITY_Y) * JUMP_HEIGHT_VOXELS).sqrt();
                     locomotion.grounded = 0;
@@ -1317,10 +1497,17 @@ pub(crate) fn mob_locomotion_system(
             locomotion.velocity[2] = desired_z;
             locomotion.velocity[1] = (locomotion.velocity[1] + PHYSICS_GRAVITY_Y * dt)
                 .max(PHYSICS_TERMINAL_VELOCITY_Y);
+            if body_water.submersion > 0.0 && !jumping_this_step {
+                apply_water_to_land_mob(&mut locomotion, &body_water, dt);
+            }
             CharacterControllerConfig {
                 max_step_up: locomotion.max_step_up,
                 min_step_width: locomotion.min_step_width,
-                snap_to_ground: locomotion.snap_to_ground,
+                snap_to_ground: if body_water.submersion > 0.0 {
+                    0.0
+                } else {
+                    locomotion.snap_to_ground
+                },
             }
         };
 
@@ -1337,7 +1524,7 @@ pub(crate) fn mob_locomotion_system(
         transform.position += move_result.translation;
         transform.rotation.y = locomotion.yaw_radians;
         locomotion.grounded = u8::from(move_result.grounded);
-        if !is_aerial && move_result.grounded && locomotion.velocity[1] < 0.0 {
+        if !moves_in_volume && move_result.grounded && locomotion.velocity[1] < 0.0 {
             locomotion.velocity[1] = 0.0;
         }
         velocity_comp.linear = Vec3::from_array(locomotion.velocity);
@@ -1392,99 +1579,6 @@ pub(crate) fn extract_mob_render_proxies_system(
     }
 }
 
-pub(crate) fn mob_pilot_spawner_system(
-    mut commands: Commands,
-    clock: Res<SimulationClock>,
-    catalog: Res<MobSpeciesCatalog>,
-    collider_cache: Res<VoxelColliderCache>,
-    mirror_handle: Option<Res<MirrorHandle>>,
-    fluid_handle: Option<Res<FluidHandle>>,
-    mut spawner: ResMut<MobSpawnerState>,
-    player_query: Query<&Transform, With<crate::ecs::PlayerTag>>,
-    mob_query: Query<Entity, With<MobSpeciesId>>,
-) {
-    if !spawner.enabled || spawner.seeded_once {
-        return;
-    }
-    let Some(mirror_handle) = mirror_handle else {
-        return;
-    };
-    let Some(player_transform) = player_query.iter().next() else {
-        return;
-    };
-    let existing = mob_query.iter().count();
-    if existing >= spawner.max_active {
-        spawner.seeded_once = true;
-        return;
-    }
-    let Some(spec) = catalog.get(MOB_SPECIES_HERBIVORE_ID) else {
-        return;
-    };
-
-    let mirror = mirror_handle.0.read();
-    let base_x = player_transform.position.x.floor() as i32;
-    let base_y = player_transform.position.y.floor() as i32;
-    let base_z = player_transform.position.z.floor() as i32;
-    let offsets = [
-        (4, 3),
-        (-4, 3),
-        (4, -4),
-        (-5, -3),
-        (7, 1),
-        (-7, 1),
-        (1, 7),
-        (1, -7),
-    ];
-
-    let mut spawned = 0usize;
-    for &(dx, dz) in &offsets {
-        if existing + spawned >= spawner.max_active {
-            break;
-        }
-        let world_x = base_x + dx;
-        let world_z = base_z + dz;
-        let Some(ground_y) = mirror.column_ground(world_x, world_z, base_y + 12) else {
-            continue;
-        };
-        let chunk = chunk_coordinate_from_world([
-            world_x as f32,
-            (ground_y + 1) as f32,
-            world_z as f32,
-        ]);
-        let materialized = mirror
-            .pages
-            .get(&chunk)
-            .map(|&idx| &mirror.pool[idx])
-            .is_some_and(|page| page.state == MirrorPageState::Materialized);
-        if !materialized || !collider_cache.contains_chunk(chunk) {
-            continue;
-        }
-        let feet_voxel = [world_x, ground_y + 1, world_z];
-        let fluid = fluid_handle.as_deref().map(|handle| handle.0.as_ref());
-        if !spec.can_spawn_at(feet_voxel, fluid) {
-            continue;
-        }
-        let spawn_pos = Vec3::new(
-            world_x as f32 + 0.5,
-            ground_y as f32 + 1.0 + spec.half_extents.y,
-            world_z as f32 + 0.5,
-        );
-        let phase = spawner.next_phase % 6;
-        spawner.next_phase = spawner.next_phase.wrapping_add(1);
-        let vitals = MobVitals {
-            hunger: 0.3 + ((phase as f32) * 0.08),
-            ai_phase: phase,
-            ..Default::default()
-        };
-        let yaw = ((clock.tick as f32) * 0.3 + phase as f32).sin();
-        spawn_mob_with_commands(&mut commands, spec, spawn_pos, yaw, vitals);
-        spawned += 1;
-    }
-    if spawned > 0 {
-        spawner.seeded_once = true;
-    }
-}
-
 fn parse_species_hex_rgba(input: &str) -> Option<u32> {
     let raw = input.trim().trim_start_matches('#');
     if raw.len() != 6 {
@@ -1496,13 +1590,68 @@ fn parse_species_hex_rgba(input: &str) -> Option<u32> {
     Some((r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | 0xFF00_0000)
 }
 
+fn apply_water_to_land_mob(locomotion: &mut MobLocomotion, water: &BodyWater, dt: f32) {
+    let lift = -PHYSICS_GRAVITY_Y * LAND_WATER_BUOYANCY * water.submersion;
+    let drag = (1.0 - LAND_WATER_DRAG_PER_SECOND * water.submersion * dt).max(0.0);
+    locomotion.velocity[1] = ((locomotion.velocity[1] + lift * dt) * drag).clamp(
+        -LAND_WATER_MAX_VERTICAL_SPEED,
+        LAND_WATER_MAX_VERTICAL_SPEED.max(locomotion.velocity[1] * drag),
+    );
+    let swim_factor = 1.0 - (1.0 - LAND_SWIM_SPEED_FACTOR) * water.submersion;
+    for (axis, flow) in [(0, water.flow_xz[0]), (2, water.flow_xz[1])] {
+        locomotion.velocity[axis] = locomotion.velocity[axis] * swim_factor
+            + flow * LAND_WATER_CURRENT_FACTOR * water.submersion;
+    }
+}
+
+fn restore_configured_values(
+    world: &mut World,
+    entity: Entity,
+    configured_lifecycle: Option<MobLifecycle>,
+    configured_needs: Option<MobNeeds>,
+) {
+    if let Some(configured) = configured_lifecycle
+        && let Some(mut lifecycle) = world.get_mut::<MobLifecycle>(entity)
+    {
+        lifecycle.adult_age_seconds = configured.adult_age_seconds;
+        lifecycle.max_age_seconds = configured.max_age_seconds;
+        lifecycle.baby_scale = configured.baby_scale;
+        lifecycle.mother_entity_bits = 0;
+        lifecycle.damage_author_bits = 0;
+    }
+    if let Some(configured) = configured_needs
+        && let Some(mut needs) = world.get_mut::<MobNeeds>(entity)
+    {
+        *needs = MobNeeds {
+            thirst: needs.thirst,
+            sleepiness: needs.sleepiness,
+            loneliness: needs.loneliness,
+            ..configured
+        };
+    }
+}
+
 fn dormant_record(world: &World, entity: Entity) -> Option<DormantMobRecord> {
     let entity_ref = world.get_entity(entity).ok()?;
     let &MobSpeciesId(species_id) = entity_ref.get::<MobSpeciesId>()?;
     let transform = entity_ref.get::<Transform>()?;
     let locomotion = entity_ref.get::<MobLocomotion>()?;
     let vitals = *entity_ref.get::<MobVitals>()?;
-    let dynamic_components = capture_dynamic_components(world, entity_ref, &[]);
+    if entity_ref.contains::<MobDying>() {
+        return None;
+    }
+    let keeps_lifecycle = entity_ref
+        .get::<MobLifecycle>()
+        .is_some_and(MobLifecycle::has_state_to_save);
+    let mut saved_native_components = vec![
+        vox_mod_abi::COMPONENT_MOB_NEEDS,
+        vox_mod_abi::COMPONENT_MOB_HOME,
+    ];
+    if keeps_lifecycle {
+        saved_native_components.push(vox_mod_abi::COMPONENT_MOB_LIFECYCLE);
+    }
+    let dynamic_components =
+        capture_dynamic_components(world, entity_ref, &saved_native_components);
     Some(DormantMobRecord {
         species_id,
         position: transform.position,
@@ -1520,7 +1669,7 @@ mod tests {
     use parking_lot::RwLock;
 
     use super::*;
-    use crate::voxel_mirror::{MirrorChunkPage, MirrorManager};
+    use crate::voxel_mirror::{MirrorChunkPage, MirrorManager, MirrorPageState};
 
     fn set_solid(page: &mut MirrorChunkPage, x: usize, y: usize, z: usize) {
         page.solid[z | (x << 5)] |= 1u32 << y;
@@ -1739,63 +1888,6 @@ mod tests {
         assert!(world.get_entity(late).is_err());
         assert!(world.get_entity(not_a_mob).is_ok());
         assert_eq!(dormant_count(&world, [0, 0, 0]), 1);
-    }
-
-    fn run_pilot_spawner_over_flat_floor(water_surface_y: Option<u16>) -> usize {
-        let mut world = World::new();
-        world.insert_resource(SimulationClock::default());
-        world.insert_resource(MobSpeciesCatalog::default());
-        world.insert_resource(MobSpawnerState {
-            enabled: true,
-            max_active: MOB_DEFAULT_MAX_ACTIVE,
-            ..Default::default()
-        });
-        let mut mirror = MirrorManager::new(8, 2);
-        let mut collider_cache = VoxelColliderCache::default();
-        let page_index = mirror.acquire_page([0, 0, 0]).unwrap();
-        let page = &mut mirror.pool[page_index];
-        for x in 0..32 {
-            for z in 0..32 {
-                set_solid(page, x, 0, z);
-            }
-        }
-        page.state = MirrorPageState::Materialized;
-        collider_cache.insert_empty_chunk([0, 0, 0]);
-        world.insert_resource(collider_cache);
-        world.insert_resource(MirrorHandle(Arc::new(RwLock::new(mirror))));
-        let fluid = Arc::new(FluidBridge::new());
-        match water_surface_y {
-            Some(surface_y) => fluid.publish_uniform_water(surface_y),
-            None => fluid.mark_water_streamed(),
-        }
-        world.insert_resource(FluidHandle(fluid));
-        world.spawn((
-            crate::ecs::PlayerTag,
-            Transform {
-                position: Vec3::new(16.5, 3.0, 16.5),
-                rotation: Vec3::ZERO,
-            },
-        ));
-        let mut schedule = Schedule::default();
-        schedule.add_systems(mob_pilot_spawner_system);
-        schedule.run(&mut world);
-        world.query::<&MobSpeciesId>().iter(&world).count()
-    }
-
-    #[test]
-    fn pilot_spawner_places_land_mobs_on_dry_ground() {
-        assert_eq!(run_pilot_spawner_over_flat_floor(Some(0)), MOB_DEFAULT_MAX_ACTIVE);
-    }
-
-    #[test]
-    fn pilot_spawner_skips_submerged_ground() {
-        assert_eq!(run_pilot_spawner_over_flat_floor(Some(2)), 0);
-        assert_eq!(run_pilot_spawner_over_flat_floor(Some(10)), 0);
-    }
-
-    #[test]
-    fn pilot_spawner_waits_until_water_is_known() {
-        assert_eq!(run_pilot_spawner_over_flat_floor(None), 0);
     }
 
     #[test]
